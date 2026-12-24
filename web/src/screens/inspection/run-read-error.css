@@ -1,18 +1,12 @@
-/* 읽어 둔 화면 위의 안내. 높이가 0이라 아래 내용을 밀지 않는다. */
+/* 읽어 둔 화면 위의 안내. 링크로 연 사진에서는 사진 위에 한 줄을 차지하고 아무것도 가리지 않는다. */
 .run-read-notice {
-  position: relative;
-  z-index: 3;
-  height: 0;
+  margin-bottom: var(--s-3);
 }
 .run-read-notice > div {
-  position: absolute;
-  /* 제목 줄의 단추 아래 */
-  top: calc(var(--s-6) + var(--s-2));
-  right: 0;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--s-3);
-  max-width: min(450px, 100%);
   padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3);
   font-size: var(--fs-sm);
   line-height: 1.4;
@@ -25,15 +19,18 @@
 .run-read-notice .btn {
   flex: none;
 }
-/* 운영 탭의 빈 오른쪽. 탭과 내용 사이의 간격을 한 번 더 두지 않는다. */
+/* 운영 탭의 빈 오른쪽. 높이가 0이라 아래 내용을 밀지 않고, 탭과 내용 사이의 간격을 한 번 더 두지 않는다. */
 .run-read-notice.in-tabs {
   position: sticky;
+  z-index: 3;
+  height: 0;
   /* 고정된 탭(51px)과 그 아래 간격 */
   top: calc(var(--top-h, var(--header-h)) + 51px + var(--s-5));
   margin-bottom: calc(-1 * var(--s-5));
 }
 .run-read-notice.in-tabs > div {
-  top: auto;
+  position: absolute;
+  right: 0;
   bottom: calc(var(--s-5) + var(--s-1));
   max-width: min(640px, 100% - 260px);
 }

@@ -1,0 +1,184 @@
+# sf-run-1: the inspection result page and the list of inspections (2026-12-24)
+
+Branch `JaeHongChoe/sf-run-1`, base `33d72e021`, last commit of the pages `defed3bca`, last commit of the tests
+`0a115c296`.
+
+Built: S366, S370 (page), S307, S18 (page half), S198/S72/S365, S228, S14. One commit per row.
+Stopped: S67. Not built, as the task says: S68.
+
+All new sentences are in the new file `web/src/messages.sfRun.ts`. No existing message file, no manual page and no
+generated file was changed. Only files named by the batch and new files were changed. The browser cases of all rows are in
+`web/e2e/run-page.spec.ts`. They use a build of the real pages whose requests can be refused or altered
+(`web/e2e/fault-app.ts`, `web/e2e/fault-api.ts`), because the usual browser suite has no network to interrupt.
+
+## What needs a decision or another branch
+
+1. **`OperationScreen.tsx:74` can still replace an open review (rest of S198).** It shows an error block whenever the
+   project cannot be read. The case that happened in practice is closed (see S198), but one short gap is left: the
+   connection drops in the 1.5 seconds between a saved decision and the read of the project that follows it. The file is
+   changed by ft-linetime-1, ft-evalsheet-1 and ft-resultcounts-1, so I did not touch it. It needs one condition: keep
+   the page when `project.data` exists and `keepsPage(project.error)` is true (`web/src/screens/inspection/keepRead.ts`).
+   `WorkingPage` in `ProjectRoute.tsx` (its `if (p.error)` block) has the same rule and needs the same condition.
+2. **S370, the printed report.** The report still prints ranges such as "1~10,000,011번" after a restore. They come from
+   `backend/api/v2/report_tables.py:616-627` (`ranges` and `tables`), which is outside this batch.
+3. **S18, the event half.** The number in the deletion event (`backend/api/v2/lifecycle.py:623`) waits for ft-lineorig-1
+   with S177.
+4. **S67** is described at the end, with the eight assertion lines.
+
+## S366: longer waits after an error
+
+- Before: while an inspection could not be read, the page asked again every second for an open inspection and for a full
+  disk (507), and every 10 seconds for a finished one.
+- Now: it waits 5, then 10, then 30 seconds, and stays at 30. One successful read brings back 1 second (open) or
+  10 seconds (finished). "다시 시도" reads at once.
+- Files: new `web/src/api/inspectionPolling.ts`; `web/src/api/hooks.ts:40` and `:914`. The list of inspections keeps its
+  own interval; the row names only the single inspection.
+- Tests: `web/src/api/inspectionPolling.test.ts` (4) and the browser case "검사를 읽지 못하는 동안 5초, 10초로 …".
+
+## S370: photos of the last watch period
+
+- Before: "접수 없음" was shown when the last photo number equalled the total. After a restore the numbers jump by
+  10,000,000, so an empty last period was shown as "사진 10,000,037번부터".
+- Now: when a period starts after a number larger than the total, the page asks for the first photo of that period.
+  No photo and nothing left to process gives "접수 없음"; a photo gives "이 시각부터 접수한 사진" next to the start time.
+  While the answer is not known, the page says nothing about photos. Inspections without a jump read as before and
+  send no additional request.
+- Files: `web/src/domain/inspection.ts:62-101`, `web/src/screens/inspection/WatchHistory.tsx`, and one line each in
+  `RunView.tsx:263` and `ProjectRoute.tsx:814`.
+- Limit: a jump inside the last period is not recognised, because the total is then still larger than the number before
+  it. The page says "사진 11번부터", which is true but does not show the jump.
+- Tests: `web/src/domain/watchRange.test.ts` (3) and two browser cases (with and without a photo).
+
+## S307: name and number open the inspection
+
+- Before: in the list for inspectors and viewers only "열기" was a link.
+- Now: name and number are one link to the same page. "열기" stays.
+- File: `web/src/screens/access/ProjectRoute.tsx:445-448`.
+- Tests: `web/src/screens/access/LimitedRuns.test.tsx` (1) and one browser case.
+- Seen at 1366 px: the name is in the usual link colour and the row keeps its height.
+
+## S18: the deletion question names the open re-checks (page half)
+
+- Before: the question did not say that re-checks were still open.
+- Now, when some are open: "이 검사에는 남은 재검 N장이 있습니다. 검사를 삭제하면 이 사진의 판정을 확정할 수 없습니다.", followed by
+  the usual text. With none open the question is unchanged.
+- File: `web/src/screens/inspection/RunLifecycle.tsx:159`.
+- Tests: `web/src/messages.sfRun.test.ts` (1) and one browser case. I did not take a picture of this dialog.
+
+## S198, S72, S365: a failed read (one commit)
+
+- **S198, before:** any failed read replaced the page and closed the open review. **Now:** what was read stays. A line with
+  the error, "화면에는 마지막으로 읽은 내용을 표시합니다." and "다시 시도" appears without moving anything. This covers the
+  manager's page, the inspector's and viewer's page, and a photo opened from a link or an assignment. The page is replaced
+  only when nothing was read, when the inspection does not exist, or when the person may not read it.
+- Two further causes were found and closed. A failed decision made the page read the project again, and that failure
+  closed the review; the project is now read only after the inspection can be read again (`hooks.ts:1027-1035`). A failed
+  read of the photo list closed the inspector's review (`ProjectRoute.tsx:772-784`).
+- **S72, before:** a missing inspection gave two different sentences and a retry that could not help. **Now:** every role
+  reads "이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오." with the button "검사 목록" and no retry.
+- **S365, before:** managers and administrators read only "이 검사를 불러오지 못했습니다." **Now:** they read the reason the
+  server gives; the general sentence is left for an error without one.
+- Files: new `RunReadError.tsx`, `keepRead.ts` and `run-read-error.css` in `web/src/screens/inspection/`;
+  `RunView.tsx:109-120`; `ProjectRoute.tsx:507-560`, `:772-784`, `:840`; `hooks.ts`.
+- Tests: `RunReadError.test.tsx` (4), `web/src/api/evidenceWhileUnread.test.ts` (1), and five browser cases: review kept
+  for the manager, for the inspector and for a linked photo (each also presses a decision while disconnected when the
+  photo allows it, and compares the button position), the missing inspection for two roles, and the server's reason.
+- Seen: at 1366x768 and 1920x1080 the line stands in the empty right part of the tab row, also when scrolled. For a linked
+  photo, which has no tabs, it stands under the heading buttons. It covers no photo, button or text at these sizes. At
+  420 px it covers the tab row.
+- An unsaved decision or typed text is S66 and was not changed.
+
+## S228: "확인 시작" keeps its place at the end
+
+- Before: the progress card disappeared at the end and everything below moved up.
+- Now: a page that watched the inspection run keeps the card in the same box with a full bar and "사진을 모두 처리했습니다.".
+  The introduction keeps room for two lines. An inspection opened after its end has no card, as before.
+- Files: `RunView.tsx:137-139`, `:285`, `:350`, `:375-382`; new `run-progress.css`.
+- Test: the browser case compares the box of the button before and after the end at 1366x768 and 1920x1080; it is equal.
+- Seen: only the texts, the bar and the stop button change. **At 1366x768 with the assistant panel open the button is just
+  below the first screen, before and after the end.** Before this change the disappearing card moved it into view. The
+  plan's other option, the action row above the card, would solve that. It needs the assertion in
+  `web/e2e/review-steady.spec.ts:222-232` ("요약과 확인 시작이 먼저") changed, and au-copy-1 and ci-triage-1 change that
+  file, so I took the first option.
+- An inspection stopped by a person keeps the card too, but its text and the row for the next inspection change; an equal
+  position is not promised there.
+
+## S14: thumbnail and reason in the inspector's and viewer's list
+
+- Before: this list had neither, so a person opened each photo to learn why it was there.
+- Now: both lists draw the thumbnail and the reason from one new file, `web/src/screens/inspection/RowParts.tsx`. The
+  column with the name is now headed "파일" and the thumbnail "사진", as in the manager's list.
+- The reason stays hidden for audit samples in every list. The rule was moved, not rewritten. This list still has no mark
+  that a photo is an audit sample; the row did not ask for one.
+- Files: `ProjectRoute.tsx:855`, `:872-874`, `:896`; `RunView.tsx:1032`; new `inspector-results.css`.
+- Tests: `RowParts.test.tsx` (4) and one browser case each for administrator, inspector and viewer.
+- Seen: in the first picture at 1366 px the new column broke file names in two. A minimum width was added; the names now
+  stay on one line at 1366 and 1920 px, and a long reason takes two lines at 1366 px.
+
+## S67: stopped by the coordinator's decision
+
+The change would be in `web/src/screens/inspection/RunView.tsx`. The line numbers are those of the base, with those of this
+branch in brackets.
+
+- 552 (562) and 578 (588): `label: M.reviewPending(run.reviewCount)` becomes the name without the number. After the merge
+  of au-copy-1 that is its `M.filterPending`.
+- 587 (597): `label: M.unprocessed(unprocessed)` becomes the name without the number, "처리하지 못한 사진".
+
+These eight assertion lines have to change with it. au-copy-1 and ft-resultcounts-1 change them too:
+
+- `web/e2e/adopt.spec.ts` 106, 130, 145
+- `web/e2e/apply.spec.ts` 279, 361
+- `web/e2e-team/second-check.spec.ts` 576, 624
+- `web/e2e-http/apply.spec.ts` 852
+
+My own browser cases do not read these labels, so they need no change when the row is built or when au-copy-1 and
+ft-resultcounts-1 change the words.
+
+## S68: not built
+
+It stays a row of the later batch, as the task says.
+
+## Sentences for the manual
+
+None is required. The manual picture `images/inspection-pace.png` shows a running inspection and is still right. One
+sentence would help inspectors: "연결이 끊기면 화면은 마지막으로 읽은 내용을 유지합니다. ‘다시 시도’로 다시 읽은 뒤 판정하십시오."
+
+## What was run
+
+| Where | What | Result |
+|---|---|---|
+| Hosted, run 51589386524, commit `0a115c296` | `mvg web`: typecheck, lint, unit tests, build | passed |
+| Hosted, run 51588878541, commit `0a115c296` | `mvg browser` with `run-page.spec.ts` | 15 passed, 0 failed, 0 skipped |
+| Hosted, run 51583385204, commit `defed3bca` | `mvg browser` with the 22 specs listed below | 191 passed, 0 failed, 0 skipped |
+| Hosted, run 51584151917, commit `defed3bca` | `mvg http` (real backend) with status-reads, watch-markers, lifecycle, line, viewer | 18 passed, 0 failed, 0 skipped |
+| Development server, commit `0a115c296` | `run-page.spec.ts`, three times | 45 passed, 0 failed |
+| Development server, commit `defed3bca` | all unit tests of `web/` | 2,068 passed in 213 files, 0 failed |
+| Development server, `web/src` of the base | `run-page.spec.ts` against the old code | 14 failed as intended, 1 passed |
+
+The 22 browser specs: run-page, adopt, apply, copy-result, evidence, lifecycle, line, narrow, model-names, progress-time,
+project-access, review-dwell, review-steady, review-state, review-volume, second-check, today, work-layout, viewer,
+crosscheck-review-guard, crosscheck-verdict-second, operation. After `defed3bca` only `run-page.spec.ts` changed.
+
+The hosted web lane ran three times (also run 51582940756 on `defed3bca` and run 51587459248 on `be9edb24e`, both passed),
+because the spec was corrected after the first run. Two failures of my own new cases led to those corrections:
+
+- On the development server, "검사가 끝나도 ‘확인 시작’이 움직이지 않는다: 1920" failed once. The case went back at the moment the
+  address changed, before the list was drawn. I reproduced that moment on purpose: in 1 of 8 tries the page had never been
+  left, so it rightly kept its card; with a normal wait it happened in 0 of 8. The case now waits for the list.
+- Hosted run 51588049691 on `be9edb24e`: 14 passed, 1 failed, "검사 삭제 확인은 남은 재검 장수를 말한다". The case read the number of
+  re-checks while the inspection was still running. It now reads it after the end.
+
+The one case that passes on the old code is the manager's list of S14. That list was not to change.
+
+The pictures were taken on the development server at 1366x768 and 1920x1080, some also at 420 and 900 px. They are outside
+the repository.
+
+A trial merge of this branch with every local branch that changes the same source files gave no conflict that the base does
+not have as well. That is a check of the text only; the merged trees were not tested.
+
+Not run: the whole browser suites, the team server specs (`web/e2e-team`), and any backend test, because no backend file was
+changed.
+
+`AGENTS.md` is not tracked at this base. I read the copy in the main checkout, and `CONTRIBUTING.md`.
+
+The working copy on the development server was removed. No process that I started is still running.

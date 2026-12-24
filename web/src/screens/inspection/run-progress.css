@@ -7,3 +7,11 @@
   /* 끝나면 없어지는 ‘검사 중지’ 단추의 높이 */
   min-height: 32px;
 }
+/* 1366×768에서 ‘확인 시작’이 첫 화면에 다 보이도록 카드를 낮춘다. */
+.stack.run-progress-kept {
+  gap: var(--s-2);
+  padding-block: var(--s-3);
+}
+.run-progress-kept .prog {
+  margin-top: 0;
+}

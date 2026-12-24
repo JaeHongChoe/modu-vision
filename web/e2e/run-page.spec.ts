@@ -99,11 +99,18 @@ test('검사 삭제 확인은 남은 재검 장수를 말한다', async ({ page 
   await expect(page.getByRole('button', { name: '검사 삭제' })).toBeVisible();
 });
 
+/** 도우미 칸을 열거나 접어 둔 사람으로 화면을 연다. 이 칸이 화면의 너비를 바꾼다. */
+const setAssistant = (page: Page, open: boolean) =>
+  page.addInitScript((value) => localStorage.setItem('mv-assistant-open', value), open ? '1' : '0');
+
 const KEPT = '화면에는 마지막으로 읽은 내용을 표시합니다.';
 const heading = (page: Page) => page.locator('.review h2').first();
 
-/** 확인을 연 채 연결이 끊겼다가 돌아온다. 보던 사진과 단추의 자리가 그대로여야 한다. */
-async function dropDuringReview(page: Page) {
+/**
+ * 확인을 연 채 연결이 끊겼다가 돌아온다. 보던 사진이 그대로여야 한다. 안내는 운영 탭 줄에서는 단추를 옮기지 않고,
+ * 탭이 없는 링크 화면(`linked`)에서는 확인 위에 자기 줄을 차지한다.
+ */
+async function dropDuringReview(page: Page, linked = false) {
   const photo = await heading(page).innerText();
   const reject = page.getByRole('button', { name: /^불합격으로 (확정|마감)/ });
   const place = await reject.boundingBox();
@@ -112,7 +119,12 @@ async function dropDuringReview(page: Page) {
   await expect(notice).toBeVisible({ timeout: 20_000 });
   await expect(notice).toContainText(UNREACHABLE.message);
   await expect(heading(page)).toHaveText(photo);
-  expect(await reject.boundingBox()).toEqual(place);
+  if (linked) {
+    const box = (await notice.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(
+      (await page.locator('.review').boundingBox())!.y,
+    );
+  } else expect(await reject.boundingBox()).toEqual(place);
   // 끊긴 동안 확정을 눌러도 확인을 닫지 않는다. 확정 뒤 다시 읽는 프로젝트도 이 화면을 바꾸지 않는다.
   if (await reject.isEnabled()) {
     await reject.click();
@@ -148,7 +160,142 @@ test('연결이 끊겨도 링크로 연 사진을 닫지 않는다', async ({ pa
   });
   await openLinkedPhoto(page, '5');
   await expect(heading(page)).toContainText('No. 5');
-  await dropDuringReview(page);
+  await dropDuringReview(page, true);
+});
+
+test('1366×768에서 연결 안내는 링크로 연 사진의 문장과 단추를 가리지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await setAssistant(page, true);
+  await startFolderRun(page);
+  await expect(page.getByRole('button', { name: '확인 시작' }).first()).toBeEnabled({
+    timeout: 20_000,
+  });
+  await openLinkedPhoto(page, '5');
+  await expect(heading(page)).toContainText('No. 5');
+  await setConnection(page, false);
+  const notice = page.getByRole('alert').filter({ hasText: KEPT });
+  await expect(notice).toBeVisible({ timeout: 20_000 });
+  const covered = () =>
+    notice.evaluate((alert) => {
+      const box = alert.getBoundingClientRect();
+      const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const under: string[] = [];
+      while (texts.nextNode()) {
+        const text = texts.currentNode;
+        if (!text.textContent?.trim() || alert.contains(text)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        for (const r of range.getClientRects())
+          if (r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom)
+            under.push(text.textContent.trim());
+      }
+      return under;
+    });
+  expect(await covered()).toEqual([]);
+  await expect(page.locator('.review .held-note').first()).toContainText('자동 합격 보류 중');
+  await page.locator('.review').getByText('근거 보기').first().click({ trial: true });
+  // 확정 단추는 안내가 있어도 첫 화면에 다 보인다.
+  for (const name of ['합격으로 확정', '불합격으로 확정'])
+    await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+/**
+ * 재검 `left`장만 남긴 검사를 연다. 남은 재검이 없어지면 검사 상태가 바뀌어 목록을 다시 읽는다.
+ * 그때 재검 목록이 먼저 답하고 불합격 목록은 늦게 답한다.
+ */
+async function openWithLateRejects(page: Page, role: 'inspector' | 'viewer', left: number) {
+  const id = await openRunList(page, role);
+  await page.evaluate(
+    async ([runId, keep]) => {
+      const { api, change } = window.runFaults;
+      const run = await api.getInspection('recent-screw', runId);
+      const { items } = await api.listInspectionRows('recent-screw', runId, { verdict: 'REVIEW' });
+      // 번호가 앞선 보통 재검(5번부터)만 남기고 처리하지 못한 사진(13, 26번)도 닫는다.
+      const waiting = items.filter((row) => row.decision === null).sort((a, b) => b.id - a.id);
+      for (const row of waiting.slice(0, waiting.length - keep))
+        await api.decideInspection('recent-screw', runId, row.id, 'NG', {
+          revision: row.decisionRevision,
+          policyRevision: run.policyRevision,
+          closureReason: '시험',
+        });
+      change.getInspection = (value: { reviewCount: number }) =>
+        value.reviewCount > 0 ? { ...value, state: 'needs_review' } : value;
+    },
+    [id, left] as const,
+  );
+  await page.getByRole('link', { name: /열기/ }).click();
+  await expect(page.locator('.inspector-results tbody tr').first()).toBeVisible();
+  return id;
+}
+
+/** 이제부터 불합격 목록만 늦게 답한다. 열어 둔 사진 화면에 표시를 남겨 다시 만들어지면 알 수 있게 한다. */
+const delayRejects = (page: Page) =>
+  page.evaluate(() => {
+    document.querySelector('.review')!.setAttribute('data-kept', '');
+    window.runFaults.change.listInspectionRows = async (
+      rows: object,
+      ...args: { verdict?: string }[]
+    ) => {
+      const { verdict } = args[2] ?? {};
+      if (verdict === 'NG') await new Promise((resolve) => setTimeout(resolve, 1_500));
+      if (verdict) document.body.dataset.answers = (document.body.dataset.answers ?? '') + verdict;
+      return rows;
+    };
+  });
+/** 재검 목록이 답한 뒤에 불합격 목록이 답했다. */
+const rejectsAnswered = (page: Page) =>
+  expect(page.locator('body')).toHaveAttribute('data-answers', /REVIEW.*NG/, { timeout: 25_000 });
+
+test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 보던 사진에 머문다', async ({ page }) => {
+  await openWithLateRejects(page, 'inspector', 3);
+  await page.getByRole('button', { name: '확인 시작', exact: true }).click();
+  const remaining = page.locator('.review-remaining');
+  const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
+  const first = await heading(page).innerText();
+  await delayRejects(page);
+  for (const left of [3, 2, 1]) {
+    await expect(remaining).toHaveText(`남은 재검 ${left}장`);
+    await expect(reject).toBeEnabled();
+    if (left > 1) await reject.click();
+  }
+  const last = await heading(page).innerText();
+  expect(last).not.toBe(first);
+  await reject.click();
+  await rejectsAnswered(page);
+  const done = page.locator('.review-done');
+  await expect(done).toContainText('재검 사진을 모두 확정했습니다');
+  await expect(page.locator('.review[data-kept]')).toBeVisible();
+  await expect(heading(page)).toHaveText(last);
+  // 마지막 확정을 되돌릴 수 있다.
+  await page.keyboard.press('z');
+  await expect(remaining).toHaveText('남은 재검 1장');
+  await expect(done).toHaveCount(0);
+  await expect(heading(page)).toHaveText(last);
+  await expect(reject).toBeEnabled();
+});
+
+test('다른 사람이 불합격으로 확정해도 보기 전용의 사진은 닫히지 않는다', async ({ page }) => {
+  const id = await openWithLateRejects(page, 'viewer', 1);
+  await page
+    .locator('.inspector-results tbody tr', { hasText: '확정 대기' })
+    .getByRole('button')
+    .click();
+  const photo = page.locator('.review');
+  await expect(photo).toBeVisible();
+  await delayRejects(page);
+  await page.evaluate(async (runId) => {
+    const { api } = window.runFaults;
+    const run = await api.getInspection('recent-screw', runId);
+    const { items } = await api.listInspectionRows('recent-screw', runId, { verdict: 'REVIEW' });
+    const row = items.find((r) => r.decision === null)!;
+    await api.decideInspection('recent-screw', runId, row.id, 'NG', {
+      revision: row.decisionRevision,
+      policyRevision: run.policyRevision,
+    });
+  }, id);
+  await rejectsAnswered(page);
+  await expect(page.locator('.review[data-kept]')).toBeVisible();
+  await expect(photo.locator('.review-verdict')).toContainText('불합격');
 });
 
 test('없는 검사는 두 역할이 같은 문장과 목록으로 가는 단추를 본다', async ({ page }) => {
@@ -182,6 +329,7 @@ for (const viewport of [
 ])
   test(`검사가 끝나도 ‘확인 시작’이 움직이지 않는다: ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
+    await setAssistant(page, false);
     await startFolderRun(page, '?fake=fast', (run) => ({
       ...run,
       state: 'running',
@@ -200,6 +348,7 @@ for (const viewport of [
       '검사를 마쳤지만 확인할 사진이 남아 있습니다',
     );
     expect(await start.boundingBox()).toEqual(before);
+    await expect(start).toBeInViewport({ ratio: 1 });
     // 같은 카드가 끝난 상태를 말한다. 중지 단추는 없다.
     await expect(page.getByText('36장 중 36장 처리')).toBeVisible();
     await expect(page.getByText('사진을 모두 처리했습니다.')).toBeVisible();

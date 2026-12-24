@@ -769,8 +769,11 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
   useReviewEntry(list.rows, first, setActive);
   const openRow = useReviewReturn(active, setActive);
   const inspect = project.access?.actions.includes('inspect');
-  // 다시 읽지 못해도 읽어 둔 목록에 있으면 열어 둔 사진을 닫지 않는다.
-  const opened = active === null ? undefined : list.rows.find((r) => r.id === active);
+  // 재검과 불합격 목록은 따로 답한다. 판정이 바뀐 사진이 잠시 어느 쪽에도 없으면 마지막으로 찾은 행을 보인다.
+  const found = active === null ? undefined : list.rows.find((r) => r.id === active);
+  const [lastFound, setLastFound] = useState<InspectionRow>();
+  if (found && found !== lastFound) setLastFound(found);
+  const opened = found ?? (lastFound?.id === active ? lastFound : undefined);
   if (!inspect && opened)
     return (
       <ReadOnlyInspectionPhoto
@@ -781,7 +784,8 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
         onClose={() => setActive(null)}
       />
     );
-  if (opened) {
+  // 다시 읽지 못해도 열어 둔 확인을 닫지 않는다. 시작한 사진이 목록에서 옮겨져도 확인은 보던 사진에 머문다.
+  if (inspect && active !== null && !list.loading) {
     return (
       <section className="screen inspection">
         <h1 className="sr">
@@ -791,7 +795,7 @@ function Rows({ project, run }: { project: Project; run: InspectionRun }) {
           project={project}
           run={run}
           rows={list.rows}
-          startId={opened.id}
+          startId={active}
           ranked={ranked}
           rank={rank}
           more={list}
