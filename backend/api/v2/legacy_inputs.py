@@ -95,21 +95,18 @@ def indexed(db):
 
 def ensure_index(db, project):
     """Check headers once per legacy catalogue. New imports are checked before being indexed."""
-    if indexed(db):
-        return
-    with store.project_lock(project):
-        if indexed(db):
-            return
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = _indexes(db)
-            if "photo_input_issues" not in existing:
-                _index_photos(db, project)
-            if "model_input_issues" not in existing:
-                _index_models(db, project)
-            if "repaired_preview_models" not in existing:
-                from .preview_repair import catalogue
-                catalogue(db, project)
+    def make():
+        existing = _indexes(db)
+        if "photo_input_issues" not in existing:
+            _index_photos(db, project)
+        if "model_input_issues" not in existing:
+            _index_models(db, project)
+        if "repaired_preview_models" not in existing:
+            from .preview_repair import catalogue
+            catalogue(db, project)
+
+    from .photo_pages import upgrade
+    upgrade(db, lambda: indexed(db), make)
 
 
 def require_usable(entry):

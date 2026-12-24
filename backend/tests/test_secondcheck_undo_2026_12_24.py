@@ -277,7 +277,7 @@ def test_an_agreement_that_was_taken_back_is_no_agreement_anywhere(waiting):  # 
         history = inspection.photo_history.History(db, SECOND, inspection.photo_history.row_of(db, SECOND),
                                                    inspection.carry.read(db, SECOND), json.loads(
                                                        db.execute("select spec from run").fetchone()[0]))
-    said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), jid, SECOND, state)))
+    said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), jid, SECOND, state, None)))
     assert [(word.person, word.opinion) for word in said.opinions] == [("admin", "OK")]
     names = SimpleNamespace(human=lambda pid, word: word, person=str, timestamp=str)
     table, summary = report_tables.inspection_checks(state, jid, {SECOND: rows}, names.human, names.person, names.timestamp)

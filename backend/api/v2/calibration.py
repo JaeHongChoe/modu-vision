@@ -42,7 +42,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, review_claims, store
+from . import field_reviews, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .history_entries import UNSUPPORTED_GOOD, supports_good
 
@@ -114,8 +114,12 @@ def lower95(k, n):
 
 def _same_region(item, assignment, digest, edited):
     """Require the prediction's region, including for projects returned to whole-photo inspection."""
-    receipt = (item.get("policy") or {}).get("inspectionRegion") or {}
-    recorded = receipt.get("digest")
+    from . import inspection_region
+    policy = item.get("policy") or {}
+    receipt = (policy.get("inspectionRegion") or {}) if isinstance(policy, dict) else None
+    if not isinstance(receipt, dict):
+        return False   # a record nobody can interpret is no evidence, and keeps the others from nothing
+    recorded = inspection_region.recorded_digest(item)
     key = assignment.get("key")
     if key:
         try:
@@ -129,9 +133,20 @@ def _same_region(item, assignment, digest, edited):
             if unit[4] != digest:
                 return False
             return not receipt or recorded == digest
-    if receipt:
-        return recorded == digest
-    return not edited
+    return recorded == digest if receipt or recorded else not edited
+
+
+def _region_unreadable(item):
+    """Is what the record keeps of its inspection rule, region or field unit damaged? A record that keeps nothing of it is
+    not: that is an older one, which ``_same_region`` answers."""
+    from . import decision_records, inspection_region
+    # ``assigned`` answers for a damaged assignment as for none: here the two are told apart.
+    if decision_records.sample_unreadable(item):
+        return True
+    policy = item.get("policy")
+    if policy is not None and not isinstance(policy, dict):
+        return True
+    return inspection_region.KEY in (policy or {}) and not isinstance(inspection_region.recorded_digest(item), str)
 
 
 def _confirmation_time(event):
@@ -151,7 +166,10 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
     """Line photos of ``model_id`` a person confirmed, newest decision per photo.
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
-    was trained or evaluated on (``fieldAssignment.excluded``)."""
+    was trained or evaluated on (``fieldAssignment.excluded``).
+
+    A photo whose newest decision stands on a record of an unreadable region is a conflict and not merely left out: it
+    may be the defect the pass cut-off has to be raised for. A later decision on a sound record of the photo settles it."""
     from . import field_evidence
     from . import decision_records, inspection_region
     region = state.get(inspection_region.KEY)
@@ -167,26 +185,34 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         item = json.loads(body)
         assignment = field_evidence.assigned(item)
         prediction, score = item.get("prediction"), item.get("score")
+        if verdicts.passed_unproven(item):
+            continue  # nothing proves that the photo shows the part the person passed
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
         if not 0 <= score <= 1:
             continue
         key = item.get("photoHash") or item["decisionId"]
-        if not _same_region(item, assignment, digest, bool(region)):
+        unreadable = _region_unreadable(item)
+        if not unreadable and not _same_region(item, assignment, digest, inspection_region.ever_set(state)):
             excluded.add(key)
             continue
         history = item["overrideHistory"]
         event = history[-1]
         # A good that its own record does not support is no confirmation: the record waits for a person, on a line too.
-        pending = decision_records.needs_second_check(item, state) or (
-            item["humanVerdict"] == "OK" and not supports_good(item))
+        unsupported = item["humanVerdict"] == "OK" and not supports_good(item)
+        pending = decision_records.needs_second_check(item, state) or unsupported
+        if decision_records.sample_unreadable(item):
+            # It is left out in any case (``_region_unreadable``). Nobody's second word ends that, so the photo that stops
+            # the proposal is named, unless that word is missing as well.
+            pending = decision_records.awaits_second(item, state) or unsupported
         if not isinstance(event, dict) or event.get("decision") != item["humanVerdict"]:
             conflicts.add(key)
             if not pending and samples is not None and len(samples) < MAX_CONFLICT_DETAILS:
                 samples.setdefault(key, [item["decisionId"]])
             continue
-        row = dict(truth=item["humanVerdict"], normal=prediction in normal, score=float(score),
-                   modelVerdict=item.get("modelVerdict"), time=item.get("time"))
+        row = None if unreadable else dict(
+            truth=item["humanVerdict"], normal=prediction in normal, score=float(score),
+            modelVerdict=item.get("modelVerdict"), time=item.get("time"))
         identity = (item["decisionId"], event.get("revision", len(history)), event.get("at"), prediction)
         candidates.setdefault(key, []).append((_confirmation_time(event), row, identity, pending))
 
@@ -198,11 +224,17 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
         possible = [(row, ident, pending) for at, row, ident, pending in entries if at is None or at == latest]
         # Select the latest first. A pending revision must not revive a superseded label.
         # Do not expose a blind prediction, even in a tied conflict sample.
+        unreadable = [ident[0] for row, ident, _ in possible if row is None]
         if any(pending for _, _, pending in possible):
             if unverified is not None:
                 unverified.add(key)
-            if len(possible) > 1:
+            if len(possible) > 1 or unreadable:
                 conflicts.add(key)
+            continue
+        if unreadable:
+            conflicts.add(key)
+            if samples is not None and len(samples) < MAX_CONFLICT_DETAILS:
+                samples.setdefault(key, unreadable[:1])
             continue
         # Retain just one pair that demonstrates a tie, even for a frequently repeated photo.
         distinct = {}
@@ -331,8 +363,9 @@ def safety_row(db, model_id):
 def _reject_counts(db, model_id, since):
     """Completed and provisional random draws, each as (count, overturned to good)."""
     n = k = pending = provisional = 0
-    for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
-            c.check_id is not null and c.agreed_at is null or {UNSUPPORTED_GOOD}
+    for verdict, waiting, read in db.execute(f"""select json_extract(body,'$.humanVerdict'),
+            c.check_id is not null and c.agreed_at is null or {UNSUPPORTED_GOOD},
+            json_object('humanVerdict',json_extract(body,'$.humanVerdict'),{verdicts.CAPTURE_FIELDS})
             from mes.decisions left join mes.field_checks c on c.check_id=id
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1
@@ -341,6 +374,8 @@ def _reject_counts(db, model_id, since):
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
             (model_id, since)):
+        if verdicts.passed_unproven(json.loads(read)):
+            continue
         if waiting:
             pending += 1
             provisional += verdict == "OK"
@@ -666,7 +701,7 @@ def _setting(facts, saved):
 def proposal(project, model_id, state, *, actor=None):
     from . import decision_records, designation, inspection_region
     visible, targets = _history_and_targets(state, model_id)
-    out = dict(regionRevision=inspection_region.current(state)["revision"], excludedByRegion=0,
+    out = dict(regionRevision=inspection_region.revision(state), excludedByRegion=0,
                modelId=model_id, available=False, history=visible, held=True,
                auditPercent=0, minimumPhotos=MIN_CONFIRMED, minimumRejectCandidates=MIN_REJECT_CANDIDATES,
                overturnLimit=OVERTURN_LIMIT, reviewShareLimit=REVIEW_SHARE_LIMIT, confirmed=0, confirmedGood=0,
@@ -682,7 +717,9 @@ def proposal(project, model_id, state, *, actor=None):
     percent = max(state.get("fieldAuditPercent", 5), review_claims.percent(state))
     saved = saved_setting(state, model_id) or {}
     current = _setting(facts, saved)
-    held = bool(facts.get("reviewAllNormal", True))
+    # Nothing passes under a hidden area, whatever the cut-off: no preview may promise a pass there.
+    region_hidden = inspection_region.hidden(state)
+    held = region_hidden or bool(facts.get("reviewAllNormal", True))
     rows, conflicts, samples, unverified = [], set(), {}, set()
     revision = hashlib.sha256()
     directory = store.v2_dir(project)
@@ -717,7 +754,7 @@ def proposal(project, model_id, state, *, actor=None):
     def outcome(setting, *, suspended=False):
         args = dict(pass_cutoff=setting["passCutoff"], reject_cutoff=setting["rejectCutoff"],
                     reject_held=suspended or not setting["automaticReject"], percent=percent)
-        return dict(held=route(rows, held=True, **args), opened=route(rows, held=False, **args))
+        return dict(held=route(rows, held=True, **args), opened=route(rows, held=region_hidden, **args))
 
     # A suspension overrides the saved setting in production. Only a fresh fit can lift it.
     suspended = out["rejectSafety"]["suspended"]
@@ -735,7 +772,7 @@ def proposal(project, model_id, state, *, actor=None):
     share = after["opened"]["review"] / after["opened"]["photos"]
     if passing["blocked"]:
         out.update(suggestRetrain=True, retrainReason="defect_pass_blocked")
-    elif share > REVIEW_SHARE_LIMIT:
+    elif share > REVIEW_SHARE_LIMIT and not region_hidden:
         out.update(suggestRetrain=True, retrainReason="review_share")
     # Equal cut-offs do not imply equal evidence or the same suspension.
     revision.update(json.dumps([
@@ -750,7 +787,7 @@ def proposal(project, model_id, state, *, actor=None):
 
 def _check_region(state, expected):
     from . import inspection_region
-    if inspection_region.current(state)["revision"] != expected:
+    if inspection_region.revision(state) != expected:
         raise ApiV2Error(409, "region_changed",
                          "검사 영역이 바뀌었습니다. 현재 영역에서 확인한 사진과 기준을 다시 확인하십시오.")
 
@@ -820,7 +857,9 @@ def apply_calibration(project_id: str, model_id: str, request: Request, body: Ca
         with photo_pages.connection(project) as db:
             state, shown = _proposal_for_write(db, project, model_id, request, body)
             if shown.get("passReason") == "conflicting_confirmations":
-                raise ApiV2Error(409, "calibration_changed", "같은 사진에 서로 다른 판정이 남아 있습니다. 마지막 확정을 확인하십시오.")
+                raise ApiV2Error(409, "calibration_changed",
+                                 "마지막 판정이나 검사 영역 기록을 확인할 수 없는 사진이 있습니다. "
+                                 "기준 맞춤 화면에서 해당 사진을 확인하십시오.")
             if not shown.get("ready") or not shown.get("proposed"):
                 raise ApiV2Error(409, "calibration_not_ready", "확인한 현장 사진이 부족해 기준을 맞출 수 없습니다.")
             if shown["proposed"] != body.expected.model_dump():

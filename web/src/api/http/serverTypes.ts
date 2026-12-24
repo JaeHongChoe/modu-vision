@@ -167,6 +167,9 @@ export interface ServerJob {
   step?: number | null;
   steps?: number | null;
   device?: string | null;
+  /** 대기 중일 때: 이 서버 전체 프로젝트의 앞선 학습 수와, 서버가 잰 기록이 있을 때만 그 학습들의 남은 시간(초) */
+  trainingsAhead?: number | null;
+  trainingsAheadSeconds?: number | null;
   /** 대기 중일 때 이유: no_free_gpu, insufficient_gpu_memory, gpu_concurrency_limit, gpu_inventory_unavailable */
   waitReason?: string | null;
   modelId?: string;

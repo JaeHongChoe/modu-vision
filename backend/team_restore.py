@@ -20,6 +20,8 @@ import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
+from backend import folder_grants
+
 MANIFEST = ".team-backup.json"
 # Present from the first byte of a restore until its last check passes. A server refuses to start on a folder
 # that has it, and a new restore to the same folder removes the cut attempt first.
@@ -32,6 +34,8 @@ SECRET_STORES = {
     "assistant/assistant.sqlite": (("settings", "update settings set secret=null where secret is not null"),
                                    ("local_secret", "delete from local_secret")),
     "line-decisions.sqlite": (("hook", "delete from hook"), ("hook_actor", "delete from hook_actor")),
+    # Not a secret, but an archive unpacked by hand must not bring back a permission either.
+    "inspection-folders.sqlite": (("roots", folder_grants.suspend),),
 }
 BACKUP_STATUS = "last-success.json"
 BACKUP_HISTORY = "history.json"
@@ -42,6 +46,12 @@ BINDING = ".team-data-root.json"
 MIGRATE_REQUIRED = (
     "기록된 데이터 위치와 현재 위치가 다릅니다. 서비스를 중지하고 MV_DATA가 새 데이터 폴더를 가리키는지 확인한 뒤 "
     '설치 폴더에서 .team-backend/bin/python -m backend.team_restore migrate "$MV_DATA"를 실행하고 다시 백업하십시오.'
+)
+GRANTS_WAITING = dict(
+    kept="승인 대기 · 이전부터 승인을 기다리는 경로가 있습니다. ",
+    moved="승인 대기 · 복원했거나 위치가 바뀐 데이터입니다. ",
+    copied="승인 대기 · 허용 경로를 승인한 데이터 폴더가 아닙니다. ",
+    unrecorded="승인 대기 · 이전 버전이 허용 경로와 함께 데이터 폴더를 기록하지 않았습니다. ",
 )
 SKIP = {"backups", "tmp", "admin-password", MANIFEST}
 # Personal assistant subscription credentials, one folder per member (see assistant/subscription_sandbox.py).
@@ -288,6 +298,8 @@ def old_root(root):
 
 
 def migrate(root, old, restore=False):
+    from backend.engine.model_files import is_setting
+
     new = str(root)
     if old != new and (not Path(old).is_absolute() or old == "/"):
         raise ValueError("잘못된 원본 데이터 경로")
@@ -320,6 +332,7 @@ def migrate(root, old, restore=False):
                     for part in ("originals", "manifests", "versions", ".retention", ".migrations")
                 )
                 or any(path.is_relative_to(folder) for folder in immutable)
+                or name == "projects" and is_setting(parts[1:])
             ):
                 continue
             if path.suffix in {".sqlite", ".sqlite3", ".db"} and old != new:
@@ -369,7 +382,7 @@ def migrate(root, old, restore=False):
                     )
     for project, previous in versions.items():
         if previous:
-            project_archive._rebind_training_version_aliases(project, previous)
+            project_archive._rebind_training_version_aliases(project, previous, keep=is_setting)
     for folder, (before, after) in specs.items():
         for path in [folder / name for name in ("local_job.json", "status.json", "terminal_status.json")] + [
             root / "state/local_jobs" / (folder.name + ".json")
@@ -394,18 +407,23 @@ def migrate(root, old, restore=False):
     if folders.exists():
         if old != new:
             rebind_db(folders, old, new)
-        if restore:
-            with closing(sqlite3.connect(folders)) as db, db:
+        with closing(sqlite3.connect(folders)) as db, db:
+            # The registry knows its own data folder: an upgrade in place keeps the permissions. A raw copy at the same
+            # path is another folder, and a path that changed is one too.
+            folder_grants.schema(db)
+            review = folder_grants.check(db, root, moved=restore or old != new, always=True)
+            suspended = review and review["result"] != "kept"
+            if suspended or restore or old != new:
                 # External paths belong to the target installation. Report them without probing the filesystem.
                 for name, source, target in db.execute("select name,input,output from folders"):
                     for folder in (source, target):
                         if folder:
                             print(f"재확인 필요 · {name} · {folder}")
-                if db.execute("select 1 from sqlite_schema where type='table' and name='roots'").fetchone():
-                    if "pending" not in {row[1] for row in db.execute("pragma table_info(roots)")}:
-                        db.execute("alter table roots add column pending integer not null default 0")
-                    if db.execute("update roots set pending=1").rowcount:
-                        print("승인 대기 · 관리 → 서버 폴더에서 복원한 경로를 확인하고 비밀번호로 다시 승인하십시오.")
+        if review:
+            print(f"허용 경로 · 유지 {review['kept']:,}개 · 승인 대기 {review['waiting']:,}개")
+        if review and review["waiting"]:
+            print(GRANTS_WAITING[review["result"]] + "관리 → 서버 폴더에서 허용 경로를 확인하고 비밀번호로 다시 승인하십시오. "
+                  "승인하기 전에는 그 경로의 폴더로 검사할 수 없습니다.")
     registry = root / "projects/.context.sqlite3"
     if registry.exists():
         with closing(sqlite3.connect(registry)) as db, db:
@@ -690,7 +708,10 @@ def _scrubbed_copy(path, statements, folder, prefix):
             removed = 0
             for table, statement in statements:
                 if table in tables:
-                    removed += target.execute(statement).rowcount
+                    if callable(statement):
+                        statement(target)  # changes rows without withholding any
+                    else:
+                        removed += target.execute(statement).rowcount
             target.commit()
             target.execute("vacuum into ?", (str(copy),))
         yield copy, removed

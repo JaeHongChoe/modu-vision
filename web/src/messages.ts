@@ -2872,6 +2872,8 @@ export const inspection = {
   decisionPart: '부품 직접 확인',
   /** 도우미의 승인 카드로 기록한 판정: 사람의 이름 옆에 붙인다 */
   viaAssistant: (who: string) => `${who} (도우미 승인)`,
+  /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
+  handledStatus: '처리 완료 · 검사하지 못함',
   decisionPending: '확정 대기',
   decisionReturned: '두 사람 확인에서 의견이 갈려 재검 대기',
   decisionRecheck: '재검토 필요',
@@ -2890,6 +2892,20 @@ export const inspection = {
     too_large: '사진이 너무 커서 판정하지 못했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다.',
     unreadable: '사진을 열 수 없습니다.',
+    replaced_before_inspection:
+      '검사하기 전에 같은 이름의 새 사진으로 바뀌어 이 사진을 검사하지 못했습니다.',
+    removed_before_inspection:
+      '검사하기 전에 폴더에서 사진이 없어져 이 사진을 검사하지 못했습니다.',
+    stopped_before_inspection:
+      '검사 전에 중지되었습니다. 모델이 판정하지 않은 사진이므로 사람이 판정합니다.',
+    stopped_without_copy:
+      '검사 전에 중지되었습니다. 보관한 사진이 없어 이 사진을 검사하지 못했습니다.',
+    kept_photo_unused:
+      '보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
+    model_files_changed:
+      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
+    model_files_unconfirmed:
+      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 이 사진을 재검으로 보냈습니다.',
     unverified_empty_detection: '불량이 없다고 확인할 근거가 부족해 재검으로 보냈습니다.',
@@ -3141,6 +3157,10 @@ export const patch = {
   scoreHint:
     '사진 점수는 불량이 의심되는 정도입니다. 점수가 높을수록 불량에 가깝습니다. 판정에는 반올림 전 점수를 사용합니다.',
   reasons: {
+    model_files_changed:
+      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
+    model_files_unconfirmed:
+      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 재검으로 판정했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다. 원본을 직접 확인하십시오.',

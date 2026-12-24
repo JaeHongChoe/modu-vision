@@ -62,7 +62,7 @@ PARTS = (
         "expertFlags", "defectBook",
     })),
     ("models", "모델과 작업 기록", frozenset({
-        "jobs", "activeModelId", "designationHistory", "designationRemoval", "keepRecentModels",
+        "jobs", "activeModelId", "designationHistory", "designationRemoval", "keepRecentModels", "modelFiles",
         "calibrations", "calibrationHistory", "enhancementRecipe",
     })),
     ("criterion", "판정 기준", frozenset({

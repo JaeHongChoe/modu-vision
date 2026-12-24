@@ -15,6 +15,8 @@ from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 
 def test_detection_box_exactly_at_the_review_floor_goes_to_review():
     # Fault: `confidence >= floor` weakened to `>`; a box scored exactly at the floor then passed as OK.
@@ -733,9 +735,7 @@ def test_a_line_pass_whose_score_cannot_count_as_field_evidence_is_held_under_a_
 def test_a_replayed_line_pass_of_a_model_no_longer_designated_is_refused(server, monkeypatch, tmp_path):  # noqa: F811
     # Fault: a repeated line request (same request key) returned the stored pass without checking that its model
     # is still the operating model; after the model was replaced the client received the old pass again.
-    import pytest
-
-    from backend.api.v2.errors import ApiV2Error
+    # The resend is answered re-check with the reason (2026-12-22: HTTP 200, no error for a request that is in order).
     from backend.tests.test_api_v2 import png
     from backend.tests.test_hold_reasons_across_paths import _prepare
     from backend.tests.test_operating_model import mark_designated
@@ -744,9 +744,7 @@ def test_a_replayed_line_pass_of_a_model_no_longer_designated_is_refused(server,
     assert _line(app, pid, project, "operating", png(), "repeat-1") == ("합격", "OK")
     assert _line(app, pid, project, "operating", png(), "repeat-1") == ("합격", "OK")
     mark_designated(app.state.project_dir, pid, "job_replacement")
-    with pytest.raises(ApiV2Error) as refused:
-        _line(app, pid, project, "operating", png(), "repeat-1")
-    assert refused.value.status == 409 and refused.value.code == "model_not_designated"
+    assert _line(app, pid, project, "operating", png(), "repeat-1") == ("재검", "model_not_designated")
 
 
 def test_a_line_audit_sample_is_reviewed_even_when_an_earlier_decision_exists(server, monkeypatch):  # noqa: F811
@@ -774,7 +772,8 @@ def test_a_line_audit_sample_is_reviewed_even_when_an_earlier_decision_exists(se
                 overrideHistory=[], policy={"fieldConfig": {"modelId": "m"}}, regions=[], reasons=["operator_decision"],
                 verdict="합격", fieldScoreValid=True, wouldPass=True, modelVerdict="OK", decisionSourceRun="old",
                 carriedDecision={"decision": "OK", "sourceRun": "old"}, regionDecisions=[])
-    line_inference.record_line(project, item, data=data)
+    line_inference.record_line(project, item, data=data,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     assert item["verdict"] == "재검" and item["reasons"] == ["audit_sample"]
     assert item["decisionSourceRun"] is None and item["carriedDecision"] is None
     assert item["fieldAssignment"]["automaticPass"] is False
@@ -961,7 +960,8 @@ def test_a_line_recheck_claimed_while_a_confirmation_waits_cannot_be_confirmed_o
     line_inference.record_line(project, dict(
         decisionId="a", source="api", project=pid, time="2025-02-01T00:00:00+00:00", modelId="m", modelVersion=None,
         policyVersion=None, name="part.png", photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={},
-        regions=[], reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data)
+        regions=[], reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data,
+                               region_revision=None, wait_limit=None, deadline=None, answering=False)
     path = base + "/line-decisions/a/confirmation"
     resolve = routes._project
 

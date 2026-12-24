@@ -29,6 +29,7 @@ from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evalu
 )
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+from backend.tests.test_operating_model import stand_in_weights
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_enumeration import _copy, _people, _put_back
 
@@ -435,6 +436,7 @@ def a_stopped_copy(floor, monkeypatch, run, visible):
     with monkeypatch.context() as patch:
         patch.setattr(inspection.os, "rename", stopped)
         patch.setattr(inspection, "_publication_stopped", lambda *args: None)
+        patch.setattr(inspection.shutil, "rmtree", lambda *args, **kwargs: None)   # a stop leaves the staged folder as well
         try:
             floor.api.post(run + "/copy", json={"folder": "sorted"})
         except OSError:
@@ -642,6 +644,7 @@ def test_a_pass_that_was_taken_from_the_pass_folder_and_rejected_later_is_report
 
 
 def another_operating_model(floor):
+    stand_in_weights(floor.project, "second")
     with store.transaction(floor.project) as state:
         store.add_job(state, "second", "training", last_state="done")
     floor.api.put(floor.base + "/models/second/active", json=dict(reason="모델 교체")).raise_for_status()
@@ -787,7 +790,7 @@ def a_line_reject_after_the_inspection_was_deleted(floor, part):
         decisionId="line-1", source="api", project=floor.project["id"], time="2026-12-23T00:00:00+00:00", modelId="model",
         modelVersion=None, policyVersion=None, name="line.png", photoHash=hashlib.sha256(data).hexdigest(),
         overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict=REVIEW, fieldScoreValid=True,
-        modelVerdict="REVIEW"), data=data)
+        modelVerdict="REVIEW"), data=data, region_revision=None, wait_limit=None, deadline=None, answering=False)
     floor.other.put(floor.base + "/line-decisions/line-1/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
 
 

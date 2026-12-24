@@ -25,12 +25,14 @@ from backend.api.v2 import carried, inspection, live_copies
 from backend.tests.photo_shown import keep_line_photo, look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import (
-    earlier_runs, forget_index, ledger, legacy, other, photo, run_id, three_runs, trends)
-from backend.tests.test_crosscheck_paths import line_pass, returns, stop, until, watching  # noqa: F401  (fixture)
+    as_an_earlier_release_answered, earlier_runs, forget_index, ledger, legacy, other, photo, run_id, three_runs, trends)
+from backend.tests.test_crosscheck_paths import line_pass, returns, sent_by_the_only_line, stop, until, watching  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, disagree, goodbad, held_pass, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 # ------------------------------------------------------------------ RV-1: restore of a backup taken while people work
@@ -144,6 +146,7 @@ def test_line_resend_does_not_answer_pass_after_a_person_rejected_the_same_photo
     summary = terminal(api, run)
     assert decide(api, run, summary, 1, "NG", 0, override=True).status_code == 200
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
 
     def send(request_key):
         return api.post(base + "/models/operating/infer", files={"file": ("part.png", data, "image/png")},
@@ -558,9 +561,9 @@ def test_a_withdrawn_line_pass_waits_for_a_person_is_announced_and_leaves_the_se
     with monkeypatch.context() as earlier:
         # C1 (round 6; adjusted by the worker): no pass is carried now. The line pass is answered as an earlier
         # release answered it; what follows is this release's handling of such a record.
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         answer = send().json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
+    assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(first)
     assert api.get(base + "/operations-status").json()["withdrawnLinePasses"] is None
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     record = ledger(api, base)[answer["decisionId"]]
@@ -581,9 +584,11 @@ def test_a_withdrawn_line_pass_waits_for_a_person_is_announced_and_leaves_the_se
     assert len(notices) == 1 and notices[0]["decisionId"] == answer["decisionId"], sent
     assert [body["decisionId"] for body in mailed if body["type"] == "line_pass_withdrawn"] == [answer["decisionId"]]
     assert cached["verdict"] == "합격"  # the answer the line received is kept as it was sent
-    # The line sends the same request again: it is told to submit the photo anew, never answered as a pass.
+    # The line sends the same request again: it is answered re-check with the reason, never as a pass (2026-12-22: a line
+    # needs no error path to send a part to re-check).
     resent = send()
-    assert resent.status_code == 409 and resent.json()["code"] == "source_decision_changed", resent.text
+    assert resent.status_code == 200, resent.text
+    assert (resent.json()["verdict"], resent.json()["reasons"]) == ("재검", ["source_decision_changed"]), resent.text
     # It is in the review queue with its photo, and a person's decision settles it.
     item, = [entry for entry in api.get(base + "/review").json()["items"] if answer["decisionId"] in entry["id"]]
     assert item["kind"] == "line"
@@ -689,6 +694,7 @@ def test_a_move_that_runs_out_of_time_is_recorded_as_waiting_and_finished_by_the
     assert time.monotonic() - began < 2 and copies() == {"합격": ["a.png"]}
     released.set()  # the folder answers again; the move that was stuck in it now completes
     until(lambda: copies() == {"불합격": ["a.png"]})   # adjusted: a reject is in 불합격
+    until(lambda: not any(move.is_alive() for move in live_copies._stuck.values()))  # it ends after the flush of the drive
     live_copies._retry_at.clear()
     live_copies.retry_waiting(project)
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
@@ -750,6 +756,7 @@ def carried_line_pass(project, monkeypatch, first, data, decision_id):
     """A line answer, under open field evidence, that passed the part by repeating the person's pass in ``first``."""
     from backend.api.v2 import designation, field_evidence, line_inference, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -765,10 +772,13 @@ def carried_line_pass(project, monkeypatch, first, data, decision_id):
                 reasons=["operator_decision"], verdict="합격", fieldScoreValid=True, wouldPass=True,
                 modelVerdict="OK", score=.99, decisionSourceRun=run_id(first),
                 carriedDecision=dict(sourceRun=run_id(first), decision="OK", reviewer=None, reviewedAt=None),
-                carriedCheck=dict(pixels=source[2], fingerprint=source[8], name="part.png"))
+                carriedCheck=dict(pixels=source[2], fingerprint=source[8], name="part.png"),
+                **judged_by(project, "model"))
     state = store.metadata(project)[0]
     line_inference.record_line(project, item, data=data, normal_revision=state.get("normalRevision", 0),
-                               rule_revision=state.get("passRuleRevision", 0))
+                               rule_revision=state.get("passRuleRevision", 0),
+                               region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,
+                               answering=False)
     return item
 
 
@@ -845,10 +855,10 @@ def test_a_carried_line_pass_from_before_the_upgrade_is_not_left_a_pass_when_its
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     with monkeypatch.context() as earlier:
         # C1 (round 6; adjusted by the worker): the line pass is answered as an earlier release answered it.
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                           headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"}).json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
+    assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(first)
     # What an installation of the earlier version holds: the record names the original inspection, the person
     # and the time of the decision, but nothing tracks it as a repeat.
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -879,6 +889,7 @@ def test_a_resend_answered_review_because_of_a_reject_is_not_counted_as_a_pass(t
     summary = terminal(api, run)
     assert decide(api, run, summary, 1, "NG", 0, override=True).status_code == 200  # a person: defective
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
     resent = api.post(base + "/models/operating/infer", files={"file": ("part.png", data, "image/png")},
                       headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"})
     assert resent.status_code == 200 and resent.json()["verdict"] == "재검", resent.text  # the line is told: review
@@ -1308,10 +1319,10 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         name, data = (("part0.png", png(dot=0)) if number == 0 else (f"other{number}.png", png(dot=10 + number)))
         with monkeypatch.context() as earlier:
             # C1 (round 6; adjusted by the worker): the line passes are answered as an earlier release answered them.
-            earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+            as_an_earlier_release_answered(earlier)
             answer = api.post(base + "/models/operating/infer", files={"file": (name, data, "image/png")},
                               headers={"Authorization": "Bearer " + key, "Idempotency-Key": f"part-{number}"}).json()
-        assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer
+        assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(run), answer
         answers.append(answer["decisionId"])
     # What an installation of the earlier version holds: nothing follows these passes. Since then the second
     # one's original was reversed, and the third record no longer says who decided its original.

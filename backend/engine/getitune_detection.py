@@ -12,13 +12,15 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from backend.engine import model_files
 from backend.engine.checkpoint_paths import trusted_job_dir
-
 
 from backend.engine.getitune_portable import detect, iou, rect, MAX_BOXES
 
 
 class Detector:
+    files = None  # model_files.ModelFiles once bound
+
     def __init__(self, project, model_id):
         models = Path(project["models_dir"]).resolve()
         root = trusted_job_dir(model_id, project_models_dir=models)
@@ -29,12 +31,14 @@ class Detector:
                 raise ValueError("모델 파일을 확인하십시오.")
         self.root = root
         self.project = project
-        self.meta = json.loads((root / "model_meta.json").read_text(encoding='utf-8'))
+        self.meta = model_files.settings(root / "model_meta.json")
 
     @property
     def overflow_score(self):
-        """The overflow score of the last photo this thread predicted: line photos may share one detector."""
-        return getattr(self._calls(), "overflow_score", None)
+        """The overflow score of the last photo this thread predicted: line photos may share one detector.
+
+        AttributeError where this thread predicted none: None means "within the box limit", which nobody checked."""
+        return self._calls().overflow_score
 
     @overflow_score.setter
     def overflow_score(self, value):
@@ -42,6 +46,15 @@ class Detector:
 
     def _calls(self):
         return self.__dict__.setdefault("_per_thread", threading.local())
+
+    def load_files(self, files):
+        """Judge from these bytes only: the settings and every session are taken from them now."""
+        from .enhancement_runtime import from_files
+        self.meta = files.json("model_meta.json")
+        self.session = files.session("detector.onnx")
+        if "orientation.onnx" in files:
+            self.orientation = files.session("orientation.onnx")
+        self.enhancement = from_files(files, self.meta)
 
     @cached_property
     def session(self):
@@ -72,29 +85,58 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
-    def saved_evaluation(self, override=None, *, keep=True):
+    def saved_evaluation(self, override=None, *, finish=False):
+        """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
+        written once, before the model is designated, and never again while the model is the operating one. For
+        another threshold setting the counts that decide are kept in the project record (``model_binding``). A
+        reading for the assistant measures and keeps nothing (``read_form``)."""
+        from backend.api.v2 import model_binding, read_form, store
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
-        path = self.root / "detection_evaluation.json"
-        if cutoff != detection_threshold(self.meta):
-            path = self.root / "detection_evaluation_override.json"
+        own = cutoff == detection_threshold(self.meta)
+        path = self.root / ("detection_evaluation.json" if own else "detection_evaluation_override.json")
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
+
+        def valid(text):
+            saved = json.loads(text) if text is not None else {}
+            return saved if saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff else None
+
+        files = model_files.bundle(self.root)
+        if files is not None:
+            if own:
+                # Nothing that was evaluated counts as nothing found: it opens no pass.
+                return valid(model_files.stored(path)) or dict(
+                    countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
+            if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
+                return kept
         if path.is_file():
-            saved = json.loads(path.read_text(encoding="utf-8"))
-            if saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff:
+            if saved := valid(path.read_text(encoding="utf-8")):
                 return saved
         result = self.evaluate(cutoff)
-        if not keep:
+        if read_form.active() or own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name):
             return result
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(result, stream, ensure_ascii=False)
+            if own:
+                try:
+                    os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
+                    return result
+                except FileExistsError:
+                    if saved := valid(path.read_text(encoding="utf-8")):
+                        return saved
+                except OSError:
+                    pass  # a file system without links
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
         return result
+
+    def finish_evaluation(self):
+        """The evaluation at the model's own threshold, made and kept when there is none yet."""
+        return self.saved_evaluation(finish=True)
 
     def evaluate(self, cutoff=None):
         from backend.api.v2.verdict import detection_threshold

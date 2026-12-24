@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { transcriptFile } from '../src/messages.smallrows';
 import { checkReportThemes } from './report';
 import { expect, test, type Page } from '@playwright/test';
 import { chooseTask, openMoreTasks } from './home';
@@ -134,6 +136,38 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
   await expect(page.getByText('확정한 전사: KA-387699 · LOT 12')).toBeVisible();
   await expect(page.getByText('학습 때 입력한 정답: KA-387600 · LOT 12')).toBeVisible();
   await expect(page.getByText('학습 때 입력한 정답에서 수정했습니다.')).toBeVisible();
+  // 서식은 스프레드시트 프로그램이 UTF-8로 여는 표시로 시작한다
+  const saved = page.waitForEvent('download');
+  await page.getByRole('button', { name: '현재 사진 목록으로 서식 만들기' }).click();
+  const template = readFileSync(await (await saved).path());
+  expect([...template.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  // UTF-8이 아니면 CP949로 읽었다고 알리고, 둘 다 아니면 저장할 형식을 알린다
+  const pickCsv = async (buffer: Buffer) => {
+    const opened = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'CSV 파일 고르기' }).click();
+    await (await opened).setFiles({ name: 't.csv', mimeType: 'text/csv', buffer });
+  };
+  const [head, ...lines] = template.toString('utf8').slice(1).trim().split('\n');
+  const photoId = lines[lines.length - 1]!.split(',')[0]!;
+  const rows = lines.filter((line) => line.startsWith(photoId + ','));
+  // CP949의 '검사 똠'. '똠'은 완성형에 없고 CP949에만 있다
+  const korean = Buffer.from([0xb0, 0xcb, 0xbb, 0xe7, 0x20, 0x8c, 0x63]);
+  await pickCsv(
+    Buffer.concat([
+      Buffer.from(head + '\n'),
+      ...rows.flatMap((line) => {
+        const [id, region, , revision] = line.split(',');
+        return [Buffer.from(`${id},${region},`), korean, Buffer.from(`,${revision}\n`)];
+      }),
+    ]),
+  );
+  await expect(page.getByText(transcriptFile.readAsCp949)).toBeVisible();
+  await expect(page.getByText('사진 1장의 전사를 임시 저장했습니다.')).toBeVisible();
+  await page.locator('#tr-photo').selectOption(photoId);
+  await expect(page.getByLabel('영역 1 전사')).toHaveValue('검사 똠');
+  await pickCsv(Buffer.from([0xff, 0xfe, 0x70, 0x00]));
+  await expect(page.getByText(transcriptFile.unreadable)).toBeVisible();
+  await expect(page.getByText(transcriptFile.readAsCp949)).toHaveCount(0);
   // 잘못된 CSV는 전체를 거절한다
   const csv = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'CSV 파일 고르기' }).click();
@@ -143,10 +177,12 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
   await expect(
     page.getByRole('alert').filter({ hasText: 'photoId,region,text,revision' }),
   ).toBeVisible();
+  await expect(page.getByText(transcriptFile.unreadable)).toHaveCount(0);
 
   // 같은 리더를 폴더 검사에서 쓴다: 영역별 읽은 글자와 문자별 점수
   await page.getByRole('button', { name: '폴더 검사', exact: true }).click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
   await page.getByRole('button', { name: '확인 시작' }).click();

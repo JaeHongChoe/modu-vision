@@ -31,7 +31,7 @@ export interface Opinion {
   exactLine?: string;
 }
 
-export { isProcessingFailed } from './inspection';
+export { isProcessingFailed, isWithoutPhoto } from './inspection';
 
 /** 서버가 준 값만으로 모델의 판단을 읽는다. 종류 분류(분류 모드)는 합격·불합격이 아니므로 다루지 않는다. */
 export function modelOpinion(

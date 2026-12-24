@@ -43,7 +43,7 @@ test.describe('검출 결과 (실데이터 모양)', () => {
       '검증 불량 사진 19장 중 16장에서 실제 불량 위치를 찾았습니다',
     );
     await expect(reliable(page)).toContainText('검증 불량 사진 19장 중 16장');
-    await expect(unreliable(page)).toContainText('불량 62곳 중 35곳을 찾았습니다');
+    await expect(unreliable(page)).toContainText('불량 62곳 중 35곳을 찾았습니다 (56.4%)');
     await expect(reliable(page)).not.toContainText('정답과 짝이 맞지 않은 박스');
     await expect(unreliable(page)).toContainText(
       '정답과 짝이 맞지 않은 박스가 15개 있습니다. 같은 불량을 중복으로 표시한 경우도 포함합니다.',
@@ -81,6 +81,7 @@ test.describe('영역 분할 결과 (실데이터 모양)', () => {
 async function inspectFromServerFolder(page: Page, project: string, scene: string) {
   await page.goto(`/p/${project}/operate/inspect?fake=fast&record=${scene}`);
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
   await page
@@ -108,10 +109,12 @@ test('검사 금지인 모델은 검사 시작 화면에서 시작하지 못한�
       .filter({ hasText: '불량 위치를 충분히 찾지 못한 모델이라 검사를 시작할 수 없습니다' }),
   ).toBeVisible();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeDisabled();
   // 실시간 검사 입구도 두지 않는다
   await expect(page.getByRole('button', { name: /실시간 검사/ })).toHaveCount(0);
   await page.goto('/p/sample-detection/operate/inspect/watch?fake=fast&record=dense-poor');
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await expect(page.getByText('이 모델로는 검사를 시작할 수 없습니다')).toBeVisible();
   await expect(page.getByRole('button', { name: '실시간 검사 시작' })).toBeDisabled();
   // 승인된 사전 학습 파일 없이 학습한 모델도 같다 (분할)
@@ -122,10 +125,12 @@ test('검사 금지인 모델은 검사 시작 화면에서 시작하지 못한�
     }),
   ).toBeVisible();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeDisabled();
   // 위치만 약한 모델은 시작할 수 있다
   await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeEnabled();
 });
 

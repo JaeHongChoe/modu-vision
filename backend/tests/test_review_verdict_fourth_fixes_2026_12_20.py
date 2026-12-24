@@ -3,15 +3,19 @@ reproductions: RV4-5 where the earlier version's data still names what the line 
 widened enumeration found (RV4-6), and X2 on the same evidence."""
 from __future__ import annotations
 
+import pytest
+
 import json
 
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
-from backend.tests.test_carried_decisions import photo, run_id
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered, photo, run_id
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, passed, stand_in, terminal, upload
 from backend.tests.test_review_verdict_fourth_2026_12_19 import restart, stored
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_its_first_answer(team, monkeypatch):  # noqa: F811
@@ -25,10 +29,10 @@ def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_it
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     with monkeypatch.context() as earlier:
         # C1 (round 6; adjusted by the worker): the line pass is answered as an earlier release answered it.
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                           headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-0"}).json()
-    assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer
+    assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(run), answer
     identifier = answer["decisionId"]
     # As the earlier version left the record after one person confirmed the pass (RV4-5): no link to what it
     # repeated, no line_copies row. The first answer kept for the request key still names it.

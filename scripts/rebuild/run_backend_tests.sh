@@ -3,6 +3,14 @@
 # Requires $VISION_AI_PYTHON and $TMPDIR. Root node_modules must exist
 # in the checkout (ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci) because a few backend tests load TypeScript.
 set -eu
+# This is the gate's run, so it never starts with a switch for iteration runs (backend/tests/iteration_switches.py).
+# When --shipped-release exists, that run is the gate's, and this check belongs to it alone.
+for name in MV_TEST_NO_FSYNC MV_TEST_ONE_API_DESCRIPTION; do
+  case ${!name:-0} in
+    0) ;;
+    *) echo "$name is set: this is a qualification run, which runs without the switches for iteration runs; unset it." >&2; exit 64 ;;
+  esac
+done
 export LC_ALL=C.UTF-8 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 unset MODU_TEST_DATA_DIR
 out=$(mktemp -d "${TMPDIR:?}/full-suite.XXXXXXXX")

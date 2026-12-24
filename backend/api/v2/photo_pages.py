@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 
 from . import legacy_inputs, read_form, review_claims, store
@@ -61,36 +62,76 @@ def next_revision(db, body):
 
 
 def created(db):
-    """Whether the catalogue is complete. Its row in ``meta`` is the last thing the creating transaction writes, so
-    a file without it (just opened, or left by an interrupted start of an earlier version) is not a catalogue yet."""
+    """Whether the catalogue has its row in ``meta``. The creating transaction writes it last, so a file without it (just
+    opened, or left by an interrupted start of an earlier version) is not a catalogue yet."""
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
                 and db.execute("SELECT 1 FROM meta").fetchone())
 
 
+def complete(db):
+    """Whether every table exists and the first row is in. `pending_jobs` is the last thing SCHEMA creates."""
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='pending_jobs'").fetchone() and created(db))
+
+
+WAIT_SECONDS = 30
+
+
+def upgrade(db, done, make, script=""):
+    """Carry out a step of the catalogue's creation or upgrade in one transaction, unless another connection has.
+
+    It never takes the project lock. The order is project lock, ledger, catalogue: whoever opens the catalogue may
+    hold the ledger already, and the owner of the project lock may be waiting for that ledger, or for a thread that
+    opens the catalogue. The transaction alone keeps two connections apart. Whoever holds it may be past this step
+    and wait for the ledger too, so the step is looked at again between short waits.
+    """
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not done():
+        db.execute("PRAGMA busy_timeout=50")
+        try:
+            db.executescript("BEGIN IMMEDIATE;" + script)
+        except sqlite3.OperationalError as error:
+            if db.in_transaction or "locked" not in str(error) or time.monotonic() > deadline:
+                raise
+            continue
+        finally:
+            db.execute(f"PRAGMA busy_timeout={WAIT_SECONDS * 1000}")
+        with db:
+            if not done():
+                make()
+        return
+
+
 def create(db, project):
-    """Make the tables, take over the earlier records and mark the catalogue complete, in one transaction."""
-    with store.project_lock(project), db:
-        db.execute("BEGIN IMMEDIATE")
-        if created(db):
-            return
-        for statement in SCHEMA.split(";"):
-            if statement.strip():
-                db.execute(statement)
+    """Create and fill the catalogue in one transaction, so that nobody ever opens part of one.
+
+    Versions that created it statement by statement left part of one behind when the process stopped in between.
+    Such a catalogue is completed here, and one from before the revision triggers gets them. An existing first row
+    is never replaced.
+    """
+    def fill():
         replace(db, project, store.read_legacy(project))
+
+    upgrade(db, lambda: complete(db) and counts_writes(db), fill, SCHEMA + REVISION_SCHEMA)
 
 
 @contextmanager
 def preview_connection(project):
     """The stored catalogue as it is, read-only, with missing work tables local to this connection. What a card or a
-    tool result states is read through ``connection``, which also gives an older catalogue its current shape."""
+    tool result states is read through ``connection``, which also gives an older catalogue its current shape. One that
+    nobody has finished is refused here: read as it is, it would be a project without photos."""
+    with _stored(project) as db:
+        if not complete(db):
+            raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
+        yield db
+
+
+@contextmanager
+def _stored(project):
     from . import photo_tags, photo_work
     path = store.v2_dir(project) / "catalog.sqlite"
     db = sqlite3.connect(read_form.uri(path) if path.exists() else ":memory:", uri=True, factory=read_form.Reading)
     try:
-        if not created(db):
-            # Nobody has finished the catalogue. The earlier records it will be made from are what stands.
-            db.close()
-            db = sqlite3.connect(":memory:", uri=True, factory=read_form.Reading)
+        if not path.exists():
             db.executescript(SCHEMA)
             replace(db, project, store.read_legacy(project))
             db.commit()
@@ -109,10 +150,10 @@ def preview_connection(project):
 @contextmanager
 def arranged_connection(project):
     """The catalogue as the next write will find it. An older one is brought to its current shape, and the splits that
-    an import left open are arranged, in a private copy. A card states and binds that, and the file stays as it was."""
-    with preview_connection(project) as db:
-        state, _ = metadata(db)
-        if repaired(db, project) and not state.get("partitionsPending"):
+    an import left open are arranged, in a private copy. One that nobody has finished is finished there from the
+    earlier records, as the next write will do. A card states and binds that, and the file stays as it was."""
+    with _stored(project) as db:
+        if repaired(db, project) and not metadata(db)[0].get("partitionsPending"):
             yield db
             return
         with closing(sqlite3.connect("", uri=True, factory=read_form.Reading)) as copy:
@@ -139,10 +180,8 @@ def connection(project):
         with arranged_connection(project) as db:
             yield db
         return
-    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
+    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=WAIT_SECONDS)
     try:
-        if not created(db):
-            create(db, project)
         repair(db, project)
         store.register_search(db)
         try:
@@ -157,12 +196,11 @@ def connection(project):
 
 
 def repair(db, project):
-    """Bring an older catalogue to the shape that this version reads."""
-    if not counts_writes(db):
-        db.executescript(REVISION_SCHEMA)
+    """Bring a catalogue to the shape that this version reads: made whole first, then each later step of its own."""
+    create(db, project)
     legacy_inputs.ensure_index(db, project)
     if project.get("task") == "detection":
-        ensure_reviewed_boxes(db, project)
+        ensure_reviewed_boxes(db)
 
 
 def counts_writes(db):
@@ -170,7 +208,8 @@ def counts_writes(db):
 
 
 def repaired(db, project):
-    return counts_writes(db) and legacy_inputs.indexed(db) and not (project.get("task") == "detection" and needs_recount(db))
+    return (complete(db) and counts_writes(db) and legacy_inputs.indexed(db)
+            and not (project.get("task") == "detection" and needs_recount(db)))
 
 
 def needs_recount(db):
@@ -178,16 +217,11 @@ def needs_recount(db):
                           AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
 
 
-def ensure_reviewed_boxes(db, project):
+def ensure_reviewed_boxes(db):
     """Repair earlier imports that counted unreviewed boxes toward training."""
     from .detection import readiness_counts
 
-    if not needs_recount(db):
-        return
-    with store.project_lock(project), db:
-        db.execute("BEGIN IMMEDIATE")
-        if not needs_recount(db):
-            return
+    def recount():
         counts = json.loads(db.execute("SELECT counts FROM meta").fetchone()[0])
         reviewed = dict.fromkeys(counts["boxesPerClass"], 0)
         reviewed.update(db.execute("""
@@ -199,6 +233,8 @@ def ensure_reviewed_boxes(db, project):
         counts["reviewedBoxesPerClass"] = reviewed
         counts.update(readiness_counts(counts["reviewed"], reviewed))
         db.execute("UPDATE meta SET counts=?", (json.dumps(counts),))
+
+    upgrade(db, lambda: not needs_recount(db), recount)
 
 
 def insert_photos(db, photos):

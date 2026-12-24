@@ -68,9 +68,20 @@ def save_encoded_mask(project_root, model_id, png, size):
 def _store_mask(project_root, model_id, data):
     key = hashlib.sha256(data).hexdigest()
     path = mask_path(project_root, model_id, key)
-    if not path.is_file():
+    if not path.is_file() or path.read_bytes() != data:
         write(path, data)
     return key
+
+
+def read_intact(path, key):
+    """The bytes of a stored map, or None when they are gone or are no longer the ones its key names.
+
+    ``key`` is the start of the SHA-256 of the map. A changed map is not shown; the next photo that draws the same
+    map stores it again."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    data = path.read_bytes()
+    return data if hashlib.sha256(data).hexdigest().startswith(key) else None
 
 
 # One global budget for classification maps. The first hash matches model_cache_files.
