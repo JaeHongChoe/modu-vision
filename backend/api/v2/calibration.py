@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 import uuid
@@ -239,7 +240,7 @@ def _conflict_details(db, directory, state, samples):
                 root = directory / "inspections" / run
                 path = root / "run.sqlite"
                 link = (not root.parent.is_symlink() and not root.is_symlink()
-                        and not path.is_symlink() and path.is_file())
+                        and not os.path.islink(path) and store.file_there(path))
             name = item.get("name")
             records.append(dict(name=re.split(r"[/\\]", name)[-1] if isinstance(name, str) else None,
                                 verdict=item["humanVerdict"], prediction=item["prediction"], score=item["score"],

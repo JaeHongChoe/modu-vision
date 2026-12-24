@@ -8,19 +8,22 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import (carried, decision_records, field_evidence, inspection, live_copies, operations_status,
+from backend.api.v2 import (carried, decision_records, field_evidence, inspection, lifecycle, live_copies, operations_status,
                             photo_pages, store, unstarted)
+from backend.tests.test_acceptance_route_matrix import served
 from backend.tests.test_carried_decisions import photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW
 from backend.tests.test_crosscheck_paths import shade, until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     allow_exception, model_pass, stand_in, stored_evaluation_pass,
 )
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_one_project_stops_no_start_2026_12_23 import plant  # noqa: F401  (fixture)
 from backend.tests.test_record_recovery_2026_12_23 import answer
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login, team  # noqa: F401  (fixture)
@@ -543,3 +546,81 @@ def test_the_log_has_what_a_comparison_raised_after_the_start_stopped_waiting_fo
         thread.join(30)
     said, = [record for record in plant.caplog.records if "comparison" in record.getMessage()]
     assert said.exc_info[1] is thread.failure
+
+
+# ---------------------------------------------------------------- every list and summary, for everybody
+
+def everywhere(part, model, neighbour):
+    """The addresses of every list and summary of this project, with what the screens ask of them."""
+    now = datetime.now(timezone.utc)
+    day = f"start={(now - timedelta(days=1)).isoformat()}&end={(now + timedelta(days=1)).isoformat()}".replace("+", "%2B")
+    routes = {part.base + path.partition("{project_id}")[2] for method, path, _ in served(part.app)
+              if method == "GET" and re.fullmatch(r"/api/v2/projects/\{project_id\}[^{]*", path)}
+    assert {part.base + path for path in ("/review", "/inspections", "/operations-status", "/decisions", "/operation-trends",
+                                          "/operation-day", "/decision-search", "/disk-usage", "/review/disagreements")} <= routes
+    review = [f"/review?limit=100&{one}" for one in (
+        "summary=true", "summary=true&includeOtherProjects=true", "includeClaimed=true", "summary=true&kind=second&source=inspection",
+        *("kind=" + kind for kind in ("inspection", "blocked", "second", "line", "photo", "expert", "proposal")))]
+    more = ("/decision-summary?" + day, "/decision-search?verdict=합격", "/decision-search?verdict=재검", "/decision-search?q=part",
+            "/review/settings/raise?percent=0", f"/models/{model}/calibration", f"/models/{model}/designation-preview")
+    return ["/api/v2/home", "/api/v2/projects", neighbour, *(neighbour + path for path in ("/photos", "/rows", "/results.csv")),
+            *sorted(routes), *(part.base + path for path in (*review, *more))]
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_an_inspection_that_does_not_open_keeps_no_list_from_anybody(plant, member, way):  # noqa: F811
+    """Three photos of one inspection: one waits, a person rejected one and passed one. Whoever could read a list goes on
+    reading it, the photos are a pass in none, and the inspection is named."""
+    odd, client = plant.odd, plant.client
+    odd.app = plant.app
+    run, _ = inspect(client, odd.base, ("waits.png", 150), ("reject.png", 165), ("pass.png", 180))
+    percent(client, odd.base, 100)
+    answer(client, run, "NG", 2).raise_for_status()
+    answer(client, run, "OK", 3).raise_for_status()
+    user = next(one["id"] for one in plant.app.state.accounts.users() if one["username"] == "neighbour")
+    name, model = run_id(run), json.loads(spec_of(odd.project, run))["modelId"]
+    readers = {}
+    for role in ("admin", "manager", "inspector", "viewer"):
+        if role != "admin":
+            client.put(odd.base + "/access/assignment", json=dict(userId=user, role=role)).raise_for_status()
+        who = client if role == "admin" else member
+        readers[role] = {path: who.get(path).status_code for path in everywhere(odd, model, odd.run)}
+        assert not [path for path, code in readers[role].items() if code >= 500], readers[role]
+        assert 200 in readers[role].values()
+
+    def waiting():
+        rows = client.get(odd.base + "/review?limit=100").raise_for_status().json()["items"]
+        return sorted(row["id"] for row in rows if row.get("run") == name)
+
+    listed = waiting()
+    assert f"inspection/{name}-1" in listed, listed
+    back = way(inspection.home(odd.project) / name / "run.sqlite")
+    try:
+        for role in readers:
+            if role != "admin":
+                client.put(odd.base + "/access/assignment", json=dict(userId=user, role=role)).raise_for_status()
+            who = client if role == "admin" else member
+            for path, before in readers[role].items():
+                answered = who.get(path)
+                assert answered.status_code == before, (role, path, answered.text[:300])
+            for path in ("/review?limit=100", "/review?limit=100&includeClaimed=true"):
+                rows = who.get(odd.base + path)
+                assert rows.status_code != 200 or not [row for row in rows.json()["items"] if row.get("run") == name], path
+        book = {row["decisionId"]: row["verdict"] for row in client.get(odd.base + "/decisions?limit=100").json()["items"]}
+        assert [book[f"{name}-{pid}"] for pid in (1, 2, 3)] == [REVIEW, "불합격", REVIEW]
+        found = client.get(odd.base + "/decision-search?verdict=합격").json()["items"]
+        assert not [row for row in found if row["decisionId"].startswith(name)]
+        assert name in lifecycle.references(odd.project, store.read_state(odd.project), "another-model")
+        until(lambda: isinstance(stopped_now(plant, odd), dict), 30)
+        said, home = plant.stopped(odd, unstarted.INSPECTIONS)
+        assert said["inspections"] == [name] and {item["name"] for item in home["items"]} == {"Odd", "Other"}
+    finally:
+        back()
+    until(lambda: stopped_now(plant, odd) is None, 30)
+    assert waiting() == listed
+    assert name not in lifecycle.references(odd.project, store.read_state(odd.project), "another-model")
+
+
+def spec_of(project, run):
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        return db.execute("select spec from run").fetchone()[0]

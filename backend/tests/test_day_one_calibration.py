@@ -696,10 +696,12 @@ def _confirm_duplicate(db, identifier, truth, arrived, checked, revision=1):
 
 
 def _reviewed_photo(db, *, at="2026-01-01T00:03:00Z", source="run"):
+    said = dict(pid=1, event="decision", revision=1, previous=None, decision="NG", at=at, actor="first")
+    history = [said, dict(said, event="undo", revision=2, previous="NG", decision=None), dict(said, revision=3)]
     ledger.save(db, dict(decisionId="run-1", time="2026-01-01T00:02:00Z", modelId="model",
                          source=source, runId="run", rowId=1, photoHash="duplicate", name="현장.png",
                          humanVerdict="NG", verdict="불합격", modelVerdict="REVIEW", prediction="defect", score=.95,
-                         overrideHistory=[dict(pid=1, event="decision", revision=3, at=at, actor="first", decision="NG")]))
+                         overrideHistory=history))
 
 
 def _opinion(rev=3, **changes):

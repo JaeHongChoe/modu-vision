@@ -10,6 +10,7 @@ from backend.api.v2 import alert_mail, decision_records, operations_status, stor
 from backend.tests.mail_listener import MailListener, self_signed
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
 from backend.tests.test_operating_model import _project
+from backend.tests.whole_records import drawn
 
 
 def address(name, domain="plant.test"):
@@ -671,7 +672,7 @@ def test_sampled_reject_stop_does_not_clear_when_both_deliveries_finish(summary_
         db.execute("insert into mes.hook values(1,'receiver','unused')")
         for index, verdict in enumerate(("OK", "OK", "NG", "NG")):
             row = dict(decisionId=str(index), project=pid, modelId="current", humanVerdict=verdict,
-                       fieldAssignment=dict(key='["current"]', config=dict(modelId="current"), rejected=True,
+                       fieldAssignment=drawn(key='["current"]', config=dict(modelId="current"), rejected=True,
                                             sampled=True, assignedAt=1), overrideHistory=[{}])
             db.execute("insert into mes.decisions values(?,?,?)", (str(index), "2026-12-14", json.dumps(row)))
             calibration.refresh_safety(db, row)

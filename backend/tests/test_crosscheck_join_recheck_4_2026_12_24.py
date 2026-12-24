@@ -67,7 +67,6 @@ def both_settings(plant, run, change):
     return rows
 
 
-@finding("J4-2 읽지 못한 이력 항목을 하루 집계에서 놓칩니다")
 def test_a_marked_entry_beside_a_readable_decision(plant):
     run = agreed(plant)
     seen = both_settings(plant, run, lambda row: row["overrideHistory"].insert(0, {"event": "unreadable"}))
@@ -75,7 +74,6 @@ def test_a_marked_entry_beside_a_readable_decision(plant):
 
 
 @pytest.mark.parametrize("field", sorted(field_evidence._COUNTED))
-@finding("J4-4 집계에 필요한 배정 필드가 없어도 사진이 합격입니다")
 def test_missing_value_used_by_the_sample(plant, field):
     run = agreed(plant)
     seen = both_settings(plant, run, lambda row: row["fieldAssignment"].pop(field))
@@ -86,7 +84,6 @@ def test_missing_value_used_by_the_sample(plant, field):
     check(seen == [HELD, HELD], seen)
 
 
-@finding("J4-1 유효하지 않은 차수의 합격이 삭제된 검사의 불합격을 끝냅니다")
 def test_deleted_reject_and_a_later_good_without_a_revision(reviewers):
     api, other, base, project = reviewers
     first, second = pair(reviewers)
@@ -105,7 +102,7 @@ def test_deleted_reject_and_a_later_good_without_a_revision(reviewers):
 
 
 @pytest.mark.parametrize("how", ["empty", "wrong kind"])
-@finding("J4-7 삭제된 검사 색인이 사라진 뒤 대조 전까지 불합격을 놓칩니다")
+@finding("J4-7, R91: 삭제된 검사 색인이 사라진 뒤 대조 전까지 불합격을 놓칩니다")
 def test_deleted_word_before_and_after_a_comparison(reviewers, how):
     api, _, base, project = reviewers
     first, second = pair(reviewers)
@@ -122,14 +119,12 @@ def test_deleted_word_before_and_after_a_comparison(reviewers, how):
     check(during == "재검", (during, after))
 
 
-@finding("J4-5 빈 모델 이름만 담긴 배정 키로 합격이 유지됩니다")
 def test_config_holds_a_model_but_no_key_in_it_names_one(plant):
     run = agreed(plant)
     seen = both_settings(plant, run, lambda row: row["fieldAssignment"].update(key='[""]'))
     check(seen == [HELD, HELD], seen)
 
 
-@finding("J4-6 판정 시각을 해석할 수 없어도 이중 확인을 끄면 합격입니다")
 def test_bad_time_with_no_clock_value(plant):
     run = agreed(plant)
     seen = both_settings(plant, run, lambda row: row["overrideHistory"][-1].update(at="not a time"))
@@ -151,8 +146,8 @@ def test_white_space_and_revision(plant):
                 row["overrideHistory"][-1][field] = value
                 write(plant.project, run, row)
                 seen = views(plant, run)
-                if value in ("\u200b", 2 ** 80):
-                    # Not whitespace by str.strip, or a positive integer. A different first word may lack agreement.
+                if value == "\u200b":
+                    # Not whitespace by str.strip. A different first word may lack agreement.
                     if (not setting and seen != PASS) or (setting and not (seen[0] == seen[1] and seen[3:] == HELD[3:])):
                         different.append((setting, field, repr(value), seen))
                 elif seen != HELD:
@@ -160,7 +155,6 @@ def test_white_space_and_revision(plant):
     check(not different, different)
 
 
-@finding("J4-11 음수 차수의 합격 의견도 정산을 뒷받침하는 두 번째 합격입니다")
 def test_good_counted_in_a_settlement_has_a_negative_revision(plant):
     from backend.tests.test_settled_agreement_2026_12_23 import TWO_GOODS
 
@@ -205,7 +199,7 @@ def test_the_inspection_alone_kept_the_history(plant, history):
 
 @pytest.mark.parametrize("cause", [
     "empty", "list", "number", "null", "expired",
-    pytest.param("last instant", marks=finding("J4-8 만료 시각을 계산할 수 없는 배정 때문에 검토 목록을 열 수 없습니다")),
+    "last instant",
 ])
 def test_a_different_person_takes_a_released_claim(plant, cause):
     api, base = plant.manager, plant.base
@@ -236,7 +230,6 @@ def test_a_different_person_takes_a_released_claim(plant, cause):
     check(seen == [200, 200, 200] and owner and owner != previous, (seen, owner == previous))
 
 
-@finding("J4-3 열리지 않는 검사의 보류된 합격이 새 검사에서 재검을 남기지 않습니다")
 def test_what_the_ledger_holds_when_the_file_is_closed(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
     from backend.tests.test_unreadable_evidence_2026_12_23 import PART, SAME_NAME, OTHER, inspect, words
@@ -294,7 +287,7 @@ def test_first_person_renews_before_a_second_person_agrees(plant):
           (before, second, result))
 
 
-@finding("J4-9 검사 요약의 계산 오류에도 백업 복원을 안내합니다")
+@finding("J4-9, R82: 검사 요약의 계산 오류에도 백업 복원을 안내합니다")
 def test_type_error_in_one_inspection_summary(site, monkeypatch):
     from backend.api.v2 import unstarted
 
@@ -467,7 +460,6 @@ def test_queue_when_the_directory_is_closed(site, monkeypatch):
     check(queue == [(run_id(part.run), 1)] and result in (None, "REVIEW"), (queue, result))
 
 
-@finding("J4-10 판정 종류가 빠지면 음수 차수가 허용됩니다")
 def test_decision_whose_event_is_missing(plant):
     run = agreed(plant)
 
@@ -480,7 +472,7 @@ def test_decision_whose_event_is_missing(plant):
     check(seen == [HELD, HELD], seen)
 
 
-@finding("J4-7 세 차례 처리한 뒤에도 원장에 남은 불합격과 다른 합격이 통지됩니다")
+@finding("J4-7, R91: 세 차례 처리한 뒤에도 원장에 남은 불합격과 다른 합격이 통지됩니다")
 def test_deleted_reject_after_three_live_rounds(site, monkeypatch):
     from backend.api.v2 import unstarted
     from backend.tests.test_crosscheck_paths import until

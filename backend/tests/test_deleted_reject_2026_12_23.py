@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import carried, decision_records, line_inference, live_copies, notice_follow, store, verdicts
+from backend.api.v2 import carried, decision_records, line_inference, live_copies, notice_follow, record_recovery, store, verdicts
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.inspection_evidence import pixel_identity
 from backend.tests.test_carried_decisions import ledger, photo, run_id
@@ -20,6 +20,7 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  #
 from backend.tests.test_notice_follow_2026_12_23 import drain
 from backend.tests.test_record_recovery_2026_12_23 import answer, is_pass, is_recheck, key, pair
 from backend.tests.test_team_server import ORIGIN, PASSWORD, login, team  # noqa: F401
+from backend.tests.test_unreadable_evidence_2026_12_23 import inspect
 from backend.tests.test_verdict_enumeration import _copy, _put_back
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
@@ -435,3 +436,109 @@ def test_a_pass_of_a_trial_that_was_deleted_ends_no_reject(floor):
         for body, words in ((good, []), (bad, ["OK"])):
             db.execute("update mes.decisions set body=? where id=?", (json.dumps(body), key(part.run)))
             assert [row[4] for row in carried.words_of(db, part.id, state, "2026-12-23T00:00:00+00:00")] == words
+
+
+NO_NUMBER = {"negative": -1, "zero": 0, "missing": None, "a text": "1", "true": True}
+
+
+def without_its_number(value, place):
+    """What a damaged history says of one entry: its number is no number from 1 on (None: there is none)."""
+    def change(history):
+        entry = {name: said for name, said in history[place].items() if name != "revision"}
+        history[place] = entry if value is None else dict(entry, revision=value)
+        return history
+    return change
+
+
+@pytest.mark.parametrize("value", NO_NUMBER.values(), ids=NO_NUMBER)
+def test_a_good_without_its_number_ends_no_reject_also_below_a_later_decision(reviewers, value):
+    """J4-1. Somebody else decided the record again after the author of the reject: the entry that lost its number is not
+    the one that stands there. The record is a re-check for it, and its good ends nothing: one question for both."""
+    api, other, base, project = reviewers
+    first, second = pair(reviewers)
+    deleted(api, first)
+    third = later(api, base, "third.png")
+    answer(other, second, "OK").raise_for_status()
+    answer(api, second, "OK", override=True).raise_for_status()
+    answer(api, third, "OK").raise_for_status()
+    for run in (second, third):
+        is_pass(api, base, run)
+    history_is(project, second, without_its_number(value, 0))
+    is_recheck(api, base, second, record_recovery.UNMATCHED)
+    is_recheck(api, base, third, CODE)
+    answer(other, third, "OK", override=True).raise_for_status()   # said again where it can be read: that ends the reject
+    is_pass(api, base, third)
+
+
+def test_a_good_the_ledger_does_not_take_ends_no_reject_after_its_own_inspection_was_deleted(reviewers):
+    """The same good, read once more when its inspection is deleted as well (``carried.words_of``)."""
+    api, other, base, project = reviewers
+    first, second = pair(reviewers)
+    deleted(api, first)
+    rejected, = kept_words(project)
+    assert rejected[0] and rejected[1] == "NG"
+    answer(other, second, "OK").raise_for_status()
+    history_is(project, second, without_its_number(-1, -1))
+    deleted(api, second)
+    assert kept_words(project) == [rejected]
+    third = later(api, base, "third.png")
+    answer(api, third, "OK").raise_for_status()
+    for _ in range(2):
+        is_recheck(api, base, third, CODE)
+        _restart(project)
+
+
+def test_a_later_reject_without_its_number_loses_nothing(reviewers):
+    """The author rejects the picture again in a later record, and that entry loses its number: their reject in the deleted
+    inspection stays, and so does the new one, before and after its inspection is deleted too."""
+    api, other, base, project = reviewers
+    first, second = pair(reviewers)
+    deleted(api, first)
+    rejected, = kept_words(project)
+    assert rejected[0] and rejected[1] == "NG"
+    third = later(api, base, "third.png")
+    answer(other, second, "NG").raise_for_status()
+    answer(api, third, "OK").raise_for_status()
+    history_is(project, second, without_its_number(-1, -1))
+    assert ledger(api, base)[key(second)]["verdict"] == REJECT
+    assert ledger(api, base)[key(third)]["verdict"] == REVIEW
+    deleted(api, second)
+    for _ in range(2):
+        assert rejected in kept_words(project)
+        is_recheck(api, base, third, CODE)
+        _restart(project)
+
+
+def test_a_reject_that_only_such_a_good_took_back_stands_when_its_inspection_is_deleted(reviewers):
+    """Both words were given in one inspection. The author can still end the reject with a good that can be read."""
+    api, other, base, project = reviewers
+    first, second = pair(reviewers)
+    answer(other, first, "OK", override=True).raise_for_status()
+    history_is(project, first, without_its_number(-1, -1))
+    deleted(api, first)
+    assert [word for _, word in kept_words(project)] == ["NG"] and kept_words(project)[0][0]
+    answer(api, second, "OK").raise_for_status()
+    for _ in range(2):
+        is_recheck(api, base, second, CODE)
+        _restart(project)
+    third = later(api, base, "third.png")
+    answer(other, third, "OK").raise_for_status()
+    is_pass(api, base, third)
+
+
+def test_a_good_the_ledger_does_not_take_ends_no_reject_of_the_same_file_name(reviewers):
+    """A reject holds every other picture of its name until somebody decides exactly that picture."""
+    api, other, base, project = reviewers
+    rejected, _ = inspect(api, base, ("part.png", 90))
+    answer(other, rejected, "NG").raise_for_status()
+    run, _ = inspect(api, base, ("other.png", 150))
+    answer(api, run, "OK").raise_for_status()
+
+    def word():
+        with decision_records.connection(store.v2_dir(project)) as db:
+            pixels, = db.execute("select pixels from mes.photo_decisions where run=?", (run_id(run),)).fetchone()
+            return carried.standing(db, pixels, "part.png", trial=False, sorting=False, state=store.metadata(project)[0])["kind"]
+
+    assert word() != "reject"
+    history_is(project, run, without_its_number(-1, -1))
+    assert word() == "reject"

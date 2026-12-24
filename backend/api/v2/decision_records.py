@@ -25,8 +25,9 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import alert_retries, field_evidence, field_reviews, notice_body, record_recovery, review_claims, routes, store
+from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store
 from .errors import ApiV2Error
+from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
 from .decision_reasons import DecisionReason, reason_details
 from .display_names import TRIAL_NOTICE, display_zone, model_number, model_reference, saved_model_name
@@ -399,7 +400,6 @@ def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
 
 
 # What a photo's record keeps of each action (``photo_history``): its kind, what it was aimed at, what it says.
-RESTORING = ("undo", "disagreement")   # a last row after which an earlier decision can stand (``checked_entry``)
 # ``sampleUnreadable``: the sample assignment of the photo said nothing any more when the person decided (``derive``).
 ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded", "sampleUnreadable")
 
@@ -427,7 +427,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     digest = previous.get("photoHash")
     if data is not None:
         digest = hashlib.sha256(data).hexdigest()
-    elif not digest and (root / str(pid)).is_file():
+    elif not digest and store.file_there(root / str(pid)):
         with (root / str(pid)).open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
     history, acts = [], {}
@@ -909,13 +909,10 @@ def current_check(row, state):
 
 
 def legible(row):
-    """Can what the present verdict of this record rests on be read: every entry of its history (``shown_history`` marks
-    one that cannot), who gave the good that stands (a category can be called OK), and the sample it was assigned to? A
-    person's reject rests on their word alone, whatever became of the sample (J3-12)."""
-    history = row.get("overrideHistory")
-    return (history is None or isinstance(history, list) and all(
-        isinstance(entry, dict) and entry.get("event") != "unreadable" for entry in history)) and _good_is_signed(
-            row, history) and (row.get("humanVerdict") == "NG" or not sample_unreadable(row))
+    """Can what the present verdict of this record rests on be believed: its whole history and who gave the good that stands
+    (``history_entries``, the one reader of an entry), and the sample it was assigned to? A person's reject rests on their
+    word alone, whatever became of the sample (J3-12)."""
+    return history_entries.legible(row) and (row.get("humanVerdict") == "NG" or not sample_unreadable(row))
 
 
 def unusable(item):
@@ -933,46 +930,8 @@ def sample_unreadable(row):
     return row.get("fieldAssignment") is not None and not field_evidence.complete(row["fieldAssignment"])
 
 
-def _good_is_signed(row, history):
-    """A person's good stands on an entry that says who gave it and, for a decision, which one it was (a number from 1 on:
-    the second person's answer is kept under it) and when. A record without any entry names nobody. (One that repeats
-    another record is asked about elsewhere.)"""
-    if (row.get("humanVerdict") != "OK" or row.get("sorting") or row.get("decisionSourceRun")
-            or row.get("carriedDecision")):
-        return True
-    said = checked_entry(history)
-    return said is not None and _says(said.get("actor")) and (said.get("event") != "decision" or (
-        _says(said.get("at")) and type(said.get("revision")) is int and said["revision"] > 0))
-
-
-def _says(value):
-    return isinstance(value, str) and bool(value.strip())
-
-
-# What ``strip`` takes from a text, for SQLite's ``trim``, which takes only spaces by itself.
-_BLANK = "char(" + ",".join(str(code) for code in range(0x3001) if chr(code).isspace()) + ")"
-
-
-def _is_blank(path):
-    """``_says`` in SQL, the other way round, of a field of the entry ``value``."""
-    return f"(json_type(value,'{path}') is not 'text' or trim(json_extract(value,'{path}'),{_BLANK})='')"
-
-
-# The same for a query over ``mes.decisions``. SQLite 3.45 finds no column of the outer query in the ORDER BY of a
-# subquery ("no such column: body"), so the entry is found by its key.
-ILLEGIBLE = f"""((coalesce(json_type(body,'$.overrideHistory'),'null') not in ('null','array')
-     or json_type(body,'$.overrideHistory')='array' and exists(
-        select 1 from json_each(body,'$.overrideHistory') where type!='object'))
-    or json_extract(body,'$.humanVerdict')='OK' and json_extract(body,'$.sorting') is not 1
-        and json_extract(body,'$.decisionSourceRun') is null
-        and json_extract(body,'$.carriedDecision') is null and coalesce((
-        select {_is_blank('$.actor')} or json_extract(value,'$.event') is 'decision' and (
-                   {_is_blank('$.at')} or json_type(value,'$.revision') is not 'integer' or json_extract(value,'$.revision')<1)
-        from json_each(body,'$.overrideHistory') where type='object' and key=coalesce(
-            case when json_extract(body,'$.overrideHistory[#-1].event') in ('undo','disagreement') then (
-                select max(key) from json_each(body,'$.overrideHistory')
-                where case when type='object' then json_extract(value,'$.stands') end) end,
-            (select max(key) from json_each(body,'$.overrideHistory') where type='object'))),1)
+# The same for a query over ``mes.decisions``: the same function for the history, and the twin of ``complete`` for the sample.
+ILLEGIBLE = f"""({history_entries.UNREAD}
     or json_extract(body,'$.humanVerdict') is not 'NG' and {field_evidence.ODD_ASSIGNMENT})"""
 
 
@@ -985,6 +944,13 @@ def unmatched(row, state):
     ``state``: the project's catalogue state, or a function that reads it."""
     if row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("verdict") not in ("합격", "OK"):
         return False
+    return unsupported(row, state)
+
+
+def unsupported(row, state):
+    """The question of ``unmatched``, whatever the verdict of the record is now: does the ledger itself not let stand what
+    people decided on this inspected photo? No good of such a record ends anybody's reject either (J4-1:
+    ``carried.deleted_reject`` and ``carried.words_of``)."""
     if not legible(row):
         uninterpreted(row)
         return True
@@ -1073,17 +1039,6 @@ def _whole(row):
     return dict(row, decisionId=row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}")
 
 
-def checked_entry(history):
-    """The history entry a second person checks: the person's decision that stands. That is the last entry,
-    or, when the last one let an earlier decision stand, that decision (marked ``stands`` by ``derive``)."""
-    if not history:
-        return None
-    last = history[-1]
-    if isinstance(last, dict) and last.get("event") in RESTORING:
-        return next((event for event in reversed(history) if isinstance(event, dict) and event.get("stands")), last)
-    return last
-
-
 SECOND_CHECK_PENDING = "second_check_pending"
 
 
@@ -1093,7 +1048,8 @@ def unconfirmed_pass(source, run, identifier, prior, carried, latest, human, sta
     if source not in ("run", "watch") or not photo.isdecimal():
         return False
     row = dict(source=source, runId=run or identifier.rpartition("-")[0], rowId=int(photo), decisionSourceRun=prior,
-               carriedDecision=carried, overrideHistory=[latest] if latest else [], humanVerdict=human)
+               carriedDecision=carried, overrideHistory=[latest] if latest else [], humanVerdict=human,
+               **{history_entries.LAST_ONLY: True})
     return current_check(row, state) in review_claims.UNCONFIRMED
 
 

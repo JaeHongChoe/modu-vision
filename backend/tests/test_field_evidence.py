@@ -142,8 +142,11 @@ def test_blocked_catch_points_to_earlier_pending_review(tmp_path):
 def _second_verdict(db, item, state, truth="NG", revision=1):
     item.update(source="watch", rowId=1, humanVerdict=truth,
                 verdict="불합격" if truth == "NG" else "합격")
-    item["overrideHistory"].append(dict(pid=1, event="decision", actor="first", revision=revision,
-                                        decision=truth, at="2026-01-01T00:00:00Z"))
+    history = item["overrideHistory"]
+    said = dict(pid=1, event="decision", actor="first", revision=revision, previous=None, decision=truth, at="2026-01-01T00:00:00Z")
+    while len(history) < revision - 1:   # the number of an entry is its place
+        history.append(dict(said, event="undo", revision=len(history) + 1, previous=truth, decision=None))
+    history.append(said)
     ledger.save(db, item, field_state=state)
 
 

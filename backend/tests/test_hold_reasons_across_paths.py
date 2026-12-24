@@ -18,6 +18,7 @@ from backend.api.v2 import (decision_records, designation, inspection, inspectio
                             localization_gate, operation_trends, store)
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_operating_model import _project, mark_designated
+from backend.tests.whole_records import drawn
 
 MODEL = "job_hold_reasons"
 SOURCES = ["upload", "folder", "watch", "line"]
@@ -118,12 +119,12 @@ def test_trends_count_a_held_pass_candidate_whichever_reason_the_record_carries(
     if reason == "field_confirmation":
         # The older reason did not say what the model thought; the stream assignment does.
         assert operation_trends.fact(item)["held"] == 0
-        item["fieldAssignment"] = dict(key='["m"]', config=dict(modelId="m"), stream="held", wouldPass=True)
+        item["fieldAssignment"] = drawn(key='["m"]', config=dict(modelId="m"), stream="held", wouldPass=True)
     fact = operation_trends.fact(item)
     assert (fact["routed"], fact["would_pass"], fact["held"]) == (1, 1, 1)
     # A reject sampled for a person is review work, not a held pass.
     sampled = dict(item, reasons=["reject_sample"], modelWouldPass=False,
-                   fieldAssignment=dict(key='["m"]', config=dict(modelId="m"), stream="rejected", wouldPass=False,
+                   fieldAssignment=drawn(key='["m"]', config=dict(modelId="m"), stream="rejected", wouldPass=False,
                                         sampled=True))
     assert (operation_trends.fact(sampled)["routed"], operation_trends.fact(sampled)["held"]) == (1, 0)
 
