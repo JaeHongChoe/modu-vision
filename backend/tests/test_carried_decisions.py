@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from backend import team_upgrade_precheck
-from backend.api.v2 import carried, decision_records, store
+from backend.api.v2 import carried, decision_records, line_inference, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, passed, stand_in, terminal, upload)
@@ -181,6 +181,13 @@ def forget_index(project):
         for table in ("photo_decisions", "photo_copies", "carry_pending", "carry_runs", "carry_index"):
             db.execute(f"delete from mes.{table}")
     carried._built.clear()
+
+
+def as_an_earlier_release_answered(earlier):
+    """A line pass that repeats a person's pass, as releases before C1 answered it: no rule against it was asked, when the
+    record was written or at the last look before the answer."""
+    earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+    earlier.setattr(line_inference, "_asked_before_it_leaves", lambda project, answer, **_: answer)
 
 
 def earlier_runs(api, base, monkeypatch):

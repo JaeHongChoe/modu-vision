@@ -7,7 +7,7 @@ import json
 
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
-from backend.tests.test_carried_decisions import photo, run_id
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered, photo, run_id
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, passed, stand_in, terminal, upload
 from backend.tests.test_review_verdict_fourth_2026_12_19 import restart, stored
@@ -25,7 +25,7 @@ def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_it
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     with monkeypatch.context() as earlier:
         # C1 (round 6; adjusted by the worker): the line pass is answered as an earlier release answered it.
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                           headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-0"}).json()
     assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer

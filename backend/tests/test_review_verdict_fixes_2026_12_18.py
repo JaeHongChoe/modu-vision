@@ -24,7 +24,7 @@ from backend import team_upgrade_precheck
 from backend.api.v2 import carried, inspection, live_copies
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import (
-    earlier_runs, forget_index, ledger, legacy, other, photo, run_id, three_runs, trends)
+    as_an_earlier_release_answered, earlier_runs, forget_index, ledger, legacy, other, photo, run_id, three_runs, trends)
 from backend.tests.test_crosscheck_paths import line_pass, returns, stop, until, watching  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -557,7 +557,7 @@ def test_a_withdrawn_line_pass_waits_for_a_person_is_announced_and_leaves_the_se
     with monkeypatch.context() as earlier:
         # C1 (round 6; adjusted by the worker): no pass is carried now. The line pass is answered as an earlier
         # release answered it; what follows is this release's handling of such a record.
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         answer = send().json()
     assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
     assert api.get(base + "/operations-status").json()["withdrawnLinePasses"] is None
@@ -842,7 +842,7 @@ def test_a_carried_line_pass_from_before_the_upgrade_is_not_left_a_pass_when_its
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     with monkeypatch.context() as earlier:
         # C1 (round 6; adjusted by the worker): the line pass is answered as an earlier release answered it.
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         answer = api.post(base + "/models/operating/infer", files={"file": ("part.png", png(dot=0), "image/png")},
                           headers={"Authorization": "Bearer " + key, "Idempotency-Key": "part-1"}).json()
     assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(first)
@@ -1305,7 +1305,7 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         name, data = (("part0.png", png(dot=0)) if number == 0 else (f"other{number}.png", png(dot=10 + number)))
         with monkeypatch.context() as earlier:
             # C1 (round 6; adjusted by the worker): the line passes are answered as an earlier release answered them.
-            earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+            as_an_earlier_release_answered(earlier)
             answer = api.post(base + "/models/operating/infer", files={"file": (name, data, "image/png")},
                               headers={"Authorization": "Bearer " + key, "Idempotency-Key": f"part-{number}"}).json()
         assert answer["verdict"] == "합격" and answer["carriedDecision"]["sourceRun"] == run_id(run), answer

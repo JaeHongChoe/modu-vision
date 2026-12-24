@@ -766,8 +766,9 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
         # Between the record's commit and this answer a person may have decided the record, or the same picture
         # in an inspection or another line record. The first answer is derived exactly as a resend of this
         # request would be (``current_answer``: the record as it stands, and a person's decision on the same
-        # picture anywhere; then every stop of a pass, ``_asked_before_it_leaves``). A pass is answered only when that comparison could be made: when it cannot (a
-        # locked or unreadable ledger), the answer is re-check, never the pass from memory.
+        # picture anywhere; then every stop of a pass, ``_asked_before_it_leaves``). A pass is answered only when that
+        # comparison could be made: when it cannot (a locked or unreadable ledger), the answer is re-check, never the
+        # pass from memory.
         try:
             answer = _asked_before_it_leaves(project, current_answer(project, item, data=data, name=name), resent=False)
         except ApiV2Error:
@@ -777,7 +778,8 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
             return dict(item, verdict="재검", reasons=[UNCONFIRMED_ANSWER],
                         reasonDetails=reason_details([UNCONFIRMED_ANSWER], item.get("fieldAssignment")),
                         decisionSourceRun=None, carriedDecision=None, regionDecisions=[])
-        # A check that only a pass needs before it leaves (an expiry) goes here, on ``answer``; a stop is an entry of ``pass_stops``.
+        # A check that only a pass needs before it leaves (an expiry) goes here, on ``answer``. A stop is an entry of
+        # ``pass_stops``.
         return answer
     return item
 
