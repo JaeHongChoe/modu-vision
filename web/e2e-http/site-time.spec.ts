@@ -101,6 +101,21 @@ async function withNotice(page: Page) {
   });
 }
 
+/** 확인을 기다리는 표본의 기한. 대기 표본이 있을 때만 나오므로 서버의 프로젝트 응답에 더한다. */
+async function withDeadline(page: Page, project: string) {
+  await page.route(`**/api/v2/projects/${project}`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { validationPolicy?: Record<string, unknown> | null };
+    const field = { caught: 0, missed: 0, auditPending: 2, pendingDeadline: Date.parse(AT) / 1000 };
+    const validationPolicy = {
+      missRateUpper95: null,
+      ...body.validationPolicy,
+      fieldEvidence: field,
+    };
+    await route.fulfill({ response, json: { ...body, validationPolicy } });
+  });
+}
+
 test.describe('서버 시계 UTC, 현장 서울, 브라우저 뉴욕', () => {
   let site: SiteServer;
   let seeded: Seeded;
@@ -121,12 +136,19 @@ test.describe('서버 시계 UTC, 현장 서울, 브라우저 뉴욕', () => {
     await expect(page.locator('.session-bar')).toHaveCount(0);
 
     const operate = `${site.url}/p/${seeded.project}/operate`;
+    await withDeadline(page, seeded.project);
     await page.goto(operate);
     const state = page.locator('[aria-labelledby="op-status"]');
     // 모델의 이름에 든 시각과 지정한 시각이 같은 줄에서 같은 시계를 따른다
     await expect
       .poll(async () => (await state.innerText()).split(SITE).length - 1)
       .toBeGreaterThanOrEqual(2);
+    // 기한도 현장의 시각이며, 한 곳만 다른 시계의 이름을 대지 않는다
+    const todo = page.getByRole('region', { name: '지금 할 일' });
+    await expect(todo).toContainText(
+      `표본 확인 대기 부품 2개 · 가장 이른 기한 ${SITE}부품 하나에 여러 사진이`,
+    );
+    await expect(todo).not.toContainText('이 컴퓨터');
     await onlySiteClock(page, '운영 현황');
     await capture(page, 'operation');
 
@@ -212,6 +234,8 @@ for (const [name, zone, sentence] of [
       await expect(tile).toContainText('현장 시간대 · UTC');
       expect(await words(page)).not.toContain('16:08');
       expect(site.log.includes('names no time zone')).toBe(zone !== null);
+      // 관리자가 접속하지 않는 현장에서도 서버의 기록이 빈 설정을 한 번 알린다
+      expect(site.log.split('MV_TIMEZONE is not set').length - 1).toBe(zone === null ? 1 : 0);
       await capture(page, zone ? 'notice-unknown' : 'notice-unset');
     } finally {
       await site.stop();

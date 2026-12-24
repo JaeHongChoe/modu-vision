@@ -46,6 +46,15 @@ def problem():
     return Problem("unknown" if name else "unset", name, zone_name(_host(os.environ.get("TZ"))))
 
 
+def warn_unset():
+    """Called once at the start of the server. Where no administrator signs in, its log is the only place that says it."""
+    found = problem()
+    if found and found.kind == "unset":
+        logging.getLogger(__name__).warning(
+            "%s is not set. Times are shown in the zone of the host (%s). Set it in the service environment file and "
+            "restart the service.", SETTING, found.zone)
+
+
 @lru_cache(maxsize=8)
 def _named(name):
     try:

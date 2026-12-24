@@ -102,7 +102,7 @@ describe('자료 정리 조건', () => {
 });
 
 describe('이름표 상태·가져온 날짜·사람 조건', () => {
-  it('주소와 오가고, 가져온 날짜는 이 브라우저의 하루(끝일 다음 날 0시 전까지)로 보낸다', () => {
+  it('주소와 오가고, 가져온 날짜는 현장 시간대의 하루(끝일 다음 날 0시 전까지)로 보낸다', () => {
     const f = {
       ...EMPTY_FILTER,
       labelState: 'reviewed' as const,
@@ -119,11 +119,13 @@ describe('이름표 상태·가져온 날짜·사람 조건', () => {
       { ...f, assignee: '', unassigned: true },
     );
     const sent = cleanFilter(f);
-    expect(sent.addedFrom).toBe(new Date(2026, 11, 1).getTime() / 1000);
-    expect(sent.addedTo).toBe(new Date(2026, 11, 4).getTime() / 1000);
-    expect(localDayStart('2026-12-31', 1)).toBe(new Date(2027, 0, 1).getTime() / 1000);
+    const midnight = (day: string) => Date.parse(day + 'T00:00:00+09:00') / 1000;
+    expect(sent.addedFrom).toBe(midnight('2026-12-01'));
+    expect(sent.addedTo).toBe(midnight('2026-12-04'));
+    expect(localDayStart('2026-12-31', 1)).toBe(midnight('2027-01-01'));
     expect(localDayStart('1969-01-01')).toBe(0);
-    expect(localDayStart('1970-01-01')).toBe(Math.max(0, new Date(1970, 0, 1).getTime() / 1000));
+    // 현장의 이날 0시는 기준 시각보다 9시간 이르므로 경계에 맞춘다
+    expect(localDayStart('1970-01-01')).toBe(0);
     expect(localDayStart('9999-12-31', 1)).toBe(1e11);
     expect(sent).toMatchObject({ labelState: 'reviewed', reviewer: 'user-1', checker: 'user-2' });
     expect(filterFromParams(new URLSearchParams('state=nope&added-from=어제'))).toEqual(

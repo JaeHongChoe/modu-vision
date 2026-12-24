@@ -341,6 +341,7 @@ async def _admitted_lifespan(app: FastAPI):
         from backend.engine.worker_preflight import sweep_stale_runs
         # Only stale preflight folders of this installation are swept.
         threading.Thread(target=sweep_stale_runs, name="PreflightRunSweep", daemon=True).start()
+        from backend import site_time; site_time.warn_unset()
         logger.info("Vision AI Studio backend daemon initialized (v%s).", VERSION)
         yield
     finally:

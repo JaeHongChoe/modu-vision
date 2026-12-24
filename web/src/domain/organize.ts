@@ -142,7 +142,7 @@ export function cleanFilter(f: OrganizeFilter): PhotoFilter {
     out.snapshotScope = f.scope;
   }
   if (f.labelState) out.labelState = f.labelState;
-  // 가져온 날짜는 이 브라우저의 하루로 센다: 시작일 0시부터 끝일 다음 날 0시 전까지
+  // 가져온 날짜는 현장 시간대의 하루로 센다: 시작일 0시부터 끝일 다음 날 0시 전까지
   if (validDay(f.addedFrom)) out.addedFrom = localDayStart(f.addedFrom);
   if (validDay(f.addedTo)) out.addedTo = localDayStart(f.addedTo, 1);
   if (f.reviewer) out.reviewer = f.reviewer;

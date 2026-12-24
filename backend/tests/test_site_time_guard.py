@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SHARED = "backend/site_time.py"
 EXCEPTIONS = json.loads((ROOT / "docs/rebuild/site-time-exceptions.json").read_text(encoding="utf-8"))["exceptions"]
 FORMATTED = re.compile(r"%[-#]?[YymdHIMSjBbpcxX]")
+PARTS = {"year", "month", "day", "hour", "minute", "second"}
 
 
 def _names(tree):
@@ -46,13 +47,17 @@ def _called(func, names):
 
 
 def _forbidden(node, names):
-    if isinstance(node, ast.FormattedValue) and node.format_spec is not None:
-        spec = "".join(part.value for part in node.format_spec.values if isinstance(part, ast.Constant))
-        return "a time formatted inside an f-string" if FORMATTED.search(spec) else None
+    if isinstance(node, ast.FormattedValue):
+        spec = node.format_spec.values if node.format_spec is not None else ()
+        formatted = FORMATTED.search("".join(part.value for part in spec if isinstance(part, ast.Constant)))
+        parts = any(isinstance(part, ast.Attribute) and part.attr in PARTS for part in ast.walk(node.value))
+        return "a time formatted inside an f-string" if formatted or parts else None
     if not isinstance(node, ast.Call):
         return None
     name = _called(node.func, names)
-    given = len(node.args) + len(node.keywords)
+    # A zone that is None is the zone of the host, as if nothing were given.
+    given = sum(not (isinstance(value, ast.Constant) and value.value is None)
+                for value in (*node.args, *(keyword.value for keyword in node.keywords)))
     last = name.rsplit(".", 1)[-1]
     if last == "astimezone" and not given:
         return "astimezone() in the zone of the host"
@@ -60,12 +65,19 @@ def _forbidden(node, names):
         return f"{last}() in the zone of the host"
     if name in ("datetime.datetime.fromtimestamp", "datetime.date.fromtimestamp") and given < 2:
         return "fromtimestamp() in the zone of the host"
+    if name in ("datetime.datetime.utcnow", "datetime.datetime.utcfromtimestamp"):
+        return f"{last}() without its zone"
     if name in ("time.localtime", "time.mktime", "time.ctime", "time.asctime"):
         return f"{name}()"
     if name == "time.strftime":
         utc = len(node.args) > 1 and isinstance(node.args[1], ast.Call) \
             and _called(node.args[1].func, names) == "time.gmtime"
         return None if utc else "time.strftime() of a time that is not gmtime()"
+    if last == "format":
+        words = " ".join(part.value for part in ast.walk(node)
+                         if isinstance(part, ast.Constant) and isinstance(part.value, str))
+        written = name == "format" or re.search(r"\{[^{}]*:[^{}]*" + FORMATTED.pattern, words)
+        return "a time formatted by format()" if written and FORMATTED.search(words) else None
     if last == "strftime":
         return "strftime() of a datetime"
     if name == "zoneinfo.ZoneInfo":
@@ -118,12 +130,14 @@ def _python_files():
             yield name, path
 
 
-def _scripts():
-    for path in sorted((ROOT / "deploy").rglob("*")):
-        if path.is_file() and path.suffix in ("", ".sh") and path.read_bytes()[:2] == b"#!":
+def _scripts(root=ROOT):
+    """The shell files of ``deploy/``. A file that others source has no ``#!``, so only another interpreter leaves."""
+    for path in sorted((root / "deploy").rglob("*")):
+        if path.is_file() and path.suffix in ("", ".sh", ".bash"):
             text = path.read_text(encoding="utf-8")
-            if "sh" in text.splitlines()[0]:
-                yield path.relative_to(ROOT).as_posix(), text
+            first = text.partition("\n")[0]
+            if not first.startswith("#!") or re.search(r"\b(ba|da|k|z)?sh\b", first):
+                yield path.relative_to(root).as_posix(), text
 
 
 def _function_source(source, function):
@@ -199,6 +213,20 @@ FORBIDDEN = [
     "from backend.api import routes\nroutes.datetime.now()",
     "from zoneinfo import ZoneInfo\nZoneInfo('Asia/Seoul')",
     "import zoneinfo\nzoneinfo.ZoneInfo('Asia/Seoul')",
+    "from datetime import datetime\ndatetime.now(None)",
+    "from datetime import datetime\ndatetime.now(tz=None)",
+    "moment.astimezone(None)",
+    "moment.astimezone(tz=None)",
+    "from datetime import datetime\ndatetime.fromtimestamp(5, None)",
+    "from datetime import datetime\ndatetime.fromtimestamp(5, tz=None)",
+    "from datetime import datetime\ndatetime.utcnow()",
+    "import datetime\ndatetime.datetime.utcfromtimestamp(5)",
+    "f'{moment.hour}'",
+    "f'{moment.hour:02d}'",
+    "f'{moment.minute // 15 * 15:02d}'",
+    "'{:%H}'.format(moment)",
+    "'{0:%Y-%m-%d} {1}'.format(moment, name)",
+    "format(moment, '%H:%M')",
 ]
 ALLOWED = [
     "import time\ntime.strftime('%Y%m%dT%H%M%SZ', time.gmtime())",
@@ -215,6 +243,9 @@ ALLOWED = [
     "accounts.now()",
     "today()",
     "f'{share:.1%} {count:,}'",
+    "'{:.1%} of {}'.format(share, count)",
+    "format(share, '.1%')",
+    "f'{hour} {settings.days}'",
     "from backend import site_time\nsite_time.text(moment)",
 ]
 
@@ -241,3 +272,17 @@ def test_the_guard_names_the_function_a_place_stands_in():
 ])
 def test_the_guard_reads_the_date_calls_of_the_scripts(line, seen):
     assert len(shell_places(line)) == seen
+
+
+def test_the_guard_reads_sourced_shell_files_without_an_interpreter_line(tmp_path):
+    """A file such as the lock of the installation is sourced by the others and tells a person when it began."""
+    deploy = tmp_path / "deploy"
+    (deploy / "offline").mkdir(parents=True)
+    sourced = ("# Sourced by deploy/install.\n"
+               "printf '%s · 시작 %s\\n' \"$0\" \"$(date '+%Y-%m-%d %H:%M:%S')\" > lock.log\n")
+    (deploy / "sourced").write_text(sourced, encoding="utf-8")
+    (deploy / "offline" / "shared.sh").write_text(sourced, encoding="utf-8")
+    (deploy / "command").write_text("#!/usr/bin/env bash\ndate +%H\n", encoding="utf-8")
+    (deploy / "other").write_text("#!/usr/bin/env python3\ndate = 5\n", encoding="utf-8")
+    seen = {name: [line for _, line, _ in shell_places(text)] for name, text in _scripts(tmp_path)}
+    assert seen == {"deploy/command": [2], "deploy/offline/shared.sh": [2], "deploy/sourced": [2]}

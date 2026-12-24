@@ -18,6 +18,7 @@ import pytest
 from backend import site_time
 from backend.api.v2 import alert_mail, decision_records, display_names, inspection, operation_time
 from backend.engine.job_store import ledger
+from backend.main import create_app
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_api_v2_reports import context, files
 from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401
@@ -104,6 +105,24 @@ def test_an_empty_setting_uses_the_host_and_says_so(monkeypatch, empty):
     assert (site_time.zone_name(), site_time.problem()) == ("UTC", ("unset", "", "UTC"))
     monkeypatch.setenv("MV_TIMEZONE", "UTC")  # stated on purpose: nothing to tell
     assert (site_time.zone_name(), site_time.problem()) == ("UTC", None)
+
+
+@pytest.mark.parametrize("setting,warnings", [(None, 1), (" ", 1), ("Asia/Seoul", 0), ("Mars/Olympus", 0)])
+def test_the_start_of_the_server_writes_one_warning_for_an_empty_setting(tmp_path, monkeypatch, caplog, setting, warnings):
+    """Where no administrator signs in nobody reads the notice; the log of the service says it."""
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    monkeypatch.delenv("MV_TIMEZONE", raising=False)
+    if setting is not None:
+        monkeypatch.setenv("MV_TIMEZONE", setting)
+    app = create_app(project_dir=str(tmp_path))
+    with caplog.at_level(logging.WARNING), \
+            TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as client:
+        for _ in range(2):  # reading the clock adds nothing
+            assert client.get(CLOCK).status_code == 200
+    told = [r for r in caplog.records if r.name == "backend.site_time" and r.levelno == logging.WARNING]
+    assert len(told) == warnings
+    for record in told:
+        assert "MV_TIMEZONE is not set" in record.getMessage() and "Europe/Berlin" in record.getMessage()
 
 
 @pytest.mark.parametrize("setting,zone", [("Asia/Seoul", "Asia/Seoul"), ("Mars/Olympus", "UTC"), ("", "UTC")])

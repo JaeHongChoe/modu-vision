@@ -20,6 +20,8 @@
     { "file": "backend/api/v2/report_tables.py", "function": "make_inspection", "code": "ended=max(filter(None, moments), default=None)", "batch": 3, "reason": "The end of the period is the largest formatted text, not the latest instant." },
 
     { "file": "backend/api/v2/decision_records.py", "function": "parse_bound", "code": "midnight.min, timezone.utc", "batch": 4, "reason": "A bound that is only a date begins at midnight in UTC and not in the installation." },
+    { "file": "web/src/assistant/DownloadAction.tsx", "function": "DownloadAction", "code": "range.start + ' 00:00 UTC'", "batch": 4, "reason": "Joins 00:00 UTC to the first day of a range. True until parse_bound begins a day at the site's midnight." },
+    { "file": "web/src/assistant/DownloadAction.tsx", "function": "DownloadAction", "code": "range.end + ' 00:00 UTC'", "batch": 4, "reason": "Joins 00:00 UTC to the last day of a range. True until parse_bound begins a day at the site's midnight." },
 
     { "file": "backend/api/v2/display_names.py", "function": "timed_name", "code": "local_timestamp(when, zone)", "batch": 5, "reason": "The automatic names of models and inspections contain a time, and they are stored." },
     { "file": "backend/api/v2/display_names.py", "function": "saved_model_name", "code": "timed_name(base, created, zone)", "batch": 5, "reason": "Moves the time in a stored model name; it has to remove it. It does not know the form with an offset." },
@@ -40,6 +42,7 @@
     { "file": "backend/api/routes_label_suggestions.py", "function": "_sortable_time", "batch": "stays", "reason": "Reads a time only to sort suggestions; nobody sees it." },
     { "file": "backend/api/v2/notice_follow.py", "function": "_place", "batch": "stays", "reason": "A key in UTC inside the database, never shown." },
     { "file": "backend/api/v2/operation_trends.py", "function": "utc_bound", "batch": "stays", "reason": "A key of the stored quarter hours in UTC, never shown." },
+    { "file": "backend/api/v2/operation_trends.py", "function": "_quarter", "batch": "stays", "reason": "Writes the same key of a stored quarter hour in UTC, never shown." },
     { "file": "backend/api/v2/photo_tags.py", "function": "parse_taken", "batch": "stays", "reason": "촬영 일시 is what the camera or a person wrote. It has no zone and must not be converted." }
   ]
 }

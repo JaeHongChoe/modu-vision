@@ -478,7 +478,7 @@ export const overview = {
     viewTrial: '재검이 남은 최근 비운영 검사 보기',
     startInspection: '폴더 검사 시작',
     samples: (n: number) => `표본 확인 대기 부품 ${ko(n)}개`,
-    samplesDeadline: (at: string) => `가장 이른 기한 ${at} (이 컴퓨터 시각)`,
+    samplesDeadline: (at: string) => `가장 이른 기한 ${at}`,
     samplesNoDeadline: '표본 확인 기한을 알 수 없습니다. 대기 표본을 바로 확인하십시오.',
     samplesUnknown: '표본 확인 대기 여부를 알 수 없습니다. 자동 합격 근거를 다시 확인하십시오.',
     samplesNote: '부품 하나에 여러 사진이 있을 수 있습니다. 기한을 넘기면 자동 합격을 보류합니다.',

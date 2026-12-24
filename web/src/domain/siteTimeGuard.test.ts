@@ -4,6 +4,7 @@ import { Linter } from 'eslint';
 import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 import { exceptions, rule, shared, type SiteTimeException } from '../../eslint.site-time.js';
+import { siteText } from './siteTime';
 
 const WEB = resolve(import.meta.dirname, '../..');
 const linter = new Linter();
@@ -37,6 +38,12 @@ function sources(dir: string): string[] {
 }
 
 describe('화면의 시각을 지키는 규칙', () => {
+  it('단위 시험의 브라우저 시계는 현장의 시계와 다르다 (vite.config.ts)', () => {
+    const at = new Date('2026-12-23T21:08:00Z');
+    expect([at.getDate(), at.getHours()]).toEqual([23, 16]);
+    expect(siteText(at)).toBe('2026-12-24 06:08');
+  });
+
   it('목록에 있는 곳만 남아 있고, 없어진 곳은 목록에 없다', () => {
     const found = new Set<string>();
     for (const file of sources('src')) {

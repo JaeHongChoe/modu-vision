@@ -1905,7 +1905,7 @@ const watched = {
     policyRevision: 'e'.repeat(64),
     displayName: '실시간 검사 · 새 입력 · 2026-11-16 05:20',
     folder: '새 입력',
-    createdAt: new Date(2026, 10, 16, 14, 20).toISOString(),
+    createdAt: '2026-11-16T05:20:00Z',
     state: 'running',
     archived: false,
     trial: false,
