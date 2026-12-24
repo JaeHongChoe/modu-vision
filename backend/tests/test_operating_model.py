@@ -1450,7 +1450,7 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     saved = _designate(api, pid, model, reason="두 기준의 불량 사진 확인")
     assert saved.status_code == 200
     assert saved.json()["entry"]["training"] == recorded
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    change_good(api, base, "OK")
     log = api.get(base + "/designations").json()["items"][0]
     assert log["training"] == recorded and log["validation"]["missed"] == current
     assert log["warning"] == "missed_defects" and log["reason"] == "두 기준의 불량 사진 확인"
