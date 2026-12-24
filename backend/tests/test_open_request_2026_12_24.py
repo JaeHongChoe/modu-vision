@@ -55,6 +55,19 @@ def test_a_photo_with_an_open_request_moves_nowhere(ordinary, who, label):
     client.patch(f"{base}/photos/{photo['id']}", json=dict(label=label, revision=photo["revision"])).raise_for_status()
 
 
+def test_moving_many_still_names_the_missed_photos_so_that_the_others_can_go(missed):
+    _, client, pid, base, _, photo = missed
+    ask(client, base, photo, dict(kind="label", label="OK")).raise_for_status()
+    other = next(p for p in photos(client, pid)["items"] if p["label"] == "NG" and p["id"] != photo["id"])
+    chosen = {p["id"]: p["revision"] for p in (photo, other)}
+    move = lambda ids: client.post(base + "/photos/move", json=dict(ids=ids, label="OK", revisions=chosen))  # noqa: E731
+    refused = move(list(chosen))
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_confirmation_required")
+    assert refused.json()["details"]["photoIds"] == [photo["id"]]
+    held(move([photo["id"]]))
+    move([other["id"]]).raise_for_status()
+
+
 def test_the_person_who_claimed_it_answers_and_does_not_edit(ordinary):
     _, client, _, base, project, photo, request = ordinary
     as_user(client, "member")

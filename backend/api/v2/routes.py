@@ -1388,6 +1388,8 @@ async def bulk_move(project_id: str, request: Request):
 def _record_corrections(request, project, state, ids, label, reason):
     """Keep the reason of an ordinary relabel. A missed defect needs a second person before it becomes good."""
     from .label_requests import identity, refuse_label, refuse_open
+    if len(ids) > 1:  # names the missed photos first, so that the page can offer to move the others
+        refuse_label(project, state, ids, label)
     refuse_open(state, ids, identity(request))
     refuse_label(project, state, ids, label)
     clean = (reason or "").strip()

@@ -232,6 +232,63 @@ for (const size of SIZES) {
     }
   });
 
+  test(`표시 여럿을 지우는 요청 ${at}: 너무 빨라 받지 않은 누르기는 시간을 다시 재지 않는다`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    const { context, second, userId } = await twoPeople(page, browser, size, errors);
+    const bar = second.locator('.claim-bar');
+    try {
+      const plateOf = await plateProject(page, userId, 'detection', boxes, 0, { spots: APART });
+      const { revision } = await stored(page, plateOf);
+      await send(page, plateOf.project + '/label-requests', 'POST', {
+        photos: [{ photoId: plateOf.photo, revision }],
+        proposal: { kind: 'no_defect' },
+        reason: '조명 반사로 보임',
+      });
+      await claim(second, plateOf.name, /^이름표 (변경 확인|확인 요청)/);
+      const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
+      const steps = second.locator('.removal-steps');
+      const look = async () => {
+        await expect(second.locator('.zs-detail.ready')).toHaveCount(1, { timeout: 60_000 });
+        await second.waitForTimeout(LOOK);
+      };
+      await expect(confirm).toBeEnabled();
+      await bar.getByLabel('의견 (필수)').fill('확대하여 보니 반사광임');
+      await look();
+      await steps.getByRole('button', { name: '다음 표시' }).click();
+      await look();
+      // 화면의 시계를 멈추고 0, 0.6, 1.1초에 누른다. 읽는 시간이 0.7초일 때와 1초일 때 모두 두 번째만 받지 않는다.
+      await second.evaluate(() => {
+        const start = performance.now();
+        const page = window as unknown as { later: number };
+        page.later = 0;
+        performance.now = () => start + page.later;
+      });
+      const wait = (later: number) =>
+        second.evaluate((ms) => {
+          (window as unknown as { later: number }).later = ms;
+        }, later);
+      await confirm.click();
+      await expect(steps).toContainText('지울 표시 3/3');
+      await look();
+      await wait(600);
+      await confirm.click();
+      await expect(bar.getByRole('alert')).toContainText('1개를 아직 보지 않아');
+      await wait(1_100);
+      await expect(bar).toContainText('지울 표시를 모두 보았습니다.');
+      expect((await stored(page, plateOf)).revision).toBe(revision);
+      await confirm.click();
+      await expect(second.locator('.toast')).toContainText('이름표 변경을 확정했습니다.');
+      expect((await stored(page, plateOf)).revision).toBeGreaterThan(revision);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
   test(`그리다 만 영역 ${at}: 제출하지 않고 점을 남기며, 두 사람이 하나씩 놓치면 둘 다 알린다`, async ({
     page,
     browser,

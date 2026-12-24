@@ -316,8 +316,9 @@ export function ReviewAssignment({
     if (deletes && shortNote) return setUnexplained('remove');
     if (removing && marks && marks.total > 1) {
       // 보지 않은 표시를 여는 누르기는 확정하지 않는다. 빠르게 이어 누르면 모두 지나쳐 확정되지 않게 한다.
+      // 너무 빨라 받지 않은 누르기는 시간을 다시 재지 않는다. 다시 재면 조금 빠르게 누르는 사람은 끝내 넘어가지 못한다.
       const quick = performance.now() - pressedAt.current < READ_FIRST;
-      pressedAt.current = performance.now();
+      if (!quick) pressedAt.current = performance.now();
       if (marks.unseen) {
         setStopped(true);
         if (!quick) marks.openNext();
