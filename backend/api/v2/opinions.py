@@ -287,28 +287,62 @@ def _photo_events(record):
     return events
 
 
+def _answers(events, run, pid, results):
+    """The second person's answers that are about a decision of this photo: ``(its index, the decision, the answer)``."""
+    for index, event in enumerate(events):
+        if event["kind"] not in (DECIDE, CARRIED) or not event.get("verdict") or not event.get("at"):
+            continue
+        key = f"second/inspection/{run}-{pid}/{event['rev']}"
+        if (check := results.get(key)) is None:
+            continue
+        row = dict(event="decision", decision=event["verdict"], actor=event["actor"], at=event["at"], pid=pid)
+        if review_claims.second_check_matches(check, key, run, row):
+            yield index, event, check
+
+
+def different(events, run, pid, state):
+    """R116. The different opinions of a second person that the published version (and those before 8c7e74bda, 2026-12-18)
+    kept beside the inspection alone, where nothing in the photo's history says it: ``(index of the decision, the
+    disagreement)``. That is an answer in the exact form of those versions (``review_claims.earlier_answer``) after which the
+    history holds no word of that person: where the version entered it, or the person decided or undid something themselves,
+    there is one, and it counts. It is a disagreement with that decision like any other, and its author did not say what
+    the part is."""
+    results = state.get("reviewResults")
+    if not isinstance(results, dict):
+        return []
+    return [(index, dict(rev=f"answer@{event['rev']}", kind=DISAGREE, actor=check["who"], at=check["at"], target=event["rev"],
+                         verdict=event["verdict"], sorting=event.get("sorting"), via="second"))
+            for index, event, check in _answers(events, run, pid, results)
+            if check["action"] == "disagree" and review_claims.earlier_answer(check) and not any(
+                later["kind"] != REGION and _name(later.get("actor")) == _name(check["who"]) for later in events[index + 1:])]
+
+
+def not_entered(record, state):
+    """Is there a different opinion on this record of an inspected photo that its history does not hold (``different``)? The
+    start enters it there (``carried.enter_differences``)."""
+    if record.get("source") not in ("run", "watch") or not (record.get("overrideHistory") and (state or {}).get("reviewResults")):
+        return False
+    return bool(different(_photo_events(record), record.get("runId"), record.get("rowId"), state))
+
+
 def with_agreements(events, run, pid, state):
     """The actions of an inspected photo with the second person's agreements, which the catalogue keeps, each at the
     place in the order where it was given: the catalogue says after which revision and which region answer
     (``afterRevision``, ``afterRegion``). An agreement of an earlier version says neither, and its time is no order. It
     is read against passing: an agreement with a pass came at once after that pass, one with a reject as late as it
-    can have come."""
+    can have come. So is a different opinion that a version kept there alone (``different``)."""
     results = state.get("reviewResults")
     if not isinstance(results, dict):
         return events
     found = []
-    for index, event in enumerate(events):
-        if event["kind"] not in (DECIDE, CARRIED) or not event.get("verdict") or not event.get("at"):
-            continue
-        key = f"second/inspection/{run}-{pid}/{event['rev']}"
-        check = results.get(key)
-        row = dict(event="decision", decision=event["verdict"], actor=event["actor"], at=event["at"], pid=pid)
-        if review_claims.second_check_matches(check, key, run, row) and check["action"] == "agree":
+    for index, event, check in _answers(events, run, pid, results):
+        if check["action"] == "agree":
             found.append((index, check, dict(rev=event["rev"], kind=AGREE, actor=check["who"], at=check["at"],
                                              verdict=event["verdict"], sorting=event.get("sorting"), apart=True)))
-    if not found:
+    apart = [(_last_stood(events, index), objection) for index, objection in different(events, run, pid, state)]
+    if not found and not apart:
         return events
-    places = []
+    places = apart
     for index, check, agreement in found:
         after = check.get("afterRevision")
         if type(after) is int and after >= agreement["rev"]:

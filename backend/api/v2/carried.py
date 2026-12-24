@@ -43,7 +43,7 @@ import sqlite3
 import threading
 import time
 
-from . import approval_revision, decision_records, history_entries, inspection_evidence, live_copies, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_records, history_entries, inspection_evidence, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .verdicts import DELETED_REJECT
 
@@ -347,8 +347,6 @@ def _mark(root, lacks=None):
 def _people(said):
     """``(person, opinion, at)`` of everybody whose good, or whose defect opinion that counts, stands on a ledger record
     (``said``: its ``opinions.Reading``). A repeated reject is its original's."""
-    from . import opinions
-
     return [(o.person, o.opinion, o.at) for o in said.opinions
             if o.opinion == opinions.GOOD and o.stated or o in said.counting and o.act != verdicts.CARRIED]
 
@@ -367,8 +365,6 @@ def words_of(db, run, state, deleted_at):
     other photo the reject that is known stands as nobody's, no good counts, and what was kept before stays: a start reads
     this again (``_words_that_differ``) when the index has forgotten the inspection. No good counts either of a record that
     the ledger itself does not let stand (``decision_records.unsupported``), as in ``deleted_reject``."""
-    from . import opinions
-
     known = {pid: (pixels, bool(rejected)) for pid, pixels, rejected in db.execute(
         """select pid,pixels,decision='NG' from mes.photo_decisions p where run=? and sorting=0 and pixels is not null
            and (decision='NG' or decision<>? and exists(select 1 from mes.photo_disputes x where x.run=p.run and x.pid=p.pid))""",
@@ -478,8 +474,6 @@ def deleted_reject(db, pixels, deleted, state):
     """Does a person's reject of this very picture, given in an inspection that was deleted, still stand? It does until
     that person says something else of the picture in a later inspection; nobody else's word ends it. Where they reject
     it again, that reject is asked instead."""
-    from . import opinions
-
     kept = [row for row in db.execute("select run,person,opinion,at from mes.deleted_words where pixels=?", (pixels,))
             if row[0] in deleted] if pixels and deleted else []
     if not any(row[2] == "NG" for row in kept):
@@ -2103,7 +2097,7 @@ def ensure(project, *, stop=None, announce=False):
             gaps = ()
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
-                    gaps = index_gaps(db, deleted)
+                    gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
             rebuild(project, full=full, progress=progress, gaps=gaps)
         except BaseException:
             if full:
@@ -2307,13 +2301,58 @@ def _reading(run):
         _mine.reading = None
 
 
-def _reread(project, root, state):
+def _not_entered(db, state):
+    """The inspections with a different opinion of a second person that an earlier version kept beside the photo's history
+    and that no start has entered there yet (``enter_differences``), asked at every start: the settings that hold it may
+    have been unreadable at the first one."""
+    found = set()
+    for run, pids in review_claims.earlier_differences(state).items():
+        for pid in pids:
+            row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
+            record = record_recovery.readable(row[0]) if row else None
+            try:
+                if record is not None and opinions.not_entered(record, state):
+                    found.add(run)
+                    break
+            except decision_records.ODD:
+                decision_records.uninterpreted(record)   # its pass is held whatever it says
+    return found
+
+
+def enter_differences(db, run, state, pids):
+    """R116. The published version kept a second person's different opinion on an inspected photo beside its history, and the
+    decision went on as if nobody had answered. Here it gets the entry that every version since 8c7e74bda (2026-12-18)
+    writes for it, with its author and its time: the photo is a re-check, with the two-person check on or off, a manager is
+    asked to settle, and nobody else's good ends it. It is entered after everything that was said since: that is the
+    latest it can have been said, and what its author said since counts in its place (``opinions.different``)."""
+    if not pids or "id" not in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
+        return False
+    spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+    entered = False
+    for pid in sorted(pids):
+        if not photo_history.has_history(db, pid):
+            continue
+        from .inspection import photo_recipe
+
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), inspection_evidence.read(db, pid),
+                                        photo_recipe(db, spec, pid))
+        for _, said in opinions.different(history.events, run, pid, state):
+            history.keep_frozen()
+            previous = db.execute("select decision from main.photos where id=?", (pid,)).fetchone()[0]
+            history.append(history.rows[-1][0] + 1, "decision", previous, None, said["actor"], said["at"],
+                           dict(kind=verdicts.DISAGREE, target=said["target"], verdict=said["verdict"], via=said["via"],
+                                sorting=bool(said["sorting"]), seq=_next(db)))
+            entered = True
+    return entered
+
+
+def _reread(project, root, state, differ=()):
     """One inspection, in one transaction over its file and the ledger: its part of the index and its
     decision records are written from it where they differ, and the ledger follows its mark from here.
 
     Returns None when something was written (the mark is then followed in that same transaction), and
     otherwise the mark that stood while the inspection was read: nothing differed, and the caller notes
-    all such marks in one write. Most inspections read again after a restore or an upgrade are already in
+    all such marks in one write. ``differ``: the photos with an earlier version's different opinion. Most inspections read again after a restore or an upgrade are already in
     step, and a commit for each of them is what such a start would cost."""
     def marking():
         return {row[0] for row in db.execute(
@@ -2333,6 +2372,7 @@ def _reread(project, root, state):
         changed = marking() != before
         changed = bool(inspection_evidence.place_answers(db)) or changed
         caught, again = record_recovery.catch_up(db, root, in_step=in_step, next_seq=_next)
+        changed = enter_differences(db, root.name, state, differ) or changed
         unlinked = {}
         own, disputes, copies, written, held = _scan(db, root.name, write=True, root=root, unlinked=unlinked)
         changed = changed or caught or bool(written or again)
@@ -2464,6 +2504,7 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
         todo = [root for root in roots if full or not current or root.name in gaps or known.get(root.name) is None
                 or known[root.name] != _mark(root, lambda run: _lacks(db, root.name, run))]
         words = _words_that_differ(db, deleted, state)
+        differ = review_claims.earlier_differences(state)
     gone = (set(known) | set(gaps)) - {root.name for root in roots}
     if todo or gone or words or not current:
         # An inspection the index knew that is no longer here, and that nobody deleted (its deletion would be on
@@ -2479,7 +2520,7 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
             if progress:
                 progress(done, len(todo))
             try:
-                mark = _reread(project, root, state)
+                mark = _reread(project, root, state, differ.get(root.name, ()))
                 if mark is not None:
                     unchanged[root.name] = mark
             except Exception:

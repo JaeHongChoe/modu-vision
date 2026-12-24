@@ -1057,6 +1057,15 @@ def _cannot_be_matched(row, state):
     return [record_recovery.UNMATCHED] if unmatched(row, state) else None
 
 
+def _somebody_differs(row, state):
+    """R116: the start could not enter yet what an earlier version kept beside the history (``opinions.different``)."""
+    from . import opinions, verdicts
+
+    if row.get("humanVerdict") and not (row["humanVerdict"] == "NG" and not row.get("sorting")) and row.get("verdict") not in (
+            "재검", "REVIEW") and opinions.not_entered(row, state() if callable(state) else state):
+        return [verdicts.CONFLICT]
+
+
 def _waits_for_second_person(row, state):
     if (row.get("source") in ("run", "watch") and row.get("humanVerdict") == "OK"
             and row.get("verdict") not in ("재검", "REVIEW")
@@ -1078,7 +1087,7 @@ def _line_says_otherwise(row, state):
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``.
-PASS_CONDITIONS = (_cannot_be_matched, _waits_for_second_person, _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _line_says_otherwise)
 
 
 def pass_held(row, state):

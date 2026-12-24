@@ -57,7 +57,8 @@ The rules (a defective part is never passed; more review is acceptable):
 7. An agreement counts only when both people can be identified (each account name is present and not empty
    after trimming), they differ after trimming, it comes from a different person than the decision it
    confirms (``two_people``) and the second person's own verdict is that decision; otherwise the decision still
-   waits for its second person.
+   waits for its second person. (Versions before 2026-12-20 stored an agreement by the decision it named, without a
+   verdict beside it: ``review_claims.earlier_answer``.)
 8. (Merged into rule 6.)
 9. A line record whose first answer was a reject is a reject for ever (``line``). The part went to the reject side
    and its number may already belong to another part, which the server cannot know. What people do on such a record
