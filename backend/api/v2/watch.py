@@ -126,7 +126,9 @@ def _record_waiting(db, count):
     db.commit()
 
 
-def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None):
+def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None,
+         check=None):
+    """``check`` refuses an open folder that must not be read, whatever is mounted below the input."""
     ensure_activity(db)
     _ensure_frames(db)
     now = time.time()
@@ -140,6 +142,8 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
         incomplete = True
 
     for directory, _, names, fd in os.fwalk(folder, follow_symlinks=False, onerror=scan_error, dir_fd=dir_fd):
+        if check is not None:
+            check(fd)
         for name in sorted(names):
             if Path(name).suffix.lower() not in suffixes or fnmatchcase(name, options["temporaryPattern"]):
                 continue

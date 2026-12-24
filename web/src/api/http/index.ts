@@ -1,6 +1,11 @@
 import { classificationReadinessByCount } from '../../domain/checks';
 import { photoWork as W } from '../../messages.photowork';
-import type { EvaluationCharts, OperationsStatus, RoutingForecast } from '../generated';
+import type {
+  EvaluationCharts,
+  OperationsStatus,
+  PassCopyIssues,
+  RoutingForecast,
+} from '../generated';
 import { createHttpCalibration } from '../calibration';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import type {
@@ -1323,6 +1328,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async acknowledgePassCopies(projectId, input) {
       await http.post(`/projects/${projectId}/operations-status/pass-copies/acknowledge`, input);
     },
+    listPassCopies: (projectId, offset) =>
+      http.get<PassCopyIssues | null>(
+        `/projects/${projectId}/operations-status/pass-copies?offset=${offset}`,
+      ),
     async acknowledgeUpgradeNotices(projectId) {
       await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`);
     },

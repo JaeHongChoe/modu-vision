@@ -99,7 +99,8 @@ def start(app):
                     rows = db.execute("select min(name) as name from folders where output is not null group by output").fetchall()
                 for row in rows:
                     try:
-                        with inspection_folders.registered(request, "output", row["name"]) as (_, fd):
+                        with inspection_folders.registered(request, "output", row["name"], use=dict(
+                                project=None, watch=False, copying=True)) as (_, fd):
                             sweep(fd, time.time() - days * 86400)
                     except (ApiV2Error, OSError):
                         logging.warning("검사 사본 보관 기한을 확인할 수 없습니다.")

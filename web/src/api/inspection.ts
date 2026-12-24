@@ -392,6 +392,8 @@ export interface InspectionCopy {
   snapshot: string;
   /** 하위 폴더(합격·불합격·재검 또는 종류)마다 복사한 사진 수 */
   copied?: Record<string, number>;
+  /** 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수 */
+  regionHeld?: number;
 }
 
 export const isActiveRun = (s: InspectionState): boolean =>

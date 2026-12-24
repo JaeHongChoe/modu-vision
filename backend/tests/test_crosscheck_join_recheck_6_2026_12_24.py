@@ -178,9 +178,12 @@ def test_the_later_recovery_preserves_a_known_line_reject(plant, line, form):
     _restart(plant.project, service=True)
     row = stored(plant.project, lines.LINE)
     result = answer(plant.first, url, len(row["overrideHistory"]), "OK")
+    # The ledger is asked too, and first: that is where the reject is lost. The request sent again is held for another cause on
+    # the branch of the line (the recovered record does not say what was read when its photo arrived), and writes that down.
+    shown = ledger(plant.manager, plant.base)[lines.LINE]["verdict"]
     later = send().raise_for_status().json()["verdict"]
-    print("line twice", first, row["verdict"], result, later)
-    check(later != "합격", (first, row["verdict"], result, later))
+    print("line twice", first, row["verdict"], result, later, shown)
+    check("합격" not in (later, shown), (first, row["verdict"], result, later, shown))
 
 
 def test_start_plans_and_an_unchanged_line(plant, line):

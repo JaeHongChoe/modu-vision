@@ -202,6 +202,12 @@ class InferenceStub:
 
 # --------------------------------------------------------------------------- network faults
 
+# Windows repeats a refused loopback connection for about two seconds before it reports the refusal. A relay
+# that waits so long keeps connections the PLC has given up, and delivers their old writes to the next gateway
+# process. A network refuses at once; a gateway that listens answers within milliseconds.
+CONNECT_LIMIT = .25 if os.name == "nt" else None
+
+
 class FaultProxy:
     """TCP relay with faults per direction. "up" is toward the listening side, "down" back.
 
@@ -252,8 +258,9 @@ class FaultProxy:
 
     async def _accept(self, reader, writer):
         try:
-            target_reader, target_writer = await asyncio.open_connection("127.0.0.1", self.target_port)
-        except OSError:
+            async with asyncio.timeout(CONNECT_LIMIT):
+                target_reader, target_writer = await asyncio.open_connection("127.0.0.1", self.target_port)
+        except OSError:  # TimeoutError included
             writer.transport.abort()
             return
         self.links.update((writer, target_writer))
@@ -820,6 +827,19 @@ def toml_value(value):
     return json.dumps(str(value))
 
 
+# SIGTERM ends a Windows process at once. The service host asks for a stop with an event instead, and the
+# gateway finishes its work: do the same when standard input closes.
+WINDOWS_HOST = """
+import asyncio, os, pathlib, sys, threading
+import gateway
+stop = threading.Event()
+threading.Thread(target=lambda: (sys.stdin.buffer.read(), stop.set()), daemon=True).start()
+sys.stderr.reconfigure(encoding="utf-8")
+gateway.configure_logging()
+asyncio.run(gateway.run(gateway.load(pathlib.Path(sys.argv[1])), stop, os.environ.get(gateway.COMMISSIONING_ENV)))
+"""
+
+
 class GatewayProcess:
     """The real gateway entry point in its own process, so it can be killed with SIGKILL."""
 
@@ -849,7 +869,10 @@ class GatewayProcess:
         handle = self.log.open("a", encoding="utf-8")
         handle.write(f"--- start {self.starts}\n")
         handle.flush()
-        self.process = subprocess.Popen([sys.executable, str(GATEWAY), str(self.config)], env=env,
+        entry = [sys.executable, str(GATEWAY), str(self.config)]
+        if os.name == "nt":
+            entry = [sys.executable, "-c", WINDOWS_HOST, str(self.config)]
+        self.process = subprocess.Popen(entry, env=env, stdin=subprocess.PIPE if os.name == "nt" else None,
                                         stdout=handle, stderr=subprocess.STDOUT, cwd=str(self.workdir))
         handle.close()
         self.starts += 1
@@ -868,6 +891,12 @@ class GatewayProcess:
                 self.process.wait(5)
 
     def stop(self):
+        if os.name == "nt" and self.process and self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                pass  # kill() below ends it, as after an unanswered SIGTERM
         self.kill(signal.SIGTERM)
 
     def lines(self):

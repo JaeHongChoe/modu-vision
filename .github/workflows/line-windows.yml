@@ -69,5 +69,6 @@ jobs:
           cl /EHsc /std:c++17 /utf-8 /I"%deps%\include" integrations\cpp\inspect.cpp /link /LIBPATH:"%deps%\lib" libcurl.lib libcrypto.lib || exit /b 1
           set "PATH=%deps%\bin;%PATH%"
           set "MODU_CPP_EXAMPLE=%CD%\inspect.exe"
-          set "PYTHONPATH=integrations\python"
-          python -m pytest -q integrations/tests/test_client.py
+          set "PYTHONPATH=integrations\python;integrations\gateway"
+          rem The gateway reads photos only from a protected folder, as in the step above.
+          python -m pytest -q --basetemp="%ProgramData%\modu-line\state\cpp" integrations/tests/test_client.py

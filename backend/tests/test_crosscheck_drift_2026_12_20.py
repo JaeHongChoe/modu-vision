@@ -21,6 +21,8 @@ from backend.tests.test_operating_model import _designate, _project, _train_pair
 from backend.tests.test_team_server import login, team  # noqa: F401
 from backend.tests.whole_records import drawn
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 
 class Unsafe(Exception):
     pass

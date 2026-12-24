@@ -18,7 +18,7 @@ from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
-from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
+from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
 from . import live_copies, second_check_raise, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
@@ -133,7 +133,7 @@ class Settings(BaseModel):
     # On unless a manager turns it off. Absent in a request: left as it is.
     secondCheckBlind: bool | None = None
     # The first pass of a line record may rest on the statement that the part itself was checked, with a note, instead
-    # of on the photo (``shown.require``); that of an inspected photo never does. On unless a manager turns it off.
+    # of on the photo (``shown.require_part``); that of an inspected photo never does. On unless a manager turns it off.
     # Absent in a request: left as it is.
     partCheckAllowed: bool | None = None
 
@@ -231,8 +231,10 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
     CASE WHEN json_extract(body,'$.source')='api' AND (json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}'
               OR json_extract(body,'$.overrideHistory[#-1].event')='disagreement') THEN body END AS said"""
 # The line records that wait for a person: a stored re-check, and a stored pass whose own history does not support the good
-# it rests on. Every page shows that one as a re-check (``decision_records.pass_held``).
-_LINE_WAITS = f"""source='api' AND basis IS NOT NULL AND (json_extract(body,'$.verdict')='재검'
+# it rests on. Every page shows that one as a re-check (``decision_records.pass_held``). Not a re-check that a person has
+# passed: it stays one because nothing proves its photo (``verdicts.line``), and there is nothing left to decide.
+_LINE_WAITS = f"""source='api' AND basis IS NOT NULL AND (
+    json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
     OR json_extract(body,'$.verdict')='합격' AND {decision_records.history_entries.UNSUPPORTED_GOOD})"""
 UNREADABLE = "unreadable"  # ``basis`` of a record whose kept photo cannot be read: decided like ``part``
 
@@ -871,7 +873,7 @@ def second_opinion(project, state, user, row, body, blind):
         # Agreeing with a pass lets it stand; a disagreement always leaves the photo for review.
         chose_pass = body.action == "agree" and passing(first)
     if inspection_check and chose_pass:
-        shown.require(project, state, user, shown.inspected(row["run"], int(row["photoId"])))
+        shown.require(project, user, shown.inspected(row["run"], int(row["photoId"])))
     return body
 
 
@@ -924,6 +926,7 @@ def require_listed(project, state, request, item):
 
 
 @router.post("/actions", response_model=ReviewActionView, openapi_extra=policy("write", Action))
+@line_stops.announces(lambda given: given["body"].action in ("disagree", "decide"))
 def review_action(project_id:str,request:Request,body:Action) -> dict:
     if body.item.startswith(("inspection/", "second/inspection/")):
         shown.refuse_part(body.partChecked)
@@ -936,6 +939,7 @@ def waiting_for(db, state, jid, pid, user):
         db, state, jid, [pid], exclude_actor=user))
 
 
+@line_stops.announces(lambda given: given["body"].decision != "OK")   # it waits for the project lock itself
 def second_in_review(request, project_id, jid, pid, body):
     """The second person's decision, given in the ordinary one-by-one review of an inspection instead of from the list
     of second checks: a photo that waits for them is an ordinary re-check there. Recorded as their opinion exactly as

@@ -1891,7 +1891,17 @@ function PassCopyHistory({
                           </div>
                         ))}
                       </td>
-                      <td>{row.note}</td>
+                      <td>
+                        {row.note}
+                        {row.removedCopies?.map((copy) => (
+                          <div
+                            className="small muted folder-path"
+                            key={`${copy.run}-${copy.photoId}`}
+                          >
+                            {m.removed(copy.folder, copy.file)}
+                          </div>
+                        ))}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

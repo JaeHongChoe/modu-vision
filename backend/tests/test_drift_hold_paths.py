@@ -19,14 +19,18 @@ import json
 import random
 from pathlib import Path
 
+import pytest
+
 from backend.api.v2 import carried, decision_records, designation, drift_watch as watch, field_evidence, inspection
-from backend.api.v2 import line_inference, store
+from backend.api.v2 import line_answers, line_inference, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import forget_index, ledger
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import (
     goodbad, model_pass, passed, rows, stand_in, terminal, upload)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 NOTE = "카메라와 조명을 점검했습니다."
 
@@ -163,14 +167,18 @@ def line_request(project, monkeypatch, data, key, decision):
         if not db.execute("select 1 from mes.field_summary where key=?", (cfg["key"],)).fetchone():
             seed_catches(db, cfg, 97)
     digest = hashlib.sha256(data).hexdigest()
-    assert line_inference.reserve(project, key, json.dumps(["operating", "part.png", digest, 5.0])) is None
+    taken = line_answers.take_request(project, key, json.dumps(["operating", "part.png", digest, 5.0]), None, owner="test",
+                                      decision_id=decision, unproven=False, only_key=lambda: True)
+    assert taken == (None, decision, False)
     item = dict(decisionId=decision, source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                 modelId="model", modelVersion=None, policyVersion=None, name="part.png", photoHash=digest,
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
                 fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
     state = store.metadata(project)[0]
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
-                               rule_revision=state.get("passRuleRevision", 0))
+                               rule_revision=state.get("passRuleRevision", 0),
+                               region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,
+                               answering=False)
     with decision_records.connection(store.v2_dir(project)) as db:
         return json.loads(db.execute("select body from mes.decisions where id=?", (decision,)).fetchone()[0])
 
@@ -192,8 +200,11 @@ def test_the_hold_stops_a_line_pass_and_its_release_leaves_the_record(team, monk
     assert "line/line-held" in waiting, waiting
 
     assert api.post(base + "/drift/watch/release", json={"note": NOTE, "holdId": api.get(base + "/drift/watch").json()["hold"]["holdId"]}).status_code == 200
-    assert (ledger(api, base)["line-held"]["verdict"], ledger(api, base)["line-open"]["verdict"]) == (
-        held["verdict"], opened["verdict"])                  # the release rewrote neither record
+    # The release rewrote neither record. The pass from before the hold is not handed out again after it, so every list reads
+    # it as a re-check and keeps what was said at the time (one current verdict at every exit).
+    rows = ledger(api, base)
+    assert (rows["line-held"]["verdict"], rows["line-open"]["verdict"], rows["line-open"]["recordedVerdict"]) == (
+        held["verdict"], "재검", opened["verdict"])
     after = line_request(project, monkeypatch, png(dot=3), "part-3", "line-after")
     assert after["verdict"] == "합격"
 

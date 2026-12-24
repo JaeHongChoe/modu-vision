@@ -15,8 +15,9 @@ FIELD = ("field_gate_opened", "field_gate_closed", "field_pass_miss")
 
 def record(**changes):
     """A record of the ledger with a person's name, memo and viewing time at every place that can hold one."""
+    changes = dict(dict(source="api"), **changes)
     return dict(
-        decisionId="one", time="2026-12-22T00:00:00+00:00", project="p", source="api", name="part.png", partId="7",
+        decisionId="one", time="2026-12-22T00:00:00+00:00", project="p", name="part.png", partId="7",
         verdict="불합격", humanVerdict="NG", reasons=["person_reject"], regions=[dict(cls="scratch", x=1)],
         reasonDetails=[dict(code="person_reject", message="사람이 불합격으로 판정했습니다.", actor=WHO)],
         overrideHistory=[dict(ACT, revision=n + 1, event=event, decision="NG", previous="OK", opinion="NG",
@@ -51,12 +52,20 @@ def deliver(directory, monkeypatch, notice):
     return json.loads(text)
 
 
-@pytest.mark.parametrize("kept", [True, False], ids=["the record as it stands", "the record is gone"])
-def test_a_decision_notice_says_what_was_decided_and_not_by_whom(tmp_path, monkeypatch, kept):
+@pytest.mark.parametrize("kept,source", [(True, "api"), (False, "api"), (False, "run")],
+                         ids=["the record as it stands", "the record is gone", "the record of an inspected photo is gone"])
+def test_a_decision_notice_says_what_was_decided_and_not_by_whom(tmp_path, monkeypatch, kept, source):
     if kept:
         with decision_records.connection(tmp_path) as db:
-            db.execute("insert into mes.decisions values(?,?,?)", ("one", record()["time"], json.dumps(record())))
-    sent = deliver(tmp_path, monkeypatch, record())
+            db.execute("insert into mes.decisions values(?,?,?)",
+                       ("one", record()["time"], json.dumps(record(source=source))))
+    sent = deliver(tmp_path, monkeypatch, record(source=source))
+    if source == "api":   # a line is told the verdict, its reason and the identifier, and nothing people did (ruling R3)
+        assert (sent["decisionId"], sent["verdict"], sent["reasons"], sent["partId"]) == ("one", "불합격", ["person_reject"], "7")
+        assert not {"humanVerdict", "overrideHistory", "carriedDecision", "initialCarriedDecision", "regionDecisions",
+                    "regionHistory", "sourceDecisionChanged", "partCheck"} & {key for key in sent if sent[key] is not None}, sent
+        assert sent["lineKey"] == {"id": "k"} and sent["policy"] == dict(threshold=.5, passCriterion=dict(rule="held"))
+        return
     assert (sent["decisionId"], sent["verdict"], sent["humanVerdict"], sent["partId"]) == ("one", "불합격", "NG", "7")
     assert [e["event"] for e in sent["overrideHistory"]] == ["decision", "disagreement", "undo", "settlement", "unreadable"]
     assert sent["overrideHistory"][0] == dict(revision=1, event="decision", decision="NG", previous="OK", opinion="NG",

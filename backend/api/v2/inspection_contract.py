@@ -244,6 +244,8 @@ class InspectionCopy(BaseModel):
     snapshot: str
     # 하위 폴더마다(합격·불합격·재검 또는 종류) 복사한 사진 수
     copied: dict[str, int] = {}
+    # 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수
+    regionHeld: int = 0
 
 
 class InspectionList(BaseModel):

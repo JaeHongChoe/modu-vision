@@ -28,8 +28,8 @@ def raise_preview(api, base, value):
 
 
 def test_a_first_line_answer_that_cannot_be_compared_again_is_a_review(own_pass, monkeypatch):
-    """R5-7: the record says pass, but the comparison before the first answer fails. The answer is re-check, with
-    its reason; the same request sent again is answered from the record."""
+    """R5-7: the comparison before the first answer fails. The answer is re-check and so is the record: the pass was never
+    confirmed (``line_answers``). The same request sent again is answered from the record."""
     _, _, _, project, send = own_pass
 
     def locked(*args, **kwargs):
@@ -38,11 +38,12 @@ def test_a_first_line_answer_that_cannot_be_compared_again_is_a_review(own_pass,
     with monkeypatch.context() as patch:
         patch.setattr(line_inference, "current_answer", locked)
         answer = send("locked").raise_for_status().json()
-    assert answer["verdict"] == "재검" and answer["reasons"] == [line_inference.UNCONFIRMED_ANSWER], answer
-    assert answer["carriedDecision"] is None
-    assert recorded(project, answer)["verdict"] == "합격"
+    assert answer["verdict"] == "재검" and answer["reasons"] == ["not_delivered"], answer
+    assert answer["decisionSourceRun"] is None
+    record = recorded(project, answer)
+    assert (record["verdict"], record["reasons"]) == ("재검", ["not_delivered"]), record
     again = send("locked").raise_for_status().json()
-    assert again["decisionId"] == answer["decisionId"]
+    assert (again["decisionId"], again["verdict"], again["reasons"]) == (answer["decisionId"], "재검", ["not_delivered"])
 
 
 def test_a_raise_holds_the_repeats_of_a_pass_it_draws_at_once(reviewers):
