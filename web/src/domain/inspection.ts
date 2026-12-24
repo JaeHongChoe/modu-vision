@@ -8,6 +8,7 @@ import { modelNumber } from './modelNames';
 import { carryNotice, stoppedRun, watchHistory } from '../messages.inspect';
 import { calibration } from '../messages.calibration';
 import { evidence } from '../messages.evidence';
+import { watchPeriod } from '../messages.sfRun';
 import type {
   CarriedDecision,
   InspectionBox,
@@ -58,18 +59,46 @@ export function inspectionOutlines(row: InspectionRow) {
   return { outlines, offset: mapped ? outlines.length - targets.length : null };
 }
 
+/**
+ * 구간의 사진 범위. 사진 번호는 접수한 장수와 다를 수 있다: 서버를 복원하면 다음 사진의 번호가 크게 건너뛴다.
+ * 그래서 마지막 구간에 사진이 없는지를 장수만으로 정하지 않고, 그 구간의 사진을 읽은 결과(`photos`)로 정한다.
+ * 번호가 건너뛴 뒤의 구간은 번호 대신 시작 시각으로 말한다. 아직 확인하지 못했으면 아무 말도 하지 않는다.
+ */
+export function watchRange(
+  run: Pick<InspectionRun, 'modelSwitches' | 'total'>,
+  index: number,
+  photos?: boolean,
+): string | null {
+  const last = run.modelSwitches?.[index]?.lastPhotoNumber;
+  if (last == null) return null;
+  const next = run.modelSwitches?.[index + 1];
+  const jumped = last > run.total;
+  if (next ? next.lastPhotoNumber === last : jumped ? photos === false : last === run.total)
+    return watchHistory.empty;
+  if (!jumped) return watchHistory.boundary(last);
+  return next || photos ? watchPeriod.fromThisTime : null;
+}
+
+/** 마지막 구간에 사진이 있는지 장수로 알 수 없어 물어야 하면, 그 앞 구간의 마지막 사진 번호 */
+export function uncertainPeriodStart(
+  run: Pick<InspectionRun, 'modelSwitches' | 'total'>,
+): number | null {
+  const last = run.modelSwitches?.at(-1)?.lastPhotoNumber;
+  return last != null && last > run.total ? last : null;
+}
+
 /** 변경은 다음 접수 묶음부터 적용된다. 지금 설정이 아니라 두 묶음의 기록을 비교한다. */
 export function watchChange(
   entry: NonNullable<InspectionRun['modelSwitches']>[number],
   end?: number | null,
+  range: string | null = entry.lastPhotoNumber == null
+    ? null
+    : end === entry.lastPhotoNumber
+      ? watchHistory.empty
+      : watchHistory.boundary(entry.lastPhotoNumber),
 ) {
   const parts: string[] = [];
-  if (entry.lastPhotoNumber != null)
-    parts.push(
-      end === entry.lastPhotoNumber
-        ? watchHistory.empty
-        : watchHistory.boundary(entry.lastPhotoNumber),
-    );
+  if (range) parts.push(range);
   const original = watchHistory.model(modelNumber(entry.previousModelId));
   if (entry.previousModelId !== entry.modelId) {
     parts.push(`${original} → ${watchHistory.model(modelNumber(entry.modelId))}`);
