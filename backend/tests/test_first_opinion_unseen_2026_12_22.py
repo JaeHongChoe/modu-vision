@@ -1,11 +1,13 @@
 """A waiting first opinion: one verdict and one set of numbers for every reader, and what was said only for those who
 can no longer decide second on the record (``first_said`` compares every read route of a project)."""
-import time
+import csv
+import io
+import json
 
 import pytest
 
 from backend.api.v2 import inspection, report_tables, routing_forecast, field_evidence
-from backend.tests.first_said import differences, only_what_was_said
+from backend.tests.first_said import differences, only_what_was_said, show_first_opinions
 from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, held_pass, model_pass, terminal, upload
@@ -207,29 +209,69 @@ def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no
     assert api.get(base + "/decisions").json() == stored
 
 
+# The fields that carry who gave an opinion, when, and how long the photo was on their screen (keys, and CSV columns).
+WHO, WHEN, HOW_LONG = {"reviewer", "firstReviewer", "actor", "검토자"}, {"reviewedAt", "at", "검토 시각(UTC)"}, {"visibleMs"}
+
+
+def table(answer):
+    """The rows of a CSV answer by column, with the history as the list it is written from."""
+    rows = list(csv.DictReader(io.StringIO(answer.content.decode("utf-8-sig"))))
+    return [{key: json.loads(cell) if key == "판정 변경 이력" else cell for key, cell in row.items()} for row in rows]
+
+
+def carried(answer):
+    """``{(field, value)}`` of every such field of an answer that is not empty, wherever it stands. The same letters or
+    digits inside an id, a link or another field are not looked at."""
+    found = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in WHO | WHEN | HOW_LONG and item not in (None, ""):
+                    found.add((key, item if isinstance(item, (str, int)) else json.dumps(item, ensure_ascii=False)))
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(table(answer) if "csv" in answer.headers["content-type"] else answer.json())
+    return found
+
+
 def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_photo_a_recheck(team, monkeypatch):
     """A reject counts at once for every reader, so it is not hidden (ruling of 08:14, section 12 of the joined branch).
     What a second person takes back is stored as a different opinion, and nobody is named to them before or by it."""
     app, api = team
     api.headers.update(login(api, "admin"))
     base, run, summary = selected_run(app, api, monkeypatch, "불합격의 다른 의견")
-    time.sleep(1.1)    # the second of the first opinion is no other time of the inspection
     decide(api, run, summary, 1, "NG", 0, visibleMs=617).raise_for_status()
     record, = api.get(base + "/decisions").json()["items"]
-    said = ("admin", record["overrideHistory"][0]["at"][:19], "617")
+    at = record["overrideHistory"][0]["at"]
+    history = {("actor", "admin"), ("at", at), ("visibleMs", 617)}
+    places = {
+        run + "/photos": {("reviewer", "admin"), ("reviewedAt", at)}, run + "/rows": {("reviewer", "admin"), ("reviewedAt", at)},
+        run + "/results.csv": {("검토자", "admin"), ("검토 시각(UTC)", at[:16].replace("T", " "))},
+        base + "/decisions": history, base + "/decisions?format=csv": history, base + "/decision-search?q=a": history,
+        base + "/review": {("firstReviewer", "admin")}, base + "/review?kind=second": {("firstReviewer", "admin")}}
+    # Where each answer says it: read by the administrator, who gave it, and by this same person once first opinions are
+    # displayed (the queue asks only them, the time on the screen is told only to managers). These are the fields to be empty.
+    told = {url: carried(api.get(url).raise_for_status()) for url in places}
     api.headers.update(login(api, "member"))
-    before = [api.get(url).raise_for_status() for url in (
-        run + "/photos", run + "/rows", run + "/results.csv", base + "/decisions", base + "/decisions?format=csv",
-        base + "/decision-search?q=a", base + "/review", base + "/review?kind=second")]
+    show_first_opinions(app, base, True)
+    assert {url: told[url] | carried(api.get(url).raise_for_status()) for url in places} == places
+    show_first_opinions(app, base, False)
+    before = [api.get(url).raise_for_status() for url in places]
     row, = before[0].json()["items"]
     assert (row["decision"], row["reviewer"], row["reviewedAt"], row.get("secondCheck")) == ("NG", None, None, None)
     assert before[3].json()["items"][0]["overrideHistory"] == [{"revision": 1}]
+    (result,), (kept,) = table(before[2]), table(before[4])
+    assert (result["검토자"], result["검토 시각(UTC)"], kept["판정 변경 이력"]) == ("", "", [{"revision": 1}])
     item, = before[7].json()["items"]
     assert item["confirmsReject"] and item["blind"] and "decision" not in item
     undone = api.delete(run + "/photos/1/decision", params=dict(revision=1, policyRevision=summary["policyRevision"]))
     assert undone.status_code == 200, undone.text
     for answer in (*before, undone):
-        assert not [word for word in said if word in answer.text], (answer.url, answer.text)
+        assert carried(answer) == set(), (answer.url, carried(answer))
     for reader in ("member", "admin"):
         api.headers.update(login(api, reader))
         assert api.get(run).json()["counts"] == {"REVIEW": 1}
