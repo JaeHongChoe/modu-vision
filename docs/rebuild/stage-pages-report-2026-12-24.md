@@ -1,6 +1,8 @@
 # Report: the review pages use what the photo stage knows (branch `fx-stagepages-1`, 2026-12-24)
 
-**Head of the code: `299a0c49a`.** The branch starts at `8cadbacdf` and holds `fx-stage-1` at `fafbafe41`, merged in two steps (`bd7df01e5`, `b98c3892b`), and `fx-secondcheck-1` at `4c1eb8729`, merged once (`299a0c49a`).
+**Head of the code: `62820f6f5`.** The branch starts at `8cadbacdf` and holds `fx-stage-1` at `fafbafe41`, merged in two steps (`bd7df01e5`, `b98c3892b`), and `fx-secondcheck-1` at `4c1eb8729`, merged once (`299a0c49a`).
+
+**This is the second round.** The head of the first round, `34519cc7d`, was examined and sent back for two required points; three smaller ones came with them. The section "The second round" says what each became, the rest of the report is brought up to date.
 
 The photo stage (`ZoomStage`) is the part of the screen that shows one photo. Since the branch `fx-stage-1` it can say how large the photo is shown, which parts were on the screen and whether the original arrived. This branch makes the three pages where a person confirms a verdict use these values: the review of an inspection (`ReviewMode`, "한 장씩 확인"), the second check (`SecondInspectionCheck`, "두 사람 확인") and the review of a line photo (`LineReview`, "라인 확인").
 
@@ -18,6 +20,28 @@ With each confirmation the server now also keeps what was on the screen. **No ve
 - **Fitted**: the whole photo is visible in its frame. Every photo opens like this.
 - **Needed scale**: the scale at which the smallest defect of the project is 12 browser pixels wide on its short side.
 - **Armed**: the first press at a pass was made, nothing is recorded, and the page waits for the second press.
+
+## The second round
+
+| Point | What it is now | Commit |
+|---|---|---|
+| R1 | `web/e2e-http/operation.spec.ts` expects the opening sentence and the mark "축소 표시" where it waited for the removed hint. Only these lines changed. | `bebe431b0` |
+| R2 | Values that do not fit are dropped on the server and the decision is stored, a pass and a reject, on the inspection route, in both ways to a second check and in a settlement. The log has one line without the content. A request of the assistant that names `seen` is refused, now by a line of its own (`decision_preview.py`), because the type no longer refuses anything. The page counts a size below 1 px as 1 px, so the needed scale ends at 1,200 %, and keeps the time between the presses inside 24 hours. | `4b3af14c1` |
+| D1 | In a mask the largest region of each class counts, from 3 px. The file has a new table, the old one is dropped, so every mask is measured again. The settings card of a project with painted areas says what is not measured. | `e285092f5` |
+| D2 | The notice of a settlement to 합격 says the sentences of `part` and `original` too. | `2d114d2f1`, its spec also `62820f6f5` |
+| Sentences | (a) and (b) are in the part for the manuals below; (c) is in point 2. | with this report |
+
+**Two faults found while looking, both corrected:**
+
+- **At 1366x768 the notice of a settlement could not be seen at all, also before this branch.** The block with the buttons is held at the top of the right column. With the form of the settlement in it, it is 546 pixels high in a column of 458, so its lower end never came into view, whatever a person scrolled. The second press therefore confirmed a sentence nobody had read. The block is no longer held there when it contains the form (`web/src/styles/seen.css`, one rule, `2d114d2f1`).
+- The link from the opening sentence to the settings put the title of the card under the fixed head of the page. The card now stops below it (`e285092f5`), and `web/e2e-http/stage-pages.spec.ts` asks for it.
+
+**Noted for later, not built.** What each would take:
+
+- **R120.** After the wait ended because the original arrived, the next press records at once. `useSeenPass` would have to keep the moment of the arrival and not take a pass for 0.4 seconds after it; the three pages ask it already whether a press is ready.
+- **R121.** While the original's tiles are on their way, or hang without failing, the stage gives no reason, one press records, and the record does not say it. The stage has to tell this state (`stageView.ts`, `ZoomStage.tsx`, not changed here); then it is one word in the record and, if it shall ask, one more case of the reason `original`.
+- **R122.** Damage deeper in `smallest-defect.sqlite` answers 500 until the file is deleted. The reading in `smallest_mask` has to catch the error, delete the file and measure once more: a few lines and a test. Nothing is lost, all sizes can be measured again.
+- **R123.** One stored `seen` takes 380 to 417 bytes in the project's state (measured on typical values). 100,000 agreements add 40 MB, and reading the state takes 0.3 seconds longer, at every request. To keep it outside, an agreement writes it into a table beside the decisions, under the number of the check, in the same step as the answer; no page reads it from the state today, so no reader changes. States that already have it need no conversion.
 
 ## The points
 
@@ -48,22 +72,26 @@ If no reason holds, the first press records. If at least one holds, the first pr
 - *A resized window does not count as moving.* The page compares the place of the photo only while the frame has the same size.
 - *If a page has a photo but its values cannot be read, the reason is `original`.* Nothing is known about what was seen, so the page asks instead of passing silently.
 - *Sorting into kinds asks nothing.* There is no pass or reject there. The values are still recorded.
-- *The panel in which a manager settles two opinions asks nothing new.* It records the values. It has a written reason and a button of its own.
+- *The panel in which a manager settles two opinions says the same sentences.* A settlement to 합격 always took two presses and a written reason. Its notice now begins with the sentences of `part` and `original` when they hold, and ends with its own (`SettlePanel.tsx`, the same `useSeenPass`). Moving the photo starts it over, and a new reason is said first, as on the other pages. A settlement to 불합격 still takes one press. The record keeps the reasons; on the line page it is not sent, as for the confirmation.
 
-**Tests.** `web/src/domain/passReasons.test.ts` (which reason holds when). `web/e2e/stage-pages.spec.ts:53` and the tests after it at 1366x768 and 1920x1080: part seen, moved, every part seen, reject, two reasons in one notice, second check. `web/e2e-http/stage-pages.spec.ts:252` against a real backend at both sizes, with photos of 2,400x1,800 pixels: tiles that never arrive, "다시 받기", a size that cannot be read, both reasons, and what the server recorded each time. The line page is in the last test of that file.
+**Tests.** `web/src/domain/passReasons.test.ts` (which reason holds when). `web/e2e/stage-pages.spec.ts:53` and the tests after it at 1366x768 and 1920x1080: part seen, moved, every part seen, reject, two reasons in one notice, second check. `web/e2e-http/stage-pages.spec.ts:260` against a real backend at both sizes, with photos of 2,400x1,800 pixels: tiles that never arrive, "다시 받기", a size that cannot be read, both reasons, and what the server recorded each time. The line page is in the last test of that file. `web/e2e-team/stage-settle.spec.ts`: the settlement on a real team server at both sizes, with the whole photo seen, a part seen, and the original missing as well; the photo moved while the notice stands; a reject with one press; what the server recorded.
 
 ### Point 2. The smallest defect and the needed scale (S110, S210, S119, S170, S225 C6)
 
-**The size of the smallest defect.** The server answers `GET /api/v2/projects/{id}/smallest-defect` (`backend/api/v2/smallest_defect.py:179`). There are two sources, and the smaller one counts:
+**The size of the smallest defect.** The server answers `GET /api/v2/projects/{id}/smallest-defect` (`backend/api/v2/smallest_defect.py:190`). There are two sources, and the smaller one counts:
 
-- **Measured on the labels** of confirmed photos, in detection and segmentation projects. For boxes it is the short side of the smallest box; a turned box counts with its own short side. For painted areas it is the short side of the box around the largest connected region of each photo, and the smallest photo counts. The answer names the photo.
+- **Measured on the labels** of confirmed photos, in detection and segmentation projects. For boxes it is the short side of the smallest box; a turned box counts with its own short side. For painted areas the largest connected region of each class counts, with the short side of the box around it, if that is at least 3 pixels; a photo in which no class reaches 3 pixels counts its largest region. The smallest photo counts. The answer names the photo.
 - **Stated by a manager** in the project settings, card "찾아야 하는 가장 작은 불량 크기" (`web/src/screens/access/SmallestDefectCard.tsx`). It is a whole number from 1 to 10,000 pixels. An empty field takes it back.
 
 A classification project has labels for whole photos only, so there the size is stated or unknown.
 
 **Photos of different resolutions.** Each photo is measured in its own pixels and nothing is scaled. A box of 9 pixels on a small photo and one of 9 pixels on a large photo count the same. If a project mixes cameras, the smallest number of pixels decides for all photos. That errs on the side of asking for more enlargement.
 
-**A limit of the painted areas.** Only the largest region of a photo counts, because a painted edge can leave crumbs of one pixel. If a photo has two real defects painted and the smaller one is the smallest of the project, it is not counted. A manager can state the size in that case.
+**A limit of the painted areas.** A painted edge can leave crumbs of a pixel or two, so not every region counts. A small defect beside a larger one **of the same class** in the same photo is therefore not measured. The settings card of such a project says so and names the way out, the stated size. A small defect beside a larger one of another class is measured since the second round. The examiner compared the rules on twelve public sets of masks: today's gives 3 to 9 px, the old one gave 3 to 28 px, and counting every region from 3 px would give 3 px nearly everywhere, so the mark would no longer tell projects apart.
+
+**A label below one pixel counts as one pixel** on the page (`web/src/domain/neededScale.ts`): the original has nothing smaller, and the needed scale would have no end.
+
+**An open review page keeps the size it was given.** It asks again when a review is opened and the last answer is older than a minute; getting the focus does not make it ask, because the application switches that off for all pages (`web/src/main.tsx`). A size that a manager states on another computer, or a new smaller label, therefore counts on an open page only after the review is opened again.
 
 **What it costs with 100,000 confirmed photos** (measured on the development server with a made-up catalogue):
 
@@ -72,13 +100,14 @@ A classification project has labels for whole photos only, so there the size is 
 | Boxes, first question (three boxes on each photo) | 0.9 s |
 | Boxes, the next questions, while the answer is kept | 0.008 s |
 | Painted areas, once all sizes are known | 0.26 s, then 0.008 s while the answer is kept |
-| Measuring one painted area for the first time | 0.16 ms at 100x100, 9.7 ms at 1,600x1,200, 86 ms at 5,000x4,000 |
+| Measuring one painted area for the first time, old rule | 0.16 ms at 100x100, 9.7 ms at 1,600x1,200, 86 ms at 5,000x4,000 |
+| The same with the new rule and 1, 3, 10 classes in the photo | 10, 13, 18 ms at 1,600x1,200; 109, 160, 258 ms at 5,000x4,000 |
 
 Each painted area is opened once for each revision of its label and its size is kept in a small file of the project. One question measures for at most about 1.5 seconds (the longest took 2.1 seconds) and then says that it is not complete; the page asks again. With 100,000 areas of 1,600x1,200 pixels the first measurement therefore adds up to about 16 minutes while somebody has a review open. During this time the size found so far is used, and with none found yet the page says nothing about the size. After that only changed labels are measured. A kept answer may be up to 20 times as old as it took to make, so for 100,000 boxes a new smallest label counts after at most about 20 seconds.
 
-**Who may state it.** Everybody who may open the project reads the size. Only an administrator or a manager of the project may state it; the route checks this itself (`smallest_defect.py:188`). The change is written into the project's access history with the name, the old and the new value. `access.py` is not changed.
+**Who may state it.** Everybody who may open the project reads the size. Only an administrator or a manager of the project may state it; the route checks this itself (`smallest_defect.py:200`). The change is written into the project's access history with the name, the old and the new value. `access.py` is not changed.
 
-**The needed scale** is 12 divided by the size, **rounded up to a whole per cent** (`web/src/domain/neededScale.ts:18`). A defect of 11 pixels needs 109.09 %; the page says 110 %, G goes to 110 %, the record counts from 110 %, and the tool bar can show 110 %. Without the rounding the page would say 109 %, and a person who stops there would have too little.
+**The needed scale** is 12 divided by the size, **rounded up to a whole per cent** (`web/src/domain/neededScale.ts:21`). A defect of 11 pixels needs 109.09 %; the page says 110 %, G goes to 110 %, the record counts from 110 %, and the tool bar can show 110 %. Without the rounding the page would say 109 %, and a person who stops there would have too little.
 
 What the page says follows from how large the smallest defect is at the fitted view:
 
@@ -103,7 +132,7 @@ When the size is unknown, somebody who may state it also reads "찾아야 하는
 
 **A limit that cannot be removed in the page.** If the display of the computer is set above 100 % and the browser zoom below 100 % by the same factor (125 % with 80 %, 150 % with 67 %, 200 % with 50 %), the browser reports a pixel ratio of about 1, as on an ordinary display. The page cannot tell the two apart. "12 browser pixels are what the eye gets" therefore holds only at a browser zoom of 100 % or more. The card in the settings says that the needed scale is counted for a browser zoom of 100 %, a sentence for the manual is below, and the record keeps `devicePixelRatio`.
 
-**Tests.** `web/src/domain/neededScale.test.ts` (labelled, stated and unknown; pixel ratios 1, 1.25, 1.5, 2; the rounding for every size from 1 to 2,000 pixels). `backend/tests/test_smallest_defect_2026_12_24.py` (what counts as labelled, the smaller one, one test for each role). `web/e2e-http/stage-pages.spec.ts:165` opens 5,000x4,000 and 1,600x1,200 photos at both window sizes. In the same file, line 409: at a browser zoom of 50 % (pixel ratio 0.5) a person presses + until the tool bar says 300 %, goes back to the whole photo and passes; no reason of the photo is asked and the record has no mark of a pass without enlargement. Line 442: the same for a defect of 11 pixels and 110 %. `web/e2e/stage-pages.spec.ts:170` states a size in the settings.
+**Tests.** `web/src/domain/neededScale.test.ts` (labelled, stated and unknown; pixel ratios 1, 1.25, 1.5, 2; the rounding for every size from 1 to 2,000 pixels). `backend/tests/test_smallest_defect_2026_12_24.py` (what counts as labelled, the smaller one, one test for each role). `web/e2e-http/stage-pages.spec.ts:165` opens 5,000x4,000 and 1,600x1,200 photos at both window sizes. In the same file, line 413: at a browser zoom of 50 % (pixel ratio 0.5) a person presses + until the tool bar says 300 %, goes back to the whole photo and passes; no reason of the photo is asked and the record has no mark of a pass without enlargement. Line 450: the same for a defect of 11 pixels and 110 %. `web/e2e/stage-pages.spec.ts:170` states a size in the settings.
 
 ### Point 3. The record (S128)
 
@@ -121,7 +150,7 @@ Each confirmation carries, beside the visible time that was already there, an ob
 | `reasons`, `betweenPressesMs` | what the notice said before the second press, and the time between the presses |
 | `windowWidth`, `windowHeight`, `devicePixelRatio` | the window |
 
-**No verdict depends on it.** `test_seen_values_2026_12_24.py:50` sends the same pass with good values, with bad values and without values, and the verdict is the same. An unknown field, a wrong type or a number out of range is refused and nothing is recorded. The values survive the recovery of a lost record. A person who must not see the first opinion does not get them.
+**No verdict depends on it.** `test_seen_values_2026_12_24.py:52` sends the same pass with good values, with bad values and without values, and the verdict is the same. If a field is unknown, has a wrong type or is out of range, the whole object is dropped and the decision is stored without it: what decides nothing must not hold back a reject. The log says that it happened, not what was sent. An agreement then has null in this place, as for everything that was not sent. The values survive the recovery of a lost record. A person who must not see the first opinion does not get them.
 
 The object is left out of the description of the route that the assistant reads (`SkipJsonSchema`), as it is for `partChecked`. Otherwise the assistant's approval card would refuse a confirmation because it shows a field without a label.
 
@@ -144,7 +173,7 @@ The list of keys (the "?" button) names N, L and G on every review page: `web/sr
 | Where | Sentence | When |
 |---|---|---|
 | Notice at a pass | 사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오. | enlarged, and a part was never on the screen at this scale |
-| Notice at a pass | 원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다. | the original or its size did not arrive |
+| Notice at a pass | 원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다. | the original or its size did not arrive; this and the sentence above also in the notice of a settlement to 합격 |
 | Notice at a pass | 이 화면은 미리 보기만 제공하므로 원본은 보지 못했습니다. | the page has only a preview |
 | Notice at a pass, last sentence | 그래도 양품이 확실할 때만 ‘합격으로 확정’(P)을 한 번 더 누르십시오. | when the notice has no reason of the judgement; that one already ends with the same request. Name and key are those of the button on the page |
 | Opening | 이 프로젝트의 가장 작은 불량은 이 크기에서 보이지 않습니다. 확대하여 확인하십시오. | below 6 browser pixels |
@@ -160,6 +189,7 @@ The list of keys (the "?" button) names N, L and G on every review page: `web/sr
 | Settings | 이름표 기준 가장 작은 불량: n px · (name of the photo) | a size was measured |
 | Settings | 이름표에서 가장 작은 불량을 재는 중입니다. | still measuring, none found yet |
 | Settings | 이름표에서 잰 크기가 없습니다. 위치나 영역을 표시하고 확인한 사진이 있어야 잽니다. | nothing to measure |
+| Settings, only in a project with painted areas | 같은 사진에서 같은 유형의 더 큰 불량 옆에 있는 작은 불량은 재지 않습니다. 더 작은 불량을 찾아야 하면 크기를 직접 정하십시오. | always |
 | Settings | 1에서 10,000 사이의 정수를 입력하십시오. / 저장했습니다. | wrong input; saved |
 | Server, refusal | 프로젝트 담당자만 찾아야 하는 가장 작은 불량의 크기를 정할 수 있습니다. | a role that may not state the size |
 | List of keys | the three lines for N, L and G quoted under point 4 | every review page |
@@ -167,6 +197,8 @@ The list of keys (the "?" button) names N, L and G on every review page: `web/sr
 **Two help texts corrected, for the term pass.** `web/src/messages.review.ts:186` (the line under the confirm buttons) and `web/src/messages.workscreen.ts:120` (the list of keys) said when a pass takes one press and when two. Since point 1 that was incomplete. Both now read: "모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 확대한 뒤 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 한 번 더". The coordinator compared the old text on 22 branches; no other branch changes it.
 
 ## For the manuals (not changed here)
+
+The coordinator confirmed that the sentences stay here and that the manual audit places them.
 
 `docs/manual/inspector.md`, in the part about small defects (step 6), instead of the present explanation of the 2,560 pixels, which stays true only for the button "새 창에서 사진 보기":
 
@@ -179,6 +211,8 @@ The list of keys (the "?" button) names N, L and G on every review page: `web/sr
 `docs/manual/quality.md`, a new part beside "검사 영역":
 
 > **찾아야 하는 가장 작은 불량 크기.** `프로젝트 설정`에서 원본 사진의 픽셀로 정합니다. 담당자와 관리자만 바꿀 수 있습니다. 검토 화면은 이 크기의 불량이 화면에서 12픽셀이 되는 배율을 안내합니다. 확인한 이름표에서 잰 크기가 더 작으면 그 크기를 씁니다. 이 값은 판정을 바꾸지 않으며, 합격이 그 크기의 불량이 없음을 보증하지 않습니다. 필요한 배율은 브라우저 배율 100%를 기준으로 계산합니다.
+>
+> 이름표의 크기는 박스의 짧은 변으로 잽니다. 비스듬한 가는 긁힘을 감싼 박스는 짧은 변도 긁힘의 폭보다 훨씬 크므로 잰 크기가 실제보다 큽니다. 영역으로 칠한 이름표도 영역을 감싼 상자의 짧은 변으로 재므로 같습니다. 이런 불량이나, 같은 사진에서 같은 유형의 더 큰 불량 옆에 있는 작은 불량을 찾아야 하면 크기를 직접 정하십시오.
 
 In the table of keys of `quality.md` the line "`사진 보기`" gets `N`, `L` and `G`.
 
@@ -190,6 +224,7 @@ Every file that existed before and is changed here. The files of the photo stage
 
 | File | What changed | Branches that change the same file |
 |---|---|---|
+| `backend/assistant/decision_preview.py` | half a line: a request that names `seen` is refused | `ft-lineorig-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-astra-1`, `au-copy-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
 | `backend/api/v2/decision_records.py` | `seen` read beside `visibleMs` (2 lines); taken out for the reader who must not see it (1 line) | `fx-linehard-1`, `rc-drift-1`, `rc-perf-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-astra-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `fx-deploy-1`, `fx-winline-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
 | `backend/api/v2/inspection.py` | import of two new files; one line that joins the route of the size; `seen` in `Review` and `Settlement`; the parameter `seen` of `change_decision` and the line that stores it; `seen=body.seen` in two calls | `fx-linehard-1`, `rc-drift-1`, `ft-regionalign-1`, `rc-admin-1`, `rc-perf-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-astra-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `au-manual-a`, `ft-adminops-1`, `ft-upgradecmp-1`, `fx-deploy-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `au-copy-1`, `fx-winline-1`, `lk-series-1`, `fx-startfolders-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
 | `backend/api/v2/record_recovery.py` | a recovered record keeps `seen` (2 lines) | none |
@@ -203,9 +238,11 @@ Every file that existed before and is changed here. The files of the photo stage
 | `web/src/messages.review.ts` | one line in `reviewFlow.keys` (see the note on the term pass) | `fx-linehard-1`, `rc-perf-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `ft-resultcounts-1`, `ft-labelask-1`, `au-copy-1`, `fx-winline-1`, `fx-undokeys-1`, `fx-lowwindow-1`, `fx-classboard-1`, `fx-secondlabel-1`, `fx-labelio-1` |
 | `web/src/messages.ts` | `inspectPixels` removed (2 lines) | `rc-perf-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-astra-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `ds-simple-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `au-copy-1`, `ft-winclient-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
 | `web/src/messages.workscreen.ts` | `SEE_KEYS` and one line in each of the six lists of the review pages; the line of the key P in `reviewBinary` (see the note on the term pass) | `rc-guard-1`, `fx-secondcheck-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
-| `web/src/screens/access/ProjectSettings.tsx` | one import and one line beside `RegionCard` | `rc-admin-1`, `rc-guard-1`, `fx-secondcheck-1`, `au-copy-1`, `fx-undokeys-1`, `fx-lowwindow-1`, `fx-secondlabel-1` |
+| `web/src/screens/access/ProjectSettings.tsx` | one import and one line beside `RegionCard`, with the property `painted` | `rc-admin-1`, `rc-guard-1`, `fx-secondcheck-1`, `au-copy-1`, `fx-undokeys-1`, `fx-lowwindow-1`, `fx-secondlabel-1` |
 | `web/src/screens/access/SecondInspectionCheck.tsx` | `press` before an answer is sent; the notice; the values with the answer; the opening sentence comes through `ReviewMode` | `rc-guard-1`, `fx-secondcheck-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
-| `web/src/screens/inspection/LineReview.tsx` | `useReviewSight` and `useSeenPass`; `press` before a verdict; the notice; the properties of the stage | `fx-linehard-1`, `ft-lineorig-1`, `rc-guard-1`, `fx-secondcheck-1`, `au-copy-1`, `fx-winline-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
+| `web/src/screens/inspection/LineReview.tsx` | `useReviewSight` and `useSeenPass`; `press` before a verdict; the notice; the properties of the stage; the panel gets `seen` with the guard | `fx-linehard-1`, `ft-lineorig-1`, `rc-guard-1`, `fx-secondcheck-1`, `au-copy-1`, `fx-winline-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
+| `web/src/screens/inspection/SettlePanel.tsx` | `useSeenPass` in the place of its own rule for the first press; its notice; the fourth value of `onSettle` | `fx-secondcheck-1`, `rc-astra-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
+| `web/e2e-http/operation.spec.ts` | the expectation of the removed hint (R1) | `ft-resultcounts-1`, `au-copy-1`, `fx-startfolders-1`, the join |
 | `web/src/screens/inspection/ReviewMode.tsx` | `useReviewSight` and `useSeenPass` after `hasOverlay`; `press` in the function that confirms; the notice; the sentence at the top of `.review-notes`; `ReviewImage` takes `sight` for both stages; the hint about 2,560 pixels removed | `rc-perf-1`, `rc-guard-1`, `fx-secondcheck-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `ft-resultcounts-1`, `au-copy-1`, `fx-smallrows-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
 | `web/src/screens/inspection/useConfirmGate.ts` | one optional property `seen` in `ConfirmGuard` and the import of its type | `rc-guard-1`, `fx-secondcheck-1`, `fx-undokeys-1`, `fx-lowwindow-1` |
 | `web/src/screens/inspection/useDecisions.ts` | **function `record()`**: the optional parameter `seen` beside `visibleMs` and the line `seen,` in the guard, and the import of its type | `rc-perf-1`, `fx-secondcheck-1`, `rc-explain-1`, `fx-evalinput-1`, `fx-evalsplit-1`, `ft-resultcounts-1` |
@@ -217,13 +254,18 @@ Every file that existed before and is changed here. The files of the photo stage
 3. Where `visibleMs` is taken out for a reader who must not see it: the same for `seen`.
 4. In `web/src/domain/seenRecord.ts`: `LINE_ROUTE_TAKES_SEEN = true`, and the last lines of the last test in `web/e2e-http/stage-pages.spec.ts`, which expect that nothing is sent.
 
+**With `fx-lowwindow-1`:**
+
+- Its block in `SecondInspectionCheck.tsx` shows the notice only with `passAsks`. A pass that waits for `part` or `original` would then have no notice, and the second press would record. The block has to show it whenever the pass is armed, with the text of `passNotice`.
+- In `SettlePanel.tsx` its `acted('settle:OK')` belongs after `if (pressed.ask) return setArmed(true)`, and `useSeenPass` stays.
+- The last rule in `web/src/styles/seen.css` (the block with the form is not held at the top) becomes unnecessary with its new layout of the right column and can go; `stage-settle.spec.ts` shows whether the notice is still reached.
+
 **Not only the text has to agree at the merge.** A branch that adds a new way to confirm a pass on a review page has to call `press` of `useSeenPass` before it records. Otherwise that way has no notice. A branch that changes the order of the hooks in `ReviewMode.tsx` has to keep `hasOverlay`, `useReviewSight` and `useSeenPass` in this order.
 
 ## What is not built, and why
 
 - **A strict setting is an open question to the owner.** In such a setting a pass would ask, or be refused, until the whole photo was seen at the needed scale. The default is the behaviour of this branch: the needed scale asks nothing. **So a defect that is too small for the fitted view can still be passed with one press. The page says so in the sentence at the opening and in the mark, and the record says "확대 없이 합격".** If the owner wants it, the reason goes into `web/src/domain/passReasons.ts`: one name in `PASS_REASONS`, one line in `passReasons`, one field in `PassFacts` (the needed scale and the share seen at it, which `useSeenPass` already reads), and one sentence in `web/src/messages.seen.ts`. The three pages do not change. The same place serves S124.
 - **The line page does not send the record**, see above.
-- **The panel for settling two opinions asks nothing new**, see point 1.
 - **The mark "확대 없이 합격" is stored but shown on no page and in no report.** The brief asked for the record.
 - **If the server cannot say the smallest size, the page treats it as unknown.** It then says that the photo is shown reduced. While the answer is on its way, usually for a moment, neither sentence nor mark is there, and a pass in that moment is recorded without a needed scale.
 
@@ -266,11 +308,42 @@ Every file that existed before and is changed here. The files of the photo stage
 - **At 1366x768 the right column of the second check is longer than the window.** "맡기 해제" always lies below the edge, and the column has to be scrolled to reach it. This is so without a notice too; the notice pushes it further down by 37 to 126 pixels. On the line page this button is at the top and always visible.
 - "‘판정에 동의’(A)을 한 번 더 누르십시오" has the wrong particle after the button's name ("을" instead of "를"). The sentence was there before this branch and I did not change it; it belongs to the term pass.
 
+**The second round: the settlement and the settings card**, on a real server with accounts, photos of 2,400x1,800 pixels, both window sizes. I read one picture of the settlement and one of the card myself, and the measurements of all eight.
+
+| Case | 1366x768 | 1920x1080 |
+|---|---|---|
+| Settlement, whole photo seen | the sentence of the settlement only | the same |
+| Settlement, part seen | the sentence of the part, then that of the settlement | the same |
+| Settlement, original missing as well | three sentences, one request, notice 137 pixels high | the same |
+| Card in a project with painted areas | the new sentence below the measured size, nothing cut | the same |
+
+In every case of the settlement the button "한 번 더 누르면 합격으로 정리" and the whole notice are visible, nothing covers the photo and the page itself does not scroll. In a project without painted areas the card does not have the sentence. The card, reached by the link, stops 16 pixels below the head of the page.
+
 I did not look at a real defect on a real photo or at a screen with a display scale other than 100 %. The missing original on the line page is covered by the tests only.
 
 ## What ran
 
 "Server" is the development server. "Hosted" is a machine of the public test service; the number is that of the run. Nothing ran on the Mac.
+
+**The second round:**
+
+| What | Where | Result |
+|---|---|---|
+| Type check, lint, all unit tests of the web part, build | hosted 51535766123 | green |
+| The eleven specs of `web/e2e` named below, and `project-access` | hosted 51516634567 | 153 passed |
+| `web/e2e-http`: `stage-pages`, `review-state`, `line-review`, `viewer`, `line-confirm-click`, `operation` | hosted 51531859042 | 22 passed |
+| `web/e2e-team`: `second-check`, `second-check-undo`, `line-review`, `waiting-pass`, `review-claude-guard`, `stage-settle` | hosted 51530699292 | 8 passed |
+| The 33 backend test files that name `visibleMs` and `test_smallest_defect_2026_12_24` | hosted 51517616353 | 1,340 passed, 69 expected failures |
+| `test_acceptance_route_matrix` | server | 6 passed |
+| `test_review_security_third_fx_verdictout_1_2026_12_22` | server | 1 passed, 1 expected failure |
+| The two scripts that generate the types of the interface | server | no difference to the files in the branch |
+
+The web, http and team runs are at `62820f6f5`. The browser and pytest runs are at `2d114d2f1`; between the two only `web/e2e-team/stage-settle.spec.ts` changed, which neither of them runs.
+
+**Failures on the way:**
+
+- **One answer 409 whose cause I do not know.** In the first hosted team run (51510139109, at `2d114d2f1`; 7 passed, 1 failed) the server refused the first reject of the inspector in the new `stage-settle.spec.ts`. The spec had not kept the code of the answer. I first took it for a photo that the model had decided without a re-check, and changed the spec for that case (`62820f6f5`); the hosted repeat does not support this, there the model asked for a re-check and the request was the same as before. The repeat passed, and so did the runs of the spec on the server. A loop on the server with four trainings and eight photos each gave 32 rejects, all accepted. The spec now prints the server's answer if a reject is refused.
+- The first hosted run of `web/e2e-http` (51511085402; 21 passed, 1 error) lost the connection (`EPIPE`) while `viewer.spec.ts` uploaded a photo of 20 megapixels. The spec passed on the server and in the hosted repeat.
 
 **After the merge of `fx-secondcheck-1`** (commit `299a0c49a`):
 

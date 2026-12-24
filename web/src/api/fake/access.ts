@@ -337,6 +337,10 @@ export function fakeProjectAccess(
           )
           .map((item) => ({
             ...item,
+            // 서버처럼: 첫 의견을 표시하는 프로젝트의 두 사람 확인 목록에는 불합격 표시를 넣지 않는다 (오늘의 목록에는 있다)
+            ...(options?.source === 'inspection' && item.kind === 'second' && !item.blind
+              ? { confirmsReject: undefined }
+              : {}),
             // 서버처럼 자동 해제 시각을 준다 (맡은 시각 + 30분, 맡지 않았으면 null)
             claimExpiresAt:
               item.claimedBy && item.claimedAt

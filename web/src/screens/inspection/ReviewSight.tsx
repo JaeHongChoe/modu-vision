@@ -16,6 +16,7 @@ import { neededScale, sightAt, worse, type Sight } from '../../domain/neededScal
 import type { Box, OriginalNotSeen, StageValues } from '../../domain/stageView';
 import { sight as M } from '../../messages.seen';
 import { SMALLEST_DEFECT } from '../access/SmallestDefectCard';
+import { useMedia } from '../../useNarrow';
 import '../../styles/seen.css';
 
 /** 사진 보기(ZoomStage)에 그대로 펼쳐 넘기는 것 */
@@ -32,6 +33,12 @@ export interface StageSight {
 const SAME_REVIEW_MS = 30_000;
 /** 검토마다 이미 한 말 가운데 가장 나쁜 것과, 화면을 닫은 시각 (열려 있으면 Infinity) */
 const spoken = new Map<string, { said: Sight; until: number }>();
+
+/**
+ * 사진과 옆 칸을 나란히 둔 낮은 창(workscreen.css의 같은 조건)에서는 안내를 옆 칸의 글에 둔다: 사진 위에 한 줄을 두면
+ * 사진 칸이 그만큼 낮아지고, 이견 정리의 안내와 단추가 함께 들어오지 않는다.
+ */
+const LOW = '(min-width: 600px) and (max-height: 560px)';
 
 const toStage = (from: HTMLElement) =>
   from
@@ -109,6 +116,7 @@ export function useReviewSight({
     },
     [stage, scale, area],
   );
+  const low = useMedia(LOW);
   const open = note !== null && note.photo === photo && fitted !== null;
   const text = kind && fitted !== null ? M.sentence(kind, fitted) : '';
   const stageProps: StageSight = {
@@ -138,37 +146,41 @@ export function useReviewSight({
       </>
     ),
   };
+  const line = open && (
+    <div className="sight-note small" role="status">
+      <p>
+        {M.sentence(kind ?? note.kind, fitted)}
+        {(kind ?? note.kind) === 'reduced' && data?.canEdit && (
+          <>
+            {' '}
+            {M.whereBefore}
+            <Link to={`/p/${projectId}/settings#${SMALLEST_DEFECT}`}>{M.whereLink}</Link>
+            {M.whereAfter}
+          </>
+        )}
+      </p>
+      <Button size="sm" aria-keyshortcuts="G" onClick={(e) => go(e.currentTarget)}>
+        {M.enlarge(scale)} <kbd aria-hidden="true">G</kbd>
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={(e) => {
+          toStage(e.currentTarget);
+          setNote(null);
+        }}
+      >
+        {M.close}
+      </Button>
+    </div>
+  );
   return {
     /** 가장 작은 불량의 크기 (원본 픽셀). 모르면 null */
     smallest: known ? pixels : null,
     stageProps,
-    note: open && (
-      <div className="sight-note small" role="status">
-        <p>
-          {M.sentence(kind ?? note.kind, fitted)}
-          {(kind ?? note.kind) === 'reduced' && data?.canEdit && (
-            <>
-              {' '}
-              {M.whereBefore}
-              <Link to={`/p/${projectId}/settings#${SMALLEST_DEFECT}`}>{M.whereLink}</Link>
-              {M.whereAfter}
-            </>
-          )}
-        </p>
-        <Button size="sm" aria-keyshortcuts="G" onClick={(e) => go(e.currentTarget)}>
-          {M.enlarge(scale)} <kbd aria-hidden="true">G</kbd>
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={(e) => {
-            toStage(e.currentTarget);
-            setNote(null);
-          }}
-        >
-          {M.close}
-        </Button>
-      </div>
-    ),
+    /** 여는 안내: 사진 위의 줄 */
+    note: !low && line,
+    /** 낮은 창의 여는 안내: 옆 칸에서 판정과 그 이유 아래에 둔다 */
+    sideNote: low && line,
   };
 }

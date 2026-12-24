@@ -16,6 +16,7 @@ import {
 import { inspection } from '../../messages';
 import { carry as C } from '../../messages.line';
 import { carryNotice as N } from '../../messages.inspect';
+import { acted, type ConfirmGuard } from './useConfirmGate';
 
 function CarriedLine({ who, when }: { who: string | null; when: string | null | undefined }) {
   const stamp = formatDateTime(when);
@@ -72,11 +73,14 @@ export function CarryPanel({
   highlighted,
   onHighlight,
   onCompare,
+  takes,
 }: {
   projectId: string;
   runId: string;
   sorting: boolean;
   row: InspectionRow;
+  /** 방금 기록한 자리에서 다른 단추를 누른 것이 아닌가 (확정 보호) */
+  takes: ConfirmGuard['takes'];
   locked: boolean;
   regionMode: 'blind' | 'unmapped' | 'hidden' | 'visible';
   highlighted: number | null;
@@ -96,6 +100,8 @@ export function CarryPanel({
   const source = carried ? formatShortId(carried.sourceRun) : '';
   const record = (index: number, decision: 'confirm' | 'dismiss', hash: string) => {
     if (locked || !visible || review.isPending) return;
+    const act = `area:${index}:${decision}`;
+    if (!takes(act)) return;
     const message = (text: string) => C.regionMessage(inspection.rowNo(row.id), text);
     // 포인터로 가리킨 곳과 키보드로 누른 단추가 다르면 먼저 기록할 위치를 보여 준다.
     if (highlighted !== index) {
@@ -103,6 +109,7 @@ export function CarryPanel({
       dismiss.current = toast(message(C.regionCheckAgain(index + 1)), undefined, 'page');
       return;
     }
+    acted(act);
     review.mutate(
       { rowId: row.id, index, decision, evidenceHash: hash },
       {

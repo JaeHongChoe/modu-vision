@@ -25,7 +25,3 @@
 .smallest-defect .input {
   width: 8em;
 }
-/* 이견 정리가 든 확정 칸은 낮은 창에서 옆 칸보다 높다: 위에 붙여 두면(workscreen.css) 정리 단추 아래의 안내에 닿을 수 없다. */
-.review .review-side .review-decide:has(.decide-btn.pass:enabled):has(form) {
-  position: static;
-}

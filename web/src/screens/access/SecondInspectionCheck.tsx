@@ -11,14 +11,17 @@ import { useToast } from '../../components/Toast';
 import { inspection as I } from '../../messages';
 import { claim as C } from '../../messages.access';
 import { secondCheck as M } from '../../messages.inspect';
-import { reviewFlow as RF } from '../../messages.review';
+import { lowWindow as LW } from '../../messages.lowwindow';
 import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
 import type { UndoneAnswer } from '../inspection/EarlierVerdict';
 import { ArmedNote } from '../inspection/ArmedNote';
 import { useSeenPass } from '../inspection/useSeenPass';
+import { PlaceNote } from '../inspection/PlaceNote';
 import {
+  acted,
   confirmButtonHandlers,
+  kindAct,
   useConfirmGuard,
   usePendingPass,
 } from '../inspection/useConfirmGate';
@@ -55,6 +58,26 @@ interface Answer {
 /** 합격을 기록하는 답인가: 직접 고른 합격과, 표시된 첫 합격에 대한 동의 */
 export const recordsPass = (item: Pick<QueueItem, 'decision' | 'sorting'>, choice: Choice) =>
   choice === 'OK' || (choice === 'agree' && item.decision === 'OK' && !item.sorting);
+
+/**
+ * 첫 판정과 견주어 불합격만 기록하는 답인가: 직접 고른 불합격, 첫 불합격에 대한 동의, 첫 합격에 대한 다른 의견.
+ * 이 답은 사진의 일부만 보여도 받는다. 첫 불합격에 대한 다른 의견은 그 불합격을 거두므로 합격과 같은 조건으로 받는다.
+ */
+export const recordsReject = (item: Pick<QueueItem, 'decision' | 'sorting'>, choice: Choice) =>
+  choice === 'NG' ||
+  (!item.sorting &&
+    ((choice === 'agree' && item.decision === 'NG') ||
+      (choice === 'disagree' && item.decision === 'OK')));
+
+/**
+ * 누름이 기록하는 일 (useConfirmGate의 acted). 직접 고른 판정과 동의는 기록하는 판정이 같으면 같은 일이고, 첫 합격에 대한
+ * 동의와 첫 불합격에 대한 동의는 다른 일이다. 다른 의견은 첫 확인의 '다른 의견으로 기록'과 같은 일이다: 합격을 기록하지 않는다.
+ */
+export const answerAct = (item: Pick<QueueItem, 'decision' | 'sorting'>, choice: Choice) => {
+  if (choice === 'disagree') return 'dispute';
+  if (choice !== 'agree') return choice;
+  return item.sorting ? kindAct(item.decision ?? '') : (item.decision ?? '');
+};
 
 const photoOf = (projectId: string, item: QueueItem) => {
   const id = Number(target(projectId, item)?.state.photoId);
@@ -134,9 +157,10 @@ export function SecondInspectionCheck({
   const photo = guard?.photo ?? null;
   const passAsks = guard?.passAsks ?? null;
   const open = guard?.open ?? false;
+  const refused = guard?.refused ?? null;
   useEffect(() => {
-    if (!open) setArmed(false);
-  }, [open, photo]);
+    if (!open || refused) setArmed(false);
+  }, [open, refused, photo]);
   const queue = useQuery({
     queryKey: key,
     queryFn: loadChecks,
@@ -292,6 +316,7 @@ export function SecondInspectionCheck({
   const passReady = pendingPass && noticeRead;
   const undoLast = useCallback(() => {
     if (!last || undo.isPending || advance.isPending || save.isPending || release.isPending) return;
+    acted('undo');
     undo.mutate(last);
   }, [last, undo, advance.isPending, save.isPending, release.isPending]);
   const act = useCallback(
@@ -304,6 +329,7 @@ export function SecondInspectionCheck({
       if (pressed.ask) return setArmed(true);
       setArmed(false);
       sending.current = true;
+      acted(answerAct(item, choice));
       save.mutate(
         { choice, visibleMs: shownFor(token.visibleMs), seen: pressed.seen },
         {
@@ -358,12 +384,13 @@ export function SecondInspectionCheck({
             : null;
       if (choice === null) return;
       e.preventDefault();
-      const token = guard && photo !== null ? guard.press(e, photo) : null;
+      const kind = { reject: recordsReject(item, choice) };
+      const token = guard && photo !== null ? guard.press(e, photo, kind) : null;
       if (token) act(choice, token);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [act, blind, save.isSuccess, guard, photo, finished, last, undoLast]);
+  }, [act, blind, item, save.isSuccess, guard, photo, finished, last, undoLast]);
   if (!access) return null;
   const line = last && lastPhoto && (
     <div className="review-last check-last small" role="status">
@@ -371,7 +398,7 @@ export function SecondInspectionCheck({
       <Button
         size="sm"
         disabled={undo.isPending || advance.isPending || save.isPending || release.isPending}
-        onClick={undoLast}
+        onClick={() => guard?.takes('undo') && undoLast()}
       >
         {M.undo} <kbd aria-hidden="true">Z</kbd>
       </Button>
@@ -384,6 +411,7 @@ export function SecondInspectionCheck({
         <strong>{M.heading}</strong>
         <p role="status">{M.done(checked)}</p>
         {line}
+        <PlaceNote by={refused} />
         <div>
           <Button variant="primary" onClick={() => navigate('/')}>
             {M.toToday}
@@ -398,6 +426,7 @@ export function SecondInspectionCheck({
         {advance.isError ? (
           <>
             {line}
+            <PlaceNote by={refused} />
             <p role="alert">{M.nextFailed}</p>
             <Button variant="primary" onClick={() => advance.mutate(save.variables.choice)}>
               {M.retryNext}
@@ -422,84 +451,102 @@ export function SecondInspectionCheck({
         { choice: 'disagree', label: M.disagree, key: M.disagreeKey, primary: false },
       ];
   return (
-    <div className="stack">
-      <p className="row between">
-        <strong>{M.heading}</strong>
-        {left !== undefined && left > 0 && (
-          <span className="small muted" aria-label={M.positionLabel} aria-live="polite">
-            {M.position(checked + 1, left)}
-          </span>
+    <div className="stack check-panel">
+      <div className="stack check-ask">
+        <p className="row between">
+          <strong>{M.heading}</strong>
+          {left !== undefined && left > 0 && (
+            <span className="small muted" aria-label={M.positionLabel} aria-live="polite">
+              {M.position(checked + 1, left)}
+            </span>
+          )}
+        </p>
+        {blind ? (
+          <p className="small">{M.blind.first}</p>
+        ) : (
+          item.firstReviewer && (
+            <p className="small">{M.first(person(item.firstReviewer), decision)}</p>
+          )
         )}
-      </p>
-      {blind ? (
-        <p className="small">{M.blind.first}</p>
-      ) : (
-        item.firstReviewer && (
-          <p className="small">{M.first(person(item.firstReviewer), decision)}</p>
-        )
-      )}
-      <p>{blind ? M.blind.question : M.question}</p>
-      <div className="row decide-buttons">
-        {choices.map(({ choice, label, key, primary }) => (
-          <Button
-            key={choice}
-            variant={primary ? 'primary' : undefined}
-            disabled={
-              save.isPending ||
-              release.isPending ||
-              undo.isPending ||
-              !guard?.open ||
-              (recordsPass(item, choice) && !passReady)
-            }
-            aria-keyshortcuts={key}
-            aria-describedby={armed && recordsPass(item, choice) ? noteId + '-armed' : undefined}
-            {...confirmButtonHandlers(guard, photo, (token) => act(choice, token))}
+        <p>{blind ? M.blind.question : M.question}</p>
+      </div>
+      {/* 답 단추와 그 안내, 방금 기록한 답은 옆 칸의 아래 끝에 붙어 있다. 나머지는 그 위에서 스크롤한다. */}
+      <div className="stack check-dock">
+        <div className="row decide-buttons">
+          {choices.map(({ choice, label, key, primary }) => {
+            const reject = recordsReject(item, choice);
+            return (
+              <Button
+                key={choice}
+                variant={primary ? 'primary' : undefined}
+                disabled={
+                  save.isPending ||
+                  release.isPending ||
+                  undo.isPending ||
+                  !(reject ? guard?.rejectOpen : guard?.open) ||
+                  (recordsPass(item, choice) && !passReady)
+                }
+                aria-keyshortcuts={key}
+                aria-describedby={
+                  armed && recordsPass(item, choice) ? noteId + '-armed' : undefined
+                }
+                {...confirmButtonHandlers(guard, photo, (token) => act(choice, token), {
+                  reject,
+                  act: answerAct(item, choice),
+                })}
+              >
+                {label} <kbd aria-hidden="true">{key}</kbd>
+              </Button>
+            );
+          })}
+        </div>
+        {armed && (
+          <ArmedNote
+            id={noteId + '-armed'}
+            text={passNotice(passAsks?.(passButton) ?? null, passButton)}
+          />
+        )}
+        <p className="small muted check-status" role="status" data-place={LW.samePlace}>
+          <PlaceNote by={refused} />
+          {save.isPending ? (
+            <span>{M.saving}</span>
+          ) : guard?.covered ? (
+            <span>{LW.notInView}</span>
+          ) : guard?.early ? (
+            <span>{M.tooEarly}</span>
+          ) : null}
+        </p>
+        {release.error && <FormError>{release.error.message}</FormError>}
+        {save.error && <FormError>{save.error.message}</FormError>}
+        {line}
+      </div>
+      <div className="stack">
+        <div className="field">
+          <label className="flabel" htmlFor={noteId}>
+            {C.note}
+          </label>
+          <input
+            id={noteId}
+            className="input"
+            value={note}
+            maxLength={1000}
+            aria-describedby={noteId + '-hint'}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <span className="hint" id={noteId + '-hint'}>
+            {C.noteHint}
+          </span>
+        </div>
+        <p className="small muted">{blind ? M.blind.note : M.disagreeNote}</p>
+        <div>
+          <LinkButton
+            disabled={save.isPending || release.isPending}
+            onClick={() => release.mutate()}
           >
-            {label} <kbd aria-hidden="true">{key}</kbd>
-          </Button>
-        ))}
+            {C.release}
+          </LinkButton>
+        </div>
       </div>
-      {armed && (
-        <ArmedNote
-          id={noteId + '-armed'}
-          text={passNotice(passAsks?.(passButton) ?? null, passButton)}
-        />
-      )}
-      {line}
-      <div className="field">
-        <label className="flabel" htmlFor={noteId}>
-          {C.note}
-        </label>
-        <input
-          id={noteId}
-          className="input"
-          value={note}
-          maxLength={1000}
-          aria-describedby={noteId + '-hint'}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <span className="hint" id={noteId + '-hint'}>
-          {C.noteHint}
-        </span>
-      </div>
-      <p className="small muted" role="status">
-        {save.isPending
-          ? M.saving
-          : guard?.covered
-            ? RF.notInView
-            : guard?.early
-              ? M.tooEarly
-              : blind
-                ? M.blind.note
-                : M.disagreeNote}
-      </p>
-      <div>
-        <LinkButton disabled={save.isPending || release.isPending} onClick={() => release.mutate()}>
-          {C.release}
-        </LinkButton>
-      </div>
-      {release.error && <FormError>{release.error.message}</FormError>}
-      {save.error && <FormError>{save.error.message}</FormError>}
     </div>
   );
 }

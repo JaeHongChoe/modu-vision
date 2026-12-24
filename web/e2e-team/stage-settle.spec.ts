@@ -133,6 +133,13 @@ test('이견을 합격으로 정리하는 안내는 일부만 보았거나 원�
     const armed = form.locator('.decide-armed');
     const submit = form.getByRole('button', { name: '이견 정리 기록' });
     const again = form.getByRole('button', { name: '한 번 더 누르면 합격으로 정리' });
+    /** 여는 안내를 닫지 않은 채로도 사진 전체, 안내 전체, 정리 단추가 스크롤하지 않고 함께 보인다 */
+    const together = async () => {
+      await expect(review.locator('.sight-note')).toHaveCount(1);
+      for (const part of [review.locator('.review-image'), armed, again])
+        await expect(part).toBeInViewport({ ratio: 0.98 });
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    };
     const enlarge = async () => {
       await review.locator('.zs-viewport').focus();
       await page.keyboard.press('Shift+0');
@@ -143,7 +150,10 @@ test('이견을 합격으로 정리하는 안내는 일부만 보았거나 원�
     for (const [n, size] of [
       { width: 1366, height: 768 },
       { width: 1920, height: 1080 },
+      { width: 911, height: 512 },
+      { width: 911, height: 412 },
     ].entries()) {
+      const label = `${size.width}×${size.height}`;
       const sent = await upload(
         page,
         `${project}/models/${model}/inspections/upload`,
@@ -180,25 +190,26 @@ test('이견을 합격으로 정리하는 안내는 일부만 보았거나 원�
         await expect(submit).toBeEnabled();
       };
 
-      await test.step(`${size.width}: 전체를 본 사진에는 정리의 문장만 있다`, async () => {
+      await test.step(`${label}: 전체를 본 사진에는 정리의 문장만 있다`, async () => {
         await open();
         await submit.click();
         await expect(armed).toHaveText(SETTLES);
+        await together();
       });
 
-      await test.step(`${size.width}: 일부만 보았으면 그 말을 먼저 하고, 사진을 움직이면 처음부터다`, async () => {
+      await test.step(`${label}: 일부만 보았으면 그 말을 먼저 하고, 사진을 움직이면 처음부터다`, async () => {
         await open();
         await enlarge();
         await submit.click();
         await expect(armed).toHaveText(`${PART} ${SETTLES}`);
-        await expect(armed).toBeInViewport({ ratio: 1 });
+        await together();
         await review.locator('.zs-viewport').focus();
         await page.keyboard.press('n');
         await expect(armed).toHaveCount(0);
         await expect(submit).toBeVisible();
       });
 
-      await test.step(`${size.width}: 원본도 받지 못했으면 한 안내에서 함께 말하고 두 번에 기록한다`, async () => {
+      await test.step(`${label}: 원본도 받지 못했으면 한 안내에서 함께 말하고 두 번에 기록한다`, async () => {
         const tiles = /\/view\/\d+\/\d+\/\d+\.jpg/;
         await page.route(tiles, (route) => route.abort());
         await open();
@@ -206,13 +217,13 @@ test('이견을 합격으로 정리하는 안내는 일부만 보았거나 원�
         await expect(review.locator('.zs')).toHaveAttribute('data-original-not-seen', 'not-loaded');
         await submit.click();
         await expect(armed).toHaveText(`${PART} ${ORIGINAL} ${SETTLES}`);
-        await expect(armed).toBeInViewport({ ratio: 1 });
-        await expect(again).toBeInViewport({ ratio: 1 });
+        await together();
         expect((await stored()).settlement.toSettle).toBe(true);
         await expect(again).toBeEnabled();
         const answer = page.waitForResponse((r) => r.url().endsWith('/photos/1/settlement'));
         // 불합격 정리는 언제나 한 번에 기록한다.
-        if (n === 1) {
+        const reject = n % 2 === 1;
+        if (reject) {
           await form.getByRole('radio', { name: '불합격', exact: true }).check();
           await expect(armed).toHaveCount(0);
           await submit.click();
@@ -221,10 +232,10 @@ test('이견을 합격으로 정리하는 안내는 일부만 보았거나 원�
         expect(response.status()).toBe(200);
         const told = response.request().postDataJSON();
         expect(told).toMatchObject({
-          decision: n === 1 ? 'NG' : 'OK',
+          decision: reject ? 'NG' : 'OK',
           seen: {
             originalNotSeen: 'not-loaded',
-            reasons: n === 1 ? [] : ['part', 'original', 'judgement'],
+            reasons: reject ? [] : ['part', 'original', 'judgement'],
           },
         });
         const kept = (await send(page, project + '/decisions?limit=50')).value.items.find(

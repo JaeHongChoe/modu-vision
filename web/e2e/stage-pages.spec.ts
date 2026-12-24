@@ -101,6 +101,84 @@ for (const size of [
       await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
     });
 
+    for (const when of ['누르기 바로 전에', '누른 뒤에'])
+      test(`${when} 사진 칸의 높이가 달라져 사진이 늦게 다시 놓여도 기다리던 합격은 남는다`, async ({
+        page,
+      }) => {
+        // 사진 보기가 새 높이를 늦게 읽게 한다: 합격을 받는 쪽이 새 칸의 옛 자리를 한 번 본 바로 뒤에 읽는다.
+        await page.addInitScript(() => {
+          const held: (() => void)[] = [];
+          let holds = false;
+          Object.assign(window, { holdStage: () => (holds = true) });
+          const Real = window.ResizeObserver;
+          window.ResizeObserver = class extends Real {
+            constructor(run: ResizeObserverCallback) {
+              super((entries, self) => {
+                const stage = entries.some((e) => e.target.classList.contains('zs-viewport'));
+                if (holds && stage) held.push(() => run(entries, self));
+                else run(entries, self);
+              });
+            }
+          };
+          const find = Element.prototype.querySelector;
+          Element.prototype.querySelector = function (this: Element, what: string) {
+            if (what === '.zs-content' && held.length)
+              for (const run of held.splice(0)) window.setTimeout(run);
+            return find.call(this, what);
+          } as typeof find;
+        });
+        // 창을 키운다: 줄이는 동안에는 사진이 잠시 창 밖에 걸쳐 기다리던 합격이 거두어진다
+        await page.setViewportSize({ width: size.width, height: size.height - 40 });
+        await openReview(page);
+        await toModelGood(page);
+        const first = await number(page).innerText();
+        await enlarge(page);
+        const ask = async () => {
+          await confirmKey(page, 'p');
+          await expect(armed(page)).toBeVisible();
+        };
+        if (when === '누른 뒤에') await ask();
+        const photo = page.locator('.review .zs-content');
+        const before = await photo.getAttribute('style');
+        await page.evaluate(() => (window as unknown as { holdStage: () => void }).holdStage());
+        await page.setViewportSize(size);
+        if (when === '누르기 바로 전에') await ask();
+        await expect.poll(() => photo.getAttribute('style')).not.toBe(before);
+        await page.waitForTimeout(600);
+        await expect(armed(page)).toBeVisible();
+        await confirmKey(page, 'p');
+        await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
+      });
+
+    test('누른 뒤 도구 막대의 줄 수가 잠깐 바뀌어 사진이 조금 밀려도 기다리던 합격은 남는다', async ({
+      page,
+    }) => {
+      await openReview(page);
+      await toModelGood(page);
+      const first = await number(page).innerText();
+      await enlarge(page);
+      // 다음 부분은 사진의 위쪽 끝이다: 칸이 커졌다 돌아오면 사진이 그 절반만큼 밀린다
+      await page.keyboard.press('n');
+      await confirmKey(page, 'p');
+      await expect(armed(page)).toBeVisible();
+      const photo = page.locator('.review .zs-content');
+      const before = await photo.getAttribute('style');
+      await page.locator('.review .zs-toolbar').evaluate(async (bar: HTMLElement) => {
+        const frames = async () => {
+          for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        };
+        bar.style.display = 'none';
+        await frames();
+        bar.style.display = '';
+        await frames();
+      });
+      await expect.poll(() => photo.getAttribute('style')).not.toBe(before);
+      await page.waitForTimeout(600);
+      await expect(armed(page)).toBeVisible();
+      await confirmKey(page, 'p');
+      await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
+    });
+
     test('불합격은 확대한 채로도, 합격을 기다리는 동안에도 한 번에 기록한다', async ({ page }) => {
       await openReview(page);
       for (const ask of [false, true]) {

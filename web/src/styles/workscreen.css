@@ -337,10 +337,27 @@ main:has(.inspection .review-grid) {
   background: var(--surface);
   color: var(--text-2);
 }
-/* 낮은 창(눕힌 휴대전화, 크게 확대한 화면)에서도 사진과 확정 단추를 함께 볼 수 있게 옆에 둔다. */
-@media (min-width: 1061px), (min-width: 600px) and (max-height: 480px) {
+/* 사진 칸은 왼쪽, 옆 칸은 오른쪽에 같은 높이로 둔다. 높이는 화면에 남은 만큼이고 최소 높이를 두지 않는다
+   (--fit-floor: 0, useFitHeight): 낮은 창에서도 사진 전체와 확정 단추가 함께 화면 안에 있다.
+   낮은 창(눕힌 휴대전화, 크게 확대한 화면)은 폭이 좁아도 위아래로 쌓지 않는다.
+
+   확정 단추의 자리는 옆 칸의 아래 끝이다. 아래 끝은 화면의 아래 끝에서 늘 같은 거리에 있으므로, 사진마다 글의 줄 수가
+   다르거나 '방금 확정' 줄·안내·마침 안내가 나와도 움직이지 않는다. 늘고 주는 것은 단추 위의 .review-info(파일 이름,
+   판정, 재검 이유와 그 밖의 설명)이고, 넘친 글은 그 안에서 스크롤해 읽는다. */
+.review {
+  --side-w: 340px;
+  --side-pad: var(--s-5);
+  --done-h: 188px;
+  /* 확정 단추 한 줄의 높이 이상 */
+  --decide-h: 64px;
+}
+@media (min-width: 1061px), (min-width: 600px) and (max-height: 600px) {
+  main:has(.inspection .review-grid) {
+    padding-bottom: 0;
+  }
   .review .review-grid {
-    grid-template-columns: minmax(0, 1fr) 340px;
+    --fit-floor: 0;
+    grid-template-columns: minmax(0, 1fr) var(--side-w);
     height: var(--fit-h, auto);
     align-items: stretch;
   }
@@ -350,6 +367,7 @@ main:has(.inspection .review-grid) {
   }
   .review .review-side {
     min-height: 0;
+    padding: var(--side-pad);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -357,22 +375,491 @@ main:has(.inspection .review-grid) {
   .review .review-side > * {
     flex-shrink: 0;
   }
-  /* 비교나 영역 확인으로 아래쪽까지 가도 판정 이름과 합격 재확인 안내를 함께 둔다.
-     종류가 많은 분류 단추·마감 사유 칸·이미 확정한 기록은 읽을 자리를 가리지 않는다. */
-  .review .review-decide:has(.decide-btn.pass:enabled) {
+
+  /* 첫 확인: .review-info만 스크롤하고, 나머지는 아래에서부터 단추, 영역 확인, 안내, 방금 확정 줄의 차례로 쌓는다. */
+  .review .review-side:has(> .review-info) {
+    overflow: hidden;
+  }
+  .review .review-info {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-3);
+    padding-bottom: var(--s-2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* 키보드로 옮긴 초점이 스크롤 칸의 끝에 붙어 테두리가 잘리지 않게 한다 */
+    scroll-padding-block: var(--s-2);
+    scrollbar-width: thin;
+  }
+  .review .review-info > * {
+    flex-shrink: 0;
+  }
+  .review .review-side:has(> .review-info) > .review-decide:not(.review-check) {
+    display: contents;
+  }
+  .review .review-side:has(> .review-info) > .review-last,
+  .review .review-side:has(> .review-info) > .review-decide > * {
+    order: 2;
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .review .review-side > .review-last {
+    order: 3;
+    flex-shrink: 0;
+  }
+  .review .review-side:has(> .review-info) > .review-decide > .decide-status {
+    order: 4;
+    flex-shrink: 20;
+  }
+  .review .review-side:has(> .review-info) > .review-decide > .decide-status:has(.decide-armed) {
+    flex-shrink: 0;
+  }
+  /* 방금 기록한 자리의 누름을 받지 않았다는 안내는 되돌리기 줄보다 위에 끼운다: 안내가 나와도 단추가 움직이지 않는다. */
+  .review .review-side:has(> .review-info) > .review-decide > .decide-status:has(> .place-note) {
+    display: contents;
+  }
+  .review .review-side:has(> .review-info) .decide-status > .place-note {
+    order: 2;
+  }
+  .review .review-side:has(> .review-info) .decide-status > .place-note ~ * {
+    order: 4;
+  }
+  /* 안내가 나와도 설명이 먼저 줄어든다: 가장 낮은 창에서 이견 정리 칸이 접혀 단추가 보이지 않게 되지 않는다. */
+  .review .review-side:has(> .review-info) .decide-status > .place-note ~ .muted {
+    flex: 0 20 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .review .review-side > .carry-panel {
+    order: 5;
+    flex: 0 20 auto;
+    min-height: 3.5rem;
+    max-height: 45%;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .review .review-side > .review-decide > .settle-form {
+    order: 6;
+  }
+  .review .review-side:has(.settle-form) > .carry-panel {
+    min-height: 0;
+  }
+  /* 사유 칸을 끌어 늘려 단추를 창 밖으로 밀지 않게 한다. 긴 사유는 칸 안에서 스크롤해 읽는다. */
+  .review .review-side form textarea {
+    resize: none;
+  }
+  .review .review-side > .review-decide > form:not(.settle-form) {
+    order: 7;
+    flex-shrink: 0;
+  }
+  .review .review-side:has(> .review-info) > .review-decide > .decide-buttons {
+    order: 8;
+    flex: none;
+    /* 두 번째 누름을 기다리는 단추의 바깥 테두리가 잘리지 않게 */
+    overflow: visible;
+  }
+  /* 확정 단추도 마감 칸도 없는 사진(이미 마감한 사진): 그 자리를 비워 두어 되돌리기 단추가 합격의 자리로 내려오지 않는다. */
+  .review
+    .review-side:has(> .review-info)
+    > .review-decide:not(
+      .review-check,
+      :has(> .decide-buttons),
+      :has(> form:not(.settle-form))
+    )::after {
+    content: '';
+    order: 8;
+    flex: none;
+    height: var(--decide-h);
+  }
+  /* 종류를 고르는 검사: 종류가 아주 많으면 단추 묶음 안에서 스크롤한다 */
+  .review .review-side:has(> .review-info) > .review-decide > .decide-buttons:has(.kind) {
+    max-height: 75%;
+    overflow-y: auto;
+  }
+
+  /* 두 사람 확인: 옆 칸이 함께 스크롤하고, 답 단추와 그 안내는 아래 끝에 붙어 있다. */
+  .review .review-side:has(> .review-check) {
+    overflow-y: auto;
+  }
+  .review .review-side:has(> .review-check) .review-info {
+    flex: none;
+    overflow: visible;
+  }
+  .review .review-check,
+  .review .check-panel {
+    display: contents;
+  }
+  .review .check-ask {
+    order: -1;
+  }
+  /* 마친 뒤와 다음 사진을 여는 동안의 안내는 옆 칸의 위쪽에 있다: 답 단추가 있던 자리에는 아무것도 놓지 않는다. */
+  .review .review-check > .stack:not(.check-panel) {
+    order: -1;
+    flex-shrink: 0;
     position: sticky;
-    /* 카드 안쪽 여백까지 올려 스크롤 여백 안에 고정한다. 아래 설정의 초점을 가리지 않는다. */
-    top: calc(-1 * var(--s-5));
+    top: calc(-1 * var(--side-pad));
     z-index: 1;
-    margin-block: calc(-1 * var(--s-2));
     padding-block: var(--s-2);
     background: var(--surface);
   }
-  .review .review-side:has(.decide-btn.pass:enabled) {
-    scroll-padding-top: 6rem;
+  .review .check-last {
+    position: static;
   }
-  .review .review-side:has(.decide-btn.pass.armed) {
-    scroll-padding-top: 12rem;
+  .review .check-dock > .check-last {
+    order: 1;
+  }
+  .review .check-dock > .form-error {
+    order: 2;
+  }
+  .review .check-dock > .check-status {
+    order: 3;
+  }
+  .review .check-dock > .check-status:has(> .place-note) {
+    display: contents;
+  }
+  .review .check-dock > .check-status > .place-note {
+    order: 0;
+  }
+  .review .check-dock > .check-status > .place-note ~ * {
+    order: 3;
+  }
+  .review .check-dock > .decide-armed {
+    order: 4;
+  }
+  .review .check-dock > .decide-buttons {
+    order: 5;
+  }
+  .review .check-panel > * {
+    flex-shrink: 0;
+  }
+
+  /* 두 사람 확인의 단추 묶음과 라인 재검의 단추 묶음은 옆 칸의 아래 끝에 붙는다. 단추가 맨 아래, 안내가 그 위다. */
+  .review .review-side:has(.check-dock),
+  .review .review-side:not(:has(> .review-info)):has(> .review-decide) {
+    padding-bottom: 0;
+    scroll-padding-bottom: 9rem;
+  }
+  .review .check-dock,
+  .review .review-side:not(:has(> .review-info)) > .review-decide {
+    order: 9;
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: auto calc(-1 * var(--side-pad)) 0;
+    padding: var(--s-2) var(--side-pad) var(--side-pad);
+    background: var(--surface);
+    border-radius: 0 0 var(--r) var(--r);
+  }
+  .review .review-side:not(:has(> .review-info)) > .review-decide > .decide-status {
+    order: -1;
+  }
+
+  /* 마침 안내는 옆 칸의 위쪽에 놓고 그만큼 .review-info를 줄인다: 사진도 단추도 움직이지 않고 사진을 덮지 않는다. */
+  .review:has(> .review-done) {
+    position: relative;
+    grid-template-rows: auto auto minmax(0, auto);
+  }
+  .review:has(> .review-done) > .review-grid {
+    grid-row: 3;
+  }
+  .review > .review-done {
+    position: absolute;
+    grid-row: 3;
+    grid-column: 1;
+    top: 0;
+    right: 0;
+    z-index: 2;
+    width: var(--side-w);
+    height: var(--done-h);
+    overflow-y: auto;
+    align-content: start;
+    scrollbar-width: thin;
+  }
+  .review:has(> .review-done) .review-side {
+    padding-top: calc(var(--done-h) + var(--s-3));
+  }
+}
+/* 영역마다의 확인 단추를 설명보다 먼저 둔다: 칸이 짧아도 단추가 보이고, 설명은 그 아래에서 이어 읽는다. */
+.review-side > .carry-panel > .stack:has(> .review-regions) {
+  order: -1;
+}
+.carry-panel > .stack > h3 {
+  order: -2;
+}
+.carry-panel > .stack > .review-regions {
+  order: -1;
+}
+/* 영역 하나가 한 줄이다: 왼쪽에 이름과 상태, 오른쪽에 단추 둘 */
+.carry-panel .review-regions > li {
+  flex-wrap: nowrap;
+}
+.carry-panel .review-regions > li > .row {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--s-2);
+}
+/* 받지 않은 누름의 안내 (방금 기록한 자리의 다른 단추) */
+.place-note {
+  flex: none;
+  scroll-margin-block: var(--s-2);
+  color: var(--text-2);
+}
+.check-status:empty {
+  display: none;
+}
+
+/* 위아래로 쌓은 좁은 화면: 확정 단추를 사진 바로 아래에 두어 글의 줄 수가 달라도 움직이지 않게 한다. */
+@media (max-width: 1060px) and (min-height: 601px), (max-width: 599px) {
+  .review-side > .review-info {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-3);
+  }
+  .review-side:has(> .review-info) > .review-decide {
+    order: -3;
+  }
+  /* 이미 마감한 사진: 여기서는 확정 단추의 자리가 맨 위다 */
+  .review-side:has(> .review-info)
+    > .review-decide:not(
+      .review-check,
+      :has(> .decide-buttons),
+      :has(> form:not(.settle-form))
+    )::before {
+    content: '';
+    display: block;
+    height: var(--decide-h);
+  }
+  .review-side:has(> .review-info) > .review-last,
+  .review-side > .carry-panel {
+    order: -2;
+  }
+  /* 방금 기록한 자리의 누름을 받지 않았다는 안내(.place-note)의 자리를 그 문장의 길이만큼 미리 비워 둔다. 아래에는
+     되돌리기와 영역 확인의 단추가 있고, 안내가 나와도 움직이지 않아야 한다. 이견을 정리하는 사진에는 비워 두지 않는다:
+     합격으로 정리하려면 사진 전체와 정리 단추가 한 화면에 들어와야 하는데, 좁은 창에서는 그 한 줄이 단추를 밀어낸다. */
+  .review .review-side:not(:has(.settle-form)) [data-place] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+  .review .review-side:not(:has(.settle-form)) [data-place]::after {
+    content: attr(data-place);
+    visibility: hidden;
+  }
+  .review .review-side:not(:has(.settle-form)) [data-place] > .place-note {
+    position: absolute;
+    inset: auto 0 0;
+  }
+  .review > .review-done {
+    order: 1;
+  }
+}
+
+/* 낮은 창(1366x768 화면에서 브라우저의 막대를 뺀 높이부터): 판정에 필요하지 않은 것부터 자리를 내준다.
+   운영의 묶음 줄(현황·검사·모델·기록)은 `목록으로`로 돌아가면 있고, 단축키 안내는 ? 단추에 있다. */
+@media (max-height: 690px) {
+  :root:has(main .inspection .review-grid) .top-in {
+    padding-block: 2px;
+  }
+  :root:has(main .inspection .review-grid) .top :is(.btn, .journey button) {
+    min-height: 36px;
+    padding-block: var(--s-1);
+  }
+  main:has(.inspection .review-grid) {
+    padding-top: var(--s-2);
+  }
+  main:has(.inspection .review-grid) .op-tabs {
+    display: none;
+  }
+  .screen.inspection:has(> h1 + .review) {
+    gap: var(--s-1);
+  }
+  .screen.inspection:has(.review-grid) > h1 {
+    font-size: var(--fs-md);
+    line-height: 20px;
+  }
+  .review {
+    --decide-h: 48px;
+    gap: var(--s-2);
+  }
+  .review > .review-notes:not(:has(*)) {
+    display: none;
+  }
+  .review:has(> .review-done):not(:has(> .review-notes > *)) > :is(.review-done, .review-grid) {
+    grid-row: 2;
+  }
+  .review .review-side,
+  .review .review-info {
+    gap: var(--s-2);
+  }
+  .review .review-last.review-key-help {
+    display: none;
+  }
+  .review .review-last {
+    min-height: 0;
+    padding: var(--s-1) var(--s-2);
+    gap: var(--s-1);
+  }
+  .review .decide-buttons .decide-btn {
+    flex-direction: row;
+    padding: var(--s-1) var(--s-2);
+  }
+  /* 영역 판정을 이어받은 검사 번호는 창을 높이면 다시 보인다. */
+  .review .carry-panel .review-regions .small.muted {
+    display: none;
+  }
+}
+/* 처리하지 못한 사진의 마감: 창의 크기와 관계없이 단추는 오른쪽, 곧 다른 사진에서 '불합격으로 확정'이 있는 쪽에 있다.
+   왼쪽에 두면 같은 자리를 다시 누를 때 다음 사진이 합격이 된다. */
+.review .review-decide > form:not(.settle-form) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+.review .review-decide > form:not(.settle-form) > :not(.field, .field + div) {
+  grid-column: 1 / -1;
+}
+/* 이견 정리: 마감 칸과 함께 있어도 단추까지 스크롤하지 않고 보이도록 사유와 단추를 한 줄에 둔다. */
+@media (max-height: 1100px) {
+  .review .settle-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: var(--s-1) var(--s-2);
+  }
+  .review .settle-form > :not(.field, .field + div, .form-error + div) {
+    grid-column: 1 / -1;
+  }
+  .review .settle-form .field {
+    gap: var(--s-1);
+  }
+  .review .settle-form textarea {
+    height: 40px;
+    min-height: 0;
+    padding-block: var(--s-1);
+  }
+  .review .settle-form > p.muted,
+  .review .settle-form .field > .muted {
+    display: none;
+  }
+  .review .settle-form fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .review .settle-form legend {
+    float: left;
+    padding: 0;
+  }
+}
+/* 영역 확인이 있는 사진: 파일 이름, 자동 판정, 재검 이유가 단축키 안내에 밀려 가려지지 않게 한다. */
+@media (max-height: 1000px) {
+  .review .review-side:has(> .carry-panel) > .review-key-help {
+    display: none;
+  }
+}
+@media (max-height: 800px) {
+  .review {
+    --side-pad: var(--s-4);
+  }
+  /* 영역과 사유의 줄을 낮춘다. */
+  .review .carry-panel > .stack {
+    gap: var(--s-1);
+  }
+  .review .carry-panel .review-regions {
+    gap: 0;
+  }
+  .review .carry-panel .review-regions > li {
+    padding-block: var(--s-1);
+  }
+  .review .review-decide > form:not(.settle-form) {
+    gap: var(--s-1) var(--s-2);
+  }
+  .review .review-decide > form:not(.settle-form) .field {
+    gap: var(--s-1);
+  }
+  .review .review-decide > form:not(.settle-form) textarea {
+    height: 40px;
+    min-height: 0;
+    padding-block: var(--s-1);
+  }
+}
+/* 더 낮은 창(화면 배율 125%와 150%): 순서 설명은 위치 표시(이전·다음 사이)의 풀이말로 남고, 경고는 그대로 보인다. */
+@media (max-height: 560px) {
+  .review {
+    --side-w: 380px;
+    --side-pad: var(--s-3);
+    --done-h: 64px;
+  }
+  .review > .review-notes > :is(.order-note, p.muted) {
+    display: none;
+  }
+  .review > .review-notes:not(:has(> :not(.order-note, p.muted))) {
+    display: none;
+  }
+  .review:has(> .review-done):not(:has(> .review-notes > :not(.order-note, p.muted)))
+    > :is(.review-done, .review-grid) {
+    grid-row: 2;
+  }
+  .review .review-side {
+    gap: var(--s-1);
+  }
+  .review :is(.review-decide > form, .settle-form) .field {
+    gap: 2px;
+    font-size: var(--fs-sm);
+    line-height: 1.3;
+  }
+  .review :is(.review-decide > form, .settle-form) textarea {
+    height: 36px;
+  }
+  .review :is(.review-decide > form, .settle-form) .btn {
+    min-height: 36px;
+    padding-block: var(--s-1);
+  }
+  .review .review-grid {
+    gap: var(--s-3);
+  }
+  .review > .review-done {
+    padding: var(--s-2) var(--s-3);
+    gap: var(--s-1) var(--s-3);
+    flex-wrap: nowrap;
+  }
+  .review > .review-done:not(.waiting) p {
+    display: none;
+  }
+  .review .decide-armed {
+    padding: var(--s-1) var(--s-2);
+  }
+  .review .review-opinion {
+    padding: var(--s-1) var(--s-2);
+  }
+  .review .carry-panel > .stack > h3,
+  .review .settle-form > h3 {
+    display: none;
+  }
+  /* 이견 정리: 한 번 더 누르라는 안내가 양식보다 길면 양식 안에서 스크롤한다. 그동안에도 정리 단추는 보이는 곳에 남는다. */
+  .review .settle-form {
+    display: flex;
+    flex-flow: row wrap;
+  }
+  .review .settle-form > * {
+    flex: 0 0 100%;
+  }
+  .review .settle-form > .field {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .review .settle-form > :is(.field, .form-error) + div {
+    flex: none;
+    position: sticky;
+    top: 0;
+    z-index: 1;
   }
 }
 

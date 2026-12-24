@@ -132,24 +132,25 @@ test('한 장씩 확인에서 거꾸로 이동한 초점을 고정한 확정 단
   await page.getByRole('button', { name: /^9번 / }).click();
   const side = page.locator('.review-side');
   const overlay = side.getByRole('checkbox', { name: '찾은 영역 표시' });
-  const decisions = side.locator('.review-decide');
+  const decisions = side.locator('.decide-buttons');
   await expect(side.locator('.decide-btn.pass')).toBeEnabled();
   await overlay.focus();
   await page.keyboard.press('Tab');
   await expect(overlay).not.toBeFocused();
-  // 스크롤 여백 바로 아래에 놓인 표시 설정도 위쪽 고정 단추에 가려지면 안 된다.
+  // 스크롤되는 설명의 아래 끝에 걸친 표시 설정도 그 아래의 확정 단추에 가려지면 안 된다.
   await overlay.evaluate((input) => {
-    const panel = input.closest('.review-side')!;
-    const inset = parseFloat(getComputedStyle(panel).scrollPaddingTop);
-    panel.scrollTop +=
-      input.getBoundingClientRect().top - panel.getBoundingClientRect().top - inset - 1;
+    const panel = input.closest('.review-info')!;
+    panel.scrollTop += input.getBoundingClientRect().top - panel.getBoundingClientRect().bottom + 4;
   });
   await page.keyboard.press('Shift+Tab');
   await expect(overlay).toBeFocused();
   await expect(decisions).toBeInViewport({ ratio: 1 });
   const bar = (await decisions.boundingBox())!;
-  expect((await overlay.boundingBox())!.y).toBeGreaterThan(bar.y + bar.height);
-  expect(bar.y).toBeLessThanOrEqual((await side.boundingBox())!.y + 2);
+  const box = (await overlay.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+  // 확정 단추는 옆 칸의 아래 끝에 있다 (칸의 안쪽 여백만큼 떨어져서)
+  const card = (await side.boundingBox())!;
+  expect(bar.y + bar.height).toBeGreaterThan(card.y + card.height - 26);
   await expect(overlay).toBeInViewport({ ratio: 1 });
 });
 
@@ -258,7 +259,8 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await firstDismiss.focus();
   await expect(firstDismiss).toBeInViewport({ ratio: 1 });
   const decisionBox = (await decisions.boundingBox())!;
-  expect((await firstDismiss.boundingBox())!.y).toBeGreaterThan(decisionBox.y + decisionBox.height);
+  const dismissBox = (await firstDismiss.boundingBox())!;
+  expect(dismissBox.y + dismissBox.height).toBeLessThanOrEqual(decisionBox.y);
   await expect(focus).toHaveAttribute('x', '114');
   await expect(focus).toHaveCSS('stroke-width', '3px');
   await expect(page.locator('.zs-outlines > g').last()).toHaveAttribute('data-highlighted', '1');
