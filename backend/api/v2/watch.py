@@ -475,7 +475,8 @@ def _record_waiting(db, count):
     db.commit()
 
 
-def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None):
+def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_admit=None, record_skip=None,
+         check=None):
     """Look through the folder once and note what is there.
 
     THE RULE. Every photo that a complete scan saw in the folder ends as exactly one of
@@ -497,7 +498,9 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
     A photo has been seen when its sender said that it is complete: by a mark, by the rename, or without a completion
     method by the end of its quiet time (``_received``); there a file that changes is one that is still written.
     Outside the rule stay a file that came and went between two scans, one that was written again in place under the
-    rename method, and two unreadable files in a row that differ in nothing but their permissions."""
+    rename method, and two unreadable files in a row that differ in nothing but their permissions.
+
+    ``check`` refuses an open folder that must not be read, whatever is mounted below the input."""
     ensure_activity(db)
     _ensure_frames(db)
     _ensure_publications(db)
@@ -594,6 +597,8 @@ def scan(root, db, folder, options, suffixes, byte_limit, *, dir_fd=None, may_ad
 
     _admit_superseded(root, db, now, byte_limit, may_admit, record_skip)
     for directory, _, names, fd in os.fwalk(folder, follow_symlinks=False, onerror=scan_error, dir_fd=dir_fd):
+        if check is not None:
+            check(fd)
         for name in sorted(names):
             if Path(name).suffix.lower() not in suffixes or fnmatchcase(name, options["temporaryPattern"]):
                 continue

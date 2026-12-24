@@ -575,6 +575,27 @@ def region_label(region):
     return f"판 {rule['revision']} · {scope}"
 
 
+def scored_region_label(stamp):
+    """The region one photo was judged under. A photo judged on its whole keeps no stamp."""
+    if stamp is None or stamp == {}:
+        return "사진 전체"
+    if not isinstance(stamp, dict):  # also an empty text or list: damaged, and not "nothing kept"
+        return "확인 불가"
+    return f"판 {stamp['revision']}" if stamp.get("revision") is not None else "영역 적용"
+
+
+def outlived_region(spec, state):
+    """What a reader must know when the passes of an inspection are none under the region in force."""
+    from . import inspection_region
+    now = region_label(state.get(inspection_region.KEY))
+    if inspection_region.hidden(state):
+        return f"{now} · 가린 곳이 있어 자동 합격이 없습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
+    judged = (spec.get("policyState") or {}).get(inspection_region.KEY)
+    if inspection_region.digest_of(judged) != inspection_region.digest_of(state.get(inspection_region.KEY)):
+        return f"{now} · 검사 뒤 영역이 바뀌었습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다."
+    return None
+
+
 def changed_region(saved, live, held, summary=None):
     status = "평가 전" if held else "별도 평가 완료"
     if summary:
@@ -589,6 +610,8 @@ def changed_region(saved, live, held, summary=None):
 def model_status(policy, evidence, active):
     if policy.get("trainingNotice"):
         return "held", policy["trainingNotice"]
+    if policy.get("regionHold") == "inspection_region_hidden":
+        return "held", "가린 곳이 있는 프로젝트라 합격 후보를 모두 재검으로 보냅니다."
     if policy.get("regionHold") == "inspection_region_normal_changed":
         return "held", "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오."
     if policy.get("regionHold") == "inspection_region_missed":

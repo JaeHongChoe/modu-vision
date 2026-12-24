@@ -6,6 +6,7 @@ import { fakeDraftHost } from './labelDraftsHost';
 import { fakeLabelDrafts } from './labelDrafts';
 import { simulatedAccess, fakeProjectAccess } from './access';
 import type { QueueItem } from '../projectAccess';
+import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeLabelQuality } from './labelQuality';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
@@ -389,8 +390,121 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   };
   const scene = new Set(opts.record ?? []);
   const retriedAlerts = new Set<string>();
-  /** 담당자가 확인 내용을 기록한 '합격 폴더에 없던 사본' (검사 ID-사진 번호) */
+  /** 담당자가 확인 내용을 기록한 사본 (검사 ID-사진 번호-사본 번호-확인할 일의 번호) */
   const acknowledgedCopies = new Set<string>();
+  const passCopyKey = (item: PassCopyRef) =>
+    `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
+  /** 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found) */
+  const openPassCopies = (): PassCopyIssue[] => {
+    const copy = (
+      state: PassCopyIssue['state'],
+      run: string,
+      photoId: number,
+      name: string,
+      at: string,
+      path?: string,
+    ): PassCopyIssue => ({
+      run,
+      photoId,
+      publication: `.${run}-${photoId}`,
+      name,
+      folder: run === 'run-live-2' ? '1라인 입고' : '2라인 입고',
+      state,
+      at,
+      file: `${run}-${photoId}-${name}`,
+      path,
+      ...(state === 'waiting' && { place: '합격', target: '불합격' }),
+    });
+    const few = scene.has('pass-copy-missing')
+      ? [
+          copy(
+            'released',
+            'run-live-2',
+            8,
+            'cam1-000219.png',
+            '2026-12-01T05:20:00Z',
+            '/srv/vision/line1/out',
+          ),
+          copy('missing', 'run-live-3', 14, 'cam2-000482.png', '2026-12-01T05:12:00Z'),
+          copy('waiting', 'run-live-3', 21, 'cam2-000517.png', '2026-12-01T05:14:00Z'),
+        ]
+      : [];
+    const many = scene.has('pass-copy-many')
+      ? [
+          copy(
+            'unconfirmed',
+            'run-live-2',
+            31,
+            'cam1-000031.png',
+            '2026-11-28T05:20:00Z',
+            '/srv/vision/line1/out',
+          ),
+          copy(
+            'unclear',
+            'run-live-3',
+            32,
+            'cam2-000032.png',
+            '2026-11-28T05:10:00Z',
+            '/srv/vision/line2/out',
+          ),
+          ...Array.from({ length: 23 }, (_, i) =>
+            copy(
+              'waiting',
+              'run-live-3',
+              100 + i,
+              `cam2-${String(100 + i).padStart(6, '0')}.png`,
+              '2026-12-01T05:14:00Z',
+            ),
+          ),
+        ]
+      : [];
+    const found: PassCopyIssue[] = scene.has('pass-copy-found')
+      ? [
+          {
+            ...copy('found', 'run-live-3', 41, 'cam2-000041.png', '2026-12-01T05:16:00Z'),
+            file: '재검/run-live-3-41-합격에서_옮김-cam2-000041.png',
+            place: '재검',
+            other: 'run-live-3-41-cam2-000041.png',
+            finding: 1,
+          },
+          {
+            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z'),
+            file: '합격/run-live-3-42-cam2-000042.png',
+            place: '합격',
+            finding: 2,
+          },
+          {
+            ...copy('elsewhere', 'run-live-2', 43, 'cam1-000043.png', '2026-12-01T05:14:00Z'),
+            file: '불합격/run-live-2-43-cam1-000043.png',
+            place: '불합격',
+            target: '합격',
+            finding: 3,
+          },
+        ]
+      : [];
+    return [...few, ...many, ...found].filter((item) => !acknowledgedCopies.has(passCopyKey(item)));
+  };
+  const passCopies = (offset: number): PassCopyIssues => {
+    const open = openPassCopies();
+    const count = (state: PassCopyIssue['state']) =>
+      open.filter((item) => item.state === state).length;
+    const items = open.slice(offset, offset + 20);
+    return {
+      missing: count('missing'),
+      waiting: count('waiting'),
+      released: count('released'),
+      unconfirmed: count('unconfirmed'),
+      unclear: count('unclear'),
+      found: count('found'),
+      elsewhere: count('elsewhere'),
+      foreign: count('foreign'),
+      unlisted: count('unlisted'),
+      moved: 2,
+      acknowledged: acknowledgedCopies.size,
+      items,
+      next: offset + items.length < open.length ? offset + items.length : null,
+    };
+  };
   /** 담당자가 읽었다고 기록한 업데이트 알림 (프로젝트) */
   const acknowledgedNotices = new Set<string>();
   /** 현장 근거 장면 (record=field-evidence) */
@@ -2103,6 +2217,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         );
       acknowledgedNotices.add(projectId);
     },
+    async listPassCopies(projectId, offset) {
+      void projectId;
+      return passCopies(offset);
+    },
     async acknowledgePassCopies(projectId, input) {
       void projectId;
       if (!access.actions.includes('manage'))
@@ -2111,12 +2229,26 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           '프로젝트 담당자 또는 서버 관리자만 이 작업을 할 수 있습니다.',
         );
       if (!input.note.trim()) throw new ApiError('note_required', '확인한 내용을 입력하십시오.');
-      const known = scene.has('pass-copy-missing') ? ['run-live-3-14'] : [];
-      const keys = input.items.map((item) => `${item.run}-${item.photoId}`);
-      if (keys.some((key) => !known.includes(key) || acknowledgedCopies.has(key)))
+      const open = new Map(openPassCopies().map((item) => [passCopyKey(item), item]));
+      const keys = input.items.map(passCopyKey);
+      const chosen = keys.map((key) => open.get(key));
+      if (chosen.some((item) => !item || item.state === 'waiting'))
         throw new ApiError(
           'pass_copy_changed',
           '사본의 상태가 달라졌습니다. 화면을 새로 고친 뒤 다시 확인하십시오.',
+        );
+      if (
+        chosen.some(
+          (item) =>
+            item?.state === 'released' ||
+            item?.state === 'unconfirmed' ||
+            (item?.state === 'found' && item.place === '합격'),
+        ) &&
+        !input.removed
+      )
+        throw new ApiError(
+          'copy_removal_required',
+          '서버가 옮길 수 없는 사본은 합격 폴더에서 꺼냈는지 확인한 뒤 기록하십시오.',
         );
       keys.forEach((key) => acknowledgedCopies.add(key));
     },
@@ -2209,38 +2341,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               },
             }
           : {}),
+        ...(scene.has('pass-copy-many') || scene.has('pass-copy-found')
+          ? { passCopyIssues: passCopies(0) }
+          : {}),
         ...(scene.has('pass-copy-missing')
           ? {
-              passCopyIssues: {
-                missing: acknowledgedCopies.has('run-live-3-14') ? 0 : 1,
-                waiting: 1,
-                moved: 2,
-                acknowledged: acknowledgedCopies.has('run-live-3-14') ? 1 : 0,
-                items: [
-                  ...(acknowledgedCopies.has('run-live-3-14')
-                    ? []
-                    : [
-                        {
-                          run: 'run-live-3',
-                          photoId: 14,
-                          name: 'cam2-000482.png',
-                          folder: '2라인 입고',
-                          state: 'missing' as const,
-                          at: '2026-12-01T05:12:00Z',
-                        },
-                      ]),
-                  {
-                    run: 'run-live-3',
-                    photoId: 21,
-                    name: 'cam2-000517.png',
-                    folder: '2라인 입고',
-                    state: 'waiting' as const,
-                    at: '2026-12-01T05:14:00Z',
-                    place: '합격',
-                    target: '불합격',
-                  },
-                ],
-              },
+              passCopyIssues: passCopies(0),
               upgradedPassCopies: { moved: 2, missing: 1, waiting: 0, at: '2026-12-01T05:10:00Z' },
             }
           : {}),

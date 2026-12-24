@@ -28,6 +28,8 @@ from backend.tests.test_ocr_family import provision_ocr  # noqa: F401
 from backend.tests.test_review_claude_perf_2026_12_22 import station  # noqa: F401
 from backend.tests.test_watch_replaced_photos import inbox, picture, received, unsecured  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 
 def write_model(root, scores=(9, 0)):
     root.mkdir(parents=True, exist_ok=True)
@@ -835,7 +837,10 @@ with sqlite3.connect(sys.argv[1]) as db:
 
 
 def test_status_without_another_request(station, monkeypatch):
-    monkeypatch.setitem(line._held, "since", line.time.monotonic() - line.STUCK_SECONDS - 1)
+    from backend.api.v2 import line_flights
+    monkeypatch.setattr(line_flights, "_evaluation", dict(
+        keyId=station.kid, projectId=station.pid, since=line.time.time() - line_flights.STUCK_SECONDS - 1,
+        started=line.time.monotonic() - line_flights.STUCK_SECONDS - 1))
     assert any(entry["stopReason"] for entry in station.stopped())
 
 
@@ -877,7 +882,6 @@ def test_line_and_folder_after_normal_only_proof(server, operating, monkeypatch)
     require(rows[1]["verdict"] != "OK", str([(r["prediction"], r["verdict"]) for r in rows]))
 
 
-@defect("C5: updating an existing activity row prevents replay of the committed reject")
 def test_replay_on_activity_update_error(station, monkeypatch):
     from backend.api.v2 import line_keys
     from backend.tests.test_review_claude_perf_2026_12_22 import REJECT
@@ -917,7 +921,6 @@ def test_replay_after_excluding_part_of_photo(station, monkeypatch):
     require(answer["verdict"] != "합격", str(answer["reasons"]))
 
 
-@defect("D4: a model stop committed after scoring but before the line decision does not block a pass")
 def test_line_commit_observes_model_stop(station, monkeypatch):
     from backend.tests.test_crosscheck_perf_round2_2026_12_22 import allow_initial_pass
     root = Path(station.project["models_dir"]) / "m"

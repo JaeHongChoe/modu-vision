@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import line_inference as line, line_keys, operations_status, routes, store
+from backend.api.v2 import line_flights, line_inference as line, line_keys, operations_status, routes, store
 from backend.engine import inspection_session as sessions
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_operating_model import _project
@@ -92,7 +92,7 @@ def test_a_stuck_worker_is_reported_to_people(station, monkeypatch):
     try:
         assert station.send("a", timeout=.05)["reasons"] == ["timeout"]
         assert not station.stopped()  # one slow photo is not a stopped line
-        monkeypatch.setattr(line, "STUCK_SECONDS", .3)
+        monkeypatch.setattr(line_flights, "STUCK_SECONDS", .3)
         time.sleep(.5)
         assert station.send("b")["reasons"] == ["inference_busy"]
         stopped = station.stopped()

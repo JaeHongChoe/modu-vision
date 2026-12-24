@@ -19,6 +19,8 @@ from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtur
 from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 from backend.tests.whole_records import drawn
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+
 MODEL = "job_hold_reasons"
 SOURCES = ["upload", "folder", "watch", "line"]
 CASES = [

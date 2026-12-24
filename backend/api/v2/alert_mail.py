@@ -157,6 +157,18 @@ ACTIONS = {
     "line_pass_withdrawn": "라인이 이미 합격으로 받은 부품입니다. 해당 부품을 찾아 확인하고, 재검 목록에서 이 사진을 다시 판정하십시오. 운영 → 현황에 목록이 있습니다.",
     "passes_changed": "운영 → 현황에서 전체 목록을 받아, 이미 합격으로 내보낸 부품이 재검으로 바뀌었는지 확인하십시오.",
 }
+# The same alert about a copy that is still in the pass folder of a released folder.
+RELEASED_COPY = ("등록 해제한 폴더의 합격 사본",
+                 "해당 폴더의 합격 폴더에서 사본을 직접 꺼내고 부품을 다시 판정하십시오. 운영 → 현황에서 프로젝트 담당자나 "
+                 "서버 관리자가 사본을 꺼냈다고 기록할 때까지 알림이 남습니다.")
+# The same alert about a copy that could not be looked for: another folder is connected in the place of its own.
+CHANGED_FOLDER = ("거둔 합격의 사본 확인 불가",
+                  "원래의 판정별 복사 폴더를 다시 연결하고 해당 부품을 찾아 다시 판정하십시오. 다시 연결하면 서버가 1분 안에 사본을 "
+                  "옮기거나, 합격 폴더에 없다고 다시 알립니다. 운영 → 현황에 사진 목록이 있습니다.")
+# An earlier version recorded too little: reconnecting a folder decides nothing, a person has to look.
+UNKNOWN_FOLDER = ("거둔 합격의 사본 확인 불가",
+                  "사본을 넣었던 폴더의 합격 폴더를 직접 확인해 사본이 있으면 꺼내고 부품을 다시 판정하십시오. 운영 → 현황에서 "
+                  "프로젝트 담당자나 서버 관리자가 확인한 내용을 기록할 때까지 알림이 남습니다.")
 DRIFT_METRICS = {
     "reviewRate": "재검률",
     "passToFailRate": "합격 → 불합격 변경률",
@@ -207,7 +219,13 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     """Plain-text Korean message. Times are shown in the server's local time with the UTC offset."""
     kind = body.get("type")
     name, project_id = _project_name(directory)
-    title = TITLES.get(kind, "운영 알림")
+    title, action = TITLES.get(kind, "운영 알림"), ACTIONS.get(kind)
+    if kind == "pass_copy_missing" and body.get("folderReleased"):
+        title, action = RELEASED_COPY
+    elif kind == "pass_copy_missing" and body.get("folderUnconfirmed"):
+        title, action = UNKNOWN_FOLDER
+    elif kind == "pass_copy_missing" and body.get("folderChanged"):
+        title, action = CHANGED_FOLDER
     lines = ["모두비전 운영 알림입니다." if kind != "test" else "모두비전 메일 알림 시험입니다.", ""]
     lines += [f"프로젝트: {name}", f"알림: {title}"]
     if body.get("time"):
@@ -231,6 +249,8 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
     if kind == "pass_copy_missing":
         lines.append(f"사진: {_plain(body.get('name') or '', 200)}")
         lines.append(f"판정별 복사 폴더: {_plain(body.get('folder') or '', 120)}")
+        if body.get("folderReleased") or body.get("folderChanged"):
+            lines.append(f"사본 파일: {_plain(body.get('file') or '', 300)}")
     if kind == "line_pass_withdrawn" and body.get("count"):
         lines.append(f"기록 수: {int(body['count']):,}건")
     elif kind == "line_pass_withdrawn":
@@ -250,13 +270,15 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
             f"지금 {item.get('verdict')}"))) for item in items]
     if kind == "test":
         lines.append("내용: 이 프로젝트의 운영 알림이 이 주소로 전달되는지 확인하는 메일입니다.")
-    if kind in ACTIONS:
-        lines += ["", f"조치: {ACTIONS[kind]}"]
+    if action:
+        lines += ["", f"조치: {action}"]
     if origin and project_id:
         page = ("operate/drift" if kind == "drift_alert" else "operate/model/calibration" if kind == "reject_suspended"
                 else "operate")
         lines.append(f"화면: {origin}/p/{project_id}/{page}")
     lines += ["", "운영 알림은 문제가 생겼을 때만 보냅니다." if kind == "test"
+              else "옮기지 못하는 사본마다 한 번 알립니다." if body.get("folderReleased")
+              else "확인하지 못한 사본마다 한 번 알립니다." if body.get("folderChanged")
               else "사본이 없는 사진마다 한 번 알립니다." if kind == "pass_copy_missing"
               else "근거 판정이 바뀐 라인 합격마다 한 번 알립니다." if kind == "line_pass_withdrawn"
               else "한 번의 변경을 한 통으로 알립니다. 기록마다 따로 보내지 않습니다." if kind == "passes_changed"

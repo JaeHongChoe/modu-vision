@@ -208,7 +208,8 @@ def endpoint(image, echoes):
         thread = threading.Thread(target=http.serve_forever, args=(.02,))
         thread.start()
         try:
-            yield Client(f"http://localhost:{http.server_port}/infer", "fixture"), requests
+            # The address itself: Windows tries ::1 first and gives up only after two seconds.
+            yield Client(f"http://{http.server_address[0]}:{http.server_port}/infer", "fixture"), requests
         finally:
             http.shutdown()
             thread.join()

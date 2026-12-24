@@ -25,8 +25,9 @@ from backend.tests.test_operating_model import _project
 from backend.tests.test_stateless_graph_2026_12_23 import branch, loop
 from backend.tests.test_watch_replaced_photos import digest, digests, inbox, picture, rewrite, same_size  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
-@defect("D4: the stored line pass survives a model stop committed after prediction")
+
 def test_stop_after_scoring_blocks_both_ledger_and_reply(classifier, station, monkeypatch):
     project, mid, root = classifier
     write_model(root, (0, 9))

@@ -7,6 +7,7 @@ damaged records of one photo, and a comparison that is interrupted and taken up 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 import time
@@ -624,7 +625,7 @@ def spoil(project, identifier, *, cut=False, table="decisions", column="body", k
                                     "and sql like '%json%'").fetchall():
                 db.execute(f'drop index "{name}"')
         raw, = db.execute(f"select cast({column} as blob) from {table} where {key}=?", (identifier,)).fetchone()
-        at = raw.index(b'"name": "') + len(b'"name": "')
+        at = re.search(rb'"name": ?"', raw).end()   # SQLite's own ``json_set`` writes no space
         spoiled = raw[:at] + b"\xff" + (b"" if cut else raw[at:])
         db.execute(f"update {table} set {column}=cast(? as text) where {key}=?", (spoiled, identifier))
         assert bool(db.execute(f"select json_valid({column}) from {table} where {key}=?", (identifier,)).fetchone()[0]) is not cut

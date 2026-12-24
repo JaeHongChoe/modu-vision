@@ -71,9 +71,14 @@ def seed(project_dir, method, second=False):
     ids = {}
     for cohort in ("missed", "zero", "unmeasured", "legacy"):
         variant = {"binary": "goodbad", "classes": "kinds"}.get(method)
-        response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
-                                                     "task": task, "variant": variant})
-        response.raise_for_status()
+        # The running server may open the new project first: a project's lock holds inside one process, so one of the two
+        # is answered 409 project_changed, and a creation can be asked for again.
+        for _ in range(5):
+            response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
+                                                         "task": task, "variant": variant})
+            if response.status_code != 409 or "project_changed" not in response.text:
+                break
+        assert response.status_code == 201, (response.status_code, response.text)
         project_id = response.json()["id"]
         folder, = Path(project_dir).glob(f"*-{project_id}")
         project = _load_project_unfenced(folder)

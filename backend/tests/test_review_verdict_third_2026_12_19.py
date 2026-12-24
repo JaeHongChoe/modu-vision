@@ -7,6 +7,8 @@ error instead of a failure. Inference is replaced by a stand-in as in the other 
 """
 from __future__ import annotations
 
+import pytest
+
 import json
 import threading
 import time
@@ -17,7 +19,7 @@ from fastapi.testclient import TestClient
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
-from backend.tests.test_crosscheck_paths import line_pass, shade
+from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line, shade
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
     allow_exception,
@@ -32,6 +34,8 @@ from backend.tests.test_crosscheck_verdict import (
 )
 from backend.tests.test_review_verdict_fixes_2026_12_18 import carried_line_pass, index_rows
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 class Setup(RuntimeError):
@@ -54,11 +58,10 @@ def confirmer(api, base, monkeypatch, decision):
     """Confirm a line record as a named person (the route names the actor through ``inspection.actor``)."""
     url = f"{base}/line-decisions/{decision}/confirmation"
 
-    def confirm(person, revision, verdict, stated=False):
+    def confirm(person, revision, verdict):
         with monkeypatch.context() as acting:
             acting.setattr(inspection, "actor", lambda request: person)
-            extra = dict(partChecked=True, note="부품을 직접 확인했습니다.") if stated else {}
-            return api.put(url, json=dict(revision=revision, verdict=verdict, **extra))
+            return api.put(url, json=dict(revision=revision, verdict=verdict))
 
     return confirm
 
@@ -105,9 +108,9 @@ def test_rv3_2_undoing_an_agreed_line_pass_does_not_bring_back_the_carried_pass_
     confirm = confirmer(api, base, monkeypatch, "line-carried")
     # A rejects the part the line was told to pass.
     must(confirm("alice", 0, "NG").json().get("verdict") == "불합격")
-    # B's pass (checked the part) over A's reject is a disagreement with it (verdicts rule 2): the record
+    # B's pass (the photo was kept) over A's reject is a disagreement with it (verdicts rule 2): the record
     # waits for a person. C, a manager, settles it as a pass.
-    disputed = confirm("bob", 1, "OK", stated=True).json()
+    disputed = confirm("bob", 1, "OK").json()
     must(disputed.get("reasons") == ["conflicting_decisions"], disputed)
     with monkeypatch.context() as acting:
         acting.setattr(inspection, "actor", lambda request: "carol")
@@ -290,6 +293,7 @@ def test_rv3_1b_the_restored_pass_is_not_answered_to_a_resend(team, monkeypatch)
     data = png(dot=0)
     line_pass(project, monkeypatch, data, "part-1")
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
+    sent_by_the_only_line(project)
     confirm = confirmer(api, base, monkeypatch, "line-pass")
     must(confirm("alice", 0, "OK").json().get("verdict") == "합격")
     must(confirm("bob", 1, "NG").json().get("verdict") == "불합격")

@@ -339,6 +339,9 @@ def test_calibration_uses_only_confirmations_for_this_region_and_refuses_a_stale
     latest = api.get(calibration).json()
     assert latest["proposed"] == shown["proposed"]
     assert latest["confirmed"] == total and latest["excludedByRegion"] == 0
+    # The area is hidden: no cut-off opens a pass, and more training would not either.
+    assert latest["held"] and latest["after"]["opened"] == latest["after"]["held"]
+    assert latest["after"]["opened"]["passed"] == 0 and latest.get("retrainReason") != "review_share"
     assert routing_forecast.field_batch(project, "model", state, gate, 1)["photos"] == total
     body = dict(reason="검사 영역 확인", expected=shown["proposed"])
     refusal = api.post(calibration, json=body)
@@ -365,6 +368,12 @@ def test_calibration_never_mixes_contradictory_receipts_and_field_assignments():
     assert not cal._same_region({"policy": {"inspectionRegion": {"digest": "older"}}},
                                 {"key": key}, "current", True)
     assert not cal._same_region({}, {"key": "broken"}, "current", True)
+    # Without a field unit: a record that kept its policy says where it was scored, one without it does not.
+    from backend.api.v2.region_geometry import WHOLE_PHOTO as whole
+    assert cal._same_region({"policy": {"reviewThreshold": .5}}, {}, whole, True)
+    assert not cal._same_region({"policy": {"reviewThreshold": .5}}, {}, "current", True)
+    assert not cal._same_region({"policy": {}}, {}, whole, True)
+    assert cal._same_region({"policy": {}}, {}, whole, False)
 
 
 def _pause_rejects(project):
@@ -838,6 +847,100 @@ def test_ambiguous_duplicate_cannot_release_calibration(server, monkeypatch, tmp
     assert recovered["ready"] and recovered["confirmedDefects"] == initial["confirmedDefects"] + 1
     assert recovered["proposed"]["passCutoff"] == .9991
     assert recovered["conflictPhotos"] == 0 and not recovered["conflictDetails"]
+
+
+@pytest.mark.parametrize("damage", [
+    dict(policy="damaged"), dict(policy=[]), dict(policy=dict(inspectionRegion="damaged")),
+    dict(policy=dict(inspectionRegion=[])), dict(policy=dict(inspectionRegion=dict(revision=1))),
+    # Written into the database: the store is not asked to keep an assignment nobody can interpret.
+    "'$.fieldAssignment',json_object('key','damaged')", "'$.fieldAssignment','damaged'",
+    # Every version wrote the key and the settings into one (J3-12): an empty object is damaged, and not an older record.
+    "'$.fieldAssignment',json_object()"], ids=str)
+def test_a_reject_whose_region_cannot_be_read_stops_the_proposal_and_is_named(server, monkeypatch, tmp_path, damage):
+    """Leaving it out would hide a defect above the present pass line from the fit."""
+    from backend.api.v2 import routing_forecast, store
+
+    _, api, pid, project = _classifier_project(server, monkeypatch, tmp_path)
+    url = f"/api/v2/projects/{pid}/models/model/calibration"
+    total = _seed_confirmed(project, "model")
+    initial = api.get(url).json()
+    assert initial["proposed"]["passCutoff"] == initial["current"]["passCutoff"] < .999
+    at = "2026-01-01T00:01:00Z"
+
+    def confirmed(identifier, when, **kept):
+        with ledger.connection(store.v2_dir(project)) as db:
+            ledger.save(db, say(dict(decisionId=identifier, modelId="model", time=at, photoHash="escaped",
+                                     name=f"검사 {identifier}.png", modelVerdict="REVIEW", prediction="good", score=.999,
+                                     **kept), "NG", when))
+
+    if isinstance(damage, dict):
+        confirmed("a", at, **damage)
+    else:
+        confirmed("a", at)
+        with ledger.connection(store.v2_dir(project)) as db:
+            db.execute(f"update mes.decisions set body=json_set(body,{damage}) where id='a'")
+    blocked = api.get(url).json()
+    assert blocked["available"] and not blocked["ready"] and not blocked["canApply"] and not blocked.get("proposed")
+    assert blocked["passReason"] == "conflicting_confirmations" and blocked["confirmed"] == total
+    assert blocked["conflictPhotos"] == 1 and blocked["excludedByRegion"] == 0
+    assert blocked["conflictDetails"] == [[dict(name="검사 a.png", verdict="NG", prediction="good", score=.999,
+                                               confirmedAt="2026-01-01T00:01:00+00:00", runId=None, rowId=None)]]
+    refused = api.post(url, json=_approval(initial, "읽을 수 없는 기록"))
+    assert refused.status_code == 409 and not api.get(url).json()["history"]
+    gate = dict(normalLabel="good", effectiveThreshold=.998)
+    assert routing_forecast.field_batch(project, "model", store.read_state(project), gate, 0) is None
+    # An earlier sound record does not speak for it. The photo inspected again and decided later does.
+    confirmed("b", "2026-01-01T00:00:30Z")
+    assert api.get(url).json()["conflictPhotos"] == 1
+    confirmed("b", "2026-01-01T00:02:00Z")
+    settled = api.get(url).json()
+    assert settled["conflictPhotos"] == 0 and settled["confirmedDefects"] == initial["confirmedDefects"] + 1
+    assert settled["proposed"]["passCutoff"] == .9991
+
+
+@pytest.mark.parametrize("kept", [{}, dict(fieldAssignment=None)], ids=str)
+def test_a_record_without_a_field_unit_is_older_and_not_damaged(tmp_path, kept):
+    with ledger.connection(tmp_path) as db:
+        ledger.save(db, say(dict(decisionId="a", modelId="model", time="2026-01-01T00:01:00Z", photoHash="a", name="a.png",
+                                 modelVerdict="REVIEW", prediction="good", score=.9, **kept), "NG", "2026-01-01T00:01:00Z"))
+        conflicts = set()
+        rows, excluded = cal.confirmed_rows(db, "model", {"good"}, {}, conflicts=conflicts)
+        assert [row["truth"] for row in rows] == ["NG"] and not excluded and not conflicts
+
+
+@pytest.mark.parametrize("damage", ["'$.policy','damaged'", "'$.fieldAssignment',json_object('key','damaged')"])
+def test_an_unreadable_region_waiting_for_a_second_person_blocks_without_showing_the_first_verdict(tmp_path, damage):
+    with ledger.connection(tmp_path) as db:
+        _reviewed_photo(db)
+        db.execute(f"update mes.decisions set body=json_set(body,{damage})")
+        for opinions, shown in (({}, {}), (_opinion(), {"duplicate": ["run-1"]})):
+            conflicts, samples = set(), {}
+            state = dict(secondCheckPercent=100, reviewResults=opinions)
+            assert cal.confirmed_rows(db, "model", {"good"}, state, conflicts=conflicts, samples=samples) == ([], 0)
+            assert conflicts == {"duplicate"} and samples == shown
+
+
+@pytest.mark.parametrize("damage", ["'$.fieldAssignment',json_object('key','damaged')", "'$.fieldAssignment',json_object()"])
+@pytest.mark.parametrize("percent", [0, 100])
+@pytest.mark.parametrize("source", ["run", "api"])
+def test_a_good_whose_field_unit_is_damaged_is_never_a_confirmation(tmp_path, source, percent, damage):
+    """``awaits_second`` says that nobody's word is missing: that names the photo, and lets the good in nowhere."""
+    at = "2026-01-01T00:03:00Z"
+    with ledger.connection(tmp_path) as db:
+        ledger.save(db, say(dict(decisionId="run-1", time=at, modelId="model", source=source, runId="run", rowId=1, name="a.png",
+                                 photoHash="a", verdict="합격", initialVerdict="재검", modelVerdict="REVIEW", prediction="good", score=.95),
+                            "OK", at))
+        check = _opinion(1, decision="OK", verdict="OK")
+        state = dict(secondCheckPercent=percent, reviewResults=check)
+        assert [row["truth"] for row in cal.confirmed_rows(db, "model", {"good"}, state)[0]] == ["OK"]
+        db.execute(f"update mes.decisions set body=json_set(body,{damage})")
+        conflicts, samples = set(), {}
+        assert cal.confirmed_rows(db, "model", {"good"}, state, conflicts=conflicts, samples=samples) == ([], 0)
+        assert conflicts == {"a"} and samples == {"a": ["run-1"]}
+        if source == "run" and percent:   # and the word that is missing as well keeps the photo unnamed
+            samples.clear()
+            assert cal.confirmed_rows(db, "model", {"good"}, dict(state, reviewResults={}), conflicts=conflicts, samples=samples)[0] == []
+            assert samples == {}
 
 
 def test_conflict_samples_are_bounded_and_point_only_to_available_runs(server, monkeypatch, tmp_path):

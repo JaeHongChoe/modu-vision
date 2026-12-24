@@ -154,7 +154,8 @@ def pass_stop(state, record, current):
     ``record`` says what judged the photo: ``modelId``, ``modelFingerprint`` and ``designationRevision``, stored with the
     decision and never filled in later. ``state`` is the project's state now, and ``current`` is
     ``fingerprint(project, state["activeModelId"])`` taken now, once for one ``pass_stops.Stops``. Notes nothing: the next
-    photo does. A pass that a person gave does not rest on the model's files: do not ask for one."""
+    photo does. A pass that a person gave does not rest on the model's files: it is asked about only when the line that
+    sent the photo wants it once more (``Condition.to_line``)."""
     from . import designation
     from .field_evidence import REENTRY_REASON
 

@@ -668,11 +668,12 @@ export const line = {
     /** 담당자가 서로 다른 판정 중 남길 판정과 사유를 기록했다 */
     settlement: (word: string) => `이견 정리 · ${word}`,
     decision: (word: string) => `${word} 확정`,
-    /** 사진이 그 부품의 것인지 확인하지 못한 기록에 사람이 남긴 양품 의견 */
+    /** 판정에 반영하지 않는 사람의 의견: 사진이 해당 부품의 것임을 증명할 수 없는 라인 기록 */
     goodOpinion: '양품 의견 (판정에 반영하지 않음)',
+    settlementOpinion: '이견 정리 · 양품 의견',
     model: '모델',
     noActor: '작업자 기록 없음',
-    partCheck: (who: string, when: string) => `사진 없이 부품을 직접 확인함 · ${who} · ${when}`,
+    partCheck: (who: string, when: string) => `부품을 직접 확인함 · ${who} · ${when}`,
     noTime: '시각 기록 없음',
     unknownChange: '수정 내용 기록 없음',
     editOrder: (zone: string) => `수정한 순서대로 표시합니다. 시각은 ${zone} 기준입니다.`,

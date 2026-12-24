@@ -16,13 +16,15 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from backend.api.v2 import acceleration, image_cache, inspection, inspection_region, line_keys, routes, store, watch
+from backend.api.v2 import acceleration, image_cache, inspection, inspection_region, line_flights, line_keys, routes, store, watch
 from backend.api.v2 import inspection_evidence as evidence, line_inference as line
 from backend.engine import inspection_session as sessions
 from backend.tests.test_acceleration import apply_record, fake_openvino, run, tiny_graph  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_perf_2026_12_20 import graph, intake, judge, model  # noqa: F401
 from backend.tests.test_review_claude_perf_2026_12_22 import REJECT, station  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 class Difference(AssertionError):
@@ -178,8 +180,8 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: release.wait(30) and dict(REJECT))
     try:
         assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
-        line._held["since"] -= line.STUCK_SECONDS + 1
-        assert line._stuck()
+        line_flights._evaluation["started"] -= line_flights.STUCK_SECONDS + 1
+        assert line_flights.stuck()
         assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
         require(station.stopped(), "last photo refreshed by retry, still shown as running")
     finally:
@@ -187,7 +189,6 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
         line._executor.submit(lambda: None).result(10)
 
 
-@defect("C5: activity write prevents replay of a completed answer (resend block of line_inference.py: fixed on fx-linehard-1)")
 def test_status_write_does_not_prevent_replay(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: dict(REJECT))
     first = station.send("a", key="retry")
