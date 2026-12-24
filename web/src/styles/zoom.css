@@ -78,8 +78,42 @@
   color: var(--text-3);
   white-space: nowrap;
 }
+/* 전역 .warn(안내 상자)의 테두리와 안쪽 여백이 들어오면 막대가 높아져 사진이 내려앉는다 */
 .zs-status.warn {
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--review);
+  font-weight: 600;
+}
+/* 원본을 받는 중이라는 말: 자리가 모자라면 줄을 바꾸지 않고 줄여 쓴다.
+   줄이 늘면 막대가 높아져 보던 사진이 내려앉는다. 전체 문장은 title에 있다. */
+.zs-status.zs-original {
+  flex: 1000 1 0;
+  min-width: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+/* 받지 못했다는 말은 짧으므로 줄이지 않는다 */
+.zs-status.warn.zs-original {
+  min-width: max-content;
+}
+/* 좁은 막대에서는 안내가 있는 동안 픽셀 값의 자리를 내준다: 줄이 늘면 보던 사진이 내려앉는다 */
+.zs-toolbar[data-tight]:has(.zs-original) .zs-pixel {
+  display: none;
+}
+/* 원본 크기를 아직 묻는 짧은 동안에는 번쩍이지 않게 하고, 답이 없으면 보인다 */
+.zs-status.original-not-seen {
+  animation: zs-appear 0s linear 0.5s both;
+}
+@keyframes zs-appear {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
 }
 .zs-coord {
   font-family: var(--mono);
@@ -134,6 +168,8 @@
 }
 .zs-range input {
   width: 140px;
+  /* 누르는 자리는 어느 조절 단추나 24픽셀 이상 */
+  min-height: 24px;
   accent-color: var(--accent);
 }
 .zs-range output {
@@ -214,6 +250,22 @@
 .zs-overlay {
   position: absolute;
   inset: 0;
+}
+/* 새 사진이 그려질 때까지 그대로 두는 앞 사진. 그 위에 새 사진의 표시는 겹치지 않는다
+   (숨기면 초점을 잃는 편집 무대가 있으므로 투명하게만 한다). */
+.zs .zs-held {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  max-width: none;
+  object-fit: fill;
+  filter: var(--zs-filter, none);
+  pointer-events: none;
+  user-select: none;
+}
+.zs-content.behind .zs-overlay {
+  opacity: 0;
 }
 /* 사진 위 표시 (크게 보기의 결과 표시) */
 .zs-overlay > .photo-marks {
@@ -309,10 +361,11 @@
 }
 
 /* 미니맵 */
+/* 자리와 크기는 domain/stageView.ts가 정한다 (보는 자리가 그 모서리에 닿으면 비킨다) */
 .zs-nav {
   position: absolute;
-  right: var(--s-2);
-  bottom: var(--s-2);
+  box-sizing: border-box;
+  overflow: hidden;
   border: 1px solid var(--stage-text);
   background: var(--stage);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
@@ -326,6 +379,16 @@
   height: 100%;
   object-fit: fill;
   opacity: 0.85;
+  pointer-events: none;
+}
+/* 이 크기로 화면에 나온 부분: 밝은 사진과 어두운 사진 양쪽에서 옅게 구별되는 청회색 */
+.zs-nav canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: color-mix(in srgb, var(--mark-blue) 45%, var(--stage-text));
+  opacity: 0.4;
+  image-rendering: pixelated;
   pointer-events: none;
 }
 .zs-nav i {
@@ -342,9 +405,6 @@
   }
   .zs-range input {
     width: 110px;
-  }
-  .zs-nav {
-    display: none;
   }
 }
 

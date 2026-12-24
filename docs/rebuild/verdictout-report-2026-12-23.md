@@ -1788,4 +1788,27 @@ Before the repair such a record was far outside the gate: 88 times the small fol
 
 ### Runs
 
-The table follows with the last run.
+| Run | Head | What | Result |
+| --- | --- | --- | --- |
+| server | `b532e7b50` | `import backend.team_server`, the three generators, `test_field_tally_2026_12_24.py` | import fine, nothing generated anew, 35 passed |
+| server | `b532e7b50` | the two security files the hosted lane leaves out | 7 passed, 1 expected failure |
+| server | `b532e7b50`, `8c2a463c5` | the line files, `test_field_evidence.py`, re-check 6 and others | 250 passed, 5 expected failures |
+| hosted 51564287840 | `b532e7b50` | list one, 30 files | 901 passed, 41 expected failures, 15 skipped, none failed |
+| hosted 51578990625 | `5aee4add6` | list one | 923 passed, 43 expected failures, 15 skipped, none failed |
+| hosted 51583336225 | `5aee4add6` | list two, 35 files | 1,246 passed, 3 expected failures, **2 failed**: the two of `test_line_join_2026_12_23.py` above |
+| hosted 51591357010 | `4e77b513d` | eight line and count files | 226 passed, 9 expected failures, 1 failed: line 495 above, before your ruling |
+| server | before `26385b7e3` | `test_line_join_2026_12_23.py`, `test_field_evidence.py` | 88 passed |
+| hosted 51593294100 | `26385b7e3` | list one | 923 passed, 43 expected failures, 15 skipped, none failed |
+| server | `26385b7e3` | list three, part b, 13 files | 1,602 passed, **1 failed**: the index over a damaged record, ended by `21c7fae65` |
+| server | `26385b7e3` | list three, part c, 11 files | 421 passed, 9 expected failures, none failed |
+| server | before `21c7fae65` | `test_v2_operation_trends.py`, `test_field_tally_2026_12_24.py` | 96 passed, 1 failed: the set-up of the new test, corrected in `b5fe81d6f` |
+| hosted 51602728617 | `21c7fae65` | list two, and the two files of the row above | 1,344 passed, 3 expected failures, 1 failed: the same set-up |
+| server | `b5fe81d6f` | `test_field_tally_2026_12_24.py` | 44 passed |
+| hosted 51608573947 | `ae307a32a` | list three, part a, 10 files, and `test_crosscheck_join_3c_2026_12_24.py` | 372 passed, 8 expected failures, none failed |
+| server | `ae307a32a` | the three security files the hosted lane leaves out | 8 passed, 2 expected failures |
+
+Three server runs of list three that I stopped myself are not in the table; none had a failure until then.
+
+**What did not run on the last code:** list one and the parts b and c of list three ran at `26385b7e3`. After it only the index and its condition (`21c7fae65`) and one test changed. The two files that concern it ran again. The whole backend suite, the browser journeys and the web checks did not run; no file of `web/` changed.
+
+**Clean-up.** Every process I started on the development server is stopped, and I looked for them by their working folder at the end. That was not so at the end of round 3c, although section 24 said it: one copying script of mine was still there with its helpers (3795172, 3795710, 3795741 to 3795744), and I stopped it by its exact numbers in this round. Once in this round I stopped another of my own test runs than the one I meant (part b instead of c); it ran again from the start. The copies of the tree, the measuring folders and the folder of the earlier writers are deleted. The outputs of the runs are kept on the server under the project's temporary folder. Nothing ran on the Mac except git, small scripts and the two run tools.

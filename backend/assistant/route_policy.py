@@ -1,6 +1,7 @@
 """Assistant-specific authorization in addition to the product's route checks."""
 
 EXCLUSIONS = {
+    "close_handled": "사진이 없어 판정할 수 없는 기록입니다. 부품을 어떻게 처리했는지 아는 사람이 화면에서 직접 닫습니다.",
     "review_pace": "사람별 검토 시간은 프로젝트 담당자와 관리자가 화면에서 직접 확인합니다.",
     "review_settings_raise": "두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다.",
     "preview_photo_reindex": "재색인 전 사진 폴더의 변경 수량을 확인합니다. 대조 값은 승인 절차 안에서만 사용합니다.",
@@ -37,6 +38,8 @@ EXCLUSIONS = {
     "add_registered_folder": "서버 파일에 접근할 경로는 관리자가 직접 등록합니다.",
     "rename_registered_folder": "다른 검사에서 참조하는 서버 경로의 이름은 관리자가 직접 변경합니다.",
     "remove_registered_folder": "공유 폴더 접근 해제는 관리자가 직접 수행합니다.",
+    "confirm_output_folder": "판정별 복사 폴더의 확인은 관리자가 공유 폴더 연결을 직접 확인한 뒤 수행합니다.",
+    "release_registered_folder": "합격 폴더에 사본이 남은 등록의 해제는 관리자가 비밀번호를 다시 입력하고 직접 수행합니다.",
     "add_allowed_folder": "서버가 읽을 수 있는 경로는 관리자가 비밀번호를 다시 입력하고 직접 허용합니다.",
     "remove_allowed_folder": "서버가 읽을 수 있는 경로의 허용 해제는 관리자가 직접 수행합니다.",
     "review_smart_proposal": "원본 위에 제안 마스크를 열고 작업자가 직접 판단합니다.",

@@ -2,7 +2,7 @@ import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReadin
 import { weak as W } from '../../messages.weak';
 import { ModelDelete, PendingModelCleanup } from './ModelDelete';
 import { Fragment, useCallback, useId, useRef, useState, type Ref } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import {
   ApiError,
@@ -13,6 +13,7 @@ import {
   type ModelList,
   type ModelListItem,
   type Project,
+  useApi,
   useProject,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -47,7 +48,9 @@ import {
   comparisonTestCount,
   unreportedTestCount,
 } from '../../domain/training';
+import { useAcceleration } from '../../api/accelerationHooks';
 import { formatUnix } from '../../domain/format';
+import { sessionReuseText } from '../../domain/sessionReuse';
 import { missCounts as MC, result, training as M } from '../../messages';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
 import { ModelInputHold } from '../result/ModelInputHold';
@@ -56,8 +59,10 @@ import { ComparisonView } from './ComparisonView';
 import { ModelRecord, isLegacyModel, stageText } from '../result/ModelRecord';
 import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
+import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { DesignationHistory } from '../operation/DesignationHistory';
+import { operatePath } from '../operation/paths';
 import { timing as T } from '../../messages.timing';
 import { ModelTimingDetails, TimingCell } from './ModelTimingView';
 import { ModelCurves } from './TrainingCurves';
@@ -76,6 +81,7 @@ export function ModelsPanel({
   const [holdout, setHoldout] = useState<
     { model: ModelListItem } | { ids: string[]; pendingNumbers: string[]; used: boolean } | null
   >(null);
+  const field = useApi().field;
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
   // 목록을 표와 카드 사이에서 바꿔도 서버 응답과 검사로 가는 링크를 해당 모델에 남깁니다.
@@ -171,6 +177,11 @@ export function ModelsPanel({
     lead = M.compareLatest;
   if (missingRecords.some((item) => picked.includes(item.id))) hint = M.compareMissingRecord;
   else if (mixed) hint = M.compareDifferent;
+  // 같은 비교 묶음의 상대가 없을 때: 고정한 평가 사진의 비교는 묶음이 달라도 할 수 있다.
+  const fixedPhotos =
+    !!field &&
+    !canCompare &&
+    (mixed || !hasComparisonGroup(all) || (picked.length === 1 && !hasComparison(all, picked[0]!)));
   const latestId = selected ?? all.find((i) => i.searchId === null)?.id ?? null;
   const narrow = useNarrow(960);
   const support = seesSupportIds(project);
@@ -248,6 +259,12 @@ export function ModelsPanel({
             </>
           )}
           {hint && <span className="small muted">{hint}</span>}
+          {fixedPhotos && (
+            <span className="small muted" data-testid="compare-fixed-photos">
+              <Link to={operatePath(project.id, 'model/field')}>{sfResult.fixedPhotos.link}</Link>{' '}
+              {sfResult.fixedPhotos.note}
+            </span>
+          )}
         </div>
       )}
       {compare.isPending && (
@@ -438,11 +455,20 @@ function ModelFact({ children }: { children: string }) {
 }
 
 /** 모델 이름 칸: 하나의 표시 이름, 짧은 번호, 표시(후보·이전 모델), 메모와 부가 사실 */
+/** 이어서 판정할 수 없는 운영 모델은 사진마다 새로 준비한다. 모델 이름 옆에 이유를 남긴다. */
+function FreshSessionNote({ projectId, modelId }: { projectId: string; modelId: string }) {
+  const reuse = useAcceleration(projectId, modelId).data?.sessionReuse;
+  if (reuse?.state !== 'differs' && reuse?.state !== 'not_shown') return null;
+  return <span className="small muted">{sessionReuseText(reuse)}</span>;
+}
+
 function NameCell({
+  projectId,
   item,
   catalogue,
   designated,
 }: {
+  projectId: string;
   item: ModelListItem;
   designated: boolean;
   catalogue: CatalogueModel[] | undefined;
@@ -484,6 +510,7 @@ function NameCell({
         <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
       )}
       {item.warmStart && <ModelFact>{M.canContinue}</ModelFact>}
+      {designated && <FreshSessionNote projectId={projectId} modelId={item.id} />}
     </>
   );
 }
@@ -576,7 +603,12 @@ function ModelCard(props: RowProps) {
   return (
     <li className={designated ? 'model-card in-use' : 'model-card'}>
       <div className="model-card-head">
-        <NameCell item={item} catalogue={catalogue} designated={designated} />
+        <NameCell
+          projectId={props.projectId}
+          item={item}
+          catalogue={catalogue}
+          designated={designated}
+        />
       </div>
       <dl className="facts-list small">
         <dt>{M.colMade}</dt>
@@ -652,7 +684,12 @@ function ModelRow({
           />
         </td>
         <th scope="row">
-          <NameCell item={item} catalogue={catalogue} designated={designated} />
+          <NameCell
+            projectId={projectId}
+            item={item}
+            catalogue={catalogue}
+            designated={designated}
+          />
         </th>
         <td className="small model-created">{formatUnix(item.createdAt)}</td>
         <td>

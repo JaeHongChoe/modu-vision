@@ -289,7 +289,7 @@ export function reviewReason({
 
 /** 행이 재검 대기인가 (사람이 아직 확정하지 않았다) */
 export const isPending = (row: InspectionRow): boolean =>
-  row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null);
+  !row.handled && (row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null));
 
 /** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
 export const availableReview = (
@@ -398,6 +398,7 @@ export function previousDecisionLine(
 
 /** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
 export function decisionStatus(row: InspectionRow, who: string | null, sorting = false): string {
+  if (row.handled) return M.handledStatus;
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
   const said = saidDecision(row);
@@ -493,8 +494,23 @@ const UNJUDGED = new Set([
   'multiple_frames',
   'engine_error',
   'too_large',
+  'replaced_before_inspection',
+  'removed_before_inspection',
+  'stopped_without_copy',
+  'kept_photo_unused',
   'model_evidence_unavailable',
 ]);
+
+const WITHOUT_PHOTO = new Set([
+  'replaced_before_inspection',
+  'removed_before_inspection',
+  'stopped_without_copy',
+  'kept_photo_unused',
+]);
+
+/** 사진 없이 남은 기록. 판정할 수 없어 사람은 부품을 어떻게 처리했는지 적고 닫기만 한다 (판정이 아니다). */
+export const isWithoutPhoto = (row: InspectionRow): boolean =>
+  Boolean(row.reason && WITHOUT_PHOTO.has(row.reason));
 
 export const isProcessingFailed = (row: InspectionRow): boolean =>
   Boolean(row.processingError || (row.reason && UNJUDGED.has(row.reason)));

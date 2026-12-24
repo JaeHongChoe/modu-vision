@@ -34,15 +34,19 @@ def _keep(path):
             _kept.move_to_end(key)
             return
     from backend.engine.sqlite_wal import use_wal
-    keeper = sqlite3.connect(path, timeout=10, check_same_thread=False)
+    keeper = None
     try:
-        keeper.execute("pragma synchronous=full")
+        # The caller's change is already committed. A kept connection only saves time: not getting one never takes
+        # that answer away, whichever step fails.
+        keeper = sqlite3.connect(path, timeout=10, check_same_thread=False)
+        keeper.execute("pragma synchronous=extra")
         use_wal(keeper, timeout=1)
         # A connection opens the log and its index at its first read; a store just created has nothing to read yet,
         # which is why this runs after the first connection has written the tables.
         keeper.execute("select count(*) from sqlite_master").fetchone()
-    except sqlite3.Error:
-        keeper.close()
+    except (sqlite3.Error, OSError):
+        if keeper is not None:
+            keeper.close()
         return
     with _kept_guard:
         if key in _kept:
@@ -57,8 +61,10 @@ def _keep(path):
 def connect(projects_dir):
     path = projects_dir.parent / "line-keys.sqlite"
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
-        # Never inherit a build's NORMAL default, even for usage and refusal records.
-        db.execute("pragma synchronous=full")
+        # Never inherit a build's NORMAL default, even for usage and refusal records. EXTRA is FULL for the write-ahead
+        # log; while the store still uses a rollback journal it also syncs the folder after the journal is removed,
+        # without which a power cut can bring the journal back and undo a revocation.
+        db.execute("pragma synchronous=extra")
         db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
                    revoked integer default 0, window integer default 0, used integer default 0)""")
         db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")

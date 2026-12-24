@@ -17,7 +17,7 @@ import pytest
 
 from backend.api.v2 import inspection_region, line_inference as line, line_keys, operations_status, store
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
-from backend.tests.test_operating_model import _project
+from backend.tests.test_operating_model import _project, named_files
 
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
@@ -82,9 +82,9 @@ def allow_initial_pass(monkeypatch):
     # Supply only the prediction and evidence. Keep the publication and replay logic intact.
     monkeypatch.setattr(line.designation, "stored_pass_facts", lambda *_: dict(
         split="val", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
-    monkeypatch.setattr(line, "evaluate", lambda *_: dict(
+    monkeypatch.setattr(line, "evaluate", lambda request, project, model_id, *_: dict(
         verdict="합격", reasons=["OK"], modelVerdict="OK", score=.99,
-        policy=dict(inspectionRegion=inspection_region.record(None))))
+        policy=dict(inspectionRegion=inspection_region.record(None)), **named_files(project, model_id)))
 
 
 def change_region(station):

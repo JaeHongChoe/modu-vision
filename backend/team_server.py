@@ -157,6 +157,7 @@ class TeamAccess:
             if path.startswith("/api/v2/server/inspection-folders") and request.method in {"POST", "PATCH", "DELETE"}:
                 from backend.api.v2.inspection_folders import refusal
                 denied = Request({**scope, "app": self.core})
+                denied.state.folder_anonymous = not hasattr(request.state, "folder_actor")
                 denied.state.folder_actor = getattr(request.state, "folder_actor", "anonymous")
                 await run_in_threadpool(refusal, denied, code or ended or f"http_{status}")
             if ended is not None:
