@@ -849,6 +849,7 @@ function Examples({ projectId }: { projectId: string }) {
       >
         {L.examples.python(server, projectId, current?.id || 'operating')}
       </pre>
+      <p className="small">{L.keys.connectionAdvice}</p>
       <p className="small muted">{L.keys.limits}</p>
     </Card>
   );
