@@ -444,6 +444,22 @@ def test_in_another_folder_the_same_photo_leaves_the_pass_folder_and_the_duty_st
     assert move(site, target)[0] == (live.MOVED, None, target)
 
 
+@pytest.mark.parametrize("moment", ["while the folder is opened", "while the record is written", "in the last moment"])
+def test_in_another_folder_a_file_that_is_saved_during_the_move_is_not_taken_for_the_photo(site, monkeypatch, volume, moment):  # noqa: F811
+    """The file with the bytes of the copy is exchanged while it is moved: nothing was taken out, and that is said."""
+    publish(site, PASS)
+    exchanged(site, [f"{PASS}/{NAME}"])
+    kept = saved_at(monkeypatch, moment, site.out / PASS / NAME)
+    moved, row = move(site, REJECT)
+    drained()
+    if moment == "in the last moment" and live._renameat2 is not None:
+        assert moved == (live.FAILED, live.ANOTHER, None) and row["other"] == f"{REJECT}/{NAME}"
+        assert (site.out / REJECT / NAME).read_bytes() == MINE
+    else:
+        assert moved == (live.FAILED, live.REPLACED, PASS) and (site.out / PASS / NAME).read_bytes() == MINE
+    assert "out" not in row and kept.read_bytes() == b"original" and site.recorded() == [f"{PASS}/{NAME}"]
+
+
 def test_in_another_folder_a_file_with_other_bytes_stays_and_is_named(site):  # noqa: F811
     publish(site, PASS)
     exchanged(site)

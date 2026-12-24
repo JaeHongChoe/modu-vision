@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
+import tarfile
 from types import SimpleNamespace
 
 import pytest
@@ -20,16 +21,16 @@ CUT = '{"verdict": "합'
 STORES = ("inspection-folders.sqlite", copy_records.FILE)
 
 
-def name(pid):
-    return f"{RUN}-{pid}-image.jpg"
+def name(pid, run=RUN):
+    return f"{run}-{pid}-image.jpg"
 
 
-def ledger(root, copies, *, waiting=()):
+def ledger(root, copies, *, waiting=(), project="sample", run=RUN):
     """``copies``: {photo: (verdict of its record, a text that cannot be read (``CUT``) or None, folder of the copy by the
     list or None)}."""
-    folder = root / "projects" / "sample"
+    folder = root / "projects" / project
     (folder / "v2").mkdir(parents=True, exist_ok=True)
-    (folder / "project.json").write_text('{"id":"sample","name":"sample"}')
+    (folder / "project.json").write_text(json.dumps(dict(id=project, name=project)))
     path = folder / "v2" / "line-decisions.sqlite"
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("attach database ? as mes", (str(path),))
@@ -37,11 +38,11 @@ def ledger(root, copies, *, waiting=()):
         db.execute("create table mes.decisions(id text primary key, at text, body text)")
         for pid, (verdict, label) in copies.items():
             if verdict:
-                db.execute("insert into mes.decisions values(?,?,?)", (f"{RUN}-{pid}", "today", json.dumps(
-                    dict(decisionId=f"{RUN}-{pid}", name="image.jpg", verdict=verdict)) if verdict != CUT else CUT))
+                db.execute("insert into mes.decisions values(?,?,?)", (f"{run}-{pid}", "today", json.dumps(
+                    dict(decisionId=f"{run}-{pid}", name="image.jpg", verdict=verdict)) if verdict != CUT else CUT))
             if label:
                 db.execute("""insert into mes.copy_files(run,pid,snapshot,folder,name,photo,label,published,at)
-                              values(?,?,'','보관함',?,'image.jpg',?,1,'')""", (RUN, pid, name(pid), label))
+                              values(?,?,'','보관함',?,'image.jpg',?,1,'')""", (run, pid, name(pid, run), label))
         db.executemany("""insert into mes.live_copy_returns(run,pid,publication,name,folder,state,at,target)
                           values(?,?,'',?,'보관함','failed','',?)""",
                        [(RUN, pid, name(pid), target) for pid, target in waiting])
@@ -86,7 +87,8 @@ class Return:
                 return SimpleNamespace(stderr="")
             self.asked.append(json.loads(options["input"]))
             return subprocess.run(command, **options)
-        monkeypatch.setattr(undo, "subprocess", SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError))
+        monkeypatch.setattr(undo, "subprocess", SimpleNamespace(
+            run=run, SubprocessError=subprocess.SubprocessError, CalledProcessError=subprocess.CalledProcessError))
         monkeypatch.setattr(undo, "_git", lambda _, verb, *args: facts["previous"] if verb == "rev-parse" else "")
         monkeypatch.setattr(undo.os, "sync", lambda: None)
 
@@ -99,8 +101,9 @@ class Return:
         """Returns (the text before the consent, the notes after the return, what is written in the installation)."""
         rows = undo.losses(self.data)
         _, notes = undo.put_back(self.data, self.checkout, undo.loss_digest(rows))
-        written, = (self.checkout / undo.NOTES).glob("*.txt")
-        return "\n".join(undo.loss_text(rows)), "\n".join(notes), written.read_text(encoding="utf-8")
+        written = [path.read_text(encoding="utf-8") for path in (self.checkout / undo.NOTES).glob("*.txt")]
+        assert len(written) == bool(rows), "nothing was undone, and nothing is written about it"
+        return "\n".join(undo.loss_text(rows)), "\n".join(notes), "".join(written)
 
     def places(self, pid):
         return [folder for folder in live.FOLDERS if (self.out / folder / name(pid)).exists()]
@@ -257,6 +260,7 @@ def test_what_a_person_has_to_do_is_said_last(site, monkeypatch, tmp_path):  # n
     """The lists before it can be many screens long. The function is the one of ``deploy/upgrade``."""
     made = Return(site, monkeypatch, {pid: (live.REJECT, live.REJECT) for pid in (1, 2, 3)})
     (made.out / live.PASS / name(1)).unlink()
+    (made.out / live.PASS / name(2)).rename(made.out / "taken")   # written over in place it would still be the copy
     (made.out / live.PASS / name(2)).write_bytes(b"of somebody else")
     _, told, _ = made.back()
     (tmp_path / "told").write_text(f"{told}\naside {tmp_path}\n", encoding="utf-8")
@@ -282,3 +286,195 @@ def test_nothing_is_left_to_do_about_copies_that_were_moved(site, monkeypatch): 
     made = Return(site, monkeypatch, {1: (live.REJECT, live.REJECT)})
     _, told, _ = made.back()
     assert "\nlast " not in told
+
+
+@pytest.mark.parametrize("verdict", [live.PASS, live.REJECT])
+@pytest.mark.parametrize("beside", ["skip-000000000001", "2-1"], ids=["a skipped frame", "a run whose name begins the same"])
+def test_the_record_of_something_else_is_no_word_about_the_photo(site, monkeypatch, verdict, beside):  # noqa: F811
+    made = Return(site, monkeypatch, {1: (verdict, verdict)})
+    other = live.REVIEW if beside.startswith("skip") else live.REJECT if verdict == live.PASS else live.PASS
+    with closing(sqlite3.connect(made.kept / "projects/sample/v2/line-decisions.sqlite")) as db, db:
+        db.execute("insert into decisions values(?,'today',?)", (f"{RUN}-{beside}", json.dumps(
+            dict(decisionId=f"{RUN}-{beside}", name="image.jpg", verdict=other))))
+    asked, told, _ = made.back()
+    assert made.places(1) == [verdict] and (name(1) in asked) == (name(1) in told) == (verdict == live.REJECT)
+
+
+def test_another_file_that_went_instead_of_the_copy_is_named_with_its_new_place(site, monkeypatch):  # noqa: F811
+    """Somebody saved it under the name in the last moment of the move. Neither it nor the copy is in the pass folder."""
+    made = Return(site, monkeypatch, {1: (live.REJECT, live.REJECT)})
+    monkeypatch.setattr(undo, "ASK_COPIES", undo.PACKAGES + """
+import sys
+from backend.api.v2 import live_copies, return_copies
+real, asked = live_copies.is_file, []
+def saved(file, name, folder):
+    found = real(file, name, folder)
+    if not asked and sys.argv[2] == "move":
+        asked.append(True)
+        import os
+        os.rename(name, "taken", src_dir_fd=folder, dst_dir_fd=folder)
+        with open(name, "wb", opener=lambda path, flags: os.open(path, flags, 0o600, dir_fd=folder)) as stream:
+            stream.write(b"of somebody else")
+    return found
+live_copies.is_file = saved
+return_copies.main()
+""")
+    asked, told, written = made.back()
+    path, now = f"{made.out}/{live.PASS}/{name(1)}", f"{live.REJECT}/{name(1)}"
+    assert (made.out / now).read_bytes() == b"of somebody else" and not (made.out / live.PASS / name(1)).exists()
+    assert f"→ {live.REJECT}" in asked
+    for text in told, written:
+        assert f"- {path} · {undo.STAYS['copy_replaced_moved']}: {now}" in text and "그대로 남습니다" not in text
+        assert f"사본 1장이 {live.PASS} 폴더에 없습니다" in text and "이미 가져갔을 수 있으므로" in text
+    assert f"{live.PASS} 폴더에 없는 사본 1장의 부품을 찾아 확인하십시오." in told.splitlines()[-1]
+
+
+LEDGER = "projects/{}/v2/line-decisions.sqlite"
+BESIDE = "b" * 32
+
+
+def damage(path, table=None):
+    """One page of the file is lost: the root of this table or index. None: the first one, and the file does not open."""
+    with closing(sqlite3.connect(path)) as db:
+        size, = db.execute("pragma page_size").fetchone()
+        number = db.execute("select rootpage from sqlite_master where name=?", (table,)).fetchone()[0] if table else 1
+    with path.open("r+b") as stream:
+        stream.seek((number - 1) * size)
+        stream.write(b"\xff" * size)
+
+
+def untouched(made, phase, *photos):
+    assert undo.record(made.data)["phase"] == phase and not (made.data / undo.MARKER_FILE).exists()
+    assert all(made.places(pid) == [live.PASS] for pid in photos)
+    with closing(sqlite3.connect(made.data / LEDGER.format("sample"))) as db:
+        assert db.execute("select count(*) from decisions").fetchone() == (len(photos),)
+    assert not (made.checkout / undo.NOTES).exists() and not list(made.data.parent.glob("*after-upgrade*"))
+
+
+@pytest.mark.parametrize("table", ["decisions", "copy_files", "sqlite_autoindex_decisions_1"])
+def test_a_kept_ledger_with_a_damaged_page_proves_no_pass(site, monkeypatch, table):  # noqa: F811
+    """Two kept rejects and a kept pass. What the page had is not known, so no copy keeps its place by what is left."""
+    made = Return(site, monkeypatch, {1: (live.REJECT, live.REJECT), 2: (live.REJECT, live.REJECT), 3: (live.PASS, live.PASS)})
+    undo.mark(made.data, made.checkout, decisions={"sample": 3}, archive="/backups/before.tar.gz")
+    damage(made.kept / LEDGER.format("sample"), table)
+    asked, told, written = made.back()
+    assert [made.places(pid) for pid in (1, 2, 3)] == [[live.REVIEW]] * 3
+    for text, moved in ((asked, "뺍니다"), (told, "뺐습니다"), (written, "뺐습니다")):
+        assert f"{live.PASS} 폴더의 사본 3장을 {moved}. {undo.NO_PASS['damaged']}" in text
+        assert all(name(pid) in text for pid in (1, 2, 3)) and LEDGER.format("sample") in text and "파일이 손상됨" in text
+    assert "되돌린 판정 기록 파일이 손상되어 있습니다" in told and "/backups/before.tar.gz" in told
+    assert "last 라인 입력을 열기 전에 할 일이 있습니다. 손상된 판정 기록 파일 1개를 복원하십시오." in told
+
+
+@pytest.mark.parametrize("phase", ["opened", "switching"])
+def test_a_healthy_ledger_beside_a_damaged_one_keeps_its_passes(site, monkeypatch, phase):  # noqa: F811
+    made = Return(site, monkeypatch, {1: (live.PASS, live.PASS), 2: (live.PASS, live.PASS)}, phase=phase)
+    publish(site, live.PASS, name(1, BESIDE))
+    drain()
+    for root in made.data, made.kept:
+        ledger(root, {1: (live.PASS, live.PASS)}, project="beside", run=BESIDE)
+    undo.mark(made.data, made.checkout, decisions={"sample": 2, "beside": 1})
+    damage(made.kept / LEDGER.format("beside"), "decisions")
+    asked, told, _ = made.back()
+    assert (made.places(1), made.places(2)) == ([live.PASS], [live.PASS])
+    assert (made.out / live.REVIEW / name(1, BESIDE)).is_file() and not (made.out / live.PASS / name(1, BESIDE)).exists()
+    assert name(1, BESIDE) in told and name(1) not in told + asked and "판정 기록 2건 확인" in told
+
+
+def test_a_damaged_ledger_of_a_project_that_was_deleted_since_is_named(site, monkeypatch):  # noqa: F811
+    made = Return(site, monkeypatch, {1: (live.PASS, live.PASS)})
+    ledger(made.kept, {1: (live.PASS, live.PASS)}, project="beside", run=BESIDE)
+    damage(made.kept / LEDGER.format("beside"), "decisions")
+    asked, told, _ = made.back()
+    assert LEDGER.format("beside") in asked and LEDGER.format("beside") in told and made.places(1) == [live.PASS]
+
+
+def closes(path, how):
+    if how == "does not open":
+        damage(path)
+    elif how == "is gone":
+        path.unlink()
+    else:
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("delete from decisions where id=?", (f"{RUN}-1",))
+
+
+@pytest.mark.parametrize("how", ["does not open", "is gone", "has fewer verdicts"])
+def test_a_person_does_not_return_to_a_ledger_that_does_not_open(site, monkeypatch, how):  # noqa: F811
+    """Refused before the service is stopped (``ready``), and again before anything is exchanged."""
+    made = Return(site, monkeypatch, {1: (live.REJECT, live.REJECT), 2: (live.PASS, live.PASS)})
+    undo.mark(made.data, made.checkout, decisions={"sample": 2}, archive="/backups/before.tar.gz")
+    path = made.kept / LEDGER.format("sample")
+    closes(path, how)
+    accepted = undo.loss_digest(undo.losses(made.data))
+    for ask in (lambda: undo.ready(made.data, made.checkout), lambda: undo.put_back(made.data, made.checkout, accepted)):
+        with pytest.raises(undo.Refused) as said:
+            ask()
+        assert not isinstance(said.value, undo.LossNotAccepted)
+        assert all(text in str(said.value) for text in (str(path), "아무것도 바꾸지 않았습니다", "--discard-previous",
+                                                        "--from-backup before.tar.gz"))
+        untouched(made, "opened", 1, 2)
+
+
+@pytest.mark.parametrize("table", [None, "decisions"], ids=["does not open", "a damaged page"])
+def test_a_started_version_stays_when_the_kept_ledger_is_broken(site, monkeypatch, table):  # noqa: F811
+    """By itself. Whether the new version recorded something cannot be told without the kept ledger."""
+    made = Return(site, monkeypatch, {1: (live.PASS, live.PASS)}, phase="starting")
+    undo.mark(made.data, made.checkout, decisions={"sample": 1}, archive="/backups/before.tar.gz")
+    damage(made.kept / LEDGER.format("sample"), table)
+    with pytest.raises(undo.LossNotAccepted, match="판정 기록을 읽을 수 없어"):
+        undo.put_back(made.data, made.checkout)
+    untouched(made, "starting", 1)
+    if table is None:   # a person who comes to an upgrade that was cut short there can give up the copy and use the backup
+        with pytest.raises(undo.Refused, match="--discard-previous"):
+            undo.ready(made.data, made.checkout)
+        untouched(made, "opened", 1)
+
+
+@pytest.mark.parametrize("how", ["does not open", "is gone", "a damaged page"])
+def test_an_unfinished_upgrade_goes_back_by_itself_and_no_pass_stays(site, monkeypatch, how):  # noqa: F811
+    """The new version may not even be installed, so there has to be a way back. Nothing is asked."""
+    made = Return(site, monkeypatch, {1: (live.PASS, live.PASS), 2: (live.REJECT, live.REJECT)}, phase="switching")
+    undo.mark(made.data, made.checkout, decisions={"sample": 2}, archive="/backups/before.tar.gz")
+    path = made.kept / LEDGER.format("sample")
+    damage(path, "decisions") if how == "a damaged page" else closes(path, how)
+    undo.ready(made.data, made.checkout)
+    aside, notes = undo.put_back(made.data, made.checkout)
+    told = "\n".join(notes)
+    assert made.places(1) == made.places(2) == [live.REVIEW]
+    assert f"사본 2장을 뺐습니다. {undo.NO_PASS['damaged']}" in told and LEDGER.format("sample") in told
+    assert undo.KEEP_ASIDE in notes and (aside / LEDGER.format("sample")).is_file(), "the ledger that can be read stays"
+
+
+def test_an_unfinished_upgrade_with_a_whole_copy_moves_nothing(site, monkeypatch):  # noqa: F811
+    made = Return(site, monkeypatch, {1: (live.PASS, live.PASS)}, phase="switching")
+    undo.mark(made.data, made.checkout, decisions={"sample": 1})
+    _, notes = undo.put_back(made.data, made.checkout)
+    assert made.places(1) == [live.PASS] and made.asked == [] and undo.KEEP_ASIDE not in notes
+
+
+@pytest.mark.parametrize("what", ["the previous commit is missing", "the accounts cannot be read",
+                                  "a changed file is not in the backup", "an entry is missing"])
+def test_what_would_end_a_return_is_asked_before_anything_is_exchanged(site, monkeypatch, what):  # noqa: F811
+    made = Return(site, monkeypatch, {1: (live.PASS, live.PASS)})
+    archive = made.data / "backups" / "before.tar.gz"
+    archive.parent.mkdir(exist_ok=True)
+    with tarfile.open(archive, "w:gz"):
+        pass
+    undo.mark(made.data, made.checkout, decisions={"sample": 1}, archive=str(archive))
+    if what.startswith("the previous"):
+        def git(_, verb, *args):
+            raise subprocess.CalledProcessError(1, "git")
+        monkeypatch.setattr(undo, "_git", git)
+    elif what.startswith("the accounts"):
+        (made.kept / "accounts").mkdir()
+        (made.kept / "accounts" / "accounts.sqlite").write_bytes(b"no database" * 100)
+    elif what.startswith("a changed"):
+        links = made.kept.parent / undo.LINKS
+        links.write_text(json.dumps(["projects/sample/project.json", 1, 1]) + "\n")
+        undo.write_record(made.data, made.checkout, undo.record(made.data), links=undo._digest(links))
+    else:
+        (made.kept / STORES[0]).unlink()
+    with pytest.raises(undo.Refused):
+        undo.put_back(made.data, made.checkout, undo.loss_digest(undo.losses(made.data)))
+    untouched(made, "opened", 1)

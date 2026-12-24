@@ -148,7 +148,7 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
     aside=$(sed -n 's/^aside //p' <<< "$text")
     again=$(sed -n 's/^again //p' <<< "$text")
     last=$(sed -n 's/^last //p' <<< "$text")
-    sed '/^aside /d; /^again /d; /^last /d; /^reinstall$/d' <<< "$text"
+    sed '/^aside /d; /^again /d; /^last /d; /^reinstall$/d; /^keep-aside$/d' <<< "$text"
     if grep -qx reinstall <<< "$text" || { git cat-file -e "HEAD:backend/team_server.py" 2>/dev/null &&
             ! .team-backend/bin/python -c 'import backend.team_server' >/dev/null 2>&1; }; then
         echo "이전 버전의 실행 환경이 온전하지 않아 다시 설치합니다."
@@ -165,6 +165,8 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
     tool upgrade_return.py forget "$data" "$checkout"
     if [[ $mode == return ]]; then
         echo "새 버전에서 기록한 데이터는 $aside에 남겨 두었습니다. 대조를 마친 뒤 지우십시오."
+    elif grep -qx keep-aside <<< "$text"; then
+        echo "새 버전의 데이터를 $aside에 남겨 두었습니다. 손상된 판정 기록을 복원하는 데 필요할 수 있으므로 복원을 마친 뒤 지우십시오."
     elif [[ -n $aside && -d $aside ]]; then
         rm -rf -- "$aside"  # no record of a person or of the line is in it: put-back refuses otherwise
     fi
@@ -237,7 +239,7 @@ finish() {
                 tool_note returned
             elif ((rc == 3)); then
                 tool_note kept
-                echo "새 버전이 이미 기록을 남겨 자동으로 되돌리지 않았습니다. 되돌릴지는 담당자가 아래 목록을 보고 정하십시오." >&2
+                echo "자동으로 되돌리지 않았습니다. 새 버전이 이미 기록을 남겼거나 이전 데이터를 읽을 수 없습니다. 되돌릴지는 담당자가 아래 목록을 보고 정하십시오." >&2
                 lost_records >&2
                 tool upgrade_return.py opened "$data" "$checkout"
                 if start_service && confirm_start "$next" --named; then
@@ -245,8 +247,10 @@ finish() {
                 else
                     echo "새 버전도 시작하지 못했습니다. 지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오." >&2
                 fi
-                echo "되돌리려면:" >&2
-                return_command "$way/tools/upgrade" "$digest" >&2
+                if tool upgrade_return.py ready "$data" "$checkout"; then  # says why and what to do instead
+                    echo "되돌리려면:" >&2
+                    return_command "$way/tools/upgrade" "$digest" >&2
+                fi
             else
                 tool_note return_failed
                 echo "자동으로 되돌리는 일을 마치지 못했습니다. 원인을 해결한 뒤 다음 명령을 다시 실행하십시오. 이미 되돌린 부분은 그대로 두고 이어서 합니다." >&2
@@ -316,6 +320,7 @@ if [[ $mode != upgrade ]]; then
         return_command "$self" "$digest"
         exit 3
     fi
+    tool upgrade_return.py ready "$data" "$checkout"  # what would end the return is said while the service still runs
     if grep -q '"phase": "opened"' "$kept/return.json" && ((${#accepted[@]} == 0)); then
         lost_records
         if [[ -n $digest ]]; then

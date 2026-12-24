@@ -7,7 +7,8 @@ be the copy leaves, nothing is replaced, and a folder that does not answer keeps
 
 Asked by upgrade_return._ask_copies in a process of its own: the data folder and "look" or "move" as arguments, the rows
 as JSON on the input. One line of JSON for each row: ``state`` is "out" (it is, or with "look" would be, out of the pass
-folder), "gone" (no such file is there) or "stays", with ``why``. With "move" the lines go to the file named third as
+folder), "gone" (no such file is there) or "stays", with ``why`` (and ``other``: where a file of somebody else went
+instead of the copy). With "move" the lines go to the file named third as
 soon as each is done: a return that goes on after a stop does not ask about those again.
 """
 import json
@@ -26,7 +27,7 @@ def leave(data, outputs, row, look):
     if state == live_copies.MISSING:
         return dict(state="gone")
     if state == live_copies.FAILED:
-        return dict(state="stays", why=why)
+        return dict(state="stays", why=why, other=asked.get("other"))
     return dict(state="out", place=place, name=asked.get("renamed") or asked["name"])
 
 

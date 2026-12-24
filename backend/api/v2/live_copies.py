@@ -1243,14 +1243,15 @@ def _into(parent, name, places, target):
     free name is ``NOTED``.
 
     The fourth value says what was done: ``renamed`` [(path before, path now)], ``free`` the new name or None, ``made``
-    the file number of the folder when this call made it, ``numbers`` [(path now, file number)] of copied files.
+    the file number of the folder when this call made it, ``numbers`` [(path now, file number)] of copied files, ``other``
+    where the file of somebody else went (``ANOTHER``).
 
     Another file got the name of the compared one meanwhile (``Replaced``): it is left alone and named (``REPLACED``). One
     that was moved in the last moment all the same is named too (``ANOTHER``), and counts as nothing: the copy has not
     left."""
     from . import inspection
 
-    failure, done = None, dict(renamed=[], free=None, made=None, numbers=[])
+    failure, done = None, dict(renamed=[], free=None, made=None, numbers=[], other=None)
 
     def arrived(place, folder, new, number):
         if new:
@@ -1284,6 +1285,7 @@ def _into(parent, name, places, target):
                             logging.getLogger(__name__).warning(
                                 "Another file was saved under the name of a copy while it was moved, and was moved instead: "
                                 "%s/%s is now %s/%s", place, name, folder, exc.new)
+                            done["other"] = f"{folder}/{exc.new}"
                             return FAILED, ANOTHER, None, done
                         arrived(place, folder, exc.new, exc.number)
                         return FAILED, REPLACED, str(place), done
@@ -1767,6 +1769,8 @@ def _moved(project, row, copy, places, target, *, stays=False):
     told = copy_records.moving(copy.registered, [copy.path(place) for place in places])
     try:
         state, detail, folder, done = _into(copy.parent, name, places, target)
+        if done["other"]:
+            row["other"] = done["other"]
     except BaseException:
         told()
         raise

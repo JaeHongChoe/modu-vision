@@ -409,3 +409,86 @@ if "serve" in sys.argv:
                     site.checkout, site.checkout / "deploy" / "teamctl", check=False)
     assert back.returncode == 0, (back.stdout, back.stderr)
     site.returned()
+
+
+# ---------- the kept ledger cannot be read ----------
+
+SPOIL = """
+for path in __import__("pathlib").Path({!r}).glob(".before-upgrade/data/projects/*/v2/line-decisions.sqlite"):
+    path.write_bytes(b"no database " * 1000)
+"""
+
+
+def verdicts(folder):
+    ledger, = folder.glob("projects/*/v2/line-decisions.sqlite")
+    with closing(sqlite3.connect(ledger)) as db:
+        return db.execute("select count(*) from decisions").fetchone()[0]
+
+
+def test_an_upgrade_that_fails_goes_back_also_when_the_kept_ledger_does_not_open(site):
+    """No version could run otherwise. The only ledger that can be read is in the data of the attempt, and that stays."""
+    release = site.release("deploy/install", f"#!/bin/sh\n.team-backend/bin/python - <<'E'\n{SPOIL.format(str(site.data))}E\nexit 7\n")
+    done = site.upgrade(release)
+    assert done.returncode == 7, (done.stdout, done.stderr)
+    assert f"이전 버전으로 되돌리고 서비스를 시작했습니다: {site.previous}" in done.stdout, (done.stdout, done.stderr)
+    assert "되돌린 판정 기록 파일이 손상되어 있습니다" in done.stdout and "v2/line-decisions.sqlite · 파일을 열 수 없음" in done.stdout
+    assert "손상된 판정 기록 파일 1개를 복원하십시오." in done.stdout.splitlines()[-1]
+    assert site.head() == site.previous and site.health() == 200
+    kept, = site.kept_aside()
+    assert verdicts(kept) == len(site.seeded["verdicts"]) and str(kept) in done.stdout
+
+
+def test_a_new_version_stays_when_the_kept_ledger_does_not_open(site, tmp_path):
+    """Its first start fails. The second one, after the decision not to return, does not."""
+    server, once = site.source("backend/team_server.py"), tmp_path / "started once"
+    release = site.release("backend/team_server.py", f"""
+import pathlib, sys
+if "serve" in sys.argv and not pathlib.Path({str(once)!r}).exists():
+    pathlib.Path({str(once)!r}).touch()
+{SPOIL.format(str(site.data)).replace(chr(10), chr(10) + "    ")}
+    sys.exit("died at its first start")
+""" + server.replace("from __future__ import annotations\n", ""))
+    done = site.upgrade(release, MV_UPGRADE_START_WAIT="30")
+    assert done.returncode != 0 and once.exists()
+    assert "자동으로 되돌리지 않았습니다" in done.stderr and f"새 버전이 실행 중입니다: {release}" in done.stderr, done.stderr[-2500:]
+    assert ".before-upgrade/data/projects/" in done.stderr and "--from-backup" in done.stderr
+    assert site.head() == release and site.health() == 200
+    assert "되돌리려면:" not in done.stderr, "a command that is refused is not offered"
+
+
+def test_a_person_is_refused_before_the_service_stops_when_the_kept_ledger_does_not_open(site):
+    release = site.release("deploy/install", "#!/bin/sh\nexit 0 # new\n")
+    done = site.upgrade(release)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    exec(SPOIL.format(str(site.data)))
+    calls = site.calls()
+    tool, place = site.checkout / "deploy" / "upgrade", [site.checkout, site.checkout / "deploy" / "teamctl"]
+    back = site.run(tool, "--return", *place, check=False)
+    assert back.returncode == 1 and "line-decisions.sqlite(파일을 열 수 없음" in back.stderr, (back.stdout, back.stderr)
+    assert "아무것도 바꾸지 않았습니다" in back.stderr
+    assert site.calls() == calls and site.head() == release and site.health() == 200
+    # What the message says to do instead.
+    archive = re.search(r"--from-backup ([^ (]+)", back.stderr).group(1)
+    site.run(tool, "--discard-previous", site.checkout)
+    listed = site.run(tool, "--return", "--from-backup", archive, *place, check=False)
+    assert listed.returncode == 3 and "--accept-loss" in listed.stdout, (listed.stdout, listed.stderr)
+
+
+def test_a_person_returns_to_a_ledger_with_a_damaged_page_after_the_question(site):
+    release = site.release("deploy/install", "#!/bin/sh\nexit 0 # new\n")
+    done = site.upgrade(release)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    kept, = site.data.glob(".before-upgrade/data/projects/*/v2/line-decisions.sqlite")
+    with closing(sqlite3.connect(kept)) as db:
+        size, = db.execute("pragma page_size").fetchone()
+        page, = db.execute("select rootpage from sqlite_master where name='decisions'").fetchone()
+    with kept.open("r+b") as stream:
+        stream.seek((page - 1) * size)
+        stream.write(b"\xff" * size)
+    tool, place = site.checkout / "deploy" / "upgrade", [site.checkout, site.checkout / "deploy" / "teamctl"]
+    first = site.run(tool, "--return", *place, check=False)
+    assert first.returncode == 3 and "line-decisions.sqlite (파일이 손상됨)" in first.stdout, (first.stdout, first.stderr)
+    back = site.run(tool, "--return", "--accept-loss", digest_of(first), *place, check=False)
+    assert back.returncode == 0, (back.stdout, back.stderr)
+    assert "되돌린 판정 기록 파일이 손상되어 있습니다" in back.stdout
+    assert site.head() == site.previous and site.health() == 200
