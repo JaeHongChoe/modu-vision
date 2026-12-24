@@ -304,7 +304,6 @@ function Run({
             {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
           </p>
         )}
-        <SecondCheckNotice projectId={project.id} run={run} />
         {run.watch && !active && (
           <p className="small" role="note">
             {SR.watchStopped(markerWait(run))}
@@ -451,20 +450,7 @@ function Run({
       {!failedIntake && !receiving && (
         <>
           <Summary run={run} unprocessed={unprocessed} />
-          {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
-          {run.mode !== 'sorting' &&
-            switches === 0 &&
-            !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
-              <HeldNote
-                project={project}
-                held={run.automaticPassHeld ?? isHeld(project)}
-                count={run.heldGoodReviewCount ?? null}
-              />
-            )}
-          {run.mode !== 'sorting' && switches > 0 && !!run.heldGoodReviewCount && (
-            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
-          )}
-          <RunRejectNotice run={run} />
+          {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
           {pendingStart && (
             <StartBlock
               sorting={run.mode === 'sorting'}
@@ -495,6 +481,21 @@ function Run({
               onRetry={() => void list.retryPending()}
             />
           )}
+          <SecondCheckNotice projectId={project.id} run={run} />
+          {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
+          {run.mode !== 'sorting' &&
+            switches === 0 &&
+            !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
+              <HeldNote
+                project={project}
+                held={run.automaticPassHeld ?? isHeld(project)}
+                count={run.heldGoodReviewCount ?? null}
+              />
+            )}
+          {run.mode !== 'sorting' && switches > 0 && !!run.heldGoodReviewCount && (
+            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
+          )}
+          <RunRejectNotice run={run} />
           <Results
             run={run}
             machine={machine}

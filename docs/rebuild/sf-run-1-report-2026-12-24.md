@@ -453,3 +453,88 @@ Not run: `stage.spec.ts` and `low-window.spec.ts` (neither is on this branch), a
 look at the pages: nothing visible changed.
 
 The working copy on the development server was removed. No process that I started is still running.
+
+## On the batch (c8231b831)
+
+The branch was brought to `c8231b831` by a fast-forward. The repair is one commit, `87f31b0c7`.
+
+### The cause
+
+- One sentence moves the button in both cases: "사진이 없는 기록은 부품 처리 내용을 적고 닫습니다." It stands in the note beside "확인 시작"
+  when the list holds a photo that could not be processed. It came with commit `4112c188f` (in xg-perf-3 and xg-perf-4) and
+  reached the batch through rc-perf-1.
+- The card let its content break into rows. The longer note no longer fitted beside the button, so the button went to the left end
+  of a second row, 77 px lower at 1366 px. While the list is read the note is short and the button came back up: that is the jump.
+- Checked by a run: with only that sentence taken out the button stands where it stood on my head, with the panel closed.
+- The box of replaced photos, the closed records and `regionHeld` have no part in it.
+
+### What the measurement showed besides
+
+- **With the panel open at 1366 px the button wrapped without that sentence too**, so already on my own head. My cases had the panel closed.
+- **With every note on the page the button was below the first screen at 1366x768**, also without that sentence: bottom edge at
+  902 px, with the panel open at 978 px.
+- **On the inspector's page the button moved 72 px to the right when the inspection ended**, because the words before it changed.
+
+### The rule and the repair
+
+The next step of a person comes first. A note breaks its lines or stands below; the button does not move.
+
+- `apply.css`: the card has one row. The button stays at the top right, and a long note breaks beside it.
+- `RunView.tsx`: the notes about second checks, held passes and held rejects stand below the card. Before, the first stood above
+  the counts and the others between the counts and the card. The counts still come before the card, as `review-steady.spec.ts` asks.
+- `ProjectRoute.tsx`: on the inspector's page the button is the first of its row.
+- No sentence was removed or changed, and no control went to another page.
+
+### The place of the button at 1366x768
+
+Bottom edge in px, the first screen ends at 768. "Every note": region of the inspection, second checks, held passes, held rejects.
+
+| Page | Batch: running / list is read / after | Repaired, all three |
+|---|---|---|
+| administrator, panel closed | 826 / 750 / 826 | 685 |
+| administrator, panel open | 826 / 750 / 826 | 685 |
+| administrator, every note, panel closed | 978 / 902 / 978 | 705 |
+| administrator, every note, panel open | 999 / 922 / 999 | 705 |
+| inspector | 327, moves 72 px sideways | 327, does not move |
+| inspector, every note | 347, moves 72 px sideways | 347, does not move |
+
+The manager had the same numbers as the administrator on the batch; on the repaired page the cases below cover the manager. At 1920x1080
+the button was in view before too, and only the inspector's moved.
+
+### Cases
+
+- Twelve new ones: administrator, manager and inspector, both sizes, panel closed and open, each with every note. In all three
+  states the button is whole in view and its box is the same.
+- On `web/src` of `c8231b831` eight of the twelve fail as intended: administrator and manager at 1366 px, the inspector at both sizes.
+- The two cases that failed on the batch pass unchanged.
+- The table of controls on five pages again, both sizes: no control that moved was taken, none in its place was refused.
+  Moved 16, 25, 23, 6 and 12 as before; in place 27, 27, 27, 20 and 27 (the viewer's page has one less than on my head).
+
+### Runs
+
+| Where | What | Result |
+|---|---|---|
+| Development server, commit `87f31b0c7` | `run-page.spec.ts` | 62 passed, 0 failed |
+| Development server, the same source before the commit | run-page, review-steady, adopt, narrow | 102 passed, 0 failed |
+| Development server, `web/src` of `c8231b831` | the twelve new cases | 8 failed as intended, 4 passed |
+| Hosted, run 51650187010, commit `87f31b0c7` | `mvg web` | passed |
+| Hosted, run 51651869924, commit `87f31b0c7` | `mvg browser` with run-page, stage, today, folder-choice, operation, result-fixes, review-steady, adopt, narrow, lifecycle, line, second-check, project-access, evidence | 229 passed, 1 failed, 0 skipped |
+| Hosted, run 51654758580, commit `87f31b0c7` | `mvg team` with roles, second-check, line-review, photo-work | 24 passed, 0 failed, 0 skipped |
+
+The one failure is `result-fixes.spec.ts`, "모델 비교 표의 이름 칸은 도우미를 연 1366 화면에서도 제 폭을 지킨다" (line 108): it waits for the open
+assistant panel, which starts closed on the batch. It was known and is not of this branch. The seam for it, `60e8a6abe`, came to the
+batch after the commit that this branch was brought to, so it was not run here.
+
+Looked at: administrator and inspector at 1366x768 and 1920x1080, panel closed and open, across the three states. Nothing more had to
+be changed. The pictures stayed on the development server; three reduced sheets were on this machine for the look and are deleted.
+
+### Not covered
+
+- **A watched folder.** While it is watched, the card with the state of the watching stands above the counts, and "확인 시작" is
+  below the first screen for administrator and manager at 1366x768 (bottom edge 954 px, 1,095 px on the batch). When the watching is stopped
+  that card goes and the button moves up by 356 px. This was so before the batch. To change it, that card with "일시 정지" and "감시 중지"
+  would have to stand below the start card, which needs a decision. The inspector's button is in view there too.
+- A stopped inspection with unprocessed photos, and a trial inspection, each add one more line above the button. Not measured.
+- Not run: `mvg http`, any backend test, the whole browser suite.
+
+The working copy on the development server was removed at the end; the pictures are still there. No process that I started is still running.

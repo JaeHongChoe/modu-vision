@@ -2237,7 +2237,7 @@ def attach_settlements(db, request, jid, items):
             continue
         history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
                                         photo_recipe(db, spec, pid), tables=tables)
-        events = opinions.with_agreements(history.actions(), jid, pid, state)
+        events = opinions.with_agreements(history.actions(), jid, pid, state, spec.get("trial"))
         item["settlement"] = opinions.settlement_state(opinions.read(opinions.from_fold(events)))
 
 
@@ -2848,7 +2848,7 @@ def photo_action(db, project, jid, pid, spec, trial, user, *, decision=None, clo
         ended = dict(repeatEnded=True)
     if settlement is not None:
         # A second person's agreement is an opinion too: the catalogue keeps it, not the photo's own history.
-        said = opinions.with_agreements(history.actions(), jid, pid, store.metadata(project)[0])
+        said = opinions.with_agreements(history.actions(), jid, pid, store.metadata(project)[0], spec.get("trial"))
         if not verdicts.unsettled(dict(history.standing(), events=said)):
             raise ApiV2Error(409, "nothing_to_settle", "정리할 이견이 없습니다. 최신 판정을 다시 확인하십시오.")
         sorting = carried.is_category(spec["mode"], decision, failed(raw), False)

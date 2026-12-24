@@ -1014,7 +1014,7 @@ for (const viewport of [
 /**
  * 진행 중인 검사를 연다. 목록에는 불량 가능성이 가장 낮은 재검 두 장만 있다. 검사가 끝나면 볼 재검의 번호를 순서대로 돌려준다.
  */
-async function openEnding(page: Page, role: 'admin' | 'inspector', scene = '') {
+async function openEnding(page: Page, role: 'admin' | 'manager' | 'inspector', scene = '') {
   await openFaultApp(page, `/p/recent-screw/operate/inspect?fake=fast${scene}&role=${role}`);
   await page.getByRole('link', { name: '검사', exact: true }).first().waitFor();
   return page.evaluate(async () => {
@@ -1096,6 +1096,67 @@ for (const role of ['admin', 'inspector'] as const) {
     await expect(heading(page)).toContainText(new RegExp(`No\\. ${ids[0]}(?!\\d)`));
   });
 }
+
+/** 이 화면에 함께 나올 수 있는 안내를 모두 켠다: 검사 영역, 두 사람 확인, 자동 합격과 자동 불합격의 보류 */
+const showEveryNote = (page: Page) =>
+  page.evaluate(() => {
+    const { change } = window.runFaults;
+    const running = change.getInspection as (run: object) => object;
+    change.getInspection = (run: object) => ({
+      ...(document.body.dataset.ended ? run : running(run)),
+      ...(document.body.dataset.ended
+        ? {}
+        : { pace: { basis: 'measured', photosPerMinute: 60, remainingSeconds: 5 } }),
+      appliedRegion: { revision: 3, masked: true, whole: false },
+      secondChecks: { pending: 2, agreed: 1, disagreed: 1, unmatched: 0 },
+      heldRejectReviewCount: 4,
+    });
+  });
+
+for (const role of ['admin', 'manager', 'inspector'] as const)
+  for (const viewport of WINDOWS)
+    for (const open of [false, true])
+      test(`안내가 모두 있어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다: ${role}, ${viewport.width}, 도우미 칸 ${open ? '열림' : '닫힘'}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize(viewport);
+        await setAssistant(page, open);
+        await openEnding(page, role);
+        await showEveryNote(page);
+        const start = page.getByRole('button', { name: '확인 시작', exact: true });
+        const region = page.getByRole('note').filter({ hasText: '검사 영역' });
+        await expect(region).toBeVisible();
+        await expect(page.getByText('두 사람 확인 대기 사진')).toBeVisible();
+        await expect(page.locator('.held-note')).toHaveCount(role === 'inspector' ? 1 : 2);
+        await expect(start).toBeEnabled();
+        await expect(start).toBeInViewport({ ratio: 1 });
+        const running = await start.boundingBox();
+
+        // 검사가 끝나고 목록을 다시 읽는 동안
+        await page.evaluate(() => {
+          const answered = new Promise((resolve) =>
+            addEventListener('list-answers', resolve, { once: true }),
+          );
+          document.body.dataset.ended = 'yes';
+          window.runFaults.change.listInspectionRows = async (rows: object) => {
+            await answered;
+            return rows;
+          };
+        });
+        await expect(page.getByText(WAITING)).toBeVisible();
+        await expect(start).toBeDisabled();
+        await expect(start).toBeInViewport({ ratio: 1 });
+        expect(await start.boundingBox()).toEqual(running);
+
+        // 목록을 읽은 뒤. 안내 문장은 처리하지 못한 사진의 말이 붙어 가장 길다.
+        await page.evaluate(() => dispatchEvent(new Event('list-answers')));
+        await expect(start).toBeEnabled();
+        if (role !== 'inspector')
+          await expect(page.locator('.review-start')).toContainText('불합격으로만 마감');
+        await expect(region).toBeVisible();
+        await expect(start).toBeInViewport({ ratio: 1 });
+        expect(await start.boundingBox()).toEqual(running);
+      });
 
 /**
  * 확인을 바로 여는 단추가 있는 두 화면. 첫 화면에서는 담당자의 자동 합격 줄에 있다. 예시 서버는 첫 화면 요약을 주는
