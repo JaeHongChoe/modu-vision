@@ -264,7 +264,7 @@ def make(request, project, identifier, generated, job_id):
     if deleted_text(p):
         notes.append(deleted_text(p))
     if s.outsideRecords:
-        notes.append(f"고른 기간 밖에 같은 모델과 기준의 검사한 사진 {s.outsideRecords:,}장이 있습니다(사람 확인 전 {s.outsideUnconfirmed:,}장).")
+        notes.append(f"고른 기간 밖에 같은 모델과 기준의 검사 기록 {s.outsideRecords:,}건이 있습니다(사람 확인 전 {s.outsideUnconfirmed:,}건).")
     cover = Cover(title=TITLE, document=document_number(job_id), generated=in_zone(local_timestamp(generated, zone), zone), kpis=kpis,
                   facts=facts, basis_status=conclusion,
                   basis=reasons or [["확인한 조건", "놓친 불량이 없고, 근거와 교대당 재검 장수가 정한 기준을 충족했습니다."]],
@@ -289,7 +289,7 @@ def make(request, project, identifier, generated, job_id):
         ["총 재검 시간", f"{duration(took.seconds)} (사람이 확인한 재검 기록 {took.reviewed:,}건 중 {took.measured:,}건 측정)"],
         ["재검 한 장의 중앙값", duration(took.medianSeconds)],
         ["중복으로 건너뛴 입력", f"{s.skipped:,}장"],
-        ["기간 밖 검사", f"{s.outsideRecords:,}장 (사람 확인 전 {s.outsideUnconfirmed:,}장)"],
+        ["기간 밖 검사", f"검사 기록 {s.outsideRecords:,}건 (사람 확인 전 {s.outsideUnconfirmed:,}건)"],
         ["새 사진 확인", "저장 기록으로 확인함" if sheet.inputsVerified else "확인할 수 없음"],
         ["화소 대조", pixels_text(sheet)], ["고정 전 사진 대조", earlier_text(sheet)],
         *([f"백업 복원 {i}", f"{gap_text(r, stamp)} {restore_text(r, person, stamp)}"]

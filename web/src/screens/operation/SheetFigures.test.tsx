@@ -166,7 +166,10 @@ describe('품목 평가표의 결론', () => {
     const view = text(
       sheet({ selection: { ...base.selection, outsideRecords: 1200, outsideUnconfirmed: 7 } }),
     );
-    expect(view).toContain('검사한 사진 1,200장이 있습니다(사람 확인 전 7장).');
+    // 같은 문장을 문서의 첫 쪽이 쓴다(test_papers_first_page_2026_12_24.py).
+    expect(view).toContain(
+      '고른 기간 밖에 같은 모델과 기준의 검사 기록 1,200건이 있습니다(사람 확인 전 7건).',
+    );
   });
 });
 

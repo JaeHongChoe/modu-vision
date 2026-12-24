@@ -280,7 +280,7 @@ export const evaluation = {
   all: '기준 고정 뒤 검사한 사진 전부',
   period: (first: string, last: string) => `${first} ~ ${last} 검사`,
   outside: (records: number, waiting: number) =>
-    `고른 기간 밖에 같은 모델과 기준의 검사한 사진 ${ko(records)}장이 있습니다(사람 확인 전 ${ko(waiting)}장).`,
+    `고른 기간 밖에 같은 모델과 기준의 검사 기록 ${ko(records)}건이 있습니다(사람 확인 전 ${ko(waiting)}건).`,
   numbered: '번호로 확인한 불량 부품',
   unnumbered: '부품 번호가 없는 불량 사진',
   unnumberedText: (m: SheetMisses) =>

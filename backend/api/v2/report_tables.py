@@ -763,7 +763,7 @@ def make_inspection(request, project, root, generated, job_id=None):
                 histories[row["pid"]].append(row)
                 changes.rows.append([row["pid"],row["revision"],{"undo": "되돌림", "disagreement": "다른 의견", "settlement": "이견 정리"}.get(row["event"], "판정"),
                                      human(row["pid"],row["previous"]),human(row["pid"],row["decision"]),person(row["actor"]),timestamp(row["at"])])
-        disputes = report_first_page.Disputes(db, spec, histories, human, changes)
+        disputes = report_first_page.Disputes(db, current, jid, spec, histories, human, changes)
         if table_exists(db,"region_decisions"):
             for row in db.execute("select * from region_decisions order by pid,id"):
                 region_changes.rows.append([row["pid"],row["evidenceHash"],label(row["previous"]),
@@ -807,9 +807,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             stop = stopped.get(pid)
             state = ("미처리" if raw["result"] is None else
                      "두 사람 확인 대기" if waiting else
-                     "모델 사용 중지 · 원본 재검 필요" if blocked and details.get("modelInputIssue") else
-                     "사진 형식 확인 필요" if blocked and details.get("inputIssue") else
-                     "재검토 필요" if blocked else
+                     report_first_page.withdrawn_state(details) or "재검토 필요" if blocked else
                      "합격 보류 · 재검 필요" if stop else None)
             if details.get("inputIssue") or details.get("modelInputIssue"):
                 # Leave old confirmations in the history, never beside a current hold as a correction.

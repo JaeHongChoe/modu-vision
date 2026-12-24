@@ -7,19 +7,22 @@ import re
 import time
 import xml.etree.ElementTree as ET
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import inspection, pass_stops, report_cover, report_evaluation, report_files, report_first_page, report_tables, store
+from backend.api.v2 import (
+    access, inspection, inspection_counts, pass_stops, report_cover, report_evaluation, report_files, report_first_page,
+    report_tables, store,
+)
 from backend.api.v2.decision_reasons import reason_message
 from backend.tests.test_api_v2 import create, imported, relabel, server, train  # noqa: F401
 from backend.tests.test_api_v2 import photos as photos_of
 from backend.tests.test_api_v2_reports import files
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401
-    allow_exception, decide, disagree, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal, upload,
+    allow_exception, decide, disagree, held_pass, model_pass, project_of, stand_in, stored_evaluation_pass, terminal, upload,
 )
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_evaluation_sheets import item  # noqa: F401
@@ -28,6 +31,7 @@ from backend.tests.test_verdict_settlement_2026_12_20 import settle
 
 TAKEN_BACK = "판정한 뒤의 변경으로 합격"
 SENT_BACK = "사람이 다시 확인해야 하는 사진이"
+WITHDRAWN = "판정 결과를 더 이상 쓰지 않아 원본을 다시 확인해야 하는 사진이"
 
 
 def report(api, project, run):
@@ -167,6 +171,32 @@ def test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers(reviewe
         assert sentence in page and any(sentence in cell for cell in cells)
 
 
+def test_passes_whose_model_was_stopped_have_a_sentence_and_a_number_of_their_own(reviewers, monkeypatch, tmp_path):  # noqa: F811
+    """The result itself is not used any more: neither a pass taken back nor a photo sent back by a person's word."""
+    api, other, base, project = reviewers
+    stand_in(monkeypatch, model_pass)
+    allow_exception(api, base)
+    run = upload(api, base, ["a.png", "b.png", "c.png", "d.png", "e.png"])
+    summary = terminal(api, run)
+    decide(other, run, summary, 5, "NG", 0, override=True).raise_for_status()
+    assert said(report(api, project, run), WITHDRAWN) == []
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        decided = dict(db.execute("select id,decision from photos"))
+        for pid in (1, 2, 3, 5):   # as the check after an upgrade does (``inspection_counts._check_old_models``)
+            inspection_counts._hold(db, pid, decided[pid], False, modelInputIssue=True)
+        inspection_counts._hold(db, 4, decided[4], False, inputIssue="multiple_frames")
+    tables = report(api, project, run)
+    rows = photos(tables)
+    stopped, refused = report_first_page.MODEL_STOPPED, report_first_page.INPUT_REFUSED
+    assert [rows[n]["처리 상태"] for n in (1, 2, 3, 4)] == [stopped] * 3 + [refused], rows
+    assert rows[5]["현재 판정"] == "불합격"   # a person's reject stands
+    sentence, = said(tables, WITHDRAWN)
+    assert f" 4장 있습니다({stopped} 3장, {refused} 1장)." in sentence and "처리 상태 열" in sentence
+    assert said(tables, TAKEN_BACK) == said(tables, SENT_BACK) == []
+    page, cells = written(tables, tmp_path)
+    assert sentence in page and any(sentence in cell for cell in cells)
+
+
 @pytest.mark.parametrize("changes, now, span, off", [
     ([], 0, ("10:00", None), True),
     ([], 100, ("10:00", None), False),
@@ -177,11 +207,71 @@ def test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers(reviewe
     ([("11:00", 100, 0)], 0, ("10:00", "10:30"), False),
     ([("11:00", 100, 0)], 0, ("10:00", None), True),
 ])
-def test_when_the_two_person_check_was_off(changes, now, span, off):
+def test_when_one_person_was_enough(changes, now, span, off):
     at = lambda clock: clock and f"2026-12-24T{clock}:00+00:00"  # noqa: E731
     state = dict(secondCheckPercent=now, accessHistory=[
         dict(event="second_check_percent", at=at(when), previous=before, current=after) for when, before, after in changes])
-    assert report_first_page.check_was_off(state, *map(at, span)) is off
+    assert report_first_page.one_person_was_enough(state, *map(at, span)) is off
+
+
+@pytest.mark.parametrize("draw, value, enough", [
+    (29, 30, False), (30, 30, True), (99, 99, True), (0, 1, False), (99, 100, False), (0, 0, True), (None, 30, False), (None, 0, True)])
+def test_a_pass_an_earlier_version_had_not_drawn_stood(draw, value, enough):
+    at = "2026-12-24T10:00:00+00:00"
+    assert report_first_page.one_person_was_enough(dict(secondCheckPercent=value), at, None, draw) is enough
+    # The share was lowered or raised later: what counts is whether the pass stood at any time.
+    later = dict(secondCheckPercent=100, accessHistory=[
+        dict(event="second_check_percent", at="2026-12-24T11:00:00+00:00", previous=value, current=100)])
+    assert report_first_page.one_person_was_enough(later, at, None, draw) is enough
+
+
+def test_a_setting_from_before_a_cut_record_proves_nothing():
+    at = lambda clock: f"2026-12-24T{clock}:00+00:00"  # noqa: E731
+    other = [dict(event="assign", at=at("12:00"))] * (access.HISTORY_LIMIT - 1)
+    state = dict(secondCheckPercent=100, accessHistory=other + [
+        dict(event="second_check_percent", at=at("13:00"), previous=0, current=100)])
+    assert report_first_page.one_person_was_enough(state, at("10:00"), at("11:00")) is False
+    assert report_first_page.one_person_was_enough(state, at("10:00")) is True   # off from 12:00 to 13:00 at least
+
+
+def test_passes_an_earlier_version_had_not_drawn_are_taken_back(reviewers):  # noqa: F811
+    """The check stood at 1 to 99 %: a pass that was not drawn stood then and waits now."""
+    api, _, base, project = reviewers
+    run = upload(api, base, [f"{n}.png" for n in range(1, 7)])
+    summary = terminal(api, run)
+    second_check(api, base, 100)
+    for pid in range(1, 7):
+        decide(api, run, summary, pid, "OK", 0).raise_for_status()
+    draws = {pid: report_first_page.earlier_draw(run_id(run), pid, 1) for pid in range(1, 6)}
+    share = max(1, max(draws.values()))
+    stood = {pid for pid, draw in draws.items() if draw >= share}
+    assert stood and len(stood) < 5, draws   # the share is chosen so that some were drawn and some were not
+    with store.transaction(project) as state:
+        state["secondCheckPercent"] = share
+        state["accessHistory"] = [e for e in state["accessHistory"] if e["event"] != "second_check_percent"]
+    assert said(report(api, project, run), TAKEN_BACK) == []   # this version recorded them: they waited from the start
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        db.execute("delete from decision_actions where pid<6")   # the rows as the earlier version wrote them
+    tables = report(api, project, run)
+    sentence, = said(tables, TAKEN_BACK)
+    assert f"합격 {len(stood)}장을" in sentence, (sentence, draws, share)
+    rows = photos(tables)
+    assert {pid for pid in rows if rows[pid].get(pass_stops.RECORDED_HEADING) == "합격"} >= stood
+    assert {rows[pid]["처리 상태"] for pid in rows} == {"두 사람 확인 대기"}
+
+
+def test_a_pass_an_earlier_version_left_without_a_history_is_taken_back(reviewers):  # noqa: F811
+    api, _, base, project = reviewers
+    second_check(api, base, 100)
+    run = upload(api, base, ["a.png"])
+    decide(api, run, terminal(api, run), 1, "OK", 0).raise_for_status()
+    assert said(report(api, project, run), TAKEN_BACK) == []
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        db.execute("delete from decisions")
+        db.execute("delete from decision_actions")
+    tables = report(api, project, run)
+    assert photos(tables)[1]["현재 판정"] == "재검"
+    assert "합격 1장을" in said(tables, TAKEN_BACK)[0]
 
 
 def test_no_sentence_without_a_photo():
@@ -210,6 +300,10 @@ def model_report(server_, pid, model, tmp_path):
     return first_page(tmp_path / "model.html"), first_sheet(tmp_path / "model.xlsx"), behind
 
 
+def photos_of_test(api, pid):
+    return [p for p in photos_of(api, pid)["items"] if p["split"] == "test"]
+
+
 def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_training_time(server, tmp_path):  # noqa: F811
     _, api = server
     pid = create(api, "학습 당시 수치")
@@ -217,11 +311,13 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     model = train(api, pid)["modelId"]
 
     page, cells, behind = model_report(server, pid, model, tmp_path)
+    tiles = ("놓친 불량", "평가 재검률", "과검출", "평가 사진")
+    values = {name: cells[cells.index(name) + 1] for name in tiles}
     for words in ("학습 당시 이름표", "학습 후", "다시 평가한 결과"):
         assert words not in page and not any(words in cell for cell in cells)
 
     # One label corrected on a photo the figures are of, and not evaluated again.
-    tested = [p for p in photos_of(api, pid)["items"] if p["split"] == "test"]
+    tested = photos_of_test(api, pid)
     corrected = tested[0]
     relabel(api, pid, corrected, "OK" if corrected["label"] == "NG" else "NG").raise_for_status()
     page, cells, corrected_behind = model_report(server, pid, model, tmp_path)
@@ -230,8 +326,11 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     never = "이 모델을 현재 이름표로 다시 평가하지 않았습니다."
     for text in (sentence, never):
         assert text in page and text in cells
-    for name in ("놓친 불량", "평가 재검률", "과검출", "평가 사진"):
+    for name in tiles:
         assert f"학습 당시 이름표 · {name}" in page and f"학습 당시 이름표 · {name}" in cells
+    # The label change moves no figure: each tile has the value and the denominator it had before.
+    assert {name: cells[cells.index(f"학습 당시 이름표 · {name}") + 1] for name in tiles} == values
+    assert values["평가 사진"].startswith(f"{len(photos_of_test(api, pid))}장")
     rows_of = lambda text: re.findall(r"<tr>.*?</tr>", text.split("사진별", 1)[-1], re.S)  # noqa: E731
     assert rows_of(behind) and rows_of(corrected_behind) == rows_of(behind)   # the frozen rows stay
 
@@ -268,6 +367,39 @@ def test_added_photos_alone_do_not_make_the_figures_wrong(server, tmp_path):  # 
     assert "평가에 쓴 사진의 이름표와 파일은 바뀌지 않았습니다." in page and "수치가 아닙니다" not in page
 
 
+UNKNOWN = "학습 후 사진이나 이름표가 바뀌었는지 확인할 수 없습니다."
+
+
+def test_a_model_whose_training_kept_no_record_says_that_a_change_cannot_be_told(server, tmp_path):  # noqa: F811
+    """‘미측정’ of the tables is said on the first page too: a figure without a mark and a word reads as current."""
+    app, api = server
+    pid = create(api, "학습 기록 없음")
+    imported(api, pid, per_label=20, offset=2100)
+    model = train(api, pid)["modelId"]
+    page, cells, _ = model_report(server, pid, model, tmp_path)
+    assert UNKNOWN not in page and not any(UNKNOWN in cell for cell in cells)
+    url = f"/api/v2/projects/{pid}/models/{model}"
+    api.get(url + "/results").raise_for_status()   # the stored result is what an earlier version left
+    with store.edit_job(project_of(app, pid), model) as entry:
+        entry.pop("manifestDigest")
+    page, cells, behind = model_report(server, pid, model, tmp_path)
+    sentence, = [cell for cell in cells if UNKNOWN in cell]
+    assert sentence == report_first_page.unknown_sentence() and sentence in page and cells.count("학습 후 변경") == 1
+    assert "미측정" in behind[behind.index("데이터 변경"):][:80]
+
+
+def test_the_page_of_a_deleted_model_says_that_a_change_cannot_be_told(server, tmp_path):  # noqa: F811
+    _, api = server
+    pid = create(api, "삭제한 모델")
+    imported(api, pid, per_label=20, offset=2400)
+    model = train(api, pid)["modelId"]
+    url = f"/api/v2/projects/{pid}/models/{model}"
+    api.get(url + "/results").raise_for_status()
+    api.delete(url).raise_for_status()
+    page, cells, _ = model_report(server, pid, model, tmp_path)
+    assert UNKNOWN in page and any(UNKNOWN in cell for cell in cells)
+
+
 @pytest.mark.parametrize("change, words", [
     (dict(added=3, removed=0, edited=0, splitOnly=0), "사진 3장이 추가되었습니다."),
     (dict(added=0, removed=3, edited=0, splitOnly=0), "사진 3장이 삭제되었습니다."),
@@ -296,6 +428,8 @@ def test_a_figure_of_the_later_evaluation_is_not_called_one_of_the_training_time
     many = dict(since, change=dict(count=49_380, added=12_345, removed=12_345, edited=24_690, splitOnly=12_345), evaluated=12_345)
     longest = report_first_page.change_sentence(many, True)
     assert report_cover.clip(longest) == longest   # the first page shows it whole
+    unknown = report_first_page.unknown_sentence(True)
+    assert report_cover.clip(unknown) == unknown
 
 
 # ------------------------------------------------------------------------------------------------ S337
@@ -334,9 +468,27 @@ def test_a_settlement_and_a_dispute_are_told_with_their_verdicts_and_the_leads_r
     tables = report(api, project, run)
     assert photos(tables)[1]["현재 판정"] == "합격"
     named = report_first_page.SETTLED_AS_PASS
-    assert dict(tables.cover.facts)[named] == "1장 (사진 번호 1) · 한 사람은 불합격으로 판정했습니다."
+    assert dict(tables.cover.facts)[named] == "1장 (사진 번호 1) · 한 사람 이상이 불합격으로 판정했습니다."
     page, cells = written(tables, tmp_path)
     assert named in page and "1장 (사진 번호 1)" in page and named in cells and any("1장 (사진 번호 1)" in cell for cell in cells)
+
+
+@pytest.mark.parametrize("first, then", [("OK", "NG"), ("NG", "OK")])
+def test_a_good_and_a_defect_opinion_are_a_disagreement_in_whatever_order_they_came(reviewers, first, then, tmp_path):  # noqa: F811
+    """One person passes and another rejects on the review page, or the other way round; nobody settles it."""
+    api, other, base, project = reviewers
+    run = upload(api, base, ["a.png", "b.png", "c.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, first, 0).raise_for_status()
+    decide(other, run, summary, 1, then, 1, override=True).raise_for_status()
+    decide(api, run, summary, 2, "OK", 0).raise_for_status()   # one person changes their own mind: no disagreement
+    decide(api, run, summary, 2, "NG", 1, override=True).raise_for_status()
+    decide(api, run, summary, 3, "NG", 0).raise_for_status()   # two people say the same
+    decide(other, run, summary, 3, "NG", 1, override=True).raise_for_status()
+    tables = report(api, project, run)
+    assert dict(tables.cover.facts)["의견이 달랐던 사진"] == "1장 · 이 가운데 담당자가 이견을 정리한 사진 0장", changed(tables)
+    page, cells = written(tables, tmp_path)
+    assert "의견이 달랐던 사진" in cells and "의견이 달랐던 사진" in page
 
 
 def test_an_answer_of_the_second_check_list_shows_the_verdict_it_disagrees_with(reviewers):  # noqa: F811
@@ -400,6 +552,25 @@ def test_the_times_of_a_model_report_name_the_zone(server, tmp_path):  # noqa: F
 def test_the_evaluation_sheet_counts_photos_and_inspection_records_apart():
     sheet = SimpleNamespace(photos=SimpleNamespace(total=30), selection=SimpleNamespace(records=54), load=SimpleNamespace(waiting=32))
     assert report_evaluation.waiting_text(sheet) == "서로 다른 사진 30장 중 · 검사 기록 54건 중 확인 대기 32건"
+
+
+def test_what_was_inspected_outside_the_period_is_counted_in_records(item):  # noqa: F811
+    """The same picture inspected twice is two records, and one of them waits for a person."""
+    from backend.api.v2.operation_time import server_zone
+
+    twice = hashlib.sha256(b"twice").hexdigest()
+    item.add("NG", photoHash=twice)
+    item.add(None, photoHash=twice)
+    item.clock += timedelta(days=2)
+    day = (item.clock + timedelta(minutes=10)).astimezone(server_zone()).date().isoformat()
+    item.add("OK")
+    made = item.create(firstDay=day, lastDay=datetime.now(server_zone()).date().isoformat())
+    assert (made["selection"]["outsideRecords"], made["selection"]["outsideUnconfirmed"]) == (2, 1)
+    page, _, sheets = files(item.api, item.api.post(f"{item.base}/evaluation-sheets/{made['id']}/reports"))
+    # The page of the evaluation sheet says the same sentence (SheetFigures.test.tsx).
+    for text in (html.unescape(page), str(sheets)):
+        assert "고른 기간 밖에 같은 모델과 기준의 검사 기록 2건이 있습니다(사람 확인 전 1건)." in text
+        assert "검사 기록 2건 (사람 확인 전 1건)" in text and "검사한 사진 2장" not in text
 
 
 # ------------------------------------------------------------------------------------------------ S342

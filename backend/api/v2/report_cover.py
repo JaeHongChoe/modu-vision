@@ -822,10 +822,11 @@ def retained_cover(project, model_id, entry, result, current, person, zone, gene
         notes.append("모델 선택에도 쓴 검증 사진의 수치이므로 실제보다 좋게 보일 수 있습니다.")
     if result.get("stale"):
         notes.append("저장한 평가 뒤에 학습 데이터가 바뀌었습니다.")
-    return Cover(title=title, document=document, generated=generated, kpis=kpis, facts=facts,
-                 basis_status="삭제한 모델 · 분류 기록" if categories is not None else "삭제한 모델 · 자동 합격 불가",
-                 basis=deletion_facts(entry, zone), deleted=True, sorting=categories is not None,
-                 charts=[first, second], notes=notes)
+    cover = Cover(title=title, document=document, generated=generated, kpis=kpis, facts=facts,
+                  basis_status="삭제한 모델 · 분류 기록" if categories is not None else "삭제한 모델 · 자동 합격 불가",
+                  basis=deletion_facts(entry, zone), deleted=True, sorting=categories is not None,
+                  charts=[first, second], notes=notes)
+    return report_first_page.of_training_time(cover, result.get("sinceTraining"))
 
 
 def model_cover(*, project, model_id, entry, result, rows, policy, policy_known, sources, generated, document,

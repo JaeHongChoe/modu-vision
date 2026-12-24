@@ -4,7 +4,9 @@ The tables behind the first page keep the rows. A sentence here counts rows of t
 the first page never says more than the tables of the same file show."""
 from __future__ import annotations
 
+import hashlib
 import json
+from collections import Counter
 from datetime import datetime, timezone
 
 from . import access, review_claims, verdicts
@@ -23,7 +25,17 @@ def in_zone(text, zone):
 
 PASS = "합격"
 DISPUTED_HERE = "이 검사에서 두 사람의 의견이 달라 다시 확인해야 합니다."
+# The state of a photo whose result is not used any more, as its row says it (‘처리 상태’).
+MODEL_STOPPED = "모델 사용 중지 · 원본 재검 필요"
+INPUT_REFUSED = "사진 형식 확인 필요"
 HELD_BEFORE = "앞선 검사에서 같은 사진이나 같은 이름의 사진에 사람이 확인할 판정이 남아 있어 다시 확인해야 합니다."
+
+
+def withdrawn_state(details):
+    """The state of a photo that waits because its result was withdrawn, or None."""
+    if not details.get("needsReview"):
+        return None
+    return MODEL_STOPPED if details.get("modelInputIssue") else INPUT_REFUSED if details.get("inputIssue") else None
 
 
 def _moment(value):
@@ -34,39 +46,57 @@ def _moment(value):
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
 
-def check_was_off(state, start, end=None):
-    """Was the two-person check off at some time from ``start`` to ``end`` (None: now)? A pass one person gave stands
-    only while it is off. Read from the changes of the setting the project keeps (``access.audit``); without one the
-    setting never changed. A time that cannot be read proves nothing: False."""
-    changes = []
-    for entry in state.get("accessHistory") or []:
+def earlier_draw(run, pid, revision):
+    """The place of a decision (0 to 99) in the draw of an earlier version, which asked a second person about a share of
+    the decisions only: at N % those whose place is below N. The place follows from the decision's own name."""
+    return int(hashlib.sha256(f"inspection/{run}-{pid}/{revision}".encode()).hexdigest(), 16) % 100
+
+
+def one_person_was_enough(state, start, end=None, draw=None):
+    """Did a pass that one person gave at ``start`` stand at some time until ``end`` (None: now)? It did while the
+    two-person check was off. While it stood at 1 to 99 %, a pass that an earlier version recorded stood when that
+    version had not drawn it (``draw``: ``earlier_draw``); this version reads such a setting as on for every pass, so a
+    pass it recorded itself (``draw`` None) waited from the start.
+
+    Read from the changes of the setting the project keeps (``access.audit``); without one the setting never changed.
+    Nothing is known from before the first entry of a record that was cut at its limit, and a time that cannot be read
+    proves nothing: False."""
+    history, changes = state.get("accessHistory") or [], []
+    for entry in history:
         if entry.get("event") == access.PERCENT_EVENT:
             at = _moment(entry.get("at"))
             if at is None:
                 return False
             changes.append((at, entry))
     start, end = _moment(start), None if end is None else _moment(end)
-    if start is None:
+    known = _moment(history[0].get("at")) if len(history) >= access.HISTORY_LIMIT else None
+    if start is None or known is None and len(history) >= access.HISTORY_LIMIT:
         return False
-    off = lambda value: review_claims.percent(dict(secondCheckPercent=value)) == 0  # noqa: E731
+
+    def stood(value):
+        return (review_claims.percent(dict(secondCheckPercent=value)) == 0
+                or draw is not None and type(value) is int and 0 < value < 100 and draw >= value)
+
     # The setting before the first change that is kept, then after each change, up to the setting of now.
-    spans = [(None, off(changes[0][1].get("previous", 0)))] if changes else []
-    spans += [(at, off(entry.get("current", 0))) for at, entry in changes[:-1]]
-    spans.append((changes[-1][0] if changes else None, review_claims.percent(state) == 0))
-    for index, (since, is_off) in enumerate(spans):
+    spans = [(known, stood(changes[0][1].get("previous", 0)))] if changes else []
+    spans += [(at, stood(entry.get("current", 0))) for at, entry in changes[:-1]]
+    spans.append((changes[-1][0] if changes else known, stood(state.get("secondCheckPercent", 0))))
+    for index, (since, enough) in enumerate(spans):
         until = spans[index + 1][0] if index + 1 < len(spans) else None
-        if is_off and (until is None or until > start) and (end is None or since is None or since < end):
+        if enough and (until is None or until > start) and (end is None or since is None or since < end):
             return True
     return False
 
 
 class TakenBack:
-    """Which photos of one inspection were a pass in it and are re-check now, and which others wait for a person again.
+    """Which photos of one inspection were a pass in it and are re-check now, which others wait for a person again, and
+    of which the result itself is not used any more (``withdrawn``). A photo is in one of the three at most.
 
     A photo was a pass here when the inspection itself passed it (no hold of an earlier inspection on it), or when a
-    person passed it in this inspection and that pass stood: the two-person check was off, or a second person agreed, or
-    a manager settled it as good. A pass that has only waited for its second person was re-check from the start, and a
-    decision taken over from another inspection was given there: neither is counted here."""
+    person passed it in this inspection and that pass stood: one person was enough (the two-person check was off, or an
+    earlier version had not drawn the pass for it), or a second person agreed, or a manager settled it as good. A pass
+    that has only waited for its second person was re-check from the start, and a decision taken over from another
+    inspection was given there: neither is counted here."""
 
     def __init__(self, db, state, run, histories):
         self.state, self.run, self.histories = state, run, histories
@@ -76,12 +106,16 @@ class TakenBack:
             for pid, revision, body in db.execute("select pid,revision,body from decision_actions"):
                 self.actions[pid, revision] = json.loads(body)
         self.passes, self.others, self.reasons, self.waiting = [], [], {}, set()
+        self.withdrawn = dict.fromkeys((MODEL_STOPPED, INPUT_REFUSED), 0)
 
     def read(self, pid, automatic, value, final, waiting, details):
         """One photo, in the words of its row: ``automatic`` what the inspection said, ``value`` its stored decision,
         ``final`` what counts now, ``waiting`` for its second person."""
-        if final != "REVIEW" and not waiting or details.get("inputIssue") or details.get("modelInputIssue"):
-            return   # a result that was withdrawn is named in the state of its row
+        if withdrawn := withdrawn_state(details):
+            self.withdrawn[withdrawn] += 1
+            return
+        if final != "REVIEW" and not waiting:
+            return
         blocked = details.get("needsReview")
         if self._inspection_passed(pid, automatic, details) or self._person_passed(pid, value, waiting, details):
             self.passes.append(pid)
@@ -111,16 +145,19 @@ class TakenBack:
 
     def _person_passed(self, pid, value, waiting, details):
         rows = self.histories.get(pid) or []
-        if not rows:   # an earlier version kept a decision without a history
-            return (value.get("decision") == "OK" and not details.get("sourceRun")
-                    and (not waiting or check_was_off(self.state, value.get("reviewedAt"))))
+        if not rows:   # an earlier version kept a decision without a history, and asked no second person about it
+            return value.get("decision") == "OK" and not details.get("sourceRun")
         for index, row in enumerate(rows):
             if row["decision"] != "OK" or row["event"] not in ("decision", "settlement"):
                 continue
-            if self.actions.get((pid, row["revision"]), {}).get("kind") == verdicts.CARRIED:
-                continue
+            kind = self.actions.get((pid, row["revision"]), {}).get("kind")
+            if kind == verdicts.CARRIED or kind is None and row["revision"] == 1 and details.get("sourceRun"):
+                continue   # taken over; an earlier version wrote that as a decision
             last = index + 1 == len(rows)
-            if check_was_off(self.state, row["at"], None if last else rows[index + 1]["at"]) or self._agreed(pid, row):
+            # A row without an action of its own was written by an earlier version (``photo_history``).
+            draw = earlier_draw(self.run, pid, row["revision"]) if kind in (None, verdicts.LEGACY) else None
+            until = None if last else rows[index + 1]["at"]
+            if one_person_was_enough(self.state, row["at"], until, draw) or self._agreed(pid, row):
                 return True
             if row["event"] == "settlement" and not (last and waiting):
                 return True
@@ -134,7 +171,7 @@ class TakenBack:
 
     def tell(self, recorded, stopped):
         """Fill the two columns the sentences point to. ``recorded``: what was said at the time; ``stopped``: why the
-        photo is no pass now. Returns the two numbers of the first page."""
+        photo is no pass now. Returns the three numbers of the first page, the last one by the state of the rows."""
         stopped.update({pid: dict(message=reason) for pid, reason in self.reasons.items()})
         for pid in self.passes:
             recorded.setdefault(pid, PASS)
@@ -143,18 +180,23 @@ class TakenBack:
                 undone = (self.histories.get(pid) or [dict(event=None)])[-1]["event"] == "undo"
                 stopped[pid] = dict(message=reason_message("decision_undone" if undone else "changed_evidence"))
         passes = set(self.passes)
-        return dict(taken_back=len(passes), sent_back=len(set(self.others) | set(stopped) - passes))
+        return dict(taken_back=len(passes), sent_back=len(set(self.others) | set(stopped) - passes),
+                    withdrawn={state: count for state, count in self.withdrawn.items() if count})
 
 
 def taken_back_notes(returned):
-    """The two sentences (``TakenBack.tell``). They count different photos and are never added."""
+    """The sentences (``TakenBack.tell``). They count different photos and are never added."""
     taken_back, sent_back = (returned or {}).get("taken_back"), (returned or {}).get("sent_back")
     notes = []
     if taken_back:
         notes.append(f"판정한 뒤의 변경으로 합격 {taken_back:,}장을 재검으로 표시했습니다. 당시 판정과 이유는 ‘사진별 판정’에 있습니다.")
     if sent_back:
-        notes.append(f"이견, 되돌린 판정, 앞선 검사의 판정 등으로 사람이 다시 확인해야 하는 사진이 {sent_back:,}장 있습니다. "
+        notes.append(f"이견, 되돌린 판정, 앞선 검사의 판정 등 판정 기록의 사유로 사람이 다시 확인해야 하는 사진이 {sent_back:,}장 있습니다. "
                      "사진별 이유는 ‘사진별 판정’의 이유 열에 있습니다.")
+    if withdrawn := (returned or {}).get("withdrawn"):
+        named = ", ".join(f"{state} {count:,}장" for state, count in withdrawn.items())
+        notes.append(f"판정 결과를 더 이상 쓰지 않아 원본을 다시 확인해야 하는 사진이 {sum(withdrawn.values()):,}장 있습니다({named}). "
+                     "사진별 상태는 ‘사진별 판정’의 처리 상태 열에 있습니다.")
     return notes
 
 
@@ -168,11 +210,13 @@ NAMED_AT_MOST = 10   # photo numbers a sentence of the first page lists
 class Disputes:
     """The disagreements of one inspection, told as the history holds them (``decision_actions``): the rows of
     ‘판정 변경 이력’ get the verdict that was disputed, the opinion against it, the settled verdict and the lead's
-    reason, and the first page counts photos, not answers. A row an earlier version wrote without its action stays as
-    it is."""
+    reason, and the first page counts photos, not answers. Counted is every photo on which two opinions stood against
+    each other at some time (``verdicts.unsettled``), in whatever order they came: a reject after a pass too. A row an
+    earlier version wrote without its action stays as it is."""
 
-    def __init__(self, db, spec, histories, human, changes):
-        self.db, self.spec, self.sorting = db, spec, spec.get("mode") == "sorting"
+    def __init__(self, db, state, run, spec, histories, human, changes):
+        self.db, self.state, self.run = db, state, run
+        self.spec, self.sorting = spec, spec.get("mode") == "sorting"
         self.photos, self.settled = set(), {}   # settled: {photo: revision of its latest settlement}
         actions = {}
         if db.execute("select 1 from sqlite_master where type='table' and name='decision_actions'").fetchone():
@@ -204,6 +248,22 @@ class Disputes:
             elif kind == verdicts.DECIDE and stored is not None and stored["decision"] is None:
                 row[4] = f"{word(action.get('verdict'))} 의견"
         self.changes, self.reasons = changes, reasons
+        answers = Counter(row[0] for row in changes.rows)
+        if db.execute("select 1 from sqlite_master where type='table' and name='region_decisions'").fetchone():
+            answers.update(row[0] for row in db.execute("select pid from region_decisions"))
+        self.photos.update(pid for pid, count in answers.items()
+                           if count > 1 and pid not in self.photos and self._were_apart(pid))
+
+    def _were_apart(self, pid):
+        """Did a good and a defect opinion of two people ever stand together on this photo?"""
+        from . import opinions
+        from .decision_records import ODD
+
+        try:
+            said = opinions.with_agreements(self._history(pid).actions(), self.run, pid, self.state)
+            return any(verdicts.unsettled(dict(events=said[:end])) for end in range(2, len(said) + 1))
+        except ODD:   # a history that cannot be interpreted says nothing here; its pass is held elsewhere
+            return False
 
     def facts(self, decisions):
         """The lines of the first page. ``decisions``: the rows of ‘사진별 판정’, whose current verdict they agree with."""
@@ -220,7 +280,7 @@ class Disputes:
         over = sorted(pid for pid in settled & passed if self._rejected_before(pid, self.settled[pid]))
         if over:
             named = f" (사진 번호 {', '.join(map(str, over))})" if len(over) <= NAMED_AT_MOST else ""
-            facts.append([SETTLED_AS_PASS, f"{len(over):,}장{named} · 한 사람은 불합격으로 판정했습니다."])
+            facts.append([SETTLED_AS_PASS, f"{len(over):,}장{named} · 한 사람 이상이 불합격으로 판정했습니다."])
         return facts
 
     def _history(self, pid):
@@ -352,11 +412,20 @@ def _evaluated_again(project, entry, photos, zone):
     return "다시 평가한 결과", text
 
 
+def unknown_sentence(again=False):
+    """Nobody can say whether something changed: the training kept no record of its photos to compare with."""
+    return (f"학습 후 사진이나 이름표가 바뀌었는지 확인할 수 없습니다. {_which(again)} {THEN}로 낸 값이며 "
+            "현재 이름표의 수치가 아닐 수 있습니다.")
+
+
+def _which(again):
+    return "재평가를 뺀 평가 수치는" if again else "이 보고서의 평가 수치는"
+
+
 def change_sentence(since, again=False):
     """How many photos changed since the training, and what that means for the figures of this page. ``again``: one of
     them is of the later evaluation (``재평가``), and the sentence is not about that one."""
-    which = "재평가를 뺀 평가 수치는" if again else "이 보고서의 평가 수치는"
-    changed = f"학습 후 {photo_changes(since['change'])} {which} {THEN}로 낸 값"
+    changed = f"학습 후 {photo_changes(since['change'])} {_which(again)} {THEN}로 낸 값"
     if since["evaluated"]:
         return (f"{changed}이며 현재 이름표의 수치가 아닙니다. "
                 f"평가 사진 가운데 바뀌었거나 삭제된 사진은 {since['evaluated']:,}장입니다.")
@@ -367,8 +436,14 @@ def change_sentence(since, again=False):
 
 def of_training_time(cover, since):
     """The first page of a model report whose photos changed since its figures were made: every figure says that it is
-    of the labels of then, one sentence says what changed, one line gives the latest evaluation. Otherwise as it was."""
-    if not since or not since["changed"]:
+    of the labels of then, one sentence says what changed, one line gives the latest evaluation. Where nobody can say
+    whether something changed (‘미측정’ in the tables), one line says so. Otherwise as it was."""
+    if not since:
+        return cover
+    again = any(kpi.label.startswith("재평가") for kpi in cover.kpis)
+    if not since["changed"]:
+        if since["word"] == "미측정":
+            cover.facts.append(["학습 후 변경", unknown_sentence(again)])
         return cover
     for kpi in cover.kpis:
         if "학습 당시" not in kpi.label and not kpi.label.startswith("재평가"):
@@ -383,7 +458,7 @@ def of_training_time(cover, since):
         elif "학습 당시" not in chart.title:
             chart.title = f"{THEN} · {chart.title}"
     if since["change"]:
-        cover.facts.append(["학습 후 변경", change_sentence(since, any(k.label.startswith("재평가") for k in cover.kpis))])
+        cover.facts.append(["학습 후 변경", change_sentence(since, again)])
     if since["again"]:
         cover.facts.append(list(since["again"]))
     return cover
