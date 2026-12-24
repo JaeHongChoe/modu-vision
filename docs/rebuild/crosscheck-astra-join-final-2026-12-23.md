@@ -156,3 +156,49 @@
 사용 설명서의 `inspector.md`(검사 사진의 두 사람 확인)와 `quality.md`(도우미의 판정 카드 1번과 6번)를 실제 동작에 맞췄습니다.
 
 기대가 바뀐 시험: `test_line_card_tells_the_verdict_that_the_record_will_have`, `test_photo_card_tells_the_verdict_that_the_photo_will_have`, `test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first`, `test_the_approval_card_says_what_the_server_does`와 `RunTimeline.test.ts`의 두 시험. 두 사람 확인을 켠 합격 카드의 `재검(두 사람 확인 대기)` 대신 문장이 있고 `outcome`이 없는지 봅니다(2026-12-24 결정).
+
+## 두 번째 확인 브랜치(`b4e72033c`)와 되돌리기 카드 (2026-12-24)
+
+병합 커밋은 `3f164955e`(부모 `c8881ed24`, `b4e72033c`)입니다. `rc-guard-1`(`d2cfe0b3a`)도 이 병합으로 들어옵니다. 규칙은 [두 번째 확인 보고서](secondcheck-report-2026-12-24.md)를 따랐습니다. 아래에서 “합친 쪽”은 `b4e72033c`입니다.
+
+### 충돌한 여섯 파일
+
+| 파일, 자리 | 남긴 것 | 이유 |
+| --- | --- | --- |
+| `access.py` | 합친 쪽의 묶음 전체(`plain_reader`, `blind_reader`, `unaware`, `holds_second_check`, `require_own_answer_first` 등), 이 브랜치의 `second_checks(state)` | 가리는 규칙은 한 곳에만 있어야 합니다. `second_checks`는 확인을 끈 뒤에도 기다리는 라인 기록을 봅니다. |
+| `access.py`, `second_person_reader` | **양쪽과 다름.** 이름과 쓰임은 이 브랜치, 조건은 합친 쪽의 `blind_reader(project, state, actor)` | 사본이던 조건을 지웠습니다. 두 번째 확인을 맡은 담당자도 이제 가려지므로 전보다 엄격합니다. |
+| `decision_records.py` 1 | 이 브랜치의 `second_check_counts`, 합친 쪽의 `opinion_basis` | 서로 다른 함수 |
+| `decision_records.py` 2 | 합친 쪽 | `unanswered_regions`는 같고 `part_check`, `photo_part_checks`가 더 있습니다. |
+| `inspection.py`, 불러오는 이름 | **양쪽과 다름.** `read_form`(이 브랜치)과 `shown`(합친 쪽) 둘 다 | 둘 다 쓰임 |
+| `inspection.py`, `attach_second_checks` | **양쪽과 다름.** 이 브랜치의 틀에 합친 쪽의 `row.pop("partCheck", None)` | 부품 확인 표시만 남으면 누군가 먼저 확인했다는 것이 드러납니다. |
+| `decision_preview.py`, 상수 | 이 브랜치의 거절 문구와 `needsTwoPeople`, 합친 쪽의 `PART_STATEMENT` | 서로 다른 값 |
+| `decision_preview.py`, `_from_line` | 이 브랜치의 틀에 합친 쪽의 `current` | 라인 기록의 지금 판정을 합친 쪽이 읽는 대로 읽습니다. |
+| `decision_preview.py`, `_from_inspection` | **양쪽과 다름.** 가리는 방법은 합친 쪽의 `plain`(이 브랜치의 `_hidden`과 `unsaid`는 지움), 합격 카드의 문장과 `outcome`은 이 브랜치 | 가림은 합친 쪽의 규칙이고, 합격 카드가 결과를 미리 말하지 않는 것은 2026-12-24 결정입니다. |
+| `decision_preview.py`, `decision_preview()` | **양쪽과 다름.** 합친 쪽의 순서와 `is_pass` 안에 이 브랜치의 `_refuse_second_opinion`, `standing`, `claimed_by_other` | 기다리는 합격은 그 사실을 모르는 사람에게 보통 재검 카드이고, 기다리는 불합격은 409로 거절합니다. |
+| `administrator.md`, `quality.md` | **양쪽과 다름.** 합친 쪽의 문단에 승인 카드의 건수를 말하는 이 브랜치의 문장 | 두 문장 모두 지금 동작과 맞습니다. |
+
+병합 커밋에서 양쪽 부모와 다른 줄은 `access.py` 1곳, `inspection.py` 2곳, `decision_preview.py` 2곳(위의 두 함수), 설명서 두 문단과 아래의 `project_removal.py` 2곳(불러오는 이름, `RECORDS`)입니다. `git show --cc 3f164955e`로 볼 수 있습니다. 그 명령이 함께 보이는 `approval_revision.py`, `settings_preview.py`, `inspector.md`, `settingsApproval.ts`, `manualPhrases.test.ts`에는 양쪽의 줄이 나란히 있을 뿐 새로 쓴 줄이 없습니다.
+
+`project_removal.py`는 충돌하지 않았지만 고쳤습니다. 합친 쪽은 어느 계정에 사진을 보냈는지를 프로젝트 폴더의 파일(`shown.FILE`)에 적습니다. 삭제 카드를 띄운 동안 누가 사진 한 장을 열면 이 파일이 생기거나 바뀌어 승인이 거절됩니다. 사람의 기록이 아니므로 비교에서 뺐습니다. 시험: `test_a_photo_that_somebody_opens_meanwhile_does_not_refuse_the_removal`.
+
+합친 쪽의 규칙은 약해지지 않았습니다. 이 브랜치의 도우미가 더 엄격해진 곳은 두 가지입니다. 검사자는 기다리는 불합격에 대한 카드를 받지 못합니다. 고르기 검사의 기다리는 사진에서도 카드 대신 검토 화면으로 안내합니다(이 검사에서는 기다린다는 사실을 누구나 봅니다).
+
+### R49: 카드의 말과 서버의 기록
+
+되돌리기는 세 가지입니다. 카드는 `review.takesBack`과 `review.recordedAs`로 구별합니다.
+
+| 되돌리는 것 | `takesBack` | `recordedAs` | 카드의 첫 줄 |
+| --- | --- | --- | --- |
+| 두 번째 사람 본인의 동의 | `agreement` | `undo` | 본인의 동의 되돌리기 · 합격 → 재검(두 사람 확인 대기). 먼저 확정한 판정이 불합격이면 불합격 상태가 유지됩니다. |
+| 의견이 갈린 사진에 남긴 본인의 의견 | `opinion` | `undo` | 본인의 의견 되돌리기 · 재검 → 불합격, 또는 재검 상태가 유지됩니다. |
+| 다른 사람의 판정 | 없음 | `disagreement` | 전과 같음(다른 의견으로 기록) |
+
+- **(a) 카드**(`decision_preview.py`): `_agreement_back`이 되돌리기 경로와 같은 물음(`review_queue.own_agreement`)으로 본인의 동의인지 확인합니다. 의견이 갈린 사진은 확정된 판정이 없어 전에는 카드를 만들지 못하고 412로 끝났습니다. 이제 본인의 의견이면 카드가 나옵니다. 첫 판정이 합격이었으면 되돌려도 합격으로 돌아가지 않는다고 승인 전에 말합니다(`verdicts.py` 규칙 6).
+- **(b) 답**(`runtime.py`): 결과에 `tookBack`이 있고, 화면은 본인의 동의나 의견을 되돌렸다고 말합니다. 지금 판정은 저장된 값을 읽어 표시합니다.
+- **(c) 요청**(`runtime.py`, `tool_help.py`): 승인한 요청의 `records`는 모델이 무엇을 썼든 카드의 `recordedAs`로 바꿔 보냅니다. 그사이 상태가 바뀌어 그 말이 맞지 않으면 아무것도 기록하지 않고 거절합니다. 도움말에 `records`의 뜻과, 적지 않아도 카드의 말이 간다는 것을 적었습니다.
+
+아무도 판정하지 않은 사진과, 기다린다는 사실을 모르는 사람이 보는 기다리는 합격에는 전처럼 되돌릴 것이 없다고 답합니다(412). 두 답의 문구가 같습니다.
+
+**`au-copy-1`과 합칠 때 볼 줄.** `decisionApproval.ts` 세 곳: `regionChange` 앞의 새 함수 `ownAnswer`, `undo_inspection` 가지의 조건과 `if (own) … else if (!human)` 열두 줄, `최초 판정` 줄의 조건 하나(`!review.takesBack`). `describe.ts` 한 곳: `case 'undo_inspection'`의 첫 여덟 줄. `messages.assistantLocal.ts` 한 곳: `disagreementNote` 뒤의 새 키 `ownUndo`. `disagreement`와 `disagreementNote`는 바꾸지 않았습니다. 다른 줄을 옮기거나 고쳐 쓰지 않았습니다.
+
+사용 설명서의 되돌리기 카드에 대한 문장은 모두 지금도 맞아 고치지 않았습니다.

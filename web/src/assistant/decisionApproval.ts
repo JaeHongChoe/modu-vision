@@ -315,6 +315,8 @@ export function decisionChange({ tool, target }: ApprovalItem) {
         lines.push(D.ownUndo.change(own, human ?? '재검', reviewAfterUndo ? recheck : machine));
         lines.push(D.ownUndo[own]);
         if (own === 'opinion' && reviewAfterUndo) lines.push(D.ownUndo.recheck);
+      } else if (!human) {
+        return null;
       } else if (review.recordedAs === 'disagreement') {
         // 다른 사람의 확정은 되돌리지 않는다: 다른 의견으로 기록되고 사진은 재검 대기가 된다.
         lines.push(D.disagreement(human, '재검토 필요'), D.disagreementNote);

@@ -1593,7 +1593,10 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
   ).toContain('사진과 판정 내용을 대조할 수 없습니다');
   // 두 번째 사람이 본인의 답을 되돌린다: 다른 의견이 아니며, 다른 사람의 판정은 그대로 남는다.
   const own = (review: object) =>
-    roleChange('undo_inspection', { ...undo, review: { ...storedPhoto, recordedAs: 'undo', ...review } });
+    roleChange('undo_inspection', {
+      ...undo,
+      review: { ...storedPhoto, recordedAs: 'undo', ...review },
+    });
   const agreed = { takesBack: 'agreement', previous: 'OK', initial: 'OK', reviewAfterUndo: true };
   const waitsAgain = own(agreed);
   expect(waitsAgain).toContain('본인의 동의 되돌리기 · 합격 → 재검(두 사람 확인 대기)');
