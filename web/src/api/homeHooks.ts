@@ -5,7 +5,7 @@ import { keys } from './hooks';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
-import type { ProjectSummary } from './types';
+import { ApiError, type ProjectSummary } from './types';
 import { overview } from '../messages.operation';
 import { reviewQueue } from '../domain/inspection';
 import { fieldNotice, type FieldNotice } from '../domain/fieldNotice';
@@ -46,10 +46,13 @@ export interface HomeState {
   /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
   trainingDevice: TrainingDeviceState | null;
   storageWarning?: HomeOverview['storageWarning'];
+  /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트 (서버 요약이 있을 때만) */
+  stoppedProjects?: HomeOverview['stoppedProjects'];
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
   failed: boolean;
+  unreachable: boolean;
   retry: () => void;
 }
 
@@ -63,9 +66,12 @@ function useHomeSummary() {
   const site = useApi().site;
   return useQuery({
     queryKey: ['home'],
-    queryFn: () => (site?.getHome as NonNullable<NonNullable<typeof site>['getHome']>)(),
+    queryFn: ({ signal }) => site!.getHome!(signal),
     enabled: Boolean(site?.getHome),
     staleTime: 0,
+    // 브라우저가 오프라인이어도 구내 서버와 실제로 통신할 수 있는지 확인한다.
+    // 조회를 일시 중지하면 마지막으로 본 자동 합격 표시가 그대로 남는다.
+    networkMode: 'always',
     refetchInterval: 15_000,
     refetchOnWindowFocus: true,
   });
@@ -129,6 +135,17 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const current = summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
   useProjectChanges(current, summary.dataUpdatedAt);
   const fallback = !site?.getHome;
+  const refresh = summary.refetch;
+  useEffect(() => {
+    if (fallback) return;
+    const check = () => void refresh({ cancelRefetch: false });
+    window.addEventListener('offline', check);
+    window.addEventListener('online', check);
+    return () => {
+      window.removeEventListener('offline', check);
+      window.removeEventListener('online', check);
+    };
+  }, [fallback, refresh]);
   const targets =
     fallback && caps.inspection
       ? (projects ?? [])
@@ -211,10 +228,12 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       notices,
       trainingDevice: current?.trainingDevice ?? null,
       storageWarning: current?.storageWarning,
+      stoppedProjects: current?.stoppedProjects,
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
       failed: summary.isFetchedAfterMount && summary.isError,
-      retry: () => void summary.refetch(),
+      unreachable: summary.error instanceof ApiError && summary.error.code === 'unreachable',
+      retry: () => void summary.refetch({ cancelRefetch: false }),
     };
   }
   targets.forEach((project, i) => {
@@ -245,6 +264,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     summarized: false,
     loading: results.some((r) => !r.isFetchedAfterMount || r.isPending),
     failed: results.some((r) => r.isFetchedAfterMount && r.isError),
+    unreachable: false,
     retry: () => {
       for (const result of results) if (result.isError) void result.refetch();
     },

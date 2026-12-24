@@ -141,6 +141,52 @@ export function pointAt(p: ThresholdPreview, t: number): SweepPoint | undefined 
   return p.sweep.find((s) => s.threshold === t) ?? p.sweep[sweepIndex(p.sweep, t)];
 }
 
+/** 그림에 보이는 점수 구간에서 고를 수 있는 기준값 (오름차순, 중복 없음) */
+export function selectableThresholds(sweep: readonly SweepPoint[], domain: ScoreDomain): number[] {
+  const inside = sweep.map((s) => s.threshold).filter((v) => v >= domain.from && v <= domain.to);
+  return [...new Set(inside)].sort((a, b) => a - b);
+}
+
+/** 막대를 놓은 점수에서 가장 가까운, 고를 수 있는 기준값 */
+export function nearestThreshold(values: readonly number[], score: number): number | undefined {
+  return values.length
+    ? values.reduce((a, b) => (Math.abs(b - score) < Math.abs(a - score) ? b : a))
+    : undefined;
+}
+
+/**
+ * 기준 막대의 키 이동. 막대는 그림과 같은 점수 축 위에서 움직이므로, 화살표는 고를 수 있는 다음 값으로,
+ * Page Up·Down은 보이는 구간의 10%만큼 옮긴다. 고를 값이 없으면 지금 값, 다루지 않는 키면 undefined.
+ */
+export function thresholdByKey(
+  values: readonly number[],
+  t: number,
+  key: string,
+  domain: ScoreDomain,
+): number | undefined {
+  const above = values.find((v) => v > t) ?? t;
+  const below = values.findLast((v) => v < t) ?? t;
+  const page = (domain.to - domain.from) / 10;
+  switch (key) {
+    case 'ArrowRight':
+    case 'ArrowUp':
+      return above;
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      return below;
+    case 'PageUp':
+      return Math.max(above, nearestThreshold(values, t + page) ?? t);
+    case 'PageDown':
+      return Math.min(below, nearestThreshold(values, t - page) ?? t);
+    case 'Home':
+      return values[0] ?? t;
+    case 'End':
+      return values.at(-1) ?? t;
+    default:
+      return undefined;
+  }
+}
+
 /** t가 ref보다 엄격하거나 같은가 (합격이 더 어려워지는 쪽) */
 export function stricterOrEqual(p: ThresholdPreview, t: number, ref: number): boolean {
   return p.stricter === 'higher' ? t >= ref : t <= ref;
@@ -161,7 +207,17 @@ export function saveBlock(p: ThresholdPreview, t: number, canManage: boolean): S
   if (!stricterOrEqual(p, t, p.currentThreshold)) return 'looser';
   const now = pointAt(p, p.currentThreshold);
   const next = pointAt(p, t);
-  if (!now || !next || next.opened.missed > now.opened.missed) return 'more_missed';
+  if (
+    !now ||
+    !next ||
+    next.opened.missed > now.opened.missed ||
+    (now.test &&
+      (!next.test ||
+        next.test.defects !== now.test.defects ||
+        next.test.total !== now.test.total ||
+        next.test.missed > now.test.missed))
+  )
+    return 'more_missed';
   return null;
 }
 

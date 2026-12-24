@@ -9,7 +9,6 @@ The test names are the cells of the table in docs/rebuild/line-connection-2026-1
 """
 import asyncio
 from pathlib import Path
-import signal
 import time
 
 import pytest
@@ -96,7 +95,7 @@ def test_gateway_sigkill_mid_part_then_restart(mode, tmp_path):
     async def body(line):
         await normal(line, [1])
         raised = await busy(line, 2)
-        line.gateway.kill(signal.SIGKILL)
+        line.gateway.kill()
         entry = await finish(line, 2, raised, "killed")
         assert entry["output"] == "recheck"
         line.gateway.start()
@@ -121,7 +120,7 @@ def test_gateway_restart_mid_part_is_recheck(mode, tmp_path):
 def test_trigger_raised_before_gateway_start_is_recheck(mode, tmp_path):
     async def body(line):
         await normal(line, [1])
-        line.gateway.kill(signal.SIGKILL)
+        line.gateway.kill()
         await line.ladder.trigger(2)
         raised = time.monotonic()
         line.gateway.start()
@@ -378,14 +377,14 @@ def test_split_tcp_segments_still_judge_every_part(mode, tmp_path):
 @pytest.mark.parametrize("mode", MODES)
 def test_wall_clock_jump_changes_nothing(mode, tmp_path):
     clock = tmp_path / "clock-offset"
-    clock.write_text("0")
+    clock.write_text("0", encoding="utf-8")
 
     async def body(line):
         await normal(line, [1, 2])
-        clock.write_text("3600")
+        clock.write_text("3600", encoding="utf-8")
         await normal(line, [3, 4])
         raised = await busy(line, 5)
-        clock.write_text("-7200")
+        clock.write_text("-7200", encoding="utf-8")
         entry = await finish(line, 5, raised, "clock stepped back mid-part")
         assert entry["output"] == "pass"
         await normal(line, [6, 7, 8])
