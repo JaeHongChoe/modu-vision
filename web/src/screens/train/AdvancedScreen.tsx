@@ -34,7 +34,7 @@ import { MovedTo } from '../../components/MovedTo';
 import { operatePath } from '../operation/paths';
 import { SearchPanel } from './SearchPanel';
 import { SettingsView, useSettingsDraft } from './SettingsView';
-import { DesignationBlockerNote, DuplicateConflictNote } from './StartChecks';
+import { DesignationBlockerNote, DuplicateConflictNote, StartConfirmation } from './StartChecks';
 
 // 모델 목록(비교·운영 모델 지정·지정 이력)은 운영 → 모델로 옮겼다. 이 구역 줄의 그 칸은 운영 → 모델로 간다.
 // 이전 주소(/train/advanced/models)도 그쪽으로 넘긴다.
@@ -143,7 +143,9 @@ export function AdvancedScreen() {
         />
       )}
       {blocker && (
-        <DesignationBlockerNote blocker={blocker} confirmed={confirmed} onConfirm={setConfirmed} />
+        <DesignationBlockerNote blocker={blocker}>
+          <StartConfirmation titled confirmed={confirmed} onConfirm={setConfirmed} />
+        </DesignationBlockerNote>
       )}
       {plan.data?.deviceProblem && <DeviceProblemNote device={plan.data.deviceProblem} />}
       {plan.data?.conflictingDuplicates && (

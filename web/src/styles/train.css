@@ -220,7 +220,7 @@ select:not([class]),
   border-top: 1px solid var(--line);
   padding-top: var(--s-4);
 }
-/* 시작 단추는 화면 아래에 붙인다. 위 안내의 수와 글꼴 높이에 따라 창 밖으로 밀려나지 않는다. */
+/* 시작 단추와 그것을 여는 확인란은 화면 아래에 붙인다. 위 안내의 수와 글꼴 높이에 따라 창 밖으로 밀려나지 않는다. */
 .train-acts {
   position: sticky;
   bottom: 0;
@@ -231,9 +231,15 @@ select:not([class]),
   border-top: 1px solid var(--line);
   background: var(--bg);
 }
-/* 키보드로 옮긴 초점(확인란 등)이 붙은 막대 뒤에 놓이지 않게 한다 */
+.train-acts > .start-confirm {
+  flex: 0 0 100%;
+  justify-content: center;
+  margin-top: 0;
+  text-align: left;
+}
+/* 키보드로 옮긴 초점이 붙은 막대 뒤에 놓이지 않게 한다 */
 :root:has(.train-acts) {
-  scroll-padding-bottom: 8rem;
+  scroll-padding-bottom: 10rem;
 }
 @media (max-height: 840px) {
   .screen.s3 {

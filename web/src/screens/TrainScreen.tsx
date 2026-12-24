@@ -37,7 +37,12 @@ import { Card } from '../components/Card';
 import { useToast } from '../components/Toast';
 import { WarningBox } from '../components/Warning';
 import { PendingLabelChecks } from './train/PendingLabelChecks';
-import { DesignationBlockerNote, DuplicateConflictNote, LargePhotoNote } from './train/StartChecks';
+import {
+  DesignationBlockerNote,
+  DuplicateConflictNote,
+  LargePhotoNote,
+  StartConfirmation,
+} from './train/StartChecks';
 import { trainingEstimateSeconds } from '../domain/training';
 import { classificationWarnings } from '../domain/checks';
 import { formatClock } from '../domain/format';
@@ -297,16 +302,7 @@ function GenericTrainScreen() {
     );
   // 사전 학습 파일이 없으면 그 사실과 관리자가 할 일을 말한다 (품질 확인에서야 실패하지 않도록).
   const initializationWarning = plan.data?.initializationReason ? (
-    <PretrainedMissingNote reason={plan.data.initializationReason}>
-      {blocker && (
-        <DesignationBlockerNote
-          inline
-          blocker={blocker}
-          confirmed={confirmed}
-          onConfirm={setConfirmed}
-        />
-      )}
-    </PretrainedMissingNote>
+    <PretrainedMissingNote reason={plan.data.initializationReason} />
   ) : (
     plan.data?.initializationWarning && (
       <WarningBox tone="warn" title={W.scratchTitle} body={plan.data.initializationWarning} />
@@ -320,8 +316,10 @@ function GenericTrainScreen() {
     !plan.data ||
     Boolean(plan.data.blockedReason || plan.data.deviceProblem || plan.data.conflictingDuplicates);
   const cannotStart = unavailable || (Boolean(blocker) && !confirmed);
-  // 남은 조건이 확인란뿐이면 단추 옆에 적는다. 확인란이 화면 밖에 있을 수 있다.
-  const needsConfirmation = cannotStart && !unavailable;
+  // 시작을 여는 확인란은 시작 단추와 같은 줄 묶음에 둔다. 까닭을 적은 안내는 본문에 남는다.
+  const confirmation = blocker && (
+    <StartConfirmation confirmed={confirmed} onConfirm={setConfirmed} />
+  );
   const dataProblem =
     !plan.isError && plan.data?.blockedReason ? (
       <TrainingBlocked projectId={projectId} reason={plan.data.blockedReason} />
@@ -343,9 +341,7 @@ function GenericTrainScreen() {
       )}
       {smallStudy}
       {initializationWarning}
-      {blocker && !plan.data?.initializationReason && (
-        <DesignationBlockerNote blocker={blocker} confirmed={confirmed} onConfirm={setConfirmed} />
-      )}
+      {blocker && !plan.data?.initializationReason && <DesignationBlockerNote blocker={blocker} />}
       {plan.data?.largePhotos && <LargePhotoNote estimate={plan.data.largePhotos} />}
     </>
   );
@@ -397,6 +393,7 @@ function GenericTrainScreen() {
         className={integrity ? 'center' : 'center train-acts'}
         data-bottom-bar={integrity ? undefined : ''}
       >
+        {confirmation}
         {!integrity && checkSettings}
         <Button
           variant={settings || (integrity && admin) ? 'default' : 'primary'}
@@ -414,7 +411,6 @@ function GenericTrainScreen() {
         {!dataProblem && (
           <LinkButton onClick={() => navigate(`/p/${projectId}/data`)}>{M.backToData}</LinkButton>
         )}
-        {needsConfirmation && <span className="hint">{S.confirmFirst}</span>}
       </div>
     </>
   );
@@ -838,8 +834,9 @@ function GenericTrainScreen() {
       )}
       {startNotice}
       {showRetrain && retrainPlan}
-      {/* 안내가 길어져도 시작 단추는 늘 화면 안에 있다 */}
+      {/* 안내가 길어져도 시작 단추와 그것을 여는 확인란은 늘 화면 안에 있다 */}
       <div className="center train-acts" data-bottom-bar="">
+        {confirmation}
         {alreadyBuilt && !lastEnded && (
           <>
             {compareLatest && (
@@ -882,9 +879,7 @@ function GenericTrainScreen() {
         {alreadyBuilt && lastEnded && (
           <LinkButton onClick={() => navigate(`/p/${projectId}/result`)}>{viewResult}</LinkButton>
         )}
-        {(needsConfirmation || !alreadyBuilt) && (
-          <span className="hint">{needsConfirmation ? S.confirmFirst : M.startHint}</span>
-        )}
+        {!alreadyBuilt && !confirmation && <span className="hint">{M.startHint}</span>}
       </div>
       <AllowanceLine kind="jobs" />
       {alreadyBuilt && searchBanner}

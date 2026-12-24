@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { chooseTask } from './home';
 
 // 학습 실패·중지, 쓸 수 없는 GPU, 불량 위치 검출의 한계 안내, 선택 막대 (서비스 준비 감사 B3·S3·B6).
@@ -8,11 +8,11 @@ import { chooseTask } from './home';
 
 const CAPTURE = process.env.MV_CAPTURE_DIR;
 
-async function capture(page: Page, name: string) {
+async function capture(page: Page, name: string, fullPage = true) {
   if (!CAPTURE) return;
   mkdirSync(CAPTURE, { recursive: true });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: join(CAPTURE, `fake-${name}.png`), fullPage: true });
+  await page.screenshot({ path: join(CAPTURE, `fake-${name}.png`), fullPage });
 }
 
 test('학습이 도중에 끝나면 학습 화면과 오늘 화면이 실패 시각·까닭·이전 모델·다시 학습을 보인다', async ({
@@ -154,30 +154,50 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   await main.getByRole('checkbox', { name: /운영에 지정할 수 없는 모델임을 알고/ }).check();
   await expect(start).toBeEnabled();
   await capture(page, 'train-location');
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await expect(main.getByRole('button', { name: '학습 시작', exact: true })).toBeInViewport({
-    ratio: 1,
-  });
+  // 1366×768 노트북의 브라우저가 화면에 남기는 높이는 650px 남짓이다
+  for (const size of [
+    { width: 1366, height: 768 },
+    { width: 1366, height: 650 },
+    { width: 1280, height: 720 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect(main.getByRole('button', { name: '학습 시작', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(
+      main.getByRole('checkbox', { name: /운영에 지정할 수 없는 모델임을 알고/ }),
+    ).toBeInViewport({ ratio: 1 });
+  }
 });
 
-test('학습 시작 단추는 안내가 얼마나 길어도 화면 안에 있고 확인란을 가리지 않는다', async ({
-  page,
-}) => {
+test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 화면 안에 있다', async ({ page }) => {
   const main = page.locator('#main');
   const start = main.getByRole('button', { name: '학습 시작', exact: true });
   const confirm = main.getByRole('checkbox', { name: /운영에 지정할 수 없는 모델임을 알고/ });
-  const reachable = async () => {
-    await expect(start).toBeInViewport({ ratio: 1 });
-    expect(
-      await start.evaluate((button) => {
-        const r = button.getBoundingClientRect();
-        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return button.contains(top);
-      }),
-    ).toBe(true);
+  /** 온전히 창 안에 있고 다른 것에 덮이지 않았다 */
+  const reachable = async (...targets: Locator[]) => {
+    for (const target of targets) {
+      await expect(target).toBeInViewport({ ratio: 1 });
+      expect(
+        await target.evaluate((node) => {
+          const r = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }),
+      ).toBe(true);
+    }
+  };
+  // 어떤 글꼴보다도 줄이 높을 때: 안내만으로 창보다 길다
+  const stretch = async (height: number) => {
+    await page.addStyleTag({ content: '#main .warn, #main .recap { line-height: 5 !important; }' });
+    const below = await main
+      .locator('.warn')
+      .evaluateAll((notes) => Math.max(...notes.map((n) => n.getBoundingClientRect().bottom)));
+    expect(below).toBeGreaterThan(height);
   };
   for (const [width, height] of [
     [1366, 768],
+    [1366, 650],
+    [1280, 720],
     [1280, 900],
     [390, 844],
   ] as const) {
@@ -185,27 +205,30 @@ test('학습 시작 단추는 안내가 얼마나 길어도 화면 안에 있고
     await page.goto('/p/recent-bracket/train?fake=fast,no-pretrained');
     await expect(confirm).toBeVisible();
     await expect(start).toBeDisabled();
-    await expect(
-      main.getByText('안내에 있는 확인란을 선택하면 학습을 시작할 수 있습니다.'),
-    ).toBeVisible();
-    await reachable();
-    await capture(page, `train-start-${width}`);
-    // 어떤 글꼴보다도 줄이 높을 때: 안내만으로 창보다 길다
-    await page.addStyleTag({ content: '#main .warn, #main .recap { line-height: 3 !important; }' });
-    const below = await main
-      .locator('.warn')
-      .evaluateAll((notes) => Math.max(...notes.map((n) => n.getBoundingClientRect().bottom)));
-    expect(below).toBeGreaterThan(height);
-    await reachable();
+    await reachable(start, confirm);
+    await capture(page, `train-start-${width}x${height}-confirm`, false);
+    await stretch(height);
+    await reachable(start, confirm);
     await confirm.focus();
-    const [box, bar] = await Promise.all([
-      confirm.boundingBox(),
-      main.locator('.train-acts').boundingBox(),
-    ]);
-    expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y);
     await page.keyboard.press('Space');
     await expect(start).toBeEnabled();
-    await reachable();
+    await reachable(start, confirm);
+    // 끝까지 내려도 안내의 마지막 줄이 막대 뒤에 남지 않는다
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const [note, bar] = await Promise.all([
+      main.locator('.warn').last().boundingBox(),
+      main.locator('.train-acts').boundingBox(),
+    ]);
+    expect(note!.y + note!.height).toBeLessThanOrEqual(bar!.y);
+
+    // 확인이 필요 없으면 단추만 있다
+    await page.goto('/p/recent-bracket/train?fake=fast');
+    await expect(start).toBeEnabled();
+    await expect(confirm).toHaveCount(0);
+    await reachable(start);
+    await capture(page, `train-start-${width}x${height}-plain`, false);
+    await stretch(height);
+    await reachable(start);
   }
 });
 
