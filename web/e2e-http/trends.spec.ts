@@ -129,7 +129,8 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     normalLabel: '양품',
   });
   const base = `/projects/${id}`;
-  await uploadGoodAndBad(id);
+  // 30장이 안 되어야 저장 평가가 검증 사진의 것이다 (아래의 '검증 사진').
+  await uploadGoodAndBad(id, '양품', '불량', 10);
   const model = await trainFast(id);
   // 자동 합격 보류의 대조에는 모델이 합격으로 본 사진이 있어야 한다.
   await requirePassCandidates(id, model, { 추이1: partImage(701, false) });

@@ -287,9 +287,9 @@ export async function confirmScratchStart(page: Page, waitMs = 15_000) {
  * 분류 모델이 사진 한 장을 두고 하는 말을 읽는 시험의 학습 사진. 이 사진으로 학습하면 언제나 같은 모델이 나온다.
  * 서버는 새로 들어온 사진을 무작위 사진 번호의 순서로 학습·검증·시험에 나눈다. 한 번에 모두 올리면 학습하는 사진이 매번
  * 달라져 확신도와 합격 기준도 달라지므로, 이름표마다 한 장씩 올려 나누는 순서를 정한다.
+ * 모두 30장이 안 되면(each가 15보다 작으면) 서버는 시험 몫을 두지 않고 검증 사진으로 평가한다.
  */
-export async function uploadGoodAndBad(id: string, good = '양품', bad = '불량') {
-  const each = 20;
+export async function uploadGoodAndBad(id: string, good = '양품', bad = '불량', each = 20) {
   for (let i = 0; i < each; i++)
     await upload(
       id,
