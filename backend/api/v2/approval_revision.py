@@ -95,6 +95,15 @@ def _jobs(jobs):
             for jid, job in jobs.items()}
 
 
+def _ended(job):
+    """A model as the tools that use one see it. The end of a training is stored by the next ordinary view of the job,
+    which can be the approved call itself, before it compares. Each of these tools refuses a model whose training still
+    runs, so when that end was written down is no change. Any other end (failed, stopped, deleted) is one."""
+    if isinstance(job, dict) and job.get("kind") == "training" and job.get("last_state") in ("queued", "running"):
+        return {**job, "last_state": "done"}
+    return job
+
+
 def parts(state):
     grouped = {code: {} for code, _, _ in PARTS} | {OTHER[0]: {}}
     owner = {key: code for code, _, keys in PARTS for key in keys}
@@ -200,7 +209,7 @@ def _scoped_parts(state, name, args):
             # Training and inspection depend on the inputs, model and policy. Job status reads
             # outside the selected model and independent review settings cannot change them.
             chosen = {args.get("model_id"), body.get("modelId"), state.get("activeModelId"), *body.get("models", [])}
-            relevant["jobs"] = {key: job for key, job in state.get("jobs", {}).items() if key in chosen}
+            relevant["jobs"] = {key: _ended(job) for key, job in state.get("jobs", {}).items() if key in chosen}
             for key in UNRELATED:
                 relevant.pop(key, None)
             grouped = parts(relevant)

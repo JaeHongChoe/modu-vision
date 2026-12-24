@@ -247,3 +247,285 @@
 - 앞선 사람이 합격으로 확인한 사진을 검사자가 도우미로 불합격 처리하면 카드는 불합격이라고 말하고 기록은 재검이 됩니다. 다음 절에서 그 카드에 안내 한 줄을 더했습니다.
 
 이 회차의 실행 결과는 다음 병합의 결과와 함께 문서 끝에 있습니다.
+
+## 판정 규칙 브랜치의 고친 머리(`81e258836`) (2026-12-24)
+
+병합 커밋은 `c9627b9b2`(부모 `83cf87183`, `81e258836`)입니다. `d07536ddf`는 `81e258836`의 조상입니다. 규칙은 [판정 보고서](verdictout-report-2026-12-23.md) 23절을 따랐습니다. 합쳐진 쪽의 블록을 두고 이 브랜치의 줄을 그 안에 넣었습니다.
+
+### 충돌한 세 파일
+
+| 파일, 자리 | 남긴 것 |
+| --- | --- |
+| `decision_records.py`, 불러오는 이름 | `history_entries`(합쳐진 쪽)와 `read_form`(이 브랜치) 둘 다 |
+| `decision_records.py`, `decision_response` | 합쳐진 쪽의 `shown_history(row.get("overrideHistory"))`. 프로젝트의 상태를 읽는 줄은 이 브랜치의 것 하나(답 전체에 한 번)만 남겼습니다. 합쳐진 쪽은 기록마다 필요할 때 읽습니다. |
+| `inspection.py`, `change_decision` | 합쳐진 쪽의 `sampleUnreadable` 두 줄 뒤에 이 브랜치의 `history.append` |
+| `review_queue.py`, 불러오는 이름 | `shown`, `unstarted`, `SAMPLE_UNREADABLE` 모두 |
+| `review_queue.py`, 라인 기록의 사유 | 기다리는 기록은 이 브랜치의 첫 사유, 합격으로 저장된 기록은 합쳐진 쪽의 `LEGACY_HELD`, 나머지는 저장된 첫 사유 |
+
+### 양쪽 부모와 다른 줄
+
+`git show --cc c9627b9b2`로 볼 수 있습니다. 그 명령은 파일 29개를 보이지만 새로 쓴 줄은 다음뿐입니다. 나머지는 양쪽의 줄이 나란히 있습니다.
+
+| 파일 | 줄 | 이유 |
+| --- | --- | --- |
+| `decision_records.py` | 불러오는 이름 한 줄 | 위의 충돌 |
+| `decision_records.py`, `second_check_counts` | `store.file_there(…)` | 닫힌 폴더에서 `Path.is_file`은 예외를 냅니다. 설정 카드의 건수가 그 때문에 끝나지 않아야 합니다. |
+| `history_entries.py`, `OPTIONAL` | `partChecked`, `note` | `rc-guard-1`의 `3352e2280`부터 `8e5b61092`까지는 검사 사진의 합격에도 부품을 직접 확인했다는 기록을 받았고, `derive`가 그것을 이력에 옮깁니다. 목록에 없으면 그 합격이 읽을 수 없는 기록이 됩니다. |
+| `history_entries.py`, `LINE_OPTIONAL` | `firstOpinionHidden` | 라인 기록의 두 번째 의견에 저장하는 값(참 또는 거짓) |
+| `test_history_entries_2026_12_24.py`, `test_history_entries_line_2026_12_24.py` | 위 세 키를 목록과 허용하는 값에 더함 | 생성 시험이 새 키를 요구합니다. 사진의 두 키는 옛 버전만 썼으므로 `NOT_WALKED`에 있습니다. 단언은 그대로입니다. |
+
+생성 파일 세 개(`apiTypes.ts`, `generated.ts`, `assistant-coverage.md`)는 개발 서버에서 생성기로 다시 만들었습니다. 결과는 자동으로 합쳐진 내용과 같았습니다.
+
+### 모든 브랜치의 규칙
+
+| 규칙 | 이 브랜치 |
+| --- | --- |
+| 이력의 한 줄은 `history_entries`만 읽습니다. | 이 브랜치의 코드에는 두 번째 판단이 없습니다. `opinion_basis`와 `part_check`는 보일 내용만 고르고 유효한지는 말하지 않습니다. |
+| 쓰는 줄은 온전해야 합니다. | 라인 카드의 미리보기는 라인 경로의 `line_action`이 만든 줄을 사본에 붙입니다. 번호는 자리, 시각은 시간대까지 있습니다. 이 브랜치가 새로 저장하는 줄은 없습니다. |
+| `store_line`의 `decided` | 이 브랜치가 더한 호출은 없습니다. 라인 화면의 두 호출은 사람의 판정입니다. |
+| 사람의 합격은 `supports_good`으로 묻습니다. | 이 브랜치가 더한 셈은 `second_check_counts`(`current_check`를 거침)와 `holds_second_check`(기다리는지만 봄)입니다. 사람의 합격을 세거나 내보내는 새 곳은 없습니다. |
+| `needs_second_check`는 뺄지를 묻는 말입니다. | 쓰임을 바꾸지 않았습니다. |
+| 배정과 배정의 설정 | 새 키를 쓰지 않습니다. |
+| `test_crosscheck_paths.py`의 반복 작업을 멈추는 줄 | 남아 있습니다. |
+
+### 이 브랜치의 세 가지
+
+1. **설명서 두 문장.** `inspector.md`(검사 사진의 두 사람 확인)와 `quality.md`(도우미의 판정 카드 6번)는 합친 뒤의 코드와 맞습니다. 앞선 의견을 가린 검사자에게 카드가 나오고, 승인하면 두 번째 의견으로 기록되며, 판정과 건수는 누구에게나 같습니다. 고치지 않았습니다.
+2. **두 사람의 합격.** `test_a_pass_through_the_assistant_stands_on_two_people`이 카드를 끝까지 승인합니다. 첫 사람이 합격을 내고 검사자가 승인하면 서로 다른 두 사람의 합격이 되고, 첫 사람이 승인하면 재검으로 남습니다.
+3. **`record_recovery.as_text`.** `attach_preview`의 맨 앞에서 정하므로 사본을 채우기 전에도 적용됩니다. `test_one_damaged_byte_in_the_ledger_ends_no_card`가 봅니다.
+
+### 불합격 카드의 안내
+
+앞선 의견을 볼 수 없는 사람의 불합격 카드에 `다른 사람의 합격이 두 번째 확인을 기다리는 사진이면 불합격 대신 재검이 됩니다.`를 더했습니다. 서버가 `reviewIfPassWaits`를 보냅니다. 기록한 뒤 판정(`outcome`)은 그대로입니다.
+
+- 두 사람 확인을 켠 동안 `access.plain_reader`인 사람의 검사 사진 불합격 카드에 언제나 나옵니다. 먼저 확인한 사람이 있는지는 보지 않습니다.
+- 문장은 “이미 합격으로 확인한”이 아니라 “두 번째 확인을 기다리는”이라고 말합니다. 두 사람이 이미 합격으로 확인한 사진을 불합격으로 바꾸면 재검이 아니라 불합격이 되기 때문입니다.
+- 처리하지 못한 사진의 마감과 종류를 나누는 검사에는 합격이 없으므로 나오지 않습니다. 라인 기록에도 나오지 않습니다. 이 사람에게는 재검인 라인 기록의 카드를 전부터 거절하므로, 기다리는 합격에 불합격을 낼 수 없습니다.
+- 화면은 불합격이 아닌 판정과 함께 오거나 참이 아닌 값이 오면 승인을 막습니다.
+- `test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first`가 아무도 판정하지 않은 사진과 기다리는 사진의 카드를 합격과 불합격에서 대조합니다. 사진 이름과 기록 번호 말고는 같습니다.
+
+### 합친 뒤에 찾은 결함 두 가지
+
+합쳐진 쪽의 생성 시험(`test_every_value_in_every_entry_of_a_line_record`)이 찾았고 `23b3eb90f`에서 고쳤습니다. 라인 기록 한 줄의 값이 손상되면 그 프로젝트의 결정 목록 전체가 500으로 끝났습니다. “손상된 기록 하나가 다른 기록의 목록을 막지 않는다”는 합쳐진 쪽의 규칙에 어긋납니다.
+
+| 자리 | 손상된 값 | 온 곳 |
+| --- | --- | --- |
+| `decision_records.part_check` | `restored`가 객체가 아님 | `rc-guard-1` |
+| `review_claims.basis_of` | `firstOpinionHidden`이 참이나 거짓이 아님(목록 등). 숫자 1을 참으로 읽던 것도 고쳤습니다. | `fx-secondcheck-1` |
+
+### 바뀐 시험
+
+합쳐진 쪽의 시험은 `fx-secondcheck-1`과 `rc-guard-1`의 규칙이 없는 상태에서 쓰였습니다. 아래는 모두 **준비만** 고쳤고(preparation only) 기대하는 값은 바꾸지 않았습니다.
+
+| 시험 | 준비에서 바뀐 것 |
+| --- | --- |
+| `test_history_entries_2026_12_24.py`의 `second_says`(`contradicted` 두 건과 번호 시험이 씀) | 검사자가 `second/` 번호 대신 본인의 목록에 있는 번호로 사진을 맡아 판정합니다. 그 목록에는 두 번째 확인이라는 항목이 없습니다. |
+| `test_crosscheck_join_recheck_3…`의 `test_empty_claim_can_be_taken_again`, `test_another_value_where_a_claim_names_the_owner` | 위와 같음 |
+| `test_crosscheck_join_recheck_4…`의 `test_a_different_person_takes_a_released_claim`(6건) | 위와 같음 |
+| 같은 파일의 `test_one_decision_then_a_rewrite_of_the_history`(2건) | `second`라는 종류를 검사자가 아니라 담당자의 목록에 묻습니다. 검사자의 목록에는 `inspection`으로 나온다는 단언을 더했습니다. |
+| `test_history_entries_line…`의 `tell`과 `act_on`, `recheck_5`의 `test_agreement_without_a_time_on_a_line`, `recheck_6`의 `test_who_stands_behind_the_new_good_after_a_start[100]` | 라인 기록의 사진을 보관하고, 합격 전에 사진을 엽니다. 두 번째 사람은 사진을 보고만 동의할 수 있습니다. |
+
+### 실행 결과
+
+병합의 마지막 코드 머리는 `23b3eb90f`입니다. 아래의 결과는 그 머리의 것이며, 그 뒤의 코드와 결과는 다음 절(AD 회차)에 있습니다. 고른 파일만 실행했습니다. 넓은 묶음은 `c8881ed24`에서 실행한 백엔드 시험 파일에 합쳐진 쪽이 바꾸거나 더한 파일을 넣은 175개이며, 외부 실행이 받지 않는 `test_review_security_third*` 네 파일은 서버에서만 실행했습니다.
+
+| 곳 | 대상 | 머리 | 결과 |
+| --- | --- | --- | --- |
+| 개발 서버 `m1-1`~`m1-6` | 양쪽이 고친 파일, 새 시험, 지시가 이름을 든 파일(29개) | `69bedb4bf`의 코드 | 통과 1,270, 실패 25, 예상 실패 63. 실패는 위의 결함 두 가지와 준비 단계이며 모두 고쳤습니다. |
+| 개발 서버 `m2-1`~`m2-6` | 그 실패를 다루는 시험 | `23b3eb90f` | 통과 83, 실패 0, 예상 실패 20 |
+| 개발 서버 `m5-1`~`m5-6` | 고친 시험 파일 전체와 도우미의 두 파일(10개) | `23b3eb90f` | 통과 193, 실패 0, 예상 실패 24 |
+| 외부 실행 51517492295 | 넓은 묶음 1/5(35개) | `ebff228a2` | 통과 854, 실패 2, 예상 실패 46, 건너뜀 16. 실패 2건은 `23b3eb90f`에서 고쳤고 `m5`에서 통과했습니다. |
+| 외부 실행 51532270522 | 넓은 묶음 2/5(35개) | `23b3eb90f` | 통과 965, 실패 0, 예상 실패 31, 건너뜀 2 |
+| 개발 서버 `m4-1`~`m4-6` | 넓은 묶음 3/5(35개) | `23b3eb90f` | 통과 840, 실패 0, 예상 실패 16, 건너뜀 12 |
+| 개발 서버 `m3-1`~`m3-6` | 넓은 묶음 4/5와 5/5(70개), `test_review_security_third*`(4개) | `23b3eb90f` | 통과 1,979, 실패 2, 예상 실패 16, 건너뜀 12 |
+| 외부 실행 51549331286 | 나머지 파일(32개) | `23b3eb90f` | 통과 566, 실패 0, 예상 실패 6, 건너뜀 13 |
+| 외부 실행 51516663710 | 웹 형식 검사, 린트, 단위 시험, 빌드 | `69bedb4bf`(그 뒤로 웹 파일은 바뀌지 않음) | 성공 |
+| 외부 실행 51540348529 | `e2e-team`: `second-check`, `waiting-pass`, `review-claude-guard`, `line-review`, `second-check-undo` | `23b3eb90f` | 통과 7, 실패 0 |
+| 외부 실행 51543054568 | `e2e-http` 12개 파일(`c8881ed24`와 같은 11개와 `today-single`) | `23b3eb90f` | 통과 45, 실패 1, 건너뜀 4 |
+| 외부 실행 51547724260 | `e2e-assistant` 전체(도우미 패널, 실제 팀 서버) | `23b3eb90f` | 통과 43, 실패 0, 건너뜀 0 |
+| 개발 서버 | 생성 파일 세 개의 `--check` | `23b3eb90f` | 모두 최신 |
+
+**남은 실패 세 건**
+
+| 시험 | 누구의 것인가 |
+| --- | --- |
+| `test_assistant_product_journeys.py::test_build_from_folder_report_misses_and_download_package` | **이 브랜치의 결함.** 앞 절의 “남은 것”에 적었습니다. `c8881ed24`에서도 실패합니다. 고치지 않았습니다. AD 회차에서 이 시험은 지나가지만 결함은 남아 있습니다(다음 절). |
+| `test_source_ci_model_lanes.py::test_public_collection_excludes_existing_authentic_weight_qualifications` | 개발 서버의 환경. 작업 사본에 `node_modules`가 없어 `npx playwright`가 끝나지 않습니다. |
+| `trends.spec.ts`의 운영 추이(`Route is already handled`) | 시험의 알려진 결함입니다. 고친 것은 `ft-resultcounts-1`에 있습니다. 화면의 숫자가 비어 있다는 뒤의 오류는 시험이 이미 끝난 뒤의 것입니다. |
+
+**앞 회차(되돌리기 카드, R49)의 실행**
+
+| 곳 | 대상 | 머리 | 결과 |
+| --- | --- | --- | --- |
+| 개발 서버 `s0-1`~`s0-6` | 도우미 시험 46개 파일 | `5c3b8f048` | 통과 924, 실패 1(위의 여정), 예상 실패 2, 건너뜀 15 |
+| 개발 서버 `s1-1`~`s1-6` | 두 번째 확인과 고친 파일을 다루는 59개 파일 | `5c3b8f048` | 통과 1,537, 실패 5(모두 서버에 `node_modules`가 없는 환경), 예상 실패 51, 건너뜀 12 |
+| 개발 서버 `s2-3`, `s2-4`, `s2-6` | 나머지 파일의 절반 | `65bf9db33` | 통과 765, 실패 0, 예상 실패 1 |
+| 개발 서버 `s2-1`, `s2-2`, `s2-5` | 나머지 파일의 다른 절반 | `65bf9db33` | 끝나기 전에 제가 멈췄습니다(그때까지 통과 504, 실패 0). 같은 파일은 병합 뒤에 끝까지 실행했습니다. |
+| 외부 실행 51512623130 | 웹 형식 검사, 린트, 단위 시험, 빌드 | `65bf9db33` | 성공 |
+
+개발 서버의 출력은 그 서버의 `/tmp/rc-astra-1/`에 있습니다. 외부 실행 51505133803(161개 파일을 한 번에)은 40분 뒤 실행 환경이 멈춰 결과가 없고, 51513067408은 병합 뒤의 실행을 위해 제가 취소했습니다.
+
+**실행하지 않은 것.** 백엔드 전체 시험, `e2e`, `e2e-team`, `e2e-http`의 나머지, 실제 언어 모델을 쓰는 도우미, GPU 학습, Windows 설치본. 새 불합격 카드의 문장은 단위 시험으로만 보았고 실제 화면을 캡처하지 않았습니다.
+
+## AD 회차: 승인 카드라는 두 번째 문 (2026-12-24)
+
+[비교 보고서](assistant-approval-door-2026-12-24.md)의 AD-1부터 AD-11까지와 순위 2의 0.4초 줄을 다룹니다. 결정 R148에 따라 **합격이 되게 하는 일은 그 화면에서만 합니다.** 도우미는 카드 대신 문장으로 끝내고 그 화면으로 연결합니다. 제품 커밋은 `e0fc2a72f`, `71f7ad1c3`, `7f5235f62`, `2a80a3e56`이고 시험만 바꾼 커밋은 `e36bd448d`, `10fb18154`, `1a4f9db12`, `6638861f8`입니다.
+
+### 기대가 바뀐 시험
+
+검토하는 사람이 먼저 읽는 목록입니다. “준비”는 단언을 바꾸지 않고 준비 단계만 바꾼 것입니다.
+
+| 시험 | 앞 | 지금 | 근거 |
+| --- | --- | --- | --- |
+| `test_assistant_approval_door_2026_12_24.py` AD-1, AD-2 | 합격 카드가 앞선 불합격과 모델이 표시한 자리를 말해야 함(예상 실패) | 승인 요청이 만들어지지 않고 사진 이름과 자리를 담은 문장으로 끝남 | R148-1, 4 |
+| 같은 파일 AD-4(지정), AD-8 | 지정 카드가 사유의 출처와 두 모델의 수치를 말해야 함(예상 실패) | 승인 요청이 없고 모델 이름과 자리를 담은 문장으로 끝남 | R148-2, 4 |
+| 같은 파일 AD-4(사유), AD-5, AD-7 | 예상 실패 | 같은 요구를 표시 없이 통과 | AD-4, AD-5, AD-7 |
+| 같은 파일 AD-6 | 예상 실패 | 그대로. `fx-secondlabel-1` 병합 때 없앱니다. | 지시 |
+| `test_crosscheck_astra_round2…`의 `decision()`을 쓰는 시험 | 합격 카드로 확인 | 불합격 카드로 확인. 단언은 같음 | R148-1 |
+| 같은 파일, 늦게 바뀐 판정 기준 | 옛 합격 카드의 승인이 거절됨 | 옛 카드로 답할 수 없음(`…cannot_be_answered_by_an_older_card`) | R148-1 |
+| 같은 파일 `test_designation_evidence_saved_as_reviewed`(2건), `test_held_out_split_is_not_called_validation`, 다른 소유자 시험의 `activate_model` 항목 | 지정 카드의 내용 | 없앰. 카드가 없습니다. | R148-2 |
+| 같은 파일, 지정 카드를 거절 | 거절하면 지정되지 않음 | 요청만으로 지정되지 않음(`test_asking_for_a_designation_cannot_install_a_model`) | R148-2 |
+| 같은 파일, 이름이 같은 두 모델 | 카드가 번호를 보임 | 문장이 번호를 말함(`test_a_shared_display_name_still_identifies_the_model`) | R148-2 |
+| `test_crosscheck_astra_round3…`의 `test_field_comparison_changes_inside_designation`, `test_colliding_model_numbers`, `test_line_pass_card_reports_pending` | 지정 카드와 라인 합격 카드의 내용 | 없앰 | R148-1, 2 |
+| 같은 파일, 기다리는 사진 수 | 두 사람 확인을 끄는 카드의 건수 | “사진 1장”을 담은 문장 | R148-1(효과로 판단) |
+| 같은 파일, 첫 지정을 거절 | 카드를 거절해도 결과가 굳지 않음 | 요청만으로 결과가 굳지 않음 | R148-2 |
+| `test_review_claude_astra_round2…` 확인 끄기 | 카드로 끔 | 문장으로 끝나고, 화면의 경로로만 꺼짐(`test_the_page_alone_turns_the_check_off_over_a_waiting_pass`) | R148-1(효과로 판단) |
+| 같은 파일 `test_same_counts_from_other_photos…`(2건) | 그 카드의 건수가 같은 다른 사진 | 없앰 | R148-1 |
+| 같은 파일, 기다리는 사진 | 합격 카드 두 번 | 첫 합격은 화면에서, 카드는 불합격 | R148-1 |
+| `test_review_claude_astra_fix…`의 `test_late_designation_is_not_replaced`, `test_activation_card_shows…` | 지정 카드 | 없앰 | R148-2 |
+| 같은 파일, 기준이 바뀐 뒤의 판정 | 합격 카드 | 불합격 카드 | R148-1 |
+| `test_assistant_decision_preview.py` 화면 시간, 불합격 위의 합격, 맡은 사진 | 합격 카드 | 화면의 합격 위의 불합격 카드, 문장, 불합격 카드 | R148-1 |
+| `test_crosscheck_paths.py` 라인 네 경우의 합격 | 카드나 저마다의 거절 | 모두 `own_page.line_pass`. 보관한 사진이 있는 합격 칸의 기대는 (예, 예, 아니요) | R148-1 |
+| `test_review_claude_guard…`의 `test_assistant_pass_needs_the_time_the_card_was_open`(2건) | 합격 카드를 연 시간이 없으면 거절 | `…has_no_card_whatever_time_the_model_names`: 카드가 없고 기록도 없음 | R148-1 |
+| `test_v2_evaluation_charts.py`의 `test_web_fixture_is_the_servers_answer` | 모델을 넣은 뒤 기준을 0.77로 저장 | 준비: 모델을 넣기 전에 저장. 비교하는 값은 같음 | AD-7 |
+| `test_assistant_photo_edits.py`의 `test_label_save_uses_every_revision_the_assistant_read` | 카드에 사진 번호가 없음 | `bulk_move`의 카드에 사진 번호가 있음, `patch_photo`는 그대로 없음 | AD-5 |
+| `test_crosscheck_join_recheck_2…`의 `test_assistant_approval_moves_both_copies` | 확인을 켜고 끄는 일을 모두 카드로 | 켜는 일은 카드, 끄는 일은 문장 뒤에 화면의 경로로. 파일의 단언은 같음 | R148-1(효과로 판단) |
+| `test_waiting_pass_outputs…`, `test_assistant_second_check…`, `test_assistant_cards_match_writes…`의 합격 | 합격 카드의 문장 | 문장으로 끝남 | R148-1 |
+| `test_assistant_cards_match_writes…`의 `test_with_the_check_on_one_card_alone_tells_a_pass` | 확인이 켜진 동안 한 카드만 합격을 말함 | 없앰. 합격을 말하는 카드가 없습니다. | R148-1 |
+| 같은 파일 `test_a_pass_through_the_assistant_stands_on_two_people` | 카드의 합격이 두 번째 의견이 됨 | `test_a_reject_through_the_assistant_is_the_second_opinion_on_a_waiting_pass` | R148-1 |
+| `test_assistant_reads_change_nothing…` | 카드가 없는 도구의 목록 | `activate_model`을 더함 | R148-2 |
+| `test_assistant_product_journeys.py` | 카드로 지정 | 질문으로 기다리는 동안 화면의 경로로 지정하고, 찾기 여정은 지정 문장으로 끝남. 질문은 경로 호출로 세지 않음 | R148-2 |
+| `test_assistant_project_changes.py` | 느슨한 기준의 카드 뒤에 서버가 거절 | 카드 전에 거절 | AD-7 |
+| `test_api_v2.py` 되돌리기 | 느슨한 기본값으로 되돌리면 200 | 422 | AD-7 |
+| `test_quality_real_data.py` | 학습에서 정한 기준이 없는 모델에 0.99를 저장 | 0.99는 422(그때 쓰이는 기준이 1), 준비는 1로 저장. 뒤의 단언과 되돌리기는 그대로 | AD-7 |
+| `test_one_verdict_at_every_exit.py` 재검이 된 합격 | 합격 카드가 그 상태를 말함 | 합격은 문장, 같은 상태를 불합격 카드가 말함. 합격이 나가는 함수의 목록에 `line_passes_return`을 더함(내보내지 않고 묻기만 함) | R148-1 |
+| `test_second_opinion_in_review…` 카드 비교 `[OK]` | 두 사진의 합격 카드가 같음 | 두 사진의 문장이 같음 | R148-1 |
+| `test_crosscheck_review_guard…` 도우미 | 합격 카드에 먼저 판정한 사람이 없음 | 문장과 되돌리기 카드에 그 사람이 없음 | R148-1 |
+| `test_operating_model.py`, `test_operations_stage2.py`, `test_review_claude_astra_fix…` | 기준을 느슨하게 준비 | 준비: 엄격하게 준비 | AD-7 |
+| `web/src/assistant/approvalDoor.test.ts` | AD-3, AD-10은 `it.fails`, AD-7은 카드의 말 | AD-3과 AD-10은 표시 없이 통과. AD-7은 카드가 없어 없앰. AD-9는 그대로 `it.fails` | 지시 |
+| `web/src/assistant/RunTimeline.test.ts` | 승인 단추를 `disabled`로 찾음 | 속성 이름을 정확히 찾음(`aria-disabled`와 구분). 요구는 같음 | 0.4초 |
+| `web/e2e/crosscheck-review-guard.spec.ts`, `guard-approval.tsx` | 불합격에서 합격으로 가는 카드 | 합격에서 불합격으로 가는 카드. 사진 없는 카드의 시험을 더함 | R148-1, 0.4초 |
+| `web/e2e-assistant/journey.spec.ts`의 `approveWrite`, `approveTraining`, 키보드 승인 | 카드가 보이면 바로 누름 | 준비: 단추까지 스크롤한 뒤 누르고, 키보드 승인은 단추가 켜진 것을 확인한 뒤 누름. 단언은 같음 | 0.4초 |
+| `web/e2e-team/review-claude-guard.spec.ts`, `scripts/rebuild/journey_smoke.py` | 기준을 나중에 느슨하게 바꿈 | 준비: 만들 때 정함. 여정은 느슨한 값에 422를 기대 | AD-7 |
+
+### 줄마다 한 일
+
+| 줄 | 한 일 | 자리 |
+| --- | --- | --- |
+| AD-1, AD-2, AD-11 | 사람의 합격은 사진에도 라인 기록에도 카드가 없습니다. 문장이 사진이나 라인 기록의 이름을 말하고 검토 화면의 그 사진, 라인 재검의 그 기록으로 연결합니다. | `backend/assistant/own_page.py:26`, `backend/assistant/own_page.py:31`, `backend/assistant/decision_preview.py:229`, `backend/assistant/decision_preview.py:344` |
+| 효과가 같은 다른 경우 | 확인을 끄는 일, 모르는 불합격이 있는 검사의 삭제, 보류한 라인 합격을 되돌리는 설정 | `backend/assistant/settings_preview.py:156`, `backend/assistant/operation_preview.py:162`, `backend/api/v2/pass_stops.py:438`, `backend/assistant/api.py:591` |
+| AD-4(지정), AD-8 | `activate_model`은 카드가 없습니다. 문장이 모델의 이름과 번호를 말하고 운영의 모델 화면으로 연결합니다. `create_reader`는 그대로입니다. | `backend/assistant/own_page.py:38`, `backend/assistant/runtime.py:1514` |
+| `anomaly_auto_ok` | 허용은 카드가 없고 결과 화면으로 연결합니다. 거두는 일은 카드로 남습니다. | `backend/assistant/own_page.py:43`, `backend/assistant/runtime.py:1514` |
+| AD-3 | 남은 박스가 없는 확인은 불량 없음이라고 말합니다. | `web/src/assistant/classChange.ts:65` |
+| AD-4(사유) | 사유와 메모는 요청이나 답에 그대로 있어야 합니다. 도구와 항목의 표 하나로 다섯 곳을 정합니다. 없으면 422로 끝나고 다시 적어 달라고 말합니다. | `backend/assistant/project_creation.py:150`, `backend/assistant/project_creation.py:160`, `backend/assistant/runtime.py:1807` |
+| AD-5 | `bulk_move`의 카드가 사진의 이름과 축소 사진을 `delete_photos`처럼 보입니다. | `backend/assistant/photo_edits.py:304`, `web/src/assistant/approvalPreview.ts:401` |
+| AD-6, AD-9 | 만들지 않았습니다. 표시는 남아 있습니다. | `fx-secondlabel-1`, `fx-labelio-1` |
+| AD-7 | 분류와 검출의 느슨한 기준과 되돌리기를 서버가 누구에게나 거절합니다. 이상 탐지와 영역 분할은 도우미만 거절하고 결과 화면으로 연결합니다. | `backend/api/v2/verdict.py:78`, `backend/api/v2/routes.py:546`, `backend/api/v2/routes.py:560`, `backend/assistant/runtime.py:1595` |
+| AD-10 | 양품 이름표를 바꾸는 카드가 다른 모든 종류는 불량이 되고 진행 중인 검사를 확인해야 한다고 말합니다. | `web/src/assistant/projectChanges.ts:59` |
+| 0.4초 | 사진이 없는 카드도 나온 뒤 0.4초 동안의 누름을 받지 않고 사진 카드와 같은 문장으로 까닭을 말합니다. | `web/src/assistant/RunTimeline.tsx:697` |
+| 도구 설명 | 합격, 지정, 예외 허용은 도우미가 하지 않는다고 모델에게 말합니다. | `backend/assistant/tool_help.py:92`, `backend/assistant/tool_help.py:115`, `backend/assistant/tool_help.py:138`, `backend/assistant/tool_help.py:184` |
+
+**효과로 판단한 다른 경우.** 다음 세 가지도 검사한 부품을 합격으로 만들므로 카드가 없습니다.
+
+- 두 번째 확인을 기다리는 사진이 있을 때 두 사람 확인을 끄는 일
+- 어느 사진의 것인지 모르는 불합격이 있는 검사를 삭제하는 일
+- 보류한 라인 합격을 다시 합격으로 만드는 프로젝트 설정(더 엄격한 기준, 업그레이드 뒤 양품 이름표 확인). 사진은 설정을 번호로 대조하므로 이렇게 돌아오지 않습니다.
+
+`undo_inspection`과 `review_region`은 이 머리에서 합격을 되돌릴 수 없습니다. 그래도 되돌리기의 결과가 합격이면 카드를 만들지 않는 줄이 있습니다. 사람이 내는 합격은 첫 의견이든 이미 합격인 사진의 확인이든 모두 카드가 없습니다. 종류를 나누는 검사와 처리하지 못한 사진의 마감에는 합격이 없으므로 카드가 남습니다.
+
+새 평가, 평가 사진의 이름표 정정, 현장 근거가 보류를 여는 것은 판정이 아니라 근거이므로 카드를 그대로 두었습니다.
+
+### 판정 기준을 쓰는 화면과 경로
+
+| 작업 | 화면 | 경로 | 서버가 거절하는 것 | 도우미 |
+| --- | --- | --- | --- | --- |
+| 분류 | 결과의 기준 미리보기(`ThresholdPreview.tsx`) | `PATCH /projects/{id}` | 지금보다 느슨한 값, 느슨한 기본값으로 되돌리기, 학습에서 정한 기준보다 느슨한 값 | 엄격한 값만 카드 |
+| 검출 | 같음 | 같음 | 지금보다 느슨한 값과 되돌리기 | 엄격한 값만 카드 |
+| 이상 탐지 | 이상 결과(`AnomalyReview.tsx`): 양쪽 모두, 다시 묻지 않음 | 같음 | 없음 | 엄격한 값만 카드, 느슨하면 결과 화면으로 |
+| 영역 분할 | 영역 결과(`SegmentationReview.tsx`): 양쪽 모두, 넓히거나 놓친 불량이 있으면 다시 물음 | 같음 | 없음 | 엄격한 값만 카드, 느슨하면 결과 화면으로 |
+| 모든 작업 | 프로젝트 만들기 | `POST /projects` | 없음(아직 결과가 없음) | 요청에 적은 값만 |
+| 모든 작업 | 기준 보정 화면 | 보정 적용 경로 | 그 경로의 규칙 | 도구 없음 |
+| 모든 작업 | 운영의 합격 기준(`CriterionEditor.tsx`): 필요한 불량 표본 수만 | `/pass-criterion`, `/operations-status/pass-criterion` | 기준값은 쓰지 않음 | 도구 없음 |
+
+저장한 값이 없으면 그때 쓰이는 기본값과 비교합니다. 느슨한지는 `verdict.looser_threshold` 하나가 정하고 서버, 카드, 시험이 함께 씁니다. 이상 탐지 화면이 다시 묻지 않는 것은 지시에 따라 그대로 두었습니다.
+
+### 없앤 코드와 남긴 코드
+
+없앤 것: `backend/assistant/designation_preview.py` 전체와 그것을 부르던 줄, 합격 카드에만 쓰던 미리보기 줄.
+
+남긴 것(필요 없는지 확실하지 않거나 두 번째 잠금):
+
+- `backend/api/v2/designation.py`의 `EVIDENCE_HEADER`와 `UNRECORDED_HEADER`: 이제 보내는 곳이 없습니다. 경로의 약속이어서 남겼습니다.
+- `approval_values._PRECONDITIONS["activate_model"]`, `pass_stops.photo(…, proposed=)`: 카드가 쓰지 않습니다.
+- `decision_preview.is_pass`: 두 번째 잠금으로 씁니다.
+- 웹의 옛 합격 카드와 지정 카드: 지난 실행의 기록을 보이는 데 씁니다.
+
+### 이 브랜치의 결함 한 건: 보이던 시험이 이제 지나갑니다
+
+“남은 것”에 적은 결함(학습이 막 끝난 뒤의 첫 카드가 `inspection_policy_changed`로 한 번 거절됨)은 고치지 않았습니다. 그것을 보이던 `test_build_from_folder_report_misses_and_download_package`는 이제 지정을 화면의 경로로 하므로, 그 쓰기가 먼저 작업의 상태를 저장하고 시험이 지나갑니다. 결함이 없어진 것이 아니며, 지금 그것을 보이는 시험은 없습니다. 원인은 미리보기로 읽을 때 작업의 상태를 저장하지 않는 것입니다(`routes.py`의 작업 조회).
+
+### 병합할 때의 함정
+
+`require_own_screen`(이 브랜치와 `rc-guard-1`)과 `decides_label_request`(`ft-labelask-1`과 이름표 브랜치)는 `sensitive_target`의 같은 자리에서 거절합니다. 두 줄 모두 남아야 합니다. `test_the_second_persons_word_is_refused_in_the_function_that_prepares_a_card`는 그 함수에서 `require_own_screen`이 없어지면 실패합니다. 함수의 코드를 읽는 단언과 실제 실행이 함께 있습니다.
+
+### 화면에서 본 것
+
+개발 서버에서 실제 팀 서버와 빌드한 화면으로 학습, 지정, 검사까지 만든 뒤 도우미 패널을 연 채 1366×768과 1920×1080에서 보았습니다. 언어 모델은 정해진 호출을 내는 대역입니다. 화면 밖으로 잘린 글이나 가로 넘침, 페이지 오류는 없었습니다.
+
+| 경우 | 본 것 |
+| --- | --- |
+| 합격 요청 | “사진 ‘…’의 합격은 도우미에서 기록하지 않습니다. 검토 화면에서 사진을 확인한 뒤 직접 확정하십시오.” 연결을 누르면 한 장씩 확인에서 그 사진이 열립니다. 승인 카드는 없습니다. |
+| 지정 요청 | 모델의 이름과 번호가 있는 문장. 연결을 누르면 운영의 모델 화면이 열립니다. |
+| 예외 허용 요청 | 모델의 이름과 번호가 있는 문장. 연결을 누르면 결과 화면이 열립니다. |
+| 느슨한 기준 요청 | 서버의 거절 문장. 경로에 직접 보낸 느슨한 값과 되돌리기도 422입니다. |
+| 사진 없는 카드(이름표 만들기) | 나온 순간에 누르면 기록되지 않고 단추 아래에 까닭이 나옵니다. 단추는 0.43초 뒤에 열렸고, 다시 누르면 실행됩니다. |
+| 사람이 적지 않은 사유 | “직접 적은 사유가 필요합니다. 기록할 사유나 메모를 요청에 그대로 적어 다시 요청하십시오.” |
+| 이름표를 한꺼번에 바꾸는 카드 | 사진의 이름과 축소 사진, 앞뒤의 이름표(사진 1장으로 확인. 여러 장은 단위 시험) |
+
+처음 만든 화면에서는 이른 누름의 안내가 단추 위에 있었습니다. 다음 누름을 시작할 때 안내가 지워지면서 단추가 올라가 그 누름을 잃었습니다. `crosscheck-review-guard.spec.ts`의 새 시험이 찾았고, 안내를 단추 아래에 두고 카드를 결정할 때까지 남겨 고쳤습니다(`7f5235f62`).
+
+### 실행 결과
+
+코드의 마지막 머리는 `6638861f8`입니다. 백엔드 제품 코드는 `2a80a3e56`, 웹 제품 코드는 `7f5235f62`, 백엔드 시험은 `1a4f9db12`가 마지막입니다. `6638861f8`은 `e2e-assistant/journey.spec.ts` 한 파일만 바꾸었습니다.
+
+| 곳 | 대상 | 머리 | 결과 |
+| --- | --- | --- | --- |
+| 외부 실행 51567166551 | 도우미의 백엔드 시험 전체와 이번에 바꾼 백엔드 시험, 한 번에 57개 파일 | `1a4f9db12` | 통과 1,511, 실패 0, 예상 실패 33, 건너뜀 26 |
+| 개발 서버 `a4-1`~`a4-6` | 외부 실행이 건너뛰는 학습 엔진의 여정과 마지막에 고친 파일(6개) | `1a4f9db12` | 통과 151, 실패 0, 예상 실패 3 |
+| 개발 서버 | `test_review_security_third_fx_verdictout_1_2026_12_22.py`, `test_review_security_third_c_fx_verdictout_1_2026_12_23.py` | `1a4f9db12` | 통과 6, 실패 0, 예상 실패 1 |
+| 개발 서버 | 생성 파일 세 개의 `--check` | `1a4f9db12` | 모두 최신 |
+| 외부 실행 51584827633 | `e2e-assistant` 전체(이 회차의 두 번째 실행) | `6638861f8` | 통과 43, 실패 0, 건너뜀 0 |
+| 외부 실행 51582197674 | `e2e`에서 도우미 패널에 닿는 10개 파일 | `dec08108a` | 통과 87, 실패 0, 건너뜀 1 |
+| 외부 실행 51586262879 | 웹 형식 검사, 린트, 단위 시험, 빌드 | `6638861f8` | 성공 |
+| 외부 실행 51582793526 | 위와 같음 | `dec08108a` | 성공 |
+| 외부 실행 51565918741 | `e2e-team`: `review-claude-guard`, `second-check-undo`, `line-review`, `roles` | `10fb18154` | 통과 14, 실패 0 |
+
+**고치기 전의 실행**
+
+| 곳 | 대상 | 머리 | 결과 |
+| --- | --- | --- | --- |
+| 개발 서버 `a2-1`~`a2-6` | 처음에 바꾼 시험 17개 파일 | `e0fc2a72f`의 코드 | 실패 11. 여섯 건은 제품의 문장에서 나온 결함 두 가지(기다리는 합격을 아는 담당자, 확인되지 않은 라인 사진)이고 `2a80a3e56`에서 고쳤습니다. 한 건은 함께 쓰는 서버의 GPU 여유 메모리가 두 번 읽는 사이에 바뀐 환경 문제이며, 나머지는 시험의 준비와 기대였습니다. |
+| 외부 실행 51558361760 | 그 가운데 3개 파일 | `7f5235f62` | 통과 59, 실패 8(위와 같은 원인), 예상 실패 1, 건너뜀 2 |
+| 외부 실행 51559702066 | 고친 파일 8개 | `2a80a3e56` | 통과 368, 실패 2(합격 카드를 기대한 시험, `10fb18154`에서 고침), 예상 실패 28, 건너뜀 2 |
+| 개발 서버 `a3-1`~`a3-6` | 바뀐 도구를 다루는 나머지 55개 파일 | `2a80a3e56` | 통과 2,722, 실패 3(시험의 준비와 기대, `10fb18154`와 `1a4f9db12`에서 고침), 예상 실패 54, 건너뜀 14 |
+| 외부 실행 51555770380 | 웹 | `e0fc2a72f` | 형식 1건과 단위 시험 2건 실패. `71f7ad1c3`에서 고침 |
+| 외부 실행 51556443330, 51564273466 | 웹 | `71f7ad1c3`, `10fb18154` | 성공 |
+| 외부 실행 51556946982 | `e2e` 10개 파일 | `71f7ad1c3` | 통과 85, 실패 2(승인 단추가 움직이는 결함과 시험의 준비, `7f5235f62`에서 고침), 건너뜀 1 |
+| 외부 실행 51579781254 | `e2e-assistant` 전체(이 회차의 첫 번째 실행) | `dec08108a` | 통과 42, 실패 0, 오류 1. 아래에 적은 시험의 준비이며 알려진 두 시험의 결함이 아닙니다. |
+| 개발 서버 | 그 시험 하나, 고치기 전과 뒤 | `dec08108a`, `6638861f8` | 고치기 전에는 같은 곳에서 시간 초과, 고친 뒤에는 통과 1 |
+| 외부 실행 51557751369 | `e2e` 5개 파일 | `7f5235f62` | 통과 35, 실패 0, 건너뜀 1 |
+
+**`e2e-assistant`의 오류 1건.** 긴 여정의 시험이 사진 16장의 이름을 펼친 뒤 승인 단추를 누르는 곳에서 멈췄습니다. 새 규칙에서 단추는 그 줄이 화면에 나온 뒤 0.4초가 지나야 켜지는데, 펼친 목록이 단추를 패널 아래로 밀어 두었고 Playwright의 `click`은 켜지기를 먼저 기다린 뒤에 스크롤합니다. 사람은 단추까지 스크롤해야 누를 수 있으므로 제품은 바꾸지 않았습니다. 시험이 단추까지 스크롤한 뒤 누르게 했습니다(`6638861f8`).
+
+**실행하지 않은 것.** 백엔드 전체 시험, `e2e`와 `e2e-team`의 나머지, `mvg http`(이번에 바꾼 것에 닿는 파일이 없습니다. 기준을 저장하는 `apply.spec.ts`는 영역 분할이라 규칙이 그대로입니다), 실제 언어 모델을 쓰는 도우미, `journey_smoke.py`(두 줄을 고쳤지만 실행하지 않음), 라인 기록의 합격 문장과 느슨한 라인 설정의 문장을 실제 화면에서 보는 일(단위 시험으로만 확인).
+
