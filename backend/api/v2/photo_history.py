@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
+from pathlib import Path
 
 from . import verdicts
 
@@ -32,6 +34,43 @@ def kept(alias, path):
     """SQL for what an action kept in ``decision_actions`` (``alias``) says at ``path``. One that is no JSON says nothing,
     and ends no question about the other rows."""
     return f"case when json_valid({alias}.body) then json_extract({alias}.body,'$.{path}') end"
+
+
+def action(body):
+    """The action kept beside a row, or None: nobody can read it (no JSON, or without its kind)."""
+    try:
+        found = json.loads(body)
+    except (TypeError, ValueError):
+        return None
+    return found if isinstance(found, dict) and isinstance(found.get("kind"), str) else None
+
+
+NAMED = 1000   # damaged photos named in the log by one process
+_named = set()
+
+
+def unreadable(db, pids=None, tables=None):
+    """The photos with an action in their history that nobody can read (``action``, here in SQL), on whatever row. It could
+    have been a dispute, an undo or a reject, so nothing that stands above it is proven: such a photo is a re-check until
+    somebody rejects it, and nothing but a reject is stored on it (``inspection.change_decision``). The row stays as it is.
+    ``pids`` None: of the whole inspection."""
+    if "decision_actions" not in (_tables(db) if tables is None else tables) or pids is not None and not pids:
+        return set()
+    sql = """select distinct pid from main.decision_actions a
+             where case when json_valid(a.body) then json_type(a.body,'$.kind') end is not 'text'"""
+    if pids is None:
+        found = {row[0] for row in db.execute(sql)}
+    else:
+        found = {row[0] for row in db.execute(sql + " and pid in (select value from json_each(?))", (json.dumps(list(pids)),))}
+    if found:
+        file = next((row[2] for row in db.execute("pragma database_list") if row[1] == "main"), "")
+        for pid in sorted(found):
+            if (name := (file, pid)) not in _named and len(_named) < NAMED:
+                _named.add(name)
+                logging.getLogger(__name__).warning(
+                    "An action in the history of photo %s of the inspection %s cannot be read; its pass is held",
+                    pid, Path(file).parent.name)
+    return found
 
 
 def schema(db):
@@ -146,12 +185,13 @@ class History:
         self.rows = ([tuple(r) for r in db.execute(
             "select revision,event,previous,decision,actor,at from main.decisions where pid=? order by revision", (pid,))]
             if "decisions" in tables else [])
-        metas = ({r[0]: json.loads(r[1]) for r in db.execute(
+        metas = ({r[0]: action(r[1]) for r in db.execute(
             "select revision,body from main.decision_actions where pid=?", (pid,))}
             if "decision_actions" in tables else {})
         notes = ({r[0] for r in db.execute("select revision from main.decision_notes where pid=?", (pid,))}
                  if "decision_notes" in tables else set())
         self.metas = metas
+        self.damaged = {revision for revision, meta in metas.items() if meta is None}   # ``unreadable``
         mode, broken = spec.get("mode"), failed(row)
         base = metas.get(0)
         self.base = base if base and base.get("kind") == "base" else (
@@ -163,7 +203,12 @@ class History:
         for revision, event, previous, decision, actor, at in self.rows:
             meta = metas.get(revision)
             item = dict(rev=revision, actor=actor, at=at)
-            if meta:
+            if revision in self.damaged:
+                # As the record's own reader takes it (``opinions``): a reject stays one, anything else is a word that
+                # names nobody and says nothing for passing.
+                item.update(dict(kind=verdicts.DECIDE, verdict="NG", sorting=is_sorting(mode, decision, broken, False))
+                            if event == "decision" and decision == "NG" else dict(kind=verdicts.LEGACY, state=None, actor=None))
+            elif meta:
                 item.update(kind=meta["kind"], verdict=meta.get("verdict"), target=meta.get("target"),
                             sorting=bool(meta.get("sorting")), held=meta.get("held"), reason=meta.get("reason"),
                             previous=previous if meta["kind"] == verdicts.LEGACY else meta.get("previous"),
@@ -225,7 +270,14 @@ class History:
         return (with_regions(self.events, self.regions) if self.regions else self.events) + list(extra)
 
     def derive(self, extra=(), facts=None):
-        return verdicts.photo(self.base, self.actions(extra), dict(self.facts, **(facts or {})))
+        out = verdicts.photo(self.base, self.actions(extra), dict(self.facts, **(facts or {})))
+        if self.damaged and out["decision"] != "NG" and self.spec.get("mode") != "sorting":
+            from .record_recovery import UNMATCHED
+
+            # Whatever stands beside an action nobody can read is no pass, and waits for a person.
+            out.update(decision=None, reviewer=None, reviewedAt=None, needsReview=True, blockOnUndo=True,
+                       returnedFor=UNMATCHED, saidPass=out["saidPass"] or out["decision"] == "OK")
+        return out
 
     def standing(self, extra=()):
         return verdicts.fold(self.actions(extra))

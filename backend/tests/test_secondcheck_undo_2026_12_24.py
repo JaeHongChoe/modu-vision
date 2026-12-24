@@ -11,7 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, inspection, opinions, report_tables, review_claims, store
+from backend.api.v2 import decision_records, history_entries, inspection, opinions, pass_stops, report_tables, review_claims, store
+from backend.api.v2.decision_reasons import reason_message
+from backend.api.v2.inspection_contract import InspectionPhoto
+from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.photo_shown import look
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REJECT, REVIEW, floor  # noqa: F401
@@ -81,6 +84,10 @@ def test_the_undo_of_an_agreement_keeps_both_entries(waiting):  # noqa: F811
     # nobody decided, because they are not told that it waits.
     again = undo_photo(waiting.other, waiting, SECOND)
     assert (again.status_code, again.json()["code"]) == (409, "no_decision"), again.text
+
+    # Once they had agreed they were shown the first opinion: a second agreement does not say that it was hidden.
+    waiting.in_the_review("OK").raise_for_status()
+    assert (kept["firstOpinionHidden"], answers(waiting.project)[waiting.key(SECOND)]["firstOpinionHidden"]) == (True, False)
 
 
 def test_a_receiver_that_was_told_the_pass_is_told_once_that_the_part_waits_again(reviewers, receiver):  # noqa: F811
@@ -424,7 +431,7 @@ def test_an_action_that_is_no_json_does_not_end_the_list_of_photos(reviewers):  
         set_action(project, run, pid, 1, "{")
     rows = other.get(run + "/photos").raise_for_status().json()["items"]
     assert [(row["decision"], row["rejectedBefore"], row["ownEarlierVerdict"]) for row in rows] == [
-        ("NG", True, None), ("OK", False, None), (None, True, None)]
+        ("NG", True, None), ("REVIEW", False, None), (None, True, None)]
 
 
 def listed(api, run):
@@ -451,21 +458,184 @@ def test_an_own_standing_decision_with_an_action_nobody_can_read_offers_no_undo(
     assert [listed(api, run)[pid]["rejectedBefore"] for pid in (1, 2, 3, 4)] == [False, True, False, True]
 
 
-@pytest.mark.parametrize("body", NOBODY_READS)
-def test_a_manager_is_asked_to_settle_where_an_action_cannot_be_read(reviewers, body):  # noqa: F811
+def kept_actions(project, run, pid):
+    with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        return dict(db.execute("select revision, body from decision_actions where pid=? and revision>0", (pid,)).fetchall())
+
+
+# Where the action stands that nobody can read: the newest row, an older one under a readable pass, one side of a dispute.
+PLACES = ["newest", "older", "disputed"]
+
+
+@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("body", [*NOBODY_READS, json.dumps("x")])
+@pytest.mark.parametrize("check", [0, 100])
+def test_only_a_reject_is_stored_on_a_photo_with_an_action_nobody_can_read(reviewers, check, body, place):  # noqa: F811
+    """Every other press is refused in words and changes nothing, before the reject and after it: no sequence of acts makes
+    the photo a pass. The unreadable action stays as it is."""
     api, other, base, project = reviewers
-    percent(api, base, 0)
-    run = upload(api, base, ["a.png", "b.png", "c.png"])
-    summary = terminal(api, run)
-    for pid in (1, 2, 3):   # the same person twice: nobody differs
-        decide(api, run, summary, pid, "NG", 0).raise_for_status()
-        decide(api, run, summary, pid, "OK", 1, override=True).raise_for_status()
-    assert {pid: row["settlement"] for pid, row in listed(api, run).items()} == {1: None, 2: None, 3: None}
+    percent(api, base, check)
+    run, summary = one(api, base)
+    decide(other, run, summary, 1, "OK" if place == "newest" else "NG", 0).raise_for_status()
+    if place != "newest":   # their own second word, or the manager's against theirs
+        decide(other if place == "older" else api, run, summary, 1, "OK", 1, override=True).raise_for_status()
     set_action(project, run, 1, 1, body)
-    set_action(project, run, 2, 2, body)
-    asked = dict(canSettle=True, toSettle=True, rejects=0, last=None)
-    assert {pid: row["settlement"] for pid, row in listed(api, run).items()} == {1: asked, 2: asked, 3: None}
-    assert {pid: row["settlement"] for pid, row in listed(other, run).items()} == {1: None, 2: None, 3: None}
+
+    def refused(revision):
+        before = kept_actions(project, run, 1)
+        undone = dict(revision=revision, policyRevision=summary["policyRevision"])
+        for name, answer in {
+            "own undo": other.delete(run + "/photos/1/decision", params=undone),
+            "undo": api.delete(run + "/photos/1/decision", params=undone),
+            "own pass": decide(other, run, summary, 1, "OK", revision, override=True),
+            "pass": decide(api, run, summary, 1, "OK", revision),
+            "settled as good": settle(api, run, summary, "OK", revision),
+            "settled as defect": settle(api, run, summary, "NG", revision),
+        }.items():
+            assert (answer.status_code, answer.json()["code"]) == (409, "record_unmatched"), (name, answer.text)
+        assert kept_actions(project, run, 1) == before
+
+    def shown(word, waits):
+        for reader in (api, other):
+            row = listed(reader, run)[1]
+            assert (row["decision"] or row["verdict"], row["undoRecords"], row["settlement"]) == (word, None, None), row
+        counts = api.get(run).raise_for_status().json()["counts"]
+        assert (counts.get("OK", 0), counts.get("REVIEW", 0)) == (0, waits), counts
+
+    revision = 1 if place == "newest" else 2
+    shown("REVIEW", 1)
+    refused(revision)
+    decide(api, run, summary, 1, "NG", revision).raise_for_status()
+    shown("NG", 0)
+    refused(revision + 1)
+    decide(other, run, summary, 1, "NG", revision + 1, override=True).raise_for_status()
+    refused(revision + 2)
+    shown("NG", 0)
+    assert ledger(api, base)[run_id(run) + "-1"]["verdict"] == REJECT
+    assert kept_actions(project, run, 1)[1] == body
+
+
+class Unread(exits.Case):
+    """A photo a person passed, with an action nobody can read: the newest, or an older one under their second word."""
+
+    def made(self, place, check):
+        self.by_person()
+        if place == "older":
+            decide(self.api, self.run, self.summary, 1, "NG", 1, override=True).raise_for_status()
+            decide(self.api, self.run, self.summary, 1, "OK", 2, override=True, visibleMs=600).raise_for_status()
+        if check == "agreed":
+            exits.agreed(self)
+        set_action(self.project, self.run, 1, 2 if place == "older" else 1, "{")
+        self.state = "an action nobody can read"
+        return self
+
+
+UNMATCHED = pass_stops.UNMATCHED
+
+
+@pytest.mark.parametrize("place", ["newest", "older"])
+@pytest.mark.parametrize("check", ["off", "agreed"])
+def test_an_inspection_calls_a_photo_with_an_action_nobody_can_read_a_recheck_everywhere(  # noqa: F811
+        reviewers, monkeypatch, check, place):
+    case = Unread(reviewers, monkeypatch).made(place, check)
+    monkeypatch.setitem(exits.ITS_OWN_REASON, case.state, UNMATCHED)
+    said = {}
+    for exit in (exits.photo_list, exits.photo_rows, exits.inspection_file, exits.report, exits.sorted_folder,
+                 exits.live_folder, exits.summary_count, exits.pass_filter):
+        # With the check on the photo waits as one whose second check cannot be matched, and carries no stop of its own.
+        named = check == "off" or exit is exits.report
+        case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED if named else None)
+        found = exit(case)
+        said[exit.__name__] = found[0] if isinstance(found, tuple) else found
+    assert said == dict.fromkeys(said, exits.REVIEW)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R187")
+@pytest.mark.parametrize("exit", [exits.decision_list, exits.decision_file, exits.notice, exits.followed_copy])
+@pytest.mark.parametrize("check", ["off", "agreed"])
+def test_the_ledger_calls_a_photo_with_an_action_nobody_can_read_a_recheck(reviewers, monkeypatch, check, exit):  # noqa: F811
+    """The record in the ledger is whole and says what people decided. Whoever builds R187 takes the mark off."""
+    case = Unread(reviewers, monkeypatch).made("newest", check)
+    case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED)
+    found = exit(case)
+    assert (found[0] if isinstance(found, tuple) else found) == exits.REVIEW
+
+
+def written_again(case):
+    """The record of the photo, as whoever writes it again finds the inspection (``decision_records.derive``)."""
+    with inspection.connection(case.root) as db:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        decision_records.begin_run_write(db, case.root)
+        decision_records.run_record(db, case.root, case.project["id"], inspection.photo_recipe(db, spec, 1), 1)
+        db.commit()
+    return ledger(case.api, case.base)[case.id]
+
+
+@pytest.mark.parametrize("place", ["newest", "older"])
+@pytest.mark.parametrize("check", ["off", "agreed"])
+def test_a_record_written_with_an_action_nobody_can_read_is_no_pass_at_any_exit(  # noqa: F811
+        reviewers, monkeypatch, check, place):
+    case = Unread(reviewers, monkeypatch).made(place, check)
+    entry = written_again(case)["overrideHistory"][1 if place == "older" else 0]
+    assert entry["act"] is None and not history_entries.accepted(entry, entry["revision"], photo=1)
+    monkeypatch.setitem(exits.ITS_OWN_REASON, case.state, UNMATCHED)
+    said = {}
+    for exit in (*exits.SHOWN, *exits.HANDING_OUT):
+        in_inspection = exit in (exits.photo_list, exits.photo_rows, exits.inspection_file, exits.assistant_photos)
+        case.expected = (exits.REVIEW, exits.REVIEW, None if check == "agreed" and exit is not exits.report and (
+            in_inspection or exit in LEDGER) else UNMATCHED)
+        found = exit(case)
+        said[exit.__name__] = found[0] if isinstance(found, tuple) else found
+    assert said == dict.fromkeys(said, exits.REVIEW)
+
+
+LEDGER = (exits.decision_list, exits.search, exits.exported, exits.decision_file, exits.assistant_records)
+
+
+@pytest.mark.parametrize("check", [0, 100])
+def test_the_record_of_a_reject_beside_an_action_nobody_can_read_stays_a_reject(reviewers, monkeypatch, check):  # noqa: F811
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    percent(case.api, case.base, check)
+    decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    row = written_again(case)
+    assert (row["verdict"], row["humanVerdict"], [entry["act"] and entry["act"]["kind"] for entry in row["overrideHistory"]]) == (
+        REJECT, "NG", [None, "decide"])
+
+
+def test_the_first_comparison_of_a_start_reads_an_inspection_with_such_a_photo(reviewers, monkeypatch):  # noqa: F811
+    case = Unread(reviewers, monkeypatch).made("older", "off")
+    exits.compared_again(case)
+    row = listed(case.api, case.run)[1]
+    assert (row["needsReview"], row["decision"], row["verdict"], row["returnedFor"]) == (True, None, "REVIEW", UNMATCHED), row
+    assert row["reasonMessage"] == reason_message(UNMATCHED)
+    InspectionPhoto.model_validate(row)   # a reason the page is told of
+    decide(case.api, case.run, case.summary, 1, "NG", row["decisionRevision"]).raise_for_status()
+    exits.compared_again(case)
+    assert listed(case.api, case.run)[1]["decision"] == "NG"
+
+
+def test_a_region_of_such_a_photo_is_not_answered(reviewers, monkeypatch):  # noqa: F811
+    case = Unread(reviewers, monkeypatch).by_person_with_region()
+    set_action(case.project, case.run, 1, 1, "{")
+    row = listed(case.api, case.run)[1]
+    answer = case.other.put(case.run + "/photos/1/regions/0/decision", json=dict(
+        evidenceHash=row["regionDecisions"][0]["evidenceHash"], decision="confirm"))
+    assert (answer.status_code, answer.json()["code"]) == (409, "record_unmatched"), answer.text
+
+
+def test_such_a_photo_is_named_once_in_the_log_without_its_text(reviewers, caplog):  # noqa: F811
+    api, other, base, project = reviewers
+    run = upload(api, base, ["a.png", "b.png"])
+    summary = terminal(api, run)
+    for pid in (1, 2):
+        decide(api, run, summary, pid, "OK", 0).raise_for_status()
+    set_action(project, run, 2, 1, '{"kind": "deci')
+    caplog.clear()
+    for reader in (api, other, api):
+        listed(reader, run)
+        reader.get(run).raise_for_status()
+    named = [record.getMessage() for record in caplog.records if "history of photo" in record.getMessage()]
+    assert len(named) == 1 and run_id(run) in named[0] and "photo 2 " in named[0] and "deci" not in named[0], named
 
 
 @pytest.mark.parametrize("body", NOBODY_READS)

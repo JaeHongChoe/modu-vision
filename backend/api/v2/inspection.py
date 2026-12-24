@@ -1887,9 +1887,9 @@ def attach_undo_records(db, request, jid, items):
 
     user = actor(request)
     state = getattr(request.state, "inspection_check_state", None) or {}
-    own = []
+    own, unread = [], photo_history.unreadable(db, [item["id"] for item in items])
     for item in items:
-        if item.get("decision") is None:
+        if item.get("decision") is None or item["id"] in unread:   # an undo there is refused (``change_decision``)
             item["undoRecords"] = None
         elif item.get("secondCheck") == "agreed" and review_queue.own_agreement(
                 db, state, jid, item["id"], user, agreed=True):
@@ -1904,14 +1904,12 @@ def attach_undo_records(db, request, jid, items):
         return
     # A decision under the person's own name is their own standing action, unless the photo's history holds
     # rows an earlier version wrote (then what stands may be what that version left): only those photos are
-    # derived in full, by the rule of the undo itself. So is a photo with an action that says no kind, or is no JSON:
-    # nobody can say what an undo would take back there, so none is offered.
-    kind = photo_history.kept("a", "kind")
+    # derived in full, by the rule of the undo itself.
     ids = [item["id"] for item in own]
     marks = ",".join("?" for _ in ids)
     sql = (f"""select distinct d.pid from main.decisions d left join main.decision_actions a
                on a.pid=d.pid and a.revision=d.revision
-               where d.pid in ({marks}) and ({kind} is null or {kind}='{verdicts.LEGACY}')"""
+               where d.pid in ({marks}) and (a.pid is null or json_extract(a.body, '$.kind')='{verdicts.LEGACY}')"""
            if "decision_actions" in tables else f"select distinct pid from main.decisions where pid in ({marks})")
     unsure = {row[0] for row in db.execute(sql, ids)}
     spec = json.loads(db.execute("select spec from run").fetchone()[0]) if unsure else None
@@ -1919,22 +1917,15 @@ def attach_undo_records(db, request, jid, items):
         pid = item["id"]
         if pid not in unsure:
             continue
-        try:
-            history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
-                                            photo_recipe(db, spec, pid), tables=tables)
-            found = undo_target(history.standing(), history.base, user, item["decision"])
-        except decision_records.ODD:
-            found = None
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
+                                        photo_recipe(db, spec, pid), tables=tables)
+        found = undo_target(history.standing(), history.base, user, item["decision"])
         item["undoRecords"] = None if found is None else ("undo" if found[0] == verdicts.UNDO else "disagreement")
 
 
-# What a manager is shown of a photo with an action nobody can read: it could have been a reject or a dispute, so people
-# disagree there until somebody settles it. ``rejects`` 0: they cannot be counted.
-UNREAD_SETTLEMENT = dict(canSettle=True, toSettle=True, rejects=0, last=None)
-
-
 def attach_settlements(db, request, jid, items):
-    """For a manager: whether people disagree on each photo, the last settlement, and whether one is asked for now."""
+    """For a manager: whether people disagree on each photo, the last settlement, and whether one is asked for now. None
+    is asked for on a photo with an action nobody can read: it is a re-check that only a reject ends (``change_decision``)."""
     from .access import role
 
     pids = [item["id"] for item in items]
@@ -1953,20 +1944,16 @@ def attach_settlements(db, request, jid, items):
     state = store.metadata(routes._project(request))[0] if found else None
     if not found or role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
         return
+    found -= photo_history.unreadable(db, found, tables)
     spec = json.loads(db.execute("select spec from run").fetchone()[0])
     for item in items:
         pid = item["id"]
         if pid not in found:
             continue
-        try:
-            history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
-                                            photo_recipe(db, spec, pid), tables=tables)
-            events = opinions.with_agreements(history.actions(), jid, pid, state)
-            said = opinions.settlement_state(opinions.read(opinions.from_fold(events)))
-        except decision_records.ODD:
-            item["settlement"] = None if spec.get("mode") == "sorting" else dict(UNREAD_SETTLEMENT)
-            continue
-        item["settlement"] = said
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
+                                        photo_recipe(db, spec, pid), tables=tables)
+        events = opinions.with_agreements(history.actions(), jid, pid, state)
+        item["settlement"] = said = opinions.settlement_state(opinions.read(opinions.from_fold(events)))
         if said and said["last"]:
             # Whoever settled can take that back while nobody has said anything since, whatever stands on the photo now
             # (``undoRecords`` speaks only of a photo with a decision).
@@ -2102,15 +2089,15 @@ def _has_evidence(db):
 def handout_stops(db, stops, spec, jid, rows, waiting):
     """``{photo: stop}`` (``pass_stops.shown``) of the rows whose current verdict is a pass that would not be handed
     out now. ``rows``: photos with ``PASS_FACTS``; ``waiting``: the photos whose pass waits for its second person."""
-    found = {}
+    found, unread = {}, photo_history.unreadable(db, [row["id"] for row in rows] if isinstance(rows, list) else None)
     for row in rows:
         if row["blocked"] or row["id"] in waiting:
             continue
         item = checked_result(values(row), dict(inputIssue=row["issue"], modelInputIssue=row["model_issue"]))
         if (item.get("decision") or item.get("verdict")) != "OK":
             continue
-        code = stops.photo(photo_recipe(db, spec, row["id"]), item,
-                           dict(sourceRun=row["source_run"], pixels=row["pixels"]), jid, waiting=False)
+        code = pass_stops.UNMATCHED if row["id"] in unread else stops.photo(
+            photo_recipe(db, spec, row["id"]), item, dict(sourceRun=row["source_run"], pixels=row["pixels"]), jid, waiting=False)
         if code:
             found[row["id"]] = pass_stops.shown(code, item.get("fieldAssignment"))
     return found
@@ -2718,6 +2705,11 @@ def unmatched_pass(db, project, jid, spec, pid):
     return record is not None and decision_records.unmatched(record, store.metadata(project)[0])
 
 
+def refuse_unreadable():
+    raise ApiV2Error(409, "record_unmatched", "이 사진의 판정 기록에 해석할 수 없는 항목이 있어 합격 판정과 되돌리기, 이견 정리를 "
+                                              "저장할 수 없습니다. 불합격 판정만 저장할 수 있습니다.")
+
+
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
                     closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None, records=None):
     root = context(request, jid)
@@ -2743,7 +2735,13 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         if unseen:
             previous = None
         stale = (revision is None and current > 1) or (revision is not None and revision != current)
-        if stale and disagreement and revision is not None and revision < current:
+        # An action nobody can read, on any row: only a reject can be stored (in a sorting inspection, which has none, a
+        # new class). The unreadable action stays where it is, so no later press ever makes the photo a pass.
+        unread = pid in photo_history.unreadable(db, [pid])
+        if unread and not stale and (decision is None or settlement is not None
+                                     or decision != "NG" and spec.get("mode") != "sorting"):
+            refuse_unreadable()
+        if stale and not unread and disagreement and revision is not None and revision < current:
             # A second person disagrees with the decision they were shown, by its revision. An undo may have
             # brought that decision back after later rows (RV4-7): it is still the one to check while it stands.
             standing = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
@@ -2765,7 +2763,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             # for everybody, a person's pass whose record cannot be matched.
             if not editable and not override and (previous is not None or row["verdict"] != "REVIEW" and not (
                     row["verdict"] == "OK" and stopped_passes(db, project, jid, spec, [pid], db))) and not (
-                    previous == "OK" and (review_claims.settled_waiting_for(
+                    unread or previous == "OK" and (review_claims.settled_waiting_for(
                         db, store.metadata(project)[0], jid, [pid], user) or unmatched_pass(db, project, jid, spec, pid))):
                 raise ApiV2Error(409, "already_decided", "확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.")
             if closure_reason and (not failed(row) or decision != "NG" or override):
@@ -2863,6 +2861,8 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         region = details["regions"][index]
         if region["evidenceHash"] != body.evidenceHash:
             raise ApiV2Error(409, "evidence_changed", "검사 영역이 변경되었습니다.")
+        if photo_history.unreadable(db, [pid]):
+            refuse_unreadable()
         # A repeat whose original changed is taken back first, as before a decision.
         carried.require_not_queued(db, jid, pid)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])

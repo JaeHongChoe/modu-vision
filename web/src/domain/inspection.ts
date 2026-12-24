@@ -346,6 +346,7 @@ export function recheckReason(row: InspectionRow): string | null {
     row.returnedFor === 'record_behind' ||
     row.returnedFor === 'region_defect' ||
     row.returnedFor === 'deleted_inspection_reject' ||
+    row.returnedFor === 'record_unmatched' ||
     row.returnedFor === 'carried_pass_ended'
   )
     return reasons[row.returnedFor];

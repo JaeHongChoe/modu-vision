@@ -1946,7 +1946,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | "record_unmatched" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   secondOpinionOwn?: boolean;

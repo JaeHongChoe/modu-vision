@@ -329,7 +329,9 @@ def unconfirmed_passes(db, state, run_id, photo_ids=None):
     """The photos of a run whose pass waits for its second person, or whose record cannot be read (with the check off as
     well)."""
     if not checking(state):
-        return unreadable_records(db, run_id, photo_ids)
+        tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+        return unreadable_records(db, run_id, photo_ids) | {pid for pid, decision in _unread_actions(db, tables, photo_ids)
+                                                            if decision == "OK"}
     waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
         return set()
@@ -449,13 +451,14 @@ def _check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude
     if "decisions" not in tables:
         yield from unread
         return
+    odd = {pid for pid, _ in _unread_actions(db, tables, photo_ids)}
+    unread += [(pid, "unmatched") for pid in odd]
     # J5: a pass on a photo whose history holds a manager's settlement is checked by who stands behind it, as the
     # decision record says (``decision_records.settled_check``); its exact revision is not asked about.
     settled = {pid: (outcome, own) for pid, outcome, own in _settled_outcomes(db, state, run_id, tables, photo_ids,
-                                                                              exclude_actor) if outcome is not None}
+                                                                              exclude_actor)
+               if outcome is not None and pid not in odd}
     unread += [(pid, outcome) for pid, (outcome, own) in settled.items() if not own]
-    odd = _unread_actions(db, tables, photo_ids) - settled.keys()
-    unread += [(pid, "unmatched") for pid in odd]
     if unread and ordered:
         # One stream ordered by photo, as the caller asked.
         found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor,
@@ -513,20 +516,17 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
 
 
 def _unread_actions(db, tables, photo_ids):
-    """The photos whose decision stands and is no reject, with an action in their history that nobody can read (no JSON, or
-    without its kind). It could have been a dispute or an undo, so nobody can say which decision a second person would have
-    to confirm. A reject stays one without it."""
-    from .photo_history import kept
+    """``(photo, decision)`` where a decision stands that is no reject, with an action in the history that nobody can read
+    (``photo_history.unreadable``): nobody can say which decision a second person would have to confirm. A reject stays
+    one without it."""
+    from .photo_history import unreadable
 
-    if not {"decision_actions", "photos"} <= tables:
-        return set()
-    sql = f"""select distinct d.pid from decisions d join decision_actions a on a.pid=d.pid and a.revision=d.revision
-              join photos p on p.id=d.pid join status_items s on s.id=d.pid
-              where {kept("a", "kind")} is null and trim(p.decision)!='' and p.decision!='NG'
-                and s.blocked=0 and s.pending=0 and s.processed=1 and s.bucket=json_quote(p.decision)"""
-    if photo_ids is not None:
-        sql += " and d.pid in (" + ",".join("?" for _ in photo_ids) + ")"
-    return {row[0] for row in db.execute(sql, photo_ids or ())}
+    odd = unreadable(db, photo_ids, tables) if {"photos", "status_items"} <= tables else ()
+    return {tuple(row) for row in db.execute(
+        """select p.id, p.decision from photos p join status_items s on s.id=p.id
+           where p.id in (select value from json_each(?)) and trim(p.decision)!='' and p.decision!='NG'
+             and s.blocked=0 and s.pending=0 and s.processed=1 and s.bucket=json_quote(p.decision)""",
+        (json.dumps(list(odd)),))} if odd else set()
 
 
 def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=()):

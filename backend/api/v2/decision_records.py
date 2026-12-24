@@ -439,11 +439,14 @@ def derive(db, root, project_id, spec, pid, data=None):
                 if event["revision"] in notes:
                     event["closureReason"] = notes[event["revision"]]
         if history and db.execute("select 1 from sqlite_master where name='decision_actions'").fetchone():
-            acts = {revision: json.loads(body) for revision, body in db.execute(
+            from .photo_history import action
+            acts = {revision: action(body) for revision, body in db.execute(
                 "select revision,body from main.decision_actions where pid=? and revision>0", (pid,))}
         for event in history:
             meta = acts.get(event["revision"])
             if meta is None:
+                if event["revision"] in acts:   # nobody can read it: ``history_entries.accepted`` takes no such entry
+                    event["act"] = None
                 continue
             # What the person did and meant, as a line record says it (``act``): the opinions are read from it
             # (``opinions``), and the row alone does not tell a dispute from an undo, nor what was disputed.
