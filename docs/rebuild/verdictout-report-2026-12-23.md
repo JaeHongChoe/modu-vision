@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `d3d817f22`**, the round of section 23 on top of `d07536ddf`; the commits after it change tests, the manual and this report. What ran is in section 23; section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `7839debc0`**, the round of section 23 on top of `d07536ddf`, with the fourth cross-check; the commits after it change tests and this report. What ran is in section 23; section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -1040,6 +1040,25 @@ On top of `d07536ddf`. Three things: what is lost or cannot be read of a deleted
 | J3-15 | `d3d817f22` | The first page says that a project has to be restored only when it is held. A summary that cannot be read for another reason has its own reason (`project_summary_unavailable`), which says that it is tried again and names the log. Details below | `test_nobody_is_told_to_restore_a_project_that_only_could_not_be_summarized` (a busy catalogue, a full disk, an error outside the project, three faults of the program), `test_a_locked_inspection_file_is_no_damaged_project`, `test_the_loop_itself_names_an_inspection_whose_disk_answers_with_an_error`, `test_the_log_has_what_a_comparison_raised_after_the_start_stopped_waiting_for_it`; `web/e2e-http/today-single.spec.ts` |
 | J3-16 | `732e7069c`, `1b0f8edce` | The test of J2-5 says one thing on every machine. Details below | re-check 2 `test_older_ledger_rewritten_in_place` and `test_older_ledger_rewritten_in_place_after_a_comparison_in_the_gap` (the limit, strict marks), `test_older_ledger_rewritten_in_place_while_the_server_opens_it` (noticed, an ordinary test) |
 
+**The fourth cross-check** (`crosscheck-join-recheck-4-2026-12-24.md`; "re-check 4" is `test_crosscheck_join_recheck_4_2026_12_24.py`, the reviewer's file). Details in the parts below.
+
+| Point | Commit | What holds now | Tests |
+| --- | --- | --- | --- |
+| J4-1, J4-11 | `e611d0dae`, `b541ddbc9` | A good that the ledger does not take ends nobody's reject and supports no settled pass | re-check 4 `test_deleted_reject_and_a_later_good_without_a_revision`, `test_good_counted_in_a_settlement_has_a_negative_revision`; `test_deleted_reject_2026_12_23.py` |
+| J4-2 | `82a977109` | A mark `unreadable` in a stored history is no entry, in the counts as well | re-check 4 `test_a_marked_entry_beside_a_readable_decision` |
+| J4-3 | `615d08278` | A held pass of an inspection that does not open holds its picture and its name | re-check 4 `test_what_the_ledger_holds_when_the_file_is_closed` |
+| J4-4 | `6a1fff960` | An assignment that lacks what every version wrote is no evidence and gives no pass | re-check 4 `test_missing_value_used_by_the_sample`, `test_settings_of_a_sample_in_both_stores`; the generated test |
+| J4-5 | `d20182f5b` | A blank name of a model names none | re-check 4 `test_config_holds_a_model_but_no_key_in_it_names_one`; the generated test |
+| J4-6 | `b541ddbc9`, `7839debc0` | One reader for every entry | re-check 4 `test_white_space_and_revision`, `test_bad_time_with_no_clock_value`; the generated test |
+| J4-7 | `108150a7e` | **Left**, a named limit: row R91 and `limits.md` | three cases with a strict mark that names R91 |
+| J4-8 | `26350f0e4` | A claim whose end cannot be computed is no claim | re-check 4 `test_a_different_person_takes_a_released_claim` |
+| J4-9 | `108150a7e` | **Left**: row R82 | one case with a strict mark that names R82 |
+| J4-10 | `2941325b3` | No kind of entry is excused from its number, its author and its time | re-check 4 `test_decision_whose_event_is_missing` |
+| J4-W | `4e6d60038` | An inspection that does not open keeps no list from anybody | `test_an_inspection_that_does_not_open_keeps_no_list_from_anybody`; re-check 4 `test_queue_when_the_directory_is_closed` |
+| J4-A | `f0091274f` | A decided line record keeps what it can be decided on; its pass waits (row R88) | named in its part below |
+| R85 | `f0091274f` | **Required at the merge of the branch for the line** | `test_a_line_request_sent_again_is_answered_what_the_ledger_shows`, strict mark |
+| The one rule | `b541ddbc9`, `489d0cd61`, `1df7a6ad8`, `7839debc0` | `history_entries`, for an inspected photo and for a line record | the four files `test_history_entries*_2026_12_24.py` |
+
 **R7-5: a person's pass stands only on a record whose supporting values are of the expected kind, and Python and SQL answer the same for each.** The question is asked at two places, in Python for one record (`decision_records.legible`, `field_evidence.complete`) and in SQL for the candidates of a count (`ILLEGIBLE`, `ODD_ASSIGNMENT`). Two tests of `test_unmatched_records_2026_12_23.py` hold them together:
 
 - `test_every_reader_says_the_same_of_each_value_a_pass_rests_on` puts one table of damaged values (missing, null, another type, empty, the blank variants) into the history, the author, the number, the time, the assignment, its key and its settings. For each value, with the check on and off, it asks the Python rule, the query, the ledger, the photo, the filters of the photo list, the search, the count of the day, the trends and the count of the inspection. The answer is 재검 and 0 everywhere.
@@ -1161,17 +1180,48 @@ That the loop finds such a file by itself, without a request, is shown by `test_
 
 A person rejects a picture, its inspection is deleted, and the same person passes the picture in a later inspection. That good ended the deleted reject also when the later record itself was a re-check, because the number of its entry was damaged: `opinions.whole` did not ask for the number, and nobody asked whether the ledger lets the record stand.
 
-**The rule, in one place.** An entry of an inspected photo's history without its number (a whole number from 1 on, `verdicts.numbered`) cannot be read. Every version numbers them, so only damage leaves such an entry. `decision_records.legible` asks it of every entry, not only of the one that stands, and so does its query (`ILLEGIBLE`). The good that stands must also say who gave it and when, whatever kind its entry is; before, only an entry that named itself a decision had to. The review found three more ways with this same cause, and they close with it:
+**The rule, in one place.** Every entry that a verdict rests on is taken by one function or by none: `history_entries.accepted` for an inspected photo, `history_entries.of_line` for a record of a production line. It is a closed list of what the versions of this program write, not a list of what is refused:
 
-| Point of the review | What it was |
-| --- | --- |
-| J4-2 | the query did not know the mark `unreadable`, so the count of the day and the totals had a pass that every other page showed as a re-check |
-| J4-10 | an entry without its kind was not asked for its number |
-| J4-11 | the second good behind a settled pass had no number and was counted |
+- a kind from the list, and an act that goes with it;
+- a number that is a whole number of JSON and is **the place of the entry**. The product cannot write a number above the length of the history, nor one that is not the place: every version since the first (2026-12-01) numbers from 1 without a gap. That is proven by a test and not by reading: `test_no_path_that_writes_a_history_leaves_a_gap_in_its_numbers` goes through a decision, an undo, an opinion, a disagreement, a settlement, a carried copy that the server takes back, the recovery of a damaged record, an inspection older than its ledger (with odd entries in it), two histories that went on apart and a history cut short; `test_no_path_of_a_line_record_leaves_a_gap_in_its_numbers` does the same for a line record. Every path holds it, so no form is accepted by name;
+- an author who is not blank and a time that parses, with its offset. Both can be null, and nothing else, in an entry of an inspected photo that no good rests on: a start writes that where nobody could read who or when (`record_recovery`);
+- what was decided, what stood before, and the fields that only some entries have: absent, or what the program writes there.
 
-`decision_records.unsupported(row, state)` is the question of `unmatched` without its first condition (that the record is a pass now): what cannot be read, and what cannot be matched with its second check. It decides that the later record is a re-check, and it decides that no good of that record ends a reject. There is no second list of conditions.
+A settlement that somebody's defect opinion held at first is stored with no decision after it. It is signed all the same, since its act says what it was: it stands once that opinion no longer counts.
 
-**`opinions.whole` asks for the number as well.** Its two callers are those that let a reject go for a word: `carried.deleted_reject` (does a later word end a deleted reject) and `carried.words_of` (what a deleted inspection leaves). Both ask `unsupported` beside it: `whole` says whether the words can be read, which a reject needs too; `unsupported` says whether a good may count.
+Forms of earlier versions that are taken by name: an entry without `act` (before 2026-12-19), and on a line record an undo that is a disagreement (2026-12-19).
+
+`decision_records.legible` asks for the ledger's own verdict, `opinions.whole` for whoever lets a reject go for a word, `opinions` before it reads an entry as an action, and the queries ask the same function, registered in SQLite as `history_unread`, so SQL has no twin that could say something else. An entry that is not taken says nothing for passing: where it is a reject it stays one, otherwise it is a dispute. The other half of what a pass rests on, the sample assignment, has one rule as well: `field_evidence.complete`, with its query `ODD_ASSIGNMENT`; `countable` is the same rule.
+
+| Point of the review | What it was | What holds now |
+| --- | --- | --- |
+| J4-2 | the query did not know the mark `unreadable`, so the count of the day and the totals had a pass that every other page showed as a re-check | such a mark is no kind of the list. **The product never stores it**: only what is shown has it (`shown_history`, `notice_body`) |
+| J4-3 | of an inspection whose file does not open, the ledger's 합격 held no picture and no name, also where that pass itself was held | such a record holds its picture and its name like every re-check: it is skipped only where the ledger lets it stand (`decision_records.pass_held`). The stops of a whole project are not asked there, because the new photo is judged under the same stop |
+| J4-4 | an assignment that lacked what every version writes was evidence and gave a pass | it is neither. The names of the streams that a version wrote are `audit`, `held` and `unsampled` (since 2026-12-03) and `rejected` (since 2026-12-12); all four are in `_STREAMS`, so none had to be kept readable |
+| J4-5 | a blank name of a model was one | it names none |
+| J4-6 | a blank author, or a time that is none, was a signature | the one reader refuses both |
+| J4-8 | a claim whose end cannot be computed stopped the list of what to confirm | it is no claim, and another person can take the item |
+| J4-10 | an entry without its kind was not asked for its number | the kind is needed |
+| J4-11 | the second good behind a settled pass had no number and was counted | it is not counted |
+
+**A record of a production line.** It is derived again whenever it is shown or answered (`verdicts.line`), and an entry that the reader does not take is there what an entry nobody could read was before: the record waits until a person decides it again. Two things differ from an inspected photo, both on purpose:
+
+- A line record has no inspection it could be written again from, so the odd entry stays. A decision that came after it ends the wait, also when the entry was damaged only later: each decision is written over the whole history of its day and says itself when somebody's reject stood against it (`disagreement`). The generated test names it.
+- The counts of the day read the stored verdict of a line record. Every start derives it again, and a live record that is damaged is counted as it was until then; the list, the exports and the answer to the line hold it at once.
+
+A request that is sent again for a line record whose last entry has a time that is no text is answered with an error and not with a verdict (`changedAt` of the answer has to be a text). No pass leaves, and `line_inference.py` is not touched here: for the branch for the line.
+
+**What the query costs** on 100,000 records in memory, in seconds (reading the body once: 0.5 to 0.6):
+
+| Records | Before | Now |
+| --- | --- | --- |
+| nobody said anything | 1.10 | 1.35 |
+| one decision each | 3.05 | 2.19 |
+| three entries each | 3.32 | 3.20 |
+
+**The generated test.** `test_history_entries_2026_12_24.py` with its parts `_b_` and `_c_` (one test in three files, so that they run side by side) takes every key of every entry in four stories (a settled pass, a reject its author changed, a repeat that the server took back, a decision that ends the reject of a deleted inspection) and every key that a version wrote into an assignment. Each gets thirteen values in turn: absent, null, an empty text, a blank, 0, -1, 1.0, true, "1", an empty list, an empty object, 2 to the 80th, and a text that is no time; with the two-person check on and off. For each case every page that says the verdict, and the reader in Python and in SQL, have to say the same, and 합격 only where the reader takes the record. A value that is taken on purpose stands in the test by name with its reason. `test_history_entries_line_2026_12_24.py` does it for a line record, with the list and what a request that is sent again is answered by (`carried.derive_line`).
+
+**`opinions.whole` asks the same reader.** Its two callers are those that let a reject go for a word: `carried.deleted_reject` (does a later word end a deleted reject) and `carried.words_of` (what a deleted inspection leaves). Both ask `unsupported` beside it: `whole` says whether the words can be read, which a reject needs too; `unsupported` says whether a good may count.
 
 **Every reader that lets a reject go for a later word.** The question for each: can a record that the ledger holds as 재검 for its history still end somebody's reject there?
 
@@ -1191,9 +1241,9 @@ A person rejects a picture, its inspection is deleted, and the same person passe
 
 Tests: `test_deleted_reject_2026_12_23.py`, from `test_a_good_without_its_number_ends_no_reject_also_below_a_later_decision` on (five kinds of damage in a middle entry, a good whose own inspection is deleted, a later reject without its number, a reject and the good in one inspection, the file name).
 
-**What it costs.** An entry without its number anywhere in a history holds the pass until a person decides the photo again. It holds as well when the damaged entry says nothing against the part.
+**What it costs people.** One entry that no version wrote, anywhere in a history, holds the pass until a person decides the photo again, also when it says nothing against the part. A start leaves such a record in the ledger as it is when the inspection says the same word with as many entries; the decision of a person writes it again.
 
-### A decided line record that nobody could change (J4-3 of this round)
+### A decided line record that nobody could change (J4-A)
 
 With J3-14 a person's decision took a damaged sample assignment out of the line record. For a record whose photo was not kept, the assignment was the only thing that said that people may decide it (`line_inference.confirmation_basis`): after the first decision every further one, the undo and the settlement got 404. `store_line` takes the assignment out only when the record keeps a basis without it now, and asks `confirmation_basis` for that. Otherwise the damaged assignment stays, the act carries its mark all the same, a reject counts, and **a pass on such a record stays a re-check until row R88 is done**. `test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass`, `test_a_pass_on_a_line_record_whose_assignment_was_damaged_can_be_contradicted_and_settled`, `test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only`.
 
@@ -1211,7 +1261,7 @@ With J3-14 a person's decision took a damaged sample assignment out of the line 
 
 The same holds **before the first answer**, because it goes through `current_answer` too: `record_line` asks the reasons of the first three rows in the transaction that stores the record, and nobody asks for the unlinked reject. A damaged assignment cannot be met there, the program has just written it. `test_a_line_request_sent_again_is_answered_what_the_ledger_shows` has both cases of the table with a strict mark for R85.
 
-### An inspection that does not open keeps no list from anybody (J4-2 of this round)
+### An inspection that does not open keeps no list from anybody (J4-W)
 
 `Path.is_file` raises for a file in a folder nobody may enter. The list of what to confirm asked it of each photo, so one closed folder answered 500 for the whole project. With no right to the file of the inspection, it answered 503. `store.file_there` answers without raising (`run_file` is the same question about the inspection's own file), and `os.path.islink` does for links.
 
@@ -1261,7 +1311,8 @@ Outside `backend/api/v2/`, `team_upgrade_precheck.py` and `compare_readings.py` 
 | R81, a line pass with a damaged assignment is held and nobody is asked: the queue takes line records by the stored word 재검 (`review_queue.py`), and this one is stored as 합격; the person who passed it gets 409 for the same answer (`line_inference.line_action`); an undo and then a pass ends it. Careful side, only after damage in the ledger. Closes it: ask for it in the queue, and allow the same answer when `sample_unreadable(item)` | the small branch after the merge |
 | R85, a line request that is sent again, and the first answer, are not held for what `pass_stops` alone knows (table above). Closes it: `current_answer` asks `pass_stops.Stops(...).reason` for a pass and answers 재검 with the reason | **required** at the merge of this branch into the one for the line; the strict mark of the test goes with it |
 | R88, a person's pass on a line record without a kept photo whose assignment is damaged stays a re-check. Closes it: `confirmation_basis` and `BASIS_SQL` accept a record that a person has decided, and `store_line` takes the assignment out there too | beside R81: the small branch after the merge of the branch for the line |
-| R82, a fault of the program inside `inspection.status` still asks for a restore of one inspection. Closes it: mark the inspection only when the file itself fails (`damage(exc)`, or its reading does), otherwise the new reason | the first item of the small branch after the merge |
+| R82 (J4-9), a fault of the program inside `inspection.status` still asks for a restore of one inspection. Closes it: mark the inspection only when the file itself fails (`damage(exc)`, or its reading does), otherwise the new reason | the first item of the small branch after the merge |
+| R91 (J4-7), another program writes into the ledger while the server runs, and a reject that is lost that way is not missed until the next start. Closes it: the server notices such a write (for example by `PRAGMA data_version`) and compares before the next pass leaves. `limits.md`, section 3, item 4 | the small branch after the merge; the three cases keep the strict mark, which names the row |
 | R83, an older settlement over a damaged assignment: when the author of the defect opinion says good later, the settlement stands and has no mark, so the photo waits for one more decision. Careful side, very rare | the small branch after the merge |
 | R84, `carried.store_line` has `decided=True` as its default, so a program caller that says nothing would end the wait of a damaged assignment. On this branch every such caller says `decided=False`; the three calls in `line_answers.py` of the branch for the line get it at its merge. After that the default becomes `decided=False`, the two calls of a person say `decided=True`, and one test asks that a caller who says nothing keeps the wait | the small branch after the merge |
 | `calibration.confirmed_rows` on the branch for regions: `needs_second_check` stays the question for leaving a record out. `awaits_second` alone would let a damaged pass in as confirmed; it only names the photo, with `sample_unreadable` beside it | that branch's merge |
@@ -1271,6 +1322,12 @@ Outside `backend/api/v2/`, `team_upgrade_precheck.py` and `compare_readings.py` 
 
 | Test | What changed | Why |
 | --- | --- | --- |
+| `test_crosscheck_join_recheck_4_2026_12_24.py`, `test_white_space_and_revision` | 2 to the 80th as the number of an entry is held with the check on and off; it was expected to be read with the check off. Its marks are gone where the case passes; the marks of J4-7 and J4-9 stay and name their rows | allowed beforehand: no version can write a number that is not the place of its entry |
+| `test_acceptance_disk_faults.py`, `test_a_sqlite_io_error_on_a_full_volume_is_refused_with_the_free_space_message` | its last step expected that the error is raised while the volume has room; it expects 503 `record_file_unreadable` now | below |
+| `test_waiting_pass_outputs_2026_12_22.py`, `test_webhook_retry_after_reject` | preparation: the two decisions of a person have the history every version writes; no assertion changed | below |
+| `test_unmatched_records_2026_12_23.py` | preparation: the entries it writes are whole | the one reader |
+| `test_v2_operation_trends.py`, `test_crosscheck_mutation_2026_12_17.py`, `test_alert_mail.py`, `test_hold_reasons_across_paths.py`, `test_crosscheck_drift_2026_12_20.py`, `test_drift_watch.py` | preparation: the assignments and the entries they write by hand have all that every version writes (`whole_records.drawn`); no assertion changed | J4-4 and the one reader |
+| `test_one_project_stops_no_start_2026_12_23.py`, `Plant.folder` | the helper looks once more when a file is in none of the two folders | below |
 | `test_notice_follow_2026_12_23.py`, `caught_by_one_person` | preparation: the assignment it writes has its `key` | every version writes one; without it the pass is held now (J3-5) |
 | `test_copy_folders_follow_2026_12_23.py`, `test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_decides` | a fourth receipt is added; the three are unchanged | J3-8 |
 | `test_unmatched_records_2026_12_23.py`, `ODD` | six more forms; the expectations are unchanged | R7-5 |
@@ -1287,6 +1344,12 @@ Outside `backend/api/v2/`, `team_upgrade_precheck.py` and `compare_readings.py` 
 | `test_unmatched_records_2026_12_23.py`, `test_a_photo_after_one_whose_assignment_says_nothing_is_a_unit_of_its_own` | its last line expected that `save` takes the assignment away; it stays now, and it is no evidence | J3-14 |
 | `web/e2e-http/today-single.spec.ts`, the stopped project on the first page | a second project with the new reason stands beside the first | J3-15 |
 | `test_crosscheck_join_recheck_3_2026_12_23.py` | ten strict marks removed, the reason of the eleventh is longer; no assertion and no preparation changed | their cases pass |
+
+### Three failures of hosted runs
+
+- **`test_webhook_retry_after_reject`** (hosted 51451484841, and two runs of other branches): the preparation. It fails each time, also alone on the server. The test stores a person's pass without any history, so nobody signed it, and such a pass leaves as 재검 since J3-11 and J4-1. The preparation has whole entries now, and it passes.
+- **`test_a_sqlite_io_error_on_a_full_volume_is_refused_with_the_free_space_message`** (the same run): the expectation. It fails each time, also alone on the server. Since `49ba3483c` (R7-4) an I/O error of SQLite is answered with 503 and the sentence on who has to do what, and is not raised as a fault of the server (`errors._disk_full`). The first half of the test, 507 while the volume is full, is unchanged.
+- **`test_one_project_keeps_no_page_from_everybody[ledger-at a start]`** (hosted 51453198949): the test. Its helper listed the pass folder and then the other one, and a file moved between the two readings was in neither. It reads once more now. In the product the only reader outside the mover that lists the folders one after the other is `live_copies._all_there`, for the number of files a change of the check would move: it gives no verdict and moves nothing, and it looks once more now too.
 
 ### What ran in this round
 

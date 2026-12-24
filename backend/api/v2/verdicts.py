@@ -525,6 +525,8 @@ def line_events(item):
     """The line record's history as actions. Entries of earlier versions are read as what they were when
     that is certain; an undo or disagreement entry that cannot be read so ends in a ``legacy`` action that
     keeps what was stored (``legacyState``)."""
+    from . import history_entries
+
     history = item.get("overrideHistory") or []
     events = []
     barrier = item.get("legacyState")
@@ -541,6 +543,13 @@ def line_events(item):
             # An entry that cannot be read at all: what it did is unknown, so the record waits for a person
             # (it is never read as if nothing had happened).
             events.append(dict(event, kind=LEGACY, state=None))
+            continue
+        if not history_entries.of_line(entry, index + 1):
+            # No version wrote this (``history_entries``). Where it is a reject it stays one, of its author if it names
+            # one; otherwise it is an entry that cannot be read.
+            event.update(rev=index + 1, actor=entry["actor"] if history_entries.says(entry.get("actor")) else None)
+            events.append(dict(event, kind=DECIDE, verdict="NG") if entry.get("decision") == "NG" and entry.get("event") in (None, "settlement")
+                          else dict(event, kind=LEGACY, state=None))
             continue
         kind = entry.get("event")
         act = entry.get("act")

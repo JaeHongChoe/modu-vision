@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from .verdicts import CARRIED, DECIDE, DISAGREE, LEGACY, RETURN, SETTLE, UNDO
+from .verdicts import AGREE, CARRIED, DECIDE, DISAGREE, LEGACY, RETURN, SETTLE, UNDO
 
 KINDS = {"decision": (DECIDE, CARRIED, DISAGREE, LEGACY), "undo": (UNDO, RETURN, LEGACY),
          "disagreement": (DISAGREE, LEGACY), "settlement": (SETTLE, LEGACY)}
@@ -127,11 +127,53 @@ def accepted(entry, place, *, photo=None, graded=True):
             and (act["kind"] not in (DECIDE, SETTLE) or entry["decision"] in (None, act["verdict"])))
 
 
+# The same for a record of a production line, whose history has a form of its own: a decision has no ``event``, a second
+# person's agreement is one too, and there is no ``pid``. (An undo of 2026-12-19 could be a disagreement as well.)
+LINE_KINDS = {None: (DECIDE, AGREE), "undo": (UNDO, DISAGREE), "disagreement": (DISAGREE,), "settlement": (SETTLE,)}
+LINE_OPTIONAL = dict(
+    opinion=lambda value: value is None or value in VERDICTS, secondCheck=lambda value: value in ("pending", "agreed", "disagreed"),
+    reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
+    partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str))
+LINE_ACT_OPTIONAL = dict(
+    verdict=lambda value: value in VERDICTS, via=lambda value: value in VIA, pending=lambda value: isinstance(value, bool),
+    confirms=lambda value: value is True, sampleUnreadable=lambda value: value is True,
+    held=lambda value: value is None or isinstance(value, dict))
+
+
+def of_line(entry, place):
+    """Is this an entry of a line record that some version of the program wrote? Every version since the first (2026-12-03)
+    gives it the number of its place, who said it and when; an account has a name there in any case."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("event"), str | None) or entry.get("event") not in LINE_KINDS:
+        return False
+    if type(entry.get("revision")) is not int or entry["revision"] != place or not says(entry.get("actor")) or not timed(entry.get("at")):
+        return False
+    if not all(key in entry and (entry[key] is None or entry[key] in VERDICTS) for key in ("decision", "previous")):
+        return False
+    if not all(good(entry[key]) for key, good in LINE_OPTIONAL.items() if key in entry):
+        return False
+    if "act" not in entry:
+        return entry.get("event") != "settlement"   # always had one
+    act = entry["act"]
+    if not isinstance(act, dict) or act.get("kind") not in LINE_KINDS[entry.get("event")]:
+        return False
+    target = act.get("target")
+    return (all(good(act[key]) for key, good in LINE_ACT_OPTIONAL.items() if key in act)
+            and (target is None or type(target) is int and 0 < target < place)
+            and (act["kind"] == UNDO or "verdict" in act)
+            and (act["kind"] not in (DECIDE, AGREE, SETTLE) or entry["decision"] == act["verdict"]))
+
+
 def signed(entry):
-    """Can a person's good rest on this entry, which was ``accepted``: does it say good, and who said it and when?"""
+    """Can a person's good rest on this entry, which was ``accepted``: does it say good, and who said it and when? Nothing
+    stood right after a settlement that somebody's defect opinion held; it stands once that no longer counts, and its act
+    says what it was."""
     act = entry.get("act")
-    return (entry["event"] in ("decision", "settlement") and entry["decision"] == "OK" and says(entry["actor"])
-            and timed(entry["at"]) and (act is None or act["kind"] in (DECIDE, SETTLE) and act["verdict"] == "OK"))
+    if entry["event"] not in ("decision", "settlement") or not says(entry["actor"]) or not timed(entry["at"]):
+        return False
+    if act is None:
+        return entry["decision"] == "OK"
+    return (act["kind"] in (DECIDE, SETTLE) and act["verdict"] == "OK"
+            and (entry["decision"] == "OK" or entry["event"] == "settlement"))
 
 
 def _answer(answer):

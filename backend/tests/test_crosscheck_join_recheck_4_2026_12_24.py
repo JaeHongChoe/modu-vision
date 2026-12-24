@@ -102,7 +102,7 @@ def test_deleted_reject_and_a_later_good_without_a_revision(reviewers):
 
 
 @pytest.mark.parametrize("how", ["empty", "wrong kind"])
-@finding("J4-7 삭제된 검사 색인이 사라진 뒤 대조 전까지 불합격을 놓칩니다")
+@finding("J4-7, R91: 삭제된 검사 색인이 사라진 뒤 대조 전까지 불합격을 놓칩니다")
 def test_deleted_word_before_and_after_a_comparison(reviewers, how):
     api, _, base, project = reviewers
     first, second = pair(reviewers)
@@ -287,7 +287,7 @@ def test_first_person_renews_before_a_second_person_agrees(plant):
           (before, second, result))
 
 
-@finding("J4-9 검사 요약의 계산 오류에도 백업 복원을 안내합니다")
+@finding("J4-9, R82: 검사 요약의 계산 오류에도 백업 복원을 안내합니다")
 def test_type_error_in_one_inspection_summary(site, monkeypatch):
     from backend.api.v2 import unstarted
 
@@ -472,7 +472,7 @@ def test_decision_whose_event_is_missing(plant):
     check(seen == [HELD, HELD], seen)
 
 
-@finding("J4-7 세 차례 처리한 뒤에도 원장에 남은 불합격과 다른 합격이 통지됩니다")
+@finding("J4-7, R91: 세 차례 처리한 뒤에도 원장에 남은 불합격과 다른 합격이 통지됩니다")
 def test_deleted_reject_after_three_live_rounds(site, monkeypatch):
     from backend.api.v2 import unstarted
     from backend.tests.test_crosscheck_paths import until
