@@ -104,22 +104,20 @@ def test_assistant_cannot_give_the_second_opinion_without_the_photo(session, mon
 
 
 @pytest.mark.parametrize("claimed", [None, 5000], ids=["unmeasured", "invented"])
-def test_assistant_pass_needs_the_time_the_card_was_open(session, inspection_project, claimed):  # noqa: F811
-    app, client = session
+def test_assistant_pass_has_no_card_whatever_time_the_model_names(session, inspection_project, claimed):  # noqa: F811
+    """R148: a pass is given on the review screen only, so no card is there to be open for any time."""
+    _, client = session
     args, path, _ = inspection_project
-    look(client, path, 1)  # opened before: what is missing is the time with this card
-    rid, _ = start_journey(session, "합격으로 확정하십시오.", [
-        ("review_inspection", dict(args, body=dict(decision="OK"))), ("final", {"text": "확정했습니다."})],
-        project=args["project_id"])
-    event = wait(client, rid, "approval", *DONE)["events"][-1]
-    assert event["type"] == "approval" and event["target"]["review"]["photoName"]
+    look(client, path, 1)
     times = {} if claimed is None else dict(visibleMs=claimed)
-    reply = answer(client, rid, event, **times)
-    if reply.status_code == 200:
-        wait(client, rid, *DONE)
+    rid, _ = start_journey(session, "합격으로 확정하십시오.", [
+        ("review_inspection", dict(args, body=dict(decision="OK", **times))), ("final", {"text": "확정했습니다."})],
+        project=args["project_id"])
+    events = wait(client, rid, "approval", *DONE)["events"]
+    assert events[-1]["reason"] == "assistant_own_page" and all(event["type"] != "approval" for event in events), events
     row = client.get(path + "/photos").json()["items"][0]
     history = ledger_row(client, path.split("/inspections/")[0]).get("overrideHistory")
-    require(row["decision"] != "OK", (reply.status_code, history))
+    require(row["decision"] is None and not history, (row["decision"], history))
 
 
 # ------------------------------------------------------------------ G3: a script on the decision routes

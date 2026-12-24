@@ -99,7 +99,8 @@ def checked(session, project, path, **body):
 def assert_calls(view, scripted, steps):
     expected = [name for name, _ in steps]
     assert scripted.calls == expected
-    routes = [ROUTE_NAMES.get(name, name) for name in expected if name != "final"]
+    # A question to the person is no call of a route. That it was asked is in ``scripted.calls``.
+    routes = [ROUTE_NAMES.get(name, name) for name in expected if name not in ("final", "ask_user")]
     calls = [
         event["operationId"].split("_api_v2_", 1)[0]
         for event in view["events"] if event["type"] == "call"

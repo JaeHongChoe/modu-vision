@@ -508,11 +508,11 @@ def test_web_fixture_is_the_servers_answer(seeded):
         ("detection", "detection", lambda p: seed_detector(p, detection)),
     ):
         project_id = create(api, name, task)
-        seed(project_of(project_id))
-        if name == "classificationProject":
+        if name == "classificationProject":   # before the model: over its own threshold this one would be looser
             etag = api.get(f"/api/v2/projects/{project_id}").headers["etag"]
             assert api.patch(f"/api/v2/projects/{project_id}", json={"reviewThreshold": .77},
                              headers={"If-Match": etag}).status_code == 200
+        seed(project_of(project_id))
         previews[name] = charts(api, project_id)["preview"]
     text = json.dumps(previews, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     if os.environ.get("MV_WRITE_PREVIEW_FIXTURE") == "1":
