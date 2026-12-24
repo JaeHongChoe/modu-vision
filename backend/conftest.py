@@ -16,8 +16,16 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 import pytest
+
+# No backend test depends on the machine's time zone: the session runs in UTC with no site zone, before any
+# product module is imported. A test about zones sets its own (MV_TIMEZONE or TZ, with monkeypatch).
+os.environ['TZ'] = 'UTC'
+os.environ.pop('MV_TIMEZONE', None)
+if hasattr(time, 'tzset'):
+    time.tzset()
 
 # MODU_TEST_DATA_DIR names an explicit folder for this session (a reviewer's or CI run); it is used, never removed.
 # Exporting it makes any second run of this block in the same process reuse the folder.
@@ -54,6 +62,24 @@ def pytest_runtest_setup(item):
     job_store = sys.modules.get('backend.engine.job_store')
     if job_store is not None:
         job_store.ledger()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Finish the automatic model timing a test started before the next test begins.
+
+    Training completion queues a measurement on one background worker that outlives the test. Left running, it
+    calls the prediction function the next test may have replaced, with the earlier test's project, and changes
+    that test's outcome. A sentinel behind the queue also waits for measurements that have not started yet.
+    """
+    timing = sys.modules.get('backend.api.v2.model_timing')
+    if timing is not None:
+        timing._background.submit(lambda: None).result(timeout=600)
+    # The same for inspection files a decision left to be corrected in the background (carried.flush): they belong
+    # to the test that made the decision, and nothing of it may open a store while the next test runs.
+    carried = sys.modules.get('backend.api.v2.carried')
+    if carried is not None:
+        carried.idle(60, drop=True)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -98,3 +124,36 @@ def isolated_comparison_dispatch(monkeypatch):
 
     monkeypatch.setattr(comparison_jobs, '_LIVE', set())
     monkeypatch.setattr(comparison_jobs, '_RUNNING', set())
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "unconfirmed_folders: the output folders of the settings file are not confirmed yet, "
+                                       "as after the update of an installation")
+
+
+@pytest.fixture(autouse=True)
+def folders_of_the_settings_file_are_confirmed(request, monkeypatch):
+    """The first step after an update: an administrator confirms each output folder that an earlier version registered
+    (``inspection_folders.confirm_output_folder``). Most tests set their folders up through the settings file of such a
+    version (``MODU_INSPECTION_FOLDERS``) and are about something else, so they begin after that step. The tests of the step
+    itself have the mark ``unconfirmed_folders``. A folder registered by a request is never touched here."""
+    if request.node.get_closest_marker("unconfirmed_folders"):
+        return
+    from backend.api.v2 import inspection_folders
+
+    marks = inspection_folders._marks
+
+    def confirmed(db, row):
+        own, same = marks(db, row)
+        if own is None and row["legacy"] and row["output"] and os.path.isdir(row["output"]):
+            folder = os.open(row["output"], os.O_RDONLY)
+            try:
+                own = inspection_folders.write_mark(folder)
+                db.execute("insert or ignore into output_marks values(?, ?)", (row["id"], own))
+            except OSError:
+                pass   # a folder that cannot be written is confirmed by nobody
+            finally:
+                os.close(folder)
+        return own, same
+
+    monkeypatch.setattr(inspection_folders, "_marks", confirmed)

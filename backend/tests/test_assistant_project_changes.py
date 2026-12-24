@@ -122,7 +122,7 @@ def test_missing_normal_label_is_explained_before_approval_and_preserves_the_nam
     assert not any(event["type"] == "approval" for event in result["events"])
     assert result["events"][-1]["reason"] == "assistant_normal_label_missing"
     assert result["events"][-1]["status"] == 422
-    assert "정상 이름표" in result["events"][-1]["text"]
+    assert "양품 이름표" in result["events"][-1]["text"]
     assert client.get(f"{API}/{project}").json()["name"] == "원래 이름"
 
 
