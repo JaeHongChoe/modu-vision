@@ -191,10 +191,14 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
       node.style.top = `${y - 16}px`;
     }, spot);
     await expect(undo).toBeEnabled();
+    // 되돌리기와 같은 줄에 있는 단추: 안내가 나와도 그 줄이 움직이지 않는다 (위아래로 쌓은 배치)
+    const nextPhoto = review.getByRole('button', { name: '다음 사진 확인' });
+    const row820 = await nextPhoto.boundingBox();
     await page.mouse.click(...spot);
     await expect(review.locator('.decide-status')).toContainText(
       '방금 기록한 단추와 다른 단추가 같은 자리에 있어 누름을 받지 않았습니다.',
     );
+    expect(await nextPhoto.boundingBox()).toEqual(row820);
     expect(await lines()).toHaveLength(1);
     await style.evaluate((node) => (node as Element).remove());
     await page.setViewportSize({ width: 1366, height: 768 });

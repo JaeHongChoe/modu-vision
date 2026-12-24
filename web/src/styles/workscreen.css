@@ -513,7 +513,13 @@ main:has(.inspection .review-grid) {
     order: 3;
   }
   .review .check-dock > .check-status:has(> .place-note) {
+    display: contents;
+  }
+  .review .check-dock > .check-status > .place-note {
     order: 0;
+  }
+  .review .check-dock > .check-status > .place-note ~ * {
+    order: 3;
   }
   .review .check-dock > .decide-armed {
     order: 4;
@@ -624,6 +630,22 @@ main:has(.inspection .review-grid) {
   .review-side:has(> .review-info) > .review-last,
   .review-side > .carry-panel {
     order: -2;
+  }
+  /* 방금 기록한 자리의 누름을 받지 않았다는 안내(.place-note)의 자리를 그 문장의 길이만큼 미리 비워 둔다. 아래에는
+     되돌리기와 영역 확인, 이견 정리의 단추가 있고, 안내가 나와도 움직이지 않아야 한다. */
+  .review .review-side [data-place] {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+  }
+  .review .review-side [data-place]::after {
+    content: attr(data-place);
+    visibility: hidden;
+  }
+  .review .review-side [data-place] > .place-note {
+    position: absolute;
+    inset: auto 0 0;
   }
   .review > .review-done {
     order: 1;

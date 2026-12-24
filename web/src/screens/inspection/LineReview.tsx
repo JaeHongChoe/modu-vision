@@ -453,7 +453,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     );
                   })}
                 </div>
-                <div className="decide-status small" role="status">
+                <div className="decide-status small" role="status" data-place={LW.samePlace}>
                   <PlaceNote by={gate.refused} />
                   {save.isPending ? (
                     save.variables.body.verdict ? (

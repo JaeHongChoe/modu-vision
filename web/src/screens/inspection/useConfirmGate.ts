@@ -213,7 +213,6 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   const takes = useCallback((act: string) => {
     const by = lastAct.refuses(act);
     setRefused(by);
-    if (by) setEarly(false);
     return by === null;
   }, []);
   /** 확정 키를 눌렀다: 받으면 입력을 묶은 표, 아니면 null */

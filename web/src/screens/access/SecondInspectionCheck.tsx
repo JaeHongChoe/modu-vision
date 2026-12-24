@@ -20,6 +20,7 @@ import { PlaceNote } from '../inspection/PlaceNote';
 import {
   acted,
   confirmButtonHandlers,
+  kindAct,
   useConfirmGuard,
   usePendingPass,
 } from '../inspection/useConfirmGate';
@@ -59,6 +60,16 @@ export const recordsReject = (item: Pick<QueueItem, 'decision' | 'sorting'>, cho
   (!item.sorting &&
     ((choice === 'agree' && item.decision === 'NG') ||
       (choice === 'disagree' && item.decision === 'OK')));
+
+/**
+ * 누름이 기록하는 일 (useConfirmGate의 acted). 직접 고른 판정과 동의는 기록하는 판정이 같으면 같은 일이고, 첫 합격에 대한
+ * 동의와 첫 불합격에 대한 동의는 다른 일이다. 다른 의견은 첫 확인의 '다른 의견으로 기록'과 같은 일이다: 합격을 기록하지 않는다.
+ */
+export const answerAct = (item: Pick<QueueItem, 'decision' | 'sorting'>, choice: Choice) => {
+  if (choice === 'disagree') return 'dispute';
+  if (choice !== 'agree') return choice;
+  return item.sorting ? kindAct(item.decision ?? '') : (item.decision ?? '');
+};
 
 const photoOf = (projectId: string, item: QueueItem) => {
   const id = Number(target(projectId, item)?.state.photoId);
@@ -301,7 +312,7 @@ export function SecondInspectionCheck({
       }
       setArmed(false);
       sending.current = true;
-      acted(choice);
+      acted(answerAct(item, choice));
       save.mutate(
         { choice, visibleMs: shownFor(token.visibleMs) },
         {
@@ -461,7 +472,7 @@ export function SecondInspectionCheck({
                 }
                 {...confirmButtonHandlers(guard, photo, (token) => act(choice, token), {
                   reject,
-                  act: choice,
+                  act: answerAct(item, choice),
                 })}
               >
                 {label} <kbd aria-hidden="true">{key}</kbd>
@@ -479,15 +490,14 @@ export function SecondInspectionCheck({
             )}
           />
         )}
-        <p className="small muted check-status" role="status">
+        <p className="small muted check-status" role="status" data-place={LW.samePlace}>
+          <PlaceNote by={refused} />
           {save.isPending ? (
-            M.saving
-          ) : refused ? (
-            <PlaceNote by={refused} />
+            <span>{M.saving}</span>
           ) : guard?.covered ? (
-            LW.notInView
+            <span>{LW.notInView}</span>
           ) : guard?.early ? (
-            M.tooEarly
+            <span>{M.tooEarly}</span>
           ) : null}
         </p>
         {release.error && <FormError>{release.error.message}</FormError>}

@@ -169,51 +169,180 @@ test('되돌리기도 기록이다: 그 자리의 판정은 받지 않고, 키�
   await expect(p.last).toContainText(`${now} · 불합격`);
 });
 
-for (const [width, height] of SCREENS)
+/** 위아래로 쌓은 배치의 창: 확정 단추 아래에 안내와 되돌리기가 있다 */
+const STACKED = [
+  [1000, 900],
+  [820, 1180],
+  [420, 800],
+] as const;
+
+for (const [width, height] of STACKED)
+  test(`${width}×${height}: 위아래로 쌓은 배치에서도 안내가 나올 때 단추가 움직이지 않는다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await startRun(page, '&record=auto-pass-open');
+    const p = parts(page);
+    for (let i = 0; i < 20 && !(await p.reject.isVisible()); i++) await page.keyboard.press(']');
+    await ready(page);
+    await p.reject.scrollIntoViewIfNeeded();
+    const spot = await middle(page, '불합격으로 확정');
+    const first = await p.heading.innerText();
+    await page.mouse.click(...spot);
+    await expect(p.last).toContainText(`${first} · 불합격`);
+    await page.addStyleTag({ content: SWAPPED });
+    await ready(page);
+    expect(await under(page, spot)).toBe('합격으로 확정');
+    const next = await p.heading.innerText();
+    const before = await places(page);
+    expect(before.join()).toContain('확정 되돌리기');
+    await page.mouse.click(...spot);
+    await expect(p.status).toHaveText(LW.samePlace);
+    expect(await places(page)).toEqual(before);
+    await expect(p.heading).toHaveText(next);
+    // 옮긴 뒤에 받아 안내가 사라질 때도 그대로다 (합격은 한 번 더 누른다)
+    await page.mouse.move(spot[0] + 30, spot[1]);
+    await page.mouse.click(...spot);
+    await expect(page.locator('.place-note')).toHaveCount(0);
+  });
+
+/** 첫 확인에서 키로 차례대로 확정하고, 오늘에서 두 사람 확인을 맡아 연다. */
+async function openCheck(page: Page, scene: string, firsts: readonly ('f' | 'p')[]) {
+  await startRun(page, `&review=${scene}`);
+  const p = parts(page);
+  for (let i = 0; i < 20 && !(await p.reject.isVisible()); i++) await page.keyboard.press(']');
+  for (const key of firsts) {
+    await ready(page);
+    const no = await p.heading.innerText();
+    await page.keyboard.press(key);
+    const armed = page.locator('.decide-armed');
+    await expect(armed.or(p.last.getByText(`${no} · `))).toBeVisible();
+    if (await armed.count()) {
+      await ready(page);
+      await page.keyboard.press(key);
+    }
+    await expect(p.last).toContainText(`${no} · `);
+  }
+  await page.getByRole('link', { name: /^모두비전 오늘로/ }).click();
+  await page
+    .getByRole('button', { name: /두 사람 확인.*(맡고 확인 시작|계속 확인|확인 시작)/ })
+    .first()
+    .click();
+  const answers = page.locator('.check-dock .decide-buttons button');
+  await expect(answers.first()).toBeEnabled();
+  await expect(answers.nth(1)).toBeEnabled();
+  return { ...p, answers, note: page.locator('.check-status'), given: page.locator('.check-last') };
+}
+
+/** 지금 자리의 단추를 눌러 답을 기록한다. 한 번 더 눌러야 하는 합격은 같은 자리를 한 번 더 누른다. */
+async function answer(page: Page, spot: readonly [number, number]) {
+  const no = await page.locator('.review h2 .mono').innerText();
+  await page.mouse.click(...spot);
+  const armed = page.locator('.decide-armed');
+  const given = page.locator('.check-last').getByText(`${no} · `);
+  await expect(armed.or(given)).toBeVisible();
+  if (await armed.count()) {
+    await expect(page.locator('.check-dock .decide-buttons button:disabled')).toHaveCount(0);
+    await page.mouse.click(...spot);
+  }
+  await expect(given).toBeVisible();
+}
+
+for (const [width, height] of [...SCREENS, STACKED[0]])
   test(`${width}×${height}: 두 사람 확인에서도 답한 자리의 다른 답은 받지 않는다`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height });
-    await startRun(page, '&review=second-inspection');
-    const p = parts(page);
-    for (let i = 0; i < 20 && !(await p.reject.isVisible()); i++) await page.keyboard.press(']');
-    for (let i = 0; i < 3; i++) {
-      const no = await p.heading.innerText();
-      await p.reject.click();
-      await expect(p.last).toContainText(`${no} · `);
+    const p = await openCheck(page, 'second-inspection', ['f', 'f', 'f']);
+    const spot = await middle(page, /^F 불합격|^불합격/);
+    await answer(page, spot);
+    const swapped = await page.addStyleTag({ content: SWAPPED });
+    for (const now of ['합격', '불합격']) {
+      await ready(page);
+      await expect(p.answers.first()).toBeEnabled();
+      const next = await p.heading.innerText();
+      expect((await under(page, spot))!.replace(/[PF\s]/g, '')).toBe(now);
+      const before = await places(page);
+      expect(before.join()).toContain('되돌리기');
+      await page.mouse.click(...spot);
+      await expect(p.note).toHaveText(LW.samePlace);
+      await expect(page.locator('.decide-armed')).toHaveCount(0);
+      expect(await places(page)).toEqual(before);
+      await expect(p.heading).toHaveText(next);
+      if (now === '합격') {
+        await page.mouse.move(spot[0] + 30, spot[1]);
+        await answer(page, spot);
+        await swapped.evaluate((node) => (node as Element).remove());
+      } else {
+        // 포인터가 그 자리에 있어도 키는 받는다
+        await page.keyboard.press('f');
+        await expect(p.given).toContainText(`${next} · `);
+      }
     }
-    await page.getByRole('link', { name: /^모두비전 오늘로/ }).click();
-    await page
-      .getByRole('button', { name: /두 사람 확인.*(맡고 확인 시작|계속 확인|확인 시작)/ })
-      .first()
-      .click();
-    const answers = page.locator('.check-dock .decide-buttons button');
-    await expect(answers.first()).toBeEnabled();
-    await expect(answers.nth(1)).toBeEnabled();
-    const first = await p.heading.innerText();
-    const spot = await answers.nth(1).evaluate((node) => {
-      const b = node.getBoundingClientRect();
-      return [b.x + b.width / 2, b.y + b.height / 2] as const;
-    });
-    await page.mouse.click(...spot);
-    await expect(p.heading).not.toHaveText(first);
-    await page.addStyleTag({ content: SWAPPED });
-    await expect(answers.first()).toBeEnabled();
-    const next = await p.heading.innerText();
-    expect(await under(page, spot)).toContain('합격');
-    const before = await places(page);
-    await page.mouse.click(...spot);
-    await expect(page.locator('.check-status')).toHaveText(LW.samePlace);
-    await expect(page.locator('.decide-armed')).toHaveCount(0);
-    expect(await places(page)).toEqual(before);
-    await expect(p.heading).toHaveText(next);
-    await page.mouse.move(spot[0] + 30, spot[1]);
-    await page.mouse.click(...spot);
-    await expect(page.locator('.place-note')).toHaveCount(0);
-    await expect(
-      page.locator('.decide-armed').or(page.locator('.check-last', { hasText: next })),
-    ).toBeVisible();
   });
+
+for (const [scene, name] of [
+  ['second-inspection', /불합격/],
+  ['second-inspection-shown', /동의/],
+] as const)
+  test(`두 사람 확인(${scene}): 같은 판정을 기록하는 답은 옮기지 않고 석 장을 이어서 누른다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 668 });
+    const p = await openCheck(page, scene, ['f', 'f', 'f']);
+    const spot = await middle(page, name);
+    for (let i = 0; i < 3; i++) {
+      await expect(p.answers.first()).toBeEnabled();
+      await expect(p.answers.nth(1)).toBeEnabled();
+      await answer(page, spot);
+    }
+    await expect(page.getByText('이번에 3장을 확인했습니다.')).toBeVisible();
+    await expect(page.locator('.place-note')).toHaveCount(0);
+  });
+
+test('동의는 기록하는 판정의 일이다: 합격에 대한 동의와 불합격에 대한 동의가 바뀌면 받지 않는다', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1366, height: 668 });
+  const p = await openCheck(page, 'second-inspection-shown', ['f', 'p', 'f', 'p', 'f']);
+  const spot = await middle(page, /동의/);
+  const review = page.locator('.review');
+  const refused: string[] = [];
+  let last: { verdict: string; key: boolean } | null = null;
+  for (let i = 0; i < 5; i++) {
+    await ready(page);
+    await expect(p.answers.first()).toBeEnabled();
+    const no = await p.heading.innerText();
+    const verdict = /먼저 확정한 판정: (불?합격)/.exec(await review.innerText())![1]!;
+    if (last && !last.key && last.verdict !== verdict) {
+      await page.mouse.click(...spot);
+      await expect(p.note).toHaveText(LW.samePlace);
+      await expect(p.heading).toHaveText(no);
+      await expect(page.locator('.decide-armed')).toHaveCount(0);
+      refused.push(`${last.verdict} → ${verdict}`);
+    }
+    // 받지 않은 세 번째에는 포인터를 두고 키로 답한다: 그 뒤의 포인터는 앞 누름의 자리를 이어받지 않는다
+    const key = refused.length === 3;
+    if (key) {
+      await page.keyboard.press('a');
+      const armed = page.locator('.decide-armed');
+      await expect(armed.or(p.given.getByText(`${no} · `))).toBeVisible();
+      if (await armed.count()) {
+        await expect(page.locator('.check-dock .decide-buttons button:disabled')).toHaveCount(0);
+        await page.keyboard.press('a');
+      }
+      await expect(p.given).toContainText(`${no} · `);
+    } else {
+      if (last && !last.key && last.verdict !== verdict)
+        await page.mouse.move(spot[0] + 30, spot[1]);
+      await answer(page, spot);
+    }
+    last = { verdict, key };
+  }
+  expect(new Set(refused)).toEqual(new Set(['불합격 → 합격', '합격 → 불합격']));
+  await expect(page.getByText('이번에 5장을 확인했습니다.')).toBeVisible();
+});
 
 test('이견 정리: 다른 의견을 기록한 자리에 정리 단추가 놓여도 받지 않는다', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 980 });

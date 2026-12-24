@@ -1192,7 +1192,7 @@ export function ReviewMode({
                   })}
                 </div>
               )}
-              <div className="decide-status small" role="status">
+              <div className="decide-status small" role="status" data-place={LW.samePlace}>
                 <PlaceNote by={confirmGate.refused} />
                 {confirmGate.covered && rowPending && imageReady ? (
                   <span className="muted">{LW.notInView}</span>

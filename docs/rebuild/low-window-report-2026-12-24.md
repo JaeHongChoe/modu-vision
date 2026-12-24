@@ -1,6 +1,6 @@
 # Report: the whole photo and the verdict buttons in view together (branch `fx-lowwindow-1`, 2026-12-24)
 
-Rows S169, S166, S205, S219, S236, S237 and the room for S170. Base: `fx-secondcheck-1` at `483f32f8d` with `fx-stage-1` at `7991e488d` merged into it (`6685ce68d`); "before" below means that merge. After my work both branches were merged again, each with a merge commit of its own and without a conflict: the stage at `fafbafe41`, then the second check at `4c1eb8729`. The first review sent `52e7a9cae` back for one point (section 1). The head of the code is `8a9405dee`; this report follows it.
+Rows S169, S166, S205, S219, S236, S237 and the room for S170. Base: `fx-secondcheck-1` at `483f32f8d` with `fx-stage-1` at `7991e488d` merged into it (`6685ce68d`); "before" below means that merge. After my work both branches were merged again, each with a merge commit of its own and without a conflict: the stage at `fafbafe41`, then the second check at `4c1eb8729`. The first review sent `52e7a9cae` back for one point (section 1). The second round ended at the code `8a9405dee`. The third round gives the whole class one rule in the gate (section 11); its code is `839be065d`, and this report follows it. Line numbers in sections 2 and 7 are those of `8a9405dee` unless section 11 is named.
 
 A person who passes a part must have had the whole photo in front of them, and the button they press must not move under their hand. Before this branch a pass was taken while half of the photo was off the screen, in a window of 911x412 the verdict buttons were not on the screen at all, and the buttons moved when the text above them had another number of lines.
 
@@ -131,10 +131,10 @@ The helper is not mine. Below 1180 px it brings a dimming layer over the whole p
 - **A photo opened from the evidence of automatic passes**: looked at, right.
 - **The read-only photo page** (`ProjectRoute.tsx`) has no verdict buttons. Its column scrolls as before, and the photo has the new height. Looked at on a temporary team server, right.
 - **Narrow windows** (below 1061 px and higher than 600 px): photo and column stay one above the other. The verdict buttons now come directly under the photo; at 420x800 they are 171 px higher than before, at 1024x668 258 px. The size of the photo's box is unchanged.
-- **Reviews by kinds**: looked at with 4 and 12 buttons. All 12 are in view at 1366x668. At 911x412 eight are in view and the group scrolls. What the new test found with 4 and 12 kinds: no other button touches the place of the pass. It measures the group in the shape of a review by kinds on an ordinary photo, because the invented data have no such review that can be run. Three things it does not forbid:
-  - With 12 kinds at 911x412 the group starts at its top on every photo, so after scrolling the same spot can be another kind (F1 of the examiner; by reading, and the column before did the same).
+- **Reviews by kinds**: looked at with 4 and 12 buttons. All 12 are in view at 1366x668. At 911x412 eight are in view and the group scrolls. What the new test found with 4 and 12 kinds: no other button touches the place of the pass. It measures the group in the shape of a review by kinds on an ordinary photo, because the invented data had no such review that could be run. The invented data have one now (`?review=kinds-4`, `kinds-12`), which section 11 uses. Three things this test does not forbid:
+  - With 12 kinds at 911x412 the group started at its top on every photo, so after scrolling the same spot was another kind (F1 of the examiner). Pressed and seen in the third round: the offset went from 108 px to 0. **Repaired**, section 11.
   - With 12 kinds the rows are squeezed at some heights: at 1366x768 they touch, and at 1536x864 two neighbours overlap by 3 px where one name needs two lines.
-  - **In a review by kinds "불합격으로 마감" lies on one of the kinds**, because the kinds fill the whole width. A second press on the spot could then record that kind for the next photo. This is by reading and by the boxes, not pressed. See section 10.
+  - **In a review by kinds "불합격으로 마감" lies on one of the kinds**, because the kinds fill the whole width. A second press on the spot could then record that kind for the next photo. Pressed in the third round. **The button still lies there; the press is not taken**, section 11.
 - **The box and area editors** use `useFitHeight` too. They do not set `--fit-floor`, so their height is calculated as before; their tests ran.
 
 ## 6. Existing tests that expect something else now
@@ -171,6 +171,8 @@ Files that only my branch changes: `confirmGate.ts`, `useFitHeight.ts`, their te
 - A new button in the side column is checked by `low-window.spec:450`, `:516` and `:569` only in the states these tests open. A new state needs a line there.
 
 **The manual, `docs/manual/inspector.md` line 96, is wrong now** and waits for the merge, because many branches change that file. It says "사진 칸은 화면에 남은 높이를 채웁니다. 오른쪽 칸이 길면 그 안에서 아래로 내려 사유와 단추를 확인합니다. 키 목록은 `?`로 엽니다." Proposed: "사진 칸은 화면에 남은 높이를 채웁니다. 확정 단추는 오른쪽 칸의 아래 끝에 늘 보이고, 그 위의 설명이 길면 그 안에서 아래로 내려 읽습니다. 합격은 사진 칸 전체가 화면에 보일 때만 받습니다. 불합격은 사진의 일부만 보여도 받습니다. 키 목록은 `?`로 엽니다." In a window below 1061 px that is higher than 600 px the buttons are under the photo instead.
+
+**The third round** (the rule of section 11) has its merge notes in section 11, under "For the merges".
 
 ## 8. What ran
 
@@ -234,7 +236,6 @@ Pictures on the development server, with the invented data, at the six windows: 
 
 ## 10. Left open
 
-- **Closing a photo in a review by kinds**: the button lies on a kind (section 5). An own place needs room above the group, which twelve kinds do not leave in a low window. I did not change it; it needs a decision.
 - **Many marked areas.** Two areas are wholly in view at every window. By calculation three fit at 1366x768 when their states need two lines; beyond that the list of areas scrolls. The same holds for more than eight kinds at 911x412.
 - **Narrow windows that are not among the six** need scrolling in some cases before the whole photo is in view, for example a phone in upright position with a notice above the photo. The page says why the pass is refused.
 - **Settlement on the line review page in a low window**: the form is reached by scrolling the column; its verdict buttons stay in view. I did not look at this case.
@@ -243,3 +244,92 @@ Pictures on the development server, with the invented data, at the six windows: 
 **Left for later:** the entry `notInView` in `web/src/messages.review.ts` ("사진의 절반 이상이 보여야 …") has no user any more and can be removed. I left the file alone because many branches change it.
 
 `CONTRIBUTING.md` was followed. The file `AGENTS.md` named in the task is not in this tree.
+
+## 11. Third round: a press at the place of the last recorded act
+
+### The rule as built
+
+A press with the pointer on a control that records or takes back is not taken when all three hold:
+
+1. the last act recorded or taken back in this window was made with the pointer;
+2. the pointer has not left the place of that press: a mouse or a pen has not been more than 8 px away since then, a touch lies within 24 px of it;
+3. the control is another act.
+
+With a mouse or a pen only a move ends it, never time and never the number of presses; having been away once is enough, also when the pointer comes back. With touch the press is taken once the sentence has stood in view for `QUESTION_READ_MS`; "in view" is measured in the browser (`IntersectionObserver`), so a sentence below the edge of the window does not count. Keys, Enter on a button and presses of assistive technology have no place and are taken. A press that only arms a button does not count as an act.
+
+It lives in `confirmGate.ts` (`LastAct`, without React) and `useConfirmGate.ts` (one instance for the window, because every photo and page has a gate of its own). `confirmButtonHandlers` now requires the name of the act by its type, so a new verdict button cannot forget it. Other controls ask `takes(act)`. The page calls `acted(act)` where it sends the record.
+
+- **`QUESTION_READ_MS`** is not in the tree I am built on. It exists on `fx-labeledit-1` (`web/src/components/useReducedPhoto.tsx:12`, 1000 ms). I defined it with the same value beside `MIN_DWELL_MS`; the two must become one at the merge.
+- **An act counts when it is sent**, not when the server has answered. If the server refuses, the place still belongs to that act until the pointer moves.
+- **A touch that was taken after the wait** makes the place free for that control. Otherwise the second press of a pass that asks twice would be refused again, without end.
+- **A refused press takes back the armed state** of a pass. Otherwise the armed pass would wait behind another sentence.
+- **Agreement** ("동의") is one act by the name of the control, as the task lists it, although it stands for a pass on one photo and a reject on the next. Three agreements in a row stay fast. Whether that should differ is a decision, not a fault I can prove.
+
+The sentences are in `messages.lowwindow.ts`. For touch the sentence does not speak of moving the pointer: "… 단추를 확인한 뒤 다시 누르십시오." The approval card speaks of the request: "방금 누른 단추와 다른 단추가 …".
+
+### The five pages
+
+| Page | Has the rule | Controls | Where the sentence stands |
+| --- | --- | --- | --- |
+| First review (`ReviewMode.tsx`, `CarryPanel.tsx`) | yes | both verdicts, every kind, "불합격으로 마감", "확정 되돌리기" and "다른 의견으로 기록" at both places, confirming and dismissing a marked area | `.decide-status` |
+| Second check (`SecondInspectionCheck.tsx`) | yes | both answers in both forms, "되돌리기" | `.check-status`; at the end of the check below the line of the last answer |
+| Settlement (`SettlePanel.tsx`) | yes | settling as pass and as reject, "이견 정리 되돌리기" | `.decide-status` of the page it stands on |
+| Line review (`LineReview.tsx`) | yes | both verdicts, "확정 되돌리기", the settlement | `.decide-status` |
+| Assistant's timeline (`RunTimeline.tsx`) | yes | approving and rejecting a request. Two approvals that record different verdicts are different acts; approvals of requests without a verdict are the same act | below the two buttons |
+
+Buttons that record no verdict and take none back are not part of it: next photo, close, "맡기 해제", to today.
+
+**F1**: the group of kinds keeps its scroll offset from photo to photo and across a photo without kinds, while the list of kinds is the same.
+
+### Tests
+
+- **Unit**, `confirmGate.test.ts`, 9 new: all three conditions refuse, five times and minutes apart, for mouse and pen; any two of them do not; a move of 8 px does not end it, 9 px does, also after coming back; a drag; keys and assistive technology; arming; touch before and after the reading time, with the sentence out of view in between, and 24 against 25 px.
+- **Browser**, `web/e2e/same-place.spec.ts`, 11 tests, new:
+  - closing with "불합격으로 마감" put back over the pass, four more presses a second apart, at 1366x668 and 1920x980: no verdict, the sentence each time, no button moves, 8 px is still the same place, after 30 px the pass is taken;
+  - the same reject on three photos without moving: three records;
+  - after an undo a verdict at its place is refused, and the key `F` is taken;
+  - the second check with the two answers exchanged, at both sizes;
+  - settling at the place where a different opinion was recorded, as pass and as reject;
+  - a review by four kinds: closing, then the same spot, without any added style;
+  - a review by twelve kinds at 911x412: the same spot is the same kind on three photos and after a photo without kinds;
+  - touch: refused, refused again at once, taken after the reading time; elsewhere taken at once;
+  - the approval card, with the sentence wholly in view.
+- **Team server**, `web/e2e-team/line-review.spec.ts`: one inserted block, the undo put over the verdict just pressed.
+- `low-window.spec:450`, `:516` and `:569` are unchanged.
+
+**Seen to fail on the code before this round** (`d57874340`, with only the invented review by kinds and the sentences copied in): 10 of the 11 fail; the one that passes is the fast way. In the closing test the four presses recorded the next photo: "No. 20 · 합격으로 확정해 서버에 기록했습니다.", at both sizes. In the twelve kinds the offset is 0 instead of 108. The settlement test first failed there at a mistake of its own; corrected and run again on the old code, it fails for the missing refusal.
+
+### What ran
+
+Nothing ran on the Mac. `839be065d` differs from `42fe522f6` only in the approval card's sentence (scrolled into view) and its test.
+
+| Where | What | Code | Result |
+| --- | --- | --- | --- |
+| Hosted, run 51504181605 | browser specs `low-window`, `review-claude-guard`, `review-state`, `work-layout`, `second-check`, `review-steady`, `same-place` | `839be065d` | 91 passed, 0 failed |
+| Hosted, run 51505913910 | types, style check, unit tests, build | `839be065d` | passed |
+| Hosted, run 51506457798 | real backend: `line-confirm-click`, `line-review`, `operation`, `review-pace`, `review-state`, `viewer`, `work-layout` | `839be065d` | 19 passed, 0 failed |
+| Development server | team server: `line-review`, `second-check`, `second-check-undo`, `review-claude-guard` | `839be065d` | 6 passed |
+| Development server | `same-place`, `assistant-local`; all unit tests; `tsc`, `eslint` | the content of `839be065d` | 21 passed; 2208 passed; no error |
+| Development server | `low-window`, `same-place`, `second-check`, `review-state` | `42fe522f6` | 56 passed |
+| Development server | 27 other browser specs, among them every other one that presses a verdict or opens the photo-by-photo review except `manual-capture`, which was not run | `42fe522f6` | 267 passed, 0 failed, 18 skipped |
+| Hosted, run 51502003054 | types, style check, unit tests, build | `42fe522f6` | passed |
+
+The full hosted browser run was not repeated in this round. The review by kinds in the browser tests uses the invented data, not the real backend.
+
+### What I looked at
+
+The sentence at full size at 1366x768 and 1920x1080 in the first review and in the second check, and the side column at 1366x668 and 911x412. It is wholly in view, three lines (two at 911x412), above the line of the last record. A script compared the boxes of all buttons of the column before and after the refusal at 1366x768, 1366x668, 1920x1080, 1920x980 and 911x412: none moves. In the stacked layout (1000x900) the verdict buttons stay, and what is below the sentence moves down: "확정 되돌리기" by 28 px, in the second check "되돌리기" by 32 px. The other refusals there do the same. I also looked at the line review at 820x700 with the undo laid over the verdict: right. On the approval card the picture showed that the sentence can lie below the edge of the assistant's panel. It is now scrolled into view there, which can move the card's buttons by the height of the sentence; the test checks that it is wholly in view, and I did not take that picture again.
+
+### For the merges
+
+**Lines of `useConfirmGate.ts` to keep** (at `839be065d`): the instance and its four listeners with `acted`, `kindAct` and `placeNoteShown` (`:21-42`), `PointedPress` (`:83-86`), the state `refused` (`:107`) and its reset when the photo changes, `takes` (`:213`), `takes(kind.act)` in `point` (`:234`), clearing it in `press`, `refused` and `takes` in the returned object (`:248-256`), and `kind: PointedPress` without a question mark in `confirmButtonHandlers` (`:308`). If a merge makes `kind` optional again, a button without the rule passes the type check.
+
+**Trial merges with today's heads:** `fx-stagepages-1` conflicts in `useConfirmGate.ts` (import), `ReviewMode.tsx`, `SecondInspectionCheck.tsx` and `LineReview.tsx`; `fx-undokeys-1` (`0cd99977f`) in `ReviewMode.tsx` and `SecondInspectionCheck.tsx`; `fx-labeledit-1` in no file.
+
+- **`fx-undokeys-1`.** The two protect against different things and both are needed. `onePress` drops the second click of a double click and a held Enter; its `undoWaits` and `closedUntil` wait for the photo after an undo. Neither knows the place, and this rule knows no time. In `ReviewMode.tsx` both undo buttons become `{...onePress(() => pressUndo(row))}` and `{...onePress(() => pressUndo(last.row))}`. In its new `undoOrDispute` the line `acted(undoAct(target))` goes after `if (!undo(target)) return false;`, not on the ways that return earlier (waiting, arming). The key `Z` goes on calling `undoOrDispute` directly. An undo there opens the photo it was for, so its verdict buttons can come under the pointer: that is the case the rule refuses.
+- **`fx-stagepages-1`.** The first press that `useSeenPass` answers with `ask: true` records nothing: `acted` belongs after that return, directly before `record(…, pressed.seen)`, `save.mutate` and `onSettle`. The second press of the same button is the same act and is taken. `passNotice` keeps its place; `<PlaceNote>` stands before it as the first child of `.decide-status`. The effect that disarms on `refused` has to stay, or the sentence of the armed pass and this one stand together.
+- **`fx-labeledit-1`.** Merges without a conflict and then holds `QUESTION_READ_MS` twice. Let `useReducedPhoto.tsx` import it from `confirmGate.ts`, as it does with `MIN_DWELL_MS`.
+- **`rc-perf-1`, `rc-explain-1`**, closure form: keep `guard.point(rowKey, { reject: true, act: 'closure' })` and `acted('closure')`.
+- A new control that records or takes back a verdict needs `takes` and `acted`. For buttons that do not use `confirmButtonHandlers` nothing forces this.
+
+My hunks in the callers: `ReviewMode.tsx` `:91-116`, `:223`, `:434`, `:477-484`, `:562`, `:1101-1103`, `:1125`, `:1185`, `:1196`, `:1246`, `:1273`, `:1347`, `:1378`; `CarryPanel.tsx` `:76-112`; `SettlePanel.tsx` `:35-46`, `:96-142`, `:205-241`, `:293`; `LineReview.tsx` `:30`, `:159-191`, `:447-457`, `:516`; `SecondInspectionCheck.tsx` `:141-144`, `:291-304`, `:373-401`, `:464-486`; `RunTimeline.tsx` `:672`, `:704`, `:805-829`. In `workscreen.css` the block on `.place-note`. In the invented data `inspection.ts` and `index.ts` (`?review=kinds-N`); without that word nothing changes.

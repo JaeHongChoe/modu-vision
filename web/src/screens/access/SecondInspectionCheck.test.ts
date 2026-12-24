@@ -4,6 +4,7 @@ import { limitedHome } from '../../messages.team';
 import { queue } from '../../messages.access';
 import { firstDecision, openingRun, target } from './TodayQueue';
 import {
+  answerAct,
   isInspectionCheck,
   nextCheck,
   checkCount,
@@ -54,6 +55,19 @@ describe('두 사람 확인의 답', () => {
     expect(recordsPass({ decision: 'OK', sorting: true }, 'agree')).toBe(false);
     for (const choice of ['NG', 'disagree'] as const)
       expect(recordsPass({ decision: 'OK' }, choice)).toBe(false);
+  });
+  it('동의는 기록하는 판정의 일이고, 다른 의견은 늘 한 가지 일이다', () => {
+    const pass = { decision: 'OK' };
+    const reject = { decision: 'NG' };
+    expect(answerAct(pass, 'agree')).toBe(answerAct({ decision: undefined }, 'OK'));
+    expect(answerAct(reject, 'agree')).toBe(answerAct({ decision: undefined }, 'NG'));
+    expect(answerAct(pass, 'agree')).not.toBe(answerAct(reject, 'agree'));
+    expect(answerAct(pass, 'disagree')).toBe('dispute');
+    expect(answerAct(reject, 'disagree')).toBe('dispute');
+    // 종류를 고르는 검사: 종류의 이름이 OK여도 합격과 섞이지 않는다
+    const kind = (decision: string) => answerAct({ decision, sorting: true }, 'agree');
+    expect(kind('긁힘')).not.toBe(kind('찍힘'));
+    expect(kind('OK')).not.toBe('OK');
   });
   it('방금 기록한 답은 사진 번호와 본인의 답만 말한다', () => {
     const lines = (['OK', 'NG', 'agree', 'disagree'] as const).map((choice) =>
