@@ -2401,6 +2401,18 @@ function roleChange(tool: string, target: ServerEvent['target']) {
   );
 }
 
+it('아무것도 바뀌지 않는 카드는 되돌리기 어렵다고 말하지 않는다', () => {
+  const card = (missRateTarget: number) =>
+    roleChange('patch_project', {
+      project_id: 'demo',
+      missRateTarget,
+      previousProject: { missRateTarget: 0.05 },
+    });
+  expect(card(0.05)).toContain('목표 미검률 · 5% · 현재 설정과 같습니다.');
+  expect(card(0.05)).not.toContain('되돌리기 어려울 수 있습니다');
+  expect(card(0.04)).toContain('되돌리기 어려울 수 있습니다');
+});
+
 it('평가 결과가 카드에 없으면 운영 모델 지정을 승인할 수 없다', () => {
   const lines = [
     '지금 운영 모델 · 없음',

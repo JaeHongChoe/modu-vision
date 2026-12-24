@@ -295,6 +295,7 @@ test('도우미에서 누른 키는 뒤의 화면에서 판정을 기록하거�
     await test.step('두 사람 확인', async () => {
       await two.goto('/');
       await two
+        .getByRole('region', { name: '재검 확인' })
         .locator('.queue-row', { hasText: '키 확인' })
         .filter({ hasText: '두 사람 확인' })
         .getByRole('button', { name: /맡고 확인 시작/ })

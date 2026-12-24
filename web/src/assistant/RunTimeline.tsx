@@ -685,6 +685,9 @@ function Approval({
     approvalPreview(item, props.project, person);
   const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
   const summary = warning ? [] : (lines ?? describeApproval(item, props.timeline, person));
+  // 모든 값이 지금과 같으면 되돌릴 것도 없다.
+  const changesNothing =
+    summary.length > 0 && summary.every((line) => line.endsWith(L.settingsChange.same));
   const Targets = item.tool === 'purge_excluded' ? ExcludedTargets : ApprovalTargets;
   const projectEdit = item.tool === 'patch_project';
   const prompt = item.tool === 'cancel_job' ? L.jobApproval.ask : item.text;
@@ -793,6 +796,7 @@ function Approval({
           )}
           {!verification &&
             !warning &&
+            !changesNothing &&
             item.recoverable !== false &&
             !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
               <p className="tl-note">{M.approval.lead}</p>

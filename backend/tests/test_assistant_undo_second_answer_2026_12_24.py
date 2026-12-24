@@ -1,5 +1,7 @@
 """두 번째 사람이 본인의 답을 도우미로 되돌립니다. 카드가 말한 기록과 서버가 남긴 기록이 같아야 합니다."""
 
+from contextlib import contextmanager
+
 import pytest
 from httpx import Cookies
 
@@ -88,15 +90,25 @@ class Second:
 
 @pytest.fixture
 def sent(monkeypatch):
-    """What each undo that reached the server to be stored said it expects to record. The card itself only asks what the
-    undo would let count as passed (``pass_releases.asking``)."""
-    said, ask = [], review_claims.require_records
+    """What each undo said it expects to record, once for each time it was stored. The question what would count as passed
+    (``pass_releases``) makes the same writes and takes them back: for the card, and again before an approved undo."""
+    said, tried, ask, taken_back = [], [], review_claims.require_records, pass_releases._taken_back
+
+    @contextmanager
+    def trying(db):
+        tried.append(True)
+        try:
+            with taken_back(db):
+                yield
+        finally:
+            tried.pop()
 
     def records(expected, kind):
-        if not pass_releases.only_asked():
+        if not tried and not pass_releases.only_asked():
             said.append(expected)
         return ask(expected, kind)
 
+    monkeypatch.setattr(pass_releases, "_taken_back", trying)
     monkeypatch.setattr(review_claims, "require_records", records)
     return said
 

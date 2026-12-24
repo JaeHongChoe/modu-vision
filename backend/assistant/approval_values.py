@@ -45,7 +45,6 @@ APPLIED_DEFAULTS = {
     "patch_photo": frozenset({"body"}),
     "put_region_draft": frozenset({"body.draft"}),
     "review_action": frozenset({"body"}),
-    "review_inspection": frozenset({"body"}),
     "review_prelabel": frozenset({"body"}),
     "search_models": frozenset({"body", "body.candidates[].synthesis"}),
     "send_candidate": frozenset({"body"}),

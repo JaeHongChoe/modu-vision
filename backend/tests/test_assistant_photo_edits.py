@@ -392,7 +392,8 @@ def test_a_detection_box_class_change_waits_for_approval(session):
 
 
 @pytest.mark.parametrize("method", ["patch_photo", "bulk_move"])
-def test_assistant_missed_defect_requires_and_records_the_approved_reason(session, two_photos, method):
+def test_assistant_missed_defect_is_corrected_on_its_page_only(session, two_photos, method):
+    """Whatever reason the request holds: the page asks a person for it (``own_page.missed_defects``)."""
     from backend.api.v2 import store
     from backend.tests.test_crosscheck_verdict import project_of
 
@@ -419,15 +420,8 @@ def test_assistant_missed_defect_requires_and_records_the_approved_reason(sessio
             ("final", {"text": "이름표를 변경했습니다."}),
         ], project=project)
         view = wait(client, rid, "failed", "approval", "done")
+        end = view["events"][-1]
+        assert view["state"] == "failed" and (end["status"], end["code"]) == (409, "assistant_missed_defect"), end
+        assert "사유" in end["text"] and not any(event["type"] == "approval" for event in view["events"])
         assert current(client, project)[ids[-1]] == ("NG", 1)
-        if not supplied:
-            assert view["state"] == "failed" and view["events"][-1]["status"] == 422
-            assert "사유" in view["events"][-1]["text"]
-            assert not any(event["type"] == "approval" for event in view["events"])
-            continue
-        card = view["events"][-1]
-        assert card["target"]["classChange"]["reason"] == reason
-        respond(client, rid, "approval", card, approve=True)
-        assert wait(client, rid, "done", "failed")["state"] == "done"
-        photo = store.read_state(directory)["photos"][ids[-1]]
-        assert photo["label"] == "OK" and photo["labelCorrections"][-1]["reason"] == reason
+        assert not store.read_state(directory)["photos"][ids[-1]].get("labelCorrections")
