@@ -490,10 +490,13 @@ def require_opening(root):
 def inspections_again(app, project):
     """In each round of the follow-up loop. An inspection whose file does not open is waited for once, and counts as
     unreadable from the second round on: its pass files leave the pass folder. One whose file can be read again is compared
-    with the ledger and resumes like at a start, and its pass files go back when their passes stand."""
+    with the ledger and resumes like at a start, and its pass files go back when their passes stand. Its worker needs the
+    whole record of the project, as ``inspection.start_project`` loads it: while that cannot be loaded the inspection waits."""
+    from backend.api.routes_project import _load_project_unfenced
+
     from . import carried, inspection, live_copies
 
-    key, home, back = _key(project), inspection.home(project), []
+    key, home, back, whole = _key(project), inspection.home(project), [], None
     met = {root.name: exc for root in (home.glob("[!.]*") if home.is_dir() and not home.is_symlink() else ())
            if not root.is_symlink() and (exc := does_not_open(root))}
     with _guard:
@@ -506,8 +509,13 @@ def inspections_again(app, project):
         for run, exc in new.items():
             if run not in deleted:
                 inspection_unreadable(project, run, exc)
+    if known or waiting:
+        with logged(key, "The inspections of the project cannot be resumed yet"):
+            loaded = _load_project_unfenced(Path(project["project_dir"]))
+            settings(loaded)
+            whole = loaded
     for run in known | set(waiting):
-        if run not in met and _reads_again(home / run, closed_before=run in waiting):
+        if whole and run not in met and _reads_again(home / run, closed_before=run in waiting):
             back.append(run)
     late = {}
     with _guard:
@@ -529,7 +537,7 @@ def inspections_again(app, project):
         for run in back:
             carried.ask_again(store.v2_dir(project), run)
         live_copies.starting(project)
-        inspection.resume_inspections(app, inspection.project_request(app, project), project)
+        inspection.resume_inspections(app, inspection.project_request(app, whole), whole)
 
 
 def _reads_again(root, *, closed_before):

@@ -253,6 +253,69 @@ def test_a_return_waits_for_an_inspection_that_does_not_open(plant, told, by_han
     by_hand.gate.open = True
 
 
+@pytest.mark.parametrize("lost", (False, True), ids=("the inspection alone", "the project file as well"))
+@pytest.mark.parametrize("live", (True, False), ids=("a live inspection", "an inspection the stop left unfinished"))
+def test_an_inspection_whose_file_opens_again_after_a_start_goes_on(plant, monkeypatch, live, lost):  # noqa: F811
+    """R218: nobody does anything for it. ``lost``: the project file says no more than which project it is for some rounds,
+    when the inspection is back: the inspection waits for that too, and is not closed as failed."""
+    odd, client, backs, judged = plant.odd, plant.client, [], []
+    names = ("one.png", "two.png", "three.png")
+
+    def answer_of(name):
+        judged.append(name)
+        if name == names[0]:   # the service stops while the model looks at the first photo
+            assert plant.app.state.inspection_shutdown.wait(30)
+        return dict(prediction="OK", confidence=.99, verdict="REVIEW", heldModelGood=True)
+
+    def records():
+        with decision_records.connection(store.v2_dir(odd.project)) as db:
+            return db.execute("select id from mes.decisions where id like ? order by id", (name + "-%",)).fetchall()
+
+    if live:
+        run = odd.watch
+    else:
+        stand_in(monkeypatch, answer_of)
+        sent = client.post(odd.base + "/models/model/inspections/upload",
+                           files=[("files", (one, shade(100 + 10 * at), "image/png")) for at, one in enumerate(names)])
+        run = odd.base + "/inspections/" + sent.raise_for_status().json()["id"]
+        until(lambda: judged, 30)
+    name, manifest = run_id(run), odd.settings.parent.parent / "project.json"
+    plant.restarted(lambda: backs.append(a_folder(inspection.home(odd.project) / name / "run.sqlite")))
+    kept = manifest.read_bytes()
+    try:
+        until(lambda: name in unstarted.unreadable_inspections(odd.project), 60)
+        shown = plant.stopped(odd, unstarted.INSPECTIONS)[0]
+        assert shown["inspections"] == [name] and client.get(run).status_code == 503
+        if live:   # it comes while the file cannot be read
+            (plant.place / "cam1" / "meanwhile.png").write_bytes(shade(90))
+        assert judged == ([] if live else [names[0]]) and inspection.ledger().get(name).state == "running"
+        if lost:
+            manifest.write_text(json.dumps({key: json.loads(kept)[key] for key in ("id", "task")}), encoding="utf-8")
+    finally:
+        backs[0]()
+    if lost:
+        time.sleep(3)   # some rounds
+        saw = dict(unreadable=list(unstarted.unreadable_inspections(odd.project)), state=inspection.ledger().get(name).state)
+        manifest.write_bytes(kept)
+        assert saw == dict(unreadable=[name], state="running")
+    until(lambda: name not in unstarted.unreadable_inspections(odd.project), 60)
+    # A list of the inspections would start the worker by itself: none is asked for before this inspection went on.
+    file, count = inspection.home(odd.project) / name / "run.sqlite", 2 if live else 3
+
+    def done():
+        with closing(sqlite3.connect(file)) as db:
+            return db.execute("select count(*) from photos where result is not null").fetchone()[0] == count
+
+    until(done, 30)
+    if live:
+        plant.sees(odd, "later")
+        assert client.get(run).json().get("stopReason") is None and len(records()) == 3
+    else:
+        until(lambda: inspection.ledger().get(name).state == "completed", 30)
+        assert judged == list(names) and len(records()) == 3 and client.get(run).json()["processed"] == 3
+    assert stopped_now(plant, odd) is None
+
+
 @pytest.mark.parametrize("words, waits", (
     ("database is locked", True), ("database table is busy", True), ("database or disk is full", True),
     ("unable to open database file", False), ("disk I/O error", False), ("attempt to write a readonly database", False)))
