@@ -28,6 +28,12 @@ HISTORY = """create table if not exists decisions(
     actor text, at text, primary key(pid, revision))"""
 
 
+def kept(alias, path):
+    """SQL for what an action kept in ``decision_actions`` (``alias``) says at ``path``. One that is no JSON says nothing,
+    and ends no question about the other rows."""
+    return f"case when json_valid({alias}.body) then json_extract({alias}.body,'$.{path}') end"
+
+
 def schema(db):
     db.execute(HISTORY)
     db.execute(ACTIONS)

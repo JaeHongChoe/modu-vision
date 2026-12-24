@@ -427,6 +427,76 @@ def test_an_action_that_is_no_json_does_not_end_the_list_of_photos(reviewers):  
         ("NG", True, None), ("OK", False, None), (None, True, None)]
 
 
+def listed(api, run):
+    return {row["id"]: row for row in api.get(run + "/photos").raise_for_status().json()["items"]}
+
+
+NOBODY_READS = ["{", json.dumps(dict(verdict="OK"))]   # no JSON, and an action that says no kind
+
+
+@pytest.mark.parametrize("body", NOBODY_READS)
+@pytest.mark.parametrize("check", [0, 100])
+def test_an_own_standing_decision_with_an_action_nobody_can_read_offers_no_undo(reviewers, check, body):  # noqa: F811
+    api, other, base, project = reviewers
+    percent(api, base, check)
+    run = upload(api, base, [f"{name}.png" for name in "abcd"])
+    summary = terminal(api, run)
+    for pid, verdict in enumerate(["OK", "NG", "OK", "NG"], 1):
+        decide(other, run, summary, pid, verdict, 0).raise_for_status()
+    for pid in (1, 2):
+        set_action(project, run, pid, 1, body)
+    rows = listed(other, run)
+    assert {pid: row["undoRecords"] for pid, row in rows.items()} == {1: None, 2: None, 3: "undo", 4: "undo"}
+    assert {pid: rows[pid]["decision"] for pid in (2, 4)} == {2: "NG", 4: "NG"}   # a reject stays one
+    assert [listed(api, run)[pid]["rejectedBefore"] for pid in (1, 2, 3, 4)] == [False, True, False, True]
+
+
+@pytest.mark.parametrize("body", NOBODY_READS)
+def test_a_manager_is_asked_to_settle_where_an_action_cannot_be_read(reviewers, body):  # noqa: F811
+    api, other, base, project = reviewers
+    percent(api, base, 0)
+    run = upload(api, base, ["a.png", "b.png", "c.png"])
+    summary = terminal(api, run)
+    for pid in (1, 2, 3):   # the same person twice: nobody differs
+        decide(api, run, summary, pid, "NG", 0).raise_for_status()
+        decide(api, run, summary, pid, "OK", 1, override=True).raise_for_status()
+    assert {pid: row["settlement"] for pid, row in listed(api, run).items()} == {1: None, 2: None, 3: None}
+    set_action(project, run, 1, 1, body)
+    set_action(project, run, 2, 2, body)
+    asked = dict(canSettle=True, toSettle=True, rejects=0, last=None)
+    assert {pid: row["settlement"] for pid, row in listed(api, run).items()} == {1: asked, 2: asked, 3: None}
+    assert {pid: row["settlement"] for pid, row in listed(other, run).items()} == {1: None, 2: None, 3: None}
+
+
+@pytest.mark.parametrize("body", NOBODY_READS)
+def test_a_pass_with_an_action_nobody_can_read_is_not_confirmed_by_two_people(reviewers, body):  # noqa: F811
+    """With the check on. The action could have been a dispute or an undo: which decision stands, and so which one a second
+    person confirmed, nobody can say any more."""
+    api, other, base, project = reviewers
+    percent(api, base, 100)
+    run = upload(api, base, [f"{name}.png" for name in "abcdef"])
+    summary = terminal(api, run)
+    outcomes = lambda: {pid: row.get("secondCheck") for pid, row in listed(api, run).items()}  # noqa: E731
+    for pid in range(1, 6):
+        decide(other, run, summary, pid, "NG" if pid in (3, 4) else "OK", 0).raise_for_status()
+    decide(other, run, summary, 3, "OK", 1, override=True).raise_for_status()   # their second word on it
+    decide(api, run, summary, 2, "OK", 1, visibleMs=600).raise_for_status()     # the second person agrees
+    before = outcomes()
+    assert before == {1: "pending", 2: "agreed", 3: "pending", 4: before[4], 5: "pending", 6: None}
+    for pid in range(1, 5):   # of the third photo the earlier action, not the one that stands
+        set_action(project, run, pid, 1, body)
+    assert outcomes() == {**before, 1: "unmatched", 2: "unmatched", 3: "unmatched"}
+    root = inspection.home(project) / run_id(run)
+    with inspection.connection(root) as db:
+        state = store.metadata(project)[0]
+        assert review_claims.unconfirmed_passes(db, state, run_id(run)) == {1, 2, 3, 5}
+        # One stream in the order of the photos, as the pages of what waits read it.
+        found = list(review_claims.inspection_check_outcomes(db, state, run_id(run), ordered=True))
+        assert [pid for pid, _ in found] == sorted(before.keys() - {6}) and len(dict(found)) == len(found)
+    waits = api.get(run + "/photos", params=dict(awaitingSecond=True)).raise_for_status().json()["items"]
+    assert [row["id"] for row in waits] == [pid for pid in (4, 5) if before[pid] == "pending"]
+
+
 def test_a_person_is_told_their_own_earlier_verdict_and_nobody_elses(floor):  # noqa: F811
     percent(floor.api, floor.base, 100)
     part = floor.copied("sorted")

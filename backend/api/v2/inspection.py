@@ -7,6 +7,7 @@ import csv
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
 import io
 import json
@@ -1903,12 +1904,14 @@ def attach_undo_records(db, request, jid, items):
         return
     # A decision under the person's own name is their own standing action, unless the photo's history holds
     # rows an earlier version wrote (then what stands may be what that version left): only those photos are
-    # derived in full, by the rule of the undo itself.
+    # derived in full, by the rule of the undo itself. So is a photo with an action that says no kind, or is no JSON:
+    # nobody can say what an undo would take back there, so none is offered.
+    kind = photo_history.kept("a", "kind")
     ids = [item["id"] for item in own]
     marks = ",".join("?" for _ in ids)
     sql = (f"""select distinct d.pid from main.decisions d left join main.decision_actions a
                on a.pid=d.pid and a.revision=d.revision
-               where d.pid in ({marks}) and (a.pid is null or json_extract(a.body, '$.kind')='{verdicts.LEGACY}')"""
+               where d.pid in ({marks}) and ({kind} is null or {kind}='{verdicts.LEGACY}')"""
            if "decision_actions" in tables else f"select distinct pid from main.decisions where pid in ({marks})")
     unsure = {row[0] for row in db.execute(sql, ids)}
     spec = json.loads(db.execute("select spec from run").fetchone()[0]) if unsure else None
@@ -1916,10 +1919,18 @@ def attach_undo_records(db, request, jid, items):
         pid = item["id"]
         if pid not in unsure:
             continue
-        history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
-                                        photo_recipe(db, spec, pid), tables=tables)
-        found = undo_target(history.standing(), history.base, user, item["decision"])
+        try:
+            history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
+                                            photo_recipe(db, spec, pid), tables=tables)
+            found = undo_target(history.standing(), history.base, user, item["decision"])
+        except decision_records.ODD:
+            found = None
         item["undoRecords"] = None if found is None else ("undo" if found[0] == verdicts.UNDO else "disagreement")
+
+
+# What a manager is shown of a photo with an action nobody can read: it could have been a reject or a dispute, so people
+# disagree there until somebody settles it. ``rejects`` 0: they cannot be counted.
+UNREAD_SETTLEMENT = dict(canSettle=True, toSettle=True, rejects=0, last=None)
 
 
 def attach_settlements(db, request, jid, items):
@@ -1947,10 +1958,15 @@ def attach_settlements(db, request, jid, items):
         pid = item["id"]
         if pid not in found:
             continue
-        history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
-                                        photo_recipe(db, spec, pid), tables=tables)
-        events = opinions.with_agreements(history.actions(), jid, pid, state)
-        item["settlement"] = said = opinions.settlement_state(opinions.read(opinions.from_fold(events)))
+        try:
+            history = photo_history.History(db, pid, photo_history.row_of(db, pid), carry.read(db, pid),
+                                            photo_recipe(db, spec, pid), tables=tables)
+            events = opinions.with_agreements(history.actions(), jid, pid, state)
+            said = opinions.settlement_state(opinions.read(opinions.from_fold(events)))
+        except decision_records.ODD:
+            item["settlement"] = None if spec.get("mode") == "sorting" else dict(UNREAD_SETTLEMENT)
+            continue
+        item["settlement"] = said
         if said and said["last"]:
             # Whoever settled can take that back while nobody has said anything since, whatever stands on the photo now
             # (``undoRecords`` speaks only of a photo with a decision).
@@ -1960,9 +1976,9 @@ def attach_settlements(db, request, jid, items):
 
 
 # A row that decided a reject is one whatever its action says, also an action of a kind that no version wrote
-# (``opinions``) or one that is no JSON (``ACTION`` asks first: such a row must not end the list of photos).
+# (``opinions``) or one that is no JSON (``photo_history.kept``: such a row must not end the list of photos).
 # A row of an earlier version (without ``kind``) that decided and left no decision was a second person's disagreement.
-ACTION = "case when json_valid(a.body) then json_extract(a.body,'$.{}') end".format
+ACTION = partial(photo_history.kept, "a")
 REJECTED_BEFORE = f"""d.event='decision' and d.decision='NG'
     or {ACTION("kind")} in ('{verdicts.DISAGREE}','{verdicts.SETTLE}')
     or {ACTION("kind")}='{verdicts.DECIDE}' and {ACTION("verdict")}='NG'

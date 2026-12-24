@@ -454,14 +454,16 @@ def _check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude
     settled = {pid: (outcome, own) for pid, outcome, own in _settled_outcomes(db, state, run_id, tables, photo_ids,
                                                                               exclude_actor) if outcome is not None}
     unread += [(pid, outcome) for pid, (outcome, own) in settled.items() if not own]
+    odd = _unread_actions(db, tables, photo_ids) - settled.keys()
+    unread += [(pid, "unmatched") for pid in odd]
     if unread and ordered:
         # One stream ordered by photo, as the caller asked.
         found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor,
-                                                    skip=settled)])
+                                                    skip=settled.keys() | odd)])
         yield from found
         return
     yield from unread
-    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=settled)
+    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=settled.keys() | odd)
 
 
 def settled_waiting_for(db, state, run_id, photo_ids, user):
@@ -510,7 +512,26 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
         yield pid, outcome, exclude_actor is not None and exclude_actor in people
 
 
+def _unread_actions(db, tables, photo_ids):
+    """The photos whose decision stands and is no reject, with an action in their history that nobody can read (no JSON, or
+    without its kind). It could have been a dispute or an undo, so nobody can say which decision a second person would have
+    to confirm. A reject stays one without it."""
+    from .photo_history import kept
+
+    if not {"decision_actions", "photos"} <= tables:
+        return set()
+    sql = f"""select distinct d.pid from decisions d join decision_actions a on a.pid=d.pid and a.revision=d.revision
+              join photos p on p.id=d.pid join status_items s on s.id=d.pid
+              where {kept("a", "kind")} is null and trim(p.decision)!='' and p.decision!='NG'
+                and s.blocked=0 and s.pending=0 and s.processed=1 and s.bucket=json_quote(p.decision)"""
+    if photo_ids is not None:
+        sql += " and d.pid in (" + ",".join("?" for _ in photo_ids) + ")"
+    return {row[0] for row in db.execute(sql, photo_ids or ())}
+
+
 def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=()):
+    from .photo_history import kept
+
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
              from decisions d join status_items s on s.id=d.pid
              where d.event='decision' and d.revision>0
@@ -521,18 +542,18 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
         # rule 2): undo rows and the actions they took back come after it without replacing it.
         # A repeated decision (the first row a repeat gets, ``photo_history.carried_row``) is the original's,
         # checked there; an undo that brings it back does not make it a new confirmation to check here.
-        sql += """ and not exists (select 1 from decision_actions c where c.pid=d.pid and c.revision=d.revision
-                                     and json_extract(c.body,'$.kind')='carried')
+        sql += f""" and not exists (select 1 from decision_actions c where c.pid=d.pid and c.revision=d.revision
+                                     and {kept("c", "kind")}='carried')
                and not exists (select 1 from decision_actions u where u.pid=d.pid
-                                     and json_extract(u.body,'$.kind')='undo'
-                                     and json_extract(u.body,'$.target')=d.revision)
+                                     and {kept("u", "kind")}='undo'
+                                     and {kept("u", "target")}=d.revision)
                and not exists (select 1 from decisions newer
                                where newer.pid=d.pid and newer.revision>d.revision
                                  and not exists (select 1 from decision_actions a where a.pid=newer.pid
-                                                 and a.revision=newer.revision and json_extract(a.body,'$.kind')='undo')
+                                                 and a.revision=newer.revision and {kept("a", "kind")}='undo')
                                  and not exists (select 1 from decision_actions u where u.pid=newer.pid
-                                                 and json_extract(u.body,'$.kind')='undo'
-                                                 and json_extract(u.body,'$.target')=newer.revision))"""
+                                                 and {kept("u", "kind")}='undo'
+                                                 and {kept("u", "target")}=newer.revision))"""
     else:
         sql += """ and not exists (select 1 from decisions newer
                                    where newer.pid=d.pid and newer.revision>d.revision)"""
