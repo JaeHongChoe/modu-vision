@@ -254,7 +254,10 @@ export function AssistEditor({
     setWaiting(true);
     try {
       await withdrawn.current;
-      await keep(await smart.prompt(project, photo.id, body));
+      const next = await smart.prompt(project, photo.id, body);
+      // 새 제안이 왔으니 거둔 제안의 문장은 끝난다. 남으면 새 제안이 바꿀 종류를 가리고, 사진을 옮길 때 채택하지 않는다.
+      setGone(false);
+      await keep(next);
     } catch (e) {
       if (mine !== turn.current) return;
       if (e instanceof ApiError && e.code === 'revision_conflict') {
@@ -302,7 +305,8 @@ export function AssistEditor({
           title={M.toggleTitle}
           onClick={() => {
             forget();
-            setGone(false);
+            // 켤 때 지우면, 도구를 끈 사이에 거둔 제안을 말하지 않는다.
+            if (active) setGone(false);
             setError('');
             onMode(!active);
           }}

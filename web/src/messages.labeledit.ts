@@ -12,6 +12,8 @@ const EARLY = {
   export: '에서 파일을 내보내는',
 };
 export type EarlyCause = keyof typeof EARLY;
+/** 편집 칸이 접혀 있어 이유가 보이지 않는 때 끈 것을 받지 않은 이유 */
+export type FoldedCause = 'editing' | 'failed';
 
 /**
  * 박스·영역 편집기에서 사진을 확인하는 일의 문구: 확인 완료, 확인 전으로 떠날 때의 안내, 키로 바꾸는 박스, 줄여 본 사진.
@@ -68,6 +70,12 @@ export const labelEdit = {
   /** 받지 않는 동안 그린 것. 확인을 누를 때까지 보인다. */
   drawnEarly: (photo: number, cause: EarlyCause, area: boolean) =>
     `${num(photo)}번 사진${EARLY[cause]} 동안 ${area ? '그린 영역은' : '그리거나 옮긴 박스는'} 반영하지 않았습니다. 다시 하십시오.`,
+  foldedDrag: {
+    editing:
+      '사전 박스를 수정하는 중에는 다른 박스를 그리거나 옮길 수 없습니다. Enter로 채택하거나 Esc로 취소한 뒤 하십시오.',
+    failed:
+      '사전 박스를 불러오지 못해 박스를 그리거나 옮길 수 없습니다. 편집 칸을 펼쳐 다시 불러오십시오.',
+  } satisfies Record<FoldedCause, string>,
   /** 다른 사람이 바꾼 사진에서, 이미 저장된 박스를 고치거나 지운 것을 서버의 박스로 되돌린 때. 확인을 누를 때까지 보인다. */
   storedDropped:
     '그 사이 다른 사람이 이 사진을 바꿔, 저장된 박스를 고친 내용은 반영하지 않았습니다.',

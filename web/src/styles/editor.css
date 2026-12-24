@@ -318,6 +318,13 @@
   body:has(.detside .stored-dropped):not(:has(.assist-pane)) .toasts {
     right: calc(340px + 2 * var(--s-5));
   }
+  /* 사진 위에 뜬 알림은 단추만 누름을 받는다. 이 브랜치에만 있는 규칙이다: 합칠 때 fx-stage-1의 Toast.tsx가 대신한다. */
+  body:has(.detside .stored-dropped, .det[data-side='closed']):not(:has(.assist-pane)) .toast {
+    pointer-events: none;
+  }
+  body:has(.detside .stored-dropped, .det[data-side='closed']) .toast .toast-action {
+    pointer-events: auto;
+  }
 }
 /* 편집 칸을 접으면 사진 위에 제 줄을 갖는다 */
 .det-main > .stored-dropped {

@@ -227,6 +227,72 @@ test('제안을 보는 동안 다른 사람이 저장한 뒤 채택을 누르면
   expect(state.seen).toEqual(['reject', 'prompt', 'reject']);
 });
 
+test('다른 사람의 저장으로 거둔 뒤 새로 온 제안은 바뀔 종류를 말하고, 사진을 옮기면 채택한다', async ({
+  page,
+}) => {
+  const { id, first, save } = await open('거둔 뒤의 새 제안', 'segmentation');
+  const state = await engine(page, id);
+  state.stored.set(first.id, proposalOf(first.revision));
+  await page.goto(`/p/${id}/data`);
+  await expect(toggleOf(page)).toBeEnabled();
+  await toggleOf(page).click();
+  await expect(acceptOf(page)).toBeEnabled();
+  await page.keyboard.press('2');
+  // 다음 자리를 끌면 앞 제안을 채택하려다 거절되고, 새 제안은 다른 사람이 칠한 긁힘과 겹친다.
+  let saved = false;
+  state.beforeAccept = async () => {
+    if (!saved) await save();
+    saved = true;
+  };
+  state.replaces = ['긁힘'];
+  const s = (await assistStage(page).boundingBox())!;
+  await page.mouse.move(s.x + s.width * 0.3, s.y + s.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(s.x + s.width * 0.6, s.y + s.height * 0.6, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => state.seen).toEqual(['reject', 'prompt']);
+  await expect(acceptOf(page)).toBeEnabled();
+  await expect(gone(page)).toHaveCount(0);
+  await expect(
+    page.getByText('채택하거나 사진을 옮기면 ‘긁힘’ 영역과 겹친 부분이 ‘찍힘’ 영역으로 바뀝니다.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await thumb(page, 'b.png').click();
+  await on(page, 'b.png');
+  await expect.poll(() => state.seen).toEqual(['reject', 'prompt', 'accept']);
+});
+
+test('제안을 보다가 도구를 끄고 직접 그린 뒤 다시 켜면 앞 제안을 거두었다고 말한다', async ({
+  page,
+}) => {
+  const { id, first, now } = await open('끈 사이에 거둔 제안');
+  const state = await engine(page, id);
+  state.stored.set(first.id, proposalOf(first.revision));
+  await page.goto(`/p/${id}/data`);
+  await toggleOf(page).click();
+  await expect(acceptOf(page)).toBeEnabled();
+  await toggleOf(page).click();
+  const stage = page.locator('.det-main .stage');
+  await expect(stage).toHaveAttribute('aria-busy', 'false');
+  await stage.scrollIntoViewIfNeeded();
+  const area = (await stage.boundingBox())!;
+  await page.mouse.move(area.x + area.width * 0.6, area.y + area.height * 0.6);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.8, area.y + area.height * 0.8, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await now()).boxes?.length).toBe(1);
+  await expect.poll(() => state.seen).toEqual(['reject']);
+  await toggleOf(page).click();
+  await expect(gone(page)).toBeVisible();
+  await expect(acceptOf(page)).toBeDisabled();
+  // 읽고 도구를 껐다 켜면 끝난 말이다.
+  await toggleOf(page).click();
+  await toggleOf(page).click();
+  await expect(page.getByText(/첫 제안은/)).toBeVisible();
+  await expect(gone(page)).toHaveCount(0);
+});
+
 test('제안을 기다리는 동안 보조 도구를 끄고 직접 표시할 수 있다', async ({ page }) => {
   const { id, now } = await open('늦은 엔진');
   const state = await engine(page, id);

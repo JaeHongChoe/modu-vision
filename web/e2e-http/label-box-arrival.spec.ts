@@ -322,6 +322,35 @@ async function dismissFirst(page: Page) {
   await expect(okOf(page)).toBeDisabled();
 }
 
+/** 사진 위의 알림은 단추만 누름을 받는다: 글자 위에서 끌어도 그 아래의 사진에 박스가 그려진다. */
+async function onlyItsButton(page: Page) {
+  const notice = page.locator('.toast', { hasText: '확인 전입니다' });
+  const n = (await notice.boundingBox())!;
+  const b = (await notice.locator('.toast-action').boundingBox())!;
+  const hit = (x: number, y: number) =>
+    page.evaluate(
+      ([x, y]) => {
+        const at = document.elementFromPoint(x!, y!);
+        return at?.closest('.toast-action')
+          ? 'button'
+          : at?.closest('.toast')
+            ? 'notice'
+            : at?.closest('.det-main .stage')
+              ? 'photo'
+              : (at?.className ?? '');
+      },
+      [x, y],
+    );
+  expect(await hit(b.x + b.width / 2, b.y + b.height / 2)).toBe('button');
+  expect(await hit(n.x + n.width * 0.25, n.y + n.height / 2)).toBe('photo');
+  const before = await boxesOf(page).count();
+  await page.mouse.move(n.x + n.width * 0.25, n.y + n.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(n.x + n.width * 0.25 - 60, n.y + n.height / 2 - 60, { steps: 4 });
+  await page.mouse.up();
+  await expect(boxesOf(page)).toHaveCount(before + 1);
+}
+
 for (const size of SIZES) {
   test(`${size.width}x${size.height} › 박스: 불러오는 사진 위에서는 십자 표시가 아니고, 끈 것을 받지 않은 이유를 확인할 때까지 다른 사진에서도 말한다`, async ({
     page,
@@ -365,7 +394,29 @@ for (const size of SIZES) {
     const [n, l] = [(await notice.boundingBox())!, (await lineOf(page).boundingBox())!];
     expect(n.x + n.width <= l.x || n.y + n.height <= l.y || n.y >= l.y + l.height).toBe(true);
     await look(page, 'early-boxes-other');
+    await onlyItsButton(page);
     await dismiss(page);
+  });
+
+  test(`${size.width}x${size.height} › 편집 칸을 접은 때에도 사진 위의 알림은 단추만 누름을 받는다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const { id, files } = await detection(page, '접은 칸의 알림');
+    await page.goto(`/p/${id}/data`);
+    await expect(stageOf(page)).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+    await page.getByRole('button', { name: '편집 칸 접기' }).click();
+    await drag(page, files[0]!.pads[0]!);
+    await expect.poll(() => saved(id, 0)).toBe(1);
+    await page.keyboard.press(']');
+    await expect(page.getByText('2 / 2', { exact: true })).toBeVisible();
+    await expect(stageOf(page)).toHaveAttribute('aria-busy', 'false');
+    await expect(page.locator('.toast', { hasText: '확인 전입니다' })).toBeVisible();
+    await look(page, 'folded-notice');
+    await onlyItsButton(page);
+    // 단추는 그대로 듣는다.
+    await page.locator('.toast-action').click();
+    await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
   });
 
   test(`${size.width}x${size.height} › 영역: 사진을 불러오거나 앞 영역을 저장하는 동안 그린 것을 받지 않은 이유를 차례로 말한다`, async ({

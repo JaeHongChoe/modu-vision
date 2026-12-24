@@ -184,14 +184,18 @@ export function useProposalReview({
           }
         }
         if (action === 'confirm') {
-          // 확인은 서버에 저장된 박스로 남는다. 화면의 박스와 수가 다르면 단추가 말한 것과 다른 것이 저장된다.
+          // 확인은 서버에 저장된 박스로 남고, 사람이 본 것의 기록이다. 화면의 박스와 이 검수의 답이 다른 때의 것이면
+          // (수가 같아도 다른 사람이 옮겼거나 종류를 바꿨을 수 있다) 저장하지 않고 다시 읽는다.
           const page = cache.getQueryData<Dataset>(keys.dataset(projectId));
           const boxes =
             page?.kind === 'detection'
               ? (page.annotations[photo.id]?.boxes.length ?? 0)
               : view.photo.boxes.length;
+          const older =
+            page?.kind === 'detection' &&
+            (page.annotations[photo.id]?.revision ?? 0) !== view.photo.revision;
           if (
-            (!changed && boxes !== view.photo.boxes.length) ||
+            (!changed && (older || boxes !== view.photo.boxes.length)) ||
             (boxes === 0) !== Boolean(extra.none)
           ) {
             await Promise.all([

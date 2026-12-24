@@ -60,22 +60,22 @@ export function useDrawnEarly() {
  * 받지 않은 끌기를 알아차린다. 누를 때 받지 않는 이유가 있었거나, 받은 끌기가 놓을 때는 막혀 있으면 그 이유를 말한다.
  * 이유가 null이면 받는 때이거나, 그리지 못하는 까닭이 화면에 이미 있는 때다.
  */
-export function useRefusedDrag(tell: (cause: EarlyCause) => void) {
+export function useRefusedDrag<Cause extends string = EarlyCause>(tell: (cause: Cause) => void) {
   const pressed = useRef<{
     x: number;
     y: number;
-    cause: EarlyCause | null;
-    tell: (cause: EarlyCause) => void;
+    cause: Cause | null;
+    tell: (cause: Cause) => void;
   } | null>(null);
   return {
-    press(e: PointerEvent<HTMLElement>, cause: EarlyCause | null) {
+    press(e: PointerEvent<HTMLElement>, cause: Cause | null) {
       if (!e.isPrimary || e.button !== 0) return;
       // 말하는 사진은 누른 때의 사진이다.
       pressed.current = { x: e.clientX, y: e.clientY, cause, tell };
       // 사진 밖에서 놓아도 안다.
       if (cause) e.currentTarget.setPointerCapture(e.pointerId);
     },
-    release(e: PointerEvent<HTMLElement>, now: EarlyCause | null) {
+    release(e: PointerEvent<HTMLElement>, now: Cause | null) {
       const from = e.isPrimary ? pressed.current : null;
       if (!from) return;
       pressed.current = null;

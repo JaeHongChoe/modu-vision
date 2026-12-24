@@ -1,4 +1,4 @@
-import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
+import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../messages.labeledit';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
@@ -288,18 +288,32 @@ export function DetectionEditor({
   const stageLocked = unavailable || separateDrafts;
   const editingProposal = Boolean(review.editBox);
   /** 지금 끈 것을 받지 않지만 기다리면 풀리는 이유. 나머지는 그리지 못하는 까닭이 화면에 있다. */
-  const early: EarlyCause | null =
-    photo?.inputIssue || outdated || managingClasses || hideBoxes || separateDrafts || !cls
-      ? null
-      : loading
-        ? 'photo'
-        : review.busy
-          ? 'saving'
-          : missingReview && !assisting && !review.query.isError
-            ? 'prelabel'
-            : null;
+  const saidElsewhere = Boolean(
+    photo?.inputIssue || outdated || managingClasses || hideBoxes || separateDrafts || !cls,
+  );
+  const early: EarlyCause | null = saidElsewhere
+    ? null
+    : loading
+      ? 'photo'
+      : review.busy
+        ? 'saving'
+        : missingReview && !assisting && !review.query.isError
+          ? 'prelabel'
+          : null;
   const drawnEarly = useDrawnEarly();
-  const refusedDrag = useRefusedDrag((cause) => drawnEarly.tell(cur + 1, cause));
+  /** 옆 칸이 말하는 이유. 접으면 말하는 곳이 없어, 끈 때 알림으로 말한다. */
+  const foldedCause: FoldedCause | null =
+    panels.side !== 'closed' || saidElsewhere || early || assisting
+      ? null
+      : editingProposal
+        ? 'editing'
+        : missingReview && review.query.isError
+          ? 'failed'
+          : null;
+  const refusedDrag = useRefusedDrag<EarlyCause | FoldedCause>((cause) => {
+    if (cause === 'editing' || cause === 'failed') toast(L.foldedDrag[cause]);
+    else drawnEarly.tell(cur + 1, cause);
+  });
   useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
   const locked = stageLocked || editingProposal;
   useEffect(() => {
@@ -509,10 +523,11 @@ export function DetectionEditor({
     displayPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    refusedDrag.press(e, early);
-    if (stageLocked || !cls || !e.isPrimary || e.button !== 0) return;
     const pressed =
       e.target instanceof HTMLElement ? e.target.closest<HTMLButtonElement>('button.box') : null;
+    const own = Boolean(review.editBox) && pressed?.dataset.proposalId === review.editBox?.id;
+    refusedDrag.press(e, early ?? (own ? null : foldedCause));
+    if (stageLocked || !cls || !e.isPrimary || e.button !== 0) return;
     // Shift를 누른 채 끌면 다른 박스 안에서도 새 박스를 그린다. 회전 손잡이에서는 15° 단위로 맞추는 키다.
     const over =
       e.shiftKey &&

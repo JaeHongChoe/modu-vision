@@ -36,6 +36,9 @@ const scratchPhoto = (seed: number) =>
     H,
   );
 
+// 시험이 끝날 때 붙잡아 둔 답은 보내지 않아도 된다.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 const side = (page: Page) => page.locator('.proposal-side');
 const rows = (page: Page) => page.locator('.proposal-list > li');
 const stored = (id: string, photo: string) =>
@@ -808,6 +811,219 @@ for (const size of SIZES)
     await confirmNone(page, 2, () => confirm.click());
     await expect(side(page).getByText('불량 없음으로 확인했습니다.')).toBeVisible();
     expect((await stored(id, photo.id)).photo).toMatchObject({ reviewed: true, boxes: [] });
+  });
+
+/** 화면에 그려진 박스의 왼쪽 위 (사진 픽셀) */
+async function drawnAt(page: Page) {
+  const [s, b] = [
+    await box(page.locator('.det-main .stage')),
+    await box(page.locator('.det-main .stage button.box:not(.proposal)')),
+  ];
+  return { x: ((b.x - s.x) * W) / s.width, y: ((b.y - s.y) * H) / s.height };
+}
+const near = (at: { x: number; y: number }, x: number, y: number) =>
+  Math.abs(at.x - x) < 8 && Math.abs(at.y - y) < 8;
+const differ = (page: Page) => page.getByText(/화면의 박스와 저장된 박스가 달라/).first();
+
+// 박스의 수는 같다. 확인은 사람이 본 것의 기록이므로, 보지 않은 자리나 종류의 박스를 확인하지 않는다.
+for (const [change, moved] of [
+  ['박스를 옮긴', { cls: '긁힘', x: 200, y: 160 }],
+  ['박스의 종류를 바꾼', { cls: '찍힘', x: 600, y: 460 }],
+] as const)
+  test(`목록을 읽은 뒤 다른 사람이 ${change} 사진은 확인되지 않고 바뀐 박스를 보인다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const { id, photos } = await project(`다른 곳에서 ${change} 사진`, '긁힘', [
+      { name: 'a.png', buffer: scratchPhoto(3) },
+      { name: 'b.png', buffer: scratchPhoto(4) },
+    ]);
+    await api(`/projects/${id}/labels`, { name: '찍힘' });
+    const photo = photos[1]!;
+    const save = async (at: { cls: string; x: number; y: number }) =>
+      api(
+        `/projects/${id}/photos/${photo.id}/annotation`,
+        {
+          revision: (await photosOf(id))[1]!.revision,
+          reviewed: false,
+          boxes: [{ id: 'mine', w: 50, h: 30, ...at }],
+        },
+        'PUT',
+      );
+    await save({ cls: '긁힘', x: 600, y: 460 });
+    await propose(id, { [photos[0]!.id]: [], [photo.id]: [] });
+    await withModel(page, id);
+    await page.goto(`/p/${id}/data`);
+    const confirm = side(page).getByRole('button', { name: /확인 완료/ });
+    await expect(confirm).toHaveText('불량 없음으로 확인 완료 C', { timeout: 20_000 });
+    await save(moved);
+    await page.keyboard.press(']');
+    await expect(confirm).toHaveText('사진 확인 완료 C');
+    await seen(page);
+    // 화면에는 목록을 읽은 때의 박스가 있다.
+    await expect(page.locator('.boxlist li')).toContainText('긁힘');
+    expect(near(await drawnAt(page), 600, 460)).toBe(true);
+    await page.keyboard.press('c');
+    await expect(differ(page)).toBeVisible();
+    await expect(page.locator('.boxlist li')).toContainText(moved.cls);
+    await expect.poll(async () => near(await drawnAt(page), moved.x, moved.y)).toBe(true);
+    await look(page, `boxes-moved-${moved.cls}`);
+    expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
+    // 바뀐 박스를 본 뒤의 확인은 저장한다.
+    await seen(page);
+    await page.keyboard.press('c');
+    await expect.poll(async () => (await stored(id, photo.id)).photo.reviewed).toBe(true);
+    expect((await stored(id, photo.id)).photo.boxes).toMatchObject([moved]);
+  });
+
+test('내 저장의 답이 다른 사람의 저장보다 늦게 와 지난 박스가 보이는 사진은 확인되지 않고 바뀐 박스를 보인다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { id, photos } = await project('늦게 온 저장의 답', '긁힘', [
+    { name: 'a.png', buffer: scratchPhoto(5) },
+    { name: 'b.png', buffer: scratchPhoto(6) },
+  ]);
+  const photo = photos[0]!;
+  const url = `/projects/${id}/photos/${photo.id}/annotation`;
+  await api(
+    url,
+    {
+      revision: photo.revision,
+      reviewed: false,
+      boxes: [{ id: 'mine', cls: '긁힘', x: 300, y: 200, w: 160, h: 120 }],
+    },
+    'PUT',
+  );
+  await propose(id, { [photo.id]: [], [photos[1]!.id]: [] });
+  await withModel(page, id);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let answered = false;
+  await page.route(`**${url}`, async (route) => {
+    const response = await route.fetch();
+    answered = true;
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto(`/p/${id}/data`);
+  await expect(side(page).getByRole('button', { name: /확인 완료/ })).toBeVisible({
+    timeout: 20_000,
+  });
+  await seen(page);
+  try {
+    const s = await box(page.locator('.det-main .stage'));
+    // 저장된 박스를 끌어 옮긴다.
+    await page.mouse.move(s.x + s.width * 0.45, s.y + s.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(s.x + s.width * 0.6, s.y + s.height * 0.6, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => answered).toBe(true);
+    const mine = (await stored(id, photo.id)).photo;
+    expect(mine.boxes).toHaveLength(1);
+    await api(
+      url,
+      {
+        revision: mine.revision,
+        reviewed: false,
+        boxes: [{ ...mine.boxes[0]!, x: 80, y: 90 }],
+      },
+      'PUT',
+    );
+    // 그 사이 사진 목록을 다시 읽는다 (연결이 끊겼다 이어진 때와 같다).
+    const list = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'GET' && new RegExp(`/projects/${id}/photos(\\?|$)`).test(r.url()),
+    );
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
+    await (await list).finished();
+    await page.waitForTimeout(300);
+    const again = page.waitForResponse((r) => r.url().endsWith(`${photo.id}/prelabel`));
+    release();
+    await (await again).finished();
+  } finally {
+    release();
+  }
+  await seen(page);
+  // 화면에는 내가 옮긴 자리의 박스가 있다: 서버에는 더 새로운 것이 있다.
+  expect(near(await drawnAt(page), 420, 320)).toBe(true);
+  await page.keyboard.press('c');
+  await expect(differ(page)).toBeVisible();
+  await expect.poll(async () => near(await drawnAt(page), 80, 90)).toBe(true);
+  expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
+});
+
+for (const size of SIZES)
+  test(`${size.width}x${size.height} › 편집 칸을 접은 채 끈 박스를 받지 않으면 이유를 알림으로 말한다: 사전 박스를 수정하는 중, 사전 박스를 불러오지 못한 때`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const { id, photos } = await project(`접은 칸의 끌기 ${size.width}`, '긁힘', [
+      { name: 'a.png', buffer: scratchPhoto(1) },
+      { name: 'b.png', buffer: scratchPhoto(2) },
+    ]);
+    const one = { cls: '긁힘', x: 60, y: 70, w: 120, h: 80, score: 0.8 };
+    await propose(id, {
+      [photos[0]!.id]: [{ ...one, certainty: 'certain' }],
+      [photos[1]!.id]: [],
+    });
+    await withModel(page, id);
+    let failing = true;
+    await page.route(`**/photos/${photos[1]!.id}/prelabel`, (route) =>
+      failing ? route.fulfill({ status: 500, json: { message: '' } }) : route.fallback(),
+    );
+    const drag = async () => {
+      const s = await box(page.locator('.det-main .stage'));
+      await page.mouse.move(s.x + s.width * 0.5, s.y + s.height * 0.4);
+      await page.mouse.down();
+      await page.mouse.move(s.x + s.width * 0.6, s.y + s.height * 0.5, { steps: 4 });
+      await page.mouse.up();
+    };
+    const boxes = page.locator('.det-main .stage button.box:not(.proposal)');
+    const editing = page.locator('.toast', { hasText: '사전 박스를 수정하는 중에는' });
+    const failed = page.locator('.toast', { hasText: '사전 박스를 불러오지 못해' });
+    await page.goto(`/p/${id}/data`);
+    await expect(rows(page)).toHaveCount(1, { timeout: 20_000 });
+    await seen(page);
+    // 펼친 칸에는 이유가 있으므로 알림이 따로 없다.
+    await page.keyboard.press('e');
+    await expect(page.locator('.box.proposal.editing')).toBeVisible();
+    await drag();
+    await expect(side(page).getByText(/사전 박스를 수정 중입니다/)).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(editing).toHaveCount(0);
+    await look(page, 'open-editing');
+    await page.getByRole('button', { name: '편집 칸 접기' }).click();
+    await expect(page.locator('.box.proposal.editing')).toBeVisible();
+    await drag();
+    await expect(editing).toHaveText(
+      '사전 박스를 수정하는 중에는 다른 박스를 그리거나 옮길 수 없습니다. Enter로 채택하거나 Esc로 취소한 뒤 하십시오.',
+    );
+    await look(page, 'folded-editing');
+    await expect(boxes).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.box.proposal.editing')).toHaveCount(0);
+    await page.keyboard.press(']');
+    await seen(page);
+    await drag();
+    await expect(failed).toHaveText(
+      '사전 박스를 불러오지 못해 박스를 그리거나 옮길 수 없습니다. 편집 칸을 펼쳐 다시 불러오십시오.',
+    );
+    await look(page, 'folded-failed');
+    await expect(boxes).toHaveCount(0);
+    // 알림이 말한 대로 하면 그릴 수 있다.
+    failing = false;
+    await page.getByRole('button', { name: '편집 칸 펼치기' }).click();
+    await look(page, 'open-failed');
+    await page.getByRole('button', { name: '사전 박스 다시 불러오기' }).click();
+    await expect(side(page).getByRole('button', { name: /확인 완료/ })).toBeVisible();
+    await drag();
+    await expect(boxes).toHaveCount(1);
+    await expect.poll(async () => (await stored(id, photos[1]!.id)).photo.boxes.length).toBe(1);
+    expect((await stored(id, photos[0]!.id)).photo.boxes).toEqual([]);
   });
 
 /**

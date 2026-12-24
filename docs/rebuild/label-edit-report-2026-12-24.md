@@ -1,6 +1,6 @@
 # Report: what makes a photo 확인됨 in the box and area editors, and which box a key changes (branch `fx-labeledit-1`, 2026-12-24)
 
-Base: `d07536ddf`. Sections 1 to 9 are the first half (findings S244, S245, S247, S248, S250, S260, S281), with the line numbers of commit `0e1a88a21`. **Section 10 is the second half** (S252, S256 to S259, S261, S270 to S273, S275, S278 and the repair the examiner of the first half asked for). Section 6, "At the merge", and section 7, "Left for later", are kept up to date for both halves. The first half changes no server file. "Box editor" is the editor for detection, "area editor" the editor for segmentation. Line numbers are those of the head of this branch.
+Base: `d07536ddf`. Sections 1 to 9 are the first half (findings S244, S245, S247, S248, S250, S260, S281), with the line numbers of commit `0e1a88a21`. **Section 10 is the second half** (S252, S256 to S259, S261, S270 to S273, S275, S278 and the repair the examiner of the first half asked for). Sections 14 and 15 are the last round; `fx-proposals-1` (b9d584cb8) is merged into this branch since 893cde6f5. Section 6, "At the merge", and section 7, "Left for later", are kept up to date for both halves. The first half changes no server file. "Box editor" is the editor for detection, "area editor" the editor for segmentation. Line numbers are those of the head of this branch.
 
 ## 1. What was there before
 
@@ -324,11 +324,13 @@ S244/S250: only C and 불량 없음 confirm. S247/S248: an added box is stored w
 
 ### Files that waiting branches also change
 
-Compared with `git diff -U0` from the merge base of each branch and with `git merge-tree` against the local head of every waiting branch. Apart from generated files, one branch conflicts with this one: `fx-secondlabel-1`, in `MaskCanvas.tsx` and `SegmentationEditor.tsx` (below).
+Compared again after the last round, with `git merge-tree` against the local head of every waiting branch. In files this branch changes, and apart from the two generated files, two branches conflict: `fx-secondlabel-1` in `MaskCanvas.tsx`, `SegmentationEditor.tsx` and `useBoxEdits.ts`, and `fx-sitetime-1` in one line of `useBoxEdits.ts` (both below).
+
+Generated files: `web/src/api/generated.ts` conflicts with `au-copy-1`, `ds-simple-1`, `ft-labelask-1`, `fx-classboard-1`, `fx-evalinput-1`, `fx-evalsplit-1` and `fx-secondlabel-1`, and `src/renderer/services/generated/apiTypes.ts` with the same except `ds-simple-1`. Do not join them by hand; generate both again from the joined server.
 
 | File | Branches | Overlap |
 | --- | --- | --- |
-| `web/e2e/prelabel.spec.ts` | `fx-proposals-1`, `fx-evalsplit-1` | `fx-proposals-1` changes line 243, directly above the two lines added here after line 244. Its version: `page.getByText('이 사진에는 채택한 사전 박스가 없습니다.', { exact: false })`. This branch keeps `page.getByText('이 사진에는 제안이 없습니다.', { exact: false })` and adds, after the first `Shift+N`, `await expect(page.locator('.reduced-photo')).toBeVisible();` and a second `Shift+N`. Take its sentence and all lines added here, also the wait of 0.5 s before the first `Shift+N`. |
+| `web/e2e/prelabel.spec.ts` | `fx-evalsplit-1` | none: it adds three lines after line 84 |
 | `web/e2e/oriented.spec.ts` | `fx-evalinput-1` (line 143) | none; line 35 here: `box.focus()` became `box.click()` |
 | `web/e2e/apply.spec.ts` | `ft-resultcounts-1`, `au-copy-1`, `fx-startfolders-1` | none |
 | `web/e2e-http/journey.spec.ts` | `ds-simple-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `ft-labelask-1`, `au-copy-1`, `fx-classboard-1`, `fx-secondlabel-1` | none |
@@ -340,17 +342,27 @@ Compared with `git diff -U0` from the merge base of each branch and with `git me
 | `web/src/api/http/index.ts` (line 1074, and the new method `projectFound` after `getProject`) | many | merges clean |
 | `web/src/api/types.ts` (one optional method after `getProject`) | many | merges clean |
 | `backend/api/v2/detection.py` (lines 59-108) | `fx-evalsplit-1`, `ft-labelask-1`, `fx-classboard-1`, `fx-secondlabel-1`, `fx-labelio-1` | merges clean; no branch changes these lines |
-| `backend/api/v2/label_drafts.py` (`decide_label_drafts`, near line 974) | `rc-astra-1` | merges clean |
-| `web/e2e/label-drafts.spec.ts` | `au-copy-1`, `fx-proposals-1` | merges clean; one expected text here |
+| `backend/api/v2/label_drafts.py` (`decide_label_drafts` near line 974; `DraftEngine.device`) | `rc-astra-1`, `fx-secondlabel-1` | merges clean |
+| `backend/api/v2/smartlabel.py` | `fx-secondlabel-1` | merges clean: two lines at `_refuse_while_busy` in `review_smart_proposal` |
+| `web/src/messages.assist.ts` | `au-copy-1` | merges clean: two sentences in `drafts`; this branch changes `assist` |
+| `web/src/api/hooks.ts` | `fx-evalsplit-1`, `ds-simple-1`, `au-copy-1`, `fx-secondlabel-1` and eight more | merges clean: `putSaved` and the two `onSuccess` of `useSaveAnnotation` and `useSaveMask` |
+| `web/src/screens/data/useBoxEdits.ts` | `fx-sitetime-1`, `fx-secondlabel-1` | conflicts, see below |
+| `web/e2e/label-drafts.spec.ts` | `au-copy-1` (line 244) | merges clean; one expected text here |
 | `web/src/screens/StartScreen.tsx` | `ds-simple-1`, `ft-evalsheet-1`, `ft-resultcounts-1`, `au-copy-1`, `fx-secondlabel-1` | merges clean: one import and the line `useGoneKeeps(projects.data);` after `useProjects()` |
 | `web/e2e/adopt.spec.ts` | `fx-secondcheck-1`, `ft-resultcounts-1`, `au-copy-1`, `fx-startfolders-1`, `fx-undokeys-1`, `fx-lowwindow-1` | merges clean: one wait before 불량 없음으로 저장 |
 | `web/e2e-http/data-readiness.spec.ts` | `ds-simple-1` | merges clean: one wait before `Shift+N` |
 
-Existing files changed here that no other branch changes: `useBoxEdits.ts`, `useMaskProposalHistory.ts`, `KeyHelp.tsx`, `RotatedControls.tsx` (all in `web/src/screens/data/`), `web/src/domain/mask.ts` and its test, `web/src/styles/editor.css`, `web/src/styles/editor-frame.css`, `AssistEditor.tsx`, `BoxExitGuard.tsx`, `RotatedParts.tsx`, `web/src/api/fake/labelDrafts.ts`, `backend/tests/test_api_v2_label_drafts.py`, and the specs `web/e2e/assist`, `web/e2e/editor-history`, `web/e2e/editor-input`, `web/e2e-http/editor-history`, `web/e2e-http/label-drafts`, `web/e2e-http/label-timing`, `web/e2e-team/label-quality`, `web/e2e-team/label-claim`, `web/e2e-http/assist`. The hunks are in `git diff d07536ddf`.
+Existing files changed here that no other waiting branch changes: `useMaskProposalHistory.ts`, `KeyHelp.tsx`, `RotatedControls.tsx` (all in `web/src/screens/data/`), `web/src/domain/mask.ts` and its test, `web/src/styles/editor.css`, `web/src/styles/editor-frame.css`, `AssistEditor.tsx`, `BoxExitGuard.tsx`, `RotatedParts.tsx`, `web/src/api/fake/labelDrafts.ts`, `backend/tests/test_api_v2_label_drafts.py`, and the specs `web/e2e/assist`, `web/e2e/editor-history`, `web/e2e/editor-input`, `web/e2e-http/editor-history`, `web/e2e-http/label-drafts`, `web/e2e-http/label-timing`, `web/e2e-team/label-quality`, `web/e2e-team/label-claim`, `web/e2e-http/assist`, and everything that came with `fx-proposals-1`. The hunks are in `git diff d07536ddf`.
+
+### `fx-sitetime-1`
+
+`useBoxEdits.ts`, imports: keep all three lines (`labelEdit`, `useAccount`, `siteText`). Its new `clockText` then stands alone.
 
 ### `fx-secondlabel-1`
 
 - `MaskCanvas.tsx`, `rememberKey`: `removed.framed ? undefined : tools.viewKey({ width, height })`.
+- `useBoxEdits.ts`, undo and redo: first its block that begins with `const refused = states.get(photoId)`, then this branch's `setLocal(photoId, { boxes, reviewed: reviewedAfter(…) })` in place of its `setLocal(photoId, res.value)`.
+- `MaskCanvas.tsx`: its `disabled = held || removed.locked` also stops a press while it holds the marks. `onRefused` is then called, and `SegmentationEditor.tsx` says nothing, because `early` there is `null`: the reason is on the screen. The same holds in the box editor.
 - `SegmentationEditor.tsx`, after `const drafts = …`: keep both blocks.
 - `SegmentationEditor.tsx`, `saveStrokes`: keep this branch's call of `send` and its toast. Its sentence `Q.savedOpen` belongs to the case `awaits` with painted areas; without `awaits` this branch's three cases stand.
 - `SegmentationEditor.tsx`, `markNoDefect`: first its `if (marksHeld) return toast(RM.decideFirst);`, then this branch's lines. Its guard `if (!checked) return;` goes into this branch's callback, which receives the stored mask: `if (!mask.reviewed) return;`. `confirmPhoto` (the key C) is new here and needs the same `marksHeld` line.
@@ -360,16 +372,9 @@ Existing files changed here that no other branch changes: `useBoxEdits.ts`, `use
 - Its `useSeenAtFullSize` and `useSecondPress` answer the same two questions as `useReducedPhoto` here. Both work side by side; one of them should go later.
 - `ClaimEnded.tsx` replaces the sentence `M.noLongerMine` also for its kinds of claim. For an expert or a second check it still shows the old sentence, because the cause cannot be read there.
 
-### `fx-proposals-1`: the panel's button, its key and the editor's C
+### `fx-proposals-1`
 
-This replaces the earlier text of this report, which named a function that calls `review.confirm()`. **Do not take that function.**
-
-1. **C of the editor calls `review.confirmByKey()`, never `review.confirm()`.** Only the first knows that the panel is folded. With `confirm()`, C stores 불량 없음 without a word while the panel is folded. `null` as answer means: stay on the photo. The hook's own C and its notice then go, or one press confirms twice.
-2. **The two presses hold for the panel's button and for its key as well.** Give the hook `beforeNoDefect: () => reduced.pass()`. It is asked in the hook's `store()`, so the button, the key and the editor pass through one place. The hook is called above `useReducedPhoto`, so hand it over through a ref that is read at the press.
-3. **One act answers no question and confirms one photo only**, also for that button. `pass()` already refuses a held key, the second click of a double click and a press within the first second (`answers`, `web/src/components/useReducedPhoto.tsx`). Before storing, the hook's `store()` has to ask `act.refused()` and then call `act.spend()`, with the editor's own `act` (`useOneConfirmPerAct`), handed over like `beforeNoDefect`. **With a batch `markNoDefect` must not spend; the hook does.** Today it calls `act.spend()` before `review.confirm()`; if `store()` then asks, the act is already used and 불량 없음 never stores on a photo with a batch. In `markNoDefect`: `if (!review.batch) act.spend();`. An earlier version of this rule did not say so.
-   The minimum time of section 11 then holds for the panel's button and its key too, because `act.refused()` is where it is asked. Nothing else is needed for it.
-4. `settle` has to ask `unfinished()`, not only `addedOpen`: a box that is being drawn is not stored yet either.
-5. Its `proposal-boxes.spec.ts`, case (a), presses C once and stores a box with "+ 박스 추가". Both change: Enter after "+ 박스 추가", and the second press more than a second after the question.
+It is inside this branch since the merge 893cde6f5 and is not merged again. The five rules that stood here are built (section 14).
 
 ### `fx-stage-1`: "was this photo shown at 100 %?"
 
@@ -399,6 +404,8 @@ The question is answered in one function, `useSeenAtFull` in `web/src/components
 - `partial()` (is a part of the photo outside the stage?) stays a question of its own. The share does not answer it. It reads the sizes of `.zs-viewport` and its content and should take the stage's own frame.
 - "**100 %**" in section 3 of this report changes with it, as written there.
 
+- `Toast.tsx` of that branch chooses the place of a passing notice itself and never puts it on a photo. The line for a dropped change already carries its mark `data-keep-clear`. The rule `.toasts { right: … }` in `editor.css` (section 15) has no effect any more then and can go.
+
 `originalNotSeen === null` alone is not enough. It says `'not-loaded'` only after a part of the original has failed to load; while the original is still on its way it is `null`, like after it has been drawn. A scale of 1 with `originalNotSeen === null` would therefore count a photo above 2,048 px as seen while only its reduced copy is on the screen. The share counts only what has stood on the screen from the original for that branch's own time (`SEEN_MS`), so it is 0 until then. The arrival of the original does not change `data-zoom`; the press asks anew, so a question that is already open goes at the next press or change of zoom. An earlier version of this report had this wrong.
 
 Three tests of `web/e2e-http/label-confirm.spec.ts` compare the text of the bar with the sentence of the question: they read the bar in lines 315, 459 and 947 (306, 446 and 680 at `6559b919b`). With `percent()` left as it is they fail wherever the two round differently; with the replacement they hold, because both texts come from one number.
@@ -407,8 +414,8 @@ Letters the two editors bind, all inside the editors:
 
 | Editor | Keys |
 | --- | --- |
-| Both | `C`, `Shift+N`, `1`-`9`, `O`, `[`, `]`, `,`, `.`, and for drafts `A`, `Shift+A`, `X`, `F` |
-| Box editor | `H` (direction of a rotated box), `Enter` and `Esc` for an added box; with a batch of proposals `A`, `R`, `E`, `N`, `P`, `C` |
+| Both | `C` (also with a batch of proposals), `Shift+N`, `1`-`9`, `O`, `[`, `]`, `,`, `.`, and for drafts `A`, `Shift+A`, `X`, `F` |
+| Box editor | `H` (direction of a rotated box), `Enter` and `Esc` for an added box; with a batch of proposals `A`, `R`, `E`, `N`, `P` |
 | Area editor | `B`, `E`, `P`, `R`, `H` (tools), `G` (box to area), `Ctrl+S` |
 
 New in this branch are only `C` in the area editor, `Enter` for an added box, and Shift with a drag in the box editor.
@@ -420,7 +427,7 @@ New in this branch are only `C` in the area editor, `Enter` for an added box, an
 ### Sentences that are no longer used
 
 - `web/src/messages.ts`: `prev` and `next` with arrows (lines 790 and 791) and `exportUnreviewed` (line 2289).
-- `web/src/messages.editor.ts`: `keys.classes` and `keys.maskSave`.
+- `web/src/messages.editor.ts`: `keys.classes` and `keys.maskSave`. `keys.proposalConfirm` was removed in section 14; no branch changes that file.
 
 The new sentences are in `web/src/messages.labeledit.ts`.
 
@@ -433,6 +440,7 @@ Other branches change these files, so nothing was edited.
 - `docs/manual/quality.md:89-99` (keys): C, the number keys, and Enter and Esc for an added box.
 - `docs/manual/quality.md:112`: 저장 and `Ctrl+S` do not confirm.
 - `docs/manual/quality.md:218`: the question about a reduced photo on photos without a proposal.
+- C on a photo with pre-drawn boxes now also opens the next photo (section 14), and a box drawn while the page cannot take it is named until 확인 (section 15).
 - New in the second half: Shift with a drag, the rectangle by two clicks, the tool and zoom that stay, upright as the first shape, and what happens to boxes of a removed kind.
 
 ## 7. Left for later
@@ -770,3 +778,114 @@ Not run: the other specs of `web/e2e-http`, `web/e2e-team` and the backend suite
 ### What was looked at
 
 The sentence at 1366x768 and 1920x1080, with and without the question for the kind, with the side column open and folded. It is whole in all eight, with its button. At 1366x768 with the question it lies directly under 사진 확인 완료 and covers the box list, which is reached by scrolling. The captures are not in the repository.
+
+## 14. The last round: the line that stays, the assist tool, and the join with `fx-proposals-1`
+
+### Item 1. The line about a dropped change keeps its place (commit `b7b21852c`, `4b486dad9`)
+
+After 확인 the line stays 0.5 s with its button off, so the second press of a double click ends there and not on what lies below. 확인 also no longer removes boxes that another window has kept for a missing kind. Two new tests in `label-tools.spec.ts`; both fail without the repair.
+
+### Item 2. The assist tool (commit `b276ecf8b`)
+
+| Point | What the page does now |
+| --- | --- |
+| A proposal that has become void | It is withdrawn on the server, the page says so, and the person can go on. It is not accepted on leaving the photo |
+| Waiting for a proposal | Nothing is locked: the tool can be turned off and the photo left. After 5 s the page says that it takes longer. One time limit on the server, 120 s, covers the wait for the turn and the work |
+| The sentence about the CPU | It stands only when the engine really runs on the CPU (`DraftEngine.device`) |
+| Kinds that a proposal would replace | The area editor names them before the person accepts (`SmartProposal.replaces`) |
+
+Tests: `web/e2e-http/assist-orders.spec.ts` (12), three in `test_api_v2_smartlabel.py`, and the two repairs the task gave for `assist.spec.ts` and `label-timing.spec.ts`. With the old page files 11 of the 12 fail; the twelfth is the counterpart that holds on both. The three server tests fail without the server repair.
+
+The time limit covers the wait for the engine's answer. It does not cover the write of a request into the pipe of an engine that no longer reads. Requests are small, so this was not seen; it is named here because the limit does not catch it.
+
+### Item 3. The join (merge `893cde6f5`, commit `3001ab5c7`)
+
+**One path for every confirmation of a photo with pre-drawn boxes.** C belongs to the editor alone and calls `review.confirmByKey()`; the panel's button calls the same function of the editor with `review.confirm()`. Both end in `store()` of `useProposalReview.ts`, which asks in this order: does the press count (`act.refused()`), may it be stored as 불량 없음 (`reduced.pass()`), and then spends the act. `settle` asks `unfinished()`, so a box that is still being drawn stops it.
+
+**The confirm button stands above the line.** `reveal()` in `ProposalViews.tsx` ends at the upper edge of `.stored-dropped` when that line is there, and moves again when the line appears later.
+
+Where the two branches disagreed, each settled so that less is stored without a person:
+
+| Question | Now |
+| --- | --- |
+| What happens after a confirmation | Both C and the button open the next photo and say what was stored, as on photos without pre-drawn boxes |
+| C on a photo that is already confirmed | Nothing is sent again. With the side column folded one line answers |
+| The page shows boxes and the server has none, or the other way round | Nothing is stored; the page reads again and says that they differ |
+| "Shown long enough" | One constant, `MIN_DWELL_MS` (0.4 s), also for the drawer 초안 한꺼번에 확인, which had 0.3 s |
+| A box still being drawn | The proposals' confirmation is refused as well |
+| C on a photo with a batch | One binding, in the editor; the hook's own key and its notice are gone |
+
+**Changed expectations.** `proposal-boxes.spec.ts`: case (a), the folded column and the deleted box wait 0.5 s before a confirmation and press a second time for 불량 없음 on a reduced photo. `web/e2e/prelabel.spec.ts` and `web/e2e-http/prelabel.spec.ts`: the next photo opens after C, so they go back before they read the answer.
+
+**New tests** in `proposal-boxes.spec.ts`: two and four refused boxes with a kept entry `lost: true` at 1366x768 (the examiner's condition), and the button on a reduced photo and during a drag. Seen failing: without the change in `reveal()` both cases of the condition; without the questions in `store()` the third. With the 0.5 s of item 1 taken out the condition still holds, because the button no longer lies under the line. The 0.5 s has its own tests (item 1).
+
+**The look at 1366x768**, with two and with four boxes: the whole button and the sentence that says what is stored stand above the line; the line and its button are whole.
+
+## 15. The last round, item 4: a drawn box is never dropped silently
+
+From the investigation in `label-box-arrival-2026-12-24.md`. The tests were taken with two cherry-picks, the repair is the commit after them, and the three marks `test.fail()` went in that commit.
+
+### Taken unchanged
+
+`putSaved` in `web/src/api/hooks.ts`, for boxes and for areas. I looked for an order that it does not cover:
+
+- The other writers of the list (accepting a draft, a proposal of the assist tool, a decision about pre-drawn boxes) put their answer in and read the list again at once. That new read ends the old one, so an old list cannot arrive after them.
+- **One order is not covered.** A save is on its way and its answer is slow; another person saves the same photo after it; the page reads the list, gets that newer state, and then the slow answer puts the older state on the screen. Nothing the person drew is lost: the next save is refused by its revision and goes the way of any change by another person. I left it.
+
+### Changed in the patch, and why
+
+| In the patch | Now | Why |
+| --- | --- | --- |
+| One sentence for three causes | The cause that applied: the photo was loading, its pre-drawn boxes were loading, a proposal was being made, the work before was being saved, a file was being exported. The area editor says 영역 | Five short phrases, one place (`messages.labeledit.ts`) |
+| State and line inside `DetectionEditor.tsx`, a second copy of the drag test in `AssistEditor.tsx` | `useDrawnEarly.tsx`: the line and the recognition of a refused drag, used by both editors and the assist tool | The area editor needed the same |
+| One photo at a time; a later one replaced the sentence before it was seen | They wait their turn and are shown one after another | "Until it is seen" would not hold otherwise |
+| Only a drag that began while the stage was closed | Also a drag that began while it was open and ended when it was closed | It was dropped just as silently |
+| Box editor: the photo loads | Also while pre-drawn boxes load and while a decision about them is being saved | The stage takes no drag then either, and said nothing |
+
+The area editor tells at the press, because one press with the brush already paints. The box editor and the assist tool tell at the end of a drag of 3 px or more in both directions; a click is not a box.
+
+**Before telling.** Over a stage that takes no press the pointer is "not allowed" and not the crosshair, also in the assist tool. It hangs on `aria-busy` in `editor.css`.
+
+**A fault found on the way.** On leaving a photo with unconfirmed boxes a passing notice appears at the lower right. At 1366x768 it lay on this line and took the presses meant for its 확인 for 8 s. The line about a dropped change had the same fault. While the line stands in the side column, the notice now stands left of the column, over the lower edge of the photo.
+
+### Tests
+
+`label-box-arrival.spec.ts` has the five tests of the investigation and nine new ones: at both sizes the box editor, the area editor and the assist tool in each editor, and once a late list in the area editor. They read the exact sentence, the pointer, the sentence on another photo, the 0.5 s, the second sentence after the first, the folded side column and the place of the passing notice. `proposal-boxes.spec.ts` has one more: a drag while a decision is being saved, and the confirm button above this line.
+
+Seen failing on the development server: with the old `hooks.ts` both tests of the late list; with the crosshair back the tests of the pointer; with the telling switched off two of the investigation's tests, the sentence tests at 1366x768 and the one in `proposal-boxes.spec.ts`. The case of the passing notice failed before its repair.
+
+### The look
+
+| | 1366x768 | 1920x1080 |
+| --- | --- | --- |
+| Box editor, side column open | The line lies on the lower edge of the column. It covers the help sentence, 회전 박스와 머리 방향 and 키보드 사용법 보기, all reached by scrolling. 박스 추가, 불량 없음, the box list of a photo without boxes and the save line are free | In its own place; covers nothing |
+| Photo with four refused pre-drawn boxes | Under the confirm button, three lines of text; covers nothing the person needs for the decision | not looked at |
+| Area editor, side column open | In its own place under the save line; covers nothing. The export part moves down | the same |
+| Area editor, side column folded | Its own row between the buttons and the mask tools; the photo is 40 px lower while it is there | its own row; the mask tools, which stand in the first row at this width, have a row of their own meanwhile |
+| Assist tool, both editors | High in the column, whole; covers nothing | the same |
+
+With several boxes in the list the line covers rows of that list at 1366x768, as the line for a dropped change does (section 13); they are reached by scrolling.
+
+### Left as it is
+
+A drag that the person ends by going to another photo with a key, or by a second finger on the photo, is given up without a sentence. The person did that with their own hand. Not built, as ordered: keeping a drag that was made while the assist tool works.
+
+## 16. What was run in the last round
+
+| What | Where | Commit | Result |
+| --- | --- | --- | --- |
+| Lint, type check, unit tests, build | hosted, run 51549108757 | `efddf0f90` | passed |
+| `web/e2e-http`: label-tools, label-confirm, editor-history, data-readiness, label-drafts, assist, assist-orders, label-box-arrival, prelabel, proposal-boxes, label-timing, oriented, journey | hosted, run 51550016311 | `efddf0f90` | 196 passed, 4 skipped (the tests of `assist` that need the real engine; run on the development server, below), 1 failed: `journey` "이상 영역 찾기", the known failure of the hosted machines |
+| Whole suite `web/e2e` | hosted, run 51554604227 | `efddf0f90` | 497 passed, 53 skipped, 1 failed: `training-state.spec.ts` line 158, the known failure of the hosted machines |
+| Backend: detection, label drafts, prelabel, smart label, adoption undo and counts, cold start, region drafts | hosted, run 51540519702 | `3b6f16539` | 64 passed, 3 skipped. No server file changed after it |
+| `label-box-arrival`, three times | development server | before the commit of item 4 | every test passed three times. Two tests were extended after their first three runs and then ran three times again |
+| `label-box-arrival` 14, `assist-orders` 12, `web/e2e` prelabel and assist 17 | development server | `efddf0f90` | passed |
+| The assist tool with the real engine on the CPU: `assist` 6, `assist-orders` 12 | development server | `3b6f16539` | passed. In item 2 both had run three times |
+| `label-timing` with the engine on the CPU, 8 photos: seg-assist, pads-assist | development server | item 2 | passed, 8 of 8 areas and 32 of 32 pads |
+
+**The first hosted run of `web/e2e-http`** (run 51541321408, `3b6f16539`) had five failures: the known one and four of this round, repaired in `efddf0f90`.
+
+- Two in `label-confirm`: a fault of item 4. On a server without the engine the assist tool's stage called itself ready while its photo was still loading. It was not seen before because `label-confirm` had not been run again after item 4.
+- Two in `proposal-boxes`: the spec pressed C within 0.4 s of the photo, and the page answered as it should. The spec waits now.
+
+**Not run:** `web/e2e-team`, the other specs of `web/e2e-http` and the rest of the backend suite. The assist tool was not run on a GPU. `label-timing` measures only on request, so it has no test in the hosted run. After a refused drag in a photo whose pre-drawn boxes are still loading, and during an export, the sentence is built but has no test.
