@@ -161,7 +161,7 @@
   overflow-wrap: anywhere;
 }
 .care-form fieldset .radio-line,
-.care-form fieldset .check {
+.care-form .check {
   display: flex;
   align-items: baseline;
   gap: var(--s-2);

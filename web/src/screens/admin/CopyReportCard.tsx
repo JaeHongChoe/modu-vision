@@ -32,7 +32,7 @@ function RemovalQuestion({
   const { count, total, confirmedAt } = question;
   if (confirmedAt != null) {
     return (
-      <p role="status" className="prelabel-note">
+      <p role="status" className="small">
         {Q.done(time(confirmedAt))}
       </p>
     );
