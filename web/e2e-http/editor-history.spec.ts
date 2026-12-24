@@ -350,6 +350,7 @@ test('마스크를 놓자마자 저장해도 마지막 획까지 저장되고, �
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses).toEqual(['긁힘']);
   await expect(page.locator('.save-line')).toContainText('저장됨');
   expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   await expect
     .poll(async () => (await photosOf(id)).find((p) => p.reviewed)?.maskClasses)
@@ -403,6 +404,7 @@ test('마스크를 그리는 중에는 확인하지 않고 저장을 시작하�
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses).toEqual(['긁힘']);
   await expect(page.locator('.save-line')).toContainText('저장됨');
   expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   await expect
     .poll(async () => (await photosOf(id)).find((p) => p.reviewed)?.maskClasses)
@@ -705,6 +707,7 @@ for (const task of ['detection', 'segmentation'] as const) {
       const id = await segmentation('미확인 마스크 목록');
       await page.goto(`/p/${id}/data`);
       await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+      await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     }
     await page.getByRole('button', { name: '미확인만', exact: true }).click();
     const next = page.getByRole('button', { name: '다음 미확인 사진', exact: true });
@@ -959,6 +962,7 @@ test('브라우저에 마스크 복구본을 남기지 못하면 편집 화면�
     .poll(async () => (await photosOf(id)).filter((p) => p.maskClasses?.includes('긁힘')))
     .toHaveLength(1);
   expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   await expect.poll(async () => (await photosOf(id)).filter((p) => p.reviewed)).toHaveLength(1);
 });
