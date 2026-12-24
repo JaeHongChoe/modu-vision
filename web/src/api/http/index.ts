@@ -1682,13 +1682,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async getInspectionFolders(projectId): Promise<InspectionFolders> {
       const outputNames: Record<string, string> = Object.create(null);
-      const folders: InspectionFolders = { input: [], output: [], outputNames };
+      const inputs: NonNullable<InspectionFolders['inputs']> = [];
+      const folders: InspectionFolders = { input: [], inputs, output: [], outputNames };
       const count = (page: InspectionFolders) => new Set([...page.input, ...page.output]).size;
       for await (const page of http.pages<InspectionFolders>(
         `/projects/${projectId}/inspection-folders`,
         count,
       )) {
         folders.input.push(...page.input);
+        inputs.push(...(page.inputs ?? []));
         folders.output.push(...page.output);
         Object.assign(outputNames, page.outputNames);
       }

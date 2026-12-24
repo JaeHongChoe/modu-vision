@@ -85,6 +85,7 @@ for (const size of SIZES) {
     test('한 장씩 확인: 사진, 확정 단추, 이전·다음 단추가 한 화면에 들어온다', async ({ page }) => {
       await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
       await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
@@ -308,6 +309,7 @@ test.describe('한 장씩 확인의 사진 칸은 일하는 동안 크기가 변
     });
     await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     await page.getByRole('radio', { name: /^전체/ }).check({ force: true });

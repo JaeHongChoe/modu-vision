@@ -79,6 +79,7 @@
 | `PUT /api/v2/projects/{project_id}/inference-keys/{kid}` | 직접 사용 | destructive | — | 구성원 | manage | 생산 라인 이름과 사진 도착 감시는 작업자가 직접 설정합니다. |
 | `POST /api/v2/projects/{project_id}/inference-keys/{kid}/resume` | 직접 사용 | direct | — | 구성원 | manage | 운영 모델을 확인한 후 담당자가 라인 입력을 재개합니다. |
 | `GET /api/v2/projects/{project_id}/inspection-folders` | `inspection_folders` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/inspection-folders/photos` | 직접 사용 | read | — | 구성원 | read | 검사를 시작하기 전에 고른 폴더의 사진 수는 시작 화면이 직접 읽습니다. |
 | `GET /api/v2/projects/{project_id}/inspection-region` | `inspection_region` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/inspection-region` | 직접 사용 | direct | — | 구성원 | manage | 검사 영역과 가릴 영역은 담당자가 사진 위에 직접 그리고 사유를 적습니다. |
 | `GET /api/v2/projects/{project_id}/inspections` | `list_inspections` | read | — | 구성원 | read | — |
@@ -295,5 +296,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 290개 중 도구 178개.
+전체 291개 중 도구 178개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

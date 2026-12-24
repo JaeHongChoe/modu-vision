@@ -1931,10 +1931,27 @@ export type InspectionDevice = {
 
 export type InspectionFolders = {
   input: Array<string>;
+  inputs?: Array<InspectionInput>;
   output: Array<string>;
   outputNames?: {
     [key: string]: string;
   };
+};
+
+export type InspectionInput = {
+  name: string;
+  path: string | null;
+  unreadable: boolean;
+  training: boolean | null;
+  output: boolean;
+};
+
+export type InspectionInputPhotos = {
+  photos: number | null;
+  photosMore: boolean;
+  tooMany: boolean;
+  countedAt: string;
+  unreadable: boolean;
 };
 
 export type InspectionList = {
@@ -2076,6 +2093,7 @@ export type InspectionStatus = {
   policyRevision: string;
   createdAt: string | null;
   folder: string | null;
+  ownOutput?: string | null;
   uploadedCount: number | null;
   classes: Array<string>;
   policy?: { [key: string]: unknown } | null;
@@ -5960,6 +5978,18 @@ export interface Operations {
     };
     responses: {
       "200": InspectionFolders;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/inspection-folders/photos": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      folder: string;
+    };
+    responses: {
+      "200": InspectionInputPhotos;
       "422": HTTPValidationError;
     };
   };

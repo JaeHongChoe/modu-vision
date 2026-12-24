@@ -48,6 +48,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
+from . import folder_facts
 from .verdict import project_normal_classes
 from . import display_names
 from . import inspection_region, line_stops
@@ -65,14 +66,21 @@ SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 
 @router.get("/inspection-folders", openapi_extra=policy("read"))
 def inspection_folders(project_id: str, request: Request, limit: Limit = 100, offset: Offset = 0) -> InspectionFolders:
-    routes._project(request)
+    project = routes._project(request)
     with registry.registry(request) as db:
         rows = db.execute("select * from folders order by name limit ? offset ?", (limit,offset)).fetchall()
     return dict(
         input=[row["name"] for row in rows if row["input"] is not None],
         output=[row["name"] for row in rows if row["output"] is not None],
         outputNames={row["name"]: row["outputName"] for row in rows if row["output"] and row["outputName"]},
+        inputs=folder_facts.inputs(request, project, rows),
     )
+
+
+@router.get("/inspection-folders/photos", openapi_extra=policy("read"))
+def inspection_folder_photos(project_id: str, request: Request, folder: str) -> folder_facts.InspectionInputPhotos:
+    routes._project(request)
+    return folder_facts.count_photos(request, folder, SUFFIXES)
 
 
 def home(project):
@@ -1191,10 +1199,11 @@ def work(request, project, root):
 
 
 def start(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None,
-          copy_identity=None):
+          *, copy_identity=None, folder_id=None, last_look=nullcontext):
     from . import model_manifests
     with model_manifests.pin(project):
-        return stage_run(request, project, model_id, sources, folder, options, bundle_id, folder_identity, copy_identity)
+        return stage_run(request, project, model_id, sources, folder, options, bundle_id, folder_identity,
+                         copy_identity=copy_identity, folder_id=folder_id, last_look=last_look)
 
 
 def _classification_roles(project, model_id, state, *, meta=None, labels=()):
@@ -1317,7 +1326,8 @@ def is_trial(project, model_id):
 
 
 def stage_run(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None,
-              copy_identity=None):
+              *, copy_identity=None, folder_id=None, last_look=nullcontext):
+    """``last_look()`` is entered for the moment in which the job is written; what it raises refuses the start."""
     received = getattr(getattr(request, "state", None), "inspection_received_at", time.time())
     # Text-reading projects support explicit batch reading through the folder/upload adapter.
     kind = "ocr" if project["task"] == "text_reading" and not options else "inspection"
@@ -1350,6 +1360,8 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
             spec["trial"] = is_trial(project, model_id)
     if bundle_id:
         spec["bundleId"] = bundle_id
+    if folder_id:
+        spec["folderId"] = folder_id
     spec["policyPending"] = True
     if sources is None:
         spec["folderIdentity"] = folder_identity
@@ -1378,7 +1390,9 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
                 watch.initialize(db)
             elif sources is not None and not count:
                 raise ApiV2Error(422, "no_files", "사진을 선택하십시오.")
-        with store.project_lock(project):
+        # The order of locks: project, then folder registry, then job ledger. An import holds its project for minutes
+        # and opens the registry inside, so whoever holds the registry never waits for a project.
+        with store.project_lock(project), last_look():
             published = root.with_name("." + jid)
             stage.rename(published)
             ledger().submit(
@@ -1554,14 +1568,37 @@ def inspect_folder(project_id: str, model_id: str, request: Request, body: Folde
     project = routes._project(request)
     # The folder counts as in use until the job is in the ledger. The registry itself stays free: admission waits
     # for the project, which a long label import can hold for minutes.
-    with registry.registered(request, "input", body.folder, use=dict(project=project["project_dir"], watch=False)) as (_, fd):
-        st = os.fstat(fd)
+    with registry.registered(request, "input", body.folder, use=dict(project=project["project_dir"], watch=False)) as opened:
+        st = os.fstat(opened[1])
         return start(request, project, model_id, None, folder=body.folder, bundle_id=body.bundleId,
-                     folder_identity=[st.st_dev, st.st_ino])
+                     folder_identity=[st.st_dev, st.st_ino], folder_id=opened.registration)
 
 
+# One watch per input folder. ``_watch_input`` refuses the second start at once, also while the first still waits for its
+# project and nothing of it is written, but only this process sees it. ``_only_watch`` looks again while the job is
+# written and holds the registry, which one process at a time can: another server program can use the same data.
 _watch_starts = set()  # input folders of the watches being admitted, by path and by the folder itself
 _watch_starts_guard = threading.Lock()
+
+
+def _watch_in_use():
+    return ApiV2Error(409, "watch_input_in_use", "이 입력 폴더를 사용하는 실시간 검사가 이미 있습니다.")
+
+
+def _refuse_second_watch(request, source, identity, db=None):
+    """Compare with the watches in the job ledger, by the folder itself and by its registered path."""
+    project_root = Path(request.app.state.project_dir).resolve()
+    watches = [spec for job in ledger().active("inspection")
+               if Path(job["project_key"]).resolve().parent == project_root
+               and (spec := json.loads(job["spec_json"])).get("watch")]
+    if any(spec.get("watchFolderIdentity") == identity for spec in watches):
+        raise _watch_in_use()
+    if watches:
+        with registry.registry(request) if db is None else nullcontext(db) as catalog:
+            inputs = dict(tuple(row) for row in catalog.execute("select name,input from folders where input is not null"))
+        if any(path and registry.absolute(path) == source
+               for path in (inputs.get(spec.get("folder")) for spec in watches)):
+            raise _watch_in_use()
 
 
 @contextmanager
@@ -1572,27 +1609,24 @@ def _watch_input(request, source, fd):
     project_root = Path(request.app.state.project_dir).resolve()
     # The path as well: the folder at it can be replaced while the first of two watches is being admitted.
     keys = {(project_root, *identity), (project_root, source)}
-    in_use = ApiV2Error(409, "watch_input_in_use", "이 입력 폴더를 사용하는 실시간 검사가 이미 있습니다.")
     with _watch_starts_guard:
         if keys & _watch_starts:
-            raise in_use
+            raise _watch_in_use()
         _watch_starts.update(keys)
     try:
-        watches = [spec for job in ledger().active("inspection")
-                   if Path(job["project_key"]).resolve().parent == project_root
-                   and (spec := json.loads(job["spec_json"])).get("watch")]
-        if any(spec.get("watchFolderIdentity") == identity for spec in watches):
-            raise in_use
-        if watches:
-            with registry.registry(request) as db:
-                inputs = dict(tuple(row) for row in db.execute("select name,input from folders where input is not null"))
-            if any(path and registry.absolute(path) == source
-                   for path in (inputs.get(spec.get("folder")) for spec in watches)):
-                raise in_use
+        _refuse_second_watch(request, source, identity)
         yield identity
     finally:
         with _watch_starts_guard:
             _watch_starts.difference_update(keys)
+
+
+@contextmanager
+def _only_watch(request, source, identity):
+    """No other watch of this folder is in the job ledger, and none gets there before this one is."""
+    with registry.registry(request) as db:
+        _refuse_second_watch(request, source, identity, db)
+        yield
 
 
 @router.post("/models/{model_id}/inspections/watch", status_code=202, response_model=InspectionReceipt,
@@ -1603,21 +1637,24 @@ def start_watch(project_id: str, model_id: str, request: Request, body: watch.Wa
     with ExitStack() as folders:
         # Both names are looked up and held before either folder is opened.
         reserve = [("output", body.copyTo)] if body.copyTo else []
-        source, fd = folders.enter_context(registry.registered(request, "input", body.folder, use=use, reserve=reserve))
+        source, fd = opened = folders.enter_context(
+            registry.registered(request, "input", body.folder, use=use, reserve=reserve))
         identity = folders.enter_context(_watch_input(request, source, fd))
         copy_identity = None
         if body.copyTo:
             dest, output = copies = folders.enter_context(registry.registered(request, "output", body.copyTo, use=use))
             registry.overlap(source, dest)
             registry.confirmed(copies)
-            opened = os.fstat(output)
-            copy_identity = [opened.st_dev, opened.st_ino]
+            st = os.fstat(output)
+            copy_identity = [st.st_dev, st.st_ino]
         return start(request, project, model_id, (), body.folder, body.model_dump(), folder_identity=identity,
-                     copy_identity=copy_identity)
+                     copy_identity=copy_identity, folder_id=opened.registration,
+                     last_look=lambda: _only_watch(request, source, identity))
 
 
 @router.post("/inspections/{jid}/watch/{action}", responses={200: {"model": InspectionStatus}},
              openapi_extra=policy("destructive"))
+@folder_facts.with_own_output
 def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"], request: Request):
     root = context(request, jid)
     project = routes._project(request)
@@ -2104,6 +2141,7 @@ def list_inspections(project_id: str, request: Request,
 
 
 @router.get("/inspections/{jid}", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("read"))
+@folder_facts.with_own_output
 def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
     summary = status(context(request, jid), project=routes._project(request), check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
@@ -2115,6 +2153,7 @@ def inspection_status(project_id: str, jid: str, request: Request):
 
 
 @router.post("/inspections/{jid}/cancel", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("destructive"))
+@folder_facts.with_own_output
 def cancel_inspection(project_id: str, jid: str, request: Request):
     project = routes._project(request)
     root = receipt(project, jid)
