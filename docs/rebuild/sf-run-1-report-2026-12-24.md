@@ -289,7 +289,7 @@ the open one passes there. Both pass on the head.
 - The wait ends with the first list read after the end. Later readings, for example after a colleague's decision, do not
   switch the button off again.
 - The review that opens by itself from the first page ("재검 N장 · 확인 시작") used the same first photo, so it waits too. That
-  was not asked for in words. It has no case of its own.
+  was not asked for in words. Its cases, and a gap they showed, are under E1 below.
 - A failed reading ends the wait with the error the page already shows. The manager's button stays off then; the inspector's
   button is not shown while there is an error, as before.
 - Cases for manager and inspector: the answer is held back, the button stays off and in its place, and the review then opens
@@ -312,7 +312,55 @@ press that opens another photo, and the case of D2 first looked for a wrong word
 
 Looked at on the development server at 1366x768 and 1920x1080, assistant panel closed: the linked photo and the linked photo
 with 12 kinds before, during and after the notice; both pages of D4 during the run, while waiting and after. Nothing had to
-be changed. Not looked at: the pages with the panel open, and the viewer's page of D2, whose look did not change.
+be changed. Not looked at then: the pages with the panel open (see E2 below), and the viewer's page of D2, whose
+look did not change.
 
 Not run: `stage.spec.ts` (it is not on this branch), `low-window.spec.ts` (the same), a trial merge, `mvg http`, and any
 backend test. The working copy on the development server was removed. No process that I started is still running.
+
+## Two points after that (c951e1f4d)
+
+One commit for each point: E1 `62efedb04`, E2 `b65974ba0`.
+
+### E1: the review that opens by itself
+
+- **The cases showed that it did not wait.** Somebody looks at an inspection while it runs, goes to another page, the
+  inspection ends, and "재검 N장 · 확인 시작" leads back. The page then still holds the inspection as it was read before, "in
+  progress", so it opened the review at once on the old list. The button itself was right.
+- Repaired: the review opens by itself only after this page has read the inspection once, and after the list where the
+  inspection has ended.
+- **A failed reading behaved differently.** The button is off while the list cannot be read, but the review opened by itself
+  on the old list. The case shows that it opened; that it would also have opened with the inspection already read as ended
+  I know from reading the code only. It now follows the button. When "다시 시도" succeeds, the review opens on the first open photo.
+- If the inspection itself cannot be read, the page goes on with what it had read, as before: the notice stands above it, and
+  the review may open on the old list. I left that as it is; it has no case.
+- Four cases, a held-back list and a failed list, each through two real buttons: the manager's line on the first page, and
+  "운영 현황" of an inspector. The button of the list that hands out photos opens one named photo and is not concerned.
+
+### E2: the line of the notice has one height
+
+- With the assistant panel open at 1366x768 the usual sentence of a lost connection takes one line, as the new sentence does.
+  A longer sentence of the server takes two. The line then grew from 42 to 46.4 px and the decision buttons moved by 4.4 px.
+- The line now always has the height of two lines (four in a window up to 760 px wide), whichever sentence stands in it. A
+  still longer sentence scrolls inside the line. The hidden copy of the old sentence that kept the height is gone.
+- The buttons therefore move down by 58 px instead of 54 px when the notice appears. The refusal of D1 covers that moment.
+- Opening or closing the panel or changing the window still lays out the rest of the page anew, for example the heading above
+  the photo. The line no longer adds to that.
+- Case at both sizes with the panel open: short sentence, long sentence, new sentence; then the panel closed and the window at
+  1000 px. The height of the line is the same throughout, and in one layout the button does not move with the sentence.
+- Looked at on the development server at 1366x768 and 1920x1080 with the panel open and closed, and at 390x844, each with the
+  three sentences. Nothing had to be changed.
+
+### Runs
+
+| Where | What | Result |
+|---|---|---|
+| Hosted, run 51632373684, commit `b65974ba0` | `mvg web` | passed |
+| Hosted, run 51632884093, commit `b65974ba0` | `mvg browser` with `run-page.spec.ts` | 34 passed, 0 failed, 0 skipped |
+| Development server, commit `b65974ba0` | `run-page.spec.ts` | 34 passed, 0 failed |
+| Development server, `web/src` of `c951e1f4d` | the four cases of E1 | 4 failed as intended |
+| Development server, `web/src` of `c951e1f4d` | the two cases of E2 | 2 failed as intended |
+
+Not run again: `mvg team` and the other browser specs of the section before.
+
+The working copy on the development server was removed. No process that I started is still running.

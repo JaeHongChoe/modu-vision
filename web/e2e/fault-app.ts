@@ -112,11 +112,18 @@ export const setConnection = (page: Page, up: boolean) =>
         },
   );
 
-/** 주소를 바꾸지 않고 사진 한 장의 링크로 연 것처럼 같은 검사를 다시 연다. */
+/** 다음 차례를 기다리지 않고 지금 모두 다시 읽는다. 브라우저의 연결이 돌아온 때와 같은 신호다. */
+export const readNow = (page: Page) =>
+  page.evaluate(() => {
+    dispatchEvent(new Event('offline'));
+    dispatchEvent(new Event('online'));
+  });
+
+/** 주소를 바꾸지 않고 사진 한 장의 링크로 연 것처럼 같은 검사를 다시 연다. 부를 때마다 화면을 새로 만든다. */
 export async function openLinkedPhoto(page: Page, photoId: string) {
   await page.evaluate((id) => {
     history.pushState(
-      { usr: { photoId: id, review: true }, key: 'linked', idx: 9 },
+      { usr: { photoId: id, review: true }, key: 'linked' + performance.now(), idx: 9 },
       '',
       location.pathname,
     );

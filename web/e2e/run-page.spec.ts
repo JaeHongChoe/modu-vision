@@ -3,6 +3,7 @@ import {
   openFaultApp,
   openLinkedPhoto,
   openRunList,
+  readNow,
   setConnection,
   setRefused,
   startFolderRun,
@@ -216,7 +217,8 @@ for (const viewport of [
       const decided = () => page.evaluate(() => document.body.dataset.decided ?? '');
       /**
        * 안내의 역할이 바뀌어 그려진 바로 그때, 멈춰 있는 포인터의 자리를 누른다. 손이 떨려 2픽셀 움직인 것으로 한다.
-       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 누른다. 처음 자리에 있던 단추의 이름을 돌려준다.
+       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 한 번, 0.5초 뒤에 한 번 누른다. 처음 자리에 있던 단추의
+       * 이름을 돌려준다.
        */
       const pressWhen = (
         role: 'alert' | 'status',
@@ -239,7 +241,9 @@ for (const viewport of [
                 const other = document.querySelector(`.decide-btn[aria-label="${next}"]`);
                 if (other) {
                   const box = other.getBoundingClientRect();
-                  press(other, box.x + box.width / 2, box.y + box.height / 2);
+                  const aim = () => press(other, box.x + box.width / 2, box.y + box.height / 2);
+                  aim();
+                  setTimeout(aim, 500);
                 }
                 resolve(at.closest('button')?.getAttribute('aria-label') ?? '');
               };
@@ -259,7 +263,7 @@ for (const viewport of [
       await page.evaluate((refused) => {
         window.runFaults.refuse = { getInspection: refused };
       }, UNREACHABLE);
-      // 그 누름은 버리고, 고른 종류로 옮겨 누르면 곧바로 받는다.
+      // 그 누름은 버린다. 고른 종류로 옮겨 곧바로 누른 것도 버리고, 0.5초 뒤의 누름은 받는다.
       expect(await pressWhen('alert', target, labels[2])).toBe(labels[0]);
       await expect.poll(decided).toBe('[종류 3]');
       await expect(heading(page)).not.toHaveText(photo);
@@ -277,6 +281,432 @@ for (const viewport of [
       expect((await places()).map((box) => box.y)).toEqual(during.map((box) => box.y));
       await expect(page.locator('.run-read-notice')).toHaveText(/최신 내용을 다시 불러왔습니다\.$/);
     });
+
+/** 안내가 나타난 지 이보다 빨리 누른 것은 0.4초 안의 누름이다. 더 늦게 눌린 시도는 세지 않고 다시 한다. */
+const IN_TIME = 380;
+const WINDOWS = [
+  { width: 1366, height: 768 },
+  { width: 1920, height: 1080 },
+];
+type Point = readonly [number, number];
+
+/** 누른 때(안내가 처음 그려진 뒤 몇 ms)와 그 자리에 있던 단추를 `document.body.dataset`에 적는다. */
+const notePresses = (page: Page) =>
+  page.evaluate(() => {
+    const { dataset } = document.body;
+    const note = (e: Event) => {
+      dataset.at = dataset.notice ? String(performance.now() - Number(dataset.notice)) : '0';
+      const button = (e.target as Element).closest?.('button');
+      dataset.on = button?.getAttribute('aria-label') ?? button?.textContent ?? '';
+    };
+    for (const type of ['pointerdown', 'keydown']) addEventListener(type, note, true);
+  });
+
+/** 안내가 없는 새 화면으로 사진을 연다. 사진이 보인 지 0.4초가 지나 확정을 받을 수 있을 때 돌아온다. */
+async function openWithoutNotice(page: Page, photo: string) {
+  await setRefused(page, {});
+  const notice = page.locator('.run-read-notice');
+  if (await notice.count()) {
+    await readNow(page);
+    await expect(notice.getByRole('status')).toBeVisible();
+  }
+  await page.evaluate(() => {
+    for (const name of ['notice', 'at', 'on', 'decided']) delete document.body.dataset[name];
+  });
+  await openLinkedPhoto(page, photo);
+  await expect(notice).toHaveCount(0);
+  await expect(heading(page)).toContainText(new RegExp(`No\\. ${photo}(?!\\d)`));
+  await expect(page.locator('.decide-btn').first()).toBeEnabled();
+  await page.waitForTimeout(500);
+}
+
+/** 안내가 나타나 처음 그려질 때 돌아온다. `frames`가 있으면 첫 두 프레임에 그 자리를 누른다. */
+const showNotice = (page: Page, frames?: Point) =>
+  page.evaluate(
+    ([refused, at]) =>
+      new Promise<void>((resolve) => {
+        const press = () => {
+          if (!at) return;
+          const under = document.elementFromPoint(at[0], at[1])!;
+          const init = { bubbles: true, cancelable: true, clientX: at[0], clientY: at[1] };
+          for (const type of ['pointerdown', 'pointerup', 'click'])
+            under.dispatchEvent(new PointerEvent(type, { ...init, detail: 1 }));
+        };
+        const look = () => {
+          if (!document.querySelector('.run-read-notice [role="alert"]'))
+            return requestAnimationFrame(look);
+          document.body.dataset.notice = String(performance.now());
+          press();
+          requestAnimationFrame(() => {
+            press();
+            resolve();
+          });
+        };
+        look();
+        window.runFaults.refuse = { getInspection: refused };
+        dispatchEvent(new Event('offline'));
+        dispatchEvent(new Event('online'));
+      }),
+    [UNREACHABLE, frames ?? null] as const,
+  );
+
+/** 안내가 처음 그려진 지 `ms`가 될 때까지 기다린다. */
+const afterNotice = (page: Page, ms: number) =>
+  page.evaluate(
+    (wait) =>
+      new Promise((resolve) =>
+        setTimeout(resolve, Number(document.body.dataset.notice) + wait - performance.now()),
+      ),
+    ms,
+  );
+
+for (const viewport of WINDOWS)
+  test(`안내가 나타난 지 0.4초 안의 누름은 포인터가 어디에 있었든 받지 않는다: ${viewport.width}`, async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    await page.setViewportSize(viewport);
+    await setAssistant(page, false);
+    await openLinkedKinds(page, 12);
+    await notePresses(page);
+    const { mouse, keyboard } = page;
+    const middle = async (selector: string, nth = 0): Promise<Point> => {
+      const box = (await page.locator(selector).nth(nth).boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2];
+    };
+    // 안내가 나타나면 종류 3이 있던 자리에 종류 1이 온다.
+    const kind = await middle('.decide-btn.kind', 2);
+    const photo = await middle('.review-image');
+    const labels = await page
+      .locator('.decide-btn.kind')
+      .evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')!));
+    const click = async () => {
+      await mouse.down();
+      await mouse.up();
+    };
+    const tap = () =>
+      page.evaluate(([x, y]) => {
+        const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 };
+        const under = document.elementFromPoint(x, y)!;
+        for (const type of ['pointerdown', 'pointerup', 'click'])
+          under.dispatchEvent(new PointerEvent(type, { ...init, pointerType: 'touch' }));
+      }, kind);
+
+    let left = ['5', '10', '15', '20', '25', '30'];
+    const decided = () => page.evaluate(() => document.body.dataset.decided ?? '');
+    /** 포인터를 `from`에 두고 안내를 나타나게 한 뒤 `act`를 한다. `late`가 아니면 0.4초 안에 누른 시도만 센다. */
+    const attempt = (
+      name: string,
+      from: Point,
+      act: () => Promise<unknown>,
+      { records = '', on = labels[0], late = false, frames = false, before = async () => {} } = {},
+    ) =>
+      test.step(name, async () => {
+        for (let tries = 1; ; tries++) {
+          await openWithoutNotice(page, left[0]!);
+          await mouse.move(...from);
+          await before();
+          await showNotice(page, frames ? kind : undefined);
+          await act();
+          const { at, on: pressed } = await page.evaluate(() => ({ ...document.body.dataset }));
+          const inTime = Number(at) < IN_TIME;
+          if (late || inTime) {
+            expect(pressed, name).toBe(on);
+            if (records) await expect.poll(decided, name).toBe(records);
+            else await page.waitForTimeout(300);
+            expect.soft(await decided(), name).toBe(records);
+          }
+          if (await decided()) left = left.slice(1);
+          if (late || inTime) return;
+          expect(tries, `${name}: 0.4초 안에 누르지 못했습니다.`).toBeLessThan(4);
+        }
+      });
+
+    await attempt('종류로 가던 포인터, 0.13초', photo, async () => {
+      await mouse.move(...kind);
+      await afterNotice(page, 130);
+      await click();
+    });
+    await attempt('종류로 가던 포인터, 0.25초', photo, async () => {
+      await mouse.move(...kind, { steps: 3 });
+      await afterNotice(page, 250);
+      await click();
+    });
+    await attempt('단추를 벗어났다가 돌아온 포인터', kind, async () => {
+      await mouse.move(...photo);
+      await mouse.move(...kind);
+      await afterNotice(page, 130);
+      await click();
+    });
+    await attempt('멈춰 있던 포인터', kind, async () => {
+      await afterNotice(page, 100);
+      await click();
+    });
+    await attempt('첫 두 프레임', photo, async () => {}, { frames: true });
+    await attempt('손가락', photo, async () => {
+      await afterNotice(page, 80);
+      await tap();
+    });
+    await attempt('누른 채 0.4초를 넘겨 뗀 포인터', photo, async () => {
+      await mouse.move(...kind);
+      await mouse.down();
+      await afterNotice(page, 700);
+      await mouse.up();
+    });
+    await attempt('잇따른 두 번', photo, async () => {
+      await mouse.move(...kind);
+      await click();
+      await click();
+    });
+    await attempt('안내보다 먼저 누르고 나중에 뗀 포인터', kind, () => mouse.up(), {
+      before: () => mouse.down(),
+      on: labels[2]!,
+    });
+
+    // 0.5초가 지난 누름과 자리와 관계없는 누름은 받는다.
+    await attempt(
+      '종류로 가던 포인터, 0.5초',
+      photo,
+      async () => {
+        await mouse.move(...kind);
+        await afterNotice(page, 500);
+        await click();
+      },
+      { late: true, records: '[종류 1]' },
+    );
+    await attempt(
+      '손가락, 0.55초',
+      photo,
+      async () => {
+        await afterNotice(page, 550);
+        await tap();
+      },
+      { late: true, records: '[종류 1]' },
+    );
+    await attempt('숫자 키', photo, () => keyboard.press('3'), { records: '[종류 3]', on: '' });
+    await attempt('초점이 있는 단추의 Enter', photo, () => keyboard.press('Enter'), {
+      before: () => page.locator('.decide-btn.kind').nth(1).focus(),
+      records: '[종류 2]',
+      on: labels[1]!,
+    });
+  });
+
+/** 검사가 끝나 어느 사진이든 링크로 열 수 있을 때 돌아온다. */
+async function startFinishedRun(page: Page) {
+  await startFolderRun(page);
+  await expect(page.getByRole('button', { name: '확인 시작' }).first()).toBeEnabled({
+    timeout: 20_000,
+  });
+}
+
+/** 안내를 볼 수 있는 화면마다 사진을 열고, 반드시 있어야 하는 단추의 이름을 돌려준다. */
+const SCENES: Record<string, (page: Page) => Promise<string[]>> = {
+  '합격과 불합격': async (page) => {
+    await startFinishedRun(page);
+    await openLinkedPhoto(page, '5');
+    return ['합격으로 확정', '불합격으로 확정', '근거 보기'];
+  },
+  '종류 12': async (page) => {
+    await openLinkedKinds(page, 12);
+    return Array.from({ length: 12 }, (_, i) => `종류 ${i + 1}`);
+  },
+  '이견 정리': async (page) => {
+    await startFinishedRun(page);
+    await page.evaluate(() => {
+      window.runFaults.change.listInspectionRows = (rows: { items: { id: number }[] }) => ({
+        ...rows,
+        items: rows.items.map((row) =>
+          row.id === 5
+            ? {
+                ...row,
+                disputedDecision: 'NG',
+                disputedOpinion: 'OK',
+                settlement: { canSettle: true, toSettle: true },
+              }
+            : row,
+        ),
+      });
+    });
+    await openLinkedPhoto(page, '5');
+    return ['합격', '불합격', '사유', '정리'];
+  },
+  '보기 전용': async (page) => {
+    await openRunList(page, 'viewer');
+    await page.getByRole('link', { name: /열기/ }).click();
+    await expect(page.locator('.inspector-results tbody tr').first()).toBeVisible();
+    await openLinkedPhoto(page, '5');
+    return [];
+  },
+  '두 사람 확인': async (page) => {
+    await openFaultApp(
+      page,
+      '/p/recent-screw/operate/inspect?fake=fast&review=second-inspection-shown',
+    );
+    await page.getByRole('radio', { name: '서버 폴더' }).waitFor({ state: 'attached' });
+    await page.evaluate(async () => {
+      const { api } = window.runFaults;
+      const run = await api.startInspection('recent-screw', {
+        kind: 'folder',
+        folder: '2라인 입고',
+      });
+      const read = () => api.getInspection('recent-screw', run.id);
+      while ((await read()).state !== 'completed')
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      const { policyRevision } = await read();
+      const { items } = await api.listInspectionRows('recent-screw', run.id, { verdict: 'REVIEW' });
+      for (const row of items.filter((r) => r.decision === null && r.id % 5 === 0).slice(0, 3))
+        await api.decideInspection('recent-screw', run.id, row.id, 'NG', {
+          revision: row.decisionRevision,
+          policyRevision,
+        });
+    });
+    await page.getByRole('link', { name: /^모두비전 오늘로/ }).click();
+    await page
+      .locator('.queue-row', { hasText: '두 사람 확인' })
+      .first()
+      .getByRole('button', { name: /맡고 확인 시작/ })
+      .click();
+    return ['동의', '다른 의견'];
+  },
+};
+
+interface Control {
+  name: string;
+  /** 안내와 함께 자리가 바뀌었다 */
+  moved: boolean;
+  /** 누름과 click이 화면까지 갔다 */
+  taken: boolean;
+}
+
+/**
+ * 안내가 처음 그려진 프레임과 0.15초 뒤에, 그 직전까지 화면에 있던 단추·입력·링크를 모두 한 번씩 누른다. 화면이 실제로
+ * 바뀌지 않도록 누름을 문서에서 멈추고 거기까지 왔는지만 적는다. 없어진 것의 이름은 `gone`에 적는다.
+ */
+const pressEverything = (page: Page) =>
+  page.evaluate(
+    (refused) =>
+      new Promise<{ first: Control[]; second: Control[]; at: number; gone: string[] }>(
+        (resolve) => {
+          let before = new Map<Element, DOMRect>();
+          let arrived = 0;
+          const arrive = (e: Event) => {
+            arrived++;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          };
+          const nameOf = (e: Element) =>
+            (e.getAttribute('aria-label') ?? (e.textContent!.trim() || e.tagName)).slice(0, 40);
+          const pressAll = () => {
+            for (const type of ['pointerdown', 'click'])
+              document.addEventListener(type, arrive, true);
+            const table = [...before].map(([e, was]) => {
+              const now = e.getBoundingClientRect();
+              arrived = 0;
+              for (const type of ['pointerdown', 'click'])
+                e.dispatchEvent(
+                  new PointerEvent(type, { bubbles: true, cancelable: true, detail: 1 }),
+                );
+              return {
+                name: nameOf(e),
+                moved: (['x', 'y', 'width', 'height'] as const).some(
+                  (side) => Math.abs(now[side] - was[side]) > 0.5,
+                ),
+                taken: arrived > 0,
+              };
+            });
+            for (const type of ['pointerdown', 'click'])
+              document.removeEventListener(type, arrive, true);
+            return table;
+          };
+          const look = () => {
+            if (!document.querySelector('.run-read-notice [role="alert"]')) {
+              const all = document.querySelectorAll(
+                'button, a[href], input, select, textarea, label, summary',
+              );
+              before = new Map(
+                [...all]
+                  .map((e) => [e, e.getBoundingClientRect()] as const)
+                  .filter(([, box]) => box.width > 0 && box.height > 0),
+              );
+              return requestAnimationFrame(look);
+            }
+            const start = performance.now();
+            const gone = [...before.keys()].filter((e) => !e.isConnected).map(nameOf);
+            const first = pressAll();
+            setTimeout(() => {
+              const at = performance.now() - start;
+              resolve({ first, second: pressAll(), at, gone });
+            }, 150);
+          };
+          look();
+          window.runFaults.refuse = { getInspection: refused };
+          dispatchEvent(new Event('offline'));
+          dispatchEvent(new Event('online'));
+        },
+      ),
+    UNREACHABLE,
+  );
+
+const ABOVE = '줄보다 앞에 있는 단추';
+for (const viewport of WINDOWS)
+  for (const [scene, open] of Object.entries(SCENES))
+    test(`안내와 함께 움직인 단추는 모두 받지 않고 제자리의 단추는 받는다: ${scene}, ${viewport.width}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await setAssistant(page, true);
+      const wanted = await open(page);
+      await expect(page.locator('.review')).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByRole('button', { name: '도우미 접기' }).first()).toBeVisible();
+      for (const button of await page.locator('.decide-btn').all())
+        await expect(button).toBeEnabled();
+      // 안내와 같은 부모 안에 줄보다 앞에 있는 단추를 하나 둔다. 지금 화면에는 그런 단추가 없다.
+      await page.evaluate((name) => {
+        const button = document.createElement('button');
+        button.textContent = name;
+        document.querySelector('.screen:has(.review)')!.before(button);
+      }, ABOVE);
+      await page.waitForTimeout(500);
+
+      const { first, second, at, gone } = await pressEverything(page);
+      expect(gone).toEqual([]);
+      const names = (all: Control[], moved: boolean) =>
+        all.filter((c) => c.moved === moved).map((c) => c.name);
+      const moved = names(first, true);
+      for (const name of wanted)
+        expect(
+          moved.some((m) => m.includes(name)),
+          name,
+        ).toBe(true);
+      expect(names(first, false)).toEqual(expect.arrayContaining([ABOVE, '도우미 접기']));
+      const wrong = (all: Control[]) => all.filter((c) => c.moved === c.taken);
+      expect.soft(wrong(first)).toEqual([]);
+      if (at < IN_TIME) expect.soft(wrong(second)).toEqual([]);
+      const still = names(first, false);
+      const description =
+        `움직인 것 ${moved.length}: ${moved.join(', ')} / 제자리 ${still.length}: ${still.join(', ')}` +
+        ` / 두 번째 누름 ${Math.round(at)} ms`;
+      test.info().annotations.push({ type: '누른 단추', description });
+    });
+
+for (const viewport of WINDOWS)
+  test(`안내가 나타난 순간에도 도우미 칸의 단추는 곧바로 받는다: ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await setAssistant(page, true);
+    await startFinishedRun(page);
+    await notePresses(page);
+    await openWithoutNotice(page, '5');
+    const fold = page.getByRole('button', { name: '도우미 접기' }).first();
+    const box = (await fold.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await showNotice(page);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(fold).toBeHidden();
+    expect(Number(await page.locator('body').getAttribute('data-at'))).toBeLessThan(IN_TIME);
+  });
 
 for (const open of [false, true])
   test(`1366×768에서 연결 안내는 링크로 연 사진의 문장과 단추를 가리지 않는다: 도우미 칸 ${open ? '열림' : '닫힘'}`, async ({
@@ -739,6 +1169,45 @@ for (const from of ['첫 화면', '검사자의 운영 현황'] as const) {
     await setRefused(page, {});
     await error.getByRole('button', { name: '다시 시도' }).click();
     await expect(heading(page)).toContainText(first);
+  });
+
+  test(`검사를 읽지 못해 예전 목록에서 열린 확인도 보이는 사진만 확정한다: ${from}`, async ({
+    page,
+  }) => {
+    const { enter } = await leaveEnding(page, from);
+    await page.evaluate((refused) => {
+      const { change } = window.runFaults;
+      const answered = new Promise((resolve) =>
+        addEventListener('list-answers', resolve, { once: true }),
+      );
+      delete change.getInspection;
+      change.listInspectionRows = async (rows: object) => {
+        await answered;
+        return rows;
+      };
+      change.decideInspection = (answer: object, ...args: unknown[]) => {
+        document.body.dataset.decided = (document.body.dataset.decided ?? '') + `[${args[2]}]`;
+        return answer;
+      };
+      window.runFaults.refuse = { getInspection: refused };
+    }, UNREACHABLE);
+    await enter();
+    await expect(page.getByRole('alert').filter({ hasText: KEPT })).toBeVisible();
+    const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
+    const shown = async () => /No\. (\d+)/.exec(await heading(page).innerText())![1]!;
+    await expect(reject).toBeEnabled();
+    const first = await shown();
+    await reject.click();
+    await expect(page.locator('body')).toHaveAttribute('data-decided', `[${first}]`);
+    await expect(heading(page)).not.toContainText(new RegExp(`No\\. ${first}(?!\\d)`));
+    // 그사이 새 목록이 와도 보던 사진에 머물고, 확정은 보이는 사진에 남는다.
+    const second = await shown();
+    await page.evaluate(() => dispatchEvent(new Event('list-answers')));
+    await page.waitForTimeout(1_000);
+    expect(await shown()).toBe(second);
+    await expect(reject).toBeEnabled();
+    await reject.click();
+    await expect(page.locator('body')).toHaveAttribute('data-decided', `[${first}][${second}]`);
   });
 }
 
