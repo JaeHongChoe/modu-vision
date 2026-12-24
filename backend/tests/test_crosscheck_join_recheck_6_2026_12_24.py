@@ -7,7 +7,7 @@ import pytest
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, history_entries
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as lines
-from backend.tests.photo_shown import keep_line_photo, look_line
+from backend.tests.photo_shown import keep_line_photo
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, trends
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
@@ -390,7 +390,6 @@ def test_who_stands_behind_the_new_good_after_a_start(plant, line, setting):
         assert word() == "재검"
         assert answer(plant.first, url, 2, "OK") == 409
         keep_line_photo(plant.project, lines.LINE, png(dot=0))   # the second person agrees on the photo only (``shown.require``)
-        look_line(plant.second, plant.base, lines.LINE)
         lines.act_on(plant.second, url, 2, "OK")
         last = stored(plant.project, lines.LINE)["overrideHistory"][-1]
         assert last["actor"] != fresh["actor"] and last["act"]["target"] == 2

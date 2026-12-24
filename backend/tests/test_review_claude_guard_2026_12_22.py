@@ -578,6 +578,7 @@ def test_second_check_pass_disputes_the_hidden_reject(team, monkeypatch, way):
     assert len(api.get(base + "/review/disagreements").json()["items"]) == 1
 
 
+@pytest.mark.usefixtures("line_passes")   # a pass of the line, which the product does not release yet
 def test_line_pass_over_a_first_reject_still_waits(team, monkeypatch):
     app, api = team
     api.headers.update(login(api, "admin"))

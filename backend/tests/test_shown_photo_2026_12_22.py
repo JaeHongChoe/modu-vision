@@ -388,6 +388,7 @@ def test_no_statement_takes_the_place_of_the_waiting_pass(run, hidden):
     assert waiting() == dict(stood, decisionRevision=2) and checks(api, path) == (1, 0)
 
 
+@pytest.mark.usefixtures("line_passes")   # a pass of the line, which the product does not release yet
 def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -415,12 +416,14 @@ def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     api.put(url, json=dict(revision=revision, verdict="NG")).raise_for_status()
 
 
-@pytest.mark.parametrize("kept", [True, False], ids=["photo-kept", "photo-not-kept"])
+# With a kept photo a statement is refused for everybody (``part_check_not_available``), so that half is closed.
+@pytest.mark.parametrize("kept", [pytest.param(True, id="photo-kept"), pytest.param(False, id="photo-not-kept", marks=pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason=(
+        "R32, turn 'first commit in which a line record can be a pass': whoever has spoken on a line record can use the "
+        "statement about the part after another person's pass")))])
 @pytest.mark.parametrize("first_step, hidden", [("reject", True), ("reject", False), ("undo", False)],
                          ids=["reject-blind", "reject-open", "undo-open"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "R32, turn 'first commit in which a line record can be a pass': whoever has spoken on a line record can use the "
-    "statement about the part after another person's pass"))
+@pytest.mark.usefixtures("line_passes")   # a pass keeps no photo unless it was drawn
 def test_r32_no_statement_after_another_persons_pass_on_a_line_record(team, monkeypatch, kept, first_step, hidden):  # noqa: F811
     """A passes and waits. B, who never opened the photo, rejects or takes the pass back and then states that the part was
     checked. B is not the second person any more at that moment, so the statement is taken today, and B's pass waits in
@@ -451,10 +454,11 @@ def test_r32_no_statement_after_another_persons_pass_on_a_line_record(team, monk
     stated = say("member", "OK", **STATED)
     if stated.status_code not in (200, 409, 422):
         stated.raise_for_status()
+    after = len(line_history(project))   # counted here: the next decision of A adds its own entry
     if kept:
         last = say("admin", "OK")
         assert not (last.status_code == 200 and last.json()["verdict"] == "합격"), "final, and only one person saw the photo"
-    assert stated.status_code != 200 and len(line_history(project)) == before, "the statement took the waiting place"
+    assert stated.status_code != 200 and after == before, "the statement took the waiting place"
 
 
 def test_a_line_photo_is_recorded_when_its_review_picture_is_sent(team, monkeypatch):  # noqa: F811

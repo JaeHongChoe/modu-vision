@@ -56,8 +56,16 @@ TAKEN = {
 
 
 def act_on(person, url, index, verdict):
-    stated = dict(partChecked=True, note="checked") if verdict == "OK" else {}
-    person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated)).raise_for_status()
+    """As the screen: the photo is shown when one was kept, and the statement about the part is sent only when it is asked for."""
+    def put(**stated):
+        return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated))
+
+    if verdict == "OK":
+        look_line(person, url.split("/line-decisions/")[0], LINE)
+    said = put()
+    if said.status_code == 422 and said.json()["code"] == "part_check_required":
+        said = put(partChecked=True, note="checked")
+    said.raise_for_status()
 
 
 SETTLE = ("settlement", "settle")
@@ -113,8 +121,6 @@ def tell(plant, url, setting, steps, each=lambda: None):  # noqa: F811
                 entry.update(event="decision", reason=None)
                 keep(plant.project, record)
         else:
-            if setting and said == "OK":
-                look_line(getattr(plant, who), plant.base, LINE)
             act_on(getattr(plant, who), url, index, said)
         each()
 
