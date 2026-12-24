@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from scipy.stats import beta
 
+from . import store
 from .verdict import validation_counts, verdict
 
 
@@ -57,7 +58,7 @@ def stricter_cutoff(training, saved):
 
 def policy(rows, normal, meta, groups, state, model_id):
     gate = meta["passGate"]
-    target = state.get("missRateTarget", .05)
+    target = store.miss_rate_target(state)
     same_role = gate.get("normalClass") in normal and len(normal) == 1
     valid = same_role and gate.get("cutoff") is not None
     training = gate.get("cutoff") if valid else 1.
@@ -95,12 +96,9 @@ def policy(rows, normal, meta, groups, state, model_id):
         reason = "no_training_pass_cutoff"
     else:
         reason = "miss_bound_exceeded" if bound is None or bound > target else None
-    from . import inspection_region
-    record = inspection_region.approval(state, "autoOkOverride") or {}
-    signature = dict(modelId=model_id, threshold=effective, reason=reason, missRateTarget=target,
-                     independentDefects=n, independentMisses=misses)
-    override = bool(valid and reason and record.get("enabled") and all(record.get(k)==v for k,v in signature.items()))
-    withheld = bool(reason and not override)
+    # No manager exception or release clears a held reason (miss_bound_exceeded included); a new evaluation does.
+    record, override = {}, False
+    withheld = bool(reason)
     capture = ranked_capture(ranking)
     review_rows = []
     for (truth, prediction, confidence), group in zip(rows, groups, strict=True):

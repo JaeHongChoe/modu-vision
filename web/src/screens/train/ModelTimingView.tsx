@@ -6,6 +6,7 @@ import {
   type ModelTiming,
   type Project,
 } from '../../api';
+import { sfTrain as SF } from '../../messages.sfTrain';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
 import { formatDateTime } from '../../domain/format';
@@ -45,7 +46,7 @@ export function TimingFacts({ timing }: { timing: ModelTiming }) {
       <dl className="timing-facts">
         <dt>{T.median}</dt>
         <dd>
-          <b>{T.ms(timing.medianMs)}</b>
+          <b>{T.ms(timing.medianMs)}</b> <span className="small muted">{SF.leftOut}</span>
         </dd>
         <dt>{T.p95}</dt>
         <dd>

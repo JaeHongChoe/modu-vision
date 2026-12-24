@@ -24,6 +24,7 @@ import {
   type CurveTone,
 } from '../../components/CurveChart';
 import { formatDateTime } from '../../domain/format';
+import { foundText } from '../../domain/resultDecision';
 import { curves as M, type ScoreKey } from '../../messages.trainingCurves';
 import { trainingState as S } from '../../messages.trainingState';
 import '../../styles/curves.css';
@@ -150,6 +151,8 @@ export function SeriesCurves({
     label: M.score.labels[k],
     values: valuesOf(points, k),
     ...styleAt(i),
+    // 재현율은 찾은 비율이므로 올려 쓰지 않는다
+    ...(k === 'recall' ? { format: (v: number) => foundText(v, 1) } : {}),
   }));
   const verdict = present(
     has(points, 'missed') && {

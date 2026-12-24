@@ -159,9 +159,15 @@ def test_live_leader_with_a_stepped_clock_is_not_declared_exited(tmp_path):
     """A wall-clock step changes a live leader's reported start time on Linux."""
     from backend.engine.local_training_worker import _boot_id, _liveness
     token = 'harness-token'
-    leader = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True,
+    leader = subprocess.Popen([sys.executable, '-c', "import time; print('ready', flush=True); time.sleep(60)"],
+                              start_new_session=True, stdout=subprocess.PIPE, text=True,
                               env={**os.environ, 'MODU_VISION_LOCAL_WORKER_TOKEN': token})
     try:
+        # Linux resumes the parent of a vfork()ed child (CPython's Popen) before the
+        # child's new environment is readable; for that moment the leader shows no
+        # token. A worker's journal is read long after its launch, so wait for the
+        # leader to run before judging it.
+        assert leader.stdout.readline() == 'ready\n'
         process = psutil.Process(leader.pid)
         journal = {'owner_pid': leader.pid, 'owner_created_at': process.create_time() - 5, 'owner_token': token,
                    'owner_session': leader.pid, 'owner_username': process.username(), 'owner_boot_id': _boot_id()}
@@ -171,6 +177,7 @@ def test_live_leader_with_a_stepped_clock_is_not_declared_exited(tmp_path):
     finally:
         leader.kill()
         leader.wait(5)
+        leader.stdout.close()
 
 
 def _marked_session(token):
