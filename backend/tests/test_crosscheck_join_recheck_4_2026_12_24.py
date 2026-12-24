@@ -269,7 +269,8 @@ def test_one_decision_then_a_rewrite_of_the_history(plant, how):
         if expected == "재검":
             assert entry(plant.second, base, run)
             says(plant.first, run, "OK").raise_for_status()
-            seen.append((ledger(api, base)[key(run)]["verdict"], counted(plant)[0], entry(plant.second, base, run)["kind"]))
+            assert entry(plant.second, base, run)   # theirs too, as an ordinary re-check: the manager's list names the step
+            seen.append((ledger(api, base)[key(run)]["verdict"], counted(plant)[0], entry(api, base, run)["kind"]))
             says(plant.second, run, "OK").raise_for_status()
     check(seen == [("재검", 0, True), ("재검", 1, "second"), ("합격", 0, False)], seen)
 
