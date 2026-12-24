@@ -360,7 +360,7 @@ This replaces the earlier text of this report, which named a function that calls
 
 1. **C of the editor calls `review.confirmByKey()`, never `review.confirm()`.** Only the first knows that the panel is folded. With `confirm()`, C stores 불량 없음 without a word while the panel is folded. `null` as answer means: stay on the photo. The hook's own C and its notice then go, or one press confirms twice.
 2. **The two presses hold for the panel's button and for its key as well.** Give the hook `beforeNoDefect: () => reduced.pass()`. It is asked in the hook's `store()`, so the button, the key and the editor pass through one place. The hook is called above `useReducedPhoto`, so hand it over through a ref that is read at the press.
-3. **One act answers no question and confirms one photo only**, also for that button. `pass()` already refuses a held key, the second click of a double click and a press within the first second (`answers`, `web/src/components/useReducedPhoto.tsx`). Before storing, the same path has to ask `act.spent()` and then call `act.spend()` (`useOneConfirmPerAct`), as `confirmBoxes` and `markNoDefect` do.
+3. **One act answers no question and confirms one photo only**, also for that button. `pass()` already refuses a held key, the second click of a double click and a press within the first second (`answers`, `web/src/components/useReducedPhoto.tsx`). Before storing, the hook's `store()` has to ask `act.refused()` and then call `act.spend()`, with the editor's own `act` (`useOneConfirmPerAct`), handed over like `beforeNoDefect`. **With a batch `markNoDefect` must not spend; the hook does.** Today it calls `act.spend()` before `review.confirm()`; if `store()` then asks, the act is already used and 불량 없음 never stores on a photo with a batch. In `markNoDefect`: `if (!review.batch) act.spend();`. An earlier version of this rule did not say so.
 4. `settle` has to ask `unfinished()`, not only `addedOpen`: a box that is being drawn is not stored yet either.
 5. Its `proposal-boxes.spec.ts`, case (a), presses C once and stores a box with "+ 박스 추가". Both change: Enter after "+ 박스 추가", and the second press more than a second after the question.
 
@@ -537,6 +537,8 @@ For the last deleted mark the page said it already: `L.emptiedConfirmed` for box
 | --- | --- | --- | --- |
 | `web/e2e/apply.spec.ts` | `'아직 확인하지 않음'` twice, `'확인함'` once | `'확인 전'`, `'확인됨'` | one word in both editors |
 | `web/e2e/label-drafts.spec.ts` | `'아직 확인하지 않음'` | `'확인 전'` | same |
+| `web/e2e/apply.spec.ts` (line 54), `web/e2e/label-drafts.spec.ts` (line 181) | the state is looked for as a part of a text | `exact: true` | stricter: "확인 전" also stands inside longer sentences |
+| `web/e2e-http/label-confirm.spec.ts`, helper `none` | the button named exactly 불량 없음 | a button whose name starts with 불량 없음 | the helper now serves both editors, and the area editor's button reads 불량 없음으로 저장 |
 | `web/e2e-http/label-confirm.spec.ts` | `'아직 확인하지 않음'` twice | `'확인 전'` | same |
 | `web/e2e-http/label-confirm.spec.ts`, 영역 g | the next photo opens fitted and asks about the reduced photo | it opens at 100 %, asks about the part in view, then fitted about the reduced photo | S270 |
 | `web/e2e-http/label-confirm.spec.ts`, 검출 g and 영역 g | second press at once | second press 1.1 s after the question | repair after the examination |
