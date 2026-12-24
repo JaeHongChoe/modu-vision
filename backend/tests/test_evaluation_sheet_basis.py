@@ -183,37 +183,45 @@ OPENED = [said("first", "OK", 1, act=dict(kind="decide", verdict="OK", pending=T
           said("second", None, 2, event="disagreement", opinion="NG", act=dict(kind="disagree", verdict="OK"))]
 
 
-@pytest.mark.parametrize("history,missed", [
-    ([said("a", "NG", 1), said("b", "OK", 2)], True),
-    ([*OPENED, said("third", "NG", 3)], True),
-    (OPENED[1:] + [said("third", "OK", 3)], True),
-    ([*OPENED, said("third", "OK", 3)], False),
-    ([said("a", "NG", 1), said("b", "OK", 2), said("c", "OK", 3)], False),
-    ([said("a", "NG", 1), said("a", None, 2, event="undo", act=dict(kind="undo")), said("b", "OK", 3)], False),
-    ([said("a", "NG", 1), said("a", "OK", 2)], False),
+MISSED, WAITS, CLEAR = ("hold", 1), ("hold", 0), ("expandable", 0)
+
+
+@pytest.mark.parametrize("history,expected", [
+    ([said("a", "NG", 1), said("b", "OK", 2)], MISSED),
+    ([*OPENED, said("third", "NG", 3)], MISSED),
+    (OPENED[1:] + [said("third", "OK", 3)], MISSED),
+    ([*OPENED, said("third", "OK", 3)], WAITS),
+    ([said("a", "NG", 1), said("b", "OK", 2), said("c", "OK", 3)], WAITS),
+    ([said("a", "NG", 1), said("lead", "OK", 2, event="settlement", act=dict(kind="settle", verdict="OK"))], MISSED),
+    ([said("a", "NG", 1), said("lead", "OK", 2, event="settlement", act=dict(kind="settle", verdict="OK")),
+      said("c", "OK", 3)], CLEAR),
+    ([said("a", "NG", 1), said("a", None, 2, event="undo", act=dict(kind="undo", target=1)), said("b", "OK", 3)], CLEAR),
+    ([said("a", "NG", 1), said("a", "OK", 2)], CLEAR),
     ([said("a", "NG", 1), said("b", None, 2, event="undo", act=dict(kind="disagree", verdict="NG", via="undo")),
-      said("c", "OK", 3)], True),
+      said("c", "OK", 3)], MISSED),
     ([said("a", "NG", 1), said("b", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
-      said("c", "OK", 3)], True),
-    ([said("a", "NG", 1), said("", "OK", 2), said("c", "OK", 3)], True),
-    ([said("a", "NG", 1), said("process-token", "OK", 2), said("c", "OK", 3)], True),
-    ([said("process-token", "NG", 1), said("process-token", "OK", 2)], True),
+      said("c", "OK", 3)], MISSED),
+    ([said("a", "NG", 1), said("", "OK", 2), said("c", "OK", 3)], MISSED),
+    ([said("a", "NG", 1), said("process-token", "OK", 2), said("c", "OK", 3)], MISSED),
+    ([said("process-token", "NG", 1), said("process-token", "OK", 2)], MISSED),
     ([said("a", "NG", 1), said("a", None, 2, event="disagreement", act=dict(kind="disagree", verdict="NG")),
-      said("a", None, 3, event="undo", act=dict(kind="undo")), said("c", "OK", 4)], True),
+      said("a", None, 3, event="undo", act=dict(kind="undo", target=2)), said("c", "OK", 4)], MISSED),
     ([said("c", "NG", 1), said("a", "OK", 2), said("a", "NG", 3),
-      said("a", None, 4, event="undo", act=dict(kind="undo")), said("b", "OK", 5)], True)],
-    ids=["one-settles", "confirmed", "one-settles-a-dispute", "two-said-good", "two-settle", "taken-back", "own-correction",
+      said("a", None, 4, event="undo", act=dict(kind="undo", target=3)), said("b", "OK", 5)], MISSED)],
+    ids=["one-settles", "confirmed", "one-settles-a-dispute", "two-said-good", "two-settle",
+         "a-manager-settles-alone", "a-manager-settles-and-another-agrees", "taken-back", "own-correction",
          "undo-is-no-pass", "dispute-is-no-pass", "nameless-pass", "shared-access-pass",
          "nameless-correction", "undo-of-a-dispute", "undo-brings-no-pass-back"])
-def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, missed):
+def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, expected):
+    """``WAITS``: people said good after the defect opinion and nobody settled it. The record itself does not support
+    that good, so the sheet holds, though it counts no missed defect."""
     ready(item)
     history = [dict(entry, revision=place) for place, entry in enumerate(history, 1)]
     verdict = history[-1]["decision"]
     item.add(verdict, candidate=True, name="settled.png", partId="settled", overrideHistory=history)
     sheet = item.preview()
-    assert (sheet["conclusion"], sheet["misses"]["elsewhere"] + sheet["misses"]["missedParts"]) == (
-        ("hold", 1) if missed else ("expandable", 0))
-    if missed:
+    assert (sheet["conclusion"], sheet["misses"]["elsewhere"] + sheet["misses"]["missedParts"]) == expected
+    if expected == MISSED:
         html, _, xml = files(item.api, item.api.post(f"{item.base}/evaluation-sheets/{item.create()['id']}/reports"))
         assert "settled.png" in html and "settled.png" in xml
 

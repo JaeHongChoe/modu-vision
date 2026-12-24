@@ -133,7 +133,8 @@ def test_a_deleted_run_whose_passes_wait_for_a_second_person_names_that_cause(tm
                         verdict="재검")
             if person:
                 item.update(verdict="합격", humanVerdict="OK", overrideHistory=[
-                    dict(at=ident, event="decision", decision="OK", actor=person, revision=1, pid=int(ident[-1]))])
+                    dict(at="2026-01-01T00:00:00Z", event="decision", previous=None, decision="OK", actor=person, revision=1,
+                         pid=int(ident[-1]))])
             ledger.save(db, item)
     monkeypatch.setattr(evidence, "_deleted_review", lambda *_: True)
     read = lambda: evidence.apply(project, "m", state, facts)["fieldEvidence"]  # noqa: E731
