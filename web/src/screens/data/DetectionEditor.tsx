@@ -209,9 +209,6 @@ export function DetectionEditor({
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
   const image = useStagePhoto(photo?.id, renditions.base, !assisting && !photo?.inputIssue);
-  useEffect(() => {
-    if (photo && image.ready) edits.tellLost(photo.id);
-  });
   const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
   const separateDrafts = !!photo && draftPhoto === photo.id && panels.side !== 'closed';
   const review = useProposalReview({
@@ -826,6 +823,15 @@ export function DetectionEditor({
       }}
     />
   );
+  /** 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다: 이 사진이 열려 있는 동안, 확인을 누를 때까지 보인다. */
+  const droppedLine = edits.lostIn(photo.id) && (
+    <div key={photo.id} className="stored-dropped" role="alert">
+      <span>{L.storedDropped}</span>
+      <Button size="sm" onClick={() => edits.seenLost(photo.id)}>
+        {S.dismissConflict}
+      </Button>
+    </div>
+  );
   return (
     <>
       <BoxExitGuard edits={edits} />
@@ -1058,6 +1064,7 @@ export function DetectionEditor({
               {L.next} <kbd aria-hidden="true">]</kbd>
             </Button>
           </div>
+          {panels.side === 'closed' && droppedLine}
         </div>
 
         {panels.side === 'closed' ? (
@@ -1103,7 +1110,10 @@ export function DetectionEditor({
                 {chips}
               </div>
               {assisting ? (
-                <p className="small muted">{M.boxesOfPhoto(boxes.length)}</p>
+                <>
+                  <p className="small muted">{M.boxesOfPhoto(boxes.length)}</p>
+                  {droppedLine}
+                </>
               ) : (
                 <>
                   {awaitingProposals &&
@@ -1249,6 +1259,7 @@ export function DetectionEditor({
                     </div>
                   </div>
                   {saveLine}
+                  {droppedLine}
                   {!outdated && <p className="small muted">{E.help}</p>}
                   <RotatedControls
                     projectId={projectId}

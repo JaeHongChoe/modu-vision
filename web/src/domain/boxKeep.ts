@@ -13,7 +13,10 @@ export interface KeptBoxes {
   revision: number | null;
   /** 그 바탕에 저장되어 있던 박스. 나머지가 아직 저장하지 못한 박스다. */
   stored: Box[];
-  /** 저장된 박스를 고친 내용을 버렸고, 그 사진을 열지 않아 아직 말하지 못했다 */
+  /**
+   * 저장된 박스를 고친 내용을 버렸고, 사람이 아직 그 문장의 확인을 누르지 않았다. 남길 박스가 없어도 그때까지 둔다:
+   * 이때 boxes와 stored는 서버의 박스이고, 비어 있을 수 있다.
+   */
   lost?: boolean;
 }
 
@@ -32,7 +35,7 @@ const valid = (v: unknown): v is KeptBoxes =>
   typeof v === 'object' &&
   v !== null &&
   Array.isArray((v as KeptBoxes).boxes) &&
-  (v as KeptBoxes).boxes.length > 0 &&
+  ((v as KeptBoxes).boxes.length > 0 || (v as KeptBoxes).lost === true) &&
   Array.isArray((v as KeptBoxes).stored);
 
 export function keptBoxes(project: string, owner?: string): Map<string, KeptBoxes> {

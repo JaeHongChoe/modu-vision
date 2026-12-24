@@ -292,6 +292,40 @@
   color: var(--fail);
   flex-wrap: wrap;
 }
+/* 버린 변경: 저장 상태 아래에 있고, 편집 칸이 길면 확인을 누를 때까지 칸의 아래쪽에 붙어 보인다 */
+.stored-dropped {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  color: var(--fail);
+}
+/* 편집 칸을 접으면 사진 위에 제 줄을 갖는다 */
+.det-main > .stored-dropped {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+@media (min-width: 1061px) {
+  .data-screen .det-main:has(> .stored-dropped) {
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+      'add undo assist . nav'
+      'dropped dropped dropped dropped dropped'
+      'stage stage stage stage stage';
+  }
+  .data-screen .det-main > .stored-dropped {
+    grid-area: dropped;
+  }
+}
 
 /* 키표 */
 .keytable {

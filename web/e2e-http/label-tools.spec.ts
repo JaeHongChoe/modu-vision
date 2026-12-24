@@ -32,6 +32,21 @@ const percent = (page: Page) => page.getByLabel(/^배율 \d+%$/);
 const tool = (page: Page, name: string) =>
   page.getByRole('radiogroup', { name: '도구', exact: true }).getByRole('radio', { name });
 const askKind = (page: Page) => page.locator('.kind-gone');
+/** 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다는 문장. 확인을 누를 때까지 있다. */
+const dropped = (page: Page) => page.locator('.stored-dropped');
+const DROPPED =
+  '그 사이 다른 사람이 이 사진을 바꿔, 저장된 박스를 고친 내용은 반영하지 않았습니다.';
+const saw = (page: Page) =>
+  dropped(page).getByRole('button', { name: '확인', exact: true }).click();
+/** 이 브라우저에 남긴 박스와 적어 둔 것 */
+const keptHere = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([k]) => k.startsWith('mv-box-'))
+      .map(
+        ([, v]) => JSON.parse(v) as { boxes: { id: string }[]; revision: number; lost: boolean },
+      ),
+  );
 
 const flat = (w: number, h: number) =>
   png(w, (x, y) => [190 + ((x + y) % 5), 192 + ((x * 3 + y) % 5), 194], h);
@@ -552,11 +567,9 @@ for (const when of ['화면을 떠난 사이에', '열어 둔 사이에'] as con
       await open(page, id);
       await at(page, 2, 2);
       await page.waitForTimeout(1000);
-      await expect(toast(page)).toHaveCount(0);
+      await expect(dropped(page)).toHaveCount(0);
       await openPhoto(1);
-      await expect(toast(page)).toHaveText(
-        '그 사이 다른 사람이 이 사진을 바꿔, 저장된 박스를 고친 내용은 반영하지 않았습니다.',
-      );
+      await expect(dropped(page)).toContainText(DROPPED);
     } else await expect(line(page)).toContainText('다른 편집자가 사진을 수정했습니다.');
     await expect(boxes(page)).toHaveCount(2);
     await expect(askKind(page)).toHaveCount(0);
@@ -567,14 +580,23 @@ for (const when of ['화면을 떠난 사이에', '열어 둔 사이에'] as con
     // 다른 사람의 박스와 확인이 그대로 있다.
     expect(now.reviewed).toBe(true);
     expect(now.boxes).toMatchObject(other);
-    // 한 번 말하고 남긴 것을 지웠다.
-    expect(
-      await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('mv-box-'))),
-    ).toEqual([]);
+    if (away) {
+      // 확인을 누를 때까지 적어 두고, 다른 화면으로 떠날 때 묻지 않는다.
+      expect(await keptHere(page)).toMatchObject([{ revision: now.revision, lost: true }]);
+      await page.locator('a[href="/"]').first().click();
+      await expect(page.locator('#main h1')).toHaveText('오늘');
+      await open(page, id);
+      await openPhoto(1);
+      await expect(dropped(page)).toContainText(DROPPED);
+      await saw(page);
+    }
+    await expect(dropped(page)).toHaveCount(0);
+    expect(await keptHere(page)).toEqual([]);
     await open(page, id);
     await openPhoto(1);
     await page.waitForTimeout(700);
-    await expect(toast(page)).toHaveCount(0);
+    await expect(dropped(page)).toHaveCount(0);
+    expect(await photo(id, 1)).toEqual(now);
   });
 
 test('저장된 박스를 고치고 새 박스도 그렸으면 새 박스만 남기고, 고친 내용은 반영하지 않았다고 말한다', async ({
@@ -595,18 +617,152 @@ test('저장된 박스를 고치고 새 박스도 그렸으면 새 박스만 남
   await expect(page.locator('#main h1')).toHaveText('오늘');
   await put(id, 1, [{ ...a, x: 30 }], true);
   await open(page, id);
-  await expect(toast(page)).toContainText('저장된 박스를 고친 내용은 반영하지 않았습니다.');
+  await expect(dropped(page)).toContainText(DROPPED);
   await expect(boxes(page)).toHaveCount(2);
   await expect(askKind(page)).toContainText("박스 1개의 종류 '긁힘'");
   expect(await photo(id, 1)).toMatchObject({ reviewed: true, boxes: [{ id: 'a', x: 30 }] });
-  // 다음에 열면 남은 박스의 종류만 묻는다.
+  // 종류를 묻는 칸이 길어도, 편집 칸을 접어도 문장과 단추가 화면 안에 있다.
+  const fold = page.getByRole('button', { name: '편집 칸 접기' });
+  const unfold = page.getByRole('button', { name: '편집 칸 펼치기' });
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    for (const button of [fold, unfold]) {
+      await expect(async () => visible(page, dropped(page))).toPass({ timeout: 5000 });
+      await button.click();
+    }
+  }
+  // 확인을 누르면 다음에 열 때 남은 박스의 종류만 묻는다.
+  await saw(page);
+  await expect(dropped(page)).toHaveCount(0);
+  expect(await keptHere(page)).toMatchObject([{ boxes: [{ id: 'a' }, {}], lost: false }]);
   await page.waitForTimeout(700);
   await page.locator('a[href="/"]').first().click();
   await expect(page.locator('#main h1')).toHaveText('오늘');
   await open(page, id);
   await expect(askKind(page)).toContainText("박스 1개의 종류 '긁힘'");
   await page.waitForTimeout(1000);
-  await expect(toast(page)).toHaveCount(0);
+  await expect(dropped(page)).toHaveCount(0);
+});
+
+/**
+ * 1번 사진의 저장된 박스를 없어진 종류로 바꾸고 떠난 뒤, 다른 사람이 그 사진을 바꿨다. 새 박스를 그리면 그것은 있는
+ * 종류다. 2번이 확인 전이라 다시 열면 2번부터 나온다.
+ */
+async function changedByAnother(page: Page, name: string, draw = false) {
+  const id = await project('detection', name, small(2));
+  const a = { id: 'a', cls: '이물', x: 40, y: 40, w: 60, h: 50 };
+  await put(id, 1, [a], true);
+  await open(page, id);
+  await page.waitForLoadState('networkidle');
+  await page.locator('.strip button.thumb').first().click();
+  await at(page, 1, 2);
+  await remove(id, '긁힘');
+  await boxes(page).first().click();
+  await page.keyboard.press('1');
+  await expect(askKind(page)).toContainText("박스 1개의 종류 '긁힘'");
+  if (draw) {
+    // 고른 박스를 놓아야 종류 단추가 다음 박스의 종류만 정한다.
+    await page.keyboard.press('Escape');
+    await page
+      .locator('.det-side-classes')
+      .getByRole('button', { name: '이물', exact: true })
+      .click();
+    await drag(page, [0.6, 0.6], [0.8, 0.8]);
+    await expect(boxes(page)).toHaveCount(2);
+    await expect.poll(async () => (await keptHere(page))[0]?.boxes.length).toBe(2);
+  }
+  await page.locator('a[href="/"]').first().click();
+  await expect(page.locator('#main h1')).toHaveText('오늘');
+  const other = [{ ...a, x: 30 }];
+  await put(id, 1, other, true);
+  return { id, other };
+}
+
+test('버린 변경의 문장은 다른 사진의 저장 알림에 밀려나지 않고, 확인을 누를 때까지 있다', async ({
+  page,
+}) => {
+  const { id, other } = await changedByAnother(page, '버린 변경과 저장 알림');
+  await open(page, id);
+  await at(page, 2, 2);
+  await drag(page, [0.2, 0.2], [0.4, 0.4]);
+  await page.keyboard.press('[');
+  await at(page, 1, 2);
+  await expect(toast(page)).toContainText('2번 사진은 박스 1개가 저장되었고 확인 전입니다.');
+  await page.waitForTimeout(5000);
+  await expect(dropped(page)).toContainText(DROPPED);
+  const now = await photo(id, 1);
+  expect(now).toMatchObject({ reviewed: true, boxes: other });
+  expect((await photo(id, 2)).boxes).toHaveLength(1);
+  expect(await keptHere(page)).toMatchObject([{ revision: now.revision, lost: true }]);
+  // 이 문장은 이 사진의 것이다.
+  await page.keyboard.press(']');
+  await at(page, 2, 2);
+  await expect(dropped(page)).toHaveCount(0);
+  await page.keyboard.press('[');
+  await at(page, 1, 2);
+  await saw(page);
+  await expect(dropped(page)).toHaveCount(0);
+  expect(await keptHere(page)).toEqual([]);
+  expect(await photo(id, 1)).toEqual(now);
+});
+
+test('버린 변경의 문장은 사진이 5초 늦게 나와도 그 사진과 함께 있다', async ({ page }) => {
+  const { id, other } = await changedByAnother(page, '늦게 나오는 사진');
+  const { id: first } = await photo(id, 1);
+  await page.route(`**/${first}/**`, async (route) => {
+    if (
+      route.request().resourceType() === 'image' ||
+      /original|rendition/.test(route.request().url())
+    )
+      await new Promise((done) => setTimeout(done, 5000));
+    await route.continue();
+  });
+  await open(page, id);
+  await at(page, 2, 2);
+  await page.locator('.strip button.thumb').first().click();
+  await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
+  await page.waitForTimeout(3500);
+  await expect(stage(page)).toHaveAttribute('aria-busy', 'true');
+  await at(page, 1, 2);
+  await expect(dropped(page)).toContainText(DROPPED);
+  const now = await photo(id, 1);
+  expect(now).toMatchObject({ reviewed: true, boxes: other });
+  expect(await keptHere(page)).toMatchObject([{ revision: now.revision, lost: true }]);
+});
+
+test('새 박스가 뒤에서 저장되고 그 사진을 열지 않은 채 떠나도, 버린 변경을 다음에 말한다', async ({
+  page,
+}) => {
+  const { id } = await changedByAnother(page, '뒤에서 저장된 박스', true);
+  await open(page, id);
+  await at(page, 2, 2);
+  await expect.poll(async () => (await photo(id, 1)).boxes).toHaveLength(2);
+  const now = await photo(id, 1);
+  expect(now.reviewed).toBe(false);
+  expect(now.boxes![0]).toMatchObject({ id: 'a', cls: '이물', x: 30 });
+  await expect
+    .poll(() => keptHere(page))
+    .toMatchObject([{ boxes: [{ id: 'a' }, {}], revision: now.revision, lost: true }]);
+  // 저장하지 않은 변경이 아니다: 묻지 않고 떠난다.
+  await page.locator('a[href="/"]').first().click();
+  await expect(page.locator('#main h1')).toHaveText('오늘');
+  await open(page, id);
+  await page.locator('.strip button.thumb').first().click();
+  await at(page, 1, 2);
+  await expect(dropped(page)).toContainText(DROPPED);
+  await expect(boxes(page)).toHaveCount(2);
+  await saw(page);
+  expect(await keptHere(page)).toEqual([]);
+  await open(page, id);
+  await page.locator('.strip button.thumb').first().click();
+  await at(page, 1, 2);
+  await page.waitForTimeout(700);
+  await expect(dropped(page)).toHaveCount(0);
+  // 문장도 확인도 서버의 것을 바꾸지 않았다.
+  expect(await photo(id, 1)).toEqual(now);
 });
 
 test('없어진 사진에 남긴 박스는 지우고, 프로젝트는 일주일 뒤에도 찾지 못할 때만 지운다', async ({

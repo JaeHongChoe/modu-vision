@@ -110,7 +110,10 @@ export function useBoxEdits({
   const guesses = useRef(new Map<string, string>());
   /** 종류가 없어 저장하지 못했고 이 브라우저에 남긴 사진 */
   const kept = useRef(new Set<string>());
-  /** 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다. 그 사진이 화면에 있을 때 말한다. */
+  /**
+   * 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다. 그 사진이 열려 있는 동안 화면이 말하고, 사람이 확인을
+   * 누를 때까지 이 브라우저에도 적어 둔다. 저장할 변경은 아니다.
+   */
   const lost = useRef(new Set<string>());
 
   /** 서버에서 받은 이 사진의 박스와 확인 상태. 저장 응답은 다음 그리기 전에도 여기에 있다. */
@@ -121,6 +124,22 @@ export function useBoxEdits({
       return data.annotations[photoId] ?? { reviewed: false, boxes: [] };
     },
     [qc, projectId],
+  );
+
+  /** 이 사진의 박스를, 지금 바탕과 함께 이 브라우저에 남긴다 */
+  const keep = useCallback(
+    (photoId: string, { boxes, reviewed }: PhotoState): boolean => {
+      const base = bases.current.get(photoId) ?? stored(photoId);
+      const value = {
+        boxes,
+        reviewed,
+        revision: base.revision ?? null,
+        stored: base.boxes,
+        lost: lost.current.has(photoId),
+      };
+      return keepBoxes(projectId, photoId, value, owner);
+    },
+    [stored, projectId, owner],
   );
 
   const setLocal = useCallback(
@@ -134,13 +153,15 @@ export function useBoxEdits({
       } else {
         bases.current.delete(photoId);
         delete next[photoId];
-        dropKept(projectId, photoId, owner);
+        // 사람이 아직 확인하지 않은 문장은, 남은 변경이 없어져도 서버의 박스와 함께 남긴다.
+        if (lost.current.has(photoId)) keep(photoId, stored(photoId));
+        else dropKept(projectId, photoId, owner);
         kept.current.delete(photoId);
       }
       editsRef.current = next;
       setEdits(next);
     },
-    [stored, projectId, owner],
+    [stored, keep, projectId, owner],
   );
 
   /** 화면의 박스와 되돌리기 이력에서 종류의 이름을 바꾼다. 바꾼 박스 수를 돌려준다. */
@@ -278,6 +299,7 @@ export function useBoxEdits({
       const photo = data.photos.find((p) => p.id === photoId);
       const annotation = bases.current.get(photoId);
       if (!photo) {
+        lost.current.delete(photoId);
         setLocal(photoId, undefined);
         setStatus(photoId, { kind: 'idle' });
         return true;
@@ -286,14 +308,8 @@ export function useBoxEdits({
       const askKind = (now: BoxEdit, classes: readonly string[]): boolean => {
         const gone = goneKinds(now.boxes, classes);
         if (!gone.length) return false;
-        const value = {
-          boxes: now.boxes,
-          reviewed: now.confirming ?? now.reviewed,
-          revision: bases.current.get(photoId)?.revision ?? null,
-          stored: bases.current.get(photoId)?.boxes ?? [],
-          lost: lost.current.has(photoId),
-        };
-        if (keepBoxes(projectId, photoId, value, owner)) kept.current.add(photoId);
+        if (keep(photoId, { boxes: now.boxes, reviewed: now.confirming ?? now.reviewed }))
+          kept.current.add(photoId);
         else kept.current.delete(photoId);
         setStatus(photoId, {
           kind: 'error',
@@ -365,7 +381,7 @@ export function useBoxEdits({
         return false;
       }
     },
-    [setStatus, setLocal, projectId, qc, forget, learnKinds, rebase, carryOver, owner],
+    [setStatus, setLocal, keep, projectId, qc, forget, learnKinds, rebase, carryOver],
   );
 
   /** 이 사진의 변경을 지금 보낸다. 남은 변경이 없으면(또는 모두 저장되면) true. */
@@ -419,14 +435,14 @@ export function useBoxEdits({
       const back = restoreKept(value, stored(photoId));
       if (back.lost) lost.current.add(photoId);
       if (sameBoxes(back.boxes, stored(photoId).boxes)) {
-        // 버린 것이 있으면 그 사진을 열어 말한 뒤에 지운다 (tellLost).
-        if (!back.lost) dropKept(projectId, photoId, owner);
+        setLocal(photoId, undefined);
         continue;
       }
       setLocal(photoId, { boxes: back.boxes, reviewed: back.reviewed });
+      if (back.lost) keep(photoId, back);
       schedule(photoId);
     }
-  }, [dataset.photos, projectId, owner, setLocal, stored, schedule]);
+  }, [dataset.photos, projectId, owner, setLocal, keep, stored, schedule]);
 
   // 사진 목록을 다 받았는데 남긴 박스의 사진이 없으면 서버에 다시 묻고, 정말 없으면 그 박스를 지운다. 화면의 목록은
   // 전에 받은 것일 수 있어 그것만 보고 지우지 않는다.
@@ -556,14 +572,16 @@ export function useBoxEdits({
       });
       schedule(photoId);
     },
-    /** 이 사진에서 저장된 박스를 고친 내용을 버렸으면 한 번 말한다. 사진이 화면에 있을 때 부른다. */
-    tellLost: (photoId: string) => {
-      if (!lost.current.delete(photoId)) return;
-      sayRef.current(L.storedDropped);
-      if (!editsRef.current[photoId]) dropKept(projectId, photoId, owner);
-      // 이미 다시 남긴 것에는 말했다고 적는다: 다음에 열 때 또 말하지 않는다.
-      const value = kept.current.has(photoId) && keptBoxes(projectId, owner).get(photoId);
-      if (value) keepBoxes(projectId, photoId, { ...value, lost: false }, owner);
+    /** 이 사진에서 저장된 박스를 고친 내용을 버렸고, 사람이 아직 확인을 누르지 않았다 */
+    lostIn: (photoId: string) => lost.current.has(photoId),
+    /** 사람이 그 문장의 확인을 눌렀다. 남긴 박스가 있으면 박스만 남긴다. */
+    seenLost: (photoId: string) => {
+      lost.current.delete(photoId);
+      const value = keptBoxes(projectId, owner).get(photoId);
+      if (value && editsRef.current[photoId] && !sameBoxes(value.boxes, value.stored))
+        keepBoxes(projectId, photoId, { ...value, lost: false }, owner);
+      else dropKept(projectId, photoId, owner);
+      bump();
     },
     /** 이름이 바뀐 것으로 보이는 종류의 새 이름 */
     likelyKind: (cls: string) => guesses.current.get(cls) ?? null,
