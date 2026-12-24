@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $(id -u) == 0 ]]; then
-    echo "root 계정으로는 실행할 수 없습니다. 검사 서버를 운영하는 일반 계정으로 다시 실행하십시오." >&2
-    exit 1
-fi
 umask 077
 cd "$(dirname "$0")/.."
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
@@ -27,8 +23,6 @@ case ${MV_TLS:-} in
 esac
 first=1
 [[ -x .team-backend/bin/python ]] && first=0
-. deploy/install-lock
-refuse_links_out "$data" .team-data-root.json accounts/accounts.sqlite{,-wal,-shm,-journal}
 mkdir -p "$data"
 # Before anything is downloaded: stop when a server runs on this data folder, and say what to change when another
 # installation shares the machine.
@@ -63,12 +57,7 @@ notice() {
     printf '%s\n' "${lines[@]}"
     echo "  합계 설치 크기 약 ${total} GiB. 내려받는 양은 압축 패키지라 이보다 적습니다(실측: 설치 크기의 약 4분의 1)."
     echo "  예상 시간: 100 Mbps 회선에서 내려받기 약 ${low}~${high}분, 이어서 설치에 몇 분이 더 걸립니다."
-    echo "  받는 곳(방화벽에서 HTTPS로 열려 있어야 합니다):"
-    echo "    파이썬 패키지 저장소 PyPI: pypi.org, files.pythonhosted.org"
-    echo "    PyTorch 패키지 저장소: download.pytorch.org, download-r2.pytorch.org"
-    echo "    npm 저장소: registry.npmjs.org"
-    echo "    선택 기능의 가중치와 모델 파일: huggingface.co(파일은 hf.co 주소로 이어집니다)"
-    echo "    Python 3.13이 서버에 없을 때: releases.astral.sh, github.com"
+    echo "  받는 곳: 파이썬 패키지 저장소(PyPI), PyTorch 패키지 저장소(download.pytorch.org), npm 저장소."
     echo "  GPU가 응답하면 GPU 판정 실행 환경(ONNX Runtime GPU)도 받습니다. 이미 받은 패키지는 다시 받지 않습니다."
     echo "  인터넷이 없는 서버는 오프라인 설치 묶음을 쓰십시오(docs/rebuild/offline-delivery.md)."
 }
@@ -109,21 +98,7 @@ if [[ ${MV_ENABLE_ANOMALY:-0} == 1 ]]; then
     uv pip check --python .team-anomaly/bin/python
 fi
 MV_DATA="$data" deploy/install-optional
-# The screens in use stay until the new ones are complete: build beside them, then exchange the two folders.
-# Every folder here is named dist so that the checkout stays clean for deploy/upgrade (.gitignore).
-staged=web/.build
-if [[ ! -e web/dist && -d $staged/old/dist ]]; then mv -- "$staged/old/dist" web/dist; fi  # an exchange cut halfway
-rm -rf -- "$staged"
-if ! (cd web && npm ci && VITE_API=http VITE_TEAM_AUTH=1 npm run build -- --outDir .build/dist --emptyOutDir) ||
-   [[ ! -s $staged/dist/index.html ]]; then
-    rm -rf -- "$staged"
-    echo "웹 화면을 만들지 못했습니다. 지금 쓰는 화면은 그대로 두었습니다. 위 오류를 해결한 뒤 deploy/install을 다시 실행하십시오." >&2
-    exit 1
-fi
-mkdir -p "$staged/old"
-if [[ -e web/dist ]]; then mv -- web/dist "$staged/old/dist"; fi
-mv -- "$staged/dist" web/dist
-rm -rf -- "$staged"
+(cd web && npm ci && VITE_API=http VITE_TEAM_AUTH=1 npm run build)
 .team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}"
 # HTTPS: the server does not start without a certificate. Offer a self-signed one on the first installation.
 if [[ ! -e $data/tls/server.crt && ! -e $data/tls/server.key ]]; then

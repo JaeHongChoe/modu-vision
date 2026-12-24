@@ -34,6 +34,8 @@ def record(bundle, profile, staging, torch_index):
             shutil.move(wheel, target)
         packages[name] = f"{name}=={version} --hash=sha256:{digest}"
         source = f"https://pypi.org/project/{name}/{version}/"
+        if name == "kornia" and profile == "enhancement-overlay":
+            source = "https://github.com/kornia/kornia/tree/7da3e218a97ac74c43b7ac42aef1b0a6f15f63a7"
         if name in {"torch", "torchvision"}:
             index = torch_index or ("cpu" if "+cpu" in version else "cu130")
             source = f"https://download.pytorch.org/whl/{index}/{name}/"

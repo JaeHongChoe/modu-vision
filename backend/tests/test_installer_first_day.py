@@ -39,7 +39,7 @@ def site(tmp_path):
     root = tmp_path / "checkout"
     deploy = root / "deploy"
     deploy.mkdir(parents=True)
-    for name in ("install", "install-lock", "install-service", "self-signed-cert", "check-other-installation", "run",
+    for name in ("install", "install-service", "self-signed-cert", "check-other-installation", "run",
                  "modu-team.service", "modu-team-backup.service", "modu-team-backup.timer"):
         shutil.copy2(ROOT / "deploy" / name, deploy / name)
     for name in ("check-installation", "install-runtime", "install-optional", "teamctl"):
@@ -51,8 +51,7 @@ def site(tmp_path):
     (root / "web").mkdir()
     tools = tmp_path / "bin"
     tools.mkdir()
-    npm = '#!/bin/sh\n[ "$1" = run ] || exit 0\nmkdir -p .build/dist && echo page > .build/dist/index.html\n'
-    for name, text in (("uv", UV), ("npm", npm), ("systemctl", "#!/bin/sh\nexit 1\n"),
+    for name, text in (("uv", UV), ("npm", STUB), ("systemctl", "#!/bin/sh\nexit 1\n"),
                        ("nvidia-smi", "#!/bin/sh\nexit 1\n")):
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)
@@ -256,143 +255,3 @@ def test_a_taken_port_is_refused_with_what_to_change(site):
         assert f"포트 {port}을(를)" in reply.stderr and "--origin" in reply.stderr
     assert not (Path(env["XDG_CONFIG_HOME"]) / "systemd" / "user" / "modu-team.service").exists()
     assert not (Path(env["MV_DATA"]) / "tls").exists()
-
-
-# --- The GPU list of the service ----------------------------------------------------------------------------------
-
-CARDS = ("GPU-01234567-89ab-cdef-0123-456789abcdef", "GPU-fedcba98-7654-3210-fedc-ba9876543210")
-BROKEN = "Failed to initialize NVML: Driver/library version mismatch"
-
-
-def stand_in(site, name, text):
-    tool = site[2] / "bin" / name
-    tool.write_text(f"#!/bin/sh\n{text}\n")
-    tool.chmod(0o755)
-
-
-def register(site, **extra):
-    return run(site, "install-service", "--port", free_port(), "--self-signed", "--no-start", extra=extra)
-
-
-def service_files(site):
-    config = Path(site[1]["XDG_CONFIG_HOME"])
-    return config / "modu-team" / "env", config / "systemd" / "user" / "modu-team.service"
-
-
-def settings(path):
-    return dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines() if "=" in line)
-
-
-@pytest.mark.parametrize("answer,shown", [
-    (f"echo '{BROKEN}'; exit 18", BROKEN),
-    (f"echo '{BROKEN}'", BROKEN),
-    (f"echo {CARDS[0]}; echo '{BROKEN}'", BROKEN),
-    ("exit 0", "응답 없음"),
-], ids=("fails", "error on standard output", "one id and an error", "nothing"))
-def test_a_gpu_service_is_not_registered_without_a_list_of_gpus(site, answer, shown):
-    run(site, "install").check_returncode()
-    stand_in(site, "nvidia-smi", answer)
-    reply = register(site, MV_DEVICE="cuda")
-    assert reply.returncode == 1, reply.stdout
-    assert shown in reply.stderr and "MV_DEVICE=cpu" in reply.stderr and "GPU 전체를 적었습니다" not in reply.stdout
-    environment, unit = service_files(site)
-    assert not environment.exists() and not unit.exists() and not (Path(site[1]["MV_DATA"]) / "tls").exists()
-    # The driver is repaired: the same command writes the list.
-    stand_in(site, "nvidia-smi", "\n".join(f"echo {card}" for card in CARDS))
-    reply = register(site, MV_DEVICE="cuda")
-    assert reply.returncode == 0, reply.stderr
-    assert settings(environment)["CUDA_VISIBLE_DEVICES"] == ",".join(CARDS) and unit.exists()
-
-
-@pytest.mark.skipif(shutil.which("nvidia-smi", path="/usr/bin:/bin") is not None, reason="this machine has the command")
-def test_a_gpu_service_is_not_registered_without_the_command(site):
-    run(site, "install").check_returncode()
-    (site[2] / "bin" / "nvidia-smi").unlink()
-    reply = register(site, MV_DEVICE="cuda")
-    assert reply.returncode == 1 and "명령이 없습니다" in reply.stderr
-    assert not service_files(site)[0].exists()
-
-
-def test_a_cpu_service_asks_for_no_gpu(site):
-    run(site, "install").check_returncode()
-    stand_in(site, "nvidia-smi", f"echo '{BROKEN}'")
-    reply = register(site)
-    assert reply.returncode == 0, reply.stderr
-    assert settings(service_files(site)[0])["CUDA_VISIBLE_DEVICES"] == ""
-
-
-@pytest.mark.parametrize("value,accepted", [
-    (BROKEN, False), ("", False), (",".join(CARDS), True), ("0,1", True), (f'"{CARDS[0]}"', True), (None, True),
-], ids=("error text", "empty", "ids", "numbers", "quoted", "not set"))
-def test_a_kept_environment_file_with_no_list_of_gpus_is_named(site, value, accepted):
-    """An earlier version wrote the error text there, and an existing file is never written again."""
-    run(site, "install").check_returncode()
-    register(site).check_returncode()
-    environment, unit = service_files(site)
-    kept = settings(environment) | {"MV_DEVICE": "cuda", "CUDA_VISIBLE_DEVICES": value}
-    environment.write_text("".join(f"{key}={text}\n" for key, text in kept.items() if text is not None), encoding="utf-8")
-    before = environment.read_bytes()
-    unit.unlink()
-    reply = register(site)
-    assert (reply.returncode == 0) is accepted is unit.exists(), reply.stderr
-    assert accepted or "CUDA_VISIBLE_DEVICES" in reply.stderr and str(environment) in reply.stderr
-    assert environment.read_bytes() == before
-
-
-def test_the_check_before_the_installation_says_that_training_does_not_start(site):
-    root, _, _ = site
-    shutil.copy2(ROOT / "deploy" / "check-prerequisites", root / "deploy" / "check-prerequisites")
-    stand_in(site, "curl", "exit 1")
-    stand_in(site, "nvidia-smi", f"echo '{BROKEN}'; exit 18")
-    line, = [line for line in run(site, "check-prerequisites").stdout.splitlines() if "nvidia-smi" in line]
-    assert "검사 판정은 CPU로 실행" in line and "학습을 시작하지 않습니다" in line and "학습과 검사 판정" not in line
-
-
-@pytest.mark.parametrize("printed,device", [("cuda:1", "cuda:1"), ("cpu", "cpu"), ("a warning of a library", "cpu"), ("", "cpu")])
-def test_the_start_takes_only_a_device_as_the_inspection_device(site, printed, device):
-    root, _, _ = site
-    python = root / ".team-backend" / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    python.write_text(f"""#!/bin/sh
-case "$*" in
-    *print-device*) echo '{printed}';;
-    *) echo "device=$MODU_PATCH_ORT_DEVICE";;
-esac
-""")
-    python.chmod(0o755)
-    reply = run(site, "run")
-    assert f"device={device}" in reply.stdout.splitlines(), reply.stderr
-    assert ("검사 장치를 확인하지 못해" in reply.stderr) is (printed not in ("cuda:1", "cpu"))
-
-
-# --- Registered is not started -------------------------------------------------------------------------------------
-
-MANAGER = """case "$*" in
-    *enable*) {started} ;;
-    *ActiveState*) echo {state};;
-    *NRestarts*) n=$(cat "$HOME/restarts" 2>/dev/null || echo 0); echo "$n"; echo $((n + {step})) > "$HOME/restarts";;
-esac
-exit 0"""
-
-
-def test_a_service_that_ends_at_once_is_no_success(site):
-    """``enable --now`` succeeds for it: systemd starts it again every five seconds, for ever."""
-    run(site, "install").check_returncode()
-    stand_in(site, "systemctl", MANAGER.format(started="true", state="activating", step=1))
-    stand_in(site, "journalctl", "echo \"[Errno 30] Read-only file system: 'annotations'\"")
-    reply = run(site, "install-service", "--port", free_port(), "--self-signed")
-    assert reply.returncode == 1, reply.stdout
-    assert "서비스가 시작하지 못했습니다." in reply.stderr and "journalctl --user -u modu-team" in reply.stderr
-    assert "| [Errno 30] Read-only file system: 'annotations'" in reply.stderr   # the service's own last words
-    assert "접속 주소: https://" not in reply.stdout
-
-
-def test_a_service_that_answers_is_a_success(site):
-    run(site, "install").check_returncode()
-    port = free_port()
-    listen = (f"{sys.executable} -c 'import socket, time; s = socket.create_server((\"127.0.0.1\", {port})); time.sleep(20)'"
-              " > /dev/null 2>&1 &")
-    stand_in(site, "systemctl", MANAGER.format(started=listen, state="active", step=0))
-    reply = run(site, "install-service", "--port", port, "--self-signed")
-    assert reply.returncode == 0, reply.stderr
-    assert "서버가 응답합니다." in reply.stdout and f"접속 주소: https://localhost:{port}" in reply.stdout

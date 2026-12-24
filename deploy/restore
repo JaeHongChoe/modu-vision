@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $(id -u) == 0 ]]; then
-    echo "root 계정으로는 실행할 수 없습니다. 검사 서버를 운영하는 일반 계정으로 다시 실행하십시오." >&2
-    exit 1
-fi
-# --ack-pretrained-removal: accept that the listed operating models lose their designation at the first start.
-# --ack-earlier-clock: go on although this server's clock is before the time of the backup, because that time is the wrong one.
-ack=()
-while [[ ${1:-} == --ack-pretrained-removal || ${1:-} == --ack-earlier-clock ]]; do ack+=("$1"); shift; done
-if [[ $# != 1 ]]; then echo "사용법: MV_DATA=/absolute/path deploy/$(basename "$0") [--ack-pretrained-removal] [--ack-earlier-clock] ARCHIVE" >&2; exit 2; fi
+if [[ $# != 1 ]]; then echo "MV_DATA=/absolute/path deploy/$(basename "$0") ARCHIVE" >&2; exit 2; fi
 archive=$(realpath -m "$1")
 root=${MV_DATA:?MV_DATA를 지정하십시오.}
 if [[ $root != /* ]]; then root="$PWD/$root"; fi
 cd "$(dirname "$0")/.."
-exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive" "${ack[@]}"
+exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive"

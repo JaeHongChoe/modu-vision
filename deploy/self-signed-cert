@@ -25,24 +25,10 @@ cert=${cert:-$data/tls/server.crt}
 key=${key:-$data/tls/server.key}
 name=${name:-$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)}
 [[ $days =~ ^[1-9][0-9]{0,3}$ ]] || { echo "--days는 1~9999 사이의 숫자여야 합니다." >&2; exit 2; }
-unusable() {
-    echo "인증서에 쓸 수 없는 이름입니다: $name" >&2
-    echo "  $1" >&2
-    echo "  브라우저에서 접속할 주소를 --name으로 지정하십시오. 예: deploy/self-signed-cert --name vision.example.internal" >&2
-    exit 2
-}
-[[ $name =~ ^[A-Za-z0-9.:-]+$ ]] || unusable "이름에는 영문, 숫자, 점, 하이픈만 쓸 수 있습니다."
-if [[ $name != *:* ]]; then
-    ((${#name} <= 253)) || unusable "이름은 253자까지 쓸 수 있습니다(지금 ${#name}자)."
-    label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
-    [[ $name =~ ^$label(\.$label)*$ ]] || unusable "점으로 나눈 각 부분은 1~63자이고 하이픈으로 시작하거나 끝날 수 없습니다."
-fi
-# The common name holds 64 characters at most. Browsers read the full name from subjectAltName.
-common=$name
-((${#common} <= 64)) || common=${name%%.*}
+[[ $name =~ ^[A-Za-z0-9.:-]+$ ]] || { echo "인증서 이름에는 영문, 숫자, 점, 하이픈만 쓸 수 있습니다: $name" >&2; exit 2; }
 command -v openssl >/dev/null 2>&1 || { echo "OpenSSL이 없어 인증서를 만들 수 없습니다. 시스템 관리자에게 openssl 설치를 요청하십시오." >&2; exit 1; }
 for path in "$cert" "$key"; do
-    if [[ -e $path || -L $path ]]; then
+    if [[ -e $path ]]; then
         echo "이미 인증서 파일이 있어 새로 만들지 않았습니다: $path" >&2
         echo "  바꾸려면 기존 파일을 다른 곳에 보관한 뒤 다시 실행하거나, 발급받은 인증서로 덮어쓰십시오." >&2
         exit 1
@@ -53,22 +39,11 @@ if [[ $name =~ ^[0-9.]+$ || $name == *:* ]]; then
 else
     san="DNS:$name,DNS:localhost,IP:127.0.0.1"
 fi
-for folder in "$data/tls" "$(dirname -- "$cert")" "$(dirname -- "$key")"; do
-    if [[ $folder == "$data"/* && -L $folder && $(realpath -m -- "$folder") != "$(realpath -m -- "$data")"/* ]]; then
-        echo "데이터 폴더 안의 바로 가기가 폴더 밖을 가리켜 인증서를 만들지 않았습니다: $folder" >&2
-        exit 1
-    fi
-done
 install -d -m 700 -- "$(dirname -- "$cert")" "$(dirname -- "$key")"
-if ! reason=$(openssl req -x509 -newkey rsa:3072 -nodes -days "$days" -subj "/CN=$common" \
-        -addext "subjectAltName=$san" -keyout "$key" -out "$cert" 2>&1); then
-    rm -f -- "$key" "$cert"  # neither existed before
-    printf '%s\n' "$reason" | tail -n 4 >&2
-    echo "인증서를 만들지 못했습니다. 위 오류를 확인하십시오." >&2
-    exit 1
-fi
-chmod -- 600 "$key"
-chmod -- 644 "$cert"
+openssl req -x509 -newkey rsa:3072 -nodes -days "$days" -subj "/CN=$name" -addext "subjectAltName=$san" \
+    -keyout "$key" -out "$cert" 2>/dev/null
+chmod 600 -- "$key"
+chmod 644 -- "$cert"
 fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
 cat <<EOF
 자체 서명 인증서를 만들었습니다.
