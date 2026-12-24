@@ -24,8 +24,8 @@ export function useLeftUnconfirmed({
   projectId: string;
   /** 지금 열린 사진 */
   current: string | undefined;
-  /** 떠난 사진의 남은 저장을 기다린다 */
-  settle: (photoId: string) => Promise<unknown>;
+  /** 떠난 사진의 남은 저장을 기다린다. 그 저장이 거절되어 다른 사람의 것만 남았으면 false이고, 저장되었다고 알리지 않는다. */
+  settle: (photoId: string) => Promise<boolean>;
   /** 저장되고 확인 전인 사진이면 알릴 내용, 아니면 null */
   describe: (photoId: string) => LeftPhoto | null;
   open: (photoId: string) => void;
@@ -40,7 +40,7 @@ export function useLeftUnconfirmed({
 
   const left = useCallback(
     async (photoId: string) => {
-      await latest.current.settle(photoId);
+      if (!(await latest.current.settle(photoId))) return;
       const now = latest.current;
       const photo = now.describe(photoId);
       if (!photo || told.current.get(photoId) === photo.content) return;

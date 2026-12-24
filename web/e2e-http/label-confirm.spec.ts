@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { api, upload } from './site-helpers';
 import { png } from './images';
@@ -954,4 +956,167 @@ test('100%로 본 채 다음 사진을 열어도 그 사진은 다시 묻는다'
   await page.keyboard.press('Shift+N');
   await expect(question(page)).toContainText(`사진을 ${fitted}로 줄여 보고 있습니다.`);
   expect(await saved(id, 2)()).toEqual({ reviewed: false, boxes: 0 });
+});
+
+/* ---------- 다른 사람이 바꿔 저장이 거절된 때 ---------- */
+
+/** 화면을 보고 판단할 그림. 저장소 밖의 폴더를 지정했을 때만 남긴다. */
+async function capture(page: Page, name: string) {
+  const folder = process.env.MV_LOOK_DIR;
+  if (!folder) return;
+  mkdirSync(folder, { recursive: true });
+  const { width } = page.viewportSize()!;
+  await page.screenshot({ path: join(folder, `${name}-${width}.png`), animations: 'disabled' });
+}
+
+/** 다른 사람이 n번 사진을 바꾼다: 박스는 옮기고, 영역은 다른 곳을 더 칠한다. 확인 전으로 둔다. */
+async function changeByAnother(id: string, n: number, task: 'detection' | 'segmentation') {
+  const { id: photoId, revision } = await photo(id, n);
+  if (task === 'detection')
+    await api(
+      `/projects/${id}/photos/${photoId}/annotation`,
+      {
+        revision,
+        reviewed: false,
+        boxes: [{ id: 'another', cls: '이물', x: 150, y: 100, w: 40, h: 30 }],
+      },
+      'PUT',
+    );
+  else
+    await api(
+      `/projects/${id}/photos/${photoId}/mask`,
+      {
+        revision,
+        reviewed: false,
+        base: 'current',
+        strokes: [{ kind: 'brush', cls: '이물', points: [[180, 120]], diameter: 20 }],
+      },
+      'PUT',
+    );
+}
+
+/**
+ * 다른 사람의 것이 화면에 나온 순간부터 0.25초 동안 C를 이어 누른다. 시험의 왕복 시간에 기대지 않으려고 화면 안에서
+ * 누른다. 나온 순간: 저장 줄의 오류가 있고(retry면 다시 불러오기를 눌러 사라지고) 사진 자리가 준비되었을 때다.
+ */
+const pressOnRenewal = (page: Page, retry: boolean) =>
+  page.evaluate((again) => {
+    const press = (type: string) =>
+      document.body.dispatchEvent(
+        new KeyboardEvent(type, { key: 'c', code: 'KeyC', bubbles: true, cancelable: true }),
+      );
+    if (again) document.querySelector<HTMLButtonElement>('.save-line.error button')!.click();
+    let from = 0;
+    let presses = 0;
+    const step = () => {
+      const t = performance.now();
+      const area = document.querySelector('.stage[aria-busy], .mask-stage[aria-busy]');
+      const error = document.querySelector('.save-line.error') !== null;
+      if (!from && error !== again && area?.getAttribute('aria-busy') === 'false') from = t;
+      if (from && t - from > 250) {
+        document.body.dataset.pressed = String(presses);
+        return;
+      }
+      if (from) {
+        press('keydown');
+        press('keyup');
+        presses++;
+      }
+      requestAnimationFrame(step);
+    };
+    step();
+  }, retry);
+
+for (const task of ['detection', 'segmentation'] as const)
+  for (const { how, size } of [
+    { how: '거절되며 나온', size: { width: 1366, height: 768 } },
+    { how: '거절되며 나온', size: { width: 1920, height: 1080 } },
+    { how: '다시 불러온', size: { width: 1366, height: 768 } },
+  ]) {
+    const box = task === 'detection';
+    const what = box ? '박스' : '영역';
+    test(`${size.width}x${size.height} › 다른 사람이 바꿔 ${how} ${what}: 이어 누른 C는 확인하지 않고, 볼 시간이 지난 뒤의 C만 저장한다`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const retry = how === '다시 불러온';
+      const id = await project(task, `${how} ${what}`, smallPhotos(2));
+      await (box ? openBoxes : openAreas)(page, id);
+      await drag(page, [0.2, 0.3], [0.4, 0.5]);
+      if (!box) await page.keyboard.press('Control+s');
+      await expect(line(page)).toContainText('저장됨');
+      await page.waitForLoadState('networkidle');
+      const before = (await page.locator('.det-main .zs').boundingBox())!;
+      await changeByAnother(id, 1, task);
+      const theirs = await photo(id, 1);
+      let sent = 0;
+      page.on('request', (r) => {
+        if (r.method() === 'PUT' && /\/(annotation|mask)$/.test(new URL(r.url()).pathname)) sent++;
+      });
+      let cut = retry;
+      await page.route('**/photos?limit=500*', (r) => (cut ? r.abort() : r.fallback()));
+      if (retry) {
+        await page.keyboard.press('c');
+        await expect(line(page)).toContainText('불러오지 못했습니다');
+        cut = false;
+        await pressOnRenewal(page, true);
+      } else {
+        await pressOnRenewal(page, false);
+        await page.keyboard.press('c');
+      }
+      await expect(page.locator('body[data-pressed]')).toBeAttached();
+      expect(Number(await page.locator('body').getAttribute('data-pressed'))).toBeGreaterThan(1);
+      await page.waitForTimeout(1000);
+      // 첫 C만 보냈고 서버가 거절했다. 다른 사람의 것이 그대로 확인 전이고, 까닭을 적은 줄도 남아 있다.
+      expect(sent).toBe(1);
+      expect(await photo(id, 1)).toEqual(theirs);
+      expect(theirs.reviewed).toBe(false);
+      await expect(position(page)).toHaveText('1 / 2');
+      await expect(toast(page)).toContainText(
+        `${box ? '박스가' : '영역이'} 방금 바뀌어 이 누름은 세지 않았습니다.`,
+      );
+      if (!retry) await capture(page, `refused-${task}`);
+      if (!retry) await expect(line(page)).toContainText('불러왔습니다');
+      expect(await page.locator('.det-main .zs').boundingBox()).toEqual(before);
+      await page.keyboard.press('c');
+      await at(page, 2, 2);
+      const now = await photo(id, 1);
+      expect(now.reviewed).toBe(true);
+      if (box) expect(now.boxes).toMatchObject([{ x: 150, y: 100 }]);
+      else expect(now.maskClasses?.toSorted()).toEqual(['긁힘', '이물']);
+      expect(sent).toBe(2);
+    });
+  }
+
+test('두 사진의 저장이 차례로 거절되면 저장 줄은 나중 사진을 말하고, 그 사진을 저장되었다고 알리지 않는다', async ({
+  page,
+}) => {
+  const id = await project('detection', '거절된 두 사진', smallPhotos(3));
+  await openBoxes(page, id);
+  const refuse = async (n: number) => {
+    await at(page, n, 3);
+    await page.waitForLoadState('networkidle');
+    await changeByAnother(id, n, 'detection');
+    await drag(page, [0.2, 0.3], [0.4, 0.5]);
+    await page.keyboard.press(']');
+    await expect(line(page)).toContainText(`part-${n - 1}.png`);
+    await expect(line(page)).toContainText('최신 박스를 불러왔습니다');
+  };
+  await refuse(1);
+  await refuse(2);
+  await at(page, 3, 3);
+  await page.waitForTimeout(1000);
+  await expect(line(page)).toContainText('part-1.png');
+  await expect(page.getByText(/저장되었고 확인 전입니다/)).toHaveCount(0);
+  // 나중 것을 보고 물리면 앞의 것을 말한다: 잃은 말이 없다.
+  await line(page).getByRole('button').click();
+  await at(page, 2, 3);
+  await expect(boxes(page)).toHaveCount(1);
+  await line(page).getByRole('button').click();
+  await expect(line(page)).toContainText('part-0.png');
+  expect((await photosOf(id)).map((p) => p.boxes?.map((b) => b.x) ?? [])).toEqual([
+    [150],
+    [150],
+    [],
+  ]);
 });

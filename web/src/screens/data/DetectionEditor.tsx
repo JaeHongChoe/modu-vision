@@ -13,7 +13,15 @@ import { useStagePhoto } from '../../components/useStagePhoto';
 import { useLabelOrder } from './useLabelOrder';
 import { ExpertFlag } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   useEditorDataset,
@@ -259,7 +267,18 @@ export function DetectionEditor({
   /** 사진을 아직 받는 중이다 (받지 못했으면 사진 자리에 그 이유와 다시 불러오는 단추가 있다) */
   const loading =
     Boolean(photo) && !photo?.inputIssue && !assisting && !image.ready && !image.failed;
-  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: image.ready, say: toast });
+  const act = useOneConfirmPerAct({
+    photoId: photo?.id,
+    ready: image.ready,
+    marks: 'boxes',
+    say: toast,
+  });
+  // 저장이 거절되어 다른 사람이 바꾼 박스가 나오면, 이어 누른 C가 보지 않은 그 박스를 확인하지 않게 다시 센다.
+  const { changed } = act;
+  const renewals = photo ? edits.renewals(photo.id) : 0;
+  useLayoutEffect(() => {
+    if (photo?.id && renewals) changed(photo.id);
+  }, [changed, photo?.id, renewals]);
   confirmRules.current = {
     boxes: () => (photo ? edits.boxesOf(photo.id).length : 0),
     refused: act.refused,
@@ -416,7 +435,10 @@ export function DetectionEditor({
   const left = useLeftUnconfirmed({
     projectId,
     current: photo?.id,
-    settle: edits.flush,
+    settle: async (id) => {
+      await edits.flush(id);
+      return !edits.conflicted(id);
+    },
     describe: (id) => {
       const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
       const saved = data?.kind === 'detection' ? data.annotations[id] : undefined;
@@ -898,7 +920,12 @@ export function DetectionEditor({
             void goToId(status.photoId);
           else edits.clearError(status.photoId);
         } else if (reloadFailed)
-          reload.mutate(status.photoId, { onSuccess: () => edits.clearError(status.photoId) });
+          reload.mutate(status.photoId, {
+            onSuccess: () => {
+              act.changed(status.photoId);
+              edits.clearError(status.photoId);
+            },
+          });
         else void edits.flush(status.photoId);
       }}
     />

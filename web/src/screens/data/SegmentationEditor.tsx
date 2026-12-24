@@ -25,7 +25,7 @@ import { drafts as DM } from '../../messages.assist';
 import { useEditorDataset, useReloadEditedPhoto } from '../../api';
 import { ExpertFlag } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -312,11 +312,34 @@ export function SegmentationEditor({
     photoId: photo?.id,
     ready: Boolean(photo) && shownId === photo?.id && !assisting,
   });
-  const act = useOneConfirmPerAct({ photoId: photo?.id, ready: !waiting, say: toast });
+  const act = useOneConfirmPerAct({
+    photoId: photo?.id,
+    ready: !waiting,
+    marks: 'areas',
+    say: toast,
+  });
+  // 저장이 거절되어 다른 사람이 바꾼 영역을 다시 읽으면, 이어 누른 C가 보지 않은 그 영역을 확인하지 않게 다시 센다.
+  // 마스크는 목록보다 늦게 오므로 화면에 나온 때부터 센다.
+  const { changed } = act;
+  const refused =
+    save.error instanceof ApiError &&
+    (save.error.code === 'revision_conflict' || reloadFailed) &&
+    save.variables?.photoId === photo?.id
+      ? save.error
+      : null;
+  const unseen = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (refused) unseen.current = photo?.id;
+  }, [refused, photo?.id]);
+  useLayoutEffect(() => {
+    if (waiting || reloadFailed || !unseen.current || unseen.current !== photo?.id) return;
+    unseen.current = undefined;
+    changed(photo.id);
+  }, [changed, refused, waiting, reloadFailed, photo?.id]);
   const left = useLeftUnconfirmed({
     projectId,
     current: photo?.id,
-    settle: async () => undefined,
+    settle: async () => true,
     describe: (id) => {
       const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
       const saved = data?.kind === 'segmentation' ? data.masks[id] : undefined;

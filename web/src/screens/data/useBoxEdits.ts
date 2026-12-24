@@ -85,14 +85,20 @@ export function useBoxEdits({
   // 저장할 때 다시 읽은 리비전을 쓰면 다른 사진의 충돌로 갱신된 뒤 남아 있던 편집이 남의 박스를 덮어쓴다.
   const bases = useRef(new Map<string, Annotation>());
   const historyRevisions = useRef(new Map<string, number | undefined>());
+  /** 사진마다의 저장 상태. 나중에 바뀐 것이 뒤에 있다. */
   const [states, setStates] = useState(() => new Map<string, SaveStatus>());
+  const statesRef = useRef(states);
   const setStatus = useCallback((photoId: string, status: SaveStatus) => {
-    setStates((previous) => {
-      const next = new Map(previous);
-      if (status.kind === 'idle') next.delete(photoId);
-      else next.set(photoId, status);
-      return next;
-    });
+    const next = new Map(statesRef.current);
+    next.delete(photoId);
+    if (status.kind !== 'idle') next.set(photoId, status);
+    statesRef.current = next;
+    setStates(next);
+  }, []);
+  /** 저장하려던 변경 대신 다른 사람이 바꾼 박스가 화면에 나온 횟수 */
+  const renewals = useRef(new Map<string, number>());
+  const renewed = useCallback((photoId: string) => {
+    renewals.current.set(photoId, (renewals.current.get(photoId) ?? 0) + 1);
   }, []);
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const datasetRef = useRef(dataset);
@@ -236,9 +242,10 @@ export function useBoxEdits({
       bases.current.set(photoId, fresh);
       setLocal(photoId, { boxes: back.boxes, reviewed: back.reviewed });
       histories.current.delete(photoId);
+      renewed(photoId);
       return true;
     },
-    [setLocal],
+    [setLocal, renewed],
   );
 
   const forget = useCallback(
@@ -273,6 +280,7 @@ export function useBoxEdits({
         continue;
       }
       forget(photoId);
+      renewed(photoId);
       setStatus(photoId, {
         kind: 'error',
         photoId,
@@ -281,7 +289,7 @@ export function useBoxEdits({
         code: 'revision_conflict',
       });
     }
-  }, [dataset, forget, setStatus, learnKinds, rebase, carryOver]);
+  }, [dataset, forget, renewed, setStatus, learnKinds, rebase, carryOver]);
 
   const historyFor = (photoId: string) =>
     bases.current.has(photoId) ||
@@ -371,6 +379,7 @@ export function useBoxEdits({
         if (code === 'revision_conflict' || code === 'annotation_reload_failed') {
           forget(photoId);
         }
+        if (code === 'revision_conflict') renewed(photoId);
         setStatus(photoId, {
           kind: 'error',
           photoId,
@@ -381,7 +390,7 @@ export function useBoxEdits({
         return false;
       }
     },
-    [setStatus, setLocal, keep, projectId, qc, forget, learnKinds, rebase, carryOver],
+    [setStatus, setLocal, keep, projectId, qc, forget, renewed, learnKinds, rebase, carryOver],
   );
 
   /** 이 사진의 변경을 지금 보낸다. 남은 변경이 없으면(또는 모두 저장되면) true. */
@@ -612,7 +621,8 @@ export function useBoxEdits({
     pending,
     statusFor: (photoId: string): SaveStatus => {
       const here = states.get(photoId);
-      const errors = [...states.values()].filter((s) => s.kind === 'error');
+      // 나중에 난 오류가 먼저다: 앞 사진의 오류가 남아 있어도 방금 거절된 사진을 곧바로 말한다.
+      const errors = [...states.values()].filter((s) => s.kind === 'error').reverse();
       const failure =
         errors.find((e) => e.code === 'annotation_reload_failed') ??
         (here?.kind === 'error' ? here : undefined) ??
@@ -626,6 +636,13 @@ export function useBoxEdits({
         return { kind: 'idle' };
       return here;
     },
+    /** 이 사진의 마지막 저장이 다른 사람의 변경 때문에 거절되었다 (방금 끝난 저장까지) */
+    conflicted: (photoId: string) => {
+      const status = statesRef.current.get(photoId);
+      return status?.kind === 'error' && status.code === 'revision_conflict';
+    },
+    /** 저장하려던 변경 대신 다른 사람이 바꾼 박스가 이 사진에 나온 횟수. 늘었으면 그 박스를 본 뒤의 확인만 센다. */
+    renewals: (photoId: string) => renewals.current.get(photoId) ?? 0,
     clearError: (id: string) => setStatus(id, { kind: 'idle' }),
   };
 }

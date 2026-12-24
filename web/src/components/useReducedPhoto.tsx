@@ -192,19 +192,22 @@ export function refusal(
  * 한 동작은 한 사진만 확인하고, 사진이 화면에 나온 지 `MIN_DWELL_MS`가 지난 뒤에 시작한 동작만 센다. 확인하면 다음
  * 사진이 열리므로, 두 번 클릭의 둘째 클릭이나 앞 사진에서 누르기 시작한 키가 보지 않은 사진을 확인할 수 있다. 확인하는
  * 단추와 키는 먼저 `refused()`를 물어 true면 아무것도 하지 않고(이유는 여기서 한 번 알린다), 저장하기 직전에
- * `spend()`를 부른다. 같은 사진의 박스가 다른 사람의 것으로 바뀌었으면 `changed()`를 불러 그 박스가 나온 때부터 다시 센다.
+ * `spend()`를 부른다. 같은 사진의 박스나 영역이 다른 사람의 것으로 바뀌었으면 `changed()`를 불러 그것이 나온 때부터 다시 센다.
  */
 export function useOneConfirmPerAct({
   photoId,
   ready,
+  marks,
   say,
 }: {
   photoId: string | undefined;
   /** 이 사진이 화면에 나왔다. 받지 못했거나 보조 도구가 대신 떠 있는 동안은 나온 것이 아니다. */
   ready: boolean;
+  /** 이 편집기가 확인하는 것 (바뀌었다고 말할 때의 이름) */
+  marks: keyof typeof M.marksTooSoon;
   say: (message: string) => void;
 }) {
-  const shown = useRef<{ id: string; since: number; boxes?: boolean } | null>(null);
+  const shown = useRef<{ id: string; since: number; renewed?: boolean } | null>(null);
   const spent = useRef<{ by: PersonAct; id: string } | null>(null);
   const said = useRef<{ by: PersonAct; press: number } | null>(null);
   useEffect(() => {
@@ -219,6 +222,17 @@ export function useOneConfirmPerAct({
     });
     return () => cancelAnimationFrame(frame);
   }, [photoId, ready]);
+  const changed = useCallback((id: string) => {
+    if (shown.current?.id !== id) return;
+    const now = { id, since: Infinity, renewed: true };
+    shown.current = now;
+    // 다시 읽은 것은 다음 그리기에 나온다. 그 그리기가 화면에 나온 때부터 센다.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        now.since = performance.now();
+      }),
+    );
+  }, []);
   return {
     refused: (): boolean => {
       const act = personAct();
@@ -226,23 +240,13 @@ export function useOneConfirmPerAct({
       // 누르고 있는 키는 click을 되풀이한다. 한 번 누른 것은 한 번만 알린다.
       if (reason === 'early' && !(said.current?.by === act && said.current.press === act.presses)) {
         said.current = { by: act, press: act.presses };
-        say(shown.current?.boxes ? M.boxesTooSoon : M.tooSoon);
+        say(shown.current?.renewed ? M.marksTooSoon[marks] : M.tooSoon);
       }
       return reason !== null;
     },
     spend: () => {
       if (photoId) spent.current = { by: personAct(), id: photoId };
     },
-    changed: (id: string) => {
-      if (shown.current?.id !== id) return;
-      const now = { id, since: Infinity, boxes: true };
-      shown.current = now;
-      // 다시 읽은 박스는 다음 그리기에 나온다. 그 그리기가 화면에 나온 때부터 센다.
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          now.since = performance.now();
-        }),
-      );
-    },
+    changed,
   };
 }

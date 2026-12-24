@@ -838,7 +838,7 @@ From the investigation in `label-box-arrival-2026-12-24.md`. The tests were take
 | --- | --- | --- |
 | One sentence for three causes | The cause that applied: the photo was loading, its pre-drawn boxes were loading, a proposal was being made, the work before was being saved, a file was being exported. The area editor says 영역 | Five short phrases, one place (`messages.labeledit.ts`) |
 | State and line inside `DetectionEditor.tsx`, a second copy of the drag test in `AssistEditor.tsx` | `useDrawnEarly.tsx`: the line and the recognition of a refused drag, used by both editors and the assist tool | The area editor needed the same |
-| One photo at a time; a later one replaced the sentence before it was seen | They wait their turn and are shown one after another | "Until it is seen" would not hold otherwise |
+| One photo at a time; a later one replaced the sentence before it was seen | They wait their turn and are shown one after another | "Until it is seen" would not hold otherwise. **Replaced in section 18**: the newest is told at once |
 | Only a drag that began while the stage was closed | Also a drag that began while it was open and ended when it was closed | It was dropped just as silently |
 | Box editor: the photo loads | Also while pre-drawn boxes load and while a decision about them is being saved | The stage takes no drag then either, and said nothing |
 
@@ -906,7 +906,7 @@ A drag that the person ends by going to another photo with a key, or by a second
 
 **S2 is a rule of this branch alone** (`editor.css`, said in its comment); `Toast.tsx` of `fx-stage-1` replaces it at the merge. It applies where the notice lies over the photo: beside the line in the side column, and with the column folded. It does not apply over the open column or while the assist tool is on: there a press through the notice would reach buttons that cannot be seen.
 
-**Left as it is.** After R1 has refused, a second press of C confirms the newer boxes as soon as they are on the page. The 0.4 s are counted from the photo, not from the change of its boxes.
+**Left as it was in this round, changed in section 18.** After R1 had refused, a second press of C confirmed the newer boxes as soon as they were on the page.
 
 **The look**, at 1366x768 and 1920x1080, folded and open: the notice of S1 is one line at the lower right, whole, over the lower edge of the photo and the empty end of the folded column. When the person then opens the column, the notice stays over its lower part until its time is over; the button 사전 박스 다시 불러오기 is free at both sizes.
 
@@ -917,3 +917,47 @@ A drag that the person ends by going to another photo with a key, or by a second
 | `web/e2e`: prelabel, assist, label-drafts | hosted, run 51569494017 | 24 passed |
 
 No server file changed, so the backend was not run again.
+
+## 18. Dropped boxes told at once, and the second press after a refusal
+
+### A dropped box is told at once, also while an older sentence stands
+
+From the run with the real engine: while the first sentence stood without 확인, a box dropped later showed nothing new. Commit `f522d589a`.
+
+| Rule | What the page does now |
+| --- | --- |
+| Told at once | The sentence names the photo of the newest dropped mark, whatever stood there before |
+| Nothing told is lost | The photos before it follow in the same sentence: "앞서 사진 7장(4, 5, 6, 7, 8번 외 2장)에 표시한 것도 반영하지 않았습니다." Five numbers at most. One 확인 is for all photos that stand there with a number. Photos that were only counted come with their numbers after it |
+| A new drop is noticed | The line has a red ground for 0.5 s, which fades in 1 s. With reduced motion it does not fade but ends. The text is put in anew, so the alert is said again, also when the same photo is named twice |
+| 확인 confirms only what could be read | For 0.5 s after every change the button is off, also when the line first appears. A mark dropped in the 0.5 s after 확인 stays told |
+| No 확인 needed to go on | The line locks nothing, as before |
+
+A photo stands in the sentence once, with the cause of its newest drop.
+
+**The same fault in a second place.** In the box editor the line about a dropped change of another person's photo took the place of this line and hid it. Both now stand in one line with one 확인, the newest dropped box first. The second state and timer in `DetectionEditor.tsx` for the same purpose are gone. When the sentence changes, the confirm button of a photo with pre-drawn boxes is moved above the line again, because the line can have grown.
+
+**Tests.** `droppedMarks.test.ts` (7) for the order of telling. It tests the rules behind the hook as a function; the hook itself is covered in the browser. `label-box-arrival.spec.ts`: nine photos at both sizes, with a press right after a change, the long list and the place of the line; and the two sentences together. On the page code of `b0b1bb85e` all three browser cases fail: after the drop on photo 3 the page still names photo 2, and beside the line of another person's change the dropped box is not named at all. With the wait of 0.5 s taken out, three unit tests and the browser case fail at the press.
+
+**Changed expectations.** The area editor's test read two causes on one photo one after another; the second now comes at once and one 확인 ends both. `label-tools.spec.ts` and the helper of `label-box-arrival.spec.ts` wait until 확인 is on before they press by position.
+
+**The look** at 1366x768 and 1920x1080 with eight dropped photos: with the column open the text has four rows; the photo, + 박스 추가, 불량 없음 and the box list of a photo without boxes are free. At 1366x768 the line covers the save line (변경하면 자동으로 저장합니다) and what follows, reached by scrolling; at 1920x1080 it covers nothing. With the column folded it is one row above the photo.
+
+### The second press after a refusal (commit `f30947690`)
+
+After R1 has refused and the newer boxes have come, a press counts only when it begins 0.4 s after they are on the screen. It is the count the editor already has for a photo that has just appeared (`MIN_DWELL_MS` in `useOneConfirmPerAct`); it starts again there, so there is no new number. A held key and the second half of a double press began earlier and never count. The page says "박스가 방금 바뀌어 이 누름은 세지 않았습니다. 박스를 본 뒤 다시 누르십시오." The same holds when the server refuses a decision about a pre-drawn box as out of date and the page reads the photo again.
+
+This and the 0.5 s of the line above stay two mechanisms. The line switches its own button off; a confirmation also comes by key and is judged by when the press began. One helper for both would have been the larger change.
+
+Test in `proposal-boxes.spec.ts`: "이어 누른 C". It presses C again and again for 0.25 s from the moment the refusal shows; nothing is sent and the photo stays unconfirmed; one press after the wait is stored. On the page code of `b0b1bb85e` it fails: one confirmation was sent. **Changed expectation:** the test of the box that another person deleted pressed at once after the refusal; it waits now.
+
+On photos without pre-drawn boxes a changed photo is refused by the server on another way. That was not part of this point and I did not test a second press there.
+
+| What was run, on `f30947690` | Where | Result |
+| --- | --- | --- |
+| Lint, type check, unit tests, build | hosted, run 51581919152 | passed |
+| `web/e2e-http`: label-box-arrival, label-tools, proposal-boxes, prelabel, label-confirm | hosted, run 51582584396 | 124 passed, 1 failed (below) |
+| `web/e2e-http`: prelabel, again | development server | 1 passed |
+
+**The one failure** is in `prelabel`, before the page code of this round is reached. The test trains a small model on the CPU from random weights; four trainings in a row gave no usable threshold, and the test stops there by its own rule. Its comment describes this outcome. Because the review behind that step was not reached in the hosted run, the test ran once more on the development server and passed whole.
+
+No spec of `web/e2e` was touched, so `mvg browser` was not run. `web/e2e/prelabel.spec.ts` ran on the development server before the last correction (11 passed), and its two tests of a refused decision once more after it. The assist tool was not run with the real engine again.
