@@ -1,8 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
+  keys,
+  prelabelKeys,
   useReviewPrelabel,
   usePhotoPrelabel,
+  type Dataset,
   type PhotoPrelabel,
   type Proposal,
   type ReviewInput,
@@ -17,7 +21,13 @@ import {
   proposalBox,
   proposalOrder,
 } from '../../domain/prelabel';
+import { proposals as N } from '../../messages.proposals';
 import { prelabel as M } from '../../messages.site';
+
+/** 사진 확인으로 저장한 것. 박스가 0개면 불량 없음이다. 저장한 것이 없으면 null을 쓴다. */
+export interface Confirmed {
+  boxes: number;
+}
 
 interface Options {
   projectId: string;
@@ -57,6 +67,7 @@ export function useProposalReview({
 }: Options) {
   const query = usePhotoPrelabel(projectId, photoId, enabled);
   const review = useReviewPrelabel();
+  const cache = useQueryClient();
   const view: PhotoPrelabel | null =
     enabled && query.data && query.data.photo.id === photoId ? query.data : null;
   const batch = view?.batch ?? null;
@@ -65,6 +76,8 @@ export function useProposalReview({
   const size = useMemo(() => (width && height ? { width, height } : null), [width, height]);
 
   const ordered = useMemo(() => proposalOrder(pendingProposals(view)), [view]);
+  /** 처리한 것까지 모두, 목록에 보이는 순서. 번호는 이 순서이고 채택하거나 제외해도 바뀌지 않는다. */
+  const all = useMemo(() => proposalOrder(view?.batch?.proposals ?? []), [view]);
   const [single, setSingle] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [editBox, setEditBox] = useState<Box | null>(null);
@@ -72,7 +85,7 @@ export function useProposalReview({
   /** 같은 동작을 다시 보낼 때 같은 요청 번호와 본문을 쓴다 (전송 실패 뒤 재시도) */
   const retry = useRef(new Map<string, { signature: string; input: ReviewInput }>());
   const batchKey = JSON.stringify([projectId, photoId, batch?.jobId]);
-  const shown = useRef(new Map<string, Promise<boolean> | null>());
+  const shown = useRef(new Map<string, Promise<PhotoPrelabel | null> | null>());
   const target = useRef(0);
   const pending = useRef(new Set<string>());
   const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
@@ -85,13 +98,24 @@ export function useProposalReview({
     timer.current = new ActiveTimer();
   }, [projectId, photoId]);
 
-  // 첫 화면부터 선택 표시와 단축키가 같은 제안을 가리키도록 한다.
+  // 첫 화면부터 선택 표시와 단축키가 같은 제안을 가리키도록 한다. 하나를 정하면 목록에서 그다음 남은 것으로 간다.
   useLayoutEffect(() => {
     if (!ordered.some((p) => p.id === selected)) {
-      setSelected(ordered[0]?.id ?? null);
+      const decided = all.findIndex((p) => p.id === selected);
+      const later = all.slice(decided + 1).find((p) => ordered.includes(p));
+      setSelected((later ?? ordered[0])?.id ?? null);
       setEditBox(null);
     }
-  }, [ordered, selected]);
+  }, [all, ordered, selected]);
+
+  /** 확인 단추와 답이 있는 옆 칸이 지금 화면에 그려져 있는가 (접으면 0) */
+  const panels = useRef(0);
+  const panelDrawn = useCallback(() => {
+    panels.current += 1;
+    return () => {
+      panels.current -= 1;
+    };
+  }, []);
 
   // 표시 기록을 기다리는 사이에 사진·제안·수정 내용이 바뀌면 이전 입력을 적용하지 않는다.
   useLayoutEffect(() => {
@@ -103,13 +127,13 @@ export function useProposalReview({
   const send = useCallback(
     async (
       action: ReviewInput['action'],
-      extra: { proposal?: Proposal; box?: ReviewInput['box'] } = {},
-    ): Promise<boolean> => {
-      if (paused || !view || !batch) return false;
+      extra: { proposal?: Proposal; box?: ReviewInput['box']; folded?: boolean } = {},
+    ): Promise<PhotoPrelabel | null> => {
+      if (paused || !view || !batch) return null;
       const decision = action !== 'shown';
       const clock = timer.current;
       if (decision) {
-        if (pending.current.has(batchKey)) return false;
+        if (pending.current.has(batchKey)) return null;
         pending.current.add(batchKey);
         setSaving(new Set(pending.current));
       }
@@ -117,15 +141,42 @@ export function useProposalReview({
         const display = shown.current.get(batchKey);
         if (decision && display) {
           const original = target.current;
-          if (!(await display) || original !== target.current) return false;
+          if (!(await display) || original !== target.current) return null;
         }
         let photo = view.photo;
+        let changed = false;
         if (settle && decision) {
           const settled = await settle();
-          if (!settled.ok) return false;
-          if (settled.revision !== undefined) photo = { ...photo, revision: settled.revision };
+          if (!settled.ok) return null;
+          if (settled.revision !== undefined) {
+            photo = { ...photo, revision: settled.revision };
+            changed = true;
+          }
         }
-        if (photo.id !== view.photo.id) return false;
+        if (action === 'confirm') {
+          // 확인은 서버에 저장된 박스로 남는다. 화면의 박스와 수가 다르면 단추가 말한 것과 다른 것이 저장된다.
+          const page = cache.getQueryData<Dataset>(keys.dataset(projectId));
+          const boxes =
+            page?.kind === 'detection'
+              ? (page.annotations[photo.id]?.boxes.length ?? 0)
+              : view.photo.boxes.length;
+          if (!changed && boxes !== view.photo.boxes.length) {
+            await Promise.all([
+              cache.invalidateQueries({ queryKey: prelabelKeys.photo(projectId, photo.id) }),
+              cache.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+            ]);
+            notify(N.boxesDiffer);
+            return null;
+          }
+          if (extra.folded && boxes === 0) {
+            // 옆 칸이 접혀 있으면 불량 없음이라고 말하는 단추도 답도 없다. 말하지 않은 것은 저장하지 않는다.
+            const already = !changed && view.photo.reviewed && batch.confirmedAt !== null;
+            const refused =
+              batch.proposals.length > 0 && batch.proposals.every((p) => p.status === 'rejected');
+            notify(already ? N.confirmedNone(null) : N.foldedNone(refused));
+            return null;
+          }
+        }
         const signature = JSON.stringify([
           batchKey,
           action,
@@ -145,9 +196,14 @@ export function useProposalReview({
           activeMs: clock.take(),
         };
         try {
-          await review.mutateAsync({ projectId, photoId: photo.id, jobId: batch.jobId, input });
+          const saved = await review.mutateAsync({
+            projectId,
+            photoId: photo.id,
+            jobId: batch.jobId,
+            input,
+          });
           if (decision) retry.current.delete(batchKey);
-          return true;
+          return saved;
         } catch (e: unknown) {
           const stale =
             e instanceof ApiError && (e.code === 'prelabel_stale' || e.code === 'proposal_decided');
@@ -157,7 +213,7 @@ export function useProposalReview({
             if (timer.current === clock) setEditBox(null);
           } else if (decision) retry.current.set(batchKey, { signature, input });
           notify(e instanceof ApiError ? e.message : M.reviewFailed);
-          return false;
+          return null;
         }
       } finally {
         if (decision) {
@@ -166,7 +222,7 @@ export function useProposalReview({
         }
       }
     },
-    [projectId, paused, view, batch, batchKey, review, notify, settle],
+    [projectId, paused, view, batch, batchKey, review, notify, settle, cache],
   );
 
   // 표시 기록은 한 번만 보낸다. 응답을 받기 전의 첫 검수도 같은 사진에서 그 뒤에 이어 보낸다.
@@ -181,8 +237,9 @@ export function useProposalReview({
 
   const current = ordered.find((p) => p.id === selected) ?? null;
 
-  const accept = () => current && void send('accept', { proposal: current });
-  const reject = () => current && void send('reject', { proposal: current });
+  // 채택과 제외는 사진에 번호가 보이는, 지금 고른 사전 박스에만 듣는다.
+  const accept = () => void (current && send('accept', { proposal: current }));
+  const reject = () => void (current && send('reject', { proposal: current }));
   const startEdit = () => {
     if (current && size && !editBox) setEditBox(proposalBox(current, size));
   };
@@ -196,9 +253,21 @@ export function useProposalReview({
     setEditBox(null);
     setSelected(nextProposalId(ordered, selected, step));
   };
-  const confirm = () => (ordered.length > 0 ? Promise.resolve(false) : send('confirm'));
+  const store = async (folded: boolean): Promise<Confirmed | null> => {
+    const saved = ordered.length > 0 ? null : await send('confirm', { folded });
+    return saved && { boxes: saved.photo.boxes.length };
+  };
+  /** 사진 확인. 단추와 편집기의 `불량 없음`(Shift+N)이 부른다. 저장한 것을 돌려준다. */
+  const confirm = () => store(false);
+  /** C 키. 옆 칸이 접혀 있으면 불량 없음은 저장하지 않고, 박스가 있으면 저장한 뒤 알림으로 답한다. */
+  const confirmByKey = async (): Promise<Confirmed | null> => {
+    const folded = panels.current === 0;
+    const saved = await store(folded);
+    if (folded && saved) notify(N.confirmedBoxes(null, saved.boxes));
+    return saved;
+  };
   const addBox = (box: Box) => {
-    if (!size) return Promise.resolve(false);
+    if (!size) return Promise.resolve(null);
     return send('add', { box: pixelBox(box, size) });
   };
   /** 끌어서 고친 상자: 그 제안을 고르고 수정 중으로 바꾼다. Enter(또는 단추)로 채택한다. */
@@ -248,7 +317,7 @@ export function useProposalReview({
       else if (key === 'r') reject();
       else if (key === 'n') next(1);
       else if (key === 'p') next(-1);
-      else if (key === 'c') void confirm();
+      else if (key === 'c') void confirmByKey();
       else return;
       e.preventDefault();
     };
@@ -264,7 +333,11 @@ export function useProposalReview({
     ordered,
     single: single && ordered.length > 1,
     setSingle,
-    number: current && batch ? batch.proposals.findIndex((p) => p.id === current.id) + 1 : null,
+    all,
+    number: current ? all.findIndex((p) => p.id === current.id) + 1 : null,
+    projectId,
+    photoId,
+    enabled,
     selected,
     select: (id: string | null) => {
       setEditBox(null);
@@ -281,6 +354,8 @@ export function useProposalReview({
     cancelEdit: () => setEditBox(null),
     next,
     confirm,
+    confirmByKey,
+    panelDrawn,
     addBox,
     current,
   };
