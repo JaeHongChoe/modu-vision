@@ -137,7 +137,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     });
     expect(direct).toMatchObject({
       status: 409,
-      body: { code: 'label_confirmation_required', details: { photoIds: [photoId] } },
+      body: { code: 'label_request_open', details: { photoIds: [photoId] } },
     });
     const queue = await api<{ items: { id: string }[] }>(`${base}/review`);
     expect(queue.items.filter((row) => row.id.startsWith('correction/'))).toEqual([]);
