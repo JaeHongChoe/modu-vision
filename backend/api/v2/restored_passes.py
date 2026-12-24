@@ -130,7 +130,7 @@ def floor(db):
 def first_photo(db, run):
     """The lowest number for a photo that arrives in this inspection now."""
     row = db.execute("select first from mes.restored_runs where id=?", (run,)).fetchone()
-    return 1
+    return row[0] if row else 1
 
 
 def restored_at(db):
