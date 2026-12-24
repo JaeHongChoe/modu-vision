@@ -116,7 +116,11 @@ it('사진이 없는 승인 카드도 화면에 나온 직후에는 승인을 �
         requestId: 'q',
         tool: 'create_label',
         text: '이름표를 만드시겠습니까?',
-        target: { project_id: 'demo', name: '긁힘' },
+        target: {
+          project_id: 'demo',
+          name: '긁힘',
+          writeChange: { lines: ['이름표 ‘긁힘’을 추가합니다.'] },
+        },
       },
     ],
     'approval',

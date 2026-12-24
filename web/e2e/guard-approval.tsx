@@ -12,7 +12,11 @@ const plain: ServerEvent = {
   requestId: 'plain',
   text: '이름표를 만드시겠습니까?',
   tool: 'create_label',
-  target: { project_id: 'demo', name: '긁힘' },
+  target: {
+    project_id: 'demo',
+    name: '긁힘',
+    writeChange: { lines: ['이름표 ‘긁힘’을 추가합니다.'] },
+  },
 };
 const decision: ServerEvent[] = [
   {

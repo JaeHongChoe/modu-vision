@@ -62,7 +62,8 @@ export function classChangeLines({ tool, target }: ApprovalItem): string[] | nul
   if (unchanged) lines.push(box ? C.unchangedBoxes(unchanged) : C.unchangedPhotos(unchanged));
   if (typeof target.groupKey === 'string' || (tool === 'patch_photo' && target.groupKey === null))
     lines.push(C.groupKey(target.groupKey ?? ''));
-  if (box && target.reviewed === true) lines.push(boxCount === 0 ? C.reviewedEmpty : C.reviewed);
+  if (box && target.reviewed === true)
+    lines.push(C.reviewed, ...(boxCount === 0 ? [C.reviewedEmpty] : []));
   if (reasonRequired) return null;
   if (typeof reason === 'string') lines.push('바꾸는 사유 · ' + reason);
   if (changed) lines.push(C.training);

@@ -240,8 +240,6 @@ describe('분류 변경 승인 카드', () => {
     ])
       expect(change(target)).toEqual({ warning: missing });
     // 사진 이름을 보내기 전에 결정한 기록은 장수로 보인다.
-    expect(change({}, 'approved').lines).toContain(
-      '사진 2장의 분류를 바꿉니다.',
-    );
+    expect(change({}, 'approved').lines).toContain('사진 2장의 분류를 바꿉니다.');
   });
 });
