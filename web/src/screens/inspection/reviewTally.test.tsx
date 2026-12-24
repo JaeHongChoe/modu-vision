@@ -85,7 +85,7 @@ describe('머리의 확인 대기 수', () => {
   });
 
   it('사진 없이 남아 처리 완료로 닫은 기록은 확인 대기도, 합격 뒤 재검도 아니다', () => {
-    const closed = row(1, { handled: { note: '원본 없음', by: 'one', at: '2026-12-24T00:00:00Z' } });
+    const closed = row(1, { handled: { note: '원본 분실', by: 'a', at: '2026-12-24T00:00:00Z' } });
     expect(tally([closed, row(2)])).toMatchObject({ total: 1, mine: 1, stopped: 0 });
     expect(tally([closed], { answered: answered(closed) })).toMatchObject({
       total: 0,
