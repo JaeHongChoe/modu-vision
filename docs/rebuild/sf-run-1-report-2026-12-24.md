@@ -1,7 +1,7 @@
 # sf-run-1: the inspection result page and the list of inspections (2026-12-24)
 
-Branch `JaeHongChoe/sf-run-1`, base `33d72e021`, last commit of the pages `defed3bca`, last commit of the tests
-`0a115c296`.
+Branch `JaeHongChoe/sf-run-1`, base `33d72e021`, first examined at `9a0588787`. What changed
+after the examination is in the section "After the examiner"; the sentences it corrects are corrected in their places.
 
 Built: S366, S370 (page), S307, S18 (page half), S198/S72/S365, S228, S14. One commit per row.
 Stopped: S67. Not built, as the task says: S68.
@@ -44,10 +44,11 @@ generated file was changed. Only files named by the batch and new files were cha
   While the answer is not known, the page says nothing about photos. Inspections without a jump read as before and
   send no additional request.
 - Files: `web/src/domain/inspection.ts:62-101`, `web/src/screens/inspection/WatchHistory.tsx`, and one line each in
-  `RunView.tsx:263` and `ProjectRoute.tsx:814`.
+  `RunView.tsx:263` and `ProjectRoute.tsx:818`.
 - Limit: a jump inside the last period is not recognised, because the total is then still larger than the number before
   it. The page says "사진 11번부터", which is true but does not show the jump.
 - Tests: `web/src/domain/watchRange.test.ts` (3) and two browser cases (with and without a photo).
+- Seen at 1366x768 and 1920x1080: each period is one line, the third says "접수 없음" or "이 시각부터 접수한 사진".
 
 ## S307: name and number open the inspection
 
@@ -55,7 +56,8 @@ generated file was changed. Only files named by the batch and new files were cha
 - Now: name and number are one link to the same page. "열기" stays.
 - File: `web/src/screens/access/ProjectRoute.tsx:445-448`.
 - Tests: `web/src/screens/access/LimitedRuns.test.tsx` (1) and one browser case.
-- Seen at 1366 px: the name is in the usual link colour and the row keeps its height.
+- Seen at 1366x768 and 1920x1080, as inspector and as viewer: the name is in the usual link colour, underlined under the
+  pointer, on one line, and the row keeps its height.
 
 ## S18: the deletion question names the open re-checks (page half)
 
@@ -63,29 +65,33 @@ generated file was changed. Only files named by the batch and new files were cha
 - Now, when some are open: "이 검사에는 남은 재검 N장이 있습니다. 검사를 삭제하면 이 사진의 판정을 확정할 수 없습니다.", followed by
   the usual text. With none open the question is unchanged.
 - File: `web/src/screens/inspection/RunLifecycle.tsx:159`.
-- Tests: `web/src/messages.sfRun.test.ts` (1) and one browser case. I did not take a picture of this dialog.
+- Tests: `web/src/messages.sfRun.test.ts` (1) and one browser case.
+- Seen at 1366x768 and 1920x1080: the question has six lines, the new sentence comes first, and both buttons are in view.
 
 ## S198, S72, S365: a failed read (one commit)
 
 - **S198, before:** any failed read replaced the page and closed the open review. **Now:** what was read stays. A line with
-  the error, "화면에는 마지막으로 읽은 내용을 표시합니다." and "다시 시도" appears without moving anything. This covers the
+  the error, "화면에는 마지막으로 읽은 내용을 표시합니다." and "다시 시도" appears. This covers the
   manager's page, the inspector's and viewer's page, and a photo opened from a link or an assignment. The page is replaced
   only when nothing was read, when the inspection does not exist, or when the person may not read it.
 - Two further causes were found and closed. A failed decision made the page read the project again, and that failure
   closed the review; the project is now read only after the inspection can be read again (`hooks.ts:1027-1035`). A failed
-  read of the photo list closed the inspector's review (`ProjectRoute.tsx:772-784`).
+  read of the photo list closed the inspector's review (`ProjectRoute.tsx:772-788`).
 - **S72, before:** a missing inspection gave two different sentences and a retry that could not help. **Now:** every role
   reads "이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오." with the button "검사 목록" and no retry.
 - **S365, before:** managers and administrators read only "이 검사를 불러오지 못했습니다." **Now:** they read the reason the
   server gives; the general sentence is left for an error without one.
 - Files: new `RunReadError.tsx`, `keepRead.ts` and `run-read-error.css` in `web/src/screens/inspection/`;
-  `RunView.tsx:109-120`; `ProjectRoute.tsx:507-560`, `:772-784`, `:840`; `hooks.ts`.
+  `RunView.tsx:109-120`; `ProjectRoute.tsx:507-560`, `:772-788`, `:844`; `hooks.ts`.
 - Tests: `RunReadError.test.tsx` (4), `web/src/api/evidenceWhileUnread.test.ts` (1), and five browser cases: review kept
   for the manager, for the inspector and for a linked photo (each also presses a decision while disconnected when the
   photo allows it, and compares the button position), the missing inspection for two roles, and the server's reason.
-- Seen: at 1366x768 and 1920x1080 the line stands in the empty right part of the tab row, also when scrolled. For a linked
-  photo, which has no tabs, it stands under the heading buttons. It covers no photo, button or text at these sizes. At
-  420 px it covers the tab row.
+- Seen: at 1366x768 and 1920x1080 the line stands in the empty right part of the tab row, also when scrolled, and covers
+  nothing there. A linked photo has no tabs. There the first form of the line covered the end of the sentence
+  "자동 합격 보류 중 …" and the link "근거 보기" at 1366 px; it now has its own line above the photo (see "After the
+  examiner"). At 420 px the line covers the tab row.
+- Seen, S72: administrator and inspector get the same block with "검사 목록" and "오늘로" at both sizes. Seen, S365: the
+  same block with the server's sentence and "검사 목록", "다시 시도" and "오늘로" at both sizes.
 - An unsaved decision or typed text is S66 and was not changed.
 
 ## S228: "확인 시작" keeps its place at the end
@@ -95,11 +101,9 @@ generated file was changed. Only files named by the batch and new files were cha
   The introduction keeps room for two lines. An inspection opened after its end has no card, as before.
 - Files: `RunView.tsx:137-139`, `:285`, `:350`, `:375-382`; new `run-progress.css`.
 - Test: the browser case compares the box of the button before and after the end at 1366x768 and 1920x1080; it is equal.
-- Seen: only the texts, the bar and the stop button change. **At 1366x768 with the assistant panel open the button is just
-  below the first screen, before and after the end.** Before this change the disappearing card moved it into view. The
-  plan's other option, the action row above the card, would solve that. It needs the assertion in
-  `web/e2e/review-steady.spec.ts:222-232` ("요약과 확인 시작이 먼저") changed, and au-copy-1 and ci-triage-1 change that
-  file, so I took the first option.
+- Seen: only the texts, the bar and the stop button change. In the examined state "확인 시작" was below the first screen at
+  1366x768 before and after the end, with the assistant panel closed as well (top at 754 px, 14 of its 40 px in view).
+  The card is lower now and the button is whole in view with the panel closed; see "After the examiner".
 - An inspection stopped by a person keeps the card too, but its text and the row for the next inspection change; an equal
   position is not promised there.
 
@@ -110,7 +114,7 @@ generated file was changed. Only files named by the batch and new files were cha
   column with the name is now headed "파일" and the thumbnail "사진", as in the manager's list.
 - The reason stays hidden for audit samples in every list. The rule was moved, not rewritten. This list still has no mark
   that a photo is an audit sample; the row did not ask for one.
-- Files: `ProjectRoute.tsx:855`, `:872-874`, `:896`; `RunView.tsx:1032`; new `inspector-results.css`.
+- Files: `ProjectRoute.tsx:859`, `:876-878`, `:900`; `RunView.tsx:1032`; new `inspector-results.css`.
 - Tests: `RowParts.test.tsx` (4) and one browser case each for administrator, inspector and viewer.
 - Seen: in the first picture at 1366 px the new column broke file names in two. A minimum width was added; the names now
   stay on one line at 1366 and 1920 px, and a long reason takes two lines at 1366 px.
@@ -143,7 +147,7 @@ It stays a row of the later batch, as the task says.
 None is required. The manual picture `images/inspection-pace.png` shows a running inspection and is still right. One
 sentence would help inspectors: "연결이 끊기면 화면은 마지막으로 읽은 내용을 유지합니다. ‘다시 시도’로 다시 읽은 뒤 판정하십시오."
 
-## What was run
+## What was run before the examination
 
 | Where | What | Result |
 |---|---|---|
@@ -176,9 +180,66 @@ the repository.
 A trial merge of this branch with every local branch that changes the same source files gave no conflict that the base does
 not have as well. That is a check of the text only; the merged trees were not tested.
 
-Not run: the whole browser suites, the team server specs (`web/e2e-team`), and any backend test, because no backend file was
-changed.
+Not run then: the whole browser suites, the team server specs (`web/e2e-team`), and any backend test, because no backend
+file was changed. The missing team specs are why the fault R1 was not found here.
+
+## After the examiner
+
+Pages and tests: commits `6cd2bca1a` (R1), `c24d6ee8b` (F2) and `c4ac036c9` (F1).
+
+### R1: an inspector's open review stayed only while its first photo was in the list
+
+- The fault came with `256f87a2d`. After the last decision the re-check list and the reject list are read again, one answer
+  after the other. A rejected first photo is in neither for a moment, so the review closed and opened again at that photo:
+  no end message, and the last decision could not be taken back with Z.
+- Repair (`ProjectRoute.tsx:772-798`): for somebody who decides, the review is drawn while a photo is open and the list is
+  not loading, and it starts at that photo, as on the base. Only the condition on a failed read stays away.
+- The read-only photo of a viewer could meet the same moment when another person decided the photo. The page now keeps the
+  row that was found last until the lists have it again.
+- Two new browser cases let the re-check list answer 1.5 seconds before the reject list. Inspector: the review stays on its
+  photo, "재검 사진을 모두 확정했습니다" appears, and Z takes the last decision back. Viewer: the photo stays open and then
+  shows "불합격". With the earlier condition put back, both fail.
+
+### F1: "확인 시작" is whole in view at 1366x768
+
+- The card that stays at the end is 102 px high instead of 146 px (`run-progress.css`): less space above and below, and
+  between its three lines. No text and no order changed.
+- Measured with the assistant panel closed, before and after the end alike: the button is at 710 to 750 px of 768. At
+  1920x1080 it is at the same height, with the panel open or closed.
+- **With the assistant panel open at 1366x768 the button is still below the first screen** (766 to 806 px), because the
+  narrower page puts it under its text. The card would have to give up another 38 px, more than one of its three lines.
+  I did not do that.
+- The browser case closes the panel, and now also asks that the whole button is in view after the end, at both sizes.
+
+### F2: the notice on a linked photo covers nothing
+
+- The notice has its own line above the review (`run-read-error.css`). The photo gives up that height, and everything in the
+  review moves down by 54 px while the notice is there. The two decision buttons stand side by side, so this movement cannot
+  put one under a pointer that aimed at the other. In the tab row the notice is as it was and moves nothing.
+- New browser case at 1366x768 with the assistant panel open: no text lies under the notice, "근거 보기" can be pressed, and
+  both decision buttons are whole in view. The older case of a linked photo in the same file compared the position of the
+  button; for the linked photo it now asks that the notice ends above the review.
+- Seen at 1366x768 and 1920x1080 with the panel open and closed, and at 1366x600, where the notice, the heading and both
+  decision buttons are in view.
+
+### R2: the looks
+
+S18, S307, S370, S72 and S365 were looked at on the development server at 1366x768 and 1920x1080. What I saw stands in each
+section; nothing had to be changed. The two sentences the examiner named are corrected in S198 and S228.
+
+### Runs after the examination
+
+| Where | What | Result |
+|---|---|---|
+| Hosted, run 51604267018, commit `c4ac036c9` | `mvg team` with second-check, waiting-pass, review-claude-guard | 5 passed, 0 failed, 0 skipped |
+| Hosted, run 51605376580, commit `c4ac036c9` | `mvg browser` with run-page, review-steady, progress-time, narrow, apply, viewer, project-access, second-check, work-layout | 99 passed, 0 failed, 0 skipped |
+| Development server, the same pages and tests | `run-page.spec.ts` | 18 passed, 0 failed, 0 skipped |
+| Development server, earlier condition of R1 put back | the two new cases of R1 | 2 failed as intended |
+
+Not run again: the other team specs, `mvg http` and the other browser specs of the first list.
+
+The remaining gap of S198 in `OperationScreen.tsx` and `WorkingPage` is row S382 and was not touched.
 
 `AGENTS.md` is not tracked at this base. I read the copy in the main checkout, and `CONTRIBUTING.md`.
 
-The working copy on the development server was removed. No process that I started is still running.
+The working copy on the development server was removed again after the last run. No process that I started is still running.
