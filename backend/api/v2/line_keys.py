@@ -271,6 +271,9 @@ def _known_project(db, folder, project):
         path.is_dir() for path in Path(folder).glob(f"*-{project}"))
 
 
+PER_MINUTE = 120  # requests one key may send in a clock minute
+
+
 def authorize(folder, project, token):
     with connect(folder) as db:
         db.execute("begin immediate")
@@ -279,7 +282,7 @@ def authorize(folder, project, token):
         minute = int(time.time()) // 60
         if not row or row[1]:
             status = 401
-        elif row[2] == minute and row[3] >= 120:
+        elif row[2] == minute and row[3] >= PER_MINUTE:
             status = 429
         else:
             db.execute("update keys set window=?,used=? where id=?",

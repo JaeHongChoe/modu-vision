@@ -1,6 +1,7 @@
 """Maintain inspection status counts in the same SQLite transaction as each result or review."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from contextvars import copy_context
 import json
 import logging
 import sqlite3
@@ -353,7 +354,7 @@ def ensure(root):
     with _connect(root) as db:
         if ready(db):
             return
-    queued, held = _upgrades.submit(_upgrade,root).result()
+    queued, held = _upgrades.submit(copy_context().run, _upgrade, root).result()
     if held:
         # The ledger is behind this inspection now. It is compared here, before the caller reads the inspection (a comparison
         # that starts while a route reads it would wait for that route, which waits for the comparison), and not when
