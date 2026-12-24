@@ -460,7 +460,7 @@ def schema(db):
 
 # What a scored photo says, without the answer that was made of it.
 _LATE = ("modelVerdict", "modelWouldPass", "prediction", "score", "regions", "alignment", "upright", "modelVersion",
-         "policy", "policyVersion")
+         "modelFingerprint", "policy", "policyVersion")
 
 
 def is_reject(scored):

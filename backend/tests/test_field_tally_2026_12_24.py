@@ -4,7 +4,8 @@ import random
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, field_evidence, field_tally, line_answers, line_inference, verdicts
+from backend.api.v2 import carried, decision_records, field_evidence, field_tally, inspection, line_answers, line_inference, verdicts, watch
+from backend.api.v2.decision_reasons import MESSAGES
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_field_evidence import config
 
@@ -383,3 +384,67 @@ def test_a_record_that_is_no_json_stops_neither_the_opening_of_a_ledger_nor_a_co
             f"explain query plan select id from mes.decisions where {field_evidence._UNNAMED} and json_extract(body,'$.modelId')='m'"))
         assert "field_no_rule" in plan and "SCAN" not in plan
         assert field_evidence._recount(db, cfg["key"], None) == whole
+
+
+# Where each reason of a record stands in the count (``field_evidence.word``). The photo or the request was not judged:
+# its record has no sample assignment, and is no observation of any rule.
+NOT_JUDGED = frozenset((
+    "processing_failed", "unreadable", "too_large", "engine_error", "model_evidence_unavailable", "training_history_unavailable",
+    "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
+    "kept_photo_unused", "no_photo", "photo_incomplete", "unsupported_format", "unsupported_depth", "multiple_frames",
+    "derived_image", "synthetic", "invalid_request_key", "inference_busy", "commissioning_closed", "duplicate_content"))
+# A judged photo can carry it, or the state of its record says it. The count is that of the assignment and of the person's
+# word: whatever stopped the pass, or sent the record back, gives nothing and takes nothing away.
+COUNTED = frozenset((
+    "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "drift_hold", "unverifiable_inputs",
+    "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "inherited_review", "reject_suspended",
+    "reject_sample", "audit_sample", "trial_run", "normal_label_required", "normal_label_changed", "pass_rule_changed",
+    "model_not_designated", "model_files_changed", "model_files_unconfirmed", "anomaly_review_band", "anomaly_no_reject",
+    "suspected_capture_fault", "miss_bound_exceeded", "low_confidence", "line_pass_not_released", "capture_unproven",
+    "not_delivered", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
+    "outside_inspection_region", "inspection_region_hidden", "inspection_region_unreadable", "inspection_region_changed",
+    "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed", "legacy_model_inputs",
+    "legacy_model_reviewed", "stop_unconfirmed", "changed_evidence", "pass_basis_unknown", "pass_unconfirmed",
+    "answer_unconfirmed", "same_photo_other_part", "source_decision_changed", "conflicting_decisions",
+    "deleted_inspection_reject", "carried_pass_ended", "settlement_open", "region_defect", "source_decision_waiting",
+    "decision_undone", "first_answer_unknown", "legacy_history", "record_behind", "record_unmatched", "record_damaged",
+    "inspection_unavailable", "unlinked_reject", "unverified_source", "operator_decision", "timeout", "sorted_by_model",
+    "no_verdict", "second_check_pending", "OK", "NG", "REVIEW"))
+
+
+def test_every_reason_code_has_its_place_in_the_count():
+    """A new code belongs to one of the two lists before it is used: whoever adds it says whether its photo was judged."""
+    assert not NOT_JUDGED & COUNTED
+    assert set(MESSAGES) == NOT_JUDGED | COUNTED
+    assert {code for code in MESSAGES if inspection.failed(dict(reason=code))} <= NOT_JUDGED
+    assert {*watch.WITHOUT_PHOTO, watch.STOPPED} <= NOT_JUDGED
+
+
+@pytest.mark.parametrize("code", sorted(MESSAGES))
+def test_a_reason_neither_gives_evidence_nor_takes_it_away(tmp_path, code):
+    """Each code on a record of every stream, before a person said anything, after a good and after a reject. The record of
+    a photo that was not judged leaves the count where it was, also with a person's word."""
+    cfg = config(n=0)
+
+    def steps(db, reasons, first=0, judged=True):
+        number = first
+        for stream in ("audit", "unsampled", "held", "rejected"):
+            for word in (None, "OK", "NG"):
+                number += 1
+                item = dict(waiting(cfg, number), rowId=1, runId=f"run-{number}", reasons=reasons, modelReason=(reasons or [None])[0])
+                item["fieldAssignment"].update(stream=stream, wouldPass=stream != "rejected", auditDeadline=9e9 if stream == "audit" else None)
+                if not judged:
+                    item["fieldAssignment"] = None
+                decision_records.save(db, item)
+                if word:
+                    decision_records.save(db, decided(item, word, "2026-12-24T01:00:00+00:00"))
+        return shown(db, cfg["key"])
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with decision_records.connection(plain) as db:
+        expected = steps(db, [])
+    assert all(expected.values())
+    with decision_records.connection(tmp_path) as db:
+        assert steps(db, [code] if code in COUNTED else []) == expected
+        assert steps(db, [code], first=100, judged=False) == expected

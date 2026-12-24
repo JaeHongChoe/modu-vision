@@ -26,11 +26,14 @@ import {
   judgedNormal,
   laneZones,
   measuredPreview,
+  nearestThreshold,
   outcomeCells,
   photoOutcome,
   pointAt,
   saveBlock,
+  selectableThresholds,
   sweepIndex,
+  thresholdByKey,
   BIN_COUNT,
   binOf,
   type Outcome,
@@ -223,12 +226,8 @@ function PreviewBody({
     0,
   );
   const fromText = focus ? percentText(focus.from, tickDecimals(focus)) : '';
-  // 확대한 동안 막대는 구간 안의 기준값만 고른다 (구간 밖 값은 전체 범위에서)
-  const slider = p.sweep
-    .map((s, i) => ({ s, i }))
-    .filter(({ s }) => s.threshold >= domain.from && s.threshold <= domain.to);
-  const sliderMin = slider[0]?.i ?? 0;
-  const sliderMax = slider[slider.length - 1]?.i ?? p.sweep.length - 1;
+  // 막대는 그림과 같은 점수 축을 쓰고 가장 가까운 기준값에 멈춘다 (확대한 동안에는 구간 안의 값만)
+  const selectable = selectableThresholds(p.sweep, domain);
   const block = saveBlock(p, t, canManage);
   const resettable = canReset(p, canManage);
   const resetBlock =
@@ -258,7 +257,6 @@ function PreviewBody({
     p.zeroMissThreshold !== null && measuredPreview(p, p.zeroMissThreshold, base).limited > 0;
   const photoCount = (n: number | null, limited: number) =>
     n == null ? M.unmeasured : limited ? M.minimum(M.photoCount(n)) : M.photoCount(n);
-  const index = sweepIndex(p.sweep, t);
   const truthLabel = (photo: PreviewPhoto) => M.caption.truth(photo.defective, photo.truth);
 
   const show = (title: string, photos: readonly PreviewPhoto[]) => {
@@ -316,7 +314,7 @@ function PreviewBody({
         ? M.noDefectPhotos
         : shown.limited
           ? M.limit
-          : M.tileOf(opened_.missed, opened_.defects, '검증 불량'),
+          : M.tileMissed(opened_.missed, opened_.defects),
       photos: cells.defect.pass,
       worseWhenUp: true,
     },
@@ -573,12 +571,19 @@ function PreviewBody({
           <input
             id={`tp-range-${project.id}`}
             type="range"
-            min={sliderMin}
-            max={sliderMax}
-            step={1}
-            value={index}
+            min={domain.from}
+            max={domain.to}
+            step="any"
+            value={t}
             aria-valuetext={M.control.value(fmt(t))}
-            onChange={(e) => setT(p.sweep[e.target.valueAsNumber]?.threshold ?? t)}
+            onChange={(e) => setT(nearestThreshold(selectable, e.target.valueAsNumber) ?? t)}
+            onKeyDown={(e) => {
+              if (e.altKey || e.ctrlKey || e.metaKey) return;
+              const next = thresholdByKey(selectable, t, e.key, domain);
+              if (next === undefined) return;
+              e.preventDefault();
+              setT(next);
+            }}
           />
           <output className="tp-value" htmlFor={`tp-range-${project.id}`} data-testid="tp-value">
             {fmt(t)}

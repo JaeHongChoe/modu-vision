@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `21c7fae65`**, the round 3d of section 25; the commits after it change this report. Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `63c95293f`**, the merge of the batch head `d70dc04fe` (section 26); the commits after it change tests, two phrases of the manual and this report. Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -1812,3 +1812,127 @@ Three server runs of list three that I stopped myself are not in the table; none
 **What did not run on the last code:** list one and the parts b and c of list three ran at `26385b7e3`. After it only the index and its condition (`21c7fae65`) and one test changed. The two files that concern it ran again. The whole backend suite, the browser journeys and the web checks did not run; no file of `web/` changed.
 
 **Clean-up.** Every process I started on the development server is stopped, and I looked for them by their working folder at the end. That was not so at the end of round 3c, although section 24 said it: one copying script of mine was still there with its helpers (3795172, 3795710, 3795741 to 3795744), and I stopped it by its exact numbers in this round. Once in this round I stopped another of my own test runs than the one I meant (part b instead of c); it ran again from the start. The copies of the tree, the measuring folders and the folder of the earlier writers are deleted. The outputs of the runs are kept on the server under the project's temporary folder. Nothing ran on the Mac except git, small scripts and the two run tools.
+
+## 26. The merge of the batch head `d70dc04fe`
+
+**The merge commit is `63c95293f`.** Its parents are `97e8b455c` (this branch at `7697a0127` and the reviewer's own commit) and `d70dc04fe` (the head of the batch). The common base is `961fd1583`. After the merge come four commits with tests, one that corrects two phrases of the manual (`27f54c311`), and this report. No code of the product was written after the merge, and no expectation of either side was changed to make it pass.
+
+### What the examiner reads first
+
+1. **The batch's code moves files that no receipt names, and I did not change it (your ruling (b), R118).** At a start `live_copies.look` looks into the pass folder of the *live inspections*. A file there that is on no list and in no receipt is compared with the current verdict and moved, if its name carries the number of an inspection of this project (`_lying`, `_strangers`, `_correct`). Two tests of the batch hold that: `test_a_start_finds_the_file_that_is_in_no_list` and `test_a_file_that_is_no_copy_of_its_photo_leaves_the_pass_folder_and_follows_nobody`. My side has no such look, so the two codes do not contradict each other, and I did not have to choose. The files of a *per-verdict copy* without a record are never moved, only shown. The manual now says both, each by its name. If R118 means the live inspections too, that is a change of `live_copies.py`, and yours to decide.
+2. The two passages of the manual, with the table of their sentences below.
+3. The gate of R117 on the merged tree.
+
+### The conflicts
+
+Two files, one region each. In both the batch's text is the frame.
+
+| File | What stayed | What of mine was brought onto it |
+| --- | --- | --- |
+| `docs/manual/administrator.md` | the batch's bullets, with its two additional paragraphs (`합격` folder for people only; what could not be confirmed) | the sentences about copies of an earlier version, and the paragraph about per-verdict copies without a record |
+| `docs/manual/limits.md` | the batch's item 7 as item 7 | my items 7 to 11 as items 8 to 12 |
+
+Three sentences are not as one of the sides had them:
+
+- `이전 버전에서 만든 사본은 업데이트할 때 한꺼번에 옮기지 않고, 그 사진의 판정이 바뀔 때 옮깁니다.` (batch, from the common base) is not true of either side's code where the copy lies in the pass folder: `list_receipts` puts it on the list at the first start, and the comparison moves it. My sentence stands in its place.
+- `기록에는 다른 폴더에 있다고 되어 있거나 기록에 없는 사본이 합격 폴더에 있으면 … 옮깁니다` did not say which copies. It says now that it is those of a live inspection, that they are found by the number in the file name, and that per-verdict copies without a record are not moved.
+- My own `이어받은 판정의 원래 판정이 바뀌었거나` gave way to the batch's `이전 버전에서 이어받은 합격이거나`: the first start ends every pass that was carried over, whether or not its source changed.
+
+One sentence is new in `limits.md`, item 8: a pass of a version that did not note the model files is a re-check also when the time is known. That follows from the batch's `model_files_unconfirmed` and my repair of the time together.
+
+### Every sentence about behaviour, and what holds it
+
+| The manual says | Function | Test |
+| --- | --- | --- |
+| the first start moves an earlier live copy that lies in the pass folder and is no pass now | `live_copies.list_receipts`, `_compare` | `test_copy_folders_follow_2026_12_23.py::test_the_first_start_takes_out_a_pass_of_the_earlier_version_that_is_none_now`, `::test_a_reject_that_had_not_moved_its_file_takes_it_out_at_the_start` |
+| one in another folder moves when a person decides the photo again | `live_copies._queue` | `::test_a_file_an_earlier_version_left_in_another_folder_stays_until_somebody_decides`, `::test_an_upgrade_moves_no_earlier_copy_until_its_verdict_changes` |
+| a pass carried over from an earlier version becomes a re-check and its live copy leaves the pass folder, once | `carried.end_carried_passes` | `test_crosscheck_paths.py::test_upgrade_that_returns_a_stale_repeat_takes_its_copy_out_of_the_pass_folder_once` |
+| a per-verdict copy without a record moves neither at the update nor after a later verdict | `live_copies._unlisted_copies` moves nothing | **new:** `test_manual_earlier_copies_2026_12_25.py::test_a_per_verdict_copy_without_a_receipt_is_shown_and_never_moved` |
+| its pass folder is shown as `기록에 없는 합격 사본`; not when the folder was renamed | `live_copies._unlisted_copies`, `_EXPORT` | the same test, both cases |
+| a start moves a copy that the record places elsewhere, or a live copy that is on no record, out of the pass folder | `live_copies.look`, `_correct` | `test_copy_folders_follow_2026_12_23.py::test_a_file_that_was_moved_into_the_pass_folder_is_found_there`, `test_join_copy_folders_2026_12_23.py::test_a_start_finds_the_file_that_is_in_no_list` |
+| a live copy on no record is found by the inspection number in its name; one of an unknown inspection is only shown | `live_copies._COPY_NAME`, `_unknown_runs` | the same, and `test_copy_folder_mark_2026_12_24.py::test_the_files_of_an_unknown_inspection_are_shown_and_settle_when_they_are_gone` |
+| `limits.md` 8: without the time of arrival a model's pass is a re-check; the time in the sample assignment is used | `pass_stops.basis`, `_basis` | `test_earlier_records_2026_12_24.py::test_a_pass_of_the_model_stands_by_the_time_of_its_assignment`, `test_earlier_forms_2026_12_24.py::test_no_other_value_says_when_a_photo_arrived` |
+| `limits.md` 8, new: with the time but without the model files it is a re-check | `model_binding.pass_stop` | `test_one_verdict_at_every_exit.py`, the state made by `without_model_files` |
+| `limits.md` 9 | as the per-verdict copies above | the same new test |
+| `limits.md` 10: a reject taken over from another inspection becomes a re-check when its author takes it back or changes it, never a pass | `carried.stale`, `verdicts.photo` | **new:** `test_manual_earlier_copies_2026_12_25.py::test_a_reject_taken_over_from_another_inspection_ends_with_it_and_leaves_no_pass` |
+| `limits.md` 11: an undo brings none of one's own earlier words back | `opinions.reading` | `test_opinions_2026_12_22.py::test_after_an_undo_a_person_has_no_standing_statement`, `test_earlier_forms_2026_12_24.py::test_a_good_after_an_own_undo_is_a_recheck_that_any_reviewer_decides` |
+| `limits.md` 12: an entry of a line record that cannot be read: a manager settles the differing pass | `verdicts.line` | `test_history_entries_line_2026_12_24.py::test_what_ends_the_wait_of_a_good_whose_history_cannot_be_read` |
+
+### What git merged by itself
+
+- **`pass_stops.basis`** is the one place where both sides wrote into the same expression: my time of arrival from the assignment, and the batch's `modelFingerprint`. Both are there.
+- **Names and keys.** An `ast` walk over the python files that both sides changed finds one name defined twice: `DecisionRecord.handoutStop` in `decision_records.py` (lines 658 and 675, the same type and default). It is so in the base and on both sides; I left it. By hand: `decision_reasons.MESSAGES` has 90 codes of its own and 2 from `INPUT_GUIDANCE`, each once; `pass_stops.CONDITIONS` has 19 conditions, each once, `model_files` right after `line_basis`; `NOT_ASKED` has one entry for each of these 19; `WAYS_OUT` has no key twice.
+- **One comment is out of date and not mine:** the head of `live_copies.py` ("A copy of an earlier version has no row in the list. It is not looked for at an upgrade") was true before `list_receipts`. I did not touch the file.
+- **Generated files.** Both type files and the assistant's coverage list were made again by their generators at the merge commit: nothing changed.
+
+### The record of a pass, and the reasons in the count (your ruling (c))
+
+- **What judged a photo stays with its record.** New: `test_records_keep_what_judged_2026_12_25.py`. The model files, the designation, the basis of the pass and the time of arrival are the same after a reject, after its undo, after the first start of an update, and after a lost ledger is made again from the inspections; for a line record after a pass, an undo and a reject, each with an update behind it. The writers needed no change.
+- **Every reason has its place in the count.** `word()` reads no reason: it reads the sample assignment and what a person said. New in `test_field_tally_2026_12_24.py`: two lists, `NOT_JUDGED` (22 codes: the photo or the request was not judged, so its record has no assignment) and `COUNTED` (70 codes). `test_every_reason_code_has_its_place_in_the_count` fails for a code of `MESSAGES` that is in neither or in both. `test_a_reason_neither_gives_evidence_nor_takes_it_away` puts each of the 92 codes on records of all four streams, without a word, with a good and with a reject, and compares with the same records without a reason. `kept_photo_unused` is among the first, `model_files_unconfirmed` and `model_files_changed` among the second. A photo whose model files are found changed only after it was judged keeps its assignment, so it waits and counts like any other.
+
+### The gate of R117 on the merged tree (your ruling (d))
+
+On the development server, on the processor only, both sides at the same time, each on its own copy, with a load of 32 to 46 from other work (section 25 had 8 to 25). The records come from the published version (`888996cf5`) as before: this time 1,477 records, and the same ones 58 times. Before is `7697a0127` (this branch before the merge), now is `63c95293f`.
+
+| Records of one rule | First start: section 25 | before | now | of it, one count: before | now | An unchanged start: section 25 | before | now |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,477 (section 25: 1,562) | 10 to 30 s | 14.4 s | 14.0 s | 0.3 s | 0.2 s | 0.7 to 0.9 s | 1.3 s | 1.0 s |
+| 85,666 (section 25: 90,596) | 465 s | 471 s | 470 s | 9.0 s | 8.5 s | 13.6 to 15.9 s | 20.6 s | 20.5 s |
+
+| Records of one rule | One confirmation of a photo: section 25 | before | now | of it, the count now | One confirmation of a line answer: section 25 | before | now | of it, the count now |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,477 | 177 to 252 ms | 233 to 273 ms | 225 to 272 ms | 1.0 to 1.1 ms | 61 to 84 ms | 102 to 122 ms | 104 to 127 ms | 1.3 ms |
+| 85,666 | 212 to 222 ms | 291 ms | 285 ms | 1.3 ms | 74 to 96 ms | 131 ms | 134 ms | 1.2 ms |
+
+Medians of 20 confirmations each. **The gate is met:** at 58 times the records a confirmation costs 1.0 to 1.3 times as much, and the count in it stays at 1 to 2 ms. The merge made nothing slower; everything took longer than in section 25 on both sides alike, which is the load of the server. The large folder needs 1,440 s after the first start until its last repeat is returned, with both versions.
+
+*A mistake of mine in this measurement:* the first round of it is thrown away. I had copied two of the four folders after their own paths were written into them, so the version before worked partly in the folders of the version now. I saw it because it refused the first line answer of the script (`revision_conflict`). The numbers above are from four new folders whose paths I compared.
+
+### New tests and one repair of the text
+
+| Commit | What |
+| --- | --- |
+| `21879c2c8` | every reason code has its place in the count; no reason gives evidence or takes it away |
+| `dd6609107` | a record that is written anew keeps what judged it (photo and line) |
+| `59ba56e33` | a per-verdict copy of an earlier version without a record is shown and never moved |
+| `601e96f5e` | a reject taken over from another inspection ends with that reject and leaves no pass |
+| `27f54c311` | the manual only: two phrases of mine stood in the quotation marks that are for words of the screen (a title of the manual, and `_복사`). `manualPhrases.test.ts` found it in the first web run; one of the two is as old as `bcc32e92d` (round 3c), because the web checks did not run in rounds 3c and 3d |
+
+### Marks
+
+`count-marks.py` on the merge commit. Against the batch head `d70dc04fe`: re-check 6 has six marks fewer (J6-1, J6-4, J6-5, J6-6, J6-7, J6-8, all from round 3d), and `test_crosscheck_join_3c_2026_12_24.py` has one more, the reviewer's own on the two cases of R190. Against `97e8b455c`: only what the batch brought or took off itself. The merge took no mark off, and the later commits touch none.
+
+### One wait of 60 seconds ran out, explained: a fault of the test's own helper
+
+`backend/tests/test_unreadable_files_2026_12_24.py::test_a_receiver_that_answers_nothing_does_not_keep_the_project_from_starting` failed once, in hosted 51636160817 (three processes on four cores). It is not the case you have with fx-flaky-2, and its limit is not the cause: this test sets `CORRECTION_SECONDS` to 3.
+
+- **The cause.** `damaged_ledger` gives the ledger back with `write_bytes`, in place, while the server runs. That empties the file first and writes it after. If the server opens it in between, it finds an empty database, which is a valid one, and lays out its tables. The project starts, but the list of the copied files is empty, so nothing knows that the file has to go back to the pass folder. It stays in `재검`, and the test waits in vain.
+- **Shown by a run.** With the moment between the two steps made 0.05 s long, one of four runs on the server ended exactly so: started after 1.1 s instead of about 4.3 s, `copy_files` empty, the file in `재검` after 75 s. The hosted log has the same order of messages, and the project did start there.
+- **How rare it is.** 147 repeats on the server with the helper as it is all passed (75 beside other work, 72 held to two processor cores). In one of the 72 the project also started after 1.1 s, so the server had met the same moment; there the file found its way back.
+- **What it means.** The error is on the safe side: a pass is missing from the pass folder, never the other way. Somebody who writes a kept ledger over the damaged one by hand while the server runs can meet the same moment; whether the product's own restore can, I did not look into. I changed neither the test nor the product. The repair is in the helper: write the kept bytes beside the ledger and put them in its place with `os.replace`.
+- **For fx-flaky-2.** `test_one_project_keeps_no_page_from_everybody[ledger-at a start]` gives the ledger back with the same helper, and its last wait asks for the same two things. It may well be the same cause; I did not run that case for it.
+
+### Runs
+
+| Run | Head | What | Result |
+| --- | --- | --- | --- |
+| server | `63c95293f` | import of the team server, the three generators | nothing generated anew |
+| server | `63c95293f` | `test_one_verdict_at_every_exit.py`, whole | 228 passed, 31 expected failures, none failed |
+| server | `63c95293f` | `test_earlier_records`, `test_earlier_forms`, `test_crosscheck_join_3c`, `test_field_tally` | 256 passed, 2 expected failures |
+| hosted 51624810383 | `63c95293f` | list one, 30 files | 971 passed, 48 expected failures, 15 skipped, none failed |
+| server | `63c95293f` and the new tests | the five files `test_review_security_third*` that the hosted lane leaves out | 17 passed, 2 expected failures |
+| server | `59ba56e33` | list three, part b, 13 files | 1,613 passed, none failed |
+| hosted 51630937998 | `601e96f5e` | the 43 test files of the batch's side that are in none of my lists: copies, model files, stops of a watch, speed, regions, allowed folders | 1,059 passed, 7 expected failures, 2 skipped, none failed |
+| hosted 51635659028 | `601e96f5e` | web: types, lint, unit tests, build | **1 failed**: the two phrases of the manual, repaired in `27f54c311` |
+| hosted 51636160817 | `601e96f5e` | list two, 37 files | 1,438 passed, 5 expected failures, **1 failed**: the wait of 60 seconds above |
+| hosted 51641552933 | `27f54c311` | list three, parts a and c, and the two new files | 897 passed, 19 expected failures, none failed |
+| hosted 51646219976 | `27f54c311` | web, once more | all four steps passed |
+| hosted 51647520098 | `27f54c311` | the browser journeys against a team server (`web/e2e-team`), all | 100 passed, 3 skipped, none failed |
+| hosted 51650482577 | `27f54c311` | `test_unreadable_files_2026_12_24.py`, whole, in one process | 41 passed, none failed |
+| server | each before its commit | the new tests | the first two attempts at the test over all codes failed by its own mistakes (it asked for a good that its records did not support, then doubled a number that is a yes or no); the rest passed at once |
+
+**What did not run.** The whole backend suite on the merged tree; the browser lanes `web/e2e` and `web/e2e-http` (my side changes no file of `web/`); no test on a graphics card. The withheld files named after deletion, return and the assistant's door are not in this tree.
+
+**Not in this merge, as you ruled:** R184, R190 and the other late additions.
+
+**Clean-up.** At the end no process of mine ran on the development server; I looked by their working folder and by name. The six copies of the tree and the measuring folder are deleted. The outputs of the runs are kept in the project's temporary folder there, those of the measurement under `gate26`. On the Mac ran only git, small scripts and the two run tools.

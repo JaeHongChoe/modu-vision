@@ -149,7 +149,8 @@ def test_a_line_objection_and_an_earlier_photo(plant):  # noqa: F811
         records = ledger(api, plant.base)
         assert records[key(run)]["verdict"] == records[identifier]["verdict"] == send()["verdict"] == "재검"
         row = photo(api, run)
-        assert (row["decision"] or row["verdict"]) == "REVIEW"   # (sent back since C3 is repaired: it has no decision)
+        assert row["decision"] is None
+        assert row["verdict"] == "REVIEW"
         passed = api.get(run).raise_for_status().json()["counts"].get("OK", 0)
         tab = api.get(run + "/photos", params=dict(verdict="OK", current=True)).raise_for_status().json()["items"]
         search = api.get(plant.base + "/decision-search", params=dict(verdict="합격")).raise_for_status().json()["items"]
@@ -284,3 +285,24 @@ def test_differences_kept_beside_the_inspection(plant, trial, again):  # noqa: F
         responses.append(shown())
     check(all(verdict != "합격" and said != "OK" for verdict, said, _ in responses), responses)
     assert responses[0][2]
+
+
+@pytest.mark.parametrize("trial", [False, True])
+@finding("C1 인접 · 공개본 분류 검사에서 두 번째 사람이 남긴 이견을 찾지 못합니다")
+def test_a_difference_about_a_class_in_the_published_version(trial):
+    """The published queue kept sorting on a class decision, and trial as well on a trial run."""
+    from backend.api.v2 import opinions
+
+    form = dict(sorting=True, decision="갑")
+    if trial:
+        form["trial"] = True
+    record, state, item = forms.one_difference(form)
+    record.update(sorting=True, trial=trial)
+    entry = record["overrideHistory"][0]
+    entry["decision"] = "갑"
+    answer = state["reviewResults"][item]
+    assert len(answer) == (21 if trial else 20)
+    assert review_claims.second_check_matches(answer, item, record["runId"], entry)
+    assert not review_claims.consents(dict(answer, action="agree"), entry["actor"])
+    found = review_claims.earlier_differences(state), opinions.not_entered(record, state)
+    check(found == ({"run": {1}}, True), found)

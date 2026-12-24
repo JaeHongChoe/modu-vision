@@ -102,7 +102,10 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 def pytest_configure(config):
-    """Load the switches for iteration runs only when one of their variables is set (backend/tests/iteration_switches.py)."""
+    """Name the marks of this suite. Load the switches for iteration runs only when one of their variables is set
+    (backend/tests/iteration_switches.py)."""
+    config.addinivalue_line("markers", "unconfirmed_folders: the output folders of the settings file are not confirmed yet, "
+                                       "as after the update of an installation")
     if os.environ.get('MV_TEST_NO_FSYNC') or os.environ.get('MV_TEST_ONE_API_DESCRIPTION'):
         from backend.tests import iteration_switches
 
@@ -155,3 +158,31 @@ def line_passes(monkeypatch):
     from backend.api.v2 import line_answers
 
     monkeypatch.setattr(line_answers, "PASS_RELEASED", True)
+
+
+@pytest.fixture(autouse=True)
+def folders_of_the_settings_file_are_confirmed(request, monkeypatch):
+    """The first step after an update: an administrator confirms each output folder that an earlier version registered
+    (``inspection_folders.confirm_output_folder``). Most tests set their folders up through the settings file of such a
+    version (``MODU_INSPECTION_FOLDERS``) and are about something else, so they begin after that step. The tests of the step
+    itself have the mark ``unconfirmed_folders``. A folder registered by a request is never touched here."""
+    if request.node.get_closest_marker("unconfirmed_folders"):
+        return
+    from backend.api.v2 import inspection_folders
+
+    marks = inspection_folders._marks
+
+    def confirmed(db, row):
+        own, same = marks(db, row)
+        if own is None and row["legacy"] and row["output"] and os.path.isdir(row["output"]):
+            folder = os.open(row["output"], os.O_RDONLY)
+            try:
+                own = inspection_folders.write_mark(folder)
+                db.execute("insert or ignore into output_marks values(?, ?)", (row["id"], own))
+            except OSError:
+                pass   # a folder that cannot be written is confirmed by nobody
+            finally:
+                os.close(folder)
+        return own, same
+
+    monkeypatch.setattr(inspection_folders, "_marks", confirmed)

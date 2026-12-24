@@ -37,7 +37,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from . import designation, drift_watch, field_evidence, inspection_region, record_recovery, store, verdicts
+from . import (
+    designation, drift_watch, field_evidence, inspection_region, model_binding, record_recovery, store, verdicts,
+)
 from .decision_reasons import MESSAGES, reason_message
 from .errors import ApiV2Error
 
@@ -52,6 +54,7 @@ SECOND_PERSON = "second_check_pending"
 UNMATCHED = record_recovery.UNMATCHED
 NOT_CARRIED = "carried_pass_ended"
 
+MODEL_FILES = "model_files"
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
 OWN, REPEATED, PERSON = "own", "repeated", "person"       # what it rests on: the model, an earlier decision, a person
 
@@ -88,7 +91,10 @@ SINCE = {
     "pass_rule_changed": "판정한 뒤 판정 기준이나 자동 합격 목표가 바뀌었습니다.",
     "pass_candidate_held": "운영 모델의 저장 평가가 지금 자동 합격 기준에 미치지 못합니다.",
     inspection_region.CHANGED_REASON: "판정한 뒤 검사 영역이 바뀌었거나, 바뀐 영역으로 운영 모델을 평가하지 않았습니다.",
+    inspection_region.HIDDEN_REASON: "지금 검사 영역에 가린 곳이 있어 모델의 합격을 합격으로 쓰지 않습니다.",
+    inspection_region.UNREADABLE_REASON: "판정 당시의 검사 영역을 확인할 수 없습니다.",
     field_evidence.DRIFT_HOLD: "사진이 들어온 뒤 변화 감지로 자동 합격을 보류했습니다.",
+    model_binding.REASON: "판정한 뒤 운영 모델의 파일이 바뀌었습니다.",
     verdicts.CONFLICT: "같은 사진에 합격이 아니라는 사람의 판정이 있습니다.",
 }
 
@@ -112,7 +118,7 @@ def basis(recipe, item):
         return None
     return dict(receivedAt=received, task=recipe.get("task"), createdAt=recipe.get("createdAt"),
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
-                passRuleRevision=frozen.get("passRuleRevision", 0),
+                passRuleRevision=frozen.get("passRuleRevision", 0), modelFingerprint=item.get("modelFingerprint"),
                 region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
 
 
@@ -162,7 +168,11 @@ class Stops:
     connection that has the decision ledger attached (``mes``). What depends on the project alone is read once."""
 
     def __init__(self, project, state, ledger):
-        self.project, self.state, self.ledger = project, state, ledger
+        # The server's own rounds know a project by its folder alone (``carried.follow_up``). The models lie in it, and
+        # a condition that could not find them would hold every pass of the model.
+        self.project = project if not project or project.get("models_dir") else dict(
+            project, models_dir=str(Path(project["project_dir"]) / "models"))
+        self.state, self.ledger = state, ledger
         self._known = {}
 
     @property
@@ -358,8 +368,29 @@ def _settings(stops, given):
 
 
 def _region(stops, given):
-    if given.judged["region"] != inspection_region.digest_of(stops.state.get(inspection_region.KEY)):
-        return inspection_region.CHANGED_REASON
+    """Something is hidden from the model now, or it judged under another region than the one in force."""
+    if given.source == LINE:
+        return inspection_region.outlived_record(given.record, stops.state)
+    return inspection_region.outlived(given.judged["region"], stops.state)
+
+
+def _model_files(stops, given):
+    """Is the operating model still the files, under the designation, that gave the pass (``model_binding.pass_stop``)?
+    A record that does not say which files judged it is stopped.
+
+    A person's pass does not rest on the files. The line that asks for one gets it only while nothing changed since the
+    photo arrived (``to_line``), and other files are such a change, as another operating model is (``line_basis``)."""
+    judged_by = given.record if given.source == LINE else dict(
+        modelId=given.model, modelFingerprint=given.judged.get("modelFingerprint"),
+        designationRevision=given.judged.get("designationRevision"))
+    if given.by == PERSON and not judged_by.get("modelFingerprint"):
+        # The model never judged this photo (a timeout, for one), so no files are named. The designation the photo arrived
+        # under is: its files are the ones on record, and a change of them is noted there.
+        found = model_binding.recorded(stops.state, given.model)
+        judged_by = dict(judged_by, modelFingerprint=found and found["digest"])
+    active = stops.state.get("activeModelId")
+    return model_binding.pass_stop(stops.state, judged_by, active and stops.once(
+        MODEL_FILES, lambda: model_binding.fingerprint(stops.project, active)))
 
 
 def _change_watch(stops, given):
@@ -474,11 +505,10 @@ CONDITIONS = (
     Condition("unlinked_reject", _of(LINE, PHOTO, by=(OWN, PERSON)), _unlinked_reject),
     Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
     Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
-    Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),
+    Condition("inspection_region", _of(LINE, PHOTO, by=(OWN,)), _region),
     Condition("line_basis", _of(LINE, by=(OWN,)), _line_basis, to_line=True),   # after the hidden region: that says more
-    # Here ``rc-perf-1`` asks whether the model files are still those of the pass (``model_binding.pass_stop``), as
-    # ``Condition("model_files", _of(LINE, PHOTO, by=(OWN,)), ...)``. It needs ``modelFingerprint`` in ``basis`` and in
-    # the record of a line answer, and takes ``fingerprint(...)`` once for each ``Stops`` (``stops.once``).
+    # After ``line_basis``, which names another operating model or a changed criterion first.
+    Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files, to_line=True),
     Condition("line", _of(LINE, by=(OWN,)), _line),   # before the hold: it names a confirmed miss, for one
     Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True),
     Condition("being_written", _of(LINE, by=(OWN,)), _being_written, to_line=True),
