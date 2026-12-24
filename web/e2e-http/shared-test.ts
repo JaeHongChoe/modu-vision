@@ -1,6 +1,6 @@
 import { test as base, type BrowserContext, type Page } from 'playwright/test';
 
-// e2e-http와 e2e-team의 모든 시험이 '@playwright/test'로 가져오는 모듈이다. 두 설정 파일의 tsconfig 항목이
+// e2e-http, e2e-team과 e2e-assistant의 모든 시험이 '@playwright/test'로 가져오는 모듈이다. 세 설정 파일의 tsconfig 항목이
 // (tsconfig.browser-specs.json) 그 이름을 이 파일로 잇는다. 시험 파일은 고치지 않아도 되고 새 시험도 저절로 따른다.
 export * from 'playwright/test';
 
