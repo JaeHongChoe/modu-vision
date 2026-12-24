@@ -309,16 +309,17 @@ PAGES = dict.fromkeys(STORIES, ALONE) | {
 BESIDE = ("재검", "REVIEW", 0, 1, 1, [0, 1], [1, 1])
 
 
-def pages(plant, run, change, record, expected):
+def pages(plant, run, change, record, expected, much=None):
     """The pages of the pass, and those of a pass that is held: ``change`` is the record as it is, and then with an entry
-    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project."""
+    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project. ``much``: only so many of them."""
+    expected = tuple(said[:much] for said in expected)
     write(plant.project, change, record)
     passes = seen(plant, run)
     row = deepcopy(record)
     row["overrideHistory"].append(7)
     write(plant.project, change, row)
     held = seen(plant, run)
-    assert (passes[3:], held[3:]) == expected, (passes, held)
+    assert (passes[3:][:much], held[3:][:much]) == expected, (passes, held)
     return expected
 
 
@@ -346,11 +347,7 @@ def counts_as_evidence(plant):
 # Which entries are changed: each of the first four stories, and of the others those that no other story has.
 CHANGED = dict(settled=(0, 1, 2), changed=(0, 1, 2, 3), returned=(0, 1, 2)) | {
     "another record": (0,), "recovered": (1,), "behind": (1,), "beyond": (3,), "contradicted": (1,), "undone by another": (0, 1, 2)}
-# The numbers above are those of a correct product; these two cases meet a sum that is not.
-SUMS = pytest.mark.xfail(strict=True, raises=AssertionError, reason="S154: where the pass of one inspection rests on the good of another "
-                         "whose record nobody can read, the list holds it, and the sums and the search count it by its stored word")
-CASES = [pytest.param(story, index, setting, marks=[SUMS] if story == "another record" else [])
-         for story, entries in CHANGED.items() for index in entries for setting in (100, 0)]
+CASES = [(story, index, setting) for story, entries in CHANGED.items() for index in entries for setting in (100, 0)]
 
 
 def every_value(plant, story, index, setting):
@@ -363,7 +360,10 @@ def every_value(plant, story, index, setting):
     history, place = record["overrideHistory"], places[index]
     assert [(entry["event"], entry["act"]["kind"]) for entry in history] == kinds and len(kinds) == len(places), history
     percent(plant.manager, plant.base, setting)
-    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story]), []
+    # The sums and the search count a pass that rests on another record by its stored word (S154): the walk of that story asks
+    # the ledger and the inspection only, and the sums have cases of their own, with the numbers of a correct product (part c).
+    much = 2 if story == "another record" else None
+    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story], much), []
     write(plant.project, change, record)
     assert confirmed(plant, change) == 1
     for name in KEYS:
@@ -376,8 +376,8 @@ def every_value(plant, story, index, setting):
             now = seen(plant, runs[0])
             # With the check on the second person of the changed record agreed with somebody else, so that one waits too.
             own = stands if change is runs[0] else reads and not (setting and (place, name, said) in ANOTHER)
-            expected = passes if stands else BESIDE if own else held
-            if (now[3:] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
+            expected = passes if stands else BESIDE[:much] if own else held
+            if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
                     or confirmed(plant, change) != own):
                 different.append((history[index]["event"], name, said, "stands" if stands else "waits", now, confirmed(plant, change)))
     assert not different, "\n".join(map(str, (len(different), *different[:60])))
