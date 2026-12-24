@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import (carried, decision_records, inspection, line_answers, line_inference, line_keys, notice_follow, pass_stops,
+from backend.api.v2 import (carried, decision_records, field_evidence, inspection, line_answers, line_inference, line_keys, notice_follow, pass_stops,
                             review_queue, store, verdicts)
 from backend.api.v2.inspection_evidence import pixel_identity
 from backend.tests.test_api_v2 import png
@@ -316,7 +316,11 @@ def test_its_authors_older_pass_of_a_line_record_ends_nothing(sender, reviewers)
 
 @pytest.mark.parametrize("change, ends", [
     (None, True), ("'$.overrideHistory[0].at',null", False), ("'$.trial',json('true')", False),
-    ("'$.capture','unproven'", False), ("no text", False)], ids=("as it was", "no time", "a trial", "unproven", "cannot be read"))
+    ("'$.capture','unproven'", False), ("no text", False), ("'$.overrideHistory[#]',7", False),
+    ("'$.overrideHistory[0].revision',2", False), ("'$.overrideHistory','a text'", False),
+    ("'$.overrideHistory',json('{}')", False)],
+    ids=("as it was", "no time", "a trial", "unproven", "cannot be read", "then an entry that is no object",
+         "a number that is not its place", "a history that is a text", "a history that is an object"))
 def test_what_its_author_said_on_a_line_record_has_to_be_a_word_on_the_picture(change, ends, sender, reviewers):  # noqa: F811
     """Another person's pass of another record of the picture shows whether the kept reject still stands."""
     api, base, project, infer, _ = sender
@@ -333,6 +337,192 @@ def test_what_its_author_said_on_a_line_record_has_to_be_a_word_on_the_picture(c
         row = listed(api, base, asked)
         assert row["verdict"] == ("합격" if ends else "재검"), row
         assert (row.get("handoutStop") or {}).get("code") == (None if ends else verdicts.DELETED_REJECT)
+
+
+def test_the_reject_stands_again_when_its_author_takes_the_good_on_the_line_record_back(sender, reviewers):  # noqa: F811
+    """In the list, in the file and for a request that is sent again, of another line record and of an inspected photo."""
+    api, base, project, infer, _ = sender
+    rejected_then_deleted(api, reviewers[1], base)
+    said, asked = (infer(name).raise_for_status().json() for name in ("said", "asked"))
+    vote(reviewers[1], base, said, "OK").raise_for_status()
+    vote(api, base, asked, "OK").raise_for_status()
+    run = later(api, base, "again.png")
+    decide_photo(api, run, "OK").raise_for_status()
+    is_pass(api, base, run)
+    assert outputs(api, base, asked["decisionId"]) == ("합격", "합격")
+    assert infer("asked").raise_for_status().json()["verdict"] == "합격"
+    vote(reviewers[1], base, said, None, 1).raise_for_status()
+    # The undo leaves the picture waiting for a person: that is said before the kept reject.
+    assert listed(api, base, dict(decisionId=photo_record(run)))["handoutStop"]["code"] == verdicts.CONFLICT
+    assert outputs(api, base, asked["decisionId"]) == ("재검", "재검")
+    again = infer("asked").raise_for_status().json()
+    assert (again["verdict"], again["reasons"]) == ("재검", [verdicts.CONFLICT]), summary_of(again)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        pixels, = db.execute("select pixels from mes.line_words where id=?", (said["decisionId"],)).fetchone()
+        state = store.metadata(project)[0]
+        assert carried.deleted_reject(db, pixels, inspection.deleted_run_ids(state), state)
+
+
+def unlinked(project):
+    """A person's reject of which nobody can say the photo."""
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("insert into mes.unlinked_words values(?,?,1,'other.png','picture','2026-12-23T00:00:00+00:00')",
+                   ("f" * 32 + "-1", "f" * 32))
+
+
+def test_a_first_answer_is_no_pass_while_a_reject_belongs_to_no_known_photo(sender):  # noqa: F811
+    """R85, before the first answer: fresh pictures that the model passes by itself, and what each exit says of them."""
+    api, base, project, infer, _ = sender
+    assert infer("before").raise_for_status().json()["verdict"] == "합격"
+    unlinked(project)
+    for number, name in enumerate(("one", "two"), 1):
+        for _ in range(2):   # the first answer, and the same request sent again
+            said = infer(name, data=png(dot=number), file=name + ".png").raise_for_status().json()
+            assert (said["verdict"], said["reasons"]) == ("재검", ["unlinked_reject"]), summary_of(said)
+        assert outputs(api, base, said["decisionId"]) == ("재검", "재검")
+    again = infer("before").raise_for_status().json()
+    assert (again["verdict"], again["reasons"]) == ("재검", ["unlinked_reject"]), summary_of(again)
+
+
+ODD = {"no key": "json_remove(body,'$.fieldAssignment.key')", "a text": "json_set(body,'$.fieldAssignment','a text')",
+       "a list": "json_set(body,'$.fieldAssignment',json('[1]'))", "an empty object": "json_set(body,'$.fieldAssignment',json('{}'))",
+       "passWithheld is a text": "json_set(body,'$.fieldAssignment.passWithheld','yes')"}
+
+
+def damage(project, answer, how):
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute(f"update mes.decisions set body={ODD[how]} where id=?", (answer["decisionId"],))
+
+
+@pytest.mark.parametrize("how", ODD)
+@pytest.mark.parametrize("by", ("the model", "a person"))
+def test_a_request_sent_again_for_a_damaged_assignment_is_answered_a_re_check(by, how, reviewers, line):  # noqa: F811
+    """R85. The answer is one, whatever became of the assignment: a form that is no object is not sent to the line."""
+    api, _, base, project = reviewers
+    confirm, send = line
+    if by == "a person":
+        api.put(confirm, json=dict(revision=0, verdict="OK", **STATED)).raise_for_status()
+    damage(project, dict(decisionId="line-pass"), how)
+    for _ in range(2):
+        said = send().raise_for_status().json()
+        assert (said["verdict"], said["reasons"]) == ("재검", ["record_unmatched"]), summary_of(said)
+        assert listed(api, base, dict(decisionId="line-pass"))["verdict"] == "재검"
+
+
+@pytest.mark.parametrize("value", ("5", "null", "json('[1]')", "'no time'", "json('{}')"))
+def test_a_request_sent_again_for_an_entry_whose_time_is_no_text_is_answered_a_re_check(value, reviewers, line):  # noqa: F811
+    """R129: the time of the last entry is a field of the answer (``changedAt``)."""
+    api, _, base, project = reviewers
+    confirm, send = line
+    api.put(confirm, json=dict(revision=0, verdict="OK", **STATED)).raise_for_status()
+    assert send().raise_for_status().json()["verdict"] == "합격"
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute(f"update mes.decisions set body=json_set(body,'$.overrideHistory[0].at',{value}) where id='line-pass'")
+    for _ in range(2):
+        answer = send()
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["verdict"] == "재검", answer.json()
+        assert listed(api, base, dict(decisionId="line-pass"))["verdict"] == "재검"
+
+
+def by_a_resend(project, infer, undelivered, answer):
+    infer("part", capture="unproven").raise_for_status()
+
+
+def by_a_pass_that_did_not_arrive(project, infer, undelivered, answer):
+    undelivered("part", answer["decisionId"]).raise_for_status()
+
+
+def while_the_answer_was_on_its_way(project, infer, undelivered, answer):
+    """A person had decided the record already, and a request that was sent again said that nothing proves the photo."""
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set body=json_set(body,'$.answerState','unconfirmed') where id=?", (answer["decisionId"],))
+        db.execute("update mes.line_requests set capture='unproven' where key='part'")
+    with line_answers._guard:
+        line_answers._open[answer["decisionId"]] = dict(project=project, item=answer, key="part", data=None, original=None, check=None)
+    line_answers.finish(answer["decisionId"], True)
+    assert recorded(project, answer)["capture"] == "unproven"
+
+
+@pytest.mark.parametrize("act", (by_a_resend, by_a_pass_that_did_not_arrive, while_the_answer_was_on_its_way))
+def test_what_the_program_writes_ends_no_wait_for_a_damaged_assignment(act, sender):  # noqa: F811
+    """J3-14: only a person's decision does, and says so in its act. Each writer of ``line_answers`` comes after a person's
+    decision here, and the assignment was damaged in between."""
+    api, base, project, infer, undelivered = sender
+    first = infer("part").raise_for_status().json()
+    vote(api, base, first, "OK").raise_for_status()
+    damage(project, first, "no key")
+    before = recorded(project, first)
+    act(project, infer, undelivered, first)
+    after = recorded(project, first)
+    assert after != before
+    assert after["overrideHistory"] == before["overrideHistory"] and after["fieldAssignment"] == before["fieldAssignment"]
+    assert decision_records.sample_unreadable(after)
+    assert outputs(api, base, first["decisionId"]) == ("재검", "재검")
+
+
+def test_a_change_of_a_line_record_is_noted_once_and_only_when_it_is_written(sender, reviewers, monkeypatch):  # noqa: F811
+    """The two triggers of ``notice_follow`` with a counter in each. ``save`` can count a rule again without the sample
+    (J3-14): that writes no record, so it is noted no second time."""
+    api, base, project, infer, _ = sender
+    first = infer("part").raise_for_status().json()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("create table mes.noted(id text)")
+        for name in line_triggers(db):
+            sql, = db.execute("select sql from mes.sqlite_master where name=?", (name,)).fetchone()
+            head, body = sql.split(" begin", 1)
+            db.execute(f"drop trigger mes.{name}")
+            db.execute(head.replace("create trigger ", "create trigger mes.", 1).replace("CREATE TRIGGER ", "CREATE TRIGGER mes.", 1)
+                       + " begin insert into noted values(new.id);" + body)
+        assert len(line_triggers(db)) == 2
+
+    def noted(change):
+        with decision_records.connection(store.v2_dir(project)) as db:
+            db.execute("delete from mes.noted")
+        change()
+        with decision_records.connection(store.v2_dir(project)) as db:
+            return [name for name, in db.execute("select id from mes.noted")]
+
+    one = [first["decisionId"]]
+    assert noted(lambda: vote(api, base, first, "NG").raise_for_status()) == one
+    damage(project, first, "no key")
+    with decision_records.connection(store.v2_dir(project)) as db:
+        rule = json.dumps(["model", "a rule of before"])
+        db.execute("insert or replace into mes.field_checks(check_id,rule) values(?,?)", (first["decisionId"], rule))
+    recounted, recount = [], field_evidence.recount_withdrawals
+    monkeypatch.setattr(field_evidence, "recount_withdrawals", lambda db, rules: (recounted.append(set(rules)), recount(db, rules)))
+    assert noted(lambda: vote(api, base, first, "OK", 1).raise_for_status()) == one
+    assert recounted == [{rule}]
+    assert recorded(project, first)["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
+
+    def looked_at():
+        with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
+            record = json.loads(db.execute("select body from mes.decisions where id=?", one).fetchone()[0])
+            carried.settle_line(db, project, record, deleted=lambda: inspection.deleted_run_ids(store.metadata(project)[0]))
+
+    again = lambda: infer("part").raise_for_status()   # noqa: E731
+    assert noted(again) == one   # the refusal is written into the record (``keep_refusal``), once
+    assert recorded(project, first)["passStopped"]["reason"] == "record_unmatched"
+    changes = dict(listed=lambda: listed(api, base, first), looked_at=looked_at,
+                   sent_again=again,
+                   a_photo=lambda: decide_photo(api, later(api, base, "again.png"), "OK").raise_for_status())
+    assert {name: noted(change) for name, change in changes.items()} == dict.fromkeys(changes, [])
+
+
+def test_nothing_is_counted_or_taken_out_of_the_count_without_evidence(sender, monkeypatch):  # noqa: F811
+    """``save(evidence=False)``: what the evidence counts has not changed, whatever became of the assignment."""
+    _, _, project, infer, _ = sender
+    first = infer("part").raise_for_status().json()
+    record, touched = recorded(project, first), []
+    monkeypatch.setattr(field_evidence, "refresh", lambda *args, **kwargs: touched.append("refresh"))
+    monkeypatch.setattr(field_evidence, "recount_withdrawals", lambda *args, **kwargs: touched.append("recount"))
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("insert or replace into mes.field_checks(check_id,rule) values(?,?)", (first["decisionId"], '["model"]'))
+        for assignment in (record["fieldAssignment"], "a text", None):
+            decision_records.save(db, dict(record, fieldAssignment=assignment), evidence=False)
+            assert touched == [] and db.execute("select count(*) from mes.field_checks").fetchone() == (1,)
+        decision_records.save(db, dict(record, fieldAssignment="a text"))
+        assert touched == ["recount"] and db.execute("select count(*) from mes.field_checks").fetchone() == (0,)
 
 
 def line_triggers(db):

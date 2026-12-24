@@ -1389,7 +1389,8 @@ def test_nothing_reads_a_line_record_before_it_is_compared(start, reviewers, lin
     elif start == "the check failed":
         rebuild = carried.rebuild
         monkeypatch.setattr(carried, "rebuild", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("busy")))
-        carried.start_check(project, wait=30)
+        with pytest.raises(sqlite3.OperationalError):   # the start of the project is told
+            carried.start_check(project, wait=30)
         day = datetime.now(timezone.utc)
         for path in ("/decisions", "/decision-search", "/operation-trends", "/decision-summary?" + urlencode(
                 dict(start=(day - timedelta(hours=1)).isoformat(), end=(day + timedelta(hours=1)).isoformat()))):
@@ -2019,6 +2020,20 @@ def test_a_named_condition_reaches_every_exit_of_a_line_pass(exit, reviewers, li
         pytest.fail("the exit does not say pass before the condition is there", pytrace=False)
     later_condition()
     assert exit(case) == ((REVIEW, LATER) if exit is line_list else REVIEW)
+
+
+@pytest.mark.parametrize("exit", (line_notice, line_list, line_answer, line_resend, line_decision))
+def test_a_reject_nobody_can_link_to_its_photo_holds_the_line_at_every_exit(exit, reviewers, line, monkeypatch):
+    """R85: only ``pass_stops`` knows it. The first answer and a request that is sent again say what the ledger says."""
+    api, _, base, project = reviewers
+    enable_scoring(monkeypatch, project)
+    keys = iter(("one", "two"))
+    case = SimpleNamespace(api=api, base=base, project=project, receiver=Receiver(monkeypatch, project), send=line[1], confirm=line[0],
+                           new_answer=lambda: line[1](next(keys)).raise_for_status().json()["verdict"])
+    if exit is not line_list and exit(case) != PASS:
+        pytest.fail("the exit does not say pass before the reject is there", pytrace=False)
+    unlinked_reject(case)
+    assert exit(case) == ((REVIEW, "unlinked_reject") if exit is line_list else REVIEW)
 
 
 @pytest.mark.parametrize("held", (False, True))

@@ -1249,12 +1249,12 @@ def test_the_approval_card_of_an_undo_is_told_what_the_undo_leaves():
     def record(first, history, **more):
         return dict(initialVerdict=first, overrideHistory=history, humanVerdict=history[-1]["decision"], **more)
 
-    ng = dict(actor="first", at="t1", revision=1, decision="NG", previous=None)
-    ok_over = dict(actor="second", at="t2", revision=2, decision="OK", previous="NG")
+    ng = dict(actor="first", at="2026-12-18T00:01:00+00:00", revision=1, decision="NG", previous=None)
+    ok_over = dict(actor="second", at="2026-12-18T00:02:00+00:00", revision=2, decision="OK", previous="NG")
     assert line_inference.after_undo(record("합격", [ng]), "first") == "REVIEW"   # own reject of the model's pass
     assert line_inference.after_undo(record("합격", [ng]), "second") == "REVIEW"  # another person's reject
     assert line_inference.after_undo(record("합격", [ng, ok_over]), "second") == "NG"  # the reject stands again
-    ok = dict(actor="first", at="t1", revision=1, decision="OK", previous=None)
+    ok = dict(actor="first", at="2026-12-18T00:01:00+00:00", revision=1, decision="OK", previous=None)
     # After a person acted the model's own pass never answers again (verdicts rule 4), rejected or not.
     assert line_inference.after_undo(record("합격", [ok]), "first") == "REVIEW"
     assert line_inference.after_undo(record("불합격", [ok]), "first") == "NG"

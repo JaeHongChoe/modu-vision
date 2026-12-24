@@ -158,7 +158,7 @@ def finish(decision_id, delivered):
             _drop_notice(db, entry)
             if acted:
                 out, _ = carried.derive_line(db, stored, task=entry["project"].get("task"))
-                carried.store_line(db, entry["project"], stored, out, alert=False)
+                carried.store_line(db, entry["project"], stored, out, alert=False, decided=False)
                 return
             stored["passStopped"] = _refused(item, CAPTURE_UNPROVEN)
             not_passed(stored, CAPTURE_UNPROVEN)
@@ -233,7 +233,7 @@ def mark_unproven(project, key, decision_id, *, data=None):
             db.execute("update mes.decisions set body=json_set(body,'$.capture','unproven') where id=?", (decision_id,))
         elif stored.get("overrideHistory"):
             out, _ = carried.derive_line(db, stored, task=project.get("task"))
-            carried.store_line(db, project, stored, out, alert=False)
+            carried.store_line(db, project, stored, out, alert=False, decided=False)
         else:
             _taken_back(db, stored, CAPTURE_UNPROVEN, data)
 
@@ -357,7 +357,7 @@ def withdraw(db, project, stored, reason, *, key):
             reason=NOT_DELIVERED, at=at, revision=len(stored["overrideHistory"]),
             carriedDecision=earlier.get("carriedDecision") or stored.get("initialCarriedDecision"))
         out, _ = carried.derive_line(db, stored, task=project.get("task"))
-        carried.store_line(db, project, stored, out, alert=False)
+        carried.store_line(db, project, stored, out, alert=False, decided=False)
         return
     not_passed(stored, NOT_DELIVERED)
     db.execute("delete from mes.line_copies where id=?", (stored["decisionId"],))
