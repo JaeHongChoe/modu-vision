@@ -43,6 +43,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sqlite3
 import ssl
@@ -50,6 +51,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import zlib
 
 if __package__:
     from . import upgrade_changes
@@ -349,6 +351,30 @@ def _git(checkout, *args):
     return subprocess.run(["git", *args], cwd=checkout, capture_output=True, encoding="utf-8", check=True).stdout.strip()
 
 
+def _branch(checkout, facts):
+    """Why the installation cannot stand on its branch again, with the command for it, or None. No reason against a return:
+    the previous commit is what is installed."""
+    branch, previous = facts["branch"], facts["previous"]
+    if not branch:
+        return None
+    git, name = f"git -C {shlex.quote(str(checkout))}", shlex.quote(branch)
+    try:
+        at = _git(checkout, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
+        used = [block.splitlines()[0].partition(" ")[2] for block in _git(checkout, "worktree", "list", "--porcelain").split("\n\n")
+                if f"branch refs/heads/{branch}" in block.splitlines()]
+        other = next((place for place in used if Path(place).resolve() != checkout.resolve()), None)
+        if at != previous:
+            why, what = f"다른 커밋 {at[:12]}(으)로 옮겨져", f"더해진 커밋 확인: {git} log --oneline {previous[:12]}..{name}"
+        elif other:
+            why, what = f"다른 작업 폴더 {other}에서 쓰이고 있어", f"그 폴더에서 브랜치를 놓은 뒤 실행할 명령: {git} checkout {name}"
+        else:
+            return None
+    except subprocess.CalledProcessError:
+        why, what = "없어", f"다시 만드는 명령: {git} checkout -b {name} {previous}"
+    return (f"확인 필요 · 이전에 쓰던 브랜치 {branch}이(가) {why} 되돌린 설치 폴더를 이전 커밋 {previous[:12]}에 그대로 둡니다. 서비스에는 "
+            f"영향이 없습니다. 되돌린 뒤 {what}")
+
+
 def _hide(checkout):
     """The previous release does not know the kept folder's name. Git must not call it a local change."""
     path = Path(_git(checkout, "rev-parse", "--git-path", "info/exclude"))
@@ -486,6 +512,17 @@ def _settings(project):
     return found
 
 
+def _settings_gone(project, ledger):
+    """Are there no settings although the ledger holds a pass on which a person has a word? Every release with a ledger
+    writes the settings when it opens the project, so their absence does not say that the two-person check was off."""
+    if ledger is None or not ledger.is_file() or _catalogue(project, "meta", "select 1 from meta where id=1 and body is not null"):
+        return False
+    with _reading(ledger) as db:
+        return "decisions" in _tables(db) and db.execute("""select 1 from decisions where case when json_valid(body)
+            then json_extract(body,'$.verdict') in ('합격','OK') and (json_extract(body,'$.humanVerdict') is not null
+            or json_array_length(body,'$.overrideHistory')>0) end limit 1""").fetchone() is not None
+
+
 def _photos(project):
     """{photo: (its label, when it was confirmed, its record when that is damaged)}."""
     good = "body is null or json_valid(body)"
@@ -615,8 +652,13 @@ for name in ("backend", "backend.api", "backend.api.v2"):
 """
 ASK_OPINIONS = PACKAGES + """
 from backend.api.v2 import opinions
-print(json.dumps([opinions.defect_opinion_stands(record, dict(reviewResults=results))
-                  for record, results in json.load(sys.stdin)]))
+asked = json.load(sys.stdin)
+def stands(record, results):
+    try:
+        return opinions.defect_opinion_stands(record, dict(reviewResults=asked["results"][results]))
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+        return None
+print(json.dumps([stands(*pair) for pair in asked["records"]]))
 """
 
 
@@ -628,13 +670,17 @@ def _ask(code, asked, *arguments):
 
 
 def _defects(asked):
-    """For each (record, answers of the second check): does a person's defect opinion about the part count?"""
+    """For each (record, answers of the second check): does a person's defect opinion about the part count? None for one
+    that cannot be read, and None for all of them when the product cannot be asked."""
     if not asked:
         return []
-    done = _ask(ASK_OPINIONS, asked)
+    results = {id(answers): answers for _, answers in asked}   # one for all the records of a project, and sent once
+    place = {key: number for number, key in enumerate(results)}
     try:
+        done = _ask(ASK_OPINIONS, dict(results=list(results.values()),
+                                       records=[(record, place[id(answers)]) for record, answers in asked]))
         found = json.loads(done.stdout) if done.returncode == 0 else None
-    except ValueError:
+    except (OSError, ValueError):
         found = None
     return found if isinstance(found, list) and len(found) == len(asked) else None
 
@@ -677,9 +723,10 @@ def _verdict_losses(ledger, ledger_before, earlier, states, add):
     if not asked:
         return
     state, old_state = states
+    now, before = _reviews(state or {}), _reviews(old_state or {})
     defects = None if state is None or old_state is None else _defects(
-        [(body, _reviews(state)) for body, *_ in asked] + [(old, _reviews(old_state)) for _, old, *_ in asked if old])
-    if defects is None:
+        [(body, now) for body, *_ in asked] + [(old, before) for _, old, *_ in asked if old])
+    if defects is None or None in defects:
         add.unread("놓침으로 확인한 불량", "사람의 의견을 읽지 못함")
         for body, old, _, row in asked:  # by the record alone, so that a reject is not missing at the top of the list
             if body.get("humanVerdict") == "NG" and (old or {}).get("humanVerdict") != "NG":
@@ -747,18 +794,23 @@ STAYS = {
     "copy_replaced": "옮기는 동안 같은 이름의 다른 파일이 저장되어 그 파일을 그대로 둠",
     "copy_replaced_moved": "옮기는 동안 같은 이름의 다른 파일이 저장되어 사본 대신 그 파일이 옮겨짐",
 }
-# Why the kept data gives the photo no pass (``_unfinished``). None: its verdict there is another one, or none is there.
+# Why the kept data gives the photo no pass (``_unfinished``, then ``_disputed``). None: its verdict there is another one,
+# or none is there.
 NO_PASS = {
     None: "되돌린 데이터에서는 합격이 아닌 사진입니다.",
     "alone": "되돌린 데이터에 한 사람의 합격만 있고 두 번째 사람의 확인이 없는 사진입니다.",
-    "differs": "되돌린 데이터에서 두 번째 사람이 합격에 동의하지 않은 사진입니다.",
+    "differs": "되돌린 데이터에서 두 번째 사람이 첫 번째 사람의 판정에 동의하지 않은 사진입니다.",
     "repeats": "다른 검사의 합격을 이어받았을 뿐 이 검사에서 사람이 판정하지 않은 사진입니다.",
-    "unclear": "두 사람이 확인했는지를 되돌린 데이터에서 읽을 수 없는 사진입니다.",
+    "defect": "되돌린 데이터에서 불량이라는 사람의 의견이 유효한 사진입니다.",
+    "unclear": "두 사람이 확인했는지, 불량이라는 의견이 있는지를 되돌린 데이터에서 읽을 수 없는 사진입니다.",
     "damaged": "되돌릴 판정 기록 파일이 손상되어 합격인지 확인할 수 없는 사진입니다.",
 }
 # The versions up to 2026-12-21 show a pass that waits for its second person as a pass. This name in this file tells them
 # from the later ones.
 HOLDS = "unconfirmed_passes", "backend/api/v2/review_claims.py"
+# The same for a pass on which a person's defect opinion stands. A later version still shows some of them as a pass (those
+# that a manager settled under an earlier one), so it "can" show it.
+WEIGHS = "defects_that_count", "backend/api/v2/verdicts.py"
 
 
 def _outputs(data):
@@ -839,20 +891,40 @@ def _kept_folders(ledger, run):
 def _unfinished(body, run, photo, state):
     """Why this kept pass is none (a key of ``NO_PASS``), or None: it stands. One rule for every version, from the kept
     data alone (R179): with the two-person check on, a person's pass needs an agreement with the decision that stands. A
-    manager's settlement is an end. A pass that repeats the decision of another record has no word of its own.
+    manager's settlement is an end of that. A pass that repeats the decision of another record has no word of its own.
+    Whether a person's defect opinion stands on a pass that is left is another question (``_disputed``).
     ``decision_records.pass_held`` is not asked: it holds every pass that two people completed up to 2026-12-19."""
     if body.get("decisionSourceRun") or body.get("carriedDecision"):
         return "repeats"
-    if body.get("humanVerdict") is None:
-        return None   # the model's
-    if body["humanVerdict"] != "OK" or state is None:
+    history, answers = body.get("overrideHistory"), (state or {}).get("reviewResults")
+    whole = (state is not None and isinstance(history, list) and all(isinstance(entry, dict) for entry in history)
+             and isinstance(answers, (dict, type(None))))
+
+    def answer(entry):
+        found = (answers or {}).get(f"second/inspection/{run}-{photo}/{entry['revision']}")
+        return found.get("action") if isinstance(found, dict) else None
+    verdict = body.get("humanVerdict")
+    if verdict is None:
+        if not history:
+            return None   # the model's, and nobody has said anything
+        if not whole:
+            return "unclear"
+        # Up to 2026-12-17 a second person's disagreement took the decision back, an OK and an NG alike. The record stands
+        # on the model's pass again then, and says nothing of it: only the answer does, to the decision or to its undo.
+        place = next((place for place in reversed(range(len(history))) if history[place].get("decision") in ("OK", "NG")
+                      and history[place].get("event") in ("decision", "settlement")), 0)
+        since = history[place:]
+        if len(since) > 1 or since[0].get("decision") != "OK":
+            if not all(entry.get("revision") for entry in since):
+                return "unclear"
+            return "differs" if any(answer(entry) == "disagree" for entry in since) else None
+        verdict = "OK"   # the first ledgers did not repeat it beside the history
+    if verdict != "OK" or state is None:
         return "unclear"
     percent = state.get("secondCheckPercent", 0)
     if type(percent) is int and percent == 0:   # review_claims.percent
         return None
-    history, answers = body.get("overrideHistory"), state.get("reviewResults")
-    if (not isinstance(history, list) or not history or not all(isinstance(entry, dict) for entry in history)
-            or not isinstance(answers, (dict, type(None)))):
+    if not whole or not history:
         return "unclear"
     last = stands = history[-1]
     if last.get("event") in ("undo", "disagreement"):   # history_entries.checked_entry
@@ -863,17 +935,16 @@ def _unfinished(body, run, photo, state):
         return None
     if stands.get("event") not in ("decision", "undo"):
         return "unclear"
-    answer = (answers or {}).get(f"second/inspection/{run}-{photo}/{stands['revision']}")
-    action = answer.get("action") if isinstance(answer, dict) else None
+    action = answer(stands)
     if action == "agree":
         return None
     # A disagreement with a decision that stands again was withdrawn.
     return "differs" if action == "disagree" and stands is last else "alone"
 
 
-def _kept_verdicts(ledger, run, state):
+def _kept_verdicts(ledger, run, state, passes=None):
     """{photo: (the folder of its verdict, why a pass is none)} of the kept ledger. A person's defect counts whatever the
-    record was given."""
+    record was given. ``passes`` gets the records that say pass until here: {(run, photo): record}."""
     found = {}
     if ledger is None or not ledger.is_file():
         return found
@@ -890,9 +961,24 @@ def _kept_verdicts(ledger, run, state):
                 folder = {PASS: PASS, "OK": PASS, REJECT: REJECT, "NG": REJECT}.get(verdict, REVIEW)
                 why = _unfinished(body, run, photo, state) if folder == PASS else None
                 found[photo] = (REVIEW if why else folder, why)
+                if folder == PASS and not why and passes is not None:
+                    passes[run, photo] = body
             except upgrade_changes.READING:
                 continue  # unknown
     return found
+
+
+def _disputed(passes, state):
+    """{(run, photo): why it is none} of these kept passes: those on which a person's defect opinion stands. It is the
+    question the return asks of new records (``_defects``), with the answer of the product to a manager's settlement as well.
+    One that cannot be asked about is no pass when a person has a word on it; without one it is the model's."""
+    asked, results = list(passes.items()), _reviews(state or {})
+    found = _defects([(body, results) for _, body in asked]) or [None] * len(asked)
+
+    def spoken(body):
+        return any(body.get(key) for key in ("humanVerdict", "overrideHistory", "regionHistory", "regionDecisions"))
+    return {key: "defect" if stands else "unclear" for (key, body), stands in zip(asked, found)
+            if stands or stands is None and spoken(body)}
 
 
 def _sound(path):
@@ -953,21 +1039,26 @@ def _copy_losses(ledger, ledger_before, earlier, state, outputs, add, broken=Non
     if broken:
         damaged(broken["why"])   # said also when the list of the copies cannot be read
     copies, listed, known = _listed_passes(ledger), set(), {}
-    judged = ledger_before is not None and ledger_before.is_file()
+    judged, passes, disputed = ledger_before is not None and ledger_before.is_file(), {}, {}
     if not broken:
         try:
             listed = {place(row) for row in _listed_passes(ledger_before) if row["sure"]}
-            known = {run: (_kept_folders(ledger_before, run), _kept_verdicts(ledger_before, run, state),
+            known = {run: (_kept_folders(ledger_before, run), _kept_verdicts(ledger_before, run, state, passes),
                            _receipts(earlier, run) if run else set()) for run in {row.get("run") for row in copies}}
         except (sqlite3.Error, OSError):
             broken = True
             damaged("파일이 손상됨")
+        else:
+            there = {(row.get("run"), row.get("pid")) for row in copies}
+            disputed = _disputed({key: body for key, body in passes.items() if key in there}, state)
     for row in copies:
         run, photo, snapshot = row.get("run"), row.get("pid"), row.get("snapshot") or ""
         folders, verdicts, receipts = known.get(run, ({}, {}, set()))
         folder = folders.get((photo, snapshot)) or (
             PASS if (snapshot, photo) in receipts or place(row) in listed else None)
         verdict, why = verdicts.get(photo, (None, None))
+        if (run, photo) in disputed:
+            verdict, why = REVIEW, disputed[run, photo]
         if folder in (None, PASS):
             folder = verdict or (REVIEW if judged else folder) or REVIEW
         if broken:
@@ -1009,16 +1100,21 @@ def _ask_copies(data, rows, note=None):
 def _say_what_is_shown(facts, rows):
     """``shown`` of each copy that leaves although its kept record says pass: does the version that comes back show the
     photo as a pass? True, False, or None: not known. A repeated pass was one in every version that kept it."""
-    rows = [row for row in rows if row.get("noPass") not in (None, "damaged")]
-    if not rows:
-        return
-    try:
-        found = subprocess.run(["git", "grep", "-q", HOLDS[0], facts["previous"], "--", HOLDS[1]], cwd=facts["checkout"],
-                               capture_output=True).returncode
-    except (OSError, KeyError):
-        found = None
+    def without(mark):
+        """Does the code of that version lack this name? None: not known."""
+        try:
+            return {0: False, 1: True}.get(subprocess.run(["git", "grep", "-q", mark[0], facts["previous"], "--", mark[1]],
+                                                          cwd=facts["checkout"], capture_output=True).returncode)
+        except (OSError, KeyError):
+            return None
+    known = {}
     for row in rows:
-        row["shown"] = row["noPass"] == "repeats" or {0: False, 1: True}.get(found)
+        why = row.get("noPass")
+        if why in (None, "damaged"):
+            continue
+        if why not in known:
+            known[why] = why == "repeats" or (without(WEIGHS) or None if why == "defect" else without(HOLDS))
+        row["shown"] = known[why]
 
 
 def _look_at_copies(data, rows):
@@ -1070,6 +1166,9 @@ def _project_losses(project, earlier, ledger_before, outputs, add, broken=None, 
     if not earlier.is_dir():
         add("project", project.name)
     states = add.part("재검 목록과 자동 판정 보류", _settings, project), add.part("이전 데이터의 설정 기록", _settings, earlier)
+    if states[1] is not None and not broken and add.part("이전 데이터의 판정 기록", _settings_gone, earlier, ledger_before):
+        add.unread("이전 데이터의 설정 기록", "두 사람 확인을 켰는지 알 수 없음(설정 기록이 없음)")
+        states = states[0], None
     if ledger:
         add.part("새 기록", _verdict_losses, ledger, ledger_before, earlier, states, add)
     if None not in states:
@@ -1187,8 +1286,9 @@ def _copy_text(rows, most=None, done=False):
           lambda row: f" → {row.get('put') or row['target']}")
     shown = [row for row in moves if row.get("shown", False) is not False]
     if shown:
-        repeats = {row["noPass"] == "repeats" for row in shown}
-        kinds = [text for repeated, text in ((False, "두 번째 사람이 확인하지 않은 합격"), (True, "이어받은 합격")) if repeated in repeats]
+        reasons = {row["noPass"] if row["noPass"] in ("repeats", "defect") else "alone" for row in shown}
+        kinds = [text for reason, text in (("alone", "두 번째 사람이 확인하지 않은 합격"), ("repeats", "이어받은 합격"),
+                                           ("defect", "불량이라는 의견이 있는 합격")) if reason in reasons]
         ends = "할 수 있습니다" if any(row["shown"] is None for row in shown) else "합니다"
         lines.append(f"이전 버전은 {'과 '.join(kinds)}도 합격으로 보므로, 파일을 {REVIEW} 폴더로 옮겨도 그 사진 {len(shown):,}장을 "
                      f"합격으로 표시{ends}.")
@@ -1241,6 +1341,9 @@ def again_text(rows):
 
 # ---------- putting back ----------
 
+NOTHING_DONE = "되돌리지 않았습니다. 아무것도 바꾸지 않았습니다."
+
+
 def _unchanged(path, size, modified):
     try:
         info = path.lstat()
@@ -1256,28 +1359,36 @@ def _altered(folder, links):
                 if _unchanged(folder / name, size, modified) is False]
 
 
-def _repair(kept, names, archive):
-    """Take the files from the backup. Unlink first: the kept name still shares its content with the live file."""
+def _repair(kept, names, archive, look=False):
+    """Take the files from the backup. Unlink first: the kept name still shares its content with the live file. ``look``:
+    only ask whether it has them."""
     # The names come from the data folder: none may lead out of the copy.
     if archive.parent != kept.parent.parent / "backups" or any(
             Path(name).is_absolute() or ".." in Path(name).parts or
             not (kept / name).parent.resolve().is_relative_to(kept.resolve()) for name in names):
         raise Refused("사본의 기록에 데이터 폴더 밖의 경로가 있어 되돌리지 않았습니다.")
-    wanted = set(names)
-    with tarfile.open(archive) as tar:
-        for item in tar:
-            name = item.name.removeprefix("./")
-            if name in wanted and item.isfile():
-                target = kept / name
-                scratch = target.with_name(target.name + ".from-backup")
-                with tar.extractfile(item) as source, scratch.open("wb") as stream:
-                    shutil.copyfileobj(source, stream)
-                scratch.chmod(item.mode & 0o777)
-                os.utime(scratch, (item.mtime, item.mtime))
-                os.replace(scratch, target)
-                wanted.discard(name)
+    wanted, needed = set(names), f"새 버전이 고쳐 쓴 파일 {len(names)}개를 업그레이드 전 백업에서 가져와야 합니다."
+    try:
+        with tarfile.open(archive) as tar:
+            for item in tar:
+                name = item.name.removeprefix("./")
+                if name in wanted and item.isfile():
+                    wanted.discard(name)
+                    if look:
+                        continue
+                    target = kept / name
+                    scratch = target.with_name(target.name + ".from-backup")
+                    with tar.extractfile(item) as source, scratch.open("wb") as stream:
+                        shutil.copyfileobj(source, stream)
+                    scratch.chmod(item.mode & 0o777)
+                    os.utime(scratch, (item.mtime, item.mtime))
+                    os.replace(scratch, target)
+    except (OSError, EOFError, zlib.error, tarfile.TarError) as exc:
+        why = "파일이 없음" if not archive.is_file() else f"{type(exc).__name__}: {exc}"
+        raise Refused(f"{needed} 백업에서 가져올 수 없어 {NOTHING_DONE} 백업 파일을 확인하거나 제자리에 둔 뒤 같은 명령을 다시 "
+                      f"실행하십시오: {archive} ({why})") from exc
     if wanted:
-        raise Refused("이전 파일을 백업에서 찾지 못했습니다: " + ", ".join(sorted(wanted)[:5]))
+        raise Refused(f"{needed} 다음 파일이 백업에 없어 {NOTHING_DONE} {', '.join(sorted(wanted)[:5])} · 백업: {archive}")
 
 
 def _numbers(folder, names):
@@ -1441,21 +1552,32 @@ def _damaged_text(damaged, archive):
             *(f"- {_ledger_name(name)} · {facts['why']}" for name, facts in damaged.items())]
 
 
+def _by_backup(data, checkout, archive):
+    """How to return from the backup when the kept copy cannot be used: both commands whole, as they are typed."""
+    if not Path(archive).is_file():
+        return f"업그레이드 전 백업 파일도 없으므로 되돌리기용 사본을 지우지 마십시오: {archive}"
+    place, name = shlex.quote(str(checkout)), shlex.quote(Path(archive).name)
+    controller = shlex.quote(os.environ.get("MV_RETURN_CONTROLLER") or str(checkout / "deploy" / "teamctl"))
+    tool = f"  MV_DATA={shlex.quote(str(data))} {shlex.quote(str(checkout / 'deploy' / 'upgrade'))}"
+    return ("업그레이드 전 백업으로 되돌리려면 다음 두 명령을 차례로 실행하십시오. 첫째 명령은 쓸 수 없는 되돌리기용 사본을 지우고, "
+            "둘째 명령은 백업에서 사본을 다시 만들어 사라질 내용을 보여 줍니다.\n"
+            f"{tool} --discard-previous {place}\n{tool} --return --from-backup {name} {place} {controller}")
+
+
 def _ask_first(data, checkout, facts):
     """Every question that can end a return, before anything is exchanged. Returns what ``_broken`` found. A return by a
     person is refused over a ledger that does not open: there is a backup to return from. The one that takes back an
     unfinished upgrade is not: no version could run then."""
     kept, archive = data / KEPT / "data", facts.get("archive") or ""
-    nothing = "되돌리지 않았습니다. 아무것도 바꾸지 않았습니다."
     instead = f"업그레이드 전 백업으로 되돌리십시오: {archive}"
     if facts["phase"] != "switching":   # the copy of an unfinished upgrade is not given up (discard)
-        instead = f"--discard-previous로 되돌리기용 사본을 지운 뒤 --return --from-backup {Path(archive).name}(으)로 {instead}"
+        instead = _by_backup(data, checkout, archive)
     if missing := [name for name in facts["entries"] if not os.path.lexists(kept / name)]:
-        raise Refused(f"되돌리기용 사본에 {', '.join(missing[:5])} 항목이 없어 {nothing} {instead}")
+        raise Refused(f"되돌리기용 사본에 {', '.join(missing[:5])} 항목이 없어 {NOTHING_DONE} {instead}")
     try:
         _git(checkout, "rev-parse", "--verify", "--quiet", f"{facts['previous']}^{{commit}}")
     except subprocess.CalledProcessError:
-        raise Refused(f"이전 버전 {facts['previous'][:12]}의 코드가 설치 폴더의 git에 없어 {nothing} git fetch로 받은 뒤 다시 "
+        raise Refused(f"이전 버전 {facts['previous'][:12]}의 코드가 설치 폴더의 git에 없어 {NOTHING_DONE} git fetch로 받은 뒤 다시 "
                       "실행하십시오.") from None
     broken = _broken(kept, facts["decisions"])
     if facts["phase"] == "switching":
@@ -1470,7 +1592,7 @@ def _ask_first(data, checkout, facts):
         if not sound:
             closed.append(f"{accounts}(파일이 손상됨)")
     if closed:
-        raise Unreadable(f"되돌릴 데이터의 파일을 읽을 수 없어 {nothing} {', '.join(closed)}. {instead}")
+        raise Unreadable(f"되돌릴 데이터의 파일을 읽을 수 없어 {NOTHING_DONE} {', '.join(closed)}. {instead}")
     return broken
 
 
@@ -1480,12 +1602,18 @@ def ready(data, checkout):
     if facts is None or facts["phase"] == "returning":
         return
     refuse_mounts(data)
+    kept = data / KEPT
     try:
         _ask_first(data, checkout, facts)
+        if altered := _altered(kept / "data", kept / LINKS):
+            _repair(kept / "data", altered, Path(facts["archive"]), look=True)
+            print(f"새 버전이 고쳐 쓴 파일 {len(altered)}개는 되돌릴 때 업그레이드 전 백업에서 가져옵니다. 백업에 모두 있습니다.")
     except Refused:
         if facts["phase"] == "starting":   # cut short there: only an opened upgrade lets go of its copy (discard)
             mark(data, checkout, phase="opened", openedAt=now())
         raise
+    if note := _branch(checkout, facts):
+        print(note)
 
 
 def put_back(data, checkout, accepted=None):
@@ -1546,8 +1674,15 @@ def put_back(data, checkout, accepted=None):
         if (_git(checkout, "rev-parse", "HEAD") != facts["previous"]
                 or _git(checkout, "status", "--porcelain", "--untracked-files=no")):
             raise Refused(f"이전 버전의 파일을 모두 되돌리지 못했습니다. 설치 폴더의 권한을 확인하십시오. {done.stderr.strip()[:500]}")
-        if facts["branch"] and _git(checkout, "rev-parse", facts["branch"]) == facts["previous"]:
-            _git(checkout, "checkout", "-q", facts["branch"])
+        left = _branch(checkout, facts)
+        if facts["branch"] and not left:
+            try:
+                _git(checkout, "checkout", "-q", facts["branch"])
+            except subprocess.CalledProcessError as exc:
+                left = (f"확인 필요 · 이전에 쓰던 브랜치 {facts['branch']}(으)로 바꾸지 못해 설치 폴더를 이전 커밋에 그대로 둡니다. "
+                        f"다시 실행할 명령: git -C {shlex.quote(str(checkout))} checkout {shlex.quote(facts['branch'])} · "
+                        f"{exc.stderr.strip()[:300]}")
+        notes += [left] if left else []
         reinstall = facts.get("install", False)  # a copy made from a backup holds no runtimes: deploy/install makes them
         if reinstall:
             pass
@@ -1590,7 +1725,8 @@ def put_back(data, checkout, accepted=None):
         if again := json.loads((code / SEAL).read_text(encoding="utf-8")).get("again"):
             notes.append(f"again {again}")
         if left := facts.get("leftToDo") or _left_to_do([], damaged):
-            notes.append(f"last {left}")
+            # The data of the attempt can hold the only ledger that can be read, and nothing else says where it is at the end.
+            notes.append(f"last {left}" + (f" 새 버전의 데이터는 {aside}에 있습니다." if damaged else ""))
         if damaged:
             notes.append(KEEP_ASIDE)
         if reinstall:
