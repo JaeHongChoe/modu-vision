@@ -959,7 +959,8 @@ def test_a_file_of_the_name_does_not_end_the_duty_of_a_receipt(floor, kind, lies
 @pytest.mark.parametrize("ours", [False, True])
 @pytest.mark.parametrize("kind", ["watch", "sorted"])
 def test_a_receipt_without_a_folder_is_not_ended_by_a_file_of_the_name(floor, kind, ours):  # noqa: F811
-    """The branch of ``_settle_file`` for a copy of an earlier version, whose receipt does not say where it was put."""
+    """The branch of ``_settle_file`` for a copy of an earlier version, whose receipt does not say where it was put. When
+    only another file has its name the copy is in no folder, and nobody knows that it never was in the pass folder."""
     part = floor.copied(kind)
     settled(floor)
     copy, = floor.out.rglob("*.png")   # in the review folder
@@ -974,12 +975,14 @@ def test_a_receipt_without_a_folder_is_not_ended_by_a_file_of_the_name(floor, ki
     _restart(floor.project, service=True)
     live.starting(floor.project)
     round_of_the_loop(floor)
+    with inspection.connection(inspection.home(floor.project) / part.id) as db:
+        said, = db.execute("select copiedLabel from snapshots" if kind == "watch" else "select label from export_copies").fetchone()
     if ours:
-        assert items(floor) is None
+        assert items(floor) is None and said == REVIEW
     else:
         item, = items(floor)
-        assert (item["state"], item["reason"]) == ("waiting", live.NO_PROOF)
-    assert (ours or copy.read_bytes() == MINE) and floor.files(part.run) == [(1, REVIEW)]
+        assert (item["state"], said) == (live.MISSING, None) and copy.read_bytes() == MINE
+    assert [path for path in floor.out.rglob("*.png")] == [copy]
 
 
 @pytest.mark.parametrize("meanwhile, ends", [("nothing", PASS), ("a person rejects the photo", REJECT),

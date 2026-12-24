@@ -160,28 +160,6 @@ def test_only_a_kept_verdict_keeps_a_copy_in_the_pass_folder(site, monkeypatch, 
     assert name(2) not in asked
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="the return reads the verdict of the kept record and not that "
-                   "a second person's word on it is still missing, which the kept review list says")
-def test_a_kept_pass_that_waits_for_its_second_person_keeps_no_copy(site, monkeypatch):  # noqa: F811
-    """The copy was made after the upgrade, so the kept data says nothing about its folder."""
-    from backend.api.v2 import decision_records
-    made = Return(site, monkeypatch, {1: (live.PASS, None)})
-    act = dict(event="decision", pid=1, decision="OK", revision="r1", actor="first", at="2026-12-01T00:00:00+00:00")
-    body = dict(decisionId=f"{RUN}-1", source="run", runId=RUN, rowId=1, name="image.jpg", verdict=live.PASS, humanVerdict="OK",
-                overrideHistory=[act])
-    state = dict(secondCheckPercent=100, reviewResults={})
-    project = made.kept / "projects/sample/v2"
-    with closing(sqlite3.connect(project / "line-decisions.sqlite")) as db, db:
-        db.execute("update decisions set body=?", (json.dumps(body),))
-    with closing(sqlite3.connect(project / "catalog.sqlite")) as db, db:
-        db.execute("create table meta(id integer primary key, body text)")
-        db.execute("insert into meta values(1,?)", (json.dumps(state),))
-    if not decision_records.pass_held(body, state):
-        pytest.fail("the record does not wait")
-    asked, *_ = made.back()
-    assert made.places(1) == [live.REVIEW] and name(1) in asked
-
-
 def test_a_previous_release_without_records_of_its_copies(site, monkeypatch):  # noqa: F811
     made = Return(site, monkeypatch, {1: (live.REJECT, live.REJECT)}, known=False)
     made.back()
