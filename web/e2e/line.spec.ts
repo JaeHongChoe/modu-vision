@@ -223,9 +223,11 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(page.getByText(/이 쪽 \d+건/)).toBeVisible();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-  expect((await csv).suggestedFilename()).toMatch(
-    /_결정 기록 2026-12-01_\d{4}-\d{2}-\d{2}_\d{4}\.csv$/,
-  );
+  const saved = (await csv).suggestedFilename();
+  expect(saved).toMatch(/_결정 기록 2026-12-01_\d{4}-\d{2}-\d{2}_\d{4}\.csv$/);
+  // 주소로 바로 연 화면에서도 목록에서 고른 프로젝트의 이름을 적는다
+  const project = page.getByRole('combobox', { name: '프로젝트' }).locator('option:checked');
+  expect(saved.split('_')[0]).toBe(await project.innerText());
   const jsonl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON 줄로 내려받기' }).click();
   expect((await jsonl).suggestedFilename()).toMatch(
