@@ -899,7 +899,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
     from backend.api.v2 import inspection, line_inference, store
     from backend.tests.test_api_v2 import create, png
-    from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
+    from backend.tests.test_operating_model import _project, mark_designated, named_files, stand_in_weights
 
     app, api = server
     pid = create(api, task="detection")
@@ -942,8 +942,9 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
     if source == "line":
         def evaluate(*_):
+            files = named_files(project, model)
             during_scoring()
-            return dict(modelVerdict=model_call, verdict=inspection.LABEL[model_call], policy=admitted, reasons=[])
+            return dict(modelVerdict=model_call, verdict=inspection.LABEL[model_call], policy=admitted, reasons=[], **files)
         monkeypatch.setattr(line_inference, "evaluate", evaluate)
         request = Request(dict(type="http", app=app, path_params={"project_id": pid}))
         request.state.scoped_project = project
