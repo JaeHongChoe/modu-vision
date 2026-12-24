@@ -108,8 +108,11 @@ test('다른 프로젝트에서 잰 처리 시간, 앞선 학습의 수, 확인 
   await expect(card(page)).toContainText(
     `사진 ${record.photoSize.width}×${record.photoSize.height}`,
   );
-  if (!measuredTimes.efficientnet_b3)
-    await expect(page.locator('.model-card[title*="efficientnet_b3"]')).toContainText('참고 속도');
+  // 이 폴더의 어떤 시험도 학습하지 않는 모델: 잰 기록이 없으므로 카탈로그의 참고 값과 그 조건을 보인다
+  expect(measuredTimes.efficientnet_b3).toBeUndefined();
+  const catalogueCard = page.locator('.model-card[title*="efficientnet_b3"]');
+  await expect(catalogueCard).toContainText('참고 속도 4.18ms/장');
+  await expect(catalogueCard).toContainText('CPU · 생성 사진 96×96 · 입력 128픽셀');
   await card(page).scrollIntoViewIfNeeded();
   await capture(page, 'settings-http');
 

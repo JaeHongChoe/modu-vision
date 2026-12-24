@@ -135,16 +135,16 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   const efficientNet = advanced(page).locator('.model-card[title*="efficientnet_b0"]');
   await efficientNet.click();
   await expect(advanced(page).getByText('선택한 모델 · 분류 경량형')).toBeVisible();
-  // 시험들이 한 서버를 함께 쓰므로 다른 시험이 이 모델을 재었을 수 있다: 서버의 기록이 정하는 한 문장만 맞다
+  // 자동 학습이 후보를 비교할 때 이 모델의 처리 시간을 쟀다: 카드는 서버의 기록과 같은 값을 보인다
   const { measuredTimes } = await api<{ measuredTimes: Record<string, { medianMs: number }> }>(
     `/projects/${projectId}/training/estimate?measuredTimes=true`,
   );
-  const medianMs = measuredTimes.efficientnet_b0?.medianMs;
-  await expect(efficientNet).toContainText(
-    medianMs === undefined
-      ? 'CPU · 생성 사진 96×96 · 입력 128픽셀'
-      : `이 서버에서 측정한 판정 시간 ${medianMs.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ms/장`,
-  );
+  expect(measuredTimes.efficientnet_b0).toBeDefined();
+  const median = measuredTimes.efficientnet_b0!.medianMs.toLocaleString('ko-KR', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  await expect(efficientNet).toContainText(`이 서버에서 측정한 판정 시간 ${median} ms/장`);
   await expect(efficientNet).toContainText('사전 학습 파일 사용 시');
   await expect(efficientNet).toContainText('가중치 허락 확인 필요');
   const choices = catalogue.models.find((m) => m.model === 'efficientnet_b0')?.pretrainedChoices;
