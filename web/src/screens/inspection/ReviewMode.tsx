@@ -47,6 +47,7 @@ import { useShortcuts } from '../../components/ShortcutSheet';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
+import { PhotoWindowLink } from '../../components/PhotoWindowLink';
 import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
@@ -1263,14 +1264,9 @@ export function ReviewMode({
               {view && Math.max(view.width, view.height) > 2560 && (
                 <p className="small">{M.inspectPixels(view.width, view.height)}</p>
               )}
-              <a
-                className="small"
-                href={urls.image(row.id, false, 2560)}
-                target="_blank"
-                rel="noreferrer"
-              >
+              <PhotoWindowLink href={urls.image(row.id, false, 2560)} name={row.name}>
                 {M.openPreview}
-              </a>
+              </PhotoWindowLink>
             </>
           )}
           {opinion?.exactLine && (
