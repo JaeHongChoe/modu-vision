@@ -33,10 +33,12 @@ describe('AD-3 박스 없는 사진의 확인', () => {
       moved: [],
     },
   });
-  it('카드는 확인 완료로 표시한다고 말한다', () =>
-    expect(lines(item)).toContain('저장하면서 확인 완료로 표시합니다.'));
-  it.fails('AD-3: 불량 없음으로 확인한다는 것을 말한다', () =>
-    expect(lines(item).join(' ')).toContain('불량 없음'));
+  it('카드는 확인 완료로 표시한다고 말한다', () => {
+    expect(lines(item)).toContain('저장하면서 확인 완료로 표시합니다.');
+  });
+  it.fails('AD-3: 불량 없음으로 확인한다는 것을 말한다', () => {
+    expect(lines(item).join(' ')).toContain('불량 없음');
+  });
 });
 
 describe('AD-9 표시가 없는 사진까지 확인 완료로 가져오기', () => {
@@ -56,10 +58,12 @@ describe('AD-9 표시가 없는 사진까지 확인 완료로 가져오기', () 
       dropped: 0,
     },
   });
-  it('카드는 이름표가 없는 사진의 수를 말한다', () =>
-    expect(lines(item)).toContain('이름표가 없는 사진 2장'));
-  it.fails('AD-9: 그 사진을 불량 없음으로 확인한다는 것을 말한다', () =>
-    expect(lines(item).join(' ')).toContain('불량 없음'));
+  it('카드는 이름표가 없는 사진의 수를 말한다', () => {
+    expect(lines(item)).toContain('이름표가 없는 사진 2장');
+  });
+  it.fails('AD-9: 그 사진을 불량 없음으로 확인한다는 것을 말한다', () => {
+    expect(lines(item).join(' ')).toContain('불량 없음');
+  });
 });
 
 describe('AD-7, AD-10 판정 규칙을 바꾸는 카드', () => {
@@ -71,8 +75,10 @@ describe('AD-7, AD-10 판정 규칙을 바꾸는 카드', () => {
     expect(lines(looser)).toContain('재검 기준값 · 0.9 → 0.6');
     expect(lines(normal)).toContain('양품 이름표 · ‘양품’ → ‘긁힘’');
   });
-  it.fails('AD-7: 합격이 쉬워지는지와 놓친 불량이 어떻게 바뀌는지 말한다', () =>
-    expect(lines(looser).join(' ')).toMatch(/놓친 불량|합격이 쉬워/));
-  it.fails('AD-10: 다른 종류를 모두 불량으로 본다는 것을 말한다', () =>
-    expect(lines(normal).join(' ')).toContain('불량'));
+  it.fails('AD-7: 합격이 쉬워지는지와 놓친 불량이 어떻게 바뀌는지 말한다', () => {
+    expect(lines(looser).join(' ')).toMatch(/놓친 불량|합격이 쉬워/);
+  });
+  it.fails('AD-10: 다른 종류를 모두 불량으로 본다는 것을 말한다', () => {
+    expect(lines(normal).join(' ')).toContain('불량');
+  });
 });
