@@ -21,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import line_timing as T
-from backend.api.v2 import line_answers, line_flights, line_inference, line_keys, line_response, store
+from backend.api.v2 import decision_records, line_answers, line_flights, line_inference, line_keys, line_response, store
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.api.v2.original_input import INPUT_GUIDANCE
 from backend.tests.test_api_v2 import png
@@ -558,7 +558,9 @@ def line(team, monkeypatch):  # noqa: F811
 
 
 def test_the_product_function_in_the_slot_is_the_observed_one():
-    assert line_inference.evaluate.__wrapped__.__name__ == "evaluate"
+    """The slot is held until ``_evaluate`` ends: ``evaluate`` and the write of a reject."""
+    assert line_inference._evaluate.__wrapped__.__name__ == "_evaluate"
+    assert not hasattr(line_inference.evaluate, "__wrapped__")
 
 
 def test_every_place_that_settles_or_finds_a_decision_is_observed():
@@ -627,6 +629,46 @@ def test_an_evaluation_that_does_not_end_leaves_a_note_for_every_request(line, m
             break
         time.sleep(.05)
     assert outcomes(line, "slotMs")[0][1] >= 300
+
+
+def test_the_write_of_a_reject_is_part_of_the_time_the_slot_is_held(line, monkeypatch):
+    """Another writer holds the ledger while the reject of the model is written: the slot is held as long, and the next
+    line is answered busy."""
+    line.send()  # makes the ledger
+    ledger = store.v2_dir(_project(line.core, line.pid)) / decision_records.FILE
+    scored, refused = threading.Event(), threading.Event()
+    monkeypatch.setattr(line_answers, "REJECT_WAIT_MS", 20_000)  # the load of the machine does not end the wait
+
+    def reject(*_):  # without a mark of its own: what is noted is the product's
+        writer.execute("begin immediate")
+        scored.set()
+        return dict(verdict="불합격", modelVerdict="NG", reasons=["NG"], policyVersion="v", score=.9)
+
+    record = line_inference.record_line
+
+    def recorded(project, item, *args, **more):
+        if item["reasons"] == ["inference_busy"]:
+            refused.set()
+        return record(project, item, *args, **more)
+
+    monkeypatch.setattr(line_inference, "evaluate", reject)
+    monkeypatch.setattr(line_inference, "record_line", recorded)
+    with (closing(sqlite3.connect(ledger, timeout=10, check_same_thread=False, isolation_level=None)) as writer,
+          ThreadPoolExecutor(2) as pool):
+        try:
+            first = pool.submit(line.send, timeout=30)
+            assert scored.wait(20)
+            held = time.monotonic()
+            second = pool.submit(line.send, timeout=30)
+            assert refused.wait(20)
+            time.sleep(max(0, .5 - (time.monotonic() - held)))
+        finally:
+            if writer.in_transaction:
+                writer.execute("rollback")
+        assert first.result().json()["verdict"] == "불합격"
+        assert second.result().json()["reasons"] == ["inference_busy"]
+    _, (outcome, slot), busy = outcomes(line, "slotMs")
+    assert (outcome, busy) == ("judged", ("busy", None)) and slot >= 500
 
 
 def test_a_reject_found_again_is_no_second_judgment(line, monkeypatch):

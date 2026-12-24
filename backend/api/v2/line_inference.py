@@ -224,7 +224,6 @@ def resume_inference_key(project_id: str, kid: str, request: Request):
 _rejected: contextvars.ContextVar = contextvars.ContextVar("line_reject", default=None)
 
 
-@line_timing.holds_slot
 def evaluate(request, project, model_id, data, name):
     from backend.engine import model_files
     root = Path(project["models_dir"]) / model_id
@@ -306,6 +305,7 @@ def evaluate(request, project, model_id, data, name):
                 verdict=inspection.LABEL[verdict], reasons=[reason or verdict])
 
 
+@line_timing.holds_slot
 def _evaluate(request, project, model_id, data, name, keep):
     """``evaluate``, and a reject is written (``keep``) before anybody waits for it or has stopped waiting: as soon as the
     model has said it (``_rejected``), and again with what the comparison with earlier photos added."""
