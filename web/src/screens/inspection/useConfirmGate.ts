@@ -204,7 +204,15 @@ export function useConfirmGate(photo: string | null, dwellMs?: number | null, re
   }, [g]);
 
   const note = useCallback((result: Gate) => {
-    if (!result.ok && (result.reason === 'early' || result.reason === 'hidden')) setEarly(true);
+    // 사진 전체가 보이는데 '일부'로 거절된 누름은 전체를 재기 시작하기 전의 누름이다: 너무 이른 누름으로 말한다.
+    const early =
+      !result.ok &&
+      (result.reason === 'early' ||
+        result.reason === 'hidden' ||
+        (result.reason === 'part' &&
+          viewport.current !== null &&
+          photoInView(viewport.current) === 'whole'));
+    if (early) setEarly(true);
     else if (result.ok) setEarly(false);
     return result.ok ? result.token : null;
   }, []);
