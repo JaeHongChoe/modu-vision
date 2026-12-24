@@ -144,6 +144,8 @@ export function ModelNote({
     Math.max(
       newer.metrics.test?.missed ?? 0,
       newer.metrics.val?.missed ?? 0,
+      newer.metrics.test?.misclassifiedDefects ?? 0,
+      newer.metrics.val?.misclassifiedDefects ?? 0,
       newer.metrics.test?.missedLocations ?? 0,
       newer.metrics.val?.missedLocations ?? 0,
     ) > 0;
