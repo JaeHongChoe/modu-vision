@@ -346,7 +346,8 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
 }
 
 /** 보내지 않고 내린 결정 통보. 전송 실패가 아니다. */
-const withheld = (a: DeliveryAttempt) => a.error === 'superseded' || a.error === 'record_missing';
+const WITHHELD = ['superseded', 'record_missing', 'notice_rewritten', 'notice_unreadable'];
+const withheld = (a: DeliveryAttempt) => WITHHELD.includes(a.error ?? '');
 
 function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
   if (attempts.length === 0) return <p className="small muted">{L.webhook.noAttempts}</p>;

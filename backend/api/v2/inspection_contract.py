@@ -80,8 +80,12 @@ class InspectionPhoto(BaseModel):
     returnedForDisagreement: bool = False
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
-                         "decision_undone", "legacy_history", "settlement_open", "region_defect"] | None = None
+                         "decision_undone", "legacy_history", "record_behind", "settlement_open",
+                         "region_defect", "deleted_inspection_reject"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
+    # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.
+    settledPassAsks: bool = False
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
     # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.

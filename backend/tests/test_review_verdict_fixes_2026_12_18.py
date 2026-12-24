@@ -310,7 +310,7 @@ def test_a_stop_between_the_move_and_its_record_does_not_report_the_copy_missing
 
     def moved_then_stopped(project, row, known_pass):
         move(project, row, known_pass)
-        raise PowerCut()  # the file is in the review folder; the record still says it is waiting
+        raise PowerCut()  # the file is in the reject folder; the record still says it is waiting
 
     with monkeypatch.context() as cut:
         cut.setattr(live_copies, "_move", moved_then_stopped)
@@ -318,7 +318,7 @@ def test_a_stop_between_the_move_and_its_record_does_not_report_the_copy_missing
             decide(api, run, api.get(run).json(), 1, "NG", 0, override=True)
         except PowerCut:
             pass
-    assert copies() == {"재검": ["a.png"]}
+    assert copies() == {"불합격": ["a.png"]}   # adjusted: a reject is in 불합격
     live_copies._retry_at.clear()
     live_copies.retry_waiting(project)  # the server's own retry after the restart
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")], returns(project)
@@ -379,6 +379,8 @@ def test_a_pass_withdrawn_by_the_upgrade_input_check_leaves_the_pass_folder(watc
     with inspection.connection(root) as db:
         db.execute("drop index invalidated_input_ids")
         db.execute("update snapshots set copiedLabel=null,copiedName=null")
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("delete from mes.copy_files")   # nor did it keep a list of the copied files
     api.get(run + "/photos").raise_for_status()  # opening the receipt runs the check
     status = api.get(run).json()
     assert status["counts"].get("OK", 0) == 0, status["counts"]  # the pass is withdrawn inside the inspection
@@ -685,7 +687,7 @@ def test_a_move_that_runs_out_of_time_is_recorded_as_waiting_and_finished_by_the
     live_copies.retry_waiting(project)
     assert time.monotonic() - began < 2 and copies() == {"합격": ["a.png"]}
     released.set()  # the folder answers again; the move that was stuck in it now completes
-    until(lambda: copies() == {"재검": ["a.png"]})
+    until(lambda: copies() == {"불합격": ["a.png"]})   # adjusted: a reject is in 불합격
     live_copies._retry_at.clear()
     live_copies.retry_waiting(project)
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
@@ -1239,12 +1241,12 @@ def test_the_approval_card_of_an_undo_is_told_what_the_undo_leaves():
     def record(first, history, **more):
         return dict(initialVerdict=first, overrideHistory=history, humanVerdict=history[-1]["decision"], **more)
 
-    ng = dict(actor="first", at="t1", revision=1, decision="NG", previous=None)
-    ok_over = dict(actor="second", at="t2", revision=2, decision="OK", previous="NG")
+    ng = dict(actor="first", at="2026-12-18T00:01:00+00:00", revision=1, decision="NG", previous=None)
+    ok_over = dict(actor="second", at="2026-12-18T00:02:00+00:00", revision=2, decision="OK", previous="NG")
     assert line_inference.after_undo(record("합격", [ng]), "first") == "REVIEW"   # own reject of the model's pass
     assert line_inference.after_undo(record("합격", [ng]), "second") == "REVIEW"  # another person's reject
     assert line_inference.after_undo(record("합격", [ng, ok_over]), "second") == "NG"  # the reject stands again
-    ok = dict(actor="first", at="t1", revision=1, decision="OK", previous=None)
+    ok = dict(actor="first", at="2026-12-18T00:01:00+00:00", revision=1, decision="OK", previous=None)
     # After a person acted the model's own pass never answers again (verdicts rule 4), rejected or not.
     assert line_inference.after_undo(record("합격", [ok]), "first") == "REVIEW"
     assert line_inference.after_undo(record("불합격", [ok]), "first") == "NG"

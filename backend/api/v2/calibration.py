@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 import uuid
@@ -43,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from . import field_reviews, review_claims, store
 from .errors import ApiV2Error
+from .history_entries import UNSUPPORTED_GOOD, supports_good
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -150,6 +152,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
 
     Only real decisions count: not trial runs, not a decision carried from an earlier run, not a photo the model
     was trained or evaluated on (``fieldAssignment.excluded``)."""
+    from . import field_evidence
     from . import decision_records, inspection_region
     region = state.get(inspection_region.KEY)
     digest = inspection_region.digest_of(region)
@@ -162,7 +165,7 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             order by at,id""", (model_id,)):
         item = json.loads(body)
-        assignment = item.get("fieldAssignment") or {}
+        assignment = field_evidence.assigned(item)
         prediction, score = item.get("prediction"), item.get("score")
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
@@ -174,7 +177,9 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         history = item["overrideHistory"]
         event = history[-1]
-        pending = decision_records.needs_second_check(item, state)
+        # A good that its own record does not support is no confirmation: the record waits for a person, on a line too.
+        pending = decision_records.needs_second_check(item, state) or (
+            item["humanVerdict"] == "OK" and not supports_good(item))
         if not isinstance(event, dict) or event.get("decision") != item["humanVerdict"]:
             conflicts.add(key)
             if not pending and samples is not None and len(samples) < MAX_CONFLICT_DETAILS:
@@ -238,7 +243,7 @@ def _conflict_details(db, directory, state, samples):
                 root = directory / "inspections" / run
                 path = root / "run.sqlite"
                 link = (not root.parent.is_symlink() and not root.is_symlink()
-                        and not path.is_symlink() and path.is_file())
+                        and not os.path.islink(path) and store.file_there(path))
             name = item.get("name")
             records.append(dict(name=re.split(r"[/\\]", name)[-1] if isinstance(name, str) else None,
                                 verdict=item["humanVerdict"], prediction=item["prediction"], score=item["score"],
@@ -318,8 +323,8 @@ def schema(db):
 
 
 def safety_row(db, model_id):
-    schema(db)
-    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone()
+    made = db.execute("select 1 from mes.sqlite_master where name='reject_safety'").fetchone()
+    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone() if made else None
     return json.loads(row[0]) if row else dict(since=0., suspended=False)
 
 
@@ -327,7 +332,7 @@ def _reject_counts(db, model_id, since):
     """Completed and provisional random draws, each as (count, overturned to good)."""
     n = k = pending = provisional = 0
     for verdict, waiting in db.execute(f"""select json_extract(body,'$.humanVerdict'),
-            c.check_id is not null and c.agreed_at is null
+            c.check_id is not null and c.agreed_at is null or {UNSUPPORTED_GOOD}
             from mes.decisions left join mes.field_checks c on c.check_id=id
             where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1
@@ -361,7 +366,9 @@ def safety_view(row, n, k):
 
 def refresh_safety(db, item):
     """Re-evaluate reject safety after a decision on a sampled reject; suspend once and raise an alert."""
-    assignment = item.get("fieldAssignment") or {}
+    from . import field_evidence
+
+    assignment = field_evidence.assigned(item)
     model_id = item.get("modelId")
     if not model_id or not assignment.get("rejected") or not (assignment.get("sampled") or assignment.get("stream") == "audit"):
         return None
@@ -388,6 +395,7 @@ def refresh_model_safety(db, model_id, item):
     at = datetime.now(timezone.utc).isoformat()
     row = dict(row, suspended=True, suspendedAt=at, samples=n, overturned=k,
                pendingAtStop=pending, overturnLower95=bound)
+    schema(db)
     db.execute("insert or replace into mes.reject_safety values(?,?)", (model_id, json.dumps(row)))
     sample = (f"두 사람 확인을 마치지 않은 {pending}장을 포함한 불합격 표본 {n}장 중 {k}장에 양품 판정이 있습니다."
               if pending else f"확인한 불합격 표본 {n}장 중 {k}장이 양품이었습니다.")
@@ -428,9 +436,7 @@ def reject_hold(db, state, model_id):
     saved = (state.get(STATE) or {}).get(model_id) or {}
     if saved.get("automaticReject") is False:
         return "calibration"
-    schema(db)
-    row = db.execute("select body from mes.reject_safety where model=?", (model_id,)).fetchone()
-    return "reject_safety" if row and json.loads(row[0]).get("suspended") else None
+    return "reject_safety" if safety_row(db, model_id).get("suspended") else None
 
 
 def project_reject_hold(project, state, model_id):

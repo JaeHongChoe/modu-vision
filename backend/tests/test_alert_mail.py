@@ -10,6 +10,8 @@ from backend.api.v2 import alert_mail, decision_records, operations_status, stor
 from backend.tests.mail_listener import MailListener, self_signed
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
 from backend.tests.test_operating_model import _project
+from backend.tests.test_field_evidence import say
+from backend.tests.whole_records import drawn
 
 
 def address(name, domain="plant.test"):
@@ -280,6 +282,7 @@ def _deliver_due(directory):
     ("frozen_camera", "카메라 멈춤 의심"),
     ("pass_copy_missing", "거둔 합격의 사본 없음"),
     ("line_pass_withdrawn", "라인 합격의 근거 판정 변경"),
+    ("passes_changed", "여러 기록의 합격 변경"),
 ])
 def test_camera_and_withdrawal_mail_stays_listed_until_redelivery(project, relay, monkeypatch, kind, title):
     api, base, directory, recipients = _alert_delivery(project, ["quality"], kind)
@@ -669,8 +672,9 @@ def test_sampled_reject_stop_does_not_clear_when_both_deliveries_finish(summary_
     with decision_records.connection(directory) as db:
         db.execute("insert into mes.hook values(1,'receiver','unused')")
         for index, verdict in enumerate(("OK", "OK", "NG", "NG")):
-            row = dict(decisionId=str(index), project=pid, modelId="current", humanVerdict=verdict,
-                       fieldAssignment=dict(rejected=True, sampled=True, assignedAt=1), overrideHistory=[{}])
+            row = say(dict(decisionId=str(index), project=pid, modelId="current",
+                           fieldAssignment=drawn(key='["current"]', config=dict(modelId="current"), rejected=True,
+                                                 sampled=True, assignedAt=1)), verdict, "2026-12-14T00:00:00Z")
             db.execute("insert into mes.decisions values(?,?,?)", (str(index), "2026-12-14", json.dumps(row)))
             calibration.refresh_safety(db, row)
         raw, = db.execute("select body from mes.outbox").fetchone()

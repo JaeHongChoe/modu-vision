@@ -77,6 +77,10 @@ REPEATED_REJECTS = {"repeat_reject": "alice", "repeat_reject_elsewhere": "origin
                     "repeat_reject_unnamed": None}
 
 
+def _old_at(revision):
+    return f"2026-12-10T00:{revision:02d}:00+00:00"
+
+
 # ------------------------------------------------------------------ inspected photos (pure tier)
 
 def _base(kind):
@@ -89,7 +93,7 @@ def _base(kind):
     if kind == "model_reject":
         return dict(common, verdict="NG")
     if kind == "repeat_pass":
-        return dict(common, verdict="REVIEW", decision="OK", reviewer="origin", reviewedAt="t0",
+        return dict(common, verdict="REVIEW", decision="OK", reviewer="origin", reviewedAt=_at(0),
                     source=dict(sourceRun="s" * 32, sourcePhotoId=1, sourceSorting=False))
     if kind in REPEATED_REJECTS:
         return dict(_base("repeat_pass"), decision="NG", reviewer=REPEATED_REJECTS[kind])
@@ -100,7 +104,7 @@ def _base(kind):
 
 
 def _row(rev, actor, kind, **fields):
-    return dict(rev=rev, actor=actor, at=f"old{rev}", seq=None, kind=kind, sorting=False, **fields)
+    return dict(rev=rev, actor=actor, at=_old_at(rev), seq=None, kind=kind, sorting=False, **fields)
 
 
 # Histories an earlier version left, as ``photo_history.History`` reads its rows: the start of a path
@@ -133,13 +137,36 @@ def photo_passes(out, base):
     return base["verdict"] == "OK"
 
 
+STATEMENTS = (verdicts.DECIDE, verdicts.AGREE, verdicts.DISAGREE, verdicts.SETTLE)
+
+
+def _history_only(events):
+    """Independent of ``verdicts.fold`` and ``opinions.read``: the places of the actions nobody stands behind any more.
+    After an undo that is the action taken back and everything its author had said before it; after a confirmed region
+    taken back it is the good that person had said before they confirmed it."""
+    gone = set()
+    for now, event in enumerate(events):
+        who, taken, only_good = event.get("actor"), None, False
+        if event["kind"] == verdicts.UNDO:
+            taken = next((at for at in range(now) if events[at]["rev"] == event.get("target") and events[at].get("actor") == who
+                          and at not in gone and not events[at].get("apart")
+                          and events[at]["kind"] in (*STATEMENTS, verdicts.CARRIED)), None)
+            if taken is not None:
+                gone.add(taken)
+        elif event["kind"] == verdicts.REGION and event["verdict"] is None:
+            answers = [at for at in range(now) if events[at]["kind"] == verdicts.REGION and events[at].get("actor") == who
+                       and events[at]["evidenceHash"] == event["evidenceHash"]]
+            taken, only_good = answers[-1] if answers and events[answers[-1]]["verdict"] == "NG" else None, True
+        for at in range(taken or 0):
+            said = events[at].get("opinion") if events[at]["kind"] == verdicts.DISAGREE else events[at].get("verdict")
+            if (who and events[at].get("actor") == who and events[at]["kind"] in STATEMENTS and not events[at].get("kept")
+                    and (not only_good or said in PASS_WORDS)):
+                gone.add(at)
+    return gone
+
+
 def _undone(events):
-    """Independent of ``verdicts.fold``: the actions their own author took back."""
-    by_rev = {event["rev"]: event for event in events}
-    return {event["target"] for event in events
-            if event["kind"] == verdicts.UNDO and event.get("target") in by_rev
-            and by_rev[event["target"]].get("actor") == event.get("actor")
-            and by_rev[event["target"]]["kind"] in (verdicts.DECIDE, verdicts.AGREE, verdicts.DISAGREE, verdicts.SETTLE)}
+    return {events[place]["rev"] for place in _history_only(events)}
 
 
 def _legacy_rejects(state):
@@ -162,7 +189,7 @@ def reject_stands(events):
     if barrier is not None:
         legacy = events[barrier]
         state = legacy.get("state") or {}
-        events = ([dict(legacy, kind=verdicts.DECIDE, verdict="NG", actor=state.get("reviewer") or legacy.get("actor"))]
+        events = ([dict(legacy, kind=verdicts.DECIDE, verdict="NG", actor=state.get("reviewer") or legacy.get("actor"), kept=True)]
                   if _legacy_rejects(state) else []) + events[barrier + 1:]
     undone = _undone(events)
     live = [(index, event) for index, event in enumerate(events) if event["rev"] not in undone and event["kind"] in (
@@ -246,7 +273,7 @@ class Photo:
     def append(self, **event):
         self.seq += 1
         event.update(rev=max((e["rev"] for e in self.events if type(e["rev"]) is int), default=0) + 1, seq=self.seq,
-                     at=f"t{self.seq}")
+                     at=_at(self.seq))
         if (event["kind"] in (verdicts.DECIDE, verdicts.SETTLE) or event.get("via") == "decide") and self.word_ended():
             event["repeatEnded"] = True   # as the decision route finds it (``carried.repeat_withdrawn``)
         self.events.append(event)
@@ -309,7 +336,7 @@ class Photo:
             # An answer to a region (``inspection.review_region``): no row of the photo's own history.
             _, user, answer = action
             self.seq += 1
-            self.events.append(dict(rev=f"region@{self.seq}", region=self.seq, kind=verdicts.REGION, actor=user, at=f"t{self.seq}",
+            self.events.append(dict(rev=f"region@{self.seq}", region=self.seq, kind=verdicts.REGION, actor=user, at=_at(self.seq),
                                     seq=self.seq, evidenceHash="r1", verdict="NG" if answer == "confirm" else None))
         elif name == "source_rejected":
             if not self.base["source"] or not self.source_ok:
@@ -479,9 +506,10 @@ class CheckedPhoto(Photo):
             drawn = review_claims.second_key("inspection", f"{RUN}-1", event["rev"], review_claims.percent(self.state()))
             key = f"second/{drawn}"
             self.seq += 1
+            # J2 (fx-verdict-6, 118fc10ac): the agreement is stored with the value agreed with, as review_queue does.
             self.results[key] = dict(who=user, action="agree", kind="second", source="inspection", id=key, item=key,
-                                     run=RUN, photoId="1", decision=event["verdict"], firstReviewer=event["actor"],
-                                     at=_at(self.seq))
+                                     run=RUN, photoId="1", decision=event["verdict"], verdict=event["verdict"],
+                                     firstReviewer=event["actor"], at=_at(self.seq))
             return True
         if name == "copy":
             # Another inspection repeats this photo's decision: only a person's pass that counts (``carried.apply``).
@@ -588,7 +616,7 @@ def _line_kind(kind):
     if kind == "model_pass":
         return dict(item, verdict="합격", reasons=["OK"])
     if kind == "repeat_pass":
-        first = dict(sourceRun="s" * 32, decision="OK", reviewer="origin", reviewedAt="t0")
+        first = dict(sourceRun="s" * 32, decision="OK", reviewer="origin", reviewedAt=_at(0))
         return dict(item, verdict="합격", reasons=["operator_decision"], carriedDecision=first,
                     decisionSourceRun=first["sourceRun"])
     if kind == "review":
@@ -597,38 +625,38 @@ def _line_kind(kind):
         return dict(item, verdict="불합격", reasons=["NG"])
     if kind == "repeat_reject":   # the answer repeated a person's reject of the same picture
         return dict(item, verdict="불합격", reasons=["operator_decision"], decisionSourceRun="s" * 32, carriedDecision=dict(
-            sourceRun="s" * 32, decision="NG", reviewer="origin", reviewedAt="t0"))
+            sourceRun="s" * 32, decision="NG", reviewer="origin", reviewedAt=_at(0)))
     # Records an earlier version left (RV4-6), as that version stored them.
     if kind == "legacy_unreadable":   # an entry that cannot be read at all (X10)
         return dict(item, verdict="합격", reasons=["OK"], overrideHistory=[None])
     if kind == "legacy_undo":         # alice rejected and took it back: that version answered pass again (RV3-1)
         return dict(item, verdict="합격", reasons=["OK"], overrideHistory=[
-            dict(actor="alice", at="old1", revision=1, decision="NG", previous=None),
-            dict(actor="alice", at="old2", revision=2, event="undo", decision=None, previous="NG")])
+            dict(actor="alice", at=_old_at(1), revision=1, decision="NG", previous=None),
+            dict(actor="alice", at=_old_at(2), revision=2, event="undo", decision=None, previous="NG")])
     if kind == "legacy_undone_by_another":   # alice passed and bob took it back: a word against her pass
         return dict(item, verdict="재검", reasons=["low_confidence"], initialVerdict="재검", initialReasons=["low_confidence"],
-                    overrideHistory=[dict(actor="alice", at="old1", revision=1, decision="OK", previous=None),
-                                     dict(actor="bob", at="old2", revision=2, event="undo", decision=None, previous="OK")])
+                    overrideHistory=[dict(actor="alice", at=_old_at(1), revision=1, decision="OK", previous=None),
+                                     dict(actor="bob", at=_old_at(2), revision=2, event="undo", decision=None, previous="OK")])
     if kind == "legacy_override":     # alice rejected and bob passed over it (X1, X4 in that version)
         return dict(item, verdict="합격", reasons=["operator_decision"], humanVerdict="OK", overrideHistory=[
-            dict(actor="alice", at="old1", revision=1, decision="NG", previous=None),
-            dict(actor="bob", at="old2", revision=2, decision="OK", previous="NG")])
+            dict(actor="alice", at=_old_at(1), revision=1, decision="NG", previous=None),
+            dict(actor="bob", at=_old_at(2), revision=2, decision="OK", previous="NG")])
     if kind == "legacy_same_agreement":   # one person both confirmed and agreed (X16)
         return dict(item, verdict="합격", reasons=["operator_decision"], humanVerdict="OK", overrideHistory=[
-            dict(actor="alice", at="old1", revision=1, decision="OK", previous=None, secondCheck="pending"),
-            dict(actor="alice", at="old2", revision=2, decision="OK", previous="OK", secondCheck="agreed")])
+            dict(actor="alice", at=_old_at(1), revision=1, decision="OK", previous=None, secondCheck="pending"),
+            dict(actor="alice", at=_old_at(2), revision=2, decision="OK", previous="OK", secondCheck="agreed")])
     if kind == "legacy_missing_first":   # an agreement on a pass whose first person was not recorded (R5-8)
         return dict(item, verdict="합격", reasons=["operator_decision"], humanVerdict="OK", overrideHistory=[
-            dict(actor=None, at="old1", revision=1, decision="OK", previous=None, secondCheck="pending"),
-            dict(actor="bob", at="old2", revision=2, decision="OK", previous="OK", secondCheck="agreed")])
+            dict(actor=None, at=_old_at(1), revision=1, decision="OK", previous=None, secondCheck="pending"),
+            dict(actor="bob", at=_old_at(2), revision=2, decision="OK", previous="OK", secondCheck="agreed")])
     if kind == "legacy_empty_second":   # an agreement by an empty account name (R5-8)
         return dict(item, verdict="합격", reasons=["operator_decision"], humanVerdict="OK", overrideHistory=[
-            dict(actor="alice", at="old1", revision=1, decision="OK", previous=None, secondCheck="pending"),
-            dict(actor="", at="old2", revision=2, decision="OK", previous="OK", secondCheck="agreed")])
+            dict(actor="alice", at=_old_at(1), revision=1, decision="OK", previous=None, secondCheck="pending"),
+            dict(actor="", at=_old_at(2), revision=2, decision="OK", previous="OK", secondCheck="agreed")])
     if kind == "legacy_confirmed_repeat":   # a repeat one person confirmed; the link was dropped (RV4-5)
         return dict(item, verdict="합격", reasons=["operator_decision"], humanVerdict="OK", carriedDecision=None,
                     initialVerdict="합격", initialReasons=["operator_decision"], overrideHistory=[
-                        dict(actor="bob", at="old1", revision=1, decision="OK", previous=None)])
+                        dict(actor="bob", at=_old_at(1), revision=1, decision="OK", previous=None)])
     raise ValueError(kind)
 
 
@@ -648,7 +676,7 @@ class Line:
         if carried.unlinked_line(self.item):
             # The upgrade check (``carried.adopt_lines``): nothing names what this pass repeated, so it is
             # taken back and waits for a person.
-            carried._mark_return(None, self.item, carried.UNVERIFIED, at="t")
+            carried._mark_return(None, self.item, carried.UNVERIFIED, at=_at(0))
         self.derive_and_store()
 
     def derive_and_store(self, contradicted=False):
@@ -662,7 +690,7 @@ class Line:
         stands = self.source_ok and not ended
         out = verdicts.line(self.item, source_stands=stands, contradicted=contradicted)
         if out["withdraw"]:
-            carried._mark_return(None, self.item, carried.PASS_NOT_CARRIED if ended else out["withdraw"], at="t")
+            carried._mark_return(None, self.item, carried.PASS_NOT_CARRIED if ended else out["withdraw"], at=_at(0))
             out = verdicts.line(self.item, source_stands=stands, contradicted=contradicted)
         carried._apply_line(self.item, out, "anomaly")
         return out
@@ -682,7 +710,7 @@ class Line:
                 event = line_inference.line_action(self.item, user, verdict, percent=self.percent, decision_id="L")
             except ApiV2Error:
                 return False
-            event["at"] = f"t{len(self.item['overrideHistory']) + 1}"
+            event["at"] = _at(len(self.item['overrideHistory']) + 1)
             self.item["overrideHistory"].append(event)
             # C2 (adjusted by the worker): an undo never brings a pass back (rule 6 of ``verdicts.line``), so the
             # route compares no revived pass any more; nothing more is recorded here.
@@ -693,7 +721,7 @@ class Line:
             if not verdicts.unsettled(out["standing"]):
                 return False   # the route's 409
             history = self.item["overrideHistory"]
-            history.append(dict(actor=user, at=f"t{len(history) + 1}", revision=len(history) + 1, event="settlement",
+            history.append(dict(actor=user, at=_at(len(history) + 1), revision=len(history) + 1, event="settlement",
                                 decision=verdict, previous=None, reason="정리",
                                 act=dict(kind=verdicts.SETTLE, verdict=verdict)))
         elif name == "source_rejected":
@@ -828,7 +856,7 @@ def _entry(item, shape, action):
     """The history entry of one action in one shape, or None when there is nothing to act on."""
     name, user = action[:2]
     standing, history = verdicts.line(item)["standing"], item["overrideHistory"]
-    entry = dict(actor=user, revision=len(history) + 1, at=f"t{len(history) + 1}", decision=None)
+    entry = dict(actor=user, revision=len(history) + 1, at=_at(len(history) + 1), decision=None, previous=item.get("humanVerdict"))
     given = standing["decision"]
     passed_by_other = given is not None and verdicts.passes(given) and (standing["top"] or given).get("actor") != user
     if name in ("agree", "disagree") and not passed_by_other:
@@ -856,7 +884,7 @@ def _entry(item, shape, action):
     act = dict(kind=found[0], target=found[1])
     if found[0] == verdicts.DISAGREE:
         act.update(verdict=standing["top"]["verdict"], via="undo")
-    return dict(entry, event=found[0], act=act)
+    return dict(entry, event="disagreement" if found[0] == verdicts.DISAGREE else "undo", act=act)
 
 
 def test_a_first_answer_of_reject_is_a_reject_after_every_sequence():
@@ -945,10 +973,10 @@ def test_a_pass_an_earlier_version_made_of_a_reject_is_a_reject_again():
     """One person's pass turned the record into a pass, and an undo into a re-check: what is stored says so until
     the first start of this version, and every listing already says reject."""
     for verdict, human, history in (
-            ("합격", "OK", [dict(actor="alice", at="old1", revision=1, decision="OK", previous=None)]),
-            ("재검", None, [dict(actor="alice", at="old1", revision=1, decision="NG", act=dict(kind="decide", verdict="NG")),
-                          dict(actor="alice", at="old2", revision=2, event="undo", act=dict(kind="undo", target=1))]),
-            ("재검", None, [dict(actor="alice", at="old1", revision=1, decision="OK", secondCheck="pending",
+            ("합격", "OK", [dict(actor="alice", at=_old_at(1), revision=1, decision="OK", previous=None)]),
+            ("재검", None, [dict(actor="alice", at=_old_at(1), revision=1, decision="NG", previous=None, act=dict(kind="decide", verdict="NG")),
+                          dict(actor="alice", at=_old_at(2), revision=2, event="undo", decision=None, previous="NG", act=dict(kind="undo", target=1))]),
+            ("재검", None, [dict(actor="alice", at=_old_at(1), revision=1, decision="OK", previous=None, secondCheck="pending",
                                act=dict(kind="decide", verdict="OK", pending=True))]),
             ("합격", None, [None])):
         item = dict(_line_item("model_reject"), initialVerdict="불합격", initialReasons=["NG"], verdict=verdict,
@@ -1010,13 +1038,14 @@ SAME_PHOTO_DEPTH = 4
 
 def _defect_counts(events):
     """The rule of ``opinions`` read a second time, straight from the list of actions (no function of ``opinions``):
-    a defect word of a person holds while that person neither took it back nor said something else later, and until two
-    other named people each have, as their latest word, a good they said later than it."""
+    a defect word of a person holds while that person neither took it back (nor a later word of theirs) nor said
+    something else later, and until two other named people each have, as their latest word, a good they said later than
+    it."""
     events = [e for e in events if e["kind"] != verdicts.RETURN]
-    taken_back = {e["target"]: e["actor"] for e in events if e["kind"] == verdicts.UNDO}
+    gone = _history_only(events)
     words = []   # (place, who, "OK" or "NG")
     for place, e in enumerate(events):
-        if taken_back.get(e["rev"]) == e["actor"] and e["kind"] != verdicts.UNDO:
+        if place in gone:
             continue
         if e["kind"] == verdicts.DISAGREE:
             word = e.get("opinion") or ("NG" if e["verdict"] == "OK" and e.get("via") != "decide" else None)
@@ -1039,13 +1068,13 @@ def _second_reading(events):
     ``(a defect counts, only defects of the photo and nobody against, only goods and nobody against, can be settled,
     a dispute is open)``."""
     events = [e for e in events if e["kind"] != verdicts.RETURN]
-    gone = {(e["target"], e["actor"]) for e in events if e["kind"] == verdicts.UNDO}
+    gone = _history_only(events)
     stated, silent, regions = [], [], {}
     for place, e in enumerate(events):
         kind, who = e["kind"], e["actor"]
         if kind == verdicts.REGION:
             regions.setdefault(who, {})[e["evidenceHash"]] = place if e["verdict"] == "NG" else None
-        elif kind != verdicts.UNDO and (e["rev"], who) not in gone:
+        elif kind != verdicts.UNDO and place not in gone:
             if kind == verdicts.DISAGREE and e.get("opinion") is None:
                 silent.append((place, who, e["verdict"] == "OK" and e.get("via") != "decide"))
             else:
@@ -1190,7 +1219,7 @@ def _photo_record(photo):
                  if kind in (verdicts.DECIDE, verdicts.SETTLE) else None)
         row = dict(pid=1, revision=event["rev"], actor=event.get("actor"), at=event.get("at"), event=names[kind],
                    decision=after, previous=before)
-        if not str(event.get("at")).startswith("old"):   # a row of an earlier version says no more than this
+        if not str(event.get("at")).startswith(_old_at(0)[:10]):   # a row of an earlier version says no more than this
             row["act"] = {key: event[key] for key in decision_records.ACT_FIELDS if event.get(key) not in (None, False)}
             if kind == verdicts.RETURN:
                 row["act"]["reason"] = event["reason"]
@@ -1387,8 +1416,10 @@ def _check_photos(api, base, project, run, models, clients=None):
              if item["kind"] in ("inspection", "blocked")}
     # The second check, as each person sees it (nobody is asked about their own decision; nothing stays claimed
     # between steps, and only a manager reads the claimed items).
-    seconds = {(item.get("run"), str(item.get("photoId"))) for client in (clients or {"admin": api}).values()
-               for item in _pages(client, base + "/review") if item["kind"] == "second"}
+    lists = [item for client in (clients or {"admin": api}).values() for item in _pages(client, base + "/review")]
+    seconds = {(item.get("run"), str(item.get("photoId"))) for item in lists if item["kind"] == "second"}
+    # J5: a pass that a manager settled is asked of everybody whose own good does not stand on it, as a re-check.
+    stated = {(item.get("run"), str(item.get("photoId"))) for item in lists if item["kind"] == "inspection"}
     for pid, (model, path) in models.items():
         row = items[pid]
         out = model.stored
@@ -1403,7 +1434,8 @@ def _check_photos(api, base, project, run, models, clients=None):
         if clients and row["decision"] and not row["needsReview"] and row.get("secondCheck") not in (None, "agreed"):
             # 4: a decision that waits for its second person is asked of one, also after an undo brought it
             # back and after the second person took a disagreement back (RV4-7).
-            assert row["secondCheck"] == "pending" and (run_id(run), str(pid)) in seconds, (path, row)
+            asked = seconds | stated if any(action[0] == "settle" for action in path) else seconds
+            assert row["secondCheck"] == "pending" and (run_id(run), str(pid)) in asked, (path, row)
     _stored_equals_rebuild(project, run_id(run))                            # 5
 
 
@@ -1426,9 +1458,14 @@ def _real_photo_act(clients, run, summary, pid, action, source_run=None):
     api = clients[action[1]]
     current = photo(api, run, pid)
     if name == "decide":
+        # A settled pass that asks this person: the request of the review screen, which sends no ``override`` for it.
+        # A reader who is not told what was said sees an ordinary re-check there.
+        told = photo(clients["admin"], run, pid)
+        settled = ((told.get("settlement") or {}).get("last") or {}).get("decision") == "OK" and told.get("secondCheck") == "pending"
+        screen = current.get("settledPassAsks") or settled and (current["decision"], current["verdict"]) == (None, "REVIEW")
         return api.post(f"{run}/photos/{pid}/decision", json=dict(
             decision=action[2], revision=current["decisionRevision"], policyRevision=summary["policyRevision"],
-            override=True))
+            **({} if screen else dict(override=True))))
     if name == "undo":
         return api.delete(f"{run}/photos/{pid}/decision", params=dict(
             revision=current["decisionRevision"], policyRevision=summary["policyRevision"]))
@@ -1445,11 +1482,13 @@ def _real_photo_act(clients, run, summary, pid, action, source_run=None):
     # The check is blind (the default): the second person does not see the first decision and gives their own
     # verdict; giving the other one of pass and reject is recorded as a disagreement.
     assert found[0].get("blind") and "decision" not in found[0], found[0]
-    # Construct the opposite vote from the manager's view. The inspector's photo is also blind.
+    # Construct the opposite vote from the manager's view. The inspector reads the same current verdict (a reject as a
+    # reject, a pass as a re-check), and not who gave it or when.
     first = said(photo(clients["admin"], run, pid))
     assert first in ("OK", "NG")
     if action[1] == "member":
-        assert current["decision"] is None
+        assert ((current["decision"] or current["verdict"]) == ("NG" if first == "NG" else "REVIEW")
+                and current["reviewer"] is None and current["reviewedAt"] is None), current
     other = "NG" if first == "OK" else "OK"
     for step in (dict(action="claim"), dict(action="decide", verdict=other)):
         answer = api.post(base + "/review/actions", json={"item": found[0]["id"], "note": "긁힘이 보입니다.", **step})
@@ -1586,10 +1625,6 @@ def test_real_stack_every_sequence_on_a_photo_that_repeats_a_persons_pass(team, 
     print(f"real repeat sequences: {len(paths)} paths, median {timings[len(timings) // 2] * 1000:.0f} ms")
 
 
-def _old_at(revision):
-    return f"2026-12-10T00:{revision:02d}:00+00:00"
-
-
 def _as_an_earlier_version_left_it(project, run, pid, kind):
     """Write ``REAL_LEGACY_PHOTOS[kind]`` into the stored inspection, as that version kept it."""
     import sqlite3
@@ -1612,6 +1647,7 @@ def _as_an_earlier_version_left_it(project, run, pid, kind):
             details = json.loads(found[0] or "{}")
             for key in ("needsReview", "blockOnUndo", "returnedFor", "previousDecision", "legacyHeld", "decisionSeq"):
                 details.pop(key, None)
+            details["needsReview"] = False   # every version wrote this one: evidence without it cannot be read (R7-1)
             db.execute("update evidence set details=? where pid=?", (json.dumps(details), pid))
 
 
