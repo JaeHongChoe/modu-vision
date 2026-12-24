@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { keys, type Dataset } from '../../api';
 import { AssistEditor } from './AssistEditor';
 import { useAssistLeave } from './useAssistLeave';
-import { LINE_STAYS_MS, useDrawnEarly, useRefusedDrag } from './useDrawnEarly';
+import { useDrawnEarly, useRefusedDrag } from './useDrawnEarly';
 import { photoWork as W } from '../../messages.photowork';
 import { DraftBar, DraftShortcut, DraftOverlay, draftKeyRows, useLabelDrafts } from './LabelDrafts';
 import type { LabelDraft } from '../../api/labelDrafts';
@@ -215,13 +215,6 @@ export function DetectionEditor({
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
   const image = useStagePhoto(photo?.id, renditions.base, !assisting && !photo?.inputIssue);
-  /** 확인을 누른 버린 변경의 문장. 잠시 자리를 지켜, 두 번째 누름이 그 아래 단추에 닿지 않게 한다. */
-  const [leaving, setLeaving] = useState<string | null>(null);
-  useEffect(() => {
-    if (leaving === null) return;
-    const timer = setTimeout(() => setLeaving(null), LINE_STAYS_MS);
-    return () => clearTimeout(timer);
-  }, [leaving]);
   const [draftPhoto, setDraftPhoto] = useState<string | null>(null);
   const separateDrafts = !!photo && draftPhoto === photo.id && panels.side !== 'closed';
   const confirmRules = useRef<ConfirmRules>(null!);
@@ -301,7 +294,19 @@ export function DetectionEditor({
         : missingReview && !assisting && !review.query.isError
           ? 'prelabel'
           : null;
-  const drawnEarly = useDrawnEarly();
+  /** 아래의 문장 옆에, 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다는 문장: 이 사진이 열려 있는 동안만 보인다. */
+  const lostHere = photo && edits.lostIn(photo.id) ? photo.id : null;
+  const drawnEarly = useDrawnEarly(
+    photo?.id,
+    lostHere
+      ? {
+          photoId: lostHere,
+          text: L.storedDropped,
+          seen: () => edits.seenLost(lostHere),
+        }
+      : null,
+  );
+  const droppedLine = drawnEarly.line;
   /** 옆 칸이 말하는 이유. 접으면 말하는 곳이 없어, 끈 때 알림으로 말한다. */
   const foldedCause: FoldedCause | null =
     panels.side !== 'closed' || saidElsewhere || early || assisting
@@ -897,25 +902,6 @@ export function DetectionEditor({
       }}
     />
   );
-  /** 다른 사람이 바꾼 사진에서 저장된 박스를 고친 내용을 버렸다: 이 사진이 열려 있는 동안, 확인을 누를 때까지 보인다. */
-  const droppedLine =
-    edits.lostIn(photo.id) || leaving === photo.id ? (
-      <div key={photo.id} className="stored-dropped" data-keep-clear role="alert">
-        <span>{L.storedDropped}</span>
-        <Button
-          size="sm"
-          disabled={!edits.lostIn(photo.id)}
-          onClick={() => {
-            edits.seenLost(photo.id);
-            setLeaving(photo.id);
-          }}
-        >
-          {S.dismissConflict}
-        </Button>
-      </div>
-    ) : (
-      drawnEarly.line
-    );
   return (
     <>
       <BoxExitGuard edits={edits} />
@@ -1225,7 +1211,7 @@ export function DetectionEditor({
                       review={review}
                       boxes={boxes}
                       onConfirm={() => confirmProposals(review.confirm)}
-                      lineOpen={Boolean(droppedLine)}
+                      line={droppedLine && drawnEarly.turn}
                     />
                   )}
                   {review.batch && drafts.enabled && (

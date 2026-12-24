@@ -70,6 +70,13 @@ export const labelEdit = {
   /** 받지 않는 동안 그린 것. 확인을 누를 때까지 보인다. */
   drawnEarly: (photo: number, cause: EarlyCause, area: boolean) =>
     `${num(photo)}번 사진${EARLY[cause]} 동안 ${area ? '그린 영역은' : '그리거나 옮긴 박스는'} 반영하지 않았습니다. 다시 하십시오.`,
+  /** 그 앞에 버렸고 아직 확인하지 않은 사진. 많으면 번호 몇 개와 나머지 장수를 적는다. */
+  drawnEarlier: (photos: readonly number[], more: number) =>
+    `앞서 ${
+      photos.length + more === 1
+        ? `${num(photos[0])}번 사진`
+        : `사진 ${num(photos.length + more)}장(${photos.map(num).join(', ')}번${more ? ` 외 ${num(more)}장` : ''})`
+    }에 표시한 것도 반영하지 않았습니다.`,
   foldedDrag: {
     editing:
       '사전 박스를 수정하는 중에는 다른 박스를 그리거나 옮길 수 없습니다. Enter로 채택하거나 Esc로 취소한 뒤 하십시오.',

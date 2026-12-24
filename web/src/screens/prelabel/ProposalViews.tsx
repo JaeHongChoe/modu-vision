@@ -118,21 +118,21 @@ export function ProposalSide({
   review,
   boxes,
   onConfirm,
-  lineOpen,
+  line,
 }: {
   review: Review;
   boxes: readonly Box[];
   /** 확인 단추: 편집기가 저장하고 다음 사진을 연다 (C와 같다) */
   onConfirm: () => void;
-  /** 버린 변경의 문장이 옆 칸 아래쪽에 있다 */
-  lineOpen: boolean;
+  /** 옆 칸 아래쪽에 있는 버린 변경의 문장. 바뀔 때마다 다른 수이고, 없으면 null이다. */
+  line: number | null;
 }) {
   const { photoId, enabled, batch, view, selected } = review;
   const anchor = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const started = useRef<string | undefined>(undefined);
   const opened = useRef<string | undefined>(undefined);
-  const covered = useRef(false);
+  const covered = useRef<number | null>(null);
   const decided = batch && !review.ordered.length ? `${batch.jobId}:${photoId}` : undefined;
   // 사진마다 옆 칸을 맨 위에서 시작하고, 사진에서 고른 사전 박스의 줄은 늘 옆 칸 안에 보인다.
   useLayoutEffect(() => {
@@ -145,11 +145,11 @@ export function ProposalSide({
     reveal(list.current, row);
     reveal(side, row, 1);
     // 남은 사전 박스가 없는 사진을 열면 확인 단추나 답이 바로 보이게 한다.
-    if (decided && (opened.current !== decided || (lineOpen && !covered.current)))
+    if (decided && (opened.current !== decided || (line !== null && line !== covered.current)))
       reveal(side, side?.querySelector<HTMLElement>('.proposal-slot'), BELOW_SLOT);
     opened.current = decided;
-    covered.current = lineOpen;
-  }, [photoId, enabled, selected, batch?.jobId, decided, lineOpen]);
+    covered.current = line;
+  }, [photoId, enabled, selected, batch?.jobId, decided, line]);
   return (
     <>
       <span ref={anchor} hidden />

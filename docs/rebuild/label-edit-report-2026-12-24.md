@@ -810,7 +810,7 @@ Where the two branches disagreed, each settled so that less is stored without a 
 | --- | --- |
 | What happens after a confirmation | Both C and the button open the next photo and say what was stored, as on photos without pre-drawn boxes |
 | C on a photo that is already confirmed | Nothing is sent again. With the side column folded one line answers |
-| The page shows boxes and the server has none, or the other way round | Nothing is stored; the page reads again and says that they differ |
+| The page shows boxes and the server has none, or the other way round | Nothing is stored; the page reads again and says that they differ. Since section 17 the same holds when the number is equal and the state is another one |
 | "Shown long enough" | One constant, `MIN_DWELL_MS` (0.4 s), also for the drawer 초안 한꺼번에 확인, which had 0.3 s |
 | A box still being drawn | The proposals' confirmation is refused as well |
 | C on a photo with a batch | One binding, in the editor; the hook's own key and its notice are gone |
@@ -830,7 +830,7 @@ From the investigation in `label-box-arrival-2026-12-24.md`. The tests were take
 `putSaved` in `web/src/api/hooks.ts`, for boxes and for areas. I looked for an order that it does not cover:
 
 - The other writers of the list (accepting a draft, a proposal of the assist tool, a decision about pre-drawn boxes) put their answer in and read the list again at once. That new read ends the old one, so an old list cannot arrive after them.
-- **One order is not covered.** A save is on its way and its answer is slow; another person saves the same photo after it; the page reads the list, gets that newer state, and then the slow answer puts the older state on the screen. Nothing the person drew is lost: the next save is refused by its revision and goes the way of any change by another person. I left it.
+- **One order is not covered.** A save is on its way and its answer is slow; another person saves the same photo after it; the page reads the list, gets that newer state, and then the slow answer puts the older state on the screen. Nothing the person drew is lost: the next save is refused by its revision and goes the way of any change by another person. I left it. On a photo with pre-drawn boxes a confirmation in that moment stored the newer state, which the person had not seen; section 17 (R1) refuses it.
 
 ### Changed in the patch, and why
 
@@ -859,7 +859,7 @@ Seen failing on the development server: with the old `hooks.ts` both tests of th
 | | 1366x768 | 1920x1080 |
 | --- | --- | --- |
 | Box editor, side column open | The line lies on the lower edge of the column. It covers the help sentence, 회전 박스와 머리 방향 and 키보드 사용법 보기, all reached by scrolling. 박스 추가, 불량 없음, the box list of a photo without boxes and the save line are free | In its own place; covers nothing |
-| Photo with four refused pre-drawn boxes | Under the confirm button, three lines of text; covers nothing the person needs for the decision | not looked at |
+| Photo with four refused pre-drawn boxes | Under the confirm button, three lines of text; covers nothing the person needs for the decision | Seen by the examiner, not by me: the line covers 새 박스 모양, + 박스 추가 and 불량 없음 |
 | Area editor, side column open | In its own place under the save line; covers nothing. The export part moves down | the same |
 | Area editor, side column folded | Its own row between the buttons and the mask tools; the photo is 40 px lower while it is there | its own row; the mask tools, which stand in the first row at this width, have a row of their own meanwhile |
 | Assist tool, both editors | High in the column, whole; covers nothing | the same |
@@ -889,3 +889,31 @@ A drag that the person ends by going to another photo with a key, or by a second
 - Two in `proposal-boxes`: the spec pressed C within 0.4 s of the photo, and the page answered as it should. The spec waits now.
 
 **Not run:** `web/e2e-team`, the other specs of `web/e2e-http` and the rest of the backend suite. The assist tool was not run on a GPU. `label-timing` measures only on request, so it has no test in the hosted run. After a refused drag in a photo whose pre-drawn boxes are still loading, and during an export, the sentence is built but has no test.
+
+## 17. The three repairs after the examination of `13f750902`, and two suggestions
+
+| Point | What the page does now | Commit | Test |
+| --- | --- | --- | --- |
+| R1 | A confirmation of a photo with pre-drawn boxes is stored only when the page and the review have the same revision of the photo. Otherwise nothing is stored, the page reads again and says why | `58c68ad2d` | `proposal-boxes.spec.ts`: another person moved the box; another person changed only its kind; the slow answer of an own save |
+| R2 | When a new proposal comes, the sentence about the void one ends. The kinds that the new one would replace are named, and going on accepts it | `f12fe0d2d` | `assist-orders.spec.ts`: "거둔 뒤 새로 온 제안" (area editor) |
+| R3 | That sentence ends when the tool is switched off, not when it is switched on | `f12fe0d2d` | `assist-orders.spec.ts`: "다시 켜면 앞 제안을 거두었다고 말한다" |
+| S1 | With the side column folded, a drag refused because a pre-drawn box is being edited, or because the pre-drawn boxes could not be loaded, gets a passing notice with the reason. With the column open the reason stands there and no notice comes | `58c68ad2d` | `proposal-boxes.spec.ts`: "편집 칸을 접은 채 끈 박스", both sizes |
+| S2 | Over the photo only the button of a notice takes presses; a drag that begins on its text draws a box | `6bf7b4e8b` | `label-box-arrival.spec.ts`: the box test and "단추만 누름을 받는다", both sizes |
+
+`d0a75e199` moves two comments. All new tests, and the box test with the added part, failed on the development server with the repairs taken out.
+
+**The fake server** (`web/src/api/fake/prelabel.ts`) counted the revision of a photo with pre-drawn boxes apart from the list's. The real server has one. The fake now uses the list's too; without that R1 would refuse confirmations in `web/e2e` that the real server takes.
+
+**S2 is a rule of this branch alone** (`editor.css`, said in its comment); `Toast.tsx` of `fx-stage-1` replaces it at the merge. It applies where the notice lies over the photo: beside the line in the side column, and with the column folded. It does not apply over the open column or while the assist tool is on: there a press through the notice would reach buttons that cannot be seen.
+
+**Left as it is.** After R1 has refused, a second press of C confirms the newer boxes as soon as they are on the page. The 0.4 s are counted from the photo, not from the change of its boxes.
+
+**The look**, at 1366x768 and 1920x1080, folded and open: the notice of S1 is one line at the lower right, whole, over the lower edge of the photo and the empty end of the folded column. When the person then opens the column, the notice stays over its lower part until its time is over; the button 사전 박스 다시 불러오기 is free at both sizes.
+
+| What was run, on `d0a75e199` | Where | Result |
+| --- | --- | --- |
+| Lint, type check, unit tests, build | hosted, run 51564364138 | passed |
+| `web/e2e-http`: proposal-boxes, assist-orders, prelabel, label-box-arrival | hosted, run 51566376328 | 62 passed |
+| `web/e2e`: prelabel, assist, label-drafts | hosted, run 51569494017 | 24 passed |
+
+No server file changed, so the backend was not run again.

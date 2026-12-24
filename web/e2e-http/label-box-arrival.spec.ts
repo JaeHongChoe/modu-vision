@@ -18,10 +18,13 @@ function gate() {
   return { opened, open };
 }
 
-async function detection(page: Page, name: string) {
+async function detection(page: Page, name: string, count = 2) {
   const { id } = await api<{ id: string }>('/projects', { task: 'detection', name });
   await api(`/projects/${id}/labels`, { name: '패드' });
-  const files = [0, 1].map((i) => ({ name: `pad-0${i}.png`, ...padPhoto(i) }));
+  const files = Array.from({ length: count }, (_, i) => ({
+    name: `pad-0${i}.png`,
+    ...padPhoto(i),
+  }));
   await upload(id, files);
   await page.addInitScript((p) => localStorage.setItem(`mv.drafts.auto.${p}`, 'off'), id);
   const ids = (await photosOf(id)).map((p) => p.id);
@@ -301,6 +304,7 @@ async function areas(page: Page, name: string) {
 
 /** 확인을 누르면 문장은 0.5초 동안 자리를 지키며 둘째 누름을 받고, 그 뒤에 사라진다. */
 async function dismiss(page: Page) {
+  await expect(okOf(page)).toBeEnabled();
   const b = (await okOf(page).boundingBox())!;
   const at = [b.x + b.width / 2, b.y + b.height / 2] as const;
   await page.mouse.click(...at);
@@ -314,12 +318,6 @@ async function dismiss(page: Page) {
   ).toBe(true);
   await page.mouse.click(...at);
   await expect(lineOf(page)).toHaveCount(0);
-}
-
-/** 다음 문장이 있는 때: 첫 문장만 물린다. */
-async function dismissFirst(page: Page) {
-  await okOf(page).click();
-  await expect(okOf(page)).toBeDisabled();
 }
 
 /** 사진 위의 알림은 단추만 누름을 받는다: 글자 위에서 끌어도 그 아래의 사진에 박스가 그려진다. */
@@ -419,7 +417,7 @@ for (const size of SIZES) {
     await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
   });
 
-  test(`${size.width}x${size.height} › 영역: 사진을 불러오거나 앞 영역을 저장하는 동안 그린 것을 받지 않은 이유를 차례로 말한다`, async ({
+  test(`${size.width}x${size.height} › 영역: 사진을 불러오거나 앞 영역을 저장하는 동안 그린 것을 받지 않은 이유를 그때마다 말한다`, async ({
     page,
   }) => {
     await page.setViewportSize(size);
@@ -466,12 +464,10 @@ for (const size of SIZES) {
       save.open();
     }
     await expect(saveLine(page)).toContainText('저장됨');
-    await expect(lineOf(page)).toContainText('2번 사진을 불러오는 동안');
-    await dismissFirst(page);
+    // 확인을 누르지 않았어도 방금 버린 까닭을 말한다.
     await expect(lineOf(page)).toContainText(
       '2번 사진에서 앞 작업을 저장하는 동안 그린 영역은 반영하지 않았습니다.',
     );
-    await expect(okOf(page)).toBeEnabled();
     await dismiss(page);
     expect((await photosOf(id))[1]!.maskClasses).toEqual(['얼룩']);
   });
@@ -515,6 +511,126 @@ for (const size of SIZES) {
       await dismiss(page);
     });
 }
+
+for (const size of SIZES)
+  test(`${size.width}x${size.height} › 확인을 누르지 않은 문장이 있어도 방금 버린 박스의 사진을 곧바로 말하고, 읽지 못한 문장은 확인하지 않는다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const { id, ids, files } = await detection(page, '이어서 버린 박스', 9);
+    const photo = gate();
+    for (const held of ids.slice(1)) await holdPhoto(page, held, photo.opened);
+    const pad = files[0]!.pads[0]!;
+    /** 다음 사진으로 가서, 사진이 나오기 전에 끈다 */
+    const drop = async (number: number) => {
+      await page.keyboard.press(']');
+      await expect(page.getByText(`${number} / 9`, { exact: true })).toBeVisible();
+      await expect(stageOf(page)).toHaveAttribute('aria-busy', 'true');
+      await drag(page, pad);
+    };
+    const newest = (number: number) =>
+      `${number}번 사진을 불러오는 동안 그리거나 옮긴 박스는 반영하지 않았습니다. 다시 하십시오.`;
+    const earlier = (photos: string) => ` 앞서 ${photos}에 표시한 것도 반영하지 않았습니다.`;
+    const text = lineOf(page).locator('span');
+    const center = async () => {
+      const b = (await okOf(page).boundingBox())!;
+      return [b.x + b.width / 2, b.y + b.height / 2] as const;
+    };
+    try {
+      await page.goto(`/p/${id}/data`);
+      await expect(stageOf(page)).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+      await drop(2);
+      await expect(text).toHaveText(newest(2));
+      await expect(okOf(page)).toBeEnabled();
+      await drop(3);
+      await expect(text).toHaveText(newest(3) + earlier('2번 사진'));
+      // 문장이 방금 바뀌었다: 이어지는 누름은 아무것도 확인하지 않는다.
+      await expect(lineOf(page)).toHaveAttribute('data-fresh', 'true');
+      await page.mouse.click(...(await center()));
+      await expect(okOf(page)).toBeEnabled();
+      await expect(text).toHaveText(newest(3) + earlier('2번 사진'));
+      await drop(4);
+      await expect(text).toHaveText(newest(4) + earlier('사진 2장(2, 3번)'));
+      for (const n of [5, 6, 7, 8, 9]) await drop(n);
+      await expect(text).toHaveText(newest(9) + earlier('사진 7장(4, 5, 6, 7, 8번 외 2장)'));
+      await look(page, 'dropped-many-fresh');
+      await expect(okOf(page)).toBeEnabled();
+      await page.waitForTimeout(1100);
+      await look(page, 'dropped-many');
+      // 문장은 사진과, 이 사진을 다루는 단추를 가리지 않는다.
+      const free = async () => {
+        const l = (await lineOf(page).boundingBox())!;
+        await expect(okOf(page)).toBeInViewport({ ratio: 1 });
+        for (const target of [
+          page.locator('.det-main .zs'),
+          page.getByRole('button', { name: '+ 박스 추가' }),
+          page.getByRole('button', { name: /^불량 없음/ }),
+        ]) {
+          if (!(await target.count())) continue;
+          const t = (await target.boundingBox())!;
+          expect(
+            t.x + t.width <= l.x ||
+              l.x + l.width <= t.x ||
+              t.y + t.height <= l.y ||
+              l.y + l.height <= t.y,
+          ).toBe(true);
+        }
+      };
+      await free();
+      await page.getByRole('button', { name: '편집 칸 접기' }).click();
+      await free();
+      await look(page, 'dropped-many-folded');
+      await page.getByRole('button', { name: '편집 칸 펼치기' }).click();
+      // 장수로만 적은 사진은 확인을 누른 뒤에 번호로 말한다. 그 뒤에는 남은 것이 없다.
+      await okOf(page).click();
+      await expect(text).toHaveText(newest(3) + earlier('2번 사진'));
+      await dismiss(page);
+    } finally {
+      photo.open();
+    }
+    await expect(stageOf(page)).toHaveAttribute('aria-busy', 'false');
+    await page.waitForTimeout(700);
+    await expect(lineOf(page)).toHaveCount(0);
+  });
+
+test('다른 사람이 바꾼 사진의 문장이 있어도 방금 버린 박스를 곧바로 말하고, 한 번의 확인으로 둘 다 물린다', async ({
+  page,
+}) => {
+  const { id, ids, files } = await detection(page, '문장 두 개');
+  const { revision } = (await photosOf(id))[1]!;
+  await page.goto(`/p/${id}/data`);
+  await expect(stageOf(page)).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+  await page.evaluate(
+    ([key, value]) => localStorage.setItem(key!, value!),
+    [
+      `mv-box-keep:${id}/${ids[1]}`,
+      JSON.stringify({ boxes: [], stored: [], reviewed: false, revision, lost: true }),
+    ],
+  );
+  const photo = gate();
+  await holdPhoto(page, ids[1]!, photo.opened);
+  const other =
+    '그 사이 다른 사람이 이 사진을 바꿔, 저장된 박스를 고친 내용은 반영하지 않았습니다.';
+  const early = '2번 사진을 불러오는 동안 그리거나 옮긴 박스는 반영하지 않았습니다. 다시 하십시오.';
+  const text = lineOf(page).locator('span');
+  try {
+    await page.reload();
+    await expect(page.locator('.det-main .stage')).toBeVisible({ timeout: 30_000 });
+    if (await page.getByText('1 / 2', { exact: true }).isVisible()) await page.keyboard.press(']');
+    await expect(page.getByText('2 / 2', { exact: true })).toBeVisible();
+    await expect(text).toHaveText(other);
+    await drag(page, files[1]!.pads[0]!);
+    await expect(text).toHaveText(`${early} ${other}`);
+    await dismiss(page);
+  } finally {
+    photo.open();
+  }
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage).filter((k) => k.startsWith('mv-box-keep:')),
+    ),
+  ).toEqual([]);
+});
 
 test('영역: 저장하는 동안 다시 읽은 목록이 늦게 와도 저장한 영역은 그대로이고 다음 저장도 받는다', async ({
   page,

@@ -311,6 +311,12 @@
   background: var(--surface);
   font-size: var(--fs-sm);
   color: var(--fail);
+  transition: background-color 1s;
+}
+/* 방금 바뀐 문장: 새로 버린 것이 있다는 표시 */
+.det .stored-dropped[data-fresh] {
+  background: var(--fail-bg);
+  transition: none;
 }
 /* 지나가는 알림이 문장과 그 확인 단추를 가리지 않도록, 문장이 있는 동안에는 옆 칸(340px)의 왼쪽인 사진 위에 띄운다.
    보조 도구가 켜져 있으면 문장은 옆 칸의 위쪽에 있고, 사진 아래에 채택·제외 단추가 있어 옮기지 않는다. */

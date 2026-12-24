@@ -730,6 +730,8 @@ test('버린 변경의 확인을 이어서 두 번 눌러도 둘째 누름은 �
       Object.entries(localStorage).find(([k]) => k.startsWith('mv-box-keep:'))!,
     );
     const button = dropped(page).getByRole('button', { name: '확인', exact: true });
+    // 방금 나온 문장은 읽을 시간이 지난 뒤에 확인을 받는다.
+    await expect(button).toBeEnabled();
     const r = await rect(button);
     const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
     await page.mouse.click(x, y);
