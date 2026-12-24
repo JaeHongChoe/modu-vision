@@ -318,9 +318,12 @@ def test_only_pending_proposals_fill_the_review_pages(server):
     assert api.get(base + "/photos", params={"photoId": ""}).status_code == 422
 
 
+SAID_AT = "2026-01-02T00:00:00+00:00"   # with its offset, as every version writes a time
+
+
 def said_good(pid):
     """The history of a person's pass as every version writes it: without one nobody signed the pass, and it is held."""
-    return [dict(event="decision", pid=pid, revision=1, actor="operator", at="2026-01-02T00:00:00+00:00",
+    return [dict(event="decision", pid=pid, revision=1, actor="operator", at=SAID_AT,
                  decision="OK", previous=None)]
 
 
@@ -344,7 +347,7 @@ def test_proposals_and_holdouts_are_bound_to_the_displayed_review(server):
             (root / str(i)).write_bytes(data)
             db.execute("insert into photos values(?, ?, ?, 'OK','operator','2026-01-02')",
                        (i, f"{i}.png", json.dumps({"verdict": "REVIEW"})))
-            db.execute(acted, (i, 1, None, "OK", "2026-01-02"))
+            db.execute(acted, (i, 1, None, "OK", SAID_AT))
             decision_records.save(ledger, dict(decisionId=did, time="2026-01-01", source="run", name=f"{i}.png",
                                                photoHash=hashlib.sha256(data).hexdigest(), verdict="합격", humanVerdict="OK",
                                                overrideHistory=said_good(i)))

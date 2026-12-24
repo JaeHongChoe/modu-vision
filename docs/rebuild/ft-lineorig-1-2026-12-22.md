@@ -688,7 +688,7 @@ read-only. Nothing is written except by ``mark_image_writes``, and every stateme
 
 ### 준비만 바뀐 시험
 
-`test_v2_field_learning.py`의 `test_proposals_and_holdouts_are_bound_to_the_displayed_review`와 `test_trial_proposals_keep_their_origin_and_compare_before_a_pass_hold`는 손으로 적은 사람의 합격에 이력이 없었습니다. 모든 버전이 적는 이력을 넣었습니다. 확인은 그대로입니다.
+`test_v2_field_learning.py`의 `test_proposals_and_holdouts_are_bound_to_the_displayed_review`와 `test_trial_proposals_keep_their_origin_and_compare_before_a_pass_hold`는 손으로 적은 사람의 합격에 이력이 없었습니다. 모든 버전이 적는 이력을 넣었습니다. 앞의 시험은 검사 파일의 판정 시각에도 시간대를 붙였습니다. 대조할 때 원장의 기록을 그 파일에서 다시 쓰기 때문입니다. 확인은 그대로입니다.
 
 ### 돌린 시험
 
