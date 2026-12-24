@@ -20,6 +20,7 @@ import pytest
 
 from backend import team_restore
 from backend.api.v2 import decision_records, inspection, notice_follow, restored_passes
+from backend.api.v2.errors import ApiV2Error
 from backend.team_server import make_app
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_api_v2 import png
@@ -39,10 +40,10 @@ from backend.tests.test_restore_followup import (  # noqa: F401  (fixtures)
 from backend.tests.test_review_verdict_fixes_2026_12_18 import other_photo
 from backend.tests.test_team_restore_photos import replace_member
 from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401  (fixture)
-from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent, second_person
+from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent, second_item, second_person
 
-SENTENCE = ("복원 전의 사진 1건이 지금은 합격이나 분류 결과로 읽히지만 통보를 보류했습니다. 백업 뒤에 원래 서버가 이 부품을 "
-            "불합격이나 다른 종류로 통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
+SENTENCE = ("복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 1건이 합격이나 분류 결과로 읽히지만 통보를 보류했습니다. "
+            "백업 뒤에 원래 서버가 이 부품을 불합격이나 다른 종류로 통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
 
 
 @pytest.fixture
@@ -93,6 +94,10 @@ def numbered(case):
 
 def held(case):
     return case.api.get(case.base + "/operations-status").raise_for_status().json()["restoredPasses"]
+
+
+def held_names(case):
+    return sorted(item["name"] for item in held(case)["items"])
 
 
 def is_held(case, name="part.png"):
@@ -278,6 +283,55 @@ def test_an_agreement_ends_the_hold_only_while_it_stands(case):
     is_held(case)
 
 
+def test_an_agreement_that_was_not_stored_releases_nothing(case, monkeypatch):
+    """A step between the notice of the agreement and its commit fails (a full disk, an inspection that is compared)."""
+    passed_by_a_person(case)
+    announced(case)
+    backed_up(case)
+    rejected_since(case)
+    before = restored(case)
+    percent(case.api, case.base, 100)
+    drain(case)
+
+    def fails(*args, **kwargs):
+        raise ApiV2Error(503, "not_now", "stopped")
+
+    item = second_item(case.other, case.base, case.run)
+    case.other.post(case.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    with monkeypatch.context() as broken:
+        broken.setattr(inspection, "answer_place", fails)
+        answer = case.other.post(case.base + "/review/actions", json=dict(item=item, action="decide", verdict="OK", visibleMs=600))
+    assert answer.status_code == 503, answer.text
+    drain(case)
+    assert PASS not in since(case, before)
+    percent(case.api, case.base, 0)
+    drain(case)
+    assert PASS not in since(case, before)
+    is_held(case)
+
+
+@pytest.mark.parametrize("of_the_backup", (True, False), ids=("restored", "ordinary"))
+def test_an_agreement_that_is_stored_is_told_once(of_the_backup, case):
+    before = 0
+    if of_the_backup:
+        passed_by_a_person(case)
+        announced(case)
+        backed_up(case)
+        before = restored(case)
+        percent(case.api, case.base, 100)
+    else:
+        percent(case.api, case.base, 100)
+        passed_by_a_person(case)
+    drain(case)
+    assert since(case, before) == [REVIEW]
+    second_person(case.other, case.base, case.run)
+    with decision_records.connection(case.receiver.directory) as db:
+        queued, = db.execute("select count(*) from mes.outbox").fetchone()
+    drain(case)
+    assert since(case, before) == [REVIEW, PASS]
+    assert of_the_backup or queued == 1, "an ordinary agreement queues no second notice"
+
+
 def test_what_a_person_said_on_a_line_record_ends_the_hold_only_while_it_stands(case):
     passed_by_a_person(case)
     backed_up(case)
@@ -380,10 +434,11 @@ def live(reviewers, monkeypatch, tmp_path_factory):  # noqa: F811
     monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
     made = Live(reviewers, monkeypatch)
     made.folder, made.inbox = tmp_path_factory.mktemp("elsewhere"), tmp_path_factory.mktemp("inbox")
+    made.other_inbox = tmp_path_factory.mktemp("other-inbox")
     config = made.folder / "folders.json"
-    config.write_text(json.dumps({"input": {"cam": str(made.inbox)}, "output": {}}), encoding="utf-8")
+    config.write_text(json.dumps({"input": {"cam": str(made.inbox), "cam2": str(made.other_inbox)}, "output": {}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
-    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(made.inbox))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", os.pathsep.join((str(made.inbox), str(made.other_inbox))))
     monkeypatch.setattr(inspection, "load_watch_model", lambda request, project, recipe: object())
     stand._STORED_EVALUATION_PASSES["on"] = True
     made.busy, made.free = threading.Event(), threading.Event()
@@ -409,6 +464,12 @@ def resumed(live):
     before = restored(live)
     answer = live.api.post(live.run + "/watch/resume")
     assert answer.status_code == 200, answer.text
+
+    def looked():
+        with decision_records.connection(live.receiver.directory) as db:
+            return db.execute("select 1 from mes.restored_folders").fetchone()
+
+    until(looked)   # what arrives from now on is new
     return before
 
 
@@ -453,45 +514,107 @@ def test_a_photo_that_arrives_after_the_restore_gets_a_number_the_original_serve
     assert live.api.get(live.run).json()["processed"] == 3
 
 
-def test_a_file_that_is_older_than_the_restore_waits_for_a_person_in_a_resumed_inspection(live):
+def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_arrives_later_does_not(live):
+    """``second.png`` stayed in the folder, ``between.png`` came after the restore: the original server can have judged both.
+    The folder is copied to the new machine before the first start, so every file there is newer than the restore."""
     live.arrives("first.png", 1, 1)
     backed_up(live)
     live.arrives("second.png", 2, 2)
-    live.rejected_by_a_person()   # and the file stays in the input folder
-    live.ends()
-    before = resumed(live)
-    until(lambda: any(row["name"] == "second.png" and row["result"] for row in live.photos()))
-    live.number, = [row["id"] for row in live.photos() if row["name"] == "second.png"]
-    live.record_id = live.id
-    drain(live)
-    assert live.number == 10_000_002 and since(live, before) == []
-    is_held(live, "second.png")
-    again = live.id
-    live.arrives("other.png", 3, 10_000_003)
-    assert since(live, before) == [PASS], "a file that came after the restore"
-    assert [item["decisionId"] for item in held(live)["items"]] == [again]
-    live.number = 10_000_002
     live.rejected_by_a_person()
-    assert since(live, before) == [REJECT] and held(live) is None
+    live.ends()
+    before = restored(live)
+    (live.inbox / "between.png").write_bytes(png(dot=3))
+    kept = {path.name: path.read_bytes() for path in live.inbox.iterdir()}
+    for name, data in kept.items():
+        (live.inbox / name).unlink()
+        (live.inbox / name).write_bytes(data)
+    live.api.post(live.run + "/watch/resume").raise_for_status()
+    until(lambda: {row["name"] for row in live.photos() if row["result"]} == {"first.png", "second.png", "between.png"})
+    drain(live)
+    ids = {row["name"]: row["id"] for row in live.photos()}
+    assert min(ids["second.png"], ids["between.png"]) > 10_000_000
+    assert held_names(live) == ["between.png", "second.png"]
+    assert not [n for n in live.receiver.sent[before:] if n.get("verdict") == PASS]
+    live.arrives("other.png", 4, max(ids.values()) + 1)
+    assert since(live, before) == [PASS], "a file that came after the first look"
+    live.number = ids["second.png"]
+    live.rejected_by_a_person()
+    assert since(live, before) == [REJECT] and held_names(live) == ["between.png"]
 
 
-def test_a_file_that_is_older_than_the_restore_waits_for_a_person_in_an_inspection_of_the_folder(live):
+def test_each_folder_is_held_once_and_in_every_later_inspection_of_it(live):
+    """The second folder is looked into for the first time when the first one has been in use for long."""
     live.arrives("first.png", 1, 1)
     live.ends()
     backed_up(live)
     before = restored(live)
-    (live.inbox / "second.png").write_bytes(png(dot=2))
-    started = live.api.post(live.base + "/models/model/inspections/folder", json=dict(folder="cam"))
-    assert started.status_code == 202, started.text
-    live.run = f"{live.base}/inspections/{started.json()['id']}"
-    terminal(live.api, live.run)
-    drain(live)
-    assert [row["name"] for row in live.photos()] == ["first.png", "second.png"]
-    live.number = 1
-    assert since(live, before) == []
-    is_held(live, "first.png")
-    live.number = 2
-    assert since(live, before) == [PASS]
+
+    def inspected(folder):
+        started = live.api.post(live.base + "/models/model/inspections/folder", json=dict(folder=folder))
+        assert started.status_code == 202, started.text
+        live.run = f"{live.base}/inspections/{started.json()['id']}"
+        terminal(live.api, live.run)
+        drain(live)
+        verdicts = {}
+        for row in live.photos():
+            live.number = row["id"]
+            verdicts[row["name"]] = since(live, before)
+        return verdicts
+
+    assert inspected("cam") == {"first.png": []}
+    (live.other_inbox / "lay.png").write_bytes(png(dot=5))
+    assert inspected("cam2") == {"lay.png": []}
+    assert held_names(live) == ["first.png", "lay.png"]
+    (live.other_inbox / "new.png").write_bytes(png(dot=6))
+    assert inspected("cam2") == {"lay.png": [], "new.png": [PASS]}
+    (live.inbox / "later.png").write_bytes(png(dot=7))
+    assert inspected("cam") == {"first.png": [], "later.png": [PASS]}
+
+
+def test_the_first_look_asks_no_clock_and_another_folder_under_the_name_is_a_new_one(two_projects, tmp_path):  # noqa: F811
+    source, pid, _, _ = two_projects
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"a")
+
+    def lying(root):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            with decision_records.connection(store_of(root, pid)) as db:
+                return restored_passes.lying(db, "cam", fd)
+        finally:
+            os.close(fd)
+
+    assert lying(source) == 0, "a project that was never restored"
+    team_restore.backup(source, tmp_path / "backup.tar.gz")
+    team_restore.restore(tmp_path / "restored", tmp_path / "backup.tar.gz")
+    first = lying(tmp_path / "restored")
+    assert first == max((folder / "a.png").stat().st_ctime_ns, folder.stat().st_ctime_ns)
+    time.sleep(.05)
+    (folder / "b.png").write_bytes(b"b")
+    assert lying(tmp_path / "restored") == first < (folder / "b.png").stat().st_ctime_ns
+    folder.rename(tmp_path / "away")
+    folder.mkdir()
+    (folder / "c.png").write_bytes(b"c")
+    assert lying(tmp_path / "restored") >= (folder / "c.png").stat().st_ctime_ns
+
+
+def test_an_inspection_whose_file_is_damaged_halfway_keeps_what_was_read(tmp_path):
+    path = tmp_path / "half" / "run.sqlite"
+    path.parent.mkdir()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
+        db.executemany("insert into photos(name) values(?)", (("x" * 400,) for _ in range(500)))
+        size, pages = db.execute("pragma page_size").fetchone()[0], db.execute("pragma page_count").fetchone()[0]
+    with path.open("r+b") as stream:
+        stream.seek(size * (pages // 2))
+        stream.write(b"\xff" * size)
+    with closing(sqlite3.connect(tmp_path / "ledger")) as db:
+        db.execute("create table decisions(id text primary key,at text,body text)")
+        restored_passes.mark(db, [path])
+        marked = [int(row[0].removeprefix("half-")) for row in db.execute("select id from restored_records")]
+        assert 0 < len(marked) < 500 and sorted(marked) == list(range(1, len(marked) + 1))
+        assert db.execute("select id,first from restored_runs").fetchall() == [("half", len(marked) + 1 + 10_000_000)]
 
 
 def test_a_second_restore_goes_on_above_the_numbers_of_the_first(live, tmp_path):

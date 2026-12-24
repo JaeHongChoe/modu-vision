@@ -341,7 +341,7 @@ def pending_rows(request, project, root, recipe, db, load_model):
         watch_schema(db)
         db.execute("create index if not exists pending_arrivals on arrivals(name) where done=0")
         db.execute("create index if not exists pending_photos on photos(id) where result is null")
-    loaded = False
+    loaded, lying = False, None if options and restored_passes.floor(db) else 0   # (``restored_passes.lying``)
     while True:
         pending = ("select photos.id,photos.name,snapshots.receivedAt from photos "
                    "left join snapshots on snapshots.pid=photos.id where result is null order by photos.id"
@@ -354,6 +354,9 @@ def pending_rows(request, project, root, recipe, db, load_model):
                 continue
             # A persisted batch belongs to the model that admitted it, including after a restart.
             if not db.execute(pending + " limit 1").fetchone():
+                if lying is None:   # before the model is loaded: what arrives meanwhile is new
+                    with registry.registered(request, "input", recipe["folder"]) as (_, fd):
+                        lying = restored_passes.lying(db, recipe["folder"], fd)
                 state = store.metadata(project)[0]
                 if watch_policy_changed(state, recipe):
                     model, revision = watch_designation(state)
@@ -392,11 +395,10 @@ def pending_rows(request, project, root, recipe, db, load_model):
                     loaded = True
                 from .lifecycle import check_space
                 check_space(root)
-                restored = restored_passes.restored_at(db)
 
                 def registered(pid, info):
-                    if info.st_ctime < restored:
-                        restored_passes.older(db, root.name, [pid])
+                    if lying is None or info.st_ctime_ns <= lying:
+                        restored_passes.wait_for_a_person(db, root.name, [pid])
 
                 with registry.registered(request, "input", recipe["folder"]) as (_, fd):
                     st = os.fstat(fd)
@@ -1298,15 +1300,15 @@ def _receive_folder(request, db, root, recipe, identity):
     """Publish one complete batch. No inference or visible photo rows before the final commit."""
     if db.execute("select 1 from photos limit 1").fetchone():
         raise RuntimeError("Folder intake already has committed photos")
-    published, older = 0, []
+    published, waiting = 0, []
     recipe.pop("stopReason", None)
     decision_records.attach(db, root.parent.parent)
-    restored = restored_passes.restored_at(db)
 
     def sources(fd):
+        lying = restored_passes.lying(db, recipe["folder"], fd)
         for number, (name, stream) in enumerate(folder_sources(fd), 1):
-            if os.fstat(stream.fileno()).st_ctime < restored:
-                older.append(number)
+            if lying is None or os.fstat(stream.fileno()).st_ctime_ns <= lying:
+                waiting.append(number)
             yield name, stream
 
     try:
@@ -1323,7 +1325,7 @@ def _receive_folder(request, db, root, recipe, identity):
                 (stage / str(number)).replace(root / str(number))
                 published = number
         db.execute("UPDATE run SET spec=?", (json.dumps(recipe),))
-        restored_passes.older(db, root.name, older)
+        restored_passes.wait_for_a_person(db, root.name, waiting)
         db.commit()
     except Exception as exc:
         db.rollback()

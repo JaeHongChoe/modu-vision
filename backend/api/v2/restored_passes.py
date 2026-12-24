@@ -13,17 +13,20 @@ timer, setting or start ends it. A record that is no pass any more is told as ev
 A live inspection of the backup that a person starts again goes on under its number, and the original server can have given
 its next photo numbers to other parts. So photos that arrive get numbers far above those of the backup (``first_photo``).
 
-A file that the original server judged after the backup can still lie in the input folder, and arrives here as a new photo. A
-photo from a file that is older than the restore is marked as well (``restored_at``, ``older``). The time of a file is the
-last change of its entry (``st_ctime``), which the machine that holds the folder sets: a camera with a wrong clock does not
-matter, one of that machine does. A file that was copied, renamed or given other rights since counts as new, and a photo that
-is uploaded or sent by the line has no such time.
+A file that the original server judged after the backup can still lie in the input folder, or be copied there, and arrives
+here as a new photo. So whatever lies in a folder when this server first looks into it for an inspection of the project waits
+for a person (``lying``, ``wait_for_a_person``), once for each folder. The first look keeps the latest change time
+(``st_ctime``) it finds there. A later one, or another inspection of the same folder, knows by it what lay there. Both times
+are set by the machine that holds the folder, so no clock is compared with another. A file that was copied, renamed or changed
+there later counts as new, and a photo that is uploaded or sent by the line lies in no folder.
 
 Beside the marks stands the lowest revision that a new notice gets (``floor``): the clock of this server can be behind the
 one the original server numbered its last notices with."""
 from __future__ import annotations
 
 import json
+import logging
+import os
 import sqlite3
 import time
 from contextlib import closing
@@ -34,8 +37,8 @@ from pydantic import BaseModel
 from . import record_recovery, verdicts
 
 HELD = "restored_pass_held"   # in the delivery record, and the reason in the overview
-MESSAGE = ("복원 전의 사진 {:,}건이 지금은 합격이나 분류 결과로 읽히지만 통보를 보류했습니다. 백업 뒤에 원래 서버가 이 부품을 "
-           "불합격이나 다른 종류로 통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
+MESSAGE = ("복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 {:,}건이 합격이나 분류 결과로 읽히지만 통보를 보류했습니다. "
+           "백업 뒤에 원래 서버가 이 부품을 불합격이나 다른 종류로 통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
 AHEAD = 48 * 3600 * 1000   # milliseconds between the restore and the revisions of its first notices
 PHOTOS_AHEAD = 10_000_000   # photo numbers between the last one of an inspection in the backup and its first one after the restore
 SHOWN = 20
@@ -47,7 +50,7 @@ class RestoredPass(BaseModel):
 
 
 class RestoredPasses(BaseModel):
-    """복원 전의 사진 가운데 합격이나 분류 결과로 읽히지만 통보를 보류한 것. 사람이 다시 판정하면 목록에서 빠진다."""
+    """복원 전의 사진과 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 가운데 합격이나 분류 결과로 읽히지만 통보를 보류한 것. 사람이 다시 판정하면 목록에서 빠진다."""
     count: int
     reason: Literal["restored_pass_held"] = "restored_pass_held"
     message: str
@@ -61,7 +64,8 @@ def schema(db, place="mes"):
                    held integer not null default 0, agreed integer not null default 0)""")
     db.execute(f"create table if not exists {place}.restored_revision(id integer primary key check(id=1), floor integer not null)")
     db.execute(f"create table if not exists {place}.restored_runs(id text primary key, first integer not null)")
-    db.execute(f"create table if not exists {place}.restored_at(id integer primary key check(id=1), at real not null)")
+    db.execute(f"""create table if not exists {place}.restored_folders(
+        folder text not null, inode text not null, latest integer not null, primary key(folder, inode))""")
 
 
 # ---------------------------------------------------------------- the restore (``team_restore``)
@@ -69,16 +73,19 @@ def schema(db, place="mes"):
 def mark(db, runs):
     """Mark every record of a restored ledger, which is ``main`` here, and set the lowest revision. ``runs``: the receipts of
     the project's inspections. Every photo of them is marked: one that has no readable record is written again from there, and
-    one that waited for the model can have been judged by the original server since, and rejected by a person."""
+    one that waited for the model can have been judged by the original server since, and rejected by a person. Of an
+    inspection whose file raises an error halfway, what was read before it is marked."""
     schema(db, "main")
     db.execute("delete from restored_records")
+    db.execute("delete from restored_folders")
     for identifier, body in db.execute("select id,body from decisions").fetchall():
         _add(db, identifier, _words((record_recovery.readable(body) or {}).get("overrideHistory")))
     for path in runs:
-        said = {}
+        photos, said = [], {}
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as run:
-                photos = run.execute("select id from photos").fetchall()
+                for row in run.execute("select id from photos order by id"):
+                    photos.append(row)
                 # A decision of an earlier version has no row of its own. It gets one, with this person and time, with the
                 # next act on the photo (``photo_history.carried_row``).
                 for pid, actor, at in run.execute("select id,reviewer,reviewedAt from photos where decision is not null"):
@@ -86,8 +93,9 @@ def mark(db, runs):
                 if run.execute("select 1 from sqlite_master where type='table' and name='decisions'").fetchone():
                     for pid, actor, at in run.execute("select pid,actor,at from decisions"):
                         said.setdefault(pid, set()).add((actor, at))
-        except sqlite3.DatabaseError:
-            continue   # nothing is written again from an inspection that cannot be read
+        except sqlite3.DatabaseError as exc:
+            logging.getLogger(__name__).warning("The inspection %s was read up to photo %s only (%s)", path.parent.name,
+                                                photos[-1][0] if photos else 0, type(exc).__name__)
         for pid, in photos:
             _add(db, f"{path.parent.name}-{pid}", said.get(pid, set()))
         # (A backup of a restored server on which no photo arrived yet: this one goes on above the numbers of that one.)
@@ -99,7 +107,6 @@ def mark(db, runs):
     before = db.execute("select floor from restored_revision").fetchone()
     lowest = max(int(time.time() * 1000), highest or 0, before[0] if before else 0) + AHEAD
     db.execute("insert or replace into restored_revision values(1,?)", (lowest,))
-    db.execute("insert or replace into restored_at values(1,?)", (time.time(),))
     return lowest
 
 
@@ -133,14 +140,38 @@ def first_photo(db, run):
     return row[0] if row else 1
 
 
-def restored_at(db):
-    """When this project was restored, in seconds of this server's clock. 0: never, and no file is older."""
-    row = db.execute("select at from mes.restored_at").fetchone()
-    return row[0] if row else 0
+def lying(db, folder, fd):
+    """The latest change time (nanoseconds) among what lay in this input folder when the project first looked into it after its
+    restore: a file up to it lay there. 0: the project was never restored. None: a part of the folder cannot be read, so nobody
+    knows, and the next look is the first one. Another folder under the same name is a new one (its file number)."""
+    if not floor(db):
+        return 0
+    key = folder, str(os.fstat(fd).st_ino)
+    row = db.execute("select latest from mes.restored_folders where folder=? and inode=?", key).fetchone()
+    if row:
+        return row[0]
+    latest = 0
+
+    def unreadable(error):
+        raise error
+
+    try:
+        for _, _, names, inner in os.fwalk(".", dir_fd=fd, follow_symlinks=False, onerror=unreadable):
+            latest = max(latest, os.fstat(inner).st_ctime_ns)
+            for name in names:
+                try:
+                    latest = max(latest, os.stat(name, dir_fd=inner, follow_symlinks=False).st_ctime_ns)
+                except FileNotFoundError:
+                    continue
+    except OSError:
+        return None
+    db.execute("insert or ignore into mes.restored_folders values(?,?,?)", (*key, latest))
+    db.commit()
+    return latest
 
 
-def older(db, run, numbers):
-    """These photos were registered from files that are older than the restore: a person decides before a pass is told."""
+def wait_for_a_person(db, run, numbers):
+    """These photos come from files that lay in the folder at the first look: a person decides before a pass is told."""
     db.executemany("insert or ignore into mes.restored_records(id,said) values(?,'[]')", ((f"{run}-{pid}",) for pid in numbers))
 
 
@@ -162,9 +193,13 @@ def waits(db, identifier, body):
     return not _words(new) - known
 
 
+def marked(db, identifier):
+    return db.execute("select 1 from mes.restored_records where id=?", (identifier,)).fetchone() is not None
+
+
 def agreement(db, identifier, agreed):
-    """A second person agreed to the decision of an inspected photo (``agreed``), or that agreement stands no more. It is
-    kept with the project's settings, so the record does not say it (``decision_records.announce``)."""
+    """A second person's agreement to the decision of an inspected photo is stored (``agreed``), or none stands. It is kept
+    with the project's settings, so the record does not say it (``decision_records.agreement_stored``, ``announce``)."""
     db.execute("update mes.restored_records set agreed=? where id=?", (int(agreed), identifier))
 
 

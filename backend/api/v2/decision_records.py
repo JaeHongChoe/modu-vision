@@ -1699,17 +1699,37 @@ def deliver(directory):
         return _deliver_one(directory)
 
 
-def announce(directory, identifier, *, agreed=False):
-    """Queue a decision whose shown verdict changed without a new record. ``agreed``: its second person agreed just now.
-    Every other caller says by that that no such agreement stands (``restored_passes.agreement``)."""
+def announce(directory, identifier):
+    """Queue a decision whose shown verdict changed without a new record. A second person's agreement with it counts for a
+    restored record only after it was stored (``agreement_stored``)."""
     from . import restored_passes
     if (directory / FILE).is_file():
         with connection(directory) as db:
             db.execute("begin immediate")
-            restored_passes.agreement(db, identifier, agreed)
+            restored_passes.agreement(db, identifier, False)
             row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
             if row:
                 queue_notice(db, identifier, row[0])
+
+
+def agreement_stored(directory, identifier):
+    """A second person's agreement with this decision is committed: a restored record waits for nobody any more, and its
+    notice is queued as a new one. Any other record was announced already and gets no second notice. The caller holds the
+    project lock since before the agreement. When this fails, or the server stops before it, one pass too many is held, and a
+    decision on the photo ends that."""
+    from . import restored_passes
+    try:
+        if (directory / FILE).is_file():
+            with connection(directory) as db:
+                if not restored_passes.marked(db, identifier):
+                    return
+                db.execute("begin immediate")
+                restored_passes.agreement(db, identifier, True)
+                row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+                if row:
+                    queue_notice(db, identifier, row[0])
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("The pass of the restored record %s stays held although it was agreed to", identifier)
 
 
 def _notice_revision(db, identifier):

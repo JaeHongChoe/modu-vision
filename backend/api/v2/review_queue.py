@@ -1,6 +1,6 @@
 """Review assignments derived from the current photo and inspection records."""
 from collections import Counter
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import logging
@@ -926,12 +926,23 @@ def second_in_review(request, project_id, jid, pid, body):
     return True
 
 
+@contextmanager
+def _agreements(project):
+    """The decisions a second person agrees to in this block, which commits the agreement at its end. Only then does it count
+    for a restored record: an agreement that was not stored after all must release no pass."""
+    agreed = []
+    yield agreed
+    for identifier in agreed:
+        decision_records.agreement_stored(store.v2_dir(project), identifier)
+
+
 def _act(project_id, request, body, *, take=False):
     """``take``: the person did not take the item before; it is theirs for this one step unless somebody else has it."""
     project=routes._project(request)
     user=identity(request)
     asked = body.item
-    with store.project_lock(project), moves.journaled(project), field_reviews.transaction(project, body) as state:
+    with (store.project_lock(project), _agreements(project) as agreed, moves.journaled(project),
+          field_reviews.transaction(project, body) as state):
         if body.action in ("claim", "release"):
             body = body.model_copy(update={"item": second_item(project, state, request, body.item)})
         claims=state.setdefault("reviewClaims",{})
@@ -985,7 +996,8 @@ def _act(project_id, request, body, *, take=False):
                         and row.get("decision") == "OK" and not row.get("sorting")):
                     # The pass stands from the commit below on. Its notice is queued first and rendered under
                     # the project lock (decision_records._published), so a stop in between loses nothing.
-                    decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}", agreed=True)
+                    decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}")
+                    agreed.append(f"{row['run']}-{row['photoId']}")
                 state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim"}),"who":user,"at":now()}
                 if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
                         and body.verdict is None):
