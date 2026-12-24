@@ -7,7 +7,7 @@ held-out rows could not be matched. Automatic pass rules do not change.
 """
 import pytest
 
-from backend.api.v2 import classification_assessment, store
+from backend.api.v2 import classification_assessment, evaluation_orientation, store
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_v2_evaluation_charts import MODEL, PIDS, seed_classifier, seeded  # noqa: F401
 
@@ -21,7 +21,9 @@ CLEAN_MATRIX = [[3, 0], [0, 1]]
 
 
 def _evaluation(rows, cells):
-    return dict(split="test", total=len(rows), correct=sum(t == p for t, p, _ in rows), usedForSelection=False,
+    # A real evaluation records that it read every photo upright.
+    return dict({evaluation_orientation.READ: True}, split="test", total=len(rows),
+                correct=sum(t == p for t, p, _ in rows), usedForSelection=False,
                 confusion=dict(labels=CLASSES, cells=[list(r) for r in cells]),
                 predictionRows=[dict(photoId=PIDS[10 + i], name=f"test-{i}.png", truth=t, prediction=p, confidence=c)
                                 for i, (t, p, c) in enumerate(rows)])

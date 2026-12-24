@@ -2,7 +2,7 @@ import { recordedPretraining } from '../../domain/denseReading';
 import { usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { useId, useState, type RefObject } from 'react';
+import { useId, useRef, useState, type RefObject } from 'react';
 import { useDialogReturnFocus } from '../../components/useDialogReturnFocus';
 import {
   ApiError,
@@ -178,6 +178,7 @@ function Body({
   };
   const [reason, setReason] = useState('');
   const reasonId = useId();
+  const reasonField = useRef<HTMLTextAreaElement>(null);
   const name = recordedModelName(preview.modelDisplayName ?? fallbackName, preview.modelId);
   // 검출·분할: 위치를 찾지 못한 불량 사진은 놓친 불량과 다른 줄에 따로 보인다
   const locations = [
@@ -611,6 +612,7 @@ function Body({
               : sfResult.reasonOptional}
         </label>
         <textarea
+          ref={reasonField}
           id={reasonId}
           className="input"
           rows={blocked ? 1 : 2}
@@ -754,9 +756,18 @@ function Body({
       )}
       <div className="modal-acts">
         {missing && (
-          <p id={`${reasonId}-needed`} className="dd-needed small">
+          // 창이 길면 사유 칸은 화면 밖에 있다. 이 문장은 늘 보이고, 누르면 그 칸으로 간다.
+          <button
+            type="button"
+            id={`${reasonId}-needed`}
+            className="link dd-needed"
+            onClick={() => {
+              reasonField.current?.focus({ preventScroll: true });
+              reasonField.current?.scrollIntoView({ block: 'center' });
+            }}
+          >
             {M.dialog.reasonMissing}
-          </p>
+          </button>
         )}
         <AlertDialog.Cancel asChild>
           <Button>{M.dialog.cancel}</Button>

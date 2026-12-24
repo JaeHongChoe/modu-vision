@@ -117,6 +117,87 @@ for (const [width, height] of SIZES) {
   });
 }
 
+for (const [width, height] of SIZES)
+  test(`가장 긴 지정 창에서도 취소·지정 단추와 사유 안내가 화면 안에 있다 (${width})`, async ({ page }) => {
+    const id = await pair();
+    await api(`/projects/${id}/models/${ACTIVE}/active`, { reason: '비교할 운영 모델' }, 'PUT');
+    // 저장한 평가 위에 창이 함께 보일 수 있는 알림을 모두 얹는다. 표와 수는 서버의 답 그대로다.
+    await page.route('**/designation-preview*', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const training = { ...body.candidateTraining, designationNormal: ['불량'] };
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          rollback: true,
+          warning: 'missed_defects',
+          reasonRequired: true,
+          candidateTraining: { ...training, normal: ['양품'] },
+          candidateMisses: { missed: 2, misclassifiedDefects: 2, missedLocations: 0 },
+          candidateHeldOut: { reason: 'missing_photo', rows: 48, unmatched: 3 },
+          candidateField: {
+            total: 60,
+            unavailable: 4,
+            trial: 12,
+            defects: 20,
+            missed: 2,
+            heldMissed: 1,
+            goods: 36,
+            overcalls: 5,
+            review: 9,
+          },
+          currentReevaluation: {
+            status: 'affected',
+            photos: 12,
+            unread: 3,
+            canReevaluate: true,
+            evaluatedAt: null,
+            reevaluatedAt: null,
+          },
+        },
+      });
+    });
+    await page.setViewportSize({ width, height });
+    await page.goto(`/p/${id}/operate/model`);
+    await page.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog.getByRole('heading', { name: '이전 모델로 되돌리기' })).toBeVisible();
+    await expect(dialog.getByText('재검 예상량을 계산하는 중…')).toHaveCount(0);
+    const confirm = dialog.getByRole('button', { name: '이전 모델로 되돌리기', exact: true });
+    const step = [
+      dialog.getByRole('button', { name: '취소', exact: true }),
+      confirm,
+      dialog.getByText('지정 사유를 두 글자 이상 적으십시오.'),
+    ];
+    const whole = async () => {
+      for (const item of step) await expect(item).toBeInViewport({ ratio: 1 });
+    };
+    await whole();
+    await shot(page, `designate-longest-${width}`);
+    // 자세히를 펼쳐 끝까지 내려도 같은 자리에 있다
+    await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
+    await whole();
+    await dialog.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await whole();
+    await shot(page, `designate-longest-end-${width}`);
+    // 사유를 적는 동안에는 그 칸과 단추가 함께 보인다
+    const reason = dialog.getByRole('textbox', { name: '지정 사유 (필수)', exact: true });
+    await dialog.getByRole('button', { name: '지정 사유를 두 글자 이상 적으십시오.' }).click();
+    await expect(reason).toBeFocused();
+    await expect(reason).toBeInViewport({ ratio: 1 });
+    await page.keyboard.type('놓친 두 장을 확인함');
+    await expect(reason).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeEnabled();
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    const [field, bar] = [
+      (await reason.boundingBox())!,
+      (await dialog.locator('.modal-acts').boundingBox())!,
+    ];
+    expect(field.y + field.height).toBeLessThanOrEqual(bar.y);
+    await shot(page, `designate-longest-reason-${width}`);
+  });
+
 // 1000: 1366 화면에서 도우미를 열었을 때 남는 폭
 for (const width of [1000, 1366, 1920])
   test(`비교 표의 모델 이름은 접히지 않고 넘치는 폭은 표의 틀 안에서 넘어간다 (${width})`, async ({
