@@ -120,10 +120,14 @@ def test_assistant_approval_moves_both_copies(floor, team):
         steps = [("review_settings", dict(project_id=pid, body=dict(secondCheckPercent=setting))),
                  ("final", dict(text="설정을 확인하십시오."))]
         rid, _ = start_journey(team, "두 사람 확인 설정을 변경하십시오.", steps, project=pid)
-        event = wait(floor.api, rid, "approval")["events"][-1]
+        event = wait(floor.api, rid, "approval", "failed")["events"][-1]
         assert event["tool"] == "review_settings"
-        respond(floor.api, rid, "approval", event, approve=True)
-        wait(floor.api, rid, "done")
+        if setting:
+            respond(floor.api, rid, "approval", event, approve=True)
+            wait(floor.api, rid, "done")
+        else:   # R148: one person's pass would stand by it, so the settings page turns the check off
+            assert (event["type"], event["reason"]) == ("error", "assistant_own_page"), event
+            floor.api.put(f"/api/v2/projects/{pid}/review/settings", json=dict(secondCheckPercent=0)).raise_for_status()
         state = store.metadata(floor.project)[0]
         assert state["secondCheckPercent"] == setting
         results.append((second_check_raise.FOLLOW in state, floor.files(part.run), want))

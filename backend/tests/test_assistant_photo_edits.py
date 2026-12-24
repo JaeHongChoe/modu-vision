@@ -148,7 +148,9 @@ def test_label_save_uses_every_revision_the_assistant_read(session, two_photos, 
         changes.insert(0, {"from": None, "to": "재검토", "count": 1})
     assert card["target"]["classChange"] == dict(task="classification", unit="photo", photoCount=len(changes),
                                                  changes=changes, unchanged=0)
-    assert card["target"]["label"] == "재검토" and "ids" not in card["target"]
+    assert card["target"]["label"] == "재검토"
+    # AD-5: a bulk change names each of its photos, as a deletion does. A single photo has its own number on the card.
+    assert set(card["target"].get("ids", [])) == (set(ids) if method == "bulk_move" else set())
     respond(client, rid, "approval", card, approve=True)
     view = wait(client, rid, "done", "failed")
     assert view["state"] == "done"
