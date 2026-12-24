@@ -21,7 +21,8 @@ import pytest
 from backend import line_timing as T
 from backend.api.v2 import line_inference as I, line_response as R, store
 from backend.api.v2.decision_reasons import MESSAGES
-from backend.tests.test_crosscheck_linetime_2026_12_22 import event, reader, request, sample, sink
+from backend.tests.test_crosscheck_linetime_2026_12_22 import (  # noqa: F401
+    event, reader, request, sample, sink, stop_reason, stopped_resend)
 from backend.tests.test_line_timing import forget_start, line, reasons  # noqa: F401
 from backend.tests.test_operating_model import _project
 from backend.tests.test_team_server import ORIGIN, team  # noqa: F401
@@ -350,7 +351,7 @@ def test_retired_estimate_and_assumed_csv():
             assert removed not in surface
 
 
-def test_roles_empty_incomplete_and_resend(line, monkeypatch, recorder):
+def test_roles_empty_incomplete_and_resend(line, monkeypatch, recorder, stop_reason):
     path = line.base + "/line-response"
     for role in ("admin", "manager", "team", "labeller", "inspector", "viewer", None):
         client = reader(line, role)
@@ -367,7 +368,8 @@ def test_roles_empty_incomplete_and_resend(line, monkeypatch, recorder):
     valid(line.send(request_key="resend", timeout=None))
     monkeypatch.setattr(I, "current_answer", lambda p, first, **kw: dict(first, verdict="합격", normalRevision=-1))
     refusal = line.send(request_key="resend", timeout=None)
-    assert refusal.status_code == 409 and refusal.json()["code"] == "normal_label_changed"
+    reason = stop_reason("normal_label_changed")
+    assert stopped_resend(line, refusal, reason)
     forget_start(T.store_path(line.core.state.project_dir))
     monkeypatch.setattr(recorder, "flush", lambda *a, **kw: False)
     for role in ("admin", "manager", "team", "labeller", "inspector", "viewer", None):
@@ -380,6 +382,7 @@ def test_roles_empty_incomplete_and_resend(line, monkeypatch, recorder):
             assert out.status_code == 200
             assert not any(secret in out.text for secret in ("normal_label_changed", MESSAGES["normal_label_changed"],
                                                              "low_confidence", "합격", "불합격"))
+            assert reason not in out.text and MESSAGES[reason] not in out.text
             if fmt == "json":
                 body = out.json()
                 assert body["totals"]["resent"] == 1 and reasons(body) == ["writing"]

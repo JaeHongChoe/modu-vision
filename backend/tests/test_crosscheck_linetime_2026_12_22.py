@@ -251,18 +251,36 @@ def test_both_formats_scope_readers_and_omit_part_photo_and_request_key(line):
             assert client.get(path, params={"format": fmt}, headers=headers).status_code == 401
 
 
-def test_blind_csv_hides_pass_only_resend_reason(line, monkeypatch):
+def stopped_resend(line, answer, reason):
+    """The precondition of a resend whose stored pass is stopped: a re-check with ``reason``, no pass, one resend."""
+    return (answer.status_code == 200 and answer.json()["verdict"] == "재검" and answer.json()["reasons"] == [reason]
+            and line.numbers()["totals"]["resent"] == 1)
+
+
+@pytest.fixture(params=["passes_released", "as_shipped"])
+def stop_reason(request):
+    """The reason such a resend is answered with: the guard's own where the line route may answer a pass, and in the
+    product as it is shipped the one of the release rule (``line_answers.PASS_RELEASED``)."""
+    if request.param == "passes_released":
+        request.getfixturevalue("line_passes")
+        return lambda guard: guard
+    return lambda guard: "line_pass_not_released"
+
+
+def test_blind_csv_hides_pass_only_resend_reason(line, monkeypatch, stop_reason):
     """Part B (C4): the file of this screen adds no way to read a verdict that another screen hides."""
     line.send(request_key="repeat")
     # Isolate the replay guard from model calibration. The current ledger answer is a pass.
     monkeypatch.setattr(line_inference, "current_answer",
                         lambda project, first, **kw: dict(first, verdict="합격", passRuleRevision=-1))
     refusal = line.send(request_key="repeat")
-    if refusal.status_code != 409 or refusal.json()["code"] != "pass_rule_changed":
+    reason = stop_reason("pass_rule_changed")
+    if not stopped_resend(line, refusal, reason):
         pytest.fail("did not reach the pass-only guard")
     client = reader(line, "inspector")
     download = client.get(line.base + "/line-response", params={"format": "csv"})
     assert MESSAGES["pass_rule_changed"] not in download.text
+    assert download.status_code == 200 and MESSAGES[reason] not in download.text and reason not in download.text
 
 
 @pytest.mark.parametrize("hours", [1, 24, 168, 720])
@@ -303,12 +321,12 @@ def test_replay_does_not_claim_to_know_which_429(line, monkeypatch):
     assert result["outcome"] != "limited"
 
 
-def test_redesignated_pass_replay_stays_a_resend(line, monkeypatch):
+def test_redesignated_pass_replay_stays_a_resend(line, monkeypatch, stop_reason):
     line.send(request_key="repeat")
     monkeypatch.setattr(line_inference, "current_answer",
                         lambda project, first, **kw: dict(first, verdict="합격", modelId="old"))
     refused = line.send(request_key="repeat")
-    if refused.status_code != 409 or refused.json()["code"] != "model_not_designated":
+    if not stopped_resend(line, refused, stop_reason("model_not_designated")):
         pytest.fail("did not reach the designation guard")
     assert line.numbers()["totals"]["resent"] == 1
 
