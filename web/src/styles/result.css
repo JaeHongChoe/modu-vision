@@ -1446,11 +1446,16 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   padding: var(--s-4) var(--s-5);
 }
-/* 낮은 화면에서 내용이 길어도 지정과 취소는 창 아래에 늘 보인다. */
+/* 낮은 화면에서 내용이 길어도 지정과 취소는 창 아래에 늘 보인다.
+   Tab으로 옮긴 초점이 그 줄에 가리지 않도록 창은 줄의 높이(40px 단추와 위아래 여백)와 초점 테두리만큼 더 스크롤한다. */
+.designation-dialog {
+  --dd-acts-pad: var(--s-2);
+  scroll-padding-bottom: calc(40px + 2 * var(--dd-acts-pad) + var(--s-2));
+}
 .designation-dialog .modal-acts {
   position: sticky;
   bottom: 0;
-  padding-block: var(--s-2);
+  padding-block: var(--dd-acts-pad);
   background: var(--surface);
 }
 /* 표가 제 폭을 다 쓰고도 확인할 양이 옆에 들어갈 때만 나란히 두고, 아니면 표 아래로 내린다. */

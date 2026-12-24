@@ -1,5 +1,5 @@
 import type { ReadingBox, Reading, TextRule } from '../api/reading';
-import { rotated } from '../messages.rotated';
+import { sfResult } from '../messages.sfResult';
 
 export function readerResultPath(projectId: string, modelId: string, photoId?: string) {
   const params = new URLSearchParams({ reader: modelId });
@@ -182,8 +182,8 @@ export const confidenceText = (v: number): string => `${(v * 100).toFixed(1)}%`;
 /** 읽기 정확도의 백분율. 보고서(report_cover.percent)와 같이, 틀린 것이 남아 있으면 100.0%로 쓰지 않는다 */
 export function percent(v: number): string {
   const text = confidenceText(v);
-  if (v > 0 && text === '0.0%') return rotated.belowPointOne;
-  if (v < 1 && text === '100.0%') return rotated.overNinetyNine;
+  if (v > 0 && text === '0.0%') return sfResult.rate.belowPointOne;
+  if (v < 1 && text === '100.0%') return sfResult.rate.overNinetyNine;
   return text;
 }
 

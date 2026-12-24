@@ -102,6 +102,18 @@ for (const [width, height] of SIZES) {
     await expect(
       dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
     ).toBeInViewport({ ratio: 1 });
+    // Tab으로 옮긴 초점은 창 아래에 고정한 단추 줄에 가리지 않는다
+    await dialog.getByRole('textbox', { name: '지정 사유 (필수)', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    const fold = dialog.locator('summary').filter({ hasText: '자세히: 바뀌는 것과 판정 기준' });
+    await expect(fold).toBeFocused();
+    await shot(page, `designate-focus-${width}`);
+    const [focused, bar] = [
+      (await fold.boundingBox())!,
+      (await dialog.locator('.modal-acts').boundingBox())!,
+    ];
+    expect(focused.y + focused.height).toBeLessThanOrEqual(bar.y);
+    expect(focused.y).toBeGreaterThanOrEqual((await dialog.boundingBox())!.y);
   });
 }
 

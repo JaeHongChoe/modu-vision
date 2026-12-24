@@ -117,3 +117,16 @@ The hosted runs on the final head are in the message that closes the task. **The
 - `AGENTS.md`, which the task names, is not in the tree; I followed `CONTRIBUTING.md`. The texts of 13-38 and 13-43 of the walk report were not on the branches I searched; I worked from the plan, its table and the ruling.
 - Some server runs held several test commands in one call instead of one call each.
 - No process of mine is left running, and the server copy of this branch is removed.
+
+## 12. After the examiner
+
+The examiner asked for two repairs on `2ea901b17`.
+
+**R-1, `988d9a6f9`: the merged web source compiles again.** `percent` in `domain/reading.ts` read "0.1% 미만" and "99.9% 초과" from `messages.rotated.ts`. fx-smallrows-1 deletes both there, so the merged source stopped at the type check although git showed no conflict. The two texts are now in `messages.sfResult.ts` (`rate`), and `reading.ts` reads them there. What the page prints is the same; `readingPercent.test.ts` checks it and was not changed.
+
+**R-2, `c6a0b33f3`: the fixed buttons no longer cover the control with the focus.** In the designation dialog at 1366x768, Tab from the reason field goes to "자세히: 바뀌는 것과 판정 기준". That control stood wholly under the button bar, and only an empty blue frame was visible behind the buttons. The dialog now has a `scroll-padding-bottom` in `styles/result.css`. It is the height of the bar (a button of 40 px and the padding of the bar, which both rules read from one variable) and 8 px for the focus frame, together 64 px.
+
+- Test: the case "지정 창의 줄 이름과 수가 …" in `web/e2e-http/result-fixes.spec.ts` now also presses Tab from the reason field, at both sizes, and compares the control with the bar. Without the new line it fails at 1366: the control ends at 751 px and the bar begins at 695 px. At 1920 nothing was covered, and the case passes either way.
+- Seen on the development server: at 1366 the dialog scrolls, and the control with its blue frame stands whole above the buttons. At 1920 nothing moves.
+
+Development server: type check clean, all 9 cases of `web/e2e-http/result-fixes.spec.ts` passed. That spec needs a real server, so its hosted run is `mvg http`, not `mvg browser`. The hosted runs on the final head are in the message that closes this task. I did not build the merged tree myself; the examiner did that with the same repair of R-1.
