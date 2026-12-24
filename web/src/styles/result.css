@@ -1024,6 +1024,9 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   margin-bottom: var(--s-3);
 }
+.result-notice {
+  margin-bottom: var(--s-3);
+}
 .result-context .result-model-line {
   margin: 0;
 }

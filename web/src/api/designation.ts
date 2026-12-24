@@ -38,6 +38,8 @@ export interface ValidationFacts {
  * held_out_not_recomputed: 시험 사진 기록을 다시 계산하지 못해 저장된 결과로 판단함
  * model_files_changed: 지정한 뒤에 모델 파일이 바뀜. 표시하는 평가는 바뀌기 전 파일의 결과
  * evaluation_not_upright: 저장된 평가가 검사와 같은 방향으로 읽었다는 근거가 없어 수치를 주지 않음. 다시 평가가 필요함
+ * evaluation_other_files: 저장된 평가가 지금과 다른 모델 파일의 결과임
+ * evaluation_files_unrecorded: 저장된 평가가 어느 모델 파일의 결과인지 기록이 없음
  */
 export type DesignationWarning =
   | 'missed_defects'
@@ -45,7 +47,9 @@ export type DesignationWarning =
   | 'no_defect_comparison'
   | 'held_out_not_recomputed'
   | 'model_files_changed'
-  | 'evaluation_not_upright';
+  | 'evaluation_not_upright'
+  | 'evaluation_other_files'
+  | 'evaluation_files_unrecorded';
 
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 
@@ -92,6 +96,7 @@ export interface DesignationPreview extends Pick<
   | 'currentTraining'
   | 'candidateHeldOut'
   | 'candidateReevaluation'
+  | 'candidateEvaluationFiles'
   | 'currentReevaluation'
 > {
   classificationMode?: InspectionMode | null;

@@ -1207,6 +1207,12 @@ type HomeProject = {
 | `GET /models/{id}/evaluation-charts` | `previewUnavailable: "evaluation_not_upright"`, `evaluationOrientation`, `preview: null` |
 | 모델 보고서 | 첫 표에 `다시 평가 필요`와 이유. 저장된 수치는 `이전 평가 기록 · 현재 검사 성능 아님` 표에만 둔다 |
 
+### 평가가 읽은 모델 파일
+
+저장 평가는 그 평가가 읽은 모델 파일에만 쓴다. 묻는 곳은 `model_binding.evaluation_files` 하나이고, 비교 표, 지정 창과 지정, 자동 합격의 근거(`designation.stored_pass_facts`)가 이 답을 쓴다. 답이 `same`이 아니면 자동 합격의 근거가 없다.
+
+`GET /models/{id}/designation-preview`의 `candidateEvaluationFiles`와 `GET /models/{id}/results`의 `evaluationFiles`는 지금의 파일로 한 평가임을 확인했으면 없다. `status`는 `other`(다른 파일의 평가), `unrecorded`(기록 없음), `noted`(이전 버전의 모델: 이 버전을 처음 시작할 때의 파일을 기록했고 평가할 때의 파일은 모른다)이다. `reevaluatedAt`은 지금 파일로 한 완전한 재평가의 시각이다. `other`와 `unrecorded`는 `reevaluatedAt`이 없으면 다른 경고가 없을 때 `warning: "evaluation_other_files"`, `"evaluation_files_unrecorded"`가 되고 사유가 필요하다. 창을 연 뒤에 파일이 바뀌었으면 지정을 409 `designation_changed`로 거절한다.
+
 ### 모델이 본 곳과 사진의 내용
 
 지도는 답을 낼 때 기록한 모델 파일로만 만든다. 검사는 `load`가 돌려준 `digest`를 사진 기록의 `mapModel`에, 평가와 재평가는 `modelFiles`에 남긴다. 조회할 때 `matches`로 비교하며 다르면 `reasonCode: "model_files_changed"`, 기록이 없으면 `"unrecorded"`다. 저장 평가에 기록이 없거나 파일이 바뀌었으면, 지금 파일로 잰 완전한 재평가가 같은 영역에서 같은 답을 낸 사진만 지도를 만들고 답이 다르면 `"answer_changed"`다.

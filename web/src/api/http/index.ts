@@ -1429,12 +1429,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         throw new ApiError('model_deleted', friendlyMessage('model_deleted', ''));
       // 평가를 읽는 사이 운영 지정이나 최신 후보가 바뀌었는지 목록 전체를 기다리지 않고 확인합니다.
       await latestModel(projectId, selection, R.modelChanged);
-      const { evaluationFacts, inputFormatBlocked, modelDisplayName } = raw as Pick<
-        Results,
-        'evaluationFacts' | 'inputFormatBlocked' | 'modelDisplayName'
-      >;
+      const { evaluationFacts, evaluationFiles, inputFormatBlocked, modelDisplayName } =
+        raw as Pick<
+          Results,
+          'evaluationFacts' | 'evaluationFiles' | 'inputFormatBlocked' | 'modelDisplayName'
+        >;
       const empty = {
         selection,
+        evaluationFiles,
         score: null,
         headline: { before: '', highlight: '', after: '' },
         facts: [],
@@ -1471,6 +1473,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         );
         return {
           selection,
+          evaluationFiles,
           ...detectionResults(ev, dataset, passEvidence?.reason, (m) => ({
             id: m.photoId,
             file: m.name,
@@ -1551,6 +1554,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         selection,
         evaluationFacts,
         evaluationOrientation: (raw as ServerEvaluation).evaluationOrientation,
+        evaluationFiles,
       };
     },
 

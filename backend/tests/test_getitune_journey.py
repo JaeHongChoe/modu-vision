@@ -90,6 +90,7 @@ def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     assert done["stage"] == "done" and done["engineStage"] and done["elapsedSeconds"] > 0
     assert json.loads(journal_path.read_text())["owner_pid"] == owner
     results = api.get(f"{base}/models/{job}/results").json()
+    assert "evaluationFiles" not in results  # the evaluation names the files that it measured, and they are here
     test_count = api.get(base + "/photos").json()["counts"]["test"]
     assert test_count > 0 and results["total"] == test_count and results["split"] == "test"
     assert sum(map(sum, results["confusion"]["cells"])) == test_count

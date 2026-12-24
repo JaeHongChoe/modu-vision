@@ -264,6 +264,11 @@ function Body({
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';
   const filesChanged = preview.warning === 'model_files_changed';
   const notUpright = preview.warning === 'evaluation_not_upright';
+  // 표에 보이는 평가가 지금의 모델 파일로 한 것인지. 다른 경고가 먼저면 이 말은 그 옆에 따로 보인다.
+  const files = preview.candidateEvaluationFiles;
+  const filesWarning =
+    preview.warning === 'evaluation_other_files' ||
+    preview.warning === 'evaluation_files_unrecorded';
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
@@ -272,6 +277,7 @@ function Body({
     heldOutWarning ||
     filesChanged ||
     notUpright ||
+    filesWarning ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -289,9 +295,11 @@ function Body({
           ? M.dialog.filesChangedTitle
           : notUpright
             ? M.dialog.notUprightTitle
-            : preview.warning === 'no_defect_comparison'
-              ? noneTitle
-              : null;
+            : filesWarning && files
+              ? record.evaluationFilesTitle(files)
+              : preview.warning === 'no_defect_comparison'
+                ? noneTitle
+                : null;
   const candidateLocations = preview.candidateMisses?.missedLocations ?? 0;
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
   const missedSummary =
@@ -321,23 +329,25 @@ function Body({
             : heldOut
           : notUpright && again
             ? `${record.reevaluateWhy(again)} ${M.dialog.notUprightReason}`
-            : preview.warning === 'no_defect_comparison'
-              ? failed
-                ? noneBody
-                : R2.verdictNone
-              : sorting || (preview.candidateTest?.missed ?? 0) > 0
-                ? null
-                : changed
-                  ? regionHold
-                    ? null
-                    : region.status.checkArea
-                  : holdNotice
-                    ? null
-                    : forecast.isFetching
-                      ? region.status.loading
-                      : forecast.isError
-                        ? region.status.failed
-                        : R2.verdictOk;
+            : filesWarning && files
+              ? record.evaluationFiles(files)
+              : preview.warning === 'no_defect_comparison'
+                ? failed
+                  ? noneBody
+                  : R2.verdictNone
+                : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                  ? null
+                  : changed
+                    ? regionHold
+                      ? null
+                      : region.status.checkArea
+                    : holdNotice
+                      ? null
+                      : forecast.isFetching
+                        ? region.status.loading
+                        : forecast.isError
+                          ? region.status.failed
+                          : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -562,6 +572,17 @@ function Body({
           <strong>{M.dialog.filesChangedTitle}.</strong> {M.dialog.filesChanged}
         </p>
       )}
+      {files && !filesWarning && !filesChanged && !changedFilesBesideWarning(preview) && (
+        <p
+          className={
+            files.status === 'noted' || files.reevaluatedAt ? 'small muted' : 'small candidate-risk'
+          }
+          role="note"
+          data-testid="designation-evaluation-files"
+        >
+          {record.evaluationFiles(files)}
+        </p>
+      )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
@@ -659,6 +680,7 @@ function Body({
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
             filesChanged ||
+            filesWarning ||
             holdNotice ||
             forecast.isError ||
             forecast.isFetching ? null : (

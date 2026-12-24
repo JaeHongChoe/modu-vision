@@ -18,7 +18,7 @@ import { canTrain } from '../../domain/resumeStep';
 import { modelInputBlocked, trainingInProgress } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
-import { EvaluationOrientationNotice } from './EvaluationOrientationNotice';
+import { EvaluationFilesNotice, EvaluationOrientationNotice } from './EvaluationOrientationNotice';
 import { usePageTitle } from '../../usePageTitle';
 import type { Project } from '../../api';
 import { AnomalyReview } from './AnomalyReview';
@@ -193,6 +193,8 @@ function GenericResultScreen() {
   ) : (
     <ReviewView key="review" project={project.data} results={data} />
   );
+  const evaluatedModelId =
+    data.selection?.modelId ?? project.data.activeModelId ?? project.data.latestModelId ?? null;
   // 결과 아래 "결과가 만족스럽지 않으면": 고급 학습·화질 개선으로 가는 입구 하나
   return (
     <div key={data.selection?.modelId} className="result-page">
@@ -218,13 +220,16 @@ function GenericResultScreen() {
       {data.evaluationOrientation && (
         <EvaluationOrientationNotice
           projectId={projectId}
-          modelId={
-            data.selection?.modelId ??
-            project.data.activeModelId ??
-            project.data.latestModelId ??
-            null
-          }
+          modelId={evaluatedModelId}
           facts={data.evaluationOrientation}
+        />
+      )}
+      {data.evaluationFiles && (
+        <EvaluationFilesNotice
+          projectId={projectId}
+          modelId={evaluatedModelId}
+          facts={data.evaluationFiles}
+          reevaluate={!data.evaluationOrientation}
         />
       )}
       {view}

@@ -7,6 +7,7 @@ taken into the model's record. The evaluation itself names its files where the e
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -123,6 +124,37 @@ def test_what_the_evaluation_of_a_classifier_says_itself_comes_first(trained, ow
     own = model_files.fingerprint(root) if own == "present" else own
     entry["evaluation"] = dict(modelFiles=own, evaluatedAt=FINISHED)
     assert answer(project, entry) == (same, "evaluation" if own else None, FINISHED if own else None)
+
+
+@pytest.mark.parametrize("change", [None, "before", "during"])
+def test_an_evaluation_of_the_earlier_engine_rests_on_the_record_of_its_training(
+        server, trained, monkeypatch, tmp_path, change):  # noqa: F811
+    """That engine opens its files by itself and may hand back a result that it kept."""
+    from backend.api import routes_evaluation
+    from backend.engine import getitune_runtime
+
+    project, finish = trained("classification")
+    root = folder(project, "classification")
+    noted = finish()[model_binding.NOTED]
+    with store.edit_job(project, NAME) as entry:
+        entry["frozenSource"] = str(tmp_path)
+
+    def other_bytes():
+        (root / WEIGHTS["classification"]).write_bytes(b"other bytes, same name")
+
+    def evaluated(**_):
+        if change == "during":
+            other_bytes()
+        return dict(metrics=dict(evaluated_split="test"), evaluated_at=FINISHED, test_predictions=[])
+
+    monkeypatch.setattr(getitune_runtime, "classifier", lambda *_: None)
+    monkeypatch.setattr(routes_evaluation, "run_or_load_evaluation", evaluated)
+    if change == "before":
+        other_bytes()
+    routes._evaluate(SimpleNamespace(app=server[0]), project, NAME)
+    assert answer(project) == ((None, None, None) if change else (True, "training", noted["at"]))
+    other_bytes()
+    assert not answer(project).same
 
 
 # ---------------------------------------------------------------- what an evaluation writes beside itself

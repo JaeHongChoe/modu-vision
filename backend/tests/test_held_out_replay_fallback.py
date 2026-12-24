@@ -8,6 +8,7 @@ held-out rows could not be matched. Automatic pass rules do not change.
 import pytest
 
 from backend.api.v2 import classification_assessment, evaluation_orientation, store
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_v2_evaluation_charts import MODEL, PIDS, seed_classifier, seeded  # noqa: F401
 
@@ -80,6 +81,7 @@ def _seed(api, project_of, name, rows, cells, reason):
         entry["splitCounts"] = dict(train=12, val=4, test=4)
         entry["evaluation"] = _evaluation(rows, cells)
         unmatched = _break(entry, reason)
+    with_measured_files(project, MODEL)
     return pid, f"/api/v2/projects/{pid}", f"/api/v2/projects/{pid}/models/{MODEL}", unmatched
 
 
@@ -140,6 +142,7 @@ def test_a_replayed_held_out_result_needs_no_extra_reason(seeded):
     with store.transaction(project) as state:
         state["jobs"][MODEL]["splitCounts"] = dict(train=12, val=4, test=4)
         state["jobs"][MODEL]["evaluation"] = _evaluation(CLEAN, CLEAN_MATRIX)
+    with_measured_files(project, MODEL)
     path = f"/api/v2/projects/{pid}/models/{MODEL}"
     dialog = api.get(path + "/designation-preview").json()
     assert dialog.get("candidateHeldOut") is None and dialog["warning"] is None and not dialog["reasonRequired"]

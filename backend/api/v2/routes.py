@@ -2591,7 +2591,8 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     if not source:
         raise ApiV2Error(409, "model_stale", "학습 입력 기록과 저장된 평가가 없습니다.")
     from . import model_binding
-    files = _files_to_measure(model)
+    files, folder = _files_to_measure(model), model_binding.folder(project, model_id)
+    before = None if files else model_files.digests(folder)
     if held_out:
         # Candidate fits saw only train/val. Once the search has chosen, the winner and every other finished
         # candidate are evaluated on the same immutable held-out photos as a normally trained model.
@@ -2614,8 +2615,14 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         result = _engine(run_or_load_evaluation, job_id=model_id, source_dataset_path=source,
                          local_device=_server_device(request))
     # Which files gave these answers: asked again before anything about them is drawn (``explanations``).
+    # The earlier engine opens its files by itself and may hand back a result that it kept. While the files are the ones
+    # noted at the end of the training, any result since then is theirs, and that record goes on answering. Otherwise
     # None, not nothing: a record noted earlier says nothing about this evaluation.
-    measured = {model_binding.EVALUATED: files.digest if files is not None else None}
+    noted = (entry.get(model_binding.NOTED) or {}).get("files")
+    if files is None and model_files.agree(noted, before) and model_files.agree(before, model_files.digests(folder)):
+        measured = {}
+    else:
+        measured = {model_binding.EVALUATED: files.digest if files is not None else None}
     root = Path(source)
     # While the engine evaluates, the source is as it was at training: map its files by the photos of that moment.
     at_training = {str((root / relative).resolve()): pid

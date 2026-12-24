@@ -14,6 +14,15 @@ const SIZES = [
   [1920, 1080],
 ] as const;
 const ACTIVE = 'job_92dc0d';
+/** 저장한 평가가 지금과 다른 모델 파일의 결과일 때 서버가 주는 답 */
+const OTHER_FILES = {
+  status: 'other',
+  notedAt: null as string | null,
+  evaluatedAt: '2026-12-01T00:00:00+00:00',
+  reevaluatedAt: null as string | null,
+  canReevaluate: true,
+};
+const NOTED = { ...OTHER_FILES, status: 'noted', notedAt: '2026-12-25T01:00:00+00:00' };
 
 /** 시험 사진을 따로 두고 저장한 분류 모델 두 개 */
 const pair = async () =>
@@ -118,7 +127,9 @@ for (const [width, height] of SIZES) {
 }
 
 for (const [width, height] of SIZES)
-  test(`가장 긴 지정 창에서도 취소·지정 단추와 사유 안내가 화면 안에 있다 (${width})`, async ({ page }) => {
+  test(`가장 긴 지정 창에서도 취소·지정 단추와 사유 안내가 화면 안에 있다 (${width})`, async ({
+    page,
+  }) => {
     const id = await pair();
     await api(`/projects/${id}/models/${ACTIVE}/active`, { reason: '비교할 운영 모델' }, 'PUT');
     // 저장한 평가 위에 창이 함께 보일 수 있는 알림을 모두 얹는다. 표와 수는 서버의 답 그대로다.
@@ -147,6 +158,7 @@ for (const [width, height] of SIZES)
             overcalls: 5,
             review: 9,
           },
+          candidateEvaluationFiles: OTHER_FILES,
           currentReevaluation: {
             status: 'affected',
             photos: 12,
@@ -196,6 +208,59 @@ for (const [width, height] of SIZES)
     ];
     expect(field.y + field.height).toBeLessThanOrEqual(bar.y);
     await shot(page, `designate-longest-reason-${width}`);
+  });
+
+// 평가는 그 평가가 읽은 모델 파일에만 쓴다. 지정 창과 결과 확인이 같은 말을 한다 (판정은 서버 시험이 확인한다).
+for (const [width, height] of SIZES)
+  test(`지금 파일의 평가인지 모르는 모델은 지정 창과 결과 확인에서 그렇게 말한다 (${width})`, async ({
+    page,
+  }) => {
+    const id = await pair();
+    let files: typeof OTHER_FILES = OTHER_FILES;
+    await page.route('**/designation-preview*', async (route) => {
+      const response = await route.fetch();
+      const warning = files === OTHER_FILES ? 'evaluation_other_files' : null;
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          warning,
+          reasonRequired: warning !== null,
+          candidateMisses: { missed: 0, misclassifiedDefects: 0, missedLocations: 0 },
+          candidateEvaluationFiles: files,
+        },
+      });
+    });
+    await page.route('**/models/*/results*', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), evaluationFiles: files },
+      });
+    });
+    await page.setViewportSize({ width, height });
+    const look = async (name: string, sentence: string, reason: boolean) => {
+      await page.goto(`/p/${id}/operate/model`);
+      await page.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
+      const dialog = page.getByRole('alertdialog');
+      const confirm = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+      await expect(dialog.getByText(sentence)).toBeInViewport({ ratio: 1 });
+      await expect(confirm).toBeInViewport({ ratio: 1 });
+      await (reason ? expect(confirm).toBeDisabled() : expect(confirm).toBeEnabled());
+      await expect(dialog.getByText('재검 예상량을 계산하는 중…')).toHaveCount(0);
+      await shot(page, `files-${name}-dialog-${width}`);
+      await page.goto(`/p/${id}/result`);
+      const notice = page.getByTestId('evaluation-files');
+      await expect(notice.getByText(sentence)).toBeInViewport({ ratio: 1 });
+      const again = notice.getByRole('button', { name: '다시 평가' });
+      await expect(again).toHaveCount(reason ? 1 : 0);
+      await shot(page, `files-${name}-result-${width}`);
+    };
+    await look('other', '표시한 평가는 지금의 모델 파일로 한 것이 아닙니다.', true);
+    files = NOTED;
+    await look('noted', '표시한 평가가 지금의 모델 파일로 한 것인지는 확인할 수 없습니다.', false);
+    files = { ...OTHER_FILES, reevaluatedAt: '2026-12-25T02:00:00+00:00' };
+    await look('again', '다시 평가한 기록에 있습니다.', false);
   });
 
 // 1000: 1366 화면에서 도우미를 열었을 때 남는 폭

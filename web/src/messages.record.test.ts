@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { EvaluationFilesNotice } from './api/types';
 import { record } from './messages.record';
 
 describe('학습할 때와 달라진 사진', () => {
@@ -41,5 +42,37 @@ describe('학습할 때와 달라진 사진', () => {
         (added || removed ? text : '고친 사진 4장은') +
         ' 다음 학습부터 반영됩니다.',
     );
+  });
+});
+
+/** 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때 지정 창과 결과 확인이 함께 쓰는 말 */
+const other: EvaluationFilesNotice = { status: 'other', canReevaluate: true };
+const say = (facts: Partial<EvaluationFilesNotice>) =>
+  record.evaluationFiles({ ...other, ...facts });
+
+describe('모델 파일과 평가', () => {
+  it('두 단계를 모두 말한다: 지금 파일의 결과는 다시 평가, 자동 합격은 다시 학습', () => {
+    for (const status of ['other', 'unrecorded'] as const) {
+      expect(say({ status })).toContain('다시 평가하십시오');
+      expect(say({ status })).toContain('자동 합격의 근거로 쓰려면 다시 학습하십시오.');
+    }
+    expect(say({ status: 'unrecorded' })).toContain('기록이 없습니다');
+  });
+
+  it('시험 사진이 없으면 다시 평가를 권하지 않는다', () => {
+    expect(say({ canReevaluate: false })).toContain('다시 평가할 시험 사진이 없습니다.');
+    expect(say({ canReevaluate: false })).not.toContain('다시 평가하십시오');
+  });
+
+  it('지금 파일로 다시 평가했으면 그 기록을 가리킨다', () => {
+    const text = say({ reevaluatedAt: '2026-12-25T02:00:00+00:00' });
+    expect(text).toMatch(/2026-12-2\d .*다시 평가한 기록에 있습니다/);
+    expect(text).not.toContain('다시 평가하십시오');
+  });
+
+  it('이전 버전의 모델은 측정이 아니라 처음 시작할 때의 기록이라고 말한다', () => {
+    const text = say({ status: 'noted', notedAt: '2026-12-25T01:00:00+00:00' });
+    expect(text).toContain('확인할 수 없습니다');
+    expect(text).toMatch(/처음 시작한 2026-12-2\d/);
   });
 });

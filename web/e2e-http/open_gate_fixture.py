@@ -22,7 +22,7 @@ from backend.api.v2 import designation, drift_watch, field_evidence, inspection,
 from backend.api.v2 import verdict as rule
 
 from .evaluation_charts_fixture import project_of
-from .evaluation_fixture import save_scores
+from .evaluation_fixture import record_files, save_scores
 
 CATCHES = 97
 
@@ -58,6 +58,7 @@ def open_gate(project_dir, project_id, model):
     with store.transaction(project) as state:
         assert model_binding.recorded(state, model), "the model is not designated"
         model_binding.record(state, model, files, "designation")
+    record_files(project, model)
     state = store.read_state(project)
     assert designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] \
         == "stored_evaluation", "the saved evaluation does not meet the minimum"

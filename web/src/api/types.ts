@@ -6,6 +6,7 @@ import type { SmartTools } from './smart';
 import type { LabelDraftsApi } from './labelDrafts';
 import type {
   EvaluationCharts,
+  EvaluationFilesNotice,
   EvaluationOrientation,
   InputIssues,
   InputIssueSample,
@@ -672,11 +673,13 @@ export interface DeletedModelSummary {
   split?: string | null;
 }
 
-export type { EvaluationOrientation };
+export type { EvaluationFilesNotice, EvaluationOrientation };
 
 export interface Results {
   /** 저장한 평가가 방향 정보가 있는 사진을 검사와 다르게 읽었을 때만 있다. 다시 평가하면 없어진다. */
   evaluationOrientation?: EvaluationOrientation | null;
+  /** 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때만 있다. */
+  evaluationFiles?: EvaluationFilesNotice | null;
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
   inputFormatBlocked?: boolean;

@@ -19,3 +19,12 @@ def measured_files(root):
 def with_measured_files(project, model):
     with store.edit_job(project, model) as entry:
         entry.update(measured_files(Path(project["models_dir"]) / model))
+
+
+def named_by_the_engine(workspace, job, results):
+    """After a real training: the engine wrote beside its evaluation which files it measured, those are the files of the
+    model now, and the result page therefore has nothing to say about them. ``workspace`` holds ``projects``."""
+    root, = Path(workspace).glob(f"projects/*/models/{job}")
+    found = model_files.measured(root)
+    assert found and model_files.agree(found, model_files.digests(root)), (found, model_files.digests(root))
+    assert "evaluationFiles" not in results, results["evaluationFiles"]

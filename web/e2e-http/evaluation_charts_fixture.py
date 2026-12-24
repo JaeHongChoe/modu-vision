@@ -17,7 +17,7 @@ from backend.api.v2 import model_manifests, store
 from backend.engine import model_files
 from backend.main import create_app
 
-from .evaluation_fixture import MODEL, PEER, save_scores
+from .evaluation_fixture import MODEL, PEER, record_files, save_scores
 
 # Per label, in import order: (prediction, confidence). Two defects pass at 0.6; one good photo is rejected.
 SCORES = {
@@ -124,6 +124,8 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
             if not legacy:
                 current["jobs"][MODEL]["splitDigest"] = split_digest(frozen)
             current["jobs"][PEER] = dict(current["jobs"][MODEL], frozenResults=dict(result, modelId=PEER))
+    for model in (MODEL, PEER) if paired else (MODEL,):
+        record_files(project, model)
     return project_id
 
 
@@ -157,6 +159,7 @@ def detection(api, project_dir, limited=False):
                   photosWithMatchedDefect=found, perClass=per_class)
     with store.transaction(project) as current:
         store.add_job(current, MODEL, "training", last_state="done", frozenResults=result)
+    record_files(project, MODEL)
     return project_id
 
 

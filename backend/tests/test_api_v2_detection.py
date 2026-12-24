@@ -2,6 +2,7 @@ import io
 
 from PIL import Image
 
+from backend.tests.evaluation_record import named_by_the_engine
 from backend.tests.test_api_v2 import create, server, wait
 from backend.tests.test_getitune_journey import daemon
 
@@ -87,6 +88,7 @@ def test_cpu_journey(daemon, tmp_path):
     assert job["stage"] == "done" and job["engineStage"] and job["elapsedSeconds"] > 0
     model = base + "/models/" + job["modelId"]
     results = api.get(model + "/results").json()
+    named_by_the_engine(tmp_path, job["modelId"], results)
     weights = results["pretrainedWeights"]
     assert weights["used"] == results["trainingOptions"]["pretrained"]
     assert weights["reason"] in ((None,) if weights["used"] else ("file_missing", "hash_mismatch", "disabled", "server_disabled"))

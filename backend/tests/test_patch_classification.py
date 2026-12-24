@@ -7,6 +7,7 @@ from PIL import Image
 import pytest
 
 from backend.engine.patch_inspection import candidates, inspect, label_tile
+from backend.tests.evaluation_record import named_by_the_engine
 from backend.tests.test_api_v2 import create, imported, wait, folder_drop
 from backend.tests.test_getitune_journey import live_daemon
 
@@ -83,6 +84,7 @@ def test_patch_journey(tmp_path):
         assert done["state"] == "done", done
         model = base + "/models/" + done["modelId"]
         result = api.get(model + "/results").json()
+        named_by_the_engine(tmp_path, done["modelId"], result)
         assert all("candidates" in row and api.get(row["heatmapUrl"]).status_code == 200 for row in result["photos"])
         assert result["suspendOK"] and result["split"] == "test"
         assert result["photos"] and all(

@@ -1181,7 +1181,7 @@ export type DesignationEntry = {
   previousModelDisplayName?: string | null;
   reason?: string | null;
   validation?: ValidationFacts | null;
-  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "evaluation_not_upright" | null;
+  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | null;
   filesChanged?: boolean;
   inspectionRegion?: RegionStamp | null;
 };
@@ -1226,7 +1226,8 @@ export type DesignationPreview = {
   candidateHeldOut?: HeldOutReplay | null;
   candidateReevaluation?: EvaluationRequired | null;
   currentReevaluation?: EvaluationRequired | null;
-  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "evaluation_not_upright" | null;
+  candidateEvaluationFiles?: EvaluationFilesNotice | null;
+  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
@@ -1523,6 +1524,14 @@ export type EvaluateRequest = {
   run_id: string;
   device?: string;
   split?: "val" | "test";
+};
+
+export type EvaluationFilesNotice = {
+  status: "other" | "unrecorded" | "noted";
+  notedAt?: string | null;
+  evaluatedAt?: string | null;
+  reevaluatedAt?: string | null;
+  canReevaluate?: boolean;
 };
 
 export type EvaluationRequest = {

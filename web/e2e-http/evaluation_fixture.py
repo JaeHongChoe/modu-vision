@@ -35,6 +35,19 @@ def save_scores(model_dir, scores):
     (model_dir / "validation-scores-upright.json").write_text(json.dumps({"sha256": hashlib.sha256(data).hexdigest()}))
 
 
+def record_files(project, model):
+    """The saved evaluation measured the files as they are now, as the record of a finished training says. Call it after
+    the last write into the model's folder."""
+    from backend.api.v2 import model_binding
+    from backend.engine import model_files
+    from backend.tests.evaluation_record import with_measured_files
+
+    with_measured_files(project, model)
+    with store.edit_job(project, model) as entry:
+        if model_binding.EVALUATED in (entry.get("evaluation") or {}):
+            entry["evaluation"][model_binding.EVALUATED] = model_files.fingerprint(model_binding.folder(project, model))
+
+
 def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
     misses = int(cohort in ("missed", "legacy"))
@@ -99,6 +112,7 @@ def seed(project_dir, method, second=False):
             with store.transaction(project) as state:
                 store.add_job(state, SECOND, "training", last_state="done",
                               frozenResults=evaluation(method, cohort, SECOND))
+            record_files(project, SECOND)
         model_dir = Path(project["models_dir"]) / MODEL
         model_dir.mkdir(parents=True)
         if method not in ("binary", "classes"):
@@ -142,6 +156,7 @@ def seed(project_dir, method, second=False):
                 summary["manifestDigest"] = model_manifests.freeze(project, frozen, {})
                 state["goodOnlyStartingMode"] = "pass_while_unverified"
             store.add_job(state, MODEL, "training", last_state="done", **summary)
+        record_files(project, MODEL)
         ids[cohort] = project_id
     api.close()
     return ids
