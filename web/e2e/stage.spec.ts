@@ -135,6 +135,7 @@ async function openReview(page: Page, size = { width: 1366, height: 768 }) {
   await page.setViewportSize(size);
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('1라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 20_000 });
   const reject = page.getByRole('button', { name: '불합격으로 확정' });
@@ -166,6 +167,7 @@ async function openMaskEditor(page: Page) {
 async function openSecondCheck(page: Page) {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('1라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 20_000 });
   const reject = page.getByRole('button', { name: '불합격으로 확정' });
