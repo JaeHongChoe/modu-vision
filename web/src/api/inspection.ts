@@ -272,7 +272,7 @@ export interface InspectionRow extends AnomalyThresholds {
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
   /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
   secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
-  /** 이 확정에 두 번째 의견을 낸 사람이 요청한 본인이다. 다른 사람에게는 누구의 의견인지 보내지 않는다. */
+  /** 요청한 본인이 두 번째 사람으로 한 동의가 이 확정의 근거이다. 다른 사람에게는 누구의 동의인지 보내지 않는다. */
   secondOpinionOwn?: boolean;
   /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
   settledPassAsks?: boolean;

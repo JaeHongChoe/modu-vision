@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it } from 'vitest';
 import { ApiProvider, type Api, type InspectionRow, type InspectionRun } from '../../api';
 import { reviewFlow } from '../../messages.review';
-import { CurrentSecondCheck, SecondCheckState } from './SecondCheckNotice';
+import { CurrentSecondCheck, SecondCheckState, whileRead } from './SecondCheckNotice';
 
 const line = (outcome: InspectionRow['secondCheck'], own: boolean) =>
   renderToStaticMarkup(
@@ -50,4 +50,30 @@ it('서버가 다시 답하기 전에도 확정의 답에 실려 온 상태를 �
   );
   // 두 사람 확인을 쓰지 않는 검사는 처음부터 그 말을 꺼내지 않는다.
   expect(first({ secondCheck: null })).toBe(reviewFlow.savedNote);
+});
+
+it('동의하거나 동의를 되돌려 판정이 바뀌면 앞의 답을 두지 않고 행의 상태를 보인다', () => {
+  const at = (row: Partial<InspectionRow>) =>
+    ({ id: 1, decisionRevision: 1, ...row }) as InspectionRow;
+  const waits = at({ decision: 'REVIEW', secondCheck: 'pending' });
+  const agreed = at({ decision: 'OK', secondCheck: 'agreed' });
+  const key = (row: InspectionRow) => [
+    'inspectionOpinion',
+    'p',
+    'r',
+    row.id,
+    row.decisionRevision,
+    row.decision,
+  ];
+  const said = (row: InspectionRow) => ({
+    outcome: row.secondCheck,
+    basis: undefined,
+    own: false,
+  });
+  expect(whileRead(said(waits), key(waits), 'r', agreed)).toEqual(said(agreed));
+  expect(whileRead(said(agreed), key(agreed), 'r', waits)).toEqual(said(waits));
+  // 같은 판정을 다시 읽는 동안에는 마지막 답을 그대로 둔다. 다른 검사의 답은 두지 않는다.
+  const last = said(waits);
+  expect(whileRead(last, key(waits), 'r', waits)).toBe(last);
+  expect(whileRead(last, key(waits), 'other', agreed)).toEqual(said(agreed));
 });

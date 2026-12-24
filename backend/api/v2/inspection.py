@@ -2047,7 +2047,7 @@ def attach_second_checks(db, request, jid, items):
         if outcome in ("agreed", "disagreed"):
             confirmed[pid]["secondOpinionBasis"] = review_claims.photo_basis(
                 state, jid, pid, confirmed[pid]["decisionRevision"])
-            if review_claims.own_opinion(state, jid, pid, confirmed[pid]["decisionRevision"], actor(request)):
+            if review_claims.agreed_by(db, state, jid, pid, confirmed[pid]["decisionRevision"], actor(request)):
                 confirmed[pid]["secondOpinionOwn"] = True   # said to nobody else, so it names nobody
     waiting = [pid for pid, row in confirmed.items() if row.get("secondCheck") in review_claims.UNCONFIRMED]
     for pid in review_claims.settled_waiting_for(db, state, jid, waiting, actor(request)):

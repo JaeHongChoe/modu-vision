@@ -1,5 +1,7 @@
 # Report: the last press before a part leaves (branch `fx-secondcheck-1`, 2026-12-24)
 
+Sections 1 to 7 describe the first round. The second round is section 8.
+
 Rows S178, S181, S189 and the page half of S122. Base: `rc-guard-1` at `a403cf565`.
 
 A part can leave after three presses of a person: the first pass, the second person's pass, and a manager's settlement of a dispute as a pass. Only the first one was protected against a slip. Now all three are, the second person sees what was recorded, and both later presses can be taken back.
@@ -78,8 +80,8 @@ The whole backend suite was **not** run. No check ran on the Mac.
 
 **The failures of run 51416663357, one by one.**
 
-- **Not from this branch.** `backend/tests/test_crosscheck_guard_2026_12_22.py`: 28 errors and `test_holding_other_blind_checks`, all "503" from the decision request that follows the restoring of a copied project folder. On the base `a403cf565` the same file gives the same list, name by name: 1 failed, 23 passed, 11 expected failures, 28 errors on both. The file therefore proves little about this branch or its base until it is repaired.
-- **Not from this branch.** `backend/tests/test_review_verdict_fourth_fixes_2026_12_20.py::test_a_second_person_who_takes_a_disagreement_back_is_asked_again` is answered 422 `part_check_not_for_photos`. The base fails in the same way.
+- **Not from this branch.** `backend/tests/test_crosscheck_guard_2026_12_22.py`: 28 errors and `test_holding_other_blind_checks`, all "503" from the decision request that follows the restoring of a copied project folder. On the base `a403cf565` the same file gives the same list, name by name: 1 failed, 23 passed, 11 expected failures, 28 errors on both. The file therefore proves little about this branch or its base until it is repaired. (Repaired since by `rc-guard-1`; see section 8.)
+- **Not from this branch.** `backend/tests/test_review_verdict_fourth_fixes_2026_12_20.py::test_a_second_person_who_takes_a_disagreement_back_is_asked_again` is answered 422 `part_check_not_for_photos`. The base fails in the same way. (Repaired since; see section 8.)
 - **The hosted machine only.** `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`: `deploy/install` ends with 1 there. It passes on the development server with this branch and with the base.
 - **From this branch, repaired.** `backend/tests/test_day_one_routing.py::test_second_opinion_releases_just_the_current_reject_for_evidence`: the new undo took the person's name from another helper than the rest of the undo route. Both give the same name in the product; the test replaces one of them.
 - **Two wrong expectations in my own new tests, repaired.** One read the stored text of the queue, which is written anew when it is sent. Two new tests now ask at the receiver itself. The other took the model's verdict in a row for the person's.
@@ -101,3 +103,52 @@ At 1366x768 the first pictures showed the recorded line and the sentence of the 
 - **A different opinion is not told back as a reject.** In the form that shows the first opinion the second person presses 다른 의견, and the product keeps that as a word against the pass that did not say 불합격 (`stated` in `opinions.py`). When such a person opens the photo again, the page says that it was rejected before, and does not say "앞서 직접 불합격으로 판정하신". In the hidden form they pressed 불합격 themselves, and the page names it.
 - **The picture** `docs/manual/images/second-check.png` was taken before this change and does not show the new line.
 - `AGENTS.md`, which the task names, is not in the tree; I followed `CONTRIBUTING.md`.
+
+## 8. Second round
+
+Four small things and one point of the examiner (P1), each a commit of its own. `ReviewMode.tsx` got one argument in one call, no mark-up and no handler.
+
+| Thing | What changed | Proved by |
+| --- | --- | --- |
+| The two repaired guard files | `rc-guard-1` merged at `d2cfe0b3a`. The 28 errors and 2 failures that section 5 calls "not from this branch" are gone. | Hosted run 51449860807: 37 passed, 31 expected failures, nothing else |
+| S230, the person who agreed | They read "이 판정에 동의했습니다 · their own name". Everybody else reads "다른 사람이 이 판정에 동의했습니다", as before. The server says only "this opinion is yours" (`secondOpinionOwn`), and only to the person themselves; the name on the page is the reader's own account, so no answer carries a name it did not carry before. | `test_only_the_person_who_agreed_is_told_that_the_agreement_is_theirs` (first person, second person, third reader, check switched off); `SecondCheckNotice.test.tsx`; team walk, step "동의한 본인에게만 본인의 동의라고 말한다" |
+| S231, the decided line | First what the person did, then what the photo is: "합격 의견을 냈습니다 · 두 번째 확인을 기다립니다 · name · time". No line says that 재검 was confirmed. (`decidedLine` in `messages.review.ts`) | `SecondCheckNotice.test.tsx`; team walk |
+| S238, first half | The state of the second check has no loading text any more. While it is read again the last answer stays; before the first answer the photo's own row speaks. With the check switched off the line says nothing of it. | `SecondCheckNotice.test.tsx` with a server that never answers; team walk, which watches the line from the press on and finds one text |
+| P1, the same undo sent twice | See below. | `test_the_same_undo_sent_twice_takes_the_agreement_back_and_says_nothing_else`, `test_an_undo_records_what_its_sender_expects_or_nothing`, `test_an_undo_without_a_word_of_what_it_expects_is_a_disagreement_with_somebody_elses_decision` |
+
+**P1.** `DELETE …/decision` takes an optional `records` with the value `undo` or `disagreement`, the word the photo's row already carries as `undoRecords`. When the request would record the other one, nothing is recorded and the answer is 409 `undo_records_changed`. All three undos of the page send it: the first review, the second check, the settlement.
+
+**A client that does not say what it expects** keeps today's behaviour with one exception. An undo on another person's decision is documented as a disagreement, and the repeat of every other undo carries an old number and gets `revision_conflict`. Only the undo of an agreement leaves the number as it was. So whoever has taken an agreement back at this number is read as expecting an undo, and the repeat is refused. If they do want to disagree afterwards, they say `records=disagreement`, as the page does. I did not refuse every silent request, because that would break existing callers without preventing any other false record. In the hidden form the answer stays 409 `no_decision`, so nobody learns there that a pass waits.
+
+**Left out: the sentence for a person who pressed 다른 의견.** It needs more than the message and one condition in `EarlierVerdict.tsx`. The row of a disputed photo does not say who disagreed, and the server names a person's own earlier verdict only when they stated one (합격 or 불합격). It would take a new value in the server's answer, in the contract and in the generated types.
+
+**More hunks in shared files**, in addition to section 3:
+
+- `backend/api/v2/inspection.py`: two lines in `attach_second_checks` (S230); for P1 the keyword `records` and one line in `change_decision`, and the parameter with its two uses in `undo_inspection`.
+- `backend/api/v2/inspection_contract.py` and `web/src/api/generated.ts`: `secondOpinionOwn`.
+- `backend/api/v2/review_claims.py` (`own_opinion`, `took_back`, `require_records`) and `review_queue.py` (`undo_agreement`, `expected_records`).
+- `backend/assistant/approval_values.py`: `records` stands beside `revision` as a value that is checked and not shown on the card.
+- `web/src/screens/inspection/ReviewMode.tsx`: the fourth argument of the one call of `decidedLine`. `useDecisions.ts` and `SettlePanel.tsx`: `records` in the undo request.
+
+At the merge with `rc-drift-1` an undone answer must not count again in `opinions.py` (`_agreed`, `agreements`, `kept`).
+
+**What I looked at**, at 1366x768 with invented data and a temporary change that is not in the branch: the waiting pass, the agreement as the first person and as the person who agreed, and the check switched off. The lines wrap inside the side panel and nothing is cut off. At 1366x768 the decided line of a waiting pass takes two lines.
+
+### What I ran
+
+The whole backend suite was **not** run. No check ran on the Mac. All runs below except the first are on `132c329ee`, the last commit with code.
+
+| What | Where | Run | Result |
+| --- | --- | --- | --- |
+| The two repaired guard files (`f0342cfeb`) | hosted | 51449860807 | 37 passed, 31 expected failures |
+| Page checks: typecheck, lint, unit tests, build | hosted | 51453731856 | passed |
+| Team walks: second-check-undo, second-check, waiting-pass, crosscheck-guard, review-claude-guard | hosted | 51457692783 | 7 passed |
+| Browser specs with invented data: second-check, adopt, review-steady, field-evidence, review-state | hosted | 51459677587 | 55 passed |
+| 102 backend test files that name a changed module or the undo | hosted, 3 processes | 51461068801 | 4038 passed, **2 failed**, 74 expected failures, 22 skipped |
+| `test_review_security_third_fx_verdictout_1_2026_12_22.py`, which the hosted tool leaves out | development server | – | 1 passed, 1 expected failure |
+| `test_first_opinion_unseen_2026_12_22.py`, after its failure above | development server | – | 31 passed |
+
+The two failures of run 51461068801:
+
+- `backend/tests/test_crosscheck_allowed_folders_2026_12_20.py::TestInstall::test_tls_and_supplied_pair`: the hosted machine only, as in section 5.
+- `backend/tests/test_first_opinion_unseen_2026_12_22.py::test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_photo_a_recheck`: most likely a chance match in the test. It stores a visible time of 617 ms and then asks that the three digits "617" stand nowhere in nine answers. Those answers also carry random ids and hashes, up to about 250 characters each. A leak of the stored value would show every time. In six repeats on the development server I searched all nine answers: neither "617" nor `visibleMs` was in any of them. The hosted log cuts the answer off before the match, so I could not see the match itself. The test is not of this branch and I left it as it is; it can fail again by chance until it asks for the field instead of the digits.

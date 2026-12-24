@@ -137,6 +137,53 @@ def test_only_the_person_who_agreed_is_told_that_the_agreement_is_theirs(team, w
         third.close()
 
 
+def settled_pass(team, waiting, before):  # noqa: F811
+    """The photo ``before(third)`` left in dispute is passed again by the first person and settled as a pass by a third.
+    What each of the three is told of their own agreement, once the outcome is ``agreed``."""
+    third = third_manager(team[0], waiting.api, waiting.base)
+    try:
+        before(third)
+        latest = lambda: photo(waiting.api, waiting.run, SECOND)["decisionRevision"]   # noqa: E731
+        decide(waiting.api, waiting.run, waiting.summary, SECOND, "OK", latest()).raise_for_status()
+        settle(third, waiting.run, waiting.summary, "OK", latest(), pid=SECOND).raise_for_status()
+        rows = {name: photo(api, waiting.run, SECOND)
+                for name, api in dict(first=waiting.api, second=waiting.other, third=third).items()}
+        assert {(row["decision"], row["secondCheck"]) for row in rows.values()} == {("OK", "agreed")}
+        return {name: row.get("secondOpinionOwn") for name, row in rows.items()}
+    finally:
+        third.close()
+
+
+NOBODY = dict(first=None, second=None, third=None)
+
+
+def test_nobody_who_rejected_the_photo_is_told_that_they_agreed(team, waiting):  # noqa: F811
+    """The second check ended in a reject; the settled pass rests on the goods of the two others."""
+    assert settled_pass(team, waiting, lambda third: waiting.in_the_review("NG").raise_for_status()) == NOBODY
+
+
+def test_an_agreement_its_author_went_back_on_is_not_told_as_theirs(team, waiting):  # noqa: F811
+    """The latest stored answer of the second check is an agreement, with a decision that stands no more: its author
+    rejected the photo in the ordinary review afterwards."""
+    def agree_then_reject(_):
+        waiting.in_the_review("OK").raise_for_status()
+        decide(waiting.other, waiting.run, waiting.summary, SECOND, "NG", 1, override=True).raise_for_status()
+        assert answers(waiting.project)[waiting.key(SECOND)]["action"] == "agree"
+
+    assert settled_pass(team, waiting, agree_then_reject) == NOBODY
+
+
+def test_an_agreement_a_settled_pass_rests_on_stays_its_authors(team, waiting):  # noqa: F811
+    """Somebody else disputed the pass after the agreement. Its author never said otherwise: their good still counts."""
+    def agree_then_dispute(third):
+        waiting.in_the_review("OK").raise_for_status()
+        decide(third, waiting.run, waiting.summary, SECOND, "NG", 1, override=True).raise_for_status()
+        undo_photo(third, waiting, SECOND).raise_for_status()
+        decide(third, waiting.run, waiting.summary, SECOND, "NG", 3, override=True).raise_for_status()
+
+    assert settled_pass(team, waiting, agree_then_dispute) == dict(NOBODY, second=True)
+
+
 def undo_photo(api, case, pid, revision=None, **said):
     row = photo(api, case.run, pid)
     return api.delete(f"{case.run}/photos/{pid}/decision", params=dict(

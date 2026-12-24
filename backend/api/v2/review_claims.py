@@ -169,10 +169,32 @@ def photo_basis(state, jid, pid, revision):
     return found and basis_of(found)
 
 
-def own_opinion(state, jid, pid, revision, user):
-    """Whether ``user`` gave the second opinion ``photo_basis`` speaks of."""
-    found = _latest_opinion(state, jid, pid, revision)
-    return found is not None and found.get("who") == user
+def agreed_by(db, state, jid, pid, revision, user):
+    """Whether the outcome ``agreed`` of the decision that stands rests on an agreement ``user`` gave as the second person.
+    The latest stored answer alone does not say so: it can be a reject that a settlement went past, or an agreement whose
+    author rejected the photo afterwards in the ordinary review. ``db``: the run; ``revision``: the photo's latest."""
+    results = state.get("reviewResults")
+    agreed = [number for number in range(revision, 0, -1)
+              if isinstance(results, dict)
+              and isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict)
+              and found.get("who") == user and found.get("action") == "agree"]
+    if not agreed or agreed[0] == revision:   # an agreement with the latest entry: nobody has said anything since
+        return bool(agreed)
+    from . import opinions, photo_history, verdicts
+    from .decision_records import ODD
+    from .inspection_evidence import read as details_of
+
+    try:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec)
+        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state))
+        mine = next((word for word in opinions.read(events).opinions if word.person == user), None)
+        if mine is None or mine.act != verdicts.AGREE:
+            return False   # they said something else since, or took it back
+        # A settled pass rests on people's goods (``_settled_outcomes``), any other decision on the answer to itself.
+        return user in opinions.settled(events)[1] or mine.revision == (history.standing()["decision"] or {}).get("rev")
+    except ODD:
+        return False
 
 
 def _latest_opinion(state, jid, pid, revision):
