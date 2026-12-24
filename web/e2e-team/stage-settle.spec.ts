@@ -157,11 +157,16 @@ test('이견을 합격으로 정리하는 안내는 일부만 보았거나 원�
         .toMatch(/^(completed|needs_review)$/);
       const { policyRevision } = (await send(page, run)).value;
       const decision = run + '/photos/1/decision';
-      const rejected = { decision: 'NG', revision: 0, policyRevision };
-      expect((await send(other.page, decision, 'POST', rejected)).status).toBe(200);
+      const stored = async () => (await send(page, run + '/photos')).value.items[0];
+      // 학습에 쓰는 기본 모델이 기계마다 달라, 재검 없이 판정한 사진일 수도 있다. 그때 사람의 불합격은 번복이다.
+      const { verdict, confidence } = await stored();
+      test.info().annotations.push({ type: 'model', description: `${verdict} ${confidence}` });
+      const override = verdict !== 'REVIEW';
+      const rejected = { decision: 'NG', revision: 0, policyRevision, override };
+      const recorded = await send(other.page, decision, 'POST', rejected);
+      expect(recorded.status, JSON.stringify(recorded.value)).toBe(200);
       const query = new URLSearchParams({ revision: '1', policyRevision });
       expect((await send(page, `${decision}?${query}`, 'DELETE')).status).toBe(200);
-      const stored = async () => (await send(page, run + '/photos')).value.items[0];
       expect((await stored()).settlement.toSettle).toBe(true);
 
       await page.setViewportSize(size);
