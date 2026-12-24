@@ -3,6 +3,7 @@ can no longer decide second on the record (``first_said`` compares every read ro
 import csv
 import io
 import json
+import time
 
 import pytest
 
@@ -211,6 +212,8 @@ def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no
 
 # The fields that carry who gave an opinion, when, and how long the photo was on their screen (keys, and CSV columns).
 WHO, WHEN, HOW_LONG = {"reviewer", "firstReviewer", "actor", "검토자"}, {"reviewedAt", "at", "검토 시각(UTC)"}, {"visibleMs"}
+# The columns of the decisions CSV with a time of the inspection or the model: to the minute it is that of the opinion too.
+OTHER_TIMES = {"시각(UTC)", "모델", "모델 생성 시각(UTC)"}
 
 
 def table(answer):
@@ -244,6 +247,7 @@ def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_pho
     app, api = team
     api.headers.update(login(api, "admin"))
     base, run, summary = selected_run(app, api, monkeypatch, "불합격의 다른 의견")
+    time.sleep(1.1)    # the second of the first opinion is no other time of the inspection
     decide(api, run, summary, 1, "NG", 0, visibleMs=617).raise_for_status()
     record, = api.get(base + "/decisions").json()["items"]
     at = record["overrideHistory"][0]["at"]
@@ -270,8 +274,14 @@ def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_pho
     assert item["confirmsReject"] and item["blind"] and "decision" not in item
     undone = api.delete(run + "/photos/1/decision", params=dict(revision=1, policyRevision=summary["policyRevision"]))
     assert undone.status_code == 200, undone.text
+    minute = at[:16].replace("T", " ")    # as a CSV writes a time
     for answer in (*before, undone):
         assert carried(answer) == set(), (answer.url, carried(answer))
+        # Nor under any other name: who and when stand nowhere in the text. (The digits of 617 can stand in a random id.)
+        assert not [word for word in ("admin", at[:19]) if word in answer.text], (answer.url, answer.text)
+    for answer in (before[2], before[4]):
+        named = [key for row in table(answer) for key, cell in row.items() if minute in str(cell) and key not in OTHER_TIMES]
+        assert not named, (answer.url, named)
     for reader in ("member", "admin"):
         api.headers.update(login(api, reader))
         assert api.get(run).json()["counts"] == {"REVIEW": 1}
