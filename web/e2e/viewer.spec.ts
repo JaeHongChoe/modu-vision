@@ -311,6 +311,7 @@ test.describe('한 장씩 확인', () => {
   }) => {
     await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
     // 검사가 끝난 뒤에 연다: 검사 중에는 불합격 줄이 하나씩 늘어, 넘길 다음 사진이 아직 없을 수 있다.

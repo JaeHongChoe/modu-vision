@@ -32,6 +32,7 @@ import { ProjectSettings } from './screens/access/ProjectSettings';
 import { RegionSetup } from './screens/data/RegionSetup';
 import { AdminScreen } from './screens/admin/AdminScreen';
 import { TeamSession, AccountHeader, AccountNotices, useAccount } from './screens/TeamSession';
+import { UpgradeCheckNotice } from './components/UpgradeCheckNotice';
 import { AccountPasswordScreen } from './screens/AccountPage';
 import { projectHeader as PH } from './messages.team';
 import {
@@ -235,6 +236,7 @@ function Shell() {
           </div>
         </div>
         <AccountNotices />
+        <UpgradeCheckNotice />
       </header>
       <div className={`shell${assistantOn && dock.open ? ' dock-open' : ''}`}>
         <main id="main">

@@ -1,6 +1,8 @@
 """Assistant-specific authorization in addition to the product's route checks."""
 
 EXCLUSIONS = {
+    "review_pace": "사람별 검토 시간은 프로젝트 담당자와 관리자가 화면에서 직접 확인합니다.",
+    "review_settings_raise": "두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다.",
     "preview_photo_reindex": "재색인 전 사진 폴더의 변경 수량을 확인합니다. 대조 값은 승인 절차 안에서만 사용합니다.",
     "release_queue_reservation": "서버 관리자가 학습 종료와 장치 사용 여부를 대조한 뒤 확인 근거를 입력합니다.",
     "change_pass_criterion": "운영 모델 지정 담당자가 화면에서 사유를 입력하고 자동 합격 기준을 변경합니다.",
@@ -10,8 +12,11 @@ EXCLUSIONS = {
     "rename_label_legacy": "도우미는 이름표를 쿼리로 받는 rename_label을 사용합니다.",
     "delete_label_legacy": "도우미는 이름표를 쿼리로 받는 delete_label을 사용합니다.",
     "line_review_photo": "작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다.",
+    "project_start_check": "업그레이드 확인의 진행 정도는 화면이 직접 읽습니다. 확인 중인 프로젝트의 요청은 진행 정도가 적힌 응답을 받습니다.",
     "inspection_rows": "도우미는 같은 사진과 정렬을 inspection_results로 조회합니다.",
     "server_original_transfers": "설치 전체 프로젝트의 원본 이전 상태는 관리자 화면에서 확인합니다.",
+    "settle_inspection": "이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다.",
+    "settle_line": "이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다.",
     "member_allowances": "로그인한 계정의 허용량 잔여 상태는 화면에서 직접 확인합니다.",
     "create_sample_project": "개인 연습용 샘플 프로젝트는 시작 화면에서 사용자가 직접 만듭니다.",
     "resume_inference_key": "운영 모델을 확인한 후 담당자가 라인 입력을 재개합니다.",
@@ -19,15 +24,21 @@ EXCLUSIONS = {
     "transfer_ownership": "프로젝트 소유권은 서버 관리자가 직접 이전합니다.",
     "create_inference_key": "발급 응답에 생산 라인 비밀 키가 포함됩니다.",
     "infer": "생산 장비의 전용 키가 필요하며 결정·외부 통보 기록을 생성합니다.",
+    "line_commissioning_window": "라인 PC의 시운전 도구가 생산 장비의 전용 키로 시운전 기간을 엽니다.",
     "uploaded_preview": "업로드한 검사 사진의 판정 근거 이미지는 브라우저에 직접 표시합니다.",
     "retry_operational_alert": "등록된 수신 주소에 실패한 운영 알림을 다시 보냅니다.",
+    "acknowledge_pass_copies": "합격 폴더에 없던 사본은 담당자가 해당 부품을 확인한 뒤 화면에서 직접 확인 내용을 기록합니다.",
+    "acknowledge_upgrade_notices": "업데이트가 끄거나 되돌린 자동 합격 설정은 담당자가 알림을 읽은 뒤 화면에서 직접 확인합니다.",
     "test_webhook": "등록된 외부 주소에 실제 요청을 보냅니다.",
     "set_alert_mail": "메일 알림을 받을 주소는 담당자가 화면에서 직접 정합니다.",
     "test_alert_mail": "등록된 메일 주소로 실제 메일을 보냅니다.",
     "retry_alert_mail": "등록된 메일 주소로 실패한 운영 알림을 다시 보냅니다.",
     "add_registered_folder": "서버 파일에 접근할 경로는 관리자가 직접 등록합니다.",
     "rename_registered_folder": "다른 검사에서 참조하는 서버 경로의 이름은 관리자가 직접 변경합니다.",
+    "inspection_folder_photos": "검사를 시작하기 전에 고른 폴더의 사진 수는 시작 화면이 직접 읽습니다.",
     "remove_registered_folder": "공유 폴더 접근 해제는 관리자가 직접 수행합니다.",
+    "add_allowed_folder": "서버가 읽을 수 있는 경로는 관리자가 비밀번호를 다시 입력하고 직접 허용합니다.",
+    "remove_allowed_folder": "서버가 읽을 수 있는 경로의 허용 해제는 관리자가 직접 수행합니다.",
     "review_smart_proposal": "원본 위에 제안 마스크를 열고 작업자가 직접 판단합니다.",
     "put_mask": "브라우저에서 원본 위에 마스크를 그리고 직접 저장합니다.",
     "correct": "원문을 공급자에게 보내지 않으므로 전사 수정은 작업자가 직접 합니다.",
@@ -50,6 +61,9 @@ EXCLUSIONS = {
     "approve_pretrained_file": "사전 학습 파일의 승인 근거는 관리자가 직접 기록합니다.",
     "server_backups": "백업 기록은 관리 화면의 저장 공간에서 확인합니다.",
     "admin_summary": "관리 요약은 관리 화면 첫 화면에서 확인합니다.",
+    "drift_watch_settings": "변화 감지의 자동 합격 보류 시점은 관리 담당자가 운영 현황에서 직접 정합니다.",
+    "release_drift_hold": "변화 감지로 보류한 자동 합격은 관리 담당자가 원인을 확인하고 내용을 적어 직접 해제합니다.",
+    "build_drift_reference": "변화 감지의 비교 기준은 관리 담당자가 운영 현황에서 직접 만듭니다.",
 }
 
 CONTROL_NAMES = {
@@ -81,6 +95,10 @@ APPROVAL_FIELDS = {
     "delete_inspection": ("project_id", "jid"),
     "delete_photo": ("project_id", "photo_id"),
     "delete_photos": ("project_id",),
+    # Class changes decide training ground truth: the card shows the photo count and old → new class.
+    "patch_photo": ("project_id", "photo_id"),
+    "bulk_move": ("project_id",),
+    "put_annotation": ("project_id", "photo_id"),
     "delete_label": ("project_id", "label"),
     "cancel_job": ("project_id", "job_id"),
     "start_watch": ("project_id", "model_id"),
@@ -117,6 +135,39 @@ APPROVAL_FIELDS = {
     "import_staged_labels": ("project_id",),
     "rename_label": ("project_id", "label"),
     "accept": ("project_id", "model_id", "photo_id"),
+    # Every other write (security review RV-8): the card states exactly what is written (write_preview).
+    "exclude_photos": ("project_id",),
+    "restore_photos": ("project_id",),
+    "apply_photo_info": ("project_id",),
+    "assign_photos": ("project_id",),
+    "create_label": ("project_id",),
+    "create_project": (),
+    "create_snapshot": ("project_id",),
+    "describe_model": ("project_id", "model_id"),
+    "set_recipe": ("project_id",),
+    "create_inspection_report": ("project_id", "jid"),
+    "create_model_report": ("project_id", "model_id"),
+    "create_smart_proposal": ("project_id", "photo_id"),
+    "propagate_smart_prompt": ("project_id",),
+    "generate_synthetic_preview": ("project_id",),
+    "put_region_draft": ("project_id",),
+    "reserve_import": ("project_id",),
+    "import_photos": ("project_id",),
+}
+
+# The only non-GET tools the assistant may call without an approval card: each returns a result and writes nothing to
+# stored project data. A tool that changes stored data must be in APPROVAL_FIELDS; classify() refuses to build a
+# catalogue in which a writing tool has neither (security review RV-8, owner decision 2026-12-17).
+NO_STORED_CHANGE = {
+    "predict": "첨부한 사진 한 장의 판정 결과만 돌려줍니다.",
+    "crop": "첨부한 사진의 정렬한 잘라 낸 이미지만 돌려줍니다.",
+    "preview_enhancement": "전처리 미리 보기 이미지만 돌려줍니다.",
+    "training_preflight": "학습을 시작할 수 있는지 확인만 합니다.",
+    "candidate_training_estimate": "학습 시간과 자원 추정치만 돌려줍니다.",
+    "photo_search": "조건에 맞는 사진 목록만 돌려줍니다.",
+    "photo_selection_summary": "고른 사진의 태그와 촬영 정보 요약만 돌려줍니다.",
+    "verify_photos": "사진 파일과 목록을 대조한 결과만 돌려줍니다.",
+    "import_labels": "첨부한 이름표 자료의 미리 보기만 만듭니다. 적용은 승인을 거칩니다.",
 }
 
 EXPOSED_RISKS = {
@@ -127,6 +178,7 @@ EXPOSED_RISKS = {
     "assign_role": "access",
     "configure": "transfer",
     "drift_report": "read",
+    "drift_watch_status": "read",
     "drift_thresholds": "verdict",
     "send_candidate": "transfer",
     "field_summary": "read",
@@ -160,7 +212,7 @@ EXPOSED_RISKS = {
 }
 
 
-def classify(name, path, declared):
+def classify(name, path, declared, method=None):
     result = dict(declared)
     reason = EXCLUSIONS.get(name)
     if path.startswith("/api/v2/assistant/") and name in CONTROL_NAMES:
@@ -172,4 +224,7 @@ def classify(name, path, declared):
         raise ValueError(f"Assistant exclusion requires a reason: {name}")
     if result["approval"] and name not in APPROVAL_FIELDS:
         raise ValueError(f"Assistant operation requires an approval preview: {name}")
+    if (method is not None and method.upper() not in {"GET", "HEAD"} and name not in APPROVAL_FIELDS
+            and name not in NO_STORED_CHANGE):
+        raise ValueError(f"Assistant write requires an approval card: {name}")
     return dict(result, exposed=True, approval=name in APPROVAL_FIELDS)

@@ -32,6 +32,23 @@ def reason_wording_removed(text):
     return out.getvalue()
 
 
+def installation_zone():
+    """The zone name the new installation writes in CSV time headings, computed without its code."""
+    from datetime import timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    site = (os.environ.get("MV_TIMEZONE") or "").strip()
+    if site:
+        try:
+            return ZoneInfo(site).key
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+    from backend.api.v2.operation_time import server_zone
+
+    zone = server_zone()
+    return "UTC" if zone == timezone.utc else getattr(zone, "key", None) or str(zone)
+
+
 def expected_trial_csv(text, task, row):
     """Predict the expanded report from the old installation alone, before upgrading it."""
     header, cells = list(csv_module.reader(io.StringIO(text)))
@@ -47,7 +64,10 @@ def expected_trial_csv(text, task, row):
     else:
         assert cells[5] == {"REVIEW": "재검", "OK": "합격", "NG": "불합격"}[row["verdict"]]
     header[10:10] = ["현재 판정", "재검토 사유", "검사 구분"]
-    cells[10:10] = [cells[5], "", "시험 검사 · 현장 판정 아님"]
+    # The review time column names the zone it is shown in (stored times stay UTC). Without a reader's zone
+    # the new installation uses its own zone, which this process shares (same TZ / MV_TIMEZONE).
+    header[9] = f"검토 시각({installation_zone()})"
+    cells[10:10] = [cells[5], "", "비운영 검사 · 현장 판정 아님"]
     if task in ("detection", "segmentation"):
         column, field = ("검출 박스 수", "boxes") if task == "detection" else ("분할 영역 수", "regions")
         header.append(column)

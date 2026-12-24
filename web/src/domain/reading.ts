@@ -1,5 +1,11 @@
 import type { ReadingBox, Reading, TextRule } from '../api/reading';
 
+export function readerResultPath(projectId: string, modelId: string, photoId?: string) {
+  const params = new URLSearchParams({ reader: modelId });
+  if (photoId) params.set('photo', photoId);
+  return `/p/${encodeURIComponent(projectId)}/result?${params}`;
+}
+
 /** 문자 읽기의 순수 계산: 상자 편집, 규칙, 신뢰도, 초안 보관. */
 
 export interface RegionDraft {

@@ -2,6 +2,7 @@ import type { EffectiveAccess } from '../generated';
 import {
   CLAIM_MINUTES,
   type ProjectAccessApi,
+  type TodayReview,
   type Snapshot,
   type QueueItem,
 } from '../projectAccess';
@@ -40,6 +41,8 @@ export function fakeProjectAccess(
     { who: string; firstReviewer: string; note: string; at: string }[]
   >();
   const percentages = new Map<string, number>();
+  /** 앞선 판정을 가린 두 번째 확인. 서버와 같이 처음에는 켜져 있다. */
+  const blindChecks = new Map<string, boolean>();
   const projects = new Map<string, Snapshot>();
   const flags = new Map<string, Map<string, QueueItem>>();
   let nextFlag = 0;
@@ -74,10 +77,33 @@ export function fakeProjectAccess(
     }
     return s;
   }
+  /** 서버처럼: 앞선 판정을 보지 않는 확인이면 합격·불합격 검사의 첫 판정을 보내지 않는다. */
+  function hideFirst(id: string, item: QueueItem): QueueItem {
+    if (item.kind !== 'second' || item.source !== 'inspection' || item.sorting) return item;
+    // ?review=second-inspection-shown: 가림을 끈 프로젝트
+    if ((blindChecks.get(id) ?? scene !== 'second-inspection-shown') === false) return item;
+    const rest = { ...item, blind: true };
+    delete rest.decision;
+    return rest;
+  }
   function manage() {
     if (!access.actions.includes('manage')) throw Error('이 작업에 필요한 권한이 없습니다.');
   }
-  return {
+  const api: ProjectAccessApi = {
+    async today(ids) {
+      const result: TodayReview = { groups: {}, unavailable: {} };
+      for (const id of ids) {
+        try {
+          result.groups[id] = (await api.queue(id, { summary: true })).items;
+        } catch (error) {
+          result.unavailable[id] =
+            error instanceof ApiError && error.code === 'review_origin_missing'
+              ? 'review_origin_missing'
+              : 'unavailable';
+        }
+      }
+      return result;
+    },
     async flag(id, b) {
       if (!access.actions.includes('label')) throw Error('이 작업에 필요한 권한이 없습니다.');
       const items = flags.get(id) ?? new Map<string, QueueItem>();
@@ -133,10 +159,44 @@ export function fakeProjectAccess(
     async secondCheck(id, settings) {
       manage();
       percentages.set(id, settings.secondCheckPercent);
+      if (typeof settings.secondCheckBlind === 'boolean')
+        blindChecks.set(id, settings.secondCheckBlind);
+      return { ...settings, secondCheckBlind: blindChecks.get(id) ?? true };
     },
     async checkSettings(id) {
       manage();
-      return { secondCheckPercent: percentages.get(id) ?? 0 };
+      return {
+        secondCheckPercent: percentages.get(id) ?? 0,
+        secondCheckBlind: blindChecks.get(id) ?? scene !== 'second-inspection-shown',
+      };
+    },
+    async raisePreview(id, percent) {
+      manage();
+      const current = percentages.get(id) ?? 0;
+      // 데모 프로젝트에는 한 사람이 합격으로 확정한 이전 판정이 없다.
+      return {
+        secondCheckPercent: percent,
+        current,
+        waiting: 0,
+        fallen: 0,
+        ended: 0,
+        standing: 0,
+        passFolder: 0,
+        copies: 0,
+        lineAnswers: 0,
+        notices: 0,
+      };
+    },
+    async reviewPace(_id, start, end) {
+      manage();
+      return {
+        start,
+        end,
+        items: [
+          { reviewer: '민수', decisions: 42, underOneSecond: 3, unmeasured: 1 },
+          { reviewer: '관리자', decisions: 18, underOneSecond: 0, unmeasured: 0 },
+        ],
+      };
     },
     async disagreements(id) {
       manage();
@@ -213,7 +273,7 @@ export function fakeProjectAccess(
           ? inspection(id)
               .filter((item) => !completed.has(id + '/' + item.id))
               .map((item) => ({
-                ...item,
+                ...hideFirst(id, item),
                 claimedBy: claims.has(id + '/' + item.id) ? '나' : null,
                 claimedAt: mineAt(id + '/' + item.id),
               }))
@@ -293,6 +353,23 @@ export function fakeProjectAccess(
           '검토 배정이 바뀌었습니다. 맡은 사람과 시각을 다시 확인하십시오.',
         );
       }
+      if (b.item.startsWith('second/inspection/') && claims.has(key)) {
+        const first = inspection(id).find((item) => item.id === b.item);
+        const blindCheck = !!first && hideFirst(id, first).blind === true;
+        if (b.action === 'decide') {
+          if (!first || first.sorting || (b.verdict !== 'OK' && b.verdict !== 'NG'))
+            throw new ApiError(
+              'invalid_review',
+              '합격·불합격 검사 사진의 두 사람 확인에서만 판정을 직접 고를 수 있습니다.',
+            );
+          b = { ...b, action: b.verdict === first.decision ? 'agree' : 'disagree' };
+        } else if ((b.action === 'agree' || b.action === 'disagree') && blindCheck) {
+          throw new ApiError(
+            'blind_second_check',
+            '앞선 판정을 보지 않고 확인하는 설정입니다. 화면을 다시 열어 판정을 고르십시오.',
+          );
+        }
+      }
       if ((b.action === 'agree' || b.action === 'disagree') && claims.has(key)) {
         labels?.checkDecision(id, b.item, b.action, b.reasons ?? [], b.note ?? '');
         completed.add(key);
@@ -333,4 +410,5 @@ export function fakeProjectAccess(
       }
     },
   };
+  return api;
 }
