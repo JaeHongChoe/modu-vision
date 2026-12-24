@@ -338,6 +338,44 @@ def test_a_record_that_does_not_say_what_it_was_keeps_its_photo_and_no_other(lin
     assert check["ledgerRead"] is True and check["off"] is None and check["heldPhotos"] == 1
 
 
+def entry(**fields):
+    return lambda body: dict(overrideHistory=[dict(body["overrideHistory"][0], **fields)])
+
+
+# What takes the support from a person's good: every page shows a re-check, and the record still says pass.
+UNSUPPORTED = dict(number=entry(revision="1"), place=entry(revision=2), author=entry(actor=" "), time=entry(at="t1"),
+                   none=lambda body: dict(overrideHistory=[]), sample=lambda body: dict(fieldAssignment=dict(key="x")))
+
+
+@pytest.mark.parametrize("index", ("index", "index lost"))
+@pytest.mark.parametrize("way", UNSUPPORTED)
+def test_a_good_that_its_record_does_not_support_keeps_its_photo_until_somebody_decides(line, way, index):
+    held, decided = line.confirmed(png(60), "OK"), line.confirmed(png(61), "OK")
+    assert photos.drain() and photos.sweep(line.project) == 0 and not line.status()["waitingPhotos"]
+    rewrite(line, held, **UNSUPPORTED[way](ledger(line, held)))
+    if index == "index lost":
+        lose_index(line)
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 1
+    assert line.photo(held).status_code == 200 and line.photo(decided).status_code == 404
+    status = line.status()
+    assert status["waitingPhotos"] == 1 and status["check"]["ledgerRead"] is True and status["check"]["heldPhotos"] == 0
+    line.decide(held, "NG", len(ledger(line, held)["overrideHistory"])).raise_for_status()
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 1 and line.photo(held).status_code == 404
+
+
+def test_an_automatic_pass_with_a_sample_nobody_can_read_keeps_its_photo_and_goes_into_the_backup(line):
+    held, passed = line.passed(png(62)), line.passed(png(63))
+    assert photos.drain() and photos.sweep(line.project) == 0
+    home = store.v2_dir(line.project)
+    assert photos.left_out(home) == {sha(png(62)), sha(png(63))}
+    rewrite(line, held, fieldAssignment=dict(key="x"))
+    assert photos.left_out(home) == {sha(png(63))} and photos.lost(home) == []
+    assert photos.sweep(line.project, time.time() + 400 * DAY) == 1
+    assert line.photo(held).status_code == 200 and line.photo(passed).status_code == 404
+    lose(line.project, sha(png(62)))
+    assert photos.lost(home) == [held["decisionId"]]
+
+
 def test_no_room_is_made_while_a_record_cannot_be_read(line):
     waiting, decided = line.send(png(60)), line.confirmed(png(61))
     assert photos.drain() and photos.sweep(line.project) == 0

@@ -66,8 +66,9 @@ def _open_work(project, db):
         decision_records.restore_sorting(row, directory, modes)
         if row.get("verdict") == "재검":
             undecided += 1
-        elif not line and row.get("humanVerdict") and decision_records.needs_second_check(row, state):
-            waiting += 1
+        elif (not line and row.get("humanVerdict") and not decision_records.unmatched(row, state)
+              and decision_records.awaits_second(row, state)):
+            waiting += 1   # what its own record does not support waits for a new decision, not for a second person
         elif row.get("verdict") == "합격" and not row.get("sorting") and (
                 decision_records.pass_held(row, state) is not None or stops.reason(row)):
             undecided += 1

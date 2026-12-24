@@ -690,21 +690,33 @@ def _catch_up(db, directory, ledger, pages):
     return mark >= last
 
 
-def _word(source, verdict, human, basis, repeats=None):
-    """``UNKNOWN``, so that the photo stays, for a record that does not say in one of the three words what it was."""
+def _word(source, verdict, human, basis, repeats=None, held=None):
+    """``UNKNOWN``, so that the photo stays, for a record that does not say in one of the three words what it was.
+    ``held``: the record says pass and does not support it (``_held_sql``), so somebody has to look at the photo."""
     if source != "api" or verdict not in ("재검", "합격", "불합격"):
         return UNKNOWN
     if verdict == "재검":
         return WAITING if basis else UNSCORED
+    if verdict == "합격" and held:
+        return WAITING
     if human or repeats:  # its own, or the one that the answer repeated
         return DECIDED
     return PASSED if verdict == "합격" else REJECTED
 
 
+def _held_sql():
+    """Is this a stored pass that every page shows as a re-check, because its own record does not support it: the history
+    of a person's good (``history_entries``, the one reader), or the sample it was assigned to? It stays one until a
+    person decides the photo again."""
+    from .field_evidence import ODD_ASSIGNMENT
+    from .history_entries import UNSUPPORTED_GOOD
+    return f"case when json_extract(body,'$.verdict')='합격' then ({UNSUPPORTED_GOOD} or {ODD_ASSIGNMENT}) else 0 end"
+
+
 def _word_sql():
     from .line_inference import BASIS_SQL
     return (f"json_extract(body,'$.source'), json_extract(body,'$.verdict'), json_extract(body,'$.humanVerdict'), {BASIS_SQL}, "
-            "json_type(body,'$.carriedDecision')='object'")
+            f"json_type(body,'$.carriedDecision')='object', {_held_sql()}")
 
 
 def _records(directory, db, digests, ledger=None):
@@ -725,7 +737,7 @@ def _records(directory, db, digests, ledger=None):
             select id, json_extract(body,'$.photoHash'), at, {_word_sql()} from decisions
             where id in ({",".join("?" * len(part))})""", [identifier for identifier, _ in part])}
         for identifier, digest in part:
-            named, at, *word = rows.get(identifier, (None,) * 7)
+            named, at, *word = rows.get(identifier, (None,) * 8)
             found[digest].append((_word(*word) if named == digest else UNKNOWN, _when(at)))
     return found
 
@@ -1411,9 +1423,9 @@ def lost(directory, changed=None):
     if not path.is_symlink() and path.is_file():
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
             kept = {digest for digest, in db.execute("select digest from photos where state in ('kept','missing')")}
-    needed = [(identifier, digest) for identifier, digest, word, basis in _walk(directory, """
+    needed = [(identifier, digest) for identifier, digest, word, basis in _walk(directory, f"""
         (json_extract(body,'$.verdict')!='합격' or json_extract(body,'$.humanVerdict') is not null
-         or json_type(body,'$.carriedDecision')='object')""")
+         or json_type(body,'$.carriedDecision')='object' or {_held_sql()})""")
               if digest in kept or word == WAITING and basis == "photo"]
     sound = {}
     with _ledger(directory) as ledger:

@@ -18,7 +18,7 @@ from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import unverified_photo
-from . import (decision_records, display_names, duplicate_labels, evaluation_jobs, field_evidence, inspection, line_originals, model_manifests,
+from . import (decision_records, display_names, duplicate_labels, evaluation_jobs, field_evidence, history_entries, inspection, line_originals, model_manifests,
                pass_stops, photo_pages, receiving, record_recovery, response_models, routes, store, verdicts)
 from .decision_reasons import reason_message
 from .designation import FieldAssessment
@@ -240,8 +240,9 @@ def _present_truths(project, state, frozen):
 
     A photo frozen as a pass is worth what its record reads now: a pass, or a reject once a person rejected it (the
     part was passed and is a defect: every model has to catch it). None: it waits for a decision, because it reads
-    re-check, waits for its second person, or reads a reject that only the model gave. So does one whose record is not
-    there or cannot be read: it holds the comparison by name (``_waiting``), and every other photo keeps its answer. A
+    re-check (its own record supports the good no longer, with the check on or off: ``decision_records.unmatched``),
+    waits for its second person, or reads a reject that only the model gave. So does one whose record is not there or
+    cannot be read: it holds the comparison by name (``_waiting``), and every other photo keeps its answer. A
     photo frozen as a reject stays one, and waits only for a second person."""
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
     # A freeze of an earlier version may name no decision of the ledger; its source is unknown in any case (``_restore``).
@@ -650,7 +651,9 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
     # A row that is no record keeps the others from nobody (as in ``GET /decisions``).
     filters = [f"not {record_recovery.UNREADABLE}", "json_extract(body,'$.source')='api'", "json_extract(body,'$.humanVerdict') in ('OK','NG')",
                "json_extract(body,'$.verdict') in ('합격','불합격')", "json_extract(body,'$.decisionSourceRun') is null",
-               "json_extract(body,'$.carriedDecision') is null"]
+               "json_extract(body,'$.carriedDecision') is null",
+               # A good that its own record does not support is not decided: it is in the list of what to confirm.
+               f"not {history_entries.UNSUPPORTED_GOOD}"]
     args = []
     with decision_records.connection(directory) as db:
         if after:

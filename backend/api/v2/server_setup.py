@@ -456,7 +456,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             current = operations_status.status(project)
             issues = _project_alerts(project, current.get("activeModelId"))
             stopped = len(operations_status.stopped_inputs(current))
-        except (OSError, ValueError, KeyError, sqlite3.Error):
+        except (OSError, ValueError, KeyError, sqlite3.Error, ApiV2Error):
             alerts.incomplete = True
             alerts.unavailableProjects.append(AlertProject(id=project["id"], name=project["name"]))
             continue

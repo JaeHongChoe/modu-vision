@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, drift_reference, field_learning, line_originals, model_manifests, pass_stops, routes, store
+from backend.api.v2 import carried, decision_records, drift_reference, field_learning, line_originals, model_manifests, pass_stops, project_removal, routes, store
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import goodbad, terminal, upload  # noqa: F401
@@ -402,6 +402,50 @@ def test_a_pass_with_a_history_nobody_can_read_is_no_example(held, path, reviewe
     refused = ask(case, path)
     assert refused.status_code == 409 and refused.json()["code"] == "pass_stopped", refused.text
     assert not store.read_state(case.project).get("fieldHoldout")
+
+
+def unsigned(project, identifier):
+    """The number of the entry that says good is no number any more: the record says pass and does not support it."""
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set body=json_set(body,'$.overrideHistory[0].revision','1') where id=?", (identifier,))
+
+
+@pytest.mark.parametrize("held", (False, True), ids=("check off", "check on"))
+def test_a_frozen_pass_that_its_record_supports_no_longer_is_no_truth(held, reviewers, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch).by_person()
+    assert (photo_truth(case), kept_truth(case)) == (PASS, PASS)
+    if held:
+        percent(case.api, case.base, 100)
+    unsigned(case.project, case.id)
+    assert kept_truth(case) == REVIEW
+
+
+def test_a_line_pass_that_its_record_does_not_support_is_not_listed_as_decided(team, monkeypatch):  # noqa: F811
+    line = Line(team, monkeypatch)
+    first, second = (line.confirmed(png(number), "OK", partId=part)["decisionId"] for number, part in ((1, "a"), (2, "b")))
+    listed = lambda: [row["decision"]["decisionId"] for row in line.api.get(  # noqa: E731
+        line.base + "/field/line-photos").raise_for_status().json()["items"]]
+    line.field("holdout", decisionIds=[first], decisionRevisions={first: 1}).raise_for_status()
+    unverified = lambda: field_learning.holdout_summary(line.project, store.read_state(line.project))["unverified"]  # noqa: E731
+    assert listed() == [second, first] and unverified() == 0
+    for identifier in (first, second):
+        unsigned(line.project, identifier)
+    assert listed() == [] and unverified() == 1
+    assert {item["id"] for item in line.queue()} == {f"line/{first}", f"line/{second}"}   # somebody is asked instead
+    refused = line.field("candidates", decisionId=second, decisionRevision=1)
+    assert refused.status_code == 409 and refused.json()["code"] == "line_not_confirmed", refused.text
+    assert line.api.get(line.base + "/field/line-photos", params=dict(after=second)).status_code == 422
+
+
+def test_what_its_record_does_not_support_waits_for_a_decision_and_not_for_a_second_person(reviewers, monkeypatch):  # noqa: F811
+    """The numbers a person sees before a project is deleted."""
+    case = Case(reviewers, monkeypatch).by_person()
+    percent(case.api, case.base, 100)
+    work = lambda: [project_removal.preview(case.project).counts()[key] for key in ("secondChecks", "undecided")]  # noqa: E731
+    waiting, undecided = work()
+    assert waiting == 1
+    unsigned(case.project, case.id)
+    assert work() == [0, undecided + 1]
 
 
 def test_an_inspection_with_a_frozen_photo_is_not_deleted(reviewers, monkeypatch):  # noqa: F811
