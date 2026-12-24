@@ -13,6 +13,10 @@
     { "file": "web/src/api/http/client.ts", "function": "Http.timeZone", "batch": 2, "reason": "The request header X-Modu-Timezone names the zone of the browser; the server ignores it. Remove it." },
     { "file": "web/src/api/operationDay.ts", "function": "useOperationDay", "code": "legacy: true", "batch": 2, "reason": "The day for a server without the endpoint of the day. The server delivers the web, so it can go." },
     { "file": "web/src/screens/inspection/ReviewMode.tsx", "function": "ReviewMode", "code": "formatTimeOfDay(row.reviewedAt)", "batch": 2, "reason": "The time of a confirmed verdict stands without its date, also when it is of an earlier day." },
+    { "file": "web/src/screens/operation/OperationOverview.tsx", "function": "Status", "code": "clock?.timeZone ?? 'UTC'", "batch": 2, "reason": "The last photo of a line key is in UTC, and says so, until the day of the server is read or when that fails." },
+    { "file": "web/src/screens/operation/inputAlerts.ts", "function": "inputAlerts", "code": "clock?.timeZone ?? 'UTC'", "batch": 2, "reason": "The time of an alert about the input is in UTC, and says so, until the day of the server is read or when that fails." },
+    { "file": "web/src/screens/operation/PassCopyNotice.tsx", "function": "PassCopyNotice", "code": "clock?.timeZone ?? 'UTC'", "batch": 2, "reason": "The times of the copies are in UTC, and say so, until the day of the server is read or when that fails." },
+    { "file": "web/src/screens/access/ProjectSettings.tsx", "function": "PassCopyHistory", "code": "clock?.timeZone ?? 'UTC'", "batch": 2, "reason": "The history of the copies is in UTC, and says so, until the day of the server is read or when that fails." },
 
     { "file": "backend/api/v2/alert_mail.py", "function": "_when", "batch": 3, "reason": "The times in an alert mail are on the clock of the host, although the mail names the zone of the installation." },
     { "file": "backend/team_installation.py", "function": "warn_proxy_address", "batch": 3, "reason": "The warning about a proxy at the start prints a time of the host without naming a zone." },

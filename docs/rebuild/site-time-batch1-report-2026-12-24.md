@@ -1,5 +1,7 @@
 # Report: one source of the installation's time zone, batch 1 (branch `fx-sitetime-1`, 2026-12-24)
 
+The batch was examined at `1262688ac` and sent back with seven small points. Section 11 is the second round; sections 2, 3, 7 and 8 are corrected.
+
 **Do not merge this branch alone.** With batch 1 and without batch 7, a site whose host clock is UTC and whose setting `MV_TIMEZONE` is empty would show UTC on every page, where its people read their own time in the browser until now. Merge it together with `fx-sitezone-1`, which writes the setting at the installation and the upgrade. The notice for administrators (section 4) says what is missing, but it does not repair the times.
 
 Base: `d07536ddf`. Plan: `design-time-basis-2026-12-24.md` on `ds-timebasis-1` (batch 1, rows S3 and S340). The tree has no `AGENTS.md`; the rules of the dispatch were followed.
@@ -62,7 +64,7 @@ One instant has one clock. The server takes it from `backend/site_time.py`, the 
 | `learnSiteZone` | `api/session.ts` with the header of each account answer; `api/siteClock.ts` with `/server/clock` where there is no sign-in |
 | `siteClock`, `onSiteClock` | `useSiteClock`, for the notice |
 
-The first zone a page learns stays until it is loaded again. A later answer with another zone changes nothing on the page; the header asks the person to reload. So one page never mixes two clocks.
+The first zone a page learns stays until it is loaded again. A later answer with another zone changes nothing on the page; the header asks the person to reload. **Until the reload the operation page can show two clocks:** a few times on it are drawn in the zone that comes with the day of the server (`operation-day`) and change at its next read, `OperationOverview.tsx` 1370 (last photo of a line key), 1544 (last photo of a watched folder) and 1634 (last request of the line). The other times wait for the reload. While that day is not read yet, or when reading it fails, four places show UTC and name it; they are in the list, batch 2.
 
 An hour that exists twice carries its offset, `2026-10-25 02:30 (UTC+01:00)`, with the same text on the server and in the web.
 
@@ -72,20 +74,34 @@ These lines used `format.ts` or named the browser's zone beside its times. Left 
 
 ## 3. Places that still use another clock
 
-`site-time-exceptions.json` has 29 entries, 22 of the server and 7 of the web:
+`site-time-exceptions.json` has 36 entries, 23 of the server and 13 of the web:
 
 | Batch | Entries |
 | --- | --- |
-| 2, days and hours of the browser | 6 |
+| 2, days and hours of the browser, and times that fall back to UTC | 10 |
 | 3, papers and mails | 4 |
-| 4, days and bounds | 1 |
+| 4, days and bounds | 3 |
 | 5, stored names | 8 |
 | 6, file names and columns | 6 |
-| stays, with its reason | 4 |
+| stays, with its reason | 5 |
 
-A new place fails, and so does an entry whose place is gone. The guards: `backend/tests/test_site_time_guard.py` (syntax tree over `backend/`, and calls of `date` in `deploy/`), `web/eslint.site-time.js` in the lint, `web/src/domain/siteTimeGuard.test.ts` for entries left behind. Each checks itself with samples. A place the syntax does not show as a clock is held by a piece of its text.
+A new place fails, and so does an entry whose place is gone. The guards: `backend/tests/test_site_time_guard.py` (syntax tree over `backend/`, and calls of `date` in the shell files of `deploy/`, also in those that others source), `web/eslint.site-time.js` in the lint, `web/src/domain/siteTimeGuard.test.ts` for entries left behind. Each checks itself with samples. A place the syntax does not show as a clock is held by a piece of its text.
 
-**The first lint after the merge will name places of other branches.** From section 2 of the plan: `team_restore.py` and `install-lock` (`fx-deploy-1`), `inspection_retention.py` (`ft-adminops-1`, `ft-upgradecmp-1`, `au-manual-a`), `self-signed-cert` (`ft-winclient-1`). Repair them or enter them with a batch. `evaluation_sheets.py` and its page are not in this tree.
+**The guards will name places of other branches after the merge.** I applied both rules of the server to every open branch, as a script over the committed files. Do not enter these on this branch, because an entry without its place fails; they belong in the merge commit.
+
+| Place | Branches (line) | What to do |
+| --- | --- | --- |
+| `backend/api/v2/inspection_retention.py`, `_tell` | fx-sitezone-1 and ft-upgradecmp-1 (530), ft-adminops-1 (502), au-manual-a (370) | the host's time in a line of the log: repair with `site_time.text(…, seconds=True)` |
+| `backend/backup_rotation.py`, `success_order` | fx-sitezone-1, ft-upgradecmp-1, ft-adminops-1 (38) | UTC for programs: enter as `stays` |
+| `backend/backup_schedule.py`, `upgrades_to_remove` | fx-sitezone-1 and ft-upgradecmp-1 (347), ft-adminops-1 (337) | the same |
+| `backend/upgrade_comparison.py`, `finish` | fx-sitezone-1, ft-upgradecmp-1 (603) | the same |
+| `backend/upgrade_return.py`, `_new_aside` and `_write_again` | fx-sitezone-1, ft-upgradecmp-1 (751, 784) | the same, two entries |
+| `backend/team_restore.py`, `_shown_time` | fx-deploy-1 (776) | the host's time, told to a person with its offset: repair or enter with a batch |
+| `deploy/install-lock`, `<script>` | fx-deploy-1 (13) | the host's time, told to a person. The file is sourced and has no `#!`; the guard reads it since the second round |
+| `deploy/self-signed-cert`, `<script>` | ft-winclient-1 (118) | the host's time, told to a person |
+| `web/src/api/fake/lineResponse.ts` | ft-linetime-1 (45) | the browser's zone in the demonstration: use `siteZone()`; the lint names it |
+
+`evaluation_sheets.py` and its page are not in this tree.
 
 ## 4. What a person sees
 
@@ -138,7 +154,10 @@ Each hunk is small and in a commit of its own.
 | --- | --- | --- |
 | `backend/team_server.py` | in `TeamAccess.headers`, three lines added: `if path.startswith('/api/session/'):` … `h[site_time.HEADER] = site_time.zone_name()` | fx-linehard-1, rc-admin-1, ft-linetime-1, rc-explain-1, fx-evalinput-1, fx-evalsplit-1, fx-winline-1, ft-winclient-1 |
 | `backend/api/v2/display_names.py` | the body of `local_timestamp`; now `return site_time.text(value, seconds)`, unreadable text returned unchanged | rc-astra-1 |
-| `backend/api/v2/__init__.py` | one line after `model_timing_router`: `from .server_clock import router as server_clock_router; router.include_router(server_clock_router)` | ft-lineorig-1, ft-linetime-1, au-manual-a, ft-adminops-1, ft-upgradecmp-1, ft-evalsheet-1, ft-resultcounts-1, ft-labelask-1, ft-winclient-1, fx-classboard-1, fx-secondlabel-1, fx-labelio-1 |
+| `backend/api/v2/__init__.py` | one line after `model_timing_router`: `from .server_clock import router as server_clock_router; router.include_router(server_clock_router)` | ft-lineorig-1, ft-linetime-1, au-manual-a, ft-adminops-1, ft-upgradecmp-1, ft-evalsheet-1, ft-resultcounts-1, ft-labelask-1, ft-winclient-1, fx-classboard-1, fx-secondlabel-1, fx-labelio-1, fx-papers-1, and fx-sitezone-1 through its base |
+| `backend/main.py` | one line before `logger.info("Vision AI Studio backend daemon initialized …")`: `from backend import site_time; site_time.warn_unset()` | rc-drift-1, ft-lineorig-1, rc-explain-1, fx-evalinput-1, fx-evalsplit-1, ft-adminops-1, ft-upgradecmp-1, ft-labelask-1, fx-classboard-1, fx-secondlabel-1, fx-labelio-1 |
+| `web/src/messages.operation.ts` | line 481: ` (이 컴퓨터 시각)` removed | fx-linehard-1, rc-drift-1, rc-admin-1, rc-perf-1, rc-explain-1, fx-evalinput-1, fx-evalsplit-1, fx-deploy-1, ft-resultcounts-1, au-copy-1, fx-winline-1, ft-winclient-1 |
+| `web/src/assistant/RunTimeline.test.ts` | line 1908: old `new Date(2026, 10, 16, 14, 20).toISOString()` new `'2026-11-16T05:20:00Z'` | ft-lineorig-1, rc-guard-1, fx-secondcheck-1, rc-astra-1, ft-resultcounts-1, au-copy-1, fx-undokeys-1, fx-lowwindow-1 |
 | `web/src/api/session.ts` | import, and `learnSiteZone(res.headers.get('X-Modu-Site-Zone'));` | ft-winclient-1 |
 | `web/eslint.config.js` | import, and `siteTime,` | ft-winclient-1 |
 | `AdminSummary.tsx` | old `details.push(M.backup.timeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));` new `details.push(siteZoneNote.short());`, and the import | au-manual-a, ft-adminops-1, ft-upgradecmp-1, ft-winclient-1 |
@@ -151,13 +170,17 @@ Each hunk is small and in a commit of its own.
 | `web/e2e-http/backup-status.spec.ts` | line 175: old `'브라우저 시간대 · ' + zone` new `'현장 시간대 · ' + zone` | ft-adminops-1, ft-upgradecmp-1 |
 | `apiTypes.ts`, `generated.ts` | generated; run both generators again after the merge | most branches |
 
-From `AdminSummary.tsx` to `backup-status.spec.ts` these are the lines the coordinator allowed, eight of ten.
+From `AdminSummary.tsx` to `backup-status.spec.ts` these are the lines the coordinator allowed, eight of ten. `backend/main.py` and `RunTimeline.test.ts` are the ninth and the tenth; the line of `messages.operation.ts` was ordered by name.
 
 ## 8. Sentences for the manual and the update notes
 
 Not changed here, because the manuals are held.
 
-- `administrator.md` 583, 625 and 702, old `브라우저 시간대로 초까지 표시합니다`: `현장 시간대로 초까지 표시합니다`. Line 623, old `브라우저 시간대 기준 시각`: `현장 시간대 기준 시각`. **These four sentences are false from this batch on.** `manual.test.ts` 2148 holds the old words and changes with them.
+- `administrator.md` 583, 625 and 702, old `브라우저 시간대로 초까지 표시합니다`: `현장 시간대로 초까지 표시합니다`. Line 623, old `브라우저 시간대 기준 시각`: `현장 시간대 기준 시각`. `manual.test.ts` 2148 holds the old words and changes with them.
+- `administrator.md` 833, old `승인 시각은 브라우저 기준으로 초와 시간대까지 표시합니다`: `승인 시각은 현장 시간대로 초와 시간대까지 표시합니다`.
+- `auto-pass.md` 185, old ``가장 이른 기한`은 서버에 저장된 기한을 이 컴퓨터 시각으로 보여 줍니다`: ``가장 이른 기한`은 서버에 저장된 기한을 현장 시간대로 보여 줍니다`.
+- `data-organize.md` 29, about the filter `가져온 날짜`, old `이 컴퓨터의 날짜로 세며`: `현장 시간대의 날짜로 세며`. I found this one in the second round.
+- **These seven sentences are false from this batch on.**
 - Where the manual explains the setting: `모든 화면, 보고서와 파일의 시각은 현장 시간대를 따릅니다. 다른 지역의 PC에서 접속해도 같은 시각이 표시됩니다. 현장 시간대는 서비스 환경 파일의 MV_TIMEZONE에 적으며, 바꾼 뒤에는 서비스를 다시 시작해야 합니다.` The words about reports are true for all of them after batch 3.
 - Update notes: `화면의 시각이 접속한 PC의 시간대가 아니라 현장 시간대로 표시됩니다. 두 시간대가 다르면 이전과 다른 시각이 보이지만 기록된 순간은 바뀌지 않았습니다.` and `현장 시간대가 정해지지 않았거나 읽을 수 없으면 관리자 화면 위쪽에 안내가 표시됩니다.`
 
@@ -174,3 +197,26 @@ Sentences with `서버 시간대`, left as they are by the ruling, to become `�
 ## 10. State at the end
 
 Nothing of this branch runs on this machine or on the server; the working copy there is removed.
+
+## 11. Second round
+
+| Commit | Subject |
+| --- | --- |
+| `a1d049820` | The guard reads sourced shell files and the forms that hide the host's clock |
+| `8f0979999` | The log of the server says once that the site has no zone |
+| `d9a52a82b` | The deadline of the samples is told in the time of the site, as every other time |
+| `dbe88ebde` | The unit tests run in a browser whose clock is not that of the site |
+| `22add2c9c` | The list names the pages that fall back to UTC and the bounds of a download |
+
+1. **The deadline of the samples.** The words ` (이 컴퓨터 시각)` are gone. `web/e2e-http/site-time.spec.ts` reads the operation page with three clocks: `표본 확인 대기 부품 2개 · 가장 이른 기한 2026-12-24 06:08`, and nothing about this computer. The test adds the deadline to the server's answer. The comment in `organize.ts` and the title of its test say the day of the site. Section 8 has seven false sentences: the four of before, the two named by the examiner, and `data-organize.md` 29.
+2. **The unit tests run with the browser in New York** (`web/vite.config.ts`), and one test fails when the two clocks are the same again. Seven tests in four files failed at first:
+   - *A place of the product that reads the browser's clock:* two tests in `web/src/api/trainingState.test.ts`, `11월 30일 생성` instead of `12월 1일 생성`. The place is `monthDay` in `web/src/api/http/mapping.ts`, already in the list with batch 2. Nine branches hold the file and the repair takes more than one line, so I did not repair it here. The expectation stays; the file sets its own zone with a note to remove that when the place is repaired.
+   - *Tests that computed from the clock of the process:* three in `download.test.ts`, one in `organize.test.ts` and one in `RunTimeline.test.ts`. The instants are written with their offset now. The expected names and times are the same; the bounds of the day are written as midnights with `+09:00`.
+   - *Not seen by this change:* a test that both makes and reads a time on the browser's clock passes in every zone. `defaultProjectName` in `format.test.ts` is one; its place is in the list with batch 2.
+3. **The guard for scripts** reads every shell file under `deploy/` without an ending or with `.sh` or `.bash`, unless its first line names another interpreter. A test with a sourced file proves it. The server's rule has new forms, each with a sample: `None` as the zone (by position and by name), `utcnow()`, `utcfromtimestamp()`, a part of a time in an f-string (`f"{t.hour}"`, also with a calculation), `"{:%H}".format(t)` and `format(t, "%H")`. The product had one such place, `_quarter` in `operation_trends.py`, a key in UTC; it is entered as `stays`.
+4. **`DownloadAction.tsx`** is in the list with batch 4, one entry for each of its two bounds. I also entered four places that show UTC, and name it, while the day of the server is not known: `OperationOverview.tsx`, `inputAlerts.ts`, `PassCopyNotice.tsx` and `ProjectSettings.tsx`, batch 2.
+5. **An empty setting** writes one warning at the start: `MV_TIMEZONE is not set. Times are shown in the zone of the host (UTC). Set it in the service environment file and restart the service.` It is written in the start of the server, not where the module is loaded, so a restore or another command does not print it. One backend test (empty, blank, right and unknown name) and the browser test with a real server process hold it.
+6. **This report** is corrected in sections 2, 3, 7 and 8.
+7. **Runs:** below.
+
+The numbers of the hosted runs follow in the next commit.
