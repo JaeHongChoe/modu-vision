@@ -665,7 +665,7 @@ def blind_sample(value):
     # Older watches can carry assignment metadata on a closed automatic decision or a
     # sorted class. Only an actual audit review is blind, including after confirmation.
     return (value.get("reason") == "audit_sample"
-            or field_evidence.assigned(value).get("stream") == "audit"
+            or field_evidence.audited(value)
             and (value.get("verdict") == "REVIEW" or not value.get("decision")))
 
 

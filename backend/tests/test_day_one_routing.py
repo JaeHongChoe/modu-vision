@@ -25,8 +25,9 @@ from backend.tests.test_field_evidence import config, confirm
 
 def assign(db, cfg, ident, *, passed=False, rejected=False, group=None):
     assignment = evidence.assign(db, cfg, ident, group, "run", None, False, passed, photo_score=.9, rejected=rejected)
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], photoHash=ident, overrideHistory=[],
-                fieldAssignment=assignment, runId="run", rowId=ident)
+                fieldAssignment=assignment, runId="run", rowId=number)
     ledger.save(db, item)
     return item
 

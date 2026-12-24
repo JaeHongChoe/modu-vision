@@ -60,6 +60,19 @@ def state_file(project: dict) -> Path:
     return v2_dir(project) / "state.json"
 
 
+def file_there(path):
+    """Is this file of an inspection there, as a file? False as well for one in a folder nobody may enter, where
+    ``Path.is_file`` raises: one inspection that does not open keeps no list from anybody. (Whether it is a link:
+    ``os.path.islink``, which answers in the same way.)"""
+    return os.path.isfile(path)
+
+
+def run_file(root):
+    """The same of the inspection's own file. One that is there and does not open is found by the follow-up loop
+    (``unstarted.inspections_again``) or by whoever asks ``unstarted.does_not_open``."""
+    return file_there(root / "run.sqlite")
+
+
 def is_v2_project(project_dir: Path) -> bool:
     return (Path(project_dir) / "v2" / "state.json").is_file()
 

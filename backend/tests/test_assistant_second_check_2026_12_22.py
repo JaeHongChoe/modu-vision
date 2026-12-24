@@ -107,7 +107,7 @@ def kept_records(it):
 @pytest.mark.parametrize("first", [(None, "OK"), ("NG",)], ids=["pass", "reject"])
 def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # noqa: F811
         session, prelabel_project, monkeypatch, first):
-    seen = {}
+    seen, cards = {}, {}
     for it, verdict, counts, outcomes, calls in rounds(session, prelabel_project, monkeypatch, "inspector", first):
         row, = outcomes["inspection_results"]["result"]["items"]
         told_counts = outcomes["inspection_status"]["result"]["counts"]
@@ -135,8 +135,14 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
                     assert view["needsTwoPeople"] is True and not {"outcome", "waitsForSecond"} & view.keys(), view
                 else:
                     assert view["outcome"] == dict(verdict="NG", secondCheck=None) and "needsTwoPeople" not in view, view
+                    # What that can be instead is said on every such card, whether or not somebody was first.
+                    assert view["reviewIfPassWaits"] is True, view
+                cards[verdict, outcomes[label]["card"]["target"]["decision"]] = {
+                    key: value for key, value in view.items() if key not in ("photoName", "revision")}
     # What still differs, by a rule of the server and the same on the screens: no report is issued while an opinion waits.
     # The list of what to confirm names an ordinary re-check since the merge with ``rc-guard-1``.
+    for decision in ("OK", "NG") if seen else ():
+        assert cards[None, decision] == cards["OK", decision], decision
     if seen:
         left = difference(seen[None], seen["OK"])
         assert left.keys() == {"download_report"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())

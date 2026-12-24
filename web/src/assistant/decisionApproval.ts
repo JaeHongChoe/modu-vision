@@ -61,6 +61,11 @@ function twoPeople(review: Record<string, unknown>, pass: boolean) {
     ? true
     : null;
 }
+/** 앞선 의견을 볼 수 없는 사람의 불합격 카드에 언제나 붙는 안내. 불합격이 아닌 판정과 함께 오면 믿지 않는다(null). */
+function passMayWait(review: Record<string, unknown>, reject: boolean) {
+  if (review.reviewIfPassWaits === undefined) return false;
+  return review.reviewIfPassWaits === true && reject ? true : null;
+}
 const passForTwo = (current: string, disputed: boolean) => [
   D.opinion('합격'),
   D.recorded(current),
@@ -340,8 +345,9 @@ export function decisionChange({ tool, target }: ApprovalItem) {
         return null;
       const opinion = sorting ? label(decision) : asVerdict(decision);
       const forTwo = twoPeople(review, decision === 'OK' && !sorting && !failed);
+      const mayWait = passMayWait(review, decision === 'NG' && !sorting && !failed);
       const after = forTwo ? current : opinion && outcomeOf(review, sorting ? label : asVerdict);
-      if (!opinion || !after || forTwo === null || waits) return null;
+      if (!opinion || !after || forTwo === null || mayWait === null || waits) return null;
       if (failed) {
         if (decision !== 'NG' || !readable(closureReason) || target.override) return null;
         lines.push('불합격으로 마감 · ' + current + ' → ' + after, '마감 사유 · ' + closureReason);
@@ -357,6 +363,7 @@ export function decisionChange({ tool, target }: ApprovalItem) {
               ? [D.disagreement(current, '재검토 필요'), D.disagreementPass]
               : [D.opinion(opinion), D.outcome(current, after)]),
         );
+        if (mayWait) lines.push(D.passMayWait);
         if (!sorting && decision === 'OK') lines.push(D.pass);
       }
     } else return null;

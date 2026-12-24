@@ -35,6 +35,10 @@ HIDDEN = OWN_SCREEN_ONLY = WAITING = SECOND
 # confirmed as good become a pass. What the record would become is not said, for whoever may be the second person would
 # learn from it whether somebody was first. After the approval the state is told as it was recorded.
 TWO_PEOPLE = "needsTwoPeople"
+# On the card of every reject by somebody from whom first opinions are hidden (``access.plain_reader``), whether or not
+# there is one: over a pass that waits, a reject is the second opinion and leaves the photo in re-check. The card says so
+# of any photo, beside the same ``outcome`` as always, so that it tells nobody whether this one waits.
+OVER_A_WAITING_PASS = "reviewIfPassWaits"
 # On the card of an undo that takes back what this person said as the second one: "agreement" with the first decision, or
 # their own "opinion" on a photo about which people disagree.
 TAKES_BACK = "takesBack"
@@ -332,10 +336,11 @@ def _agreement_back(db, state, target, view, actor, sorting):
     return True
 
 
-def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None):
+def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None, reader=None):
     """``plain``: this account, when somebody's pass waits for the second person and they are not told so
     (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
-    it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``)."""
+    it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``).
+    ``reader``: this account, whatever the photo is, when first opinions are hidden from it."""
     from backend.api.v2 import decision_records, inspection, pass_stops, review_claims
     from backend.api.v2.errors import ApiV2Error
 
@@ -445,6 +450,8 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
             after = pass_stops.current(after, pass_stops.Stops(project, state or {}, db).photo(
                 recipe, dict(row, id=pid, decision="OK"), given, target["jid"], waiting=waits, proposed=True))
         view["outcome"] = {"verdict": after, "secondCheck": None}
+        if reader and decision == "NG" and not sorting and not failed:   # a photo nobody could process has no pass
+            view[OVER_A_WAITING_PASS] = True
     return view
 
 
@@ -534,7 +541,7 @@ def decision_preview(core, user, name, target):
                     elif hidden and name == "review_region":
                         # Also the refusal of an unchanged answer would tell what the first person said.
                         raise HTTPException(409, HIDDEN)
-                    view = _from_inspection(db, target, name, project, user, state, plain if unseen else None)
+                    view = _from_inspection(db, target, name, project, user, state, plain if unseen else None, plain)
                     raw = _snapshot(db, ident)
                     if hidden:
                         # The card shows the verdict every reader gets, not who said it. It is not offered (``Runtime``).

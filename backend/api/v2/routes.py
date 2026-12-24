@@ -17,17 +17,19 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 from collections import Counter
 import time
 import unicodedata
 import uuid
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from backend.member_allowances import charge
-from .paging import Limit, Offset, project_page
+from .paging import Limit, Offset, visible_projects
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
@@ -337,16 +339,22 @@ def _thumbnail_url(project: dict, photo_id: str) -> str:
 
 @router.get("/projects", responses=output.json_response(output.ProjectListResponse), openapi_extra=policy('read'))
 def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
+    from . import unstarted
     from .access import role
     rows = []
     actor = getattr(request.state, "team_actor", None)
-    for project in project_page(request, offset, limit):
-        state = store.read_state(project)
-        if role(state, actor):
-            if training_history.needs_refresh(project, state):
-                training_history.refresh_latest(request, project)
-                state = store.read_state(project)
-            rows.append(_project_view(project, state, actor, request=request))
+    for project in islice(visible_projects(request), offset, None):
+        try:
+            state = store.read_state(project)
+            if role(state, actor):
+                if training_history.needs_refresh(project, state):
+                    training_history.refresh_latest(request, project)
+                    state = store.read_state(project)
+                rows.append(_project_view(project, state, actor, request=request))
+        except sqlite3.DatabaseError as exc:   # it is left out of the list; the first page names it
+            unstarted.say(store.v2_dir(project), "The project list goes on without a project", exc)
+        if len(rows) == limit:
+            break
     return {"items": rows}
 
 

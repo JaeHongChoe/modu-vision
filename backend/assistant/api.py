@@ -130,7 +130,7 @@ def local_ready(cfg):
 
 def install(app, core, data, origin):
     # Assistant routes belong to the team app. Use the same v2-only storage exception mapping as the core.
-    for error in (OSError, sqlite3.OperationalError):
+    for error in (OSError, sqlite3.OperationalError, sqlite3.DatabaseError):
         app.add_exception_handler(error, core.exception_handlers[error])
     rt = Runtime(core, data / "assistant")
     router = APIRouter(prefix="/api/v2/assistant")

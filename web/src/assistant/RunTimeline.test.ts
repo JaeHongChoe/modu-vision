@@ -1532,6 +1532,8 @@ const storedPhoto = {
 /** 두 사람 확인을 켠 프로젝트에서 합격을 내는 카드. 서버는 기록한 뒤의 판정을 보내지 않는다. */
 const forTwo = { needsTwoPeople: true, outcome: undefined };
 const TWO_PEOPLE = '두 사람이 합격으로 확인한 사진만 합격이 됩니다.';
+const PASS_MAY_WAIT =
+  '다른 사람의 합격이 두 번째 확인을 기다리는 사진이면 불합격 대신 재검이 됩니다.';
 /** 카드가 앞으로의 판정을 말하는 표현 */
 const forecast = /기록한 뒤|→|확인 대기|때까지/;
 const proposal = {
@@ -1649,6 +1651,28 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
   expect(against).toContain(TWO_PEOPLE);
   expect(against).not.toMatch(forecast);
   expect(first).not.toContain(TWO_PEOPLE);
+  // 앞선 의견을 볼 수 없는 사람의 불합격: 기록한 뒤의 판정은 그대로 두고 안내 한 줄을 더한다.
+  const reject = {
+    ...proposal,
+    decision: 'NG',
+    review: {
+      ...storedPhoto,
+      previous: null,
+      needsReview: true,
+      outcome: { verdict: 'NG', secondCheck: null },
+      reviewIfPassWaits: true,
+    },
+  };
+  const rejected = roleChange('review_inspection', reject);
+  expect(rejected).toContain('기록한 뒤 판정 · 재검토 필요 → 불합격');
+  expect(rejected).toContain(PASS_MAY_WAIT);
+  expect(
+    roleChange('review_inspection', {
+      ...reject,
+      review: { ...reject.review, reviewIfPassWaits: undefined },
+    }),
+  ).not.toContain(PASS_MAY_WAIT);
+  expect(first).not.toContain(PASS_MAY_WAIT);
   const opposed = roleChange('review_inspection', {
     ...proposal,
     review: { ...storedPhoto, recordedAs: 'disagreement' },
@@ -1657,6 +1681,8 @@ it('사진과 변경할 판정, 되돌린 결과와 현장 확인 여부를 함�
   expect(opposed).toContain('합격으로 확정되지 않습니다.');
   for (const bad of [
     { review: { ...storedPhoto, waitsForSecond: 'yes' } },
+    { review: { ...storedPhoto, reviewIfPassWaits: true } },
+    { ...reject, review: { ...reject.review, reviewIfPassWaits: false } },
     { review: { ...storedPhoto, ...forTwo }, decision: 'NG' },
     { review: { ...storedPhoto, ...forTwo, needsTwoPeople: 'yes' } },
     { review: { ...storedPhoto, ...forTwo, mode: 'sorting' } },
