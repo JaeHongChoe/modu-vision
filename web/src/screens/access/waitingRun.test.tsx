@@ -50,7 +50,10 @@ const api = Object.assign(createFakeApi(), { inspectionCsvUrl: () => '/results.c
 function page(role: '담당자' | '검사자', data: InspectionRun, rows: InspectionRow[] = []) {
   const qc = new QueryClient();
   const actions = role === '담당자' ? ['inspect', 'operate', 'manage'] : ['inspect'];
-  const p = { ...project, access: { role: role === '담당자' ? 'manager' : 'inspector', actions } } as unknown as Project;
+  const p = {
+    ...project,
+    access: { role: role === '담당자' ? 'manager' : 'inspector', actions },
+  } as unknown as Project;
   qc.setQueryData(keys.inspection('p1', 'run-1'), data);
   for (const word of ['REVIEW', 'NG', 'OK'])
     for (const order of ['id', 'defect'])
