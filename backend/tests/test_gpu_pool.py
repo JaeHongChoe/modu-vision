@@ -27,7 +27,7 @@ def test_capacity_and_leases(monkeypatch, tmp_path):
     assert gpu_pool.claim(pool, "third", spec)[1] == "no_free_gpu"
     busy.clear()
     with pool.connect() as db:
-        db.execute("""insert into gpu_settings values(1,'{"allowedGpuIndices":[0],"maxConcurrentJobs":1}')""")
+        gpu_pool.save_settings(db, '{"allowedGpuIndices":[0],"maxConcurrentJobs":1}')
     assert gpu_pool.claim(pool, "third", spec)[1] == "gpu_concurrency_limit"
     pool.release("second", terminal=True)
     assert gpu_pool.claim(pool, "third", dict(spec,pinned=1))[1] == "no_free_gpu"
@@ -100,3 +100,58 @@ def test_stale_gpu_settings_do_not_overwrite_another_administrator(monkeypatch, 
         assert api.get(path).json() == dict(paused, gpuCount=0, defaultConcurrency=0)
     assert api.put(path, json=active, headers={"X-Modu-Gpu-Previous": "[[],3]"}).status_code == 200
     assert api.get(path).json() == dict(active, gpuCount=0, defaultConcurrency=0)
+
+
+def test_the_first_write_makes_the_table_and_one_of_two_administrators_wins(monkeypatch, tmp_path):
+    """An earlier version of the app may share the database: opening it and reading the settings add no table."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from fastapi.testclient import TestClient
+    from backend.main import create_app
+    from backend.engine import shared_scheduler
+
+    pool = ResourceLeases(tmp_path / "leases")
+    monkeypatch.setattr(shared_scheduler, "shared_leases", lambda: pool)
+    monkeypatch.setattr(gpu_pool, "inventory", lambda leases: [])
+
+    def tables():
+        with pool.connect() as db:
+            return {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+
+    api = TestClient(create_app(project_dir=str(tmp_path / "projects")))
+    api.headers["X-Vision-Token"] = api.app.state.api_token
+    path = "/api/v2/server/gpus"
+    nothing = dict(allowedGpuIndices=None, maxConcurrentJobs=0, gpuCount=0, defaultConcurrency=0)
+    assert api.get(path + "/settings").json() == api.get(path).json()["settings"] == nothing
+    gpu_pool.claim(pool, "job", dict(estimatedBytes=1))
+    refused = api.put(path + "/settings", json=dict(allowedGpuIndices=[], maxConcurrentJobs=1),
+                      headers={"X-Modu-Gpu-Previous": "[[],3]"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "gpu_settings_changed")
+    assert tables() == {"leases", "devices"}
+
+    # Both read that nothing is stored, and both send that. They meet right before the write.
+    from backend.api.v2 import routes
+    together, read = Barrier(2, timeout=30), routes.get_gpu_settings
+
+    def met(request):
+        found = read(request)
+        together.wait()
+        return found
+
+    monkeypatch.setattr(routes, "get_gpu_settings", met)
+
+    def save(jobs):
+        return api.put(path + "/settings", json=dict(allowedGpuIndices=[], maxConcurrentJobs=jobs),
+                       headers={"X-Modu-Gpu-Previous": "[null,0]"})
+
+    with ThreadPoolExecutor(2) as both:
+        answers = dict(zip((2, 3), both.map(save, (2, 3))))
+    monkeypatch.undo()
+    assert sorted(answer.status_code for answer in answers.values()) == [200, 409], answers
+    lost, = [answer for answer in answers.values() if answer.status_code == 409]
+    assert lost.json()["code"] == "gpu_settings_changed"
+    won, = [jobs for jobs, answer in answers.items() if answer.status_code == 200]
+    with pool.connect() as db:
+        assert gpu_pool.settings(db, 0) == dict(allowedGpuIndices=[], maxConcurrentJobs=won)
+    assert tables() == {"leases", "devices", "gpu_settings"}

@@ -12,7 +12,7 @@ from starlette.requests import Request
 from backend.api.v2 import carried, decision_records, inspection, line_inference, report_tables, store
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png, server  # noqa: F401
-from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs, trends
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered, ledger, photo, run_id, three_runs, trends
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, passed, stand_in, stored_evaluation_pass, terminal, upload,  # noqa: F401
@@ -219,6 +219,7 @@ def test_webhook_payload_of_waiting_pass(reviewers, monkeypatch):
     check("합격" not in rows, rows)
 
 
+@pytest.mark.usefixtures("line_passes")
 def test_old_named_part_replay(reviewers, monkeypatch):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
@@ -240,9 +241,9 @@ def test_old_named_part_replay(reviewers, monkeypatch):
         # That writer also answered what it had recorded, without reading the record again (R5-7, R5-18).
         patch.setattr(line_inference, "current_answer", lambda project, first, **_: first)
         # And it carried a person's pass, which this release does not (C1; adjusted by the worker).
-        patch.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(patch)
         prior = send().raise_for_status().json()
-    assert prior["partId"] == "sample" and prior["carriedDecision"]["sourceRun"] == run_id(run)
+    assert prior["partId"] == "sample" and prior["decisionSourceRun"] == run_id(run)
     assert prior["verdict"] == "합격"
     _restart(project, upgrade=True)
     replay = send()

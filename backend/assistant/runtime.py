@@ -42,6 +42,7 @@ from .tool_help import AREAS, HELP, PROVIDER_NAMES, ROUTE_NAMES, TOOL_AREA, prov
 
 NORMAL_LABEL_MISSING = "양품 이름표를 찾을 수 없습니다. 사진과 이름표에서 등록된 이름표를 확인한 뒤 다시 요청하십시오."
 DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
+SAME_SETTINGS = "현재 설정과 같습니다. 바꿀 값이 없어 저장하지 않았습니다."
 SETTING_UNAVAILABLE = "현재 프로젝트에서 확인할 수 없는 설정입니다. 프로젝트와 변경할 항목을 확인하십시오."
 STORAGE_WARNING = "서버의 저장 공간이 부족합니다. 관리자에게 공간 확보를 요청하십시오. 이미 접수된 작업은 작업 화면에서 확인하십시오."
 
@@ -58,7 +59,7 @@ TITLES = dict(
     activate_model="운영 모델 지정",
     designations="운영 모델 지정 이력",
     designation_preview="운영 모델 지정 전 확인",
-    acceleration_status="검사 실행 가속 상태", acceleration_check="가속 실행 동등성 확인 결과",
+    acceleration_status="검사 실행 가속 측정", acceleration_check="가속 실행 측정 결과",
     training_estimate="예상 학습 시간",
     training_history="프로젝트의 학습 기록",
     training_curves="학습 곡선(회차별 손실·검증 점수)", model_timing="모델의 한 장 처리 시간", measure_model_timing="모델 처리 시간 측정",
@@ -141,6 +142,7 @@ TITLES = dict(
     audit_enhancement="검증·시험 사진의 보정 전후 판정 비교",
     home_summary="시작 화면 요약",
     operations_status="운영 입력과 모델 상태 확인",
+    list_pass_copies="확인할 합격 사본 목록 조회",
     photo_counts="사진과 이름표 수 확인",
     get_gpu_settings="GPU 허용 범위와 동시 작업 수 확인",
     server_queue="서버 작업 대기열",
@@ -175,6 +177,7 @@ TITLES = dict(
     configure="결정 통보 주소 변경",
     drift_report="현장 데이터 변화 확인",
     drift_watch_status="변화 감지 상태 확인",
+    line_response="라인 응답 시간과 과부하 확인",
     operation_trends="운영 추이 확인", search_decisions="부품 번호·사진 이름으로 결정 기록 검색",
     drift_thresholds="변화 감지 허용 범위 변경",
     send_candidate="현장 사진을 학습 후보로 보내기",
@@ -583,6 +586,9 @@ class Runtime:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
                 out[k]={(self.alias(r,key) if obj["mode"]=="sorting" else key):count for key,count in v.items()}
+            elif k == "region" and isinstance(v, dict) and type(v.get("masked")) is bool:
+                # Whether something is hidden decides if anything can pass. Drawings and their free text stay here.
+                out[k] = {name: v[name] for name in ("revision", "masked", "whole") if type(v.get(name)) in (int, bool)}
             elif k == "regionDecisions" and isinstance(v, list):
                 # Providers can refer to a region only by a run-local alias, without an image fingerprint.
                 aliases = r.setdefault("region_aliases", {})
@@ -1005,7 +1011,7 @@ class Runtime:
                 if name in {"set_access", "assign_role"}:
                     kw["headers"]["x-mv-access-review"] = r.pop("reviewed_members")
         download = name in DOWNLOADS or (
-            name == "decisions" and args.get("format") in {"csv", "jsonl"}
+            name in {"decisions", "line_response"} and args.get("format") in {"csv", "jsonl"}
         )
         if download:
             from urllib.parse import urlencode
@@ -1238,6 +1244,13 @@ class Runtime:
                 result["hold"] = ({k: raw["hold"][k] for k in ("level", "measures", "placedAt", "photos")}
                                   if raw.get("hold") else None)
                 result["history"] = [{k: e[k] for k in ("event", "at", "level")} for e in raw["history"]]
+            elif name == "line_response":
+                # The marks travel with the counts. A line is named like a label: its real name stays on the server.
+                result = {k: raw[k] for k in ("state", "hours", "start", "end", "assumedSeconds", "withoutDeadline",
+                                               "incomplete", "commissioning", "keyLimitPerMinute", "totals")}
+                result["lines"] = [
+                    {"line": self.alias(r, row["keyName"] or row["keyId"][:8]),
+                     **{k: v for k, v in row.items() if k not in {"keyId", "keyName"}}} for row in raw["lines"][:100]]
             elif name == "drift_report":
                 result = self.compact(r, {k: v for k, v in raw.items() if k != "timeZone"})
             else:
@@ -1583,7 +1596,6 @@ class Runtime:
             if "fieldSettings" in target:
                 settings = target["fieldSettings"]
                 if (not settings or not settings.get("expected") or
-                        not {"missRateTarget", "targetReviewShare"}.intersection(target) or
                         args["body"].keys() - {"fieldSettings", "missRateTarget", "targetReviewShare"}):
                     reject(422, SETTING_UNAVAILABLE)
                 actual = await settings_preview.current(run=r, base=base, name="field_settings")
@@ -1611,6 +1623,8 @@ class Runtime:
             previous = {key: value for key, value in r["project_settings"].items() if key in target}
             settings_preview.refuse_easier({**previous, **previous.get("fieldSettings", {})},
                                            {**target, **(target.get("fieldSettings") or {})})
+            # A looser target of an earlier version is stored as it was and shown as the default: the card names the stored one.
+            previous.update((key, value) for key, value in r.get("stored_settings", {}).items() if key in target)
             preview = {"previousProject": previous}
             if "reviewThreshold" in target and target["reviewThreshold"] is None:
                 preview["defaultReviewThreshold"] = known["body.reviewThreshold"]   # the card names it (AD-13)
@@ -1795,6 +1809,13 @@ class Runtime:
                 resolved = dict(resolved, body=checked_labels(r["history"], name, args.get("photo_id"),
                                                               resolved.get("body")))
             target = approval_target(name, resolved)
+            if name == "patch_project":
+                # The page sends only what differs from the stored settings, so the card does as well.
+                body, r["stored_settings"] = await asyncio.to_thread(r["changed_settings"], r["project"], resolved["body"])
+                if not body:
+                    reject(409, SAME_SETTINGS)
+                resolved = dict(resolved, body=body)
+                target = approval_target(name, resolved)
             if name in approval_delivery.ATTACHMENTS:
                 r["reviewed_upload"] = await approval_delivery.Attachment.prepare(
                     name, *await asyncio.to_thread(self.upload_row, r, name, resolved.get("handle")))
@@ -2084,6 +2105,8 @@ class Runtime:
                 extra.update(reason="assistant_prelabel_unavailable", tool="review_prelabel")
             elif status == 422 and detail == NORMAL_LABEL_MISSING:
                 extra["reason"] = "assistant_normal_label_missing"
+            elif status == 409 and detail == SAME_SETTINGS:
+                extra.update(reason="assistant_same_settings", tool=r.get("active_tool"))
             elif status == 422 and detail == SETTING_UNAVAILABLE:
                 extra["reason"] = "assistant_setting_unavailable"
             elif isinstance(detail, str) and detail in comparison_preview.ERRORS:

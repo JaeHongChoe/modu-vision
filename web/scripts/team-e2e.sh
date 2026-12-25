@@ -45,5 +45,7 @@ PID=$!
 for _ in $(seq 1 120); do curl -skf "https://localhost:$PORT/" >/dev/null && break; sleep 0.5; done
 curl -skf "https://localhost:$PORT/" >/dev/null || { tail -30 "$TMP/server.log"; exit 1; }
 cd "$WEB"
+# 이전 버전이 남긴 상태는 경로로 만들 수 없으므로 명세가 임시 데이터 폴더에 직접 쓴다 (e2e-team/*_fixture.py).
+MV_TEAM_DATA="$TMP/data" MV_TEAM_PYTHON="$PY" \
 MV_TEAM_URL="https://localhost:$PORT" MV_TEAM_TEST_PASSWORD="${MV_E2E_PASSWORD:-fixture-password-123}" \
   npx playwright test -c playwright.team.config.ts "$@"

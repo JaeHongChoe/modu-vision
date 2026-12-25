@@ -73,6 +73,7 @@ function fieldRows(a: Values, b: Values) {
     `${F.fieldName.audit} · ${change(`${p1}%`, `${p2}%`)}`,
     `${F.fieldName.hours} · ${change(`${h1}${F.hoursUnit}`, `${h2}${F.hoursUnit}`)}`,
     `${F.fieldName.mode} · ${change(F.mode[m1].label, F.mode[m2].label)}`,
+    ...(m1 === m2 ? [] : [assistantLocal.project.releaseEffect]),
   ];
   return { lines, h1, h2, p1, p2, m1, m2 };
 }

@@ -22,6 +22,8 @@ import { useToast } from '../../components/Toast';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
 import {
+  addedPassPhotos,
+  automaticPassThreshold,
   formatScore,
   fixedAnomalyThreshold,
   scoredAnomalyCounts,
@@ -51,6 +53,7 @@ import { ApplyBar } from './ApplyBar';
 import { DecisionStrip, partBound, missedFigure } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { PassEvidencePanel } from './PassEvidence';
+import { sfResult } from '../../messages.sfResult';
 
 const PHOTO_PAGE = 24;
 
@@ -677,7 +680,12 @@ function ThresholdCard({
   // 화면의 반올림 표시와 구별해 편집 칸에는 서버 기준의 모든 자릿수를 유지한다.
   const initial = String(current);
   const [draft, setDraft] = useState(initial);
-  useEffect(() => setDraft(initial), [initial, project.settingsRevision]);
+  /** 두 번째 확인을 기다리는 기준. threshold가 null이면 자동 값으로 되돌리기 */
+  const [asked, setAsked] = useState<{ threshold: number | null } | null>(null);
+  useEffect(() => {
+    setDraft(initial);
+    setAsked(null);
+  }, [initial, project.settingsRevision]);
   const value = draft.trim() === '' ? NaN : Number(draft);
   const valid = Number.isFinite(value) && value >= 0 && value <= 1;
   const dirty = valid && value !== current;
@@ -723,9 +731,30 @@ function ThresholdCard({
         onError: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
       },
     );
+  // 합격이 쉬워지는지는 지금 검사가 쓰는 기준과 견준다. 정한 값이 없으면 자동 값이 지금 기준이다.
+  const automatic = automaticPassThreshold(facts);
+  const operating = project.reviewThreshold ?? Math.min(current, automatic ?? current);
+  /** 되돌리면 쓰이는 값. 서버가 말한 값이 먼저이고, 없으면 이 결과에서 같은 식으로 계산한 값이다. */
+  const byDefault = project.defaultReviewThreshold ?? automatic;
+  const resetLabel = M.resetAuto(byDefault === null ? null : fmt(byDefault));
+  /** 합격이 쉬워지는 값과 자동 값은 한 번 더 확인한 뒤에 저장한다 */
+  const request = (threshold: number | null) => {
+    if (locked) return;
+    if (threshold !== null && threshold <= operating) submit(threshold);
+    else setAsked({ threshold });
+  };
   return (
     <Card pad className="threshold-card">
       <h2>{M.threshold}</h2>
+      <ConfirmDialog
+        open={asked !== null}
+        onOpenChange={(open) => !open && setAsked(null)}
+        title={asked?.threshold === null ? sfResult.looser.resetTitle : sfResult.looser.title}
+        body={looserText(facts, operating, asked?.threshold ?? byDefault, digits)}
+        keepLabel={common.cancel}
+        confirmLabel={asked?.threshold === null ? resetLabel : sfResult.looser.accept}
+        onConfirm={() => asked && !locked && submit(asked.threshold)}
+      />
       {banded ? (
         <>
           <p>{describe(fmt)}</p>
@@ -756,7 +785,7 @@ function ThresholdCard({
         className="threshold-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (dirty && !locked) submit(value);
+          if (dirty) request(value);
         }}
       >
         {banded && <h3>{M.previewTitle}</h3>}
@@ -829,12 +858,8 @@ function ThresholdCard({
                 {change.isPending ? M.applying : M.apply}
               </Button>
               {(banded || current !== auto) && (
-                <LinkButton disabled={locked} onClick={() => submit(null)}>
-                  {M.resetAuto(
-                    project.defaultReviewThreshold == null
-                      ? null
-                      : fmt(project.defaultReviewThreshold),
-                  )}
+                <LinkButton disabled={locked} onClick={() => request(null)}>
+                  {resetLabel}
                 </LinkButton>
               )}
             </>
@@ -843,6 +868,22 @@ function ThresholdCard({
       </form>
     </Card>
   );
+}
+
+/** 확인 창의 내용: 기준이 어떻게 바뀌고, 저장된 사진 중 합격 후보가 몇 장 늘어나는지 */
+function looserText(facts: AnomalyResults, from: number, to: number | null, digits: number) {
+  const L = sfResult.looser;
+  if (to === null) return L.unknown;
+  const fmt = thresholdFormatter(digits, [from, to]);
+  const added = addedPassPhotos(facts.photos, from, to);
+  return [
+    L.change(fmt(from), fmt(to)),
+    added.photos ? L.more(added.photos, added.total) : L.none(added.total),
+    added.defects ? L.defects(added.defects) : '',
+    to > from ? L.risk : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** 사진별 점수를 한 줄에 점으로: 위는 양품, 아래는 불량. 세로선이 지금 기준이다. */

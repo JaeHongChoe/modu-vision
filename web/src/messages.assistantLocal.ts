@@ -112,6 +112,8 @@ export const assistantLocal = {
     missEffect:
       '진행 중인 검사의 남은 사진에도 새 목표를 적용하며 담당자의 조기 허용을 해제합니다. 이미 내린 판정은 유지됩니다.',
     shareEffect: '확인으로 보낼 양품 비율은 다음 학습부터 적용됩니다.',
+    /** 판정 기준이 바뀌면 화면의 저장과 같이 조기 허용이 끝난다 (invalidate_pass_exceptions) */
+    releaseEffect: '담당자의 조기 허용을 해제합니다.',
     missing: '변경 전후의 설정을 확인할 수 없습니다. 거절한 뒤 프로젝트 설정을 확인하십시오.',
   },
   gpuScope: '설치 서버 전체',

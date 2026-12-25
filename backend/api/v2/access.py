@@ -125,8 +125,8 @@ def enforce(request: Request):
             request.state.inspection_archives = state.get("archivedInspections", {})
         # Use the same project snapshot as the permission check, including on status polls.
         if route_name in ("inspection_status", "inspection_results", "inspection_rows", "inspection_csv",
-                          "review_inspection", "review_region", "settle_inspection", "undo_inspection",
-                          "cancel_inspection", "watch_control") and "jid" in params:
+                          "review_inspection", "close_handled", "review_region", "settle_inspection",
+                          "undo_inspection", "cancel_inspection", "watch_control") and "jid" in params:
             request.state.inspection_check_state = state
             if route_name == "inspection_status" and actor and "inspect" in allowed_actions(assigned):
                 request.state.inspection_claims = review_claims.inspection_claims(
@@ -369,6 +369,7 @@ def allowed_actions(assigned):
 
 OWNER_ROLE = ("프로젝트 소유자에게는 개별 역할을 지정할 수 없습니다. 소유자의 역할을 바꾸려면 서버 관리자가 "
               "프로젝트 설정에서 프로젝트 소유권을 다른 구성원에게 먼저 이전해야 합니다.")
+OWNER_ROLE_KEPT = "프로젝트 소유자의 개별 역할은 서버 관리자만 해제할 수 있습니다. 서버 관리자에게 요청하십시오."
 DEFAULT_ROLE_DENIAL = "서버 관리자 또는 담당자 권한이 있는 프로젝트 소유자만 기본 역할을 바꿀 수 있습니다."
 
 
@@ -512,13 +513,14 @@ def check_new_user_projects(app, administrator, expected):
     return [entry[0] for entry in entries]
 
 
-def reserve_roles(app, administrator, roles):
+def reserve_roles(app, administrator, roles, username=None):
     """Store the project roles chosen together with a new account, before that account exists.
 
     ``roles`` maps project ids to roles. Every project is checked first; then each role is stored under a fresh
     account id, which is returned with a function that removes them again. The caller creates the account with
     that id and calls the function when the account is refused, so an account is never left with only part of
     the roles its administrator chose (it would work under the project's default role instead).
+    ``username``: a project may name an owner who has no account yet; the owner gets no role here either (``assign_role``).
     Project locks are never held together with the account store, so this cannot wait on a request that reads
     accounts inside a project transaction."""
     import logging
@@ -547,11 +549,15 @@ def reserve_roles(app, administrator, roles):
     try:
         for project_id, chosen in roles.items():
             with store.transaction(found[project_id]) as state:
+                if is_owner(state, {"username": username}):
+                    raise ApiV2Error(409, "owner_role", OWNER_ROLE, details={"project": found[project_id]["name"]})
                 state.setdefault("projectRoles", {})[identifier] = chosen
                 audit(state, request, "assign", userId=identifier, role=chosen, withNewAccount=True)
             stored.append(project_id)
     except Exception as error:
         release()
+        if isinstance(error, ApiV2Error) and error.code == "owner_role":
+            raise
         raise ApiV2Error(503, "roles_not_saved", "프로젝트 역할을 저장하지 못해 계정을 만들지 않았습니다. 잠시 뒤 다시 시도하십시오.") from error
     return identifier, release
 
@@ -614,10 +620,15 @@ def assign_role(project_id: str, request: Request, body: Assignment) -> dict:
     if member is None:
         raise ApiV2Error(404,"unknown_user","사용자를 찾을 수 없습니다.")
     with store.transaction(_project(request)) as state:
-        require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
-        if body.role is not None and is_owner(state, member):
-            # Anybody with this right could lower the owner, who could not undo it. One that stands can be taken away.
-            raise ApiV2Error(409, "owner_role", OWNER_ROLE)
+        actor = getattr(request.state, "team_actor", None)
+        require_action(role(state, actor), "manage")
+        if is_owner(state, member):
+            if body.role is not None:
+                # Anybody with this right could lower the owner, who could not undo it.
+                raise ApiV2Error(409, "owner_role", OWNER_ROLE)
+            if body.userId in state.get("projectRoles", {}) and actor and not actor["administrator"]:
+                # One that stands from an earlier version: taking it away gives the owner every right again.
+                raise ApiV2Error(403, "forbidden", OWNER_ROLE_KEPT)
         _check_review(request, state)
         assignments = state.setdefault("projectRoles", {})
         if body.role is None:
@@ -634,10 +645,11 @@ ROUTES = {
     "propagate_smart_prompt": "label",
     "result_heatmap": "read", "uploaded_preview": "read", "label_queue": "read", "evaluation_charts": "read", "routing_forecast": "read",
     "calibration_preview": "read", "reject_safety": "read", "apply_calibration": "operate", "rollback_calibration": "operate",
-    "home_summary": "read", "operations_status": "read", "get_gpu_settings": "read", "get_region_draft": "read",
+    "home_summary": "read", "operations_status": "read", "list_pass_copies": "read", "get_gpu_settings": "read", "get_region_draft": "read",
     "put_region_draft": "label", "delete_region_draft": "label",
     "list_registered_folders": "admin", "add_registered_folder": "admin",
     "rename_registered_folder": "admin", "remove_registered_folder": "admin",
+    "release_registered_folder": "admin", "confirm_output_folder": "admin",
     "add_allowed_folder": "admin", "remove_allowed_folder": "admin",
     "drift_report":"read", "drift_thresholds":"manage", "operation_trends":"read", "search_decisions":"read",
     "drift_watch_status": "read", "drift_watch_settings": "manage", "release_drift_hold": "manage",
@@ -678,6 +690,7 @@ ROUTES = {
     "field_settings": "manage",
     "get_field_settings": "read",
     "review_inspection": "inspect",
+    "close_handled": "inspect",
     "review_region": "inspect",
     "undo_inspection": "inspect",
     "settle_inspection": "manage",
@@ -744,6 +757,7 @@ ROUTES = {
     "generate_synthetic_preview": "operate",
     "infer": "operate",
     "line_commissioning_window": "operate",
+    "line_answer_not_delivered": "operate",
     "inspect_folder": "operate",
     "inspect_uploaded": "operate",
     "paired_training": "operate",
@@ -766,6 +780,7 @@ ROUTES = {
     "converted_labels": "export",
     "decisions": "read",
     "operation_day": "read",
+    "line_response": "read",
     "decision_summary": "read",
     "review_pace": "manage",
     "designations": "read",
@@ -785,6 +800,7 @@ ROUTES = {
     "inspection_archive_status": "read",
     "inspection_csv": "read",
     "inspection_folders": "read",
+    "inspection_folder_photos": "read",
     "inspection_image": "read",
     "inspection_results": "read",
     "inspection_rows": "read",

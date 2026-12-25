@@ -71,7 +71,7 @@ describe('도우미에서 누른 키', () => {
     );
   });
 
-  it('여러 입력을 한 번에 듣는 곳은 스크롤을 따라가는 일만 멈춘다', () => {
+  it('키를 다른 길로 다루는 곳: 스크롤을 따라가는 일을 멈추거나, 막대의 키를 그 사진으로 되돌려준다', () => {
     const listed = sources.filter(
       ({ text }) =>
         /\.onkey(down|up|press)\s*=/.test(text) ||
@@ -80,6 +80,8 @@ describe('도우미에서 누른 키', () => {
         ),
     );
     expect(listed.map(({ file }) => file).sort()).toEqual([
+      // 밝기·대비 막대가 쓰지 않는 키를 자기 사진에서 다시 낸다. 사진이 도우미 밖에 있으므로 위의 표가 그대로 답한다.
+      'components/ZoomStage.tsx',
       'screens/admin/useSettingsAnchor.ts',
       'screens/help/HelpScreen.tsx',
     ]);

@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import pytest
+
 import json
 import sqlite3
 from contextlib import closing
@@ -35,6 +37,8 @@ from backend.tests.test_crosscheck_verdict import (
 )
 from backend.tests.photo_shown import look
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 def period():

@@ -5,6 +5,7 @@ import { useApi } from '../../api/context';
 import type { DecisionSearchQuery } from '../../api/trends';
 import { useDecisionSearch } from '../../api/trendsHooks';
 import { search as S } from '../../messages.trends';
+import { records as T } from '../../messages.sfAdmin';
 import {
   ApiError,
   useDecisions,
@@ -28,6 +29,7 @@ import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { VERDICTS, searchFrom, withConditions, type VerdictChoice } from './recordsAddress';
 
 const PAGE = 50;
 
@@ -50,20 +52,11 @@ export function DecisionsPanel() {
   );
 }
 
-/** 주소의 검색 조건 (운영 추이에서 날짜·불량 종류·보류 판단을 눌러 올 때) */
-function searchFrom(params: URLSearchParams): DecisionSearchQuery | null {
-  const q: DecisionSearchQuery = {};
-  const text = params.get('q');
-  if (text) q.q = text;
-  if (params.has('type')) q.defectType = params.get('type') ?? '';
-  const verdict = params.get('verdict');
-  if (verdict === '합격' || verdict === '불합격' || verdict === '재검' || verdict === '건너뜀')
-    q.verdict = verdict;
-  if (params.get('held') === '1') q.held = true;
-  const change = params.get('change');
-  if (change) q.change = change;
-  return Object.keys(q).length ? q : null;
-}
+/**
+ * 프로젝트의 기록 화면은 주소가 바뀌면 새로 그려진다. 조회를 누른 사람이 제목으로 밀려나지 않도록,
+ * 누른 때의 자리를 적어 두었다가 새 화면이 같은 칸에 초점을 돌려준다.
+ */
+const leaving = { control: '', top: 0 };
 
 export function DecisionRecords({ projectId }: { projectId: string }) {
   const day = useOperationDay(projectId);
@@ -85,7 +78,7 @@ type RecordClock = { timeZone: string; zoneLabel: string };
 
 function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { projectId: string }) {
   const toast = useToast();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const canSearch = Boolean(useApi().trends);
   const [newestFirst, setNewestFirst] = useState(() => params.get('newest') !== '0');
   const [startIn, setStartIn] = useState(() => params.get('from') ?? '');
@@ -96,7 +89,11 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
   const [search, setSearch] = useState<DecisionSearchQuery | null>(() =>
     canSearch ? searchFrom(params) : null,
   );
-  const [draft, setDraft] = useState({ text: search?.q ?? '', field: search?.field ?? 'any' });
+  const [draft, setDraft] = useState<SearchInput>({
+    text: search?.q ?? '',
+    field: search?.field ?? 'any',
+    verdict: search?.verdict ?? '',
+  });
   const q = draft.text.trim();
   const invalid = (startIn.trim() !== '' && !start) || (endIn.trim() !== '' && !end);
   const reversed = Boolean(start && end && start >= end);
@@ -104,6 +101,7 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
     start !== range.start ||
     end !== range.end ||
     q !== (search?.q ?? '') ||
+    draft.verdict !== (search?.verdict ?? '') ||
     (q !== '' && draft.field !== (search?.field ?? 'any'));
   const ready = !invalid && !reversed && !changed;
   /** 쪽마다 시작 위치(이전 쪽의 nextCursor). 첫 쪽은 빈 값 */
@@ -120,6 +118,7 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
   const found = useDecisionSearch(projectId, ready && search ? { ...search, ...query } : null);
   const page = search ? found : listed;
   const exporter = useExportDecisions(projectId);
+  const blocked = invalid || reversed || exporter.isPending;
   const [saved, setSaved] = useState<{
     format: DecisionExportFormat;
     after: string | null;
@@ -130,7 +129,14 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
   const listStart = useRef<HTMLParagraphElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   // 오늘 검사에서 넘어온 경우, 검색 양식 아래에 가려진 첫 판정으로 바로 이동한다.
-  const moved = useRef(newestFirst && Boolean(startIn) && startIn === endIn);
+  const moved = useRef(!leaving.control && newestFirst && Boolean(startIn) && startIn === endIn);
+  useEffect(() => {
+    const { control, top } = leaving;
+    if (!control) return;
+    leaving.control = '';
+    window.scrollTo({ top });
+    document.getElementById(control)?.focus({ preventScroll: true });
+  }, [params]);
   const offset = (cursors.length - 1) * PAGE;
   const changePage = (next: string[]) => {
     moved.current = true;
@@ -143,17 +149,33 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
     const next: DecisionSearchQuery = clear ? {} : { ...search };
     delete next.q;
     delete next.field;
-    if (clear) setDraft({ text: '', field: 'any' });
-    else if (q) {
-      next.q = q;
-      next.field = draft.field;
+    if (clear) setDraft({ text: '', field: 'any', verdict: '' });
+    else {
+      if (q) {
+        next.q = q;
+        next.field = draft.field;
+      }
+      if (draft.verdict) next.verdict = draft.verdict;
+      else delete next.verdict;
     }
-    setSearch(Object.keys(next).length ? next : null);
+    const applied = Object.keys(next).length ? next : null;
+    setSearch(applied);
     setRange({ start, end });
     setCursors(['']);
     setSaved(null);
     exporter.reset();
-    if (ready && !clear && cursors.length === 1) void page.refetch();
+    const address = withConditions(params, {
+      from: startIn,
+      to: endIn,
+      newestFirst,
+      search: applied,
+    });
+    if (address.toString() !== params.toString()) {
+      const active = document.activeElement?.id ?? '';
+      leaving.control = clear ? 'records-q' : active.startsWith('records-') ? active : 'records-go';
+      leaving.top = window.scrollY;
+      setParams(address, { replace: true });
+    } else if (ready && !clear && cursors.length === 1) void page.refetch();
   };
   const limit = search ? 200 : 1000;
   const data = ready && !page.isPlaceholderData && !page.isError ? page.data : undefined;
@@ -182,7 +204,7 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
         onSuccess: ({ blob, filename, nextCursor, count }) => {
           const name = part === 1 ? filename : filename.replace(/(\.[^.]+)$/, `-${part}$1`);
           saveBlob(blob, name);
-          toast(L.decisions.exported(name));
+          toast(T.exportToast(name, count));
           setSaved({ format, after: nextCursor, part, count, name });
         },
       },
@@ -192,43 +214,56 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
   return (
     <>
       <Card pad className="stack">
-        <h2 className="h3">{L.decisions.range}</h2>
+        <h2 className="h3">{canSearch ? T.title : L.decisions.range}</h2>
         <form
-          className="row decision-fields"
+          className="decision-fields"
+          role={canSearch ? 'search' : undefined}
           onSubmit={(e) => {
             e.preventDefault();
             apply();
           }}
         >
-          <label className="row">
-            <span className="small">{L.decisions.start}</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              className="input day-input"
-              placeholder={L.decisions.dayPlaceholder}
-              aria-invalid={startIn.trim() !== '' && !start}
-              value={startIn}
-              onChange={(e) => setStartIn(e.target.value)}
+          <div className="decision-group">
+            <label>
+              <span className="small">{L.decisions.start}</span>
+              <input
+                id="records-from"
+                type="text"
+                inputMode="numeric"
+                className="input day-input"
+                placeholder={L.decisions.dayPlaceholder}
+                aria-invalid={startIn.trim() !== '' && !start}
+                value={startIn}
+                onChange={(e) => setStartIn(e.target.value)}
+              />
+            </label>
+            <label>
+              <span className="small">{L.decisions.end}</span>
+              <input
+                id="records-to"
+                type="text"
+                inputMode="numeric"
+                className="input day-input"
+                placeholder={L.decisions.dayPlaceholder}
+                aria-invalid={endIn.trim() !== '' && !end}
+                value={endIn}
+                onChange={(e) => setEndIn(e.target.value)}
+              />
+            </label>
+            <Button id="records-period" type="submit" size="sm" disabled={blocked}>
+              {L.decisions.query}
+            </Button>
+          </div>
+          {canSearch && (
+            <SearchFields
+              search={search}
+              draft={draft}
+              setDraft={setDraft}
+              disabled={blocked}
+              onClear={() => apply(true)}
             />
-          </label>
-          <label className="row">
-            <span className="small">{L.decisions.end}</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              className="input day-input"
-              placeholder={L.decisions.dayPlaceholder}
-              aria-invalid={endIn.trim() !== '' && !end}
-              value={endIn}
-              onChange={(e) => setEndIn(e.target.value)}
-            />
-          </label>
-          <Button type="submit" size="sm" disabled={invalid || reversed || exporter.isPending}>
-            {L.decisions.query}
-          </Button>
+          )}
         </form>
-        <p className="small muted">{L.decisions.rangeNote(zoneLabel)}</p>
         {invalid && (
           <p role="alert" className="form-error">
             {L.decisions.dayInvalid}
@@ -239,18 +274,24 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
             {L.decisions.rangeReversed}
           </p>
         )}
-        {!startIn.trim() && !endIn.trim() && <p className="small muted">{L.decisions.all}</p>}
+        <SearchChips search={search} />
+        <div className="decision-notes small muted">
+          <p>
+            {!startIn.trim() && !endIn.trim() && (
+              <>
+                <b>{L.decisions.all}</b> ·{' '}
+              </>
+            )}
+            <span>{L.decisions.rangeNote(zoneLabel)}</span>
+          </p>
+          {canSearch && (
+            <details>
+              <summary>{T.searchHelp}</summary>
+              <p>{S.note}</p>
+            </details>
+          )}
+        </div>
       </Card>
-
-      {canSearch && (
-        <SearchCard
-          search={search}
-          draft={draft}
-          setDraft={setDraft}
-          disabled={invalid || reversed || exporter.isPending}
-          onSearch={apply}
-        />
-      )}
 
       <Card pad className="stack">
         {!ready && (
@@ -390,7 +431,10 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
         </p>
         {ready && saved && (
           <div role="status" className="stack">
-            <p>{L.decisions.exportedRows(saved.name, saved.count)}</p>
+            <p>
+              <span>{T.exportStarted}</span>{' '}
+              <span>{L.decisions.exportedRows(saved.name, saved.count)}</span>
+            </p>
             {saved.after && <p className="small">{L.decisions.exportMore}</p>}
             {saved.after && (
               <div>
@@ -433,6 +477,9 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
     return L.decisions.settlement(
       sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),
     );
+  // 사진이 그 부품의 것인지 확인하지 못한 기록에 남긴 양품 판정: 판정이 아니라 의견으로만 보인다
+  if (typeof event.decision !== 'string' && event.event !== 'undo' && event.opinion === 'OK')
+    return event.event === 'settlement' ? L.decisions.settlementOpinion : L.decisions.goodOpinion;
   // 라인 판정의 되돌림에는 별도 event 없이 이전 판정과 명시적인 null이 남는다.
   if (
     event.event === 'undo' ||
@@ -442,8 +489,6 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
   )
     return L.decisions.undo;
   if (event.closureReason) return I.closedFailure;
-  // 사진이 그 부품의 것인지 확인하지 못한 기록에 남긴 양품 판정: 판정이 아니라 의견으로만 보인다
-  if (event.decision === undefined && event.opinion === 'OK') return L.decisions.goodOpinion;
   if (typeof event.decision !== 'string') return L.decisions.unknownChange;
   return L.decisions.decision(
     sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),
@@ -613,87 +658,100 @@ function verdictLabel(v: string): string {
 
 const FIELDS = ['any', 'part', 'name'] as const;
 
-/** 부품 번호·사진 이름 검색. 운영 추이에서 넘어온 조건(불량 종류, 보류 판단)은 칩으로 보이고 함께 지울 수 있다. */
 interface SearchInput {
   text: string;
   field: (typeof FIELDS)[number];
+  verdict: VerdictChoice;
 }
 
-function SearchCard({
+/** 부품 번호·사진 이름과 판정으로 찾기. 기간과 한 줄에 놓이고, 좁으면 칸 단위로 다음 줄로 내려간다. */
+function SearchFields({
   search,
   draft,
   setDraft,
-  onSearch,
+  onClear,
   disabled,
 }: {
   search: DecisionSearchQuery | null;
   draft: SearchInput;
   setDraft: (next: SearchInput) => void;
-  onSearch: (clear?: boolean) => void;
+  onClear: () => void;
   disabled: boolean;
 }) {
+  const skipped = draft.verdict === '건너뜀' || search?.verdict === '건너뜀';
+  return (
+    <div className="decision-group">
+      <label>
+        <span className="small">{S.label}</span>
+        <input
+          id="records-q"
+          type="search"
+          className="input search-input"
+          placeholder={S.placeholder}
+          maxLength={128}
+          value={draft.text}
+          onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+        />
+      </label>
+      <label>
+        <span className="small">{S.fieldLabel}</span>
+        <select
+          id="records-field"
+          className="input"
+          value={draft.field}
+          onChange={(e) => setDraft({ ...draft, field: e.target.value as SearchInput['field'] })}
+        >
+          {FIELDS.map((f) => (
+            <option key={f} value={f}>
+              {S.field[f]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span className="small">{T.verdict}</span>
+        <select
+          id="records-verdict"
+          className="input"
+          value={draft.verdict}
+          onChange={(e) => setDraft({ ...draft, verdict: e.target.value as VerdictChoice })}
+        >
+          <option value="">{T.verdictAll}</option>
+          {VERDICTS.map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+          {skipped && <option value="건너뜀">{T.verdictSkipped}</option>}
+        </select>
+      </label>
+      <Button id="records-go" type="submit" size="sm" disabled={disabled}>
+        {S.submit}
+      </Button>
+      {search && (
+        <Button size="sm" disabled={disabled} onClick={onClear}>
+          {S.clear}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** 지금 표에 적용한 조건. 운영 추이에서 넘어온 조건(불량 종류, 보류 판단)도 함께 보이고 검색 해제로 지운다. */
+function SearchChips({ search }: { search: DecisionSearchQuery | null }) {
   const chips: string[] = [];
   if (search?.q) chips.push(S.active.q(search.q));
   if (search?.defectType !== undefined)
     chips.push(search.defectType ? S.active.type(search.defectType) : S.active.untyped);
   if (search?.held) chips.push(S.active.held);
   if (search?.change) chips.push(S.active.change);
-  if (search?.verdict && search.defectType === undefined)
+  if (search?.verdict && (search.defectType === undefined || search.verdict !== '불합격'))
     chips.push(S.active.verdict(search.verdict));
+  if (chips.length === 0) return null;
   return (
-    <Card pad className="stack">
-      <h2 className="h3">{S.title}</h2>
-      <form
-        className="row decision-search decision-fields"
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSearch();
-        }}
-      >
-        <label className="row">
-          <span className="small">{S.label}</span>
-          <input
-            type="search"
-            className="input search-input"
-            placeholder={S.placeholder}
-            maxLength={128}
-            value={draft.text}
-            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-          />
-        </label>
-        <label className="row">
-          <span className="small">{S.fieldLabel}</span>
-          <select
-            className="input"
-            value={draft.field}
-            onChange={(e) =>
-              setDraft({ ...draft, field: e.target.value as (typeof FIELDS)[number] })
-            }
-          >
-            {FIELDS.map((f) => (
-              <option key={f} value={f}>
-                {S.field[f]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button type="submit" size="sm" disabled={disabled}>
-          {S.submit}
-        </Button>
-        {search && (
-          <Button size="sm" disabled={disabled} onClick={() => onSearch(true)}>
-            {S.clear}
-          </Button>
-        )}
-      </form>
-      {chips.length > 0 && (
-        <p className="small" aria-live="polite">
-          <span className="muted">{S.activeTitle}: </span>
-          {chips.join(' · ')}
-        </p>
-      )}
-      <p className="small muted">{S.note}</p>
-    </Card>
+    <p className="small" aria-live="polite">
+      <span className="muted">{S.activeTitle}: </span>
+      {chips.join(' · ')}
+    </p>
   );
 }

@@ -181,7 +181,9 @@ function linkFor(
       return 'settings#project-members';
     case 'patch_project':
       return approved &&
-        (Object.hasOwn(approved, 'missRateTarget') || Object.hasOwn(approved, 'targetReviewShare'))
+        ['missRateTarget', 'targetReviewShare', 'fieldSettings'].some((key) =>
+          Object.hasOwn(approved, key),
+        )
         ? 'settings#pass-targets'
         : 'data';
     case 'create_project':

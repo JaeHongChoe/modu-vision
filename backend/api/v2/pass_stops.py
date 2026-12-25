@@ -37,7 +37,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from . import designation, drift_watch, field_evidence, inspection_region, record_recovery, store, verdicts
+from . import (
+    designation, drift_watch, field_evidence, inspection_region, model_binding, record_recovery, store, verdicts,
+)
 from .decision_reasons import MESSAGES, reason_message
 from .errors import ApiV2Error
 
@@ -52,6 +54,7 @@ SECOND_PERSON = "second_check_pending"
 UNMATCHED = record_recovery.UNMATCHED
 NOT_CARRIED = "carried_pass_ended"
 
+MODEL_FILES = "model_files"
 LINE, PHOTO = "line", "photo"                             # where the pass was given: a line answer, an inspected photo
 OWN, REPEATED, PERSON = "own", "repeated", "person"       # what it rests on: the model, an earlier decision, a person
 
@@ -76,6 +79,7 @@ class Condition:
     name: str
     asked_of: frozenset                 # of ``(source, by)``
     ask: Callable                       # ``(stops, given) -> reason code or None``
+    to_line: bool = False               # also of a pass a person gave a line record, when the line itself asks for it
 
 # The heading of a file made while the settings cannot be read, whatever its rows say.
 HEADING_UNREAD = HEADING + " (프로젝트 설정을 읽지 못해 이 파일의 합격을 모두 재검으로 표시했습니다)"
@@ -88,20 +92,34 @@ SINCE = {
     "pass_rule_changed": "판정한 뒤 판정 기준이나 자동 합격 목표가 바뀌었습니다.",
     "pass_candidate_held": "운영 모델의 저장 평가가 지금 자동 합격 기준에 미치지 못합니다.",
     inspection_region.CHANGED_REASON: "판정한 뒤 검사 영역이 바뀌었거나, 바뀐 영역으로 운영 모델을 평가하지 않았습니다.",
+    inspection_region.HIDDEN_REASON: "지금 검사 영역에 가린 곳이 있어 모델의 합격을 합격으로 쓰지 않습니다.",
+    inspection_region.UNREADABLE_REASON: "판정 당시의 검사 영역을 확인할 수 없습니다.",
     field_evidence.DRIFT_HOLD: "사진이 들어온 뒤 변화 감지로 자동 합격을 보류했습니다.",
+    model_binding.REASON: "판정한 뒤 운영 모델의 파일이 바뀌었습니다.",
     verdicts.CONFLICT: "같은 사진에 합격이 아니라는 사람의 판정이 있습니다.",
 }
 
 
 def basis(recipe, item):
     """What an inspected photo was judged by and when it arrived, as its record keeps it. None when the inspection
-    does not say (an earlier version), which is never filled in from the present."""
+    does not say (an earlier version), which is never filled in from the present. The versions from 5c7b68e00 (2026-12-09)
+    until the result itself kept the time wrote it into the photo's sample assignment alone, as ``receivedAt``, never later
+    than ``assignedAt`` beside it (R124). It is when the photo arrived, with two exceptions where the writer had no such time
+    and took the inspection's ``createdAt``. A photo that a watch read only at a second attempt has the start of the watch:
+    earlier than the photo, so every release since then stops the pass, one too many at most. An uploaded photo has the end
+    of its upload: later than the photo by the upload, and a stop is missed only where a hold ended in between; the published
+    version and those before it knew no hold, so none ended before their inspections were made. Without an assignment
+    nothing says the time, and ``createdAt`` is not taken for it."""
     frozen = recipe.get("policyState")
-    if not isinstance(frozen, dict) or item.get("receivedAt") is None:
+    received = item.get("receivedAt")
+    if received is None:
+        times = [field_evidence.assigned(item).get(name) for name in ("receivedAt", "assignedAt")]
+        received = times[0] if all(type(time) in (int, float) for time in times) and 0 < times[0] <= times[1] else None
+    if not isinstance(frozen, dict) or received is None:
         return None
-    return dict(receivedAt=item["receivedAt"], task=recipe.get("task"), createdAt=recipe.get("createdAt"),
+    return dict(receivedAt=received, task=recipe.get("task"), createdAt=recipe.get("createdAt"),
                 designationRevision=recipe.get("designationRevision"), normalRevision=frozen.get("normalRevision", 0),
-                passRuleRevision=frozen.get("passRuleRevision", 0),
+                passRuleRevision=frozen.get("passRuleRevision", 0), modelFingerprint=item.get("modelFingerprint"),
                 region=inspection_region.digest_of(frozen.get(inspection_region.KEY)))
 
 
@@ -150,8 +168,14 @@ class Stops:
     """The question asked of many passes at one moment: ``state`` is the project's catalogue state, ``ledger`` a
     connection that has the decision ledger attached (``mes``). What depends on the project alone is read once."""
 
-    def __init__(self, project, state, ledger):
-        self.project, self.state, self.ledger = project, state, ledger
+    def __init__(self, project, state, ledger, *, lasting=False):
+        """``lasting``: only what stays. A question about what an act would leave leaves out that a decision is being stored
+        at this moment (``being_written``), which is often the act itself."""
+        # The server's own rounds know a project by its folder alone (``carried.follow_up``). The models lie in it, and
+        # a condition that could not find them would hold every pass of the model.
+        self.project = project if not project or project.get("models_dir") else dict(
+            project, models_dir=str(Path(project["project_dir"]) / "models"))
+        self.state, self.ledger, self.lasting = state, ledger, lasting
         self._known = {}
 
     @property
@@ -164,16 +188,20 @@ class Stops:
     def heading(self):
         return HEADING_UNREAD if self.unread else HEADING
 
-    def reason(self, record):
+    def reason(self, record, *, to_line=False):
         """Why the pass of this ledger record is not handed out now, or None: it is, or the record is no pass, or a
-        person gave the pass themselves (a stop holds only what rests on the model or repeats an earlier decision)."""
+        person gave the pass themselves (a stop holds only what rests on the model or repeats an earlier decision).
+
+        ``to_line``: the line that sent the photo asks. It gets a person's pass only while nothing changed since the photo
+        arrived (``Condition.to_line``). The record then keeps that it was refused (``line_answers.keep_refusal``), and the
+        entry ``refused`` says the same at every exit."""
         if record.get("verdict") != verdicts.LABEL["OK"] or record.get("sorting") or record.get("trial"):
             return None
         if self.unread:
             return UNREADABLE
         if record.get("fieldAssignment") is not None and not field_evidence.complete(record["fieldAssignment"]):
             return UNMATCHED
-        return self._asked(lambda: self._first(self._given(record)))
+        return self._asked(lambda: self._first(self._given(record), to_line))
 
     def odd(self, record):
         """Is it this record alone that keeps ``reason`` from answering, and not the project around it?"""
@@ -226,15 +254,16 @@ class Stops:
             recipe.get("modelId"), basis(recipe, item), field_evidence.assigned(item).get("config"),
             waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"), proposed=proposed)))
 
-    def _first(self, given):
-        """The first condition that objects."""
-        return next((found for condition in CONDITIONS if (given.source, given.by) in condition.asked_of
+    def _first(self, given, to_line=False, leaving=frozenset()):
+        """The first condition that objects, of all but those named in ``leaving``."""
+        return next((found for condition in CONDITIONS if condition.name not in leaving
+                     and ((given.source, given.by) in condition.asked_of or to_line and condition.to_line and given.by == PERSON)
                      and (found := condition.ask(self, given))), None)
 
     def _asked(self, question, *facts):
         try:
             return question(*facts)
-        except (OSError, SyntaxError, ValueError, KeyError, TypeError, sqlite3.Error, ApiV2Error):
+        except Exception:   # a record or a store of any other shape is no answer either
             logging.exception("Whether a stored pass can be handed out now could not be read")
             return UNREADABLE   # "cannot tell" is never "nothing in the way"
 
@@ -353,23 +382,72 @@ def _settings(stops, given):
 
 
 def _region(stops, given):
-    if given.judged["region"] != inspection_region.digest_of(stops.state.get(inspection_region.KEY)):
-        return inspection_region.CHANGED_REASON
+    """Something is hidden from the model now, or it judged under another region than the one in force."""
+    if given.source == LINE:
+        return inspection_region.outlived_record(given.record, stops.state)
+    return inspection_region.outlived(given.judged["region"], stops.state)
+
+
+def _model_files(stops, given):
+    """Is the operating model still the files, under the designation, that gave the pass (``model_binding.pass_stop``)?
+    A record that does not say which files judged it is stopped.
+
+    A person's pass does not rest on the files. The line that asks for one gets it only while nothing changed since the
+    photo arrived (``to_line``), and other files are such a change, as another operating model is (``line_basis``)."""
+    judged_by = given.record if given.source == LINE else dict(
+        modelId=given.model, modelFingerprint=given.judged.get("modelFingerprint"),
+        designationRevision=given.judged.get("designationRevision"))
+    if given.by == PERSON and not judged_by.get("modelFingerprint"):
+        # The model never judged this photo (a timeout, for one), so no files are named. The designation the photo arrived
+        # under is: its files are the ones on record, and a change of them is noted there.
+        found = model_binding.recorded(stops.state, given.model)
+        judged_by = dict(judged_by, modelFingerprint=found and found["digest"])
+    active = stops.state.get("activeModelId")
+    return model_binding.pass_stop(stops.state, judged_by, active and stops.once(
+        MODEL_FILES, lambda: model_binding.fingerprint(stops.project, active)))
 
 
 def _change_watch(stops, given):
-    held = (drift_watch.held(stops.state, given.model) if given.source == LINE
-            else drift_watch.overlaps(stops.state, given.model, given.judged["receivedAt"]))
+    from . import line_inference
+
+    held = (line_inference.held_since_time(stops.state, given.model, line_inference.intake(given.record).received_at)
+            if given.source == LINE else drift_watch.overlaps(stops.state, given.model, given.judged["receivedAt"]))
     return field_evidence.DRIFT_HOLD if held else None
 
 
-def _line(stops, given):
-    """The line's own question about the model's pass. ``fx-linehard-1`` puts its conditions here, or beside it."""
+# The questions of a line answer are asked with the WHOLE record: what was read when its photo arrived is kept there
+# (``line_inference.Intake``, the numbers of what it was judged by).
+
+def _capture(stops, given):
+    return verdicts.CAPTURE_UNPROVEN if verdicts.capture_unproven(given.record) else None
+
+
+def _refused(stops, given):
+    """A line was refused this pass already and has sent the part to a person: it stays so when the stop ends."""
+    from . import line_answers
+
+    return line_answers.refusal(given.record)
+
+
+def _line_basis(stops, given):
     from . import line_inference
 
-    policy = given.record.get("policy")
-    return stops.once(("line", given.model, json.dumps(policy, sort_keys=True)), lambda: line_inference.automatic_pass_held(
-        stops.project, stops.state, given.model, policy))
+    return line_inference.basis_changed(stops.project, stops.state, given.record)
+
+
+def _line(stops, given):
+    """Could a new request with this photo pass by itself now?"""
+    from . import line_inference
+
+    policy, key = given.record.get("policy") or {}, (given.record.get("lineKey") or {}).get("id")
+    return stops.once(("line", given.model, key, json.dumps(policy.get("fieldConfig"), sort_keys=True)),
+                      lambda: line_inference.automatic_pass_held(stops.project, stops.state, given.record, stops.ledger))
+
+
+def _being_written(stops, given):
+    from . import line_inference, line_stops
+
+    return line_inference.STOP_UNCONFIRMED if not stops.lasting and line_stops.waiting(stops.project) else None
 
 
 def _stored_evaluation(stops, given):
@@ -406,14 +484,23 @@ def _rejected(stops, given):
     (that says nothing against the part)."""
     from . import carried, inspection
 
+    deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
+    if given.source == LINE:
+        # The picture as the record kept it. The model's own pass is held by a reject of the same file name as well, as a
+        # new request is; a person has looked at this photo.
+        identifier, own = given.record["decisionId"], given.by == OWN
+        seen = stops.ledger.execute("select pixels from mes.line_words where id=?", (identifier,)).fetchone()
+        word = carried.standing(stops.ledger, seen and seen[0], given.record.get("name") if own else None, trial=False,
+                                sorting=False, line=identifier, state=stops.state if own else None,
+                                catalogue=stops.state, deleted=deleted)
+        return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
     pixels = given.pixels
     if not pixels:   # a record of an earlier version: the index of the same inspection may know it
         known = stops.ledger.execute("select pixels from mes.photo_decisions where run=? and pid=?", given.photo).fetchone()
         pixels = known[0] if known else None
     pixels = pixels or picture(store.v2_dir(stops.project) / "inspections" / given.photo[0] / str(given.photo[1]))
     word = carried.standing(stops.ledger, pixels, None, trial=False, sorting=False, exclude=given.photo,
-                            state=None if given.by == PERSON else stops.state, catalogue=stops.state,
-                            deleted=stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)))
+                            state=None if given.by == PERSON else stops.state, catalogue=stops.state, deleted=deleted)
     return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
 
 
@@ -425,22 +512,29 @@ def _of(*sources, by):
 CONDITIONS = (
     Condition("not_repeated", _of(LINE, PHOTO, by=(REPEATED,)), _repeated),
     Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person),
+    Condition("capture", _of(LINE, by=(OWN, PERSON)), _capture),
+    Condition("refused", _of(LINE, by=(OWN, PERSON)), _refused),
     Condition("inspection_there", _of(PHOTO, by=(OWN, PERSON)), _inspection_there),
     Condition("ledger_agrees", _of(PHOTO, by=(OWN, PERSON)), _ledger_agrees),
     Condition("unlinked_reject", _of(LINE, PHOTO, by=(OWN, PERSON)), _unlinked_reject),
     Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
     Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
-    Condition("inspection_region", _of(PHOTO, by=(OWN,)), _region),
-    # Here ``rc-perf-1`` asks whether the model files are still those of the pass (``model_binding.pass_stop``), as
-    # ``Condition("model_files", _of(LINE, PHOTO, by=(OWN,)), ...)``. It needs ``modelFingerprint`` in ``basis`` and in
-    # the record of a line answer, and takes ``fingerprint(...)`` once for each ``Stops`` (``stops.once``).
-    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch),
-    Condition("line", _of(LINE, by=(OWN,)), _line),
+    Condition("inspection_region", _of(LINE, PHOTO, by=(OWN,)), _region),
+    Condition("line_basis", _of(LINE, by=(OWN,)), _line_basis, to_line=True),   # after the hidden region: that says more
+    # After ``line_basis``, which names another operating model or a changed criterion first.
+    Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files, to_line=True),
+    Condition("line", _of(LINE, by=(OWN,)), _line),   # before the hold: it names a confirmed miss, for one
+    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True),
+    Condition("being_written", _of(LINE, by=(OWN,)), _being_written, to_line=True),
     Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation),
     Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated),
     Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field),
-    Condition("rejected_elsewhere", _of(PHOTO, by=(OWN, PERSON)), _rejected),
+    Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected),
 )
+
+
+# The conditions of a line pass that read its picture, its time or what was said of it: the same under all settings.
+_OF_THE_RECORD = frozenset({"capture", "refused", "change_watch", "rejected_elsewhere"})
 
 
 def line_passes_return(project, now, then):
@@ -453,13 +547,21 @@ def line_passes_return(project, now, then):
     if not (directory / decision_records.FILE).is_file():
         return False
     with decision_records.connection(directory) as db:
-        # What the line's conditions read of a record is its model and its policy: one of each kind answers for all.
-        rows = db.execute("select body from mes.decisions where json_valid(body) and "
-                          "json_extract(body,'$.source')='api' and json_extract(body,'$.verdict')=? "
-                          "group by json_extract(body,'$.modelId'),json_extract(body,'$.policy')",
+        # One record answers for all that were judged by the same: the latest, which a later designation stops last.
+        # Whether something else holds that one record is left out, so the answer is yes rather than no.
+        same = ",".join(f"json_extract(body,'$.{name}')" for name in (
+            "modelId", "policy", "lineKey.id", "modelFingerprint", "designationRevision", "normalRevision",
+            "passRuleRevision", "regionRevision"))
+        rows = db.execute(f"""select body,max(at) from mes.decisions where json_valid(body)
+                              and json_extract(body,'$.source')='api' and json_extract(body,'$.verdict')=?
+                              and json_extract(body,'$.humanVerdict') is null group by {same}""",
                           (verdicts.LABEL["OK"],)).fetchall()
-        before, after = Stops(project, now, db), Stops(project, then, db)
-        return any(before.reason(record) and not after.reason(record) for record in (json.loads(row[0]) for row in rows))
+        before, after = Stops(project, now, db, lasting=True), Stops(project, then, db, lasting=True)
+
+        def held(stops, record):
+            return stops._asked(lambda: stops._first(stops._given(record), leaving=_OF_THE_RECORD))
+
+        return any(held(before, record) and not held(after, record) for record in (json.loads(row[0]) for row in rows))
 
 
 def picture(path):

@@ -239,15 +239,18 @@ def test_an_inspection_whose_reject_holds_other_passes_is_not_deleted_here(sessi
 
 
 @pytest.mark.parametrize("held", [False, True])
-def test_a_setting_that_brings_held_line_passes_back_has_no_card(session, monkeypatch, held):  # noqa: F811
-    """The upgrade could not tell the normal label, so the model's earlier passes of the line are re-checks until a
-    person names it. The page names it; the ledger then shows them as passes. With no such record today the results of
-    the model still get a meaning by the name (AD-14)."""
+def test_naming_the_normal_label_has_no_card_and_brings_no_held_pass_back(session, monkeypatch, held):  # noqa: F811
+    """The upgrade could not tell the normal label, so the model's earlier passes of the line are re-checks. The page
+    names it; the results of the model get a meaning by the name (AD-14), so there is no card. The earlier passes stay
+    re-checks: they were given before the name, which is a number they are compared by (``line_basis``)."""
     app, client = session
     pid, base, project = goodbad(app.state.core, client, "양품 이름표 확인")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *args: dict(missed=0, defects=100, total=200))
     if held:
         line_record(project, pid, "c" * 32, "합격", 43)
+        with decision_records.connection(store.v2_dir(project)) as db:   # as a record of today names what judged it
+            db.execute("update mes.decisions set body=json_set(body,'$.lineKey',json('{\"id\":\"key\"}'),'$.normalRevision',?)",
+                       (store.metadata(project)[0].get("normalRevision", 0),))
     with store.transaction(project) as state:
         state.update(normal_label=None, normalLabelRequired=True)
     choose = ("patch_project", dict(project_id=pid, body=dict(normalLabel="OK")))
@@ -256,7 +259,8 @@ def test_a_setting_that_brings_held_line_passes_back_has_no_card(session, monkey
     no_card(session, pid, "양품 이름표를 OK로 정하십시오.", choose, screen="data")
     client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
     if held:
-        assert client.get(base + "/decisions").json()["items"][0]["verdict"] == "합격"
+        row = client.get(base + "/decisions").json()["items"][0]
+        assert (row["verdict"], row["reasons"]) == ("재검", ["normal_label_changed"])
 
 
 # (tool, setting, the value in force, easier values, stricter value, the page that changes it)

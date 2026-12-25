@@ -46,7 +46,7 @@ KEPT = 20            # changes whose lists are kept
 # What a new version itself changes in the records it finds. A version that ships a condition (a lock that is shut, or
 # opens) adds the name of that change here, and nothing else: ``first_start`` then compares every record once at the
 # first start of that version and tells each receiver and the managers one number with one list.
-CHANGES = ("carried-passes-end-2026-12",)
+CHANGES = ("carried-passes-end-2026-12", "model-files-2026-12")
 UPGRADE, SETTING = "upgrade", "setting"
 ALERT = "passes_changed"
 # What people do in the project all the time and no pass depends on: a change of it alone compares nothing again. A
@@ -61,6 +61,7 @@ def schema(db):
     if db.execute("select 1 from mes.sqlite_master where name='notice_told'").fetchone():
         if not db.execute("select 1 from pragma_table_info('notice_changes','mes') where name='notices'").fetchone():
             db.execute("alter table mes.notice_changes add column notices integer")
+        _line_records(db)
         return
     db.execute("savepoint notice_tables")   # the tables and what an earlier version had sent, or nothing
     try:
@@ -70,6 +71,16 @@ def schema(db):
         raise
     finally:
         db.execute("release notice_tables")
+
+
+def _line_records(db):
+    """What a person says on a line record can end a kept reject of the same picture (``carried.deleted_reject``) without a
+    change of ``line_words``. ``decision_records.save`` replaces the row, other writers update it."""
+    for event in ("insert", "update of body"):
+        db.execute(f"""create trigger if not exists mes.notice_line_record_{event.split()[0]} after {event} on decisions
+            when exists(select 1 from line_words where id=new.id) begin
+            insert or ignore into notice_look select pixels from notice_told
+                where pixels=(select pixels from line_words where id=new.id) limit 1; end""")
 
 
 def _create(db):
@@ -97,7 +108,11 @@ def _create(db):
              and p.pid=json_extract(body,'$.rowId')))
         from (select id,case when json_valid(body) then body end as body from mes.decisions)
         where json_extract(body,'$.verdict')='합격' and exists(select 1 from mes.hook)""")
+    # One comparison covers everything this version ships. The other names are for a ledger that an earlier version with
+    # these tables left: opened here too, they would count what is judged from now on as changed by the upgrade.
     _open(db, CHANGES[0])
+    db.executemany("insert or ignore into mes.notice_changes(change,kind,at,done) values(?,?,?,1)",
+                   ((change, UPGRADE, datetime.now(timezone.utc).isoformat()) for change in CHANGES[1:]))
     for table, row, pixels in (
             ("photo_decisions", "new", "new.pixels"), ("photo_decisions", "old", "old.pixels"),
             ("line_words", "new", "new.pixels"), ("line_words", "old", "old.pixels"),
@@ -106,6 +121,7 @@ def _create(db):
         for event in ("insert", "update") if row == "new" else ("delete", "update"):
             db.execute(f"""create trigger if not exists mes.notice_{table}_{event}_{row} after {event} on {table} begin
                 insert or ignore into notice_look select pixels from notice_told where pixels={pixels} limit 1; end""")
+    _line_records(db)
 
 
 def queued(db, identifier, oid):

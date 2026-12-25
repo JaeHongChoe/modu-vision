@@ -314,6 +314,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.getByRole('heading', { name: /비운영 검사 모델/ })).toHaveCount(0);
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByText('운영 모델을 먼저 지정하십시오')).toHaveCount(0);
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await expect(startWatch).toBeEnabled();
   await expect(page.getByText(/분류한 사진은 ‘분류 · 이름표’ 폴더에/)).toBeVisible();
 
@@ -632,7 +633,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   expect(content).toContain('부품 번호');
   expect(content).toContain('넓은.png');
   expect(content).not.toContain('손상.png');
-  await expect(page.getByText('decisions.csv 파일을 내려받았습니다.')).toBeVisible();
+  await expect(page.getByText('내려받기를 시작했습니다. decisions.csv (1건)')).toBeVisible();
   // 종류 확정 한 장, 불합격 마감 한 장, 다른 세 장을 빠짐없이 세되 종류 확정을 합격으로 세지 않는다.
   await page.goto(`/p/${id}/operate/drift`);
   await expect(

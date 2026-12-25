@@ -681,6 +681,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await page.reload();
   await expect(today.locator('.op-stats b')).toHaveText([
     '9,990장 이상',
+    '10장 이상',
     '3,000장 이상',
     '4,000장 이상',
     '2,990장 이상',
@@ -694,7 +695,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     '기준 미충족 · 합격 후보 재검',
   );
   await expect(today).toContainText('처음 10,000장');
-  await expect(today).toContainText('비운영 검사 10장');
+  await expect(today.locator('.op-stats > div').nth(1)).toHaveText('10장 이상비운영 검사');
   await expect(inputs).toContainText('일부 기록만 읽어 마지막 시각을 알 수 없습니다.');
   await expect(inputs).not.toContainText('오늘 마지막 요청');
   confirmed = false;

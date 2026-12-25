@@ -1,16 +1,17 @@
 """Which photo the server sent to which account, and since when; and what a person's pass may rest on.
 
-A pass by a person has one of two bases (``require``), and which one counts depends on what is judged:
+A pass by a person has one of two bases (``require``, ``require_part``), and which one counts depends on what is judged:
 
 ``photo``  The whole photo was sent to that account by this server start and at least ``MIN_SHOWN`` seconds went by
            before the pass. It rests on this record and on nothing the client sends. It is the only basis for an
            inspected photo (first decision, second one and settlement) and for the second decision on a line record.
            It counts for the first decision on a line record too.
 ``part``   The person states that the part itself was checked and writes down what was checked. It counts for the
-           first decision on a line record, while the project takes it (``partCheckAllowed``), and nowhere else. A
-           request that carries the statement for an inspected photo is refused whatever that setting says
-           (``refuse_part``): the review page of inspected photos has no field for it. So nobody can pass an
-           inspected photo that can no longer be shown.
+           first decision on a line record whose photo was not kept or cannot be read, while the project takes it
+           (``partCheckAllowed``), and nowhere else: with a photo to decide on the statement is refused
+           (``line_inference.confirm_line``). A request that carries the statement for an inspected photo is refused
+           whatever that setting says (``refuse_part``): the review page of inspected photos has no field for it. So
+           nobody can pass an inspected photo that can no longer be shown.
 
 A reject needs neither: it lets no defect out. ``visibleMs`` is information for the review pace and never decides.
 
@@ -169,17 +170,18 @@ def refuse_part(*said):
         raise ApiV2Error(422, "part_check_not_for_photos", NO_PART)
 
 
-def require(project, state, account, item, *, stated=False):
-    """The basis of a person's pass: ``photo`` by the server's own record, or for the first decision on a line record
-    ``part`` when the request states that the part itself was checked. ``stated`` is never set for a second decision
-    nor for an inspected photo (``refuse_part``)."""
-    if stated and part_check_allowed(state):
-        return "part"
-    if seen(project, account, item):
-        return "photo"
-    if stated:
+def require(project, account, item):
+    """The basis ``photo`` of a person's pass, by the server's own record."""
+    if not seen(project, account, item):
+        raise ApiV2Error(422, "photo_not_shown", NOT_SHOWN)
+
+
+def require_part(state, *, second):
+    """The basis ``part``, stated for a line record without a photo that can be shown. The second person has none."""
+    if second:
+        raise ApiV2Error(422, "photo_not_shown", NOT_SHOWN)
+    if not part_check_allowed(state):
         raise ApiV2Error(422, "part_check_off", PART_OFF)
-    raise ApiV2Error(422, "photo_not_shown", NOT_SHOWN)
 
 
 def sent_response(request, project, item, data, **more):

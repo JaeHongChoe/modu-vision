@@ -1,41 +1,45 @@
 """Synchronous production-line decisions with bounded admission and a fresh runtime per request."""
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import contextvars
+import functools
 from datetime import datetime, timezone
 import hashlib
 import json
 import logging
-import re
+import sqlite3
 from pathlib import Path
 import threading
+import time
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from .paging import Limit, Offset
 from fastapi.responses import Response
 from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from backend import line_timing
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, inspection, inspection_region, line_commissioning, line_keys, pass_invariant, pass_releases, review_claims, routes, shown, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, model_binding, pass_invariant, pass_releases, pass_stops, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
 from .decision_records import CarriedDecision, SourceDecisionChanged
 from .display_names import model_reference
-from .original_input import require_original_bytes
 
-router = APIRouter(prefix="/projects/{project_id}")
+router = APIRouter(prefix="/projects/{project_id}", route_class=line_photo.LineRoute)
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="line-inspection")
 _slot = threading.BoundedSemaphore(1)
+_resuming = threading.Lock()
 _PROCESS_INSTANCE = uuid.uuid4().hex
 # Refusals answered as HTTP errors (never recorded as a 재검 decision): the request itself is not acceptable.
 REFUSALS = ("derived_image", "synthetic", "unsupported_model", "model_not_designated")
 SAME_PHOTO_OTHER_PART = "same_photo_other_part"   # a person's verdict is not carried to a named part
-# A pass recorded, but the comparison before its first answer could not be made: the answer is re-check.
-UNCONFIRMED_ANSWER = "answer_unconfirmed"
 # One person passed a line photo that the two-person confirmation selected; it waits for a different person.
 SECOND_CHECK_PENDING = "second_check_pending"
+# No pass while a hold or a person's reject of the project is waiting to be written (``line_stops``), or when what holds
+# automatic pass could only be read after the request's own time.
+STOP_UNCONFIRMED = "stop_unconfirmed"
 
 
 class ChangedAfterFirstReply(BaseModel):
@@ -45,12 +49,16 @@ class ChangedAfterFirstReply(BaseModel):
     changedAt: str | None = None
 
 
-class LineDecision(BaseModel):
+class LineAnswer(BaseModel):
+    """What a line is told of its request, first and on a resend: nothing that people did on the record
+    (``decision_records.for_line``). ``carriedDecision``, ``sourceDecisionChanged`` and ``regionDecisions`` are empty there."""
     fieldAssignment: dict | None = None
     approximatePart: bool | None = None
     # 이 요청 키로 서버가 저장한 부품 번호. 처음 응답과 재전송의 응답에 똑같이 담긴다. 보내지 않았으면 null.
     # 호출한 쪽은 자신이 보낸 번호와 같은지 확인한 뒤에만 합격을 쓴다.
     partId: str | None = None
+    # "unproven" when the request carried ``capture``: it is never answered a pass.
+    capture: str | None = None
     # The commissioning run this request named: recorded apart from production (line_commissioning).
     commissioningRun: str | None = None
     decisionId: str
@@ -70,12 +78,18 @@ class LineDecision(BaseModel):
     regions: list[dict]
     alignment: dict | None = None
     upright: dict | None = None
-    overrideHistory: list[dict]
     decisionSourceRun: str | None = None
     carriedDecision: CarriedDecision | None = None
     sourceDecisionChanged: SourceDecisionChanged | None = None
     regionDecisions: list[dict] = []
     changedAfterFirstReply: ChangedAfterFirstReply | None = None
+
+
+class LineDecision(LineAnswer):
+    """The record as people read it, with its history. ``verdict`` is the current one, as in every list (``pass_stops``)."""
+    handoutStop: DecisionReason | None = None
+    recordedVerdict: str | None = None
+    overrideHistory: list[dict]
 
     @field_validator("overrideHistory", mode="before")
     @classmethod
@@ -87,6 +101,8 @@ class LineDecision(BaseModel):
 class LineConfirmed(LineDecision):
     """The record after a person's decision, with the number to send for the next one."""
     revision: int
+    # Fields of an accepted reject that this version does not store, by name. Empty: everything that was sent is stored.
+    notStored: list[str] = []
 
 
 class KeySettings(BaseModel):
@@ -156,57 +172,71 @@ def _require_line_role(state):
 
 
 def prepare_line_model(request, project, model_id):
-    from backend.engine.patch_runtime import load
+    from backend.engine import model_files
     _require_line_role(store.metadata(project)[0])
     routes._model(request, project, model_id, kind="inspection")
     root = Path(project["models_dir"]) / model_id
-    # A job can keep its creation time while the graph, external weights or metadata change.
     if "created_at" not in store.job_entry(project, model_id):
         raise ValueError("training_history_unavailable")
-    runtime = load(root)
-    if runtime is None:
-        if project["task"] == "classification":
-            runtime = inspection.classifier(model_id, root.parent)
-        elif project["task"] == "detection":
-            runtime = inspection.Detector(project, model_id)
-        elif project["task"] == "segmentation":
-            from backend.engine.segmentation_runtime import Segmenter
-            runtime = Segmenter(root)
-    identity = inspection.carry.runtime_identity(root)
-    spec = inspection.freeze_policy(project, model_id)
+    # A job can keep its creation time while its files change. What is compared here is what judges the photo.
+    # The kind of the model, its criterion and the evaluation the criterion rests on come from the same read.
+    files = model_binding.load(project, model_id)
+    with model_files.using(files):
+        runtime = model_files.bind(inspection.open_runtime(project, model_id), files)
+        identity = inspection.carry.runtime_identity(root, files)
+        spec = inspection.freeze_policy(project, model_id)
     if spec["mode"] == "sorting":
         raise ApiV2Error(409, "line_model_mode", "양품과 불량을 판정하는 운영 모델을 지정하십시오.")
     if spec["policy"] is None:
         raise ValueError("policy_unavailable")
-    return spec, runtime, identity
+    return dict(spec, modelFingerprint=files.digest, modelFiles=files), runtime, identity
 
 
 @router.post("/inference-keys/{kid}/resume", response_model=bool, openapi_extra=policy("direct"))
 def resume_inference_key(project_id: str, kid: str, request: Request):
     project = routes._project(request)
-    if not _slot.acquire(blocking=False):
-        raise ApiV2Error(409, "inference_busy", "라인 검사가 진행 중입니다. 잠시 후 다시 시도하십시오.")
-    try:
-        with store.project_lock(project):
-            model = store.metadata(project)[0].get("activeModelId")
-            if not model:
-                raise ApiV2Error(409, "model_not_designated", "운영 모델을 먼저 지정하십시오.")
-            try:
-                prepare_line_model(request, project, model)
-            except (OSError, RuntimeError, ValueError, KeyError) as exc:
-                raise ApiV2Error(409, "model_unavailable", "운영 모델의 판정 기준과 저장 파일을 확인하십시오.") from exc
-            if not line_keys.resume(request.app.state.project_dir, project_id, kid, inspection.actor(request)):
-                raise not_found("라인 키")
-    finally:
-        _slot.release()
+    folder = request.app.state.project_dir
+    # Read before the look at the requests in flight: an error found after this point is newer than what the person
+    # who resumes has seen, and stays.
+    seen = line_keys.error_number(folder, kid)
+    if line_flights.in_flight(kid):
+        raise ApiV2Error(409, "inference_busy", "이 라인 키의 검사가 진행 중입니다. 잠시 후 다시 시도하십시오.")
+    state = store.metadata(project)[0]
+    admission, model = inspection.watch_designation(state), state.get("activeModelId")
+    if not model:
+        raise ApiV2Error(409, "model_not_designated", "운영 모델을 먼저 지정하십시오.")
+    # The model is loaded without the project lock and without the line evaluation's place: another line goes on
+    # meanwhile. One resume at a time keeps it at one more model in memory.
+    with _resuming:
+        try:
+            prepare_line_model(request, project, model)
+        except (OSError, RuntimeError, ValueError, KeyError) as exc:
+            raise ApiV2Error(409, "model_unavailable", "운영 모델의 판정 기준과 저장 파일을 확인하십시오.") from exc
+    with store.project_lock(project):
+        state = store.metadata(project)[0]
+        _require_line_role(state)
+        if inspection.watch_designation(state) != admission:
+            raise ApiV2Error(409, "model_not_designated", "확인하는 동안 운영 모델이 바뀌었습니다. 다시 재개하십시오.")
+        if not line_keys.resume(folder, project_id, kid, inspection.actor(request), seen=seen):
+            raise not_found("라인 키")
     return True
 
 
+# What ``evaluate`` calls with a reject of the model before it looks up anything else, inside the evaluation's own context.
+_rejected: contextvars.ContextVar = contextvars.ContextVar("line_reject", default=None)
+
+
 def evaluate(request, project, model_id, data, name):
+    from backend.engine import model_files
+    root = Path(project["models_dir"]) / model_id
+    model_binding.finish_evaluation(project, model_id)
+    stamp = inspection.carry.runtime_stamp(root)
     spec, runtime, identity = prepare_line_model(request, project, model_id)
+    files = spec.pop("modelFiles", None)
     state = spec["policyState"]
     facts = spec["policy"]
-    result = routes._predict(request, project, model_id, data, name, policy_state=state, runtime=runtime)
+    with model_files.using(files):
+        result = routes._predict(request, project, model_id, data, name, policy_state=state, runtime=runtime)
     verdict = result.get("verdict")
     from .anomaly import review_reason
     reason = result.get("processingError") or review_reason(result)
@@ -219,6 +249,27 @@ def evaluate(request, project, model_id, data, name):
             # candidate; the region reason is given only when the region alone holds the pass.
             region_only = facts.get("regionHeld") and (facts.get("passCriterion") or {}).get("rule") != "held"
             verdict, reason = "REVIEW", "inspection_region_changed" if region_only else "pass_candidate_held"
+    from .field_evidence import photo_score, score_valid, would_pass
+    valid = score_valid(result, spec)
+    # What the model itself said, whatever people said of the same picture, and the files that judged it, also where only a
+    # reject or a re-check came of it (model_binding.pass_stop).
+    said = dict(modelFingerprint=spec.get("modelFingerprint"),
+                modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
+                **({"prediction": result["prediction"]} if isinstance(result.get("prediction"), str) else {}),
+                fieldPhotoScore=photo_score(result, spec) if valid else None, fieldScoreValid=valid,
+                wouldPass=would_pass(result, spec) if valid else None, modelVerdict=result.get("verdict"),
+                score=result.get("confidence", result.get("score")), **{k: result[k] for k in ("alignment", "upright") if k in result},
+                modelVersion=facts["modelCreatedAt"], policy=facts, policyVersion=inspection.carry.digest(facts),
+                regions=result.get("boxes") or result.get("regions") or result.get("candidates") or [])
+    if result.get("verdict") == "NG" and (keep := _rejected.get()) is not None:
+        keep(dict(said, verdict=inspection.LABEL["NG"], reasons=["NG"]))
+    if stamp is None or inspection.carry.runtime_stamp(root) != stamp:
+        # The model files or the accelerated runtime changed while this photo was judged. No identity is recorded,
+        # and only a reject stands: it is the answer of the files that were compared.
+        identity = None
+        same = model_binding.unchanged(project, model_id)  # noted in the project record whatever this photo's verdict is
+        if verdict == "OK":
+            verdict, reason = "REVIEW", "changed_evidence" if same else model_binding.REASON
     region_decisions = []
     source_run = carried = check = pixels = None
     directory = inspection.home(project)
@@ -251,46 +302,63 @@ def evaluate(request, project, model_id, data, name):
         if matches or word["kind"]:
             region_decisions = details["regions"]
     from .drift import measurement
-    from .field_evidence import photo_score, score_valid, would_pass
-    valid = score_valid(result, spec)
-    return dict(modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
-                **({"prediction": result["prediction"]} if isinstance(result.get("prediction"), str) else {}),
-                fieldPhotoScore=photo_score(result, spec) if valid else None, fieldScoreValid=valid,
-                wouldPass=would_pass(result, spec) if valid else None, inputStats=measurement(data), modelVerdict=result.get("verdict"), score=result.get("confidence",result.get("score")), **{k:result[k] for k in ("alignment","upright") if k in result},decisionSourceRun=source_run, carriedDecision=carried, carriedCheck=check if carried else None, linePixels=pixels, regionDecisions=region_decisions,modelVersion=facts["modelCreatedAt"], policy=facts, policyVersion=inspection.carry.digest(facts),
-                verdict=inspection.LABEL[verdict], reasons=[reason or verdict],
-                regions=result.get("boxes") or result.get("regions") or result.get("candidates") or [])
+    return dict(said, inputStats=measurement(data), decisionSourceRun=source_run, carriedDecision=carried,
+                carriedCheck=check if carried else None, linePixels=pixels, regionDecisions=region_decisions,
+                verdict=inspection.LABEL[verdict], reasons=[reason or verdict])
 
 
-def reserve(project, key, fingerprint):
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("begin immediate")
-        db.execute("""create table if not exists mes.line_requests(
-                   key text primary key, fingerprint text, decision text, owner text)""")
-        if all(column[1] != "owner" for column in db.execute("pragma mes.table_info(line_requests)")):
-            db.execute("alter table mes.line_requests add column owner text")
-        row = db.execute("select fingerprint,decision,owner from mes.line_requests where key=?", (key,)).fetchone()
-        if row is None:
-            db.execute("insert into mes.line_requests values(?,?,null,?)", (key, fingerprint, _PROCESS_INSTANCE))
-            return None
-        if row[0] != fingerprint:
-            raise ApiV2Error(409, "idempotency_conflict", "같은 키로 다른 검사 요청을 보냈습니다.")
-        if row[1] is not None:
-            return json.loads(row[1])
-        if row[2] == _PROCESS_INSTANCE:
-            raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.")
-        # The team installation owns its data lock for the service lifetime.
-        db.execute("update mes.line_requests set owner=? where key=?", (_PROCESS_INSTANCE, key))
+@line_timing.holds_slot
+def _evaluate(request, project, model_id, data, name, keep):
+    """``evaluate``, and a reject is written (``keep``) before anybody waits for it or has stopped waiting: as soon as the
+    model has said it (``_rejected``), and again with what the comparison with earlier photos added."""
+    _rejected.set(keep)
+    scored = evaluate(request, project, model_id, data, name)
+    if keep is not None and line_answers.is_reject(scored):
+        keep(scored)
+    return scored
+
+
+def _photo_arrived(folder, key_id, model_id, received_at):
+    """The input status of the line, best effort: a status that cannot be written never stands between the line and its
+    answer, a stored one least of all. The operation status says so until one is written again (``line_keys.unrecorded``)."""
+    try:
+        line_keys.record_photo(folder, key_id, model_id, received_at)
+        line_keys.unrecorded.pop(key_id, None)
+    except (OSError, sqlite3.Error):
+        line_keys.unrecorded[key_id] = received_at
+        logging.exception("The arrival of a line photo could not be noted")
+
+
+def _note_error(folder, key_id, at, message):
+    """What stops this line, or that nothing does, for the operation screen. A store that cannot be written decides no
+    answer: the photo has its verdict."""
+    try:
+        line_keys.set_error(folder, key_id, at, message)
+    except (OSError, sqlite3.Error):
+        logging.exception("The state of a line could not be noted")
+
+
+def _pixels(data):
+    """The identity of the picture in these bytes (``carried.line_pixels``), or None when they cannot be read."""
+    try:
+        return inspection.carry.pixel_identity(data) if data else None
+    except (OSError, SyntaxError, ValueError):
         return None
+
+
+def _only_key(folder, project_id, key_id):
+    """Is this the only line key the project ever had? When that cannot be read, no."""
+    try:
+        return line_keys.only_key(folder, project_id, key_id)
+    except (OSError, sqlite3.Error):
+        return False
 
 
 def contradicted(project, db, data, name, line=None):
     """Does a person's decision on this same photo stand against a pass: in an inspection of it, a repeat of
     it, or another line record of it (``line`` is the record asking)? A pass that waits for its second person
     is no decision yet: it stands against the pass as well."""
-    try:
-        pixels = inspection.carry.pixel_identity(data) if data else None
-    except (OSError, SyntaxError, ValueError):
-        pixels = None
+    pixels = _pixels(data)
     if not pixels and name is None:
         return False
     repeats.ensure(project)
@@ -321,8 +389,13 @@ def current_answer(project, first, *, data=None, name=None):
         return first
     current = json.loads(row[0])
     history = current.get("overrideHistory") or []
-    if current.get("verdict") == "합격":
-        # A pass is answered only when what stands on the record, derived again now from its history and the
+    if (current.get("answerState") == line_answers.UNCONFIRMED and not history and first["verdict"] == "합격"
+            and line_answers.is_open(first["decisionId"])):
+        return first  # this is the first answer: its record is a pass only once it was handed over
+    told = line_answers.first_answer(first)
+    if current.get("verdict") == "합격" or _reads_differently(current, told):
+        # What stands on the record is derived again now, whatever verdict is stored: a record that an earlier version
+        # stored is answered as people read it. A pass is answered only when what stands, from its history and the
         # current facts, is a pass: what a repeat repeated still stands, and the model's own pass is not
         # contradicted by a person's decision on the same photo. A new request for this photo would be held
         # by such a decision; a resend is not answered more leniently.
@@ -340,6 +413,10 @@ def current_answer(project, first, *, data=None, name=None):
                     repeats.line_pixels(db, stored, inspection.carry.pixel_identity(data))
                 except (OSError, SyntaxError, ValueError):
                     pass
+            if line_answers.keep_first(stored, told):
+                db.execute("update mes.decisions set body=? where id=?",
+                           (json.dumps(stored, ensure_ascii=False), stored["decisionId"]))
+            against = False
             if stored.get("verdict") == "합격":
                 own = not stored.get("carriedDecision") and (
                     stored.get("humanVerdict") is None
@@ -349,6 +426,7 @@ def current_answer(project, first, *, data=None, name=None):
                     # The line was told to pass this part and a person has rejected the same photo: the record
                     # waits for a person, with the photo, and the project is told.
                     repeats.keep_line_photo(db, stored, data)
+            if stored.get("verdict") == "합격" or _reads_differently(stored, told):
                 repeats.settle_line(db, project, stored, deleted=lambda: inspection.deleted_run_ids(state),
                                     contradicted=against)
             current, history = stored, stored.get("overrideHistory") or []
@@ -359,31 +437,30 @@ def current_answer(project, first, *, data=None, name=None):
                          "이어받은 판정의 원래 판정이 바뀌었습니다. 새 요청 키로 사진을 제출하십시오.")
     reasons = current.get("reasons") or []
     verdict = current.get("verdict")
-    unchanged = not history and verdict == first["verdict"]
-    if unchanged:
-        return first
-    return dict(first, verdict=verdict, reasons=reasons,
-                reasonDetails=reason_details(reasons, current.get("fieldAssignment")), overrideHistory=history,
-                decisionSourceRun=current.get("decisionSourceRun"), carriedDecision=current.get("carriedDecision"),
-                regionDecisions=current.get("regionDecisions") or [],
-                changedAfterFirstReply=dict(firstVerdict=first["verdict"], firstReasons=first.get("reasons") or [],
+    # The body is the record as it stands; the copy of the first answer only says what was answered then.
+    if verdict == "합격" and told is None and line_answers.PASS_RELEASED:
+        # Nobody knows what the line was told first. It may have been a reject, and then the part stays rejected.
+        return _resend_not_passed(dict(current, overrideHistory=history), STOP_UNCONFIRMED)
+    now = dict(current, reasons=reasons, reasonDetails=reason_details(reasons, current.get("fieldAssignment")),
+               overrideHistory=history, regionDecisions=current.get("regionDecisions") or [])
+    if first.get("partId") and not now.get("partId"):
+        now["partId"] = first["partId"]  # kept with the request key by a version whose records did not say it
+    if not history and verdict == first["verdict"]:
+        return now
+    return dict(now, changedAfterFirstReply=dict(firstVerdict=first["verdict"], firstReasons=first.get("reasons") or [],
                                             changedAt=history[-1].get("at") if history and isinstance(history[-1], dict)
                                             else None))
 
 
-def automatic_pass_held(project, state, model_id, policy):
-    """Why a new request scored by this model would not pass automatically now, or None: the stored evaluation no
-    longer allows an automatic pass (``designation.pass_criterion``), or the inspection region changed or is held.
-    These are the questions ``record_line`` asks of a new request; a resend of the model's own pass asks them too,
-    so that it never passes where a new request for the same photo would be held."""
-    criterion = designation.pass_criterion(state, model_id, designation.stored_pass_facts(project, state, model_id))
-    if criterion["rule"] == "held":
-        return "pass_candidate_held"
-    frozen = ((policy or {}).get("inspectionRegion") or {}).get("digest", inspection_region.digest_of(None))
-    if (frozen != inspection_region.digest_of(state.get(inspection_region.KEY))
-            or inspection_region.held(project, model_id, state)):
-        return inspection_region.CHANGED_REASON
-    return None
+def _reads_differently(record, told):
+    """Does a record that is stored as no pass derive to another verdict than the stored one (``verdicts.line``)? Without the
+    ledger, on a copy. A pass is not taken from here: no resend makes a stored re-check or reject one."""
+    if not record or record.get("verdict") == "합격":
+        return False
+    copy = json.loads(json.dumps(record))
+    line_answers.keep_first(copy, told)
+    repeats.freeze_line(copy)
+    return verdicts.line(copy)["verdict"] not in ("합격", record.get("verdict"))
 
 
 def still_carried(db, state, item, check):
@@ -398,17 +475,216 @@ def still_carried(db, state, item, check):
     return None
 
 
+class Intake(NamedTuple):
+    """What was read once, when the photo of a record arrived, and stored with the record: every later question is asked
+    with this and never with the present request or the present state. A NEW FACT OF THE ARRIVAL IS A NEW FIELD HERE (what
+    the drift watch read then, for one), without a default."""
+    received_at: float
+    line_key: str   # the input the photo came from
+    model: str
+
+
+def intake(record):
+    """The intake of a stored record, or None when the record does not say all of it: then nobody can tell, which is a stop."""
+    line, model = (record.get("lineKey") or {}).get("id"), record.get("modelId")
+    if not (line and model and record.get("time")):
+        return None
+    return Intake(datetime.fromisoformat(record["time"]).timestamp(), line, model)
+
+
+def held_since_time(state, model_id, received_at):
+    """Was automatic pass of this model held at any moment since this TIME? The record and every later question ask here, and
+    only here. Once the drift watch gives every hold a number that only goes up (design defect I), its
+    ``hold_since_arrival`` takes what was stored at intake instead (``Intake``) and replaces this function; until then a
+    hold that was placed and released in between is found by the wall-clock times of the release history."""
+    return drift_watch.overlaps(state, model_id, received_at)
+
+
+def _too_late(deadline):
+    """Is the time the device had left for this part over? Never, when it did not say (``remainingMs``)."""
+    return deadline is not None and time.monotonic() >= deadline
+
+
+_not_passed = line_answers.not_passed
+
+
+def _never_answered(project, item, reason, *, commissioning=None):
+    """The pass is on record as unconfirmed and is not given to the line: the answer and the record are a re-check."""
+    _not_passed(item, reason)
+    item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+    if commissioning is None:
+        line_answers.withhold(item["decisionId"], reason)
+        return item
+    try:
+        with decision_records.connection(store.v2_dir(project)) as db:
+            line_commissioning.record(db, item, commissioning)
+    except Exception:
+        logging.exception("A commissioning pass that was not given to the line is still on record")
+    return item
+
+
+def automatic_pass_held(project, state, record, ledger):
+    """The entry ``line`` of ``pass_stops.CONDITIONS``: why a fresh request for this photo could not pass by itself any more
+    (the gates ``record_line`` puts before the model's own pass), or None. Nothing is written. What depends on the input the
+    photo came from is asked with ``intake(record).line_key`` (``current_controls``)."""
+    model = record["modelId"]
+    config = (record.get("policy") or {}).get("fieldConfig")
+    if config:
+        config = dict(field_evidence.current_controls(config, state, enforce_designation=True),
+                      inputsKnown=field_evidence.excluded_inputs(project, model)[2])
+        gate = field_evidence.permission(config, field_evidence.read(ledger, config["key"]))
+        if gate["reviewAllNormal"]:
+            return gate["reason"] if gate["reason"] in field_evidence.AUTHORITY_REASONS else "pass_candidate_held"
+    if designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] == "held":
+        return "pass_candidate_held"
+    return inspection_region.CHANGED_REASON if inspection_region.held(project, model, state) else None
+
+
+# The numbers a record keeps of what it was judged by, and the reason when one is no longer the project's.
+_NUMBERS = (("normalRevision", "normal_label_changed"), ("passRuleRevision", "pass_rule_changed"),
+            ("regionRevision", inspection_region.CHANGED_REASON))
+
+
+def basis_changed(project, state, record):
+    """The entry ``line_basis``: what this pass was judged by was changed since. By the numbers, so a change that was changed
+    back counts too. A value of the arrival or a number the record does not have was never compared: nobody can tell."""
+    arrival = intake(record)
+    if arrival is None:
+        return STOP_UNCONFIRMED
+    now = dict(normalRevision=state.get("normalRevision", 0), passRuleRevision=state.get("passRuleRevision", 0),
+               regionRevision=_region_revision(state))
+    for name, reason in _NUMBERS:
+        if name == "normalRevision" and project["task"] != "classification":
+            continue
+        if record.get(name) is None:
+            return STOP_UNCONFIRMED
+        if record[name] != now[name]:
+            return reason
+    if arrival.model != state.get("activeModelId"):
+        return "model_not_designated"
+    since = designation.reentry_at(state, arrival.model)
+    return field_evidence.REENTRY_REASON if since is not None and arrival.received_at < since else None
+
+
+def automatic_pass_stop(project, state, record):
+    """MAY THIS STORED PASS OF A LINE BE HANDED TO THE LINE NOW? None, or the one reason code of the re-check it is instead.
+    It only asks ``pass_stops``, the one list of every exit, and keeps no condition of its own: a new question is an entry
+    of ``pass_stops.CONDITIONS``. ``record`` is the WHOLE record of the ledger: the model, the policy, the numbers of what
+    it was judged by and its intake (``Intake``) are read from it, never from the request that asks. ``to_line``: a pass a
+    person gave is also stopped by a change since the photo arrived, once the line asks for it.
+
+    What cannot be told is a reason too, never "nothing in the way". It says nothing about the request that asks (its
+    deadline, how long it waited), and changes no record: the caller that gives the re-check to a line calls
+    ``line_answers.keep_refusal``."""
+    try:
+        with decision_records.connection(store.v2_dir(project)) as db:
+            if (record.get("policy") or {}).get("fieldConfig") and record.get("humanVerdict") is None:
+                field_reviews.ensure_current(db, project, state)
+            return pass_stops.Stops(project, state, db).reason(record, to_line=True)
+    except Exception:
+        logging.exception("Whether a stored line pass still stands could not be told")
+        return pass_stops.UNREADABLE
+
+
+def _pass_refused(project, answer, *, data, name, asked, wait_limit, deadline):
+    """May this request be answered with this recorded pass? THE LAST LOOK, the same for the first answer and for a resend:
+    None, or the reason code of the re-check. ``current_answer`` first, and this only when its result is a pass. Both are
+    needed; nothing may return between them."""
+    # A resend is judged on the record of the ledger. The record of a first answer is no pass yet (``line_answers.opened``):
+    # that answer itself is what is about to be handed out.
+    with decision_records.connection(store.v2_dir(project)) as db:
+        row = db.execute("select body from mes.decisions where id=?", (answer["decisionId"],)).fetchone()
+    record = json.loads(row[0]) if row else {}
+    if record.get("verdict") != "합격":
+        record = answer
+    elif verdicts.capture_unproven(answer):
+        record = dict(record, **{verdicts.CAPTURE_FIELD: answer[verdicts.CAPTURE_FIELD]})  # this resend is the first to say so
+    if stopped := automatic_pass_stop(project, store.metadata(project)[0], record):
+        return stopped
+    # The bytes and the name of this very request. Also for a pass a person gave this record: a fresh request is held by a
+    # reject of the same picture anywhere else. What stands on the record is not changed here.
+    with decision_records.connection(store.v2_dir(project)) as db:
+        against = contradicted(project, db, data, name, line=answer["decisionId"])
+    if against:
+        return verdicts.CONFLICT
+    if time.monotonic() - asked > wait_limit:
+        return STOP_UNCONFIRMED
+    return "timeout" if _too_late(deadline) else None
+
+
+def handed_out(answer):
+    """THE EXIT: what a line is told. Every answer of the route goes through here, the first one, a resend, one that repeats
+    a person's decision and one that people settled, and none carries a pass in this release (``line_answers.PASS_RELEASED``).
+    The record is not touched: a pass people settled stays one in lists, files, counts and notices. A new photo does not
+    come this far as a pass (``record_line`` holds the candidate for a person first)."""
+    if line_answers.PASS_RELEASED or answer["verdict"] != "합격":
+        return answer
+    return _resend_not_passed(answer, line_answers.PASS_NOT_RELEASED)
+
+
+def _resend_not_passed(replay, reason, record=None):
+    """This resend gets no pass. ``changedAfterFirstReply`` tells the caller what the first answer said: it may have
+    reached the line. ``fieldAssignment`` is the ledger's (``record``: as it stands after the refusal)."""
+    first = replay.get("changedAfterFirstReply") or dict(firstVerdict=replay["verdict"],
+                                                         firstReasons=replay.get("reasons") or [], changedAt=None)
+    given = (record or replay).get("fieldAssignment")
+    answer = _not_passed(dict(replay), reason)
+    return dict(answer, reasonDetails=reason_details(answer["reasons"], given), changedAfterFirstReply=first,
+                **({"fieldAssignment": given} if given is not None else {}))
+
+
+class SettingsUnreadable(Exception):
+    """The project's settings cannot be read now, so nobody can say what holds a pass."""
+
+
+def _settings(project):
+    try:
+        return store.metadata(project)[0]
+    except Exception as exc:
+        raise SettingsUnreadable from exc
+
+
+@line_timing.settles
+def _record_unread(project, item, key, data):
+    """A line answer while the project's settings cannot be read: never a pass and never an error. The record is written
+    without them; a re-check of the model keeps its reason and a reject stays a reject."""
+    if item["verdict"] == "합격":
+        _not_passed(item, STOP_UNCONFIRMED)
+    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
+        item.pop(name, None)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("begin immediate")
+        line_answers.take(db, item)
+        if repeats.keep_line_photo(db, item, data):
+            item["fieldImageAvailable"] = True
+        decision_records.save(db, item)
+        if key is not None:
+            db.execute("update mes.line_requests set decision=? where key=?", (json.dumps(item), key))
+
+
+def _region_revision(state):
+    """The number of the inspection region in force: 0 while nobody has drawn one."""
+    return (state.get(inspection_region.KEY) or {}).get("revision", 0)
+
+
+@line_timing.settles
 def record_line(project, item, key=None, *, group=None, data=None, part_id=None, received_at=None,
-                admission=None, normal_revision=None, rule_revision=None, commissioning=None):
-    """``commissioning``: the run of an open commissioning window. The answer is derived exactly as below,
+                admission=None, normal_revision=None, rule_revision=None, commissioning=None, region_revision,
+                wait_limit, deadline, answering):
+    """``answering``: a line waits for this answer. A pass is then stored as unconfirmed until it was handed over, and the
+    caller must say what became of it (``line_answers``). ``commissioning``: the run of an open commissioning window. The answer is derived exactly as below,
     without audit sampling, then every production write of this request is rolled back and the answer is
-    kept in the commissioning records only."""
+    kept in the commissioning records only. ``wait_limit``: the seconds this record may wait for the project
+    and its ledger and still be a pass; what holds the pass is known only after that wait. ``deadline`` (monotonic): the moment
+    from which the part's own time is over and the answer is no pass."""
+    started = time.monotonic()
     # Publish the decision before a competing designation, or recheck under its new authority.
     check = item.pop("carriedCheck", None)
     pixels = item.pop("linePixels", None)
     with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
-        state = store.metadata(project)[0]
+        state = _settings(project)
+        read_late = wait_limit is not None and time.monotonic() - started > wait_limit
         original = still_carried(db, state, item, check) if item.get("carriedDecision") else None
         held_now = False
         if item.get("carriedDecision") and not original:
@@ -425,16 +701,18 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             if verdicts.against_pass(word):
                 item.update(verdict="재검", reasons=["changed_evidence"], regionDecisions=[])
                 held_now = True
-        drift_held = drift_watch.overlaps(state, item["modelId"], received_at)
+        drift_held = held_since_time(state, item["modelId"], received_at)
         reentry = designation.reentry_at(state, item["modelId"])
         config = (item.get("policy") or {}).get("fieldConfig")
         crossed = bool(admission and inspection.watch_designation(state) != admission)
         role_changed = normal_revision is not None and normal_revision != state.get("normalRevision", 0)
         rule_changed = rule_revision is not None and rule_revision != state.get("passRuleRevision", 0)
+        # By its number, as the criteria: a region changed and changed back while the photo was scored counts too.
+        region_changed = region_revision is not None and region_revision != _region_revision(state)
         # A scored line review needs a photo even when this model has no field sampling policy.
         # Timeouts and failed inputs must never become entries that can be accepted here.
         keep_for_review = held_now or bool(item.get("fieldScoreValid") and item.get("modelVerdict") in inspection.LABEL)
-        if (not crossed and not role_changed and not rule_changed and config and data and item.pop("fieldScoreValid", False) and type(item.get("wouldPass")) is bool
+        if (not crossed and not role_changed and not rule_changed and not region_changed and config and data and item.pop("fieldScoreValid", False) and type(item.get("wouldPass")) is bool
                 and item.get("modelVerdict") in inspection.LABEL):
             hashes, groups, known = field_evidence.excluded_inputs(project, item["modelId"])
             config = field_evidence.current_controls(config, state, enforce_designation=True)
@@ -504,14 +782,20 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                         regionDecisions=[])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
-        if role_changed or ((crossed or rule_changed) and item["verdict"] != "불합격"):
-            # A reject stands when the operating model or rule changes mid-request.
-            reason = "normal_label_changed" if role_changed else ("model_not_designated" if crossed else "pass_rule_changed")
+        if role_changed or ((crossed or rule_changed or region_changed) and item["verdict"] != "불합격"):
+            # A reject stands when the operating model, the rule or the region changes mid-request.
+            reason = ("normal_label_changed" if role_changed else "model_not_designated" if crossed
+                      else "pass_rule_changed" if rule_changed else inspection_region.CHANGED_REASON)
             item.update(verdict="재검", reasons=[reason], decisionSourceRun=None, carriedDecision=None)
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
-        if drift_held and (item["verdict"] == "합격" or item["reasons"] == ["pass_candidate_held"]):
-            item.update(verdict="재검", reasons=[field_evidence.DRIFT_HOLD], decisionSourceRun=None,
+        # Nothing passes while something is hidden from the model, not even a repeated decision.
+        region_hidden = (inspection_region.hidden(state)
+                         or ((item.get("policy") or {}).get("inspectionRegion") or {}).get("masked"))
+        if (drift_held or region_hidden) and (item["verdict"] == "합격" or item["reasons"][:1] in (
+                ["pass_candidate_held"], [inspection_region.CHANGED_REASON], [inspection_region.HIDDEN_REASON])):
+            item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden
+                                               else field_evidence.DRIFT_HOLD], decisionSourceRun=None,
                         carriedDecision=None, regionDecisions=[])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
@@ -525,6 +809,20 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
             keep_for_review = True
+        if item["verdict"] == "합격" and commissioning is None and not line_answers.PASS_RELEASED:
+            # Before every other question about handing a pass out: the candidate waits for a person (``handed_out``).
+            _not_passed(item, line_answers.PASS_NOT_RELEASED)
+            keep_for_review = True
+        if item["verdict"] == "합격" and verdicts.capture_unproven(item):
+            # Whatever made it a pass. The model's own answer stays with the record and its evidence (``not_passed``).
+            _not_passed(item, line_answers.CAPTURE_UNPROVEN)
+            keep_for_review = True
+        if item["verdict"] == "합격" and (read_late or line_stops.waiting(project)):
+            _not_passed(item, STOP_UNCONFIRMED)
+            keep_for_review = True
+        if item["verdict"] == "합격" and _too_late(deadline):
+            _not_passed(item, "timeout")
+            keep_for_review = True
         was_pass = item["verdict"] == "합격"
         pass_invariant.enforce_line(item, project["task"])
         if was_pass and item["verdict"] == "재검" and item.get("carriedDecision"):
@@ -532,48 +830,94 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # withdrawal (above), the answer then repeats nothing and waits for a person.
             item.update(decisionSourceRun=None, carriedDecision=None, regionDecisions=[])
         if item["verdict"] == "재검":
-            keep_for_review = keep_for_review or (item.get("reasons") or [None])[0] == pass_invariant.HELD
+            keep_for_review = keep_for_review or (item.get("reasons") or [None])[0] in (
+                pass_invariant.HELD, model_binding.REASON)
+        if commissioning is None and line_answers.take(db, item):
+            keep_for_review = True  # the model's reject came after the answer (a timeout) and is part of the record
         if keep_for_review and item["verdict"] == "재검" and data and item.get("photoHash"):
             db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
+            mark_image_writes(db)
             db.execute("insert or ignore into mes.field_images values(?,?)", (item["photoHash"], data))
             item["fieldImageAvailable"] = True
         if normal_revision is not None:
             item["normalRevision"] = normal_revision
         if rule_revision is not None:
             item["passRuleRevision"] = rule_revision
+        if region_revision is not None:
+            item["regionRevision"] = region_revision
         if commissioning is not None:
             # Nothing of a commissioning request enters production history: no decision, unit, photo,
             # statistic or notification. Only the answer is kept, as a commissioning record.
             db.rollback()
             line_commissioning.record(db, item, commissioning)
             return
-        decision_records.save(db, item)
+        stored, later = item, {}
+        carries = bool(original and item.get("carriedDecision") and item["verdict"] == "합격")
+        if item["verdict"] == "합격" and answering:
+            # Until the line has its answer the record is a re-check, for every reader (``line_answers``).
+            stored = line_answers.opened(project, item, key=key, data=data, original=original if carries else None,
+                                         check=check if carries else None)
+            later = dict(notice_after=line_answers.NOTICE_SECONDS)
+            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+        notice = decision_records.save(db, stored, **later)
+        if stored is not item:
+            line_answers.noticed(item["decisionId"], notice)
         repeats.line_pixels(db, item, pixels)
-        if original and item.get("carriedDecision") and item["verdict"] == "합격":
-            # The part goes on because of a person's decision. Should that decision change, this record is
-            # found again: it stops counting as a pass and a person is asked to check the part.
+        if carries and stored is item:
             repeats.record_line_copy(db, item, original, check, data)
         if key is not None:
             # A resend is answered from this copy. Keep what is needed to compare a repeated decision again.
-            cached = dict(item, carriedCheck=check) if check and item.get("carriedDecision") else item
+            cached = dict(item, carriedCheck=check) if carries and stored is item else stored
             db.execute("update mes.line_requests set decision=? where key=?", (json.dumps(cached), key))
 
 
-
-@router.post("/models/{model_id}/infer", response_model=LineDecision, openapi_extra=policy("direct", upload="file"))
+@router.post("/models/{model_id}/infer", response_model=LineAnswer, openapi_extra=policy("direct", upload="file"))
 def infer(project_id: str, model_id: str, request: Request, file: UploadFile = File(...),
           timeoutSeconds: float = Query(default=5, gt=0, le=30),
           idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
           bundleId: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
           partId: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
-          commissioningRun: Annotated[str | None, Query(pattern=r"^[0-9a-f]{16}$")] = None):
+          commissioningRun: Annotated[str | None, Query(pattern=r"^[0-9a-f]{16}$")] = None,
+          remainingMs: Annotated[int | None, Query(ge=0, le=86_400_000, description=(
+              "이 요청을 보낸 시점에 이 부품에 남은 시간(ms). 서버가 받은 때부터 줄여 세며, 다 지나면 합격으로 답하지 않습니다."))] = None,
+          capture: Annotated[str | None, Query(description=(
+              "사진이 이 부품의 촬영인지 장비가 증명할 수 있는지. 보낼 값은 unproven이며, 이 항목이 있으면 값과 관계없이 "
+              "합격으로 답하지 않습니다."))] = None):
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
+    # Not part of the fingerprint: a resend has less time left and is still the same request.
+    deadline = None if remainingMs is None else (
+        getattr(request.state, "line_received_monotonic", None) or time.monotonic()) + remainingMs / 1000
+    with line_flights.request(request.state.line_key_id):  # until the answer; a resume of this key waits for it
+        try:
+            answer = _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key, bundleId, partId,
+                            commissioningRun, deadline, capture is not None)
+        except BaseException:
+            _release(request)
+            raise
+    # Commissioning is a trial apart from production.
+    return decision_records.for_line(answer if commissioningRun is not None else handed_out(answer))
+
+
+def _release(request):
+    """The request ends without an answer, whatever the reason: its key is free for the same request (``release_request``)."""
+    held = getattr(request.state, "line_request", None)
+    if held is None:
+        return
+    request.state.line_request = None
+    try:
+        line_answers.release_request(*held)
+    except Exception:
+        logging.exception("A line request key could not be released")
+
+
+def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key, bundleId, partId, commissioningRun,
+           deadline, unproven):
     project = routes._project(request)
     requested_model = model_id
     key_id = request.state.line_key_id
     key_folder = Path(project["project_dir"]).parent
-    commissioning = None
+    commissioning, sent_key = None, idempotency_key
     if commissioningRun is not None:
         with decision_records.connection(store.v2_dir(project)) as db:
             open_now = line_commissioning.live(db, commissioningRun, key_id)
@@ -583,22 +927,37 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
         # A commissioning request is never a production request: no request key is reserved or replayed.
         idempotency_key = None
     with store.project_lock(project):
-        state = store.metadata(project)[0]
-        # An old successful request key must not bypass the upgrade stop.
-        _require_line_role(state)
+        try:
+            state, unread = _settings(project), False
+        except SettingsUnreadable:
+            logging.exception("The settings of a project could not be read for a line request")
+            state, unread = {}, True  # a resend is answered from its record, a new photo with a re-check
+        else:
+            # An old successful request key must not bypass the upgrade stop.
+            _require_line_role(state)
         admission = inspection.watch_designation(state)
-        rule_revision = state.get("passRuleRevision", 0)
+        rule_revision, region_revision = state.get("passRuleRevision", 0), _region_revision(state)
         normal_revision = state.get("normalRevision", 0) if project["task"] == "classification" else None
+        former = None
         if model_id != "operating" and model_id != admission[0] and any(
             row["modelId"] == model_id for row in designation.history(state)
         ):
-            designation.require_designated(project, model_id, "line")
+            try:
+                designation.require_designated(project, model_id, "line")
+            except ApiV2Error as refused_model:
+                if idempotency_key is None:
+                    raise
+                former = refused_model  # a new request is refused below; a resend is answered from its record
         follows_designation = model_id == "operating" or model_id == admission[0]
-        if follows_designation:
+        if follows_designation and not unread:
             if admission[0] is None:
-                raise ApiV2Error(409, "model_not_designated", "운영 모델을 지정한 뒤 사진을 다시 보내십시오.")
-            model_id = admission[0]
-    name = Path(file.filename or "photo").name
+                former = ApiV2Error(409, "model_not_designated", "운영 모델을 지정한 뒤 사진을 다시 보내십시오.")
+                if idempotency_key is None:
+                    raise former
+            else:
+                model_id = admission[0]
+    # A photo sent without a name is named after its request, so that two of them are not one name in the lists.
+    name = Path(file.filename or "").name or (sent_key if sent_key and line_photo.REQUEST_KEY.fullmatch(sent_key) else "photo")
     arrival = getattr(request.state, "line_received_at", None)
     received = datetime.fromtimestamp(arrival, timezone.utc) if arrival is not None else datetime.now(timezone.utc)
     item = dict(decisionId=uuid.uuid4().hex, time=received.isoformat(), project=project_id,
@@ -607,8 +966,11 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
     # Which line sent this record: the key's number and the equipment name it had at this moment. A person who
     # must find the part of a record without a photo starts there. Records of earlier versions have none.
     item["lineKey"] = dict(id=key_id, name=line_keys.key_name(key_folder, key_id))
+    item["designationRevision"] = admission[1]  # stored with the decision, like the model files (model_binding.pass_stop)
+    if unproven:
+        item["capture"] = "unproven"  # no value is a proof in this release
     data = None
-    reserved = False
+    recorded = reserved = unnamed = False  # ``unnamed``: nobody could find this request again, so it is only refused
     future = None
     unscored = None
 
@@ -622,79 +984,123 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
 
     try:
         data = file.file.read(routes.MAX_FILE_BYTES + 1)
-        require_original_bytes(data)
-        if data and len(data) <= routes.MAX_FILE_BYTES and commissioning is None:
-            line_keys.record_photo(key_folder, key_id, model_id, received.timestamp())
-        if idempotency_key is not None:
-            if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key):
+        # A request that can be found again always leaves a record: what cannot be judged is a re-check with its reason.
+        refused, recorded = None, line_photo.can_be_found(partId, sent_key)  # a commissioning request answers as production
+        if recorded:
+            refused = getattr(request.state, "line_refused", None) or line_photo.refusal(data, routes.MAX_FILE_BYTES)
+        else:
+            unnamed = True
+            line_photo.require_photo(data, routes.MAX_FILE_BYTES)
+            unnamed = False
+        if data and (refused or len(data) <= routes.MAX_FILE_BYTES) and commissioning is None and former is None:
+            _photo_arrived(key_folder, key_id, model_id, received.timestamp())
+        if idempotency_key is not None and not line_photo.REQUEST_KEY.fullmatch(idempotency_key):
+            if not partId:
                 raise ApiV2Error(422, "invalid_key", "요청 키 형식을 확인하세요.")
-            if len(data) > routes.MAX_FILE_BYTES:
-                raise ApiV2Error(413, "too_large", "사진이 너무 큽니다.")
+            refused, idempotency_key = refused or "invalid_request_key", None  # nothing a resend could be found by
+        if idempotency_key is not None:
             identity = [requested_model, name, hashlib.sha256(data).hexdigest(), timeoutSeconds]
             if bundleId:
                 identity.append(bundleId)
             if partId:
                 identity.append({"partId": partId})
             fingerprint = json.dumps(identity)
-            replay = reserve(project, idempotency_key, fingerprint)
+            taken = line_answers.take_request(project, idempotency_key, fingerprint, key_id, owner=_PROCESS_INSTANCE,
+                                              decision_id=item["decisionId"], unproven=unproven,
+                                              only_key=lambda: _only_key(key_folder, project_id, key_id))
+            replay = taken.answer
             if replay is not None:
-                check = replay.pop("carriedCheck", None)
+                asked = time.monotonic()
+                if line_answers.is_open(replay["decisionId"]):
+                    raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.")
+                if taken.unproven and not replay.get("capture"):
+                    # The same request, now with what the device knows of its photo.
+                    line_answers.mark_unproven(project, idempotency_key, replay["decisionId"], data=data)
+                    replay["capture"] = "unproven"
+                replay.pop("carriedCheck", None)
                 # The part number is part of what this key was reserved with (the fingerprint compared
                 # above), so the one sent now is the one stored: a record kept without it still says it.
                 if partId and not replay.get("partId"):
                     replay["partId"] = partId
-                replay = current_answer(project, replay, data=data, name=name)
-                if replay["verdict"] == "합격" and replay.get("carriedDecision"):
-                    with decision_records.connection(store.v2_dir(project)) as db:
-                        kept = still_carried(db, store.metadata(project)[0], replay, check)
-                    if not kept:
-                        raise ApiV2Error(409, "source_decision_changed",
-                                         "이어받은 판정의 원래 판정이 바뀌었습니다. 새 요청 키로 사진을 제출하십시오.")
-                if (normal_revision is not None and replay["verdict"] == "합격"
-                        and replay.get("normalRevision", 0) != store.metadata(project)[0].get("normalRevision", 0)):
-                    raise ApiV2Error(409, "normal_label_changed", "양품 이름표가 바뀌었습니다. 새 요청 키로 사진을 제출하십시오.")
-                if (replay["verdict"] == "합격"
-                        and replay.get("passRuleRevision", 0) != store.metadata(project)[0].get("passRuleRevision", 0)):
-                    raise ApiV2Error(409, "pass_rule_changed", "판정 기준이 바뀌었습니다. 새 요청 키로 사진을 제출하십시오.")
-                if replay["verdict"] == "합격" and not replay.get("decisionSourceRun"):
-                    current_state = store.metadata(project)[0]
-                    designation.require_designated(project, replay["modelId"], "line")
-                    since = designation.reentry_at(current_state, replay["modelId"])
-                    if since is not None and datetime.fromisoformat(replay["time"]).timestamp() < since:
-                        # The original record remains available in the ledger.
-                        reason = field_evidence.REENTRY_REASON
-                        raise ApiV2Error(409, reason, "운영 모델을 다시 지정했습니다. 새 요청 키로 사진을 제출하십시오.")
-                if replay["verdict"] == "합격" and drift_watch.overlaps(
-                        store.metadata(project)[0], replay["modelId"], received.timestamp()):
-                    raise ApiV2Error(409, "drift_hold", "변화 감지로 자동 합격을 보류했습니다. 새 요청 키로 사진을 제출하십시오.")
-                if (replay["verdict"] == "합격" and not replay.get("decisionSourceRun")
-                        and not replay.get("overrideHistory")):
-                    # The model's own pass is repeated only while a new request could still pass automatically.
-                    held = automatic_pass_held(project, store.metadata(project)[0], replay["modelId"],
-                                               replay.get("policy"))
-                    if held:
-                        raise ApiV2Error(409, held, "자동 합격 근거가 바뀌었습니다. 새 요청 키로 사진을 제출하십시오.")
+                try:
+                    replay = current_answer(project, replay, data=data, name=name)
+                except ApiV2Error as gone:
+                    if gone.code != "source_decision_changed":
+                        raise
+                    return _resend_not_passed(replay, gone.code)  # the record was taken back just now, or before
+                except Exception:
+                    logging.exception("The record of a resend could not be compared again")
+                    # Only a pass can have become too lenient; the copy kept with the key says every other answer.
+                    if replay["verdict"] == "합격" and line_answers.PASS_RELEASED:
+                        return _resend_not_passed(replay, STOP_UNCONFIRMED)
+                    return replay
+                if replay["verdict"] == "합격" and line_answers.PASS_RELEASED:  # when not, ``handed_out`` answers
+                    stopped = _pass_refused(project, replay, data=data, name=name, asked=asked,
+                                            wait_limit=timeoutSeconds, deadline=deadline)
+                    if stopped:
+                        kept = line_answers.keep_refusal(project, replay["decisionId"], stopped, data=data)
+                        return _resend_not_passed(replay, stopped, kept)
                 return replay
-            reserved = True
-        if len(data) > routes.MAX_FILE_BYTES:
+            reserved, request.state.line_request = True, (project, idempotency_key)
+            item["decisionId"] = taken.decision_id
+            if taken.unproven:
+                unproven, item["capture"] = True, "unproven"
+        if former is not None:
+            raise former
+        rejected = line_answers.found(project, idempotency_key) if reserved else None
+        if rejected is not None:
+            # The model has rejected this photo already and the record could not be written. It is not evaluated again.
+            item = dict(rejected, **({"capture": "unproven"} if unproven else {}))
+            if not item.get("linePixels"):
+                item["linePixels"] = _pixels(data)  # the process ended before the picture was compared
+        elif unread:
+            if data and not refused:
+                item["photoHash"] = hashlib.sha256(data).hexdigest()
+            item.update(reasons=[refused or STOP_UNCONFIRMED])
+        elif refused:
+            if data and len(data) <= routes.MAX_FILE_BYTES:
+                item["photoHash"] = hashlib.sha256(data).hexdigest()
+            if not follows_designation:
+                try:
+                    routes.require_model_kind(project, model_id, kind="inspection")
+                    designation.require_designated(project, model_id, "line")
+                except ApiV2Error as other:
+                    if other.code in REFUSALS:
+                        raise
+            item.update(reasons=[refused])
+        elif len(data) > routes.MAX_FILE_BYTES:
             item.update(reasons=["too_large"])
         else:
             item["photoHash"] = hashlib.sha256(data).hexdigest()
             routes.require_model_kind(project, model_id, kind="inspection")
             if not follows_designation:
                 designation.require_designated(project, model_id, "line")
-            if _slot.acquire(blocking=False):
+            if _too_late(deadline):
+                item.update(reasons=["timeout"])  # nobody waits for this answer; the evaluation stays free for others
+            elif _slot.acquire(blocking=False):
+                keep = None
+                if commissioning is None:
+                    known = dict(item, approximatePart=partId is None, **({"partId": partId} if partId else {}))
+                    keep = functools.partial(line_answers.keep_reject, project, known, line_key=key_id, data=data,
+                                             key=idempotency_key, fingerprint=fingerprint if reserved else None)
                 try:
-                    future = _executor.submit(contextvars.copy_context().run, evaluate, request, project, model_id, data, name)
+                    future = _executor.submit(contextvars.copy_context().run, _evaluate, request, project, model_id, data,
+                                              name, keep)
                 except BaseException:
                     _slot.release()
                     raise
-                scored = future.result(timeout=timeoutSeconds)
+                # Here, and not when the request ends: the slot belongs to the evaluation. A request that hangs after its
+                # photo was scored must not keep every other line at ``inference_busy``.
+                future.add_done_callback(lambda unused, slot=_slot: slot.release())
+                line_flights.evaluating(future, key_id, project_id)
+                scored = future.result(timeout=timeoutSeconds if deadline is None else
+                                       max(0., min(timeoutSeconds, deadline - time.monotonic())))
                 unscored = dict(item)
                 item.update(scored)
+                if recorded and (item.get("reasons") or [None])[0] in pass_invariant.FAILURES and line_photo.broken(data):
+                    failed("unreadable")
                 if commissioning is None:
-                    line_keys.set_error(key_folder, key_id, received.timestamp(), None)
-
+                    _note_error(key_folder, key_id, received.timestamp(), None)
             else:
                 item.update(reasons=["inference_busy"])
     except TimeoutError:
@@ -704,68 +1110,77 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
     except ApiV2Error as exc:
         if commissioning is None and follows_designation and exc.code in ("unsupported_model", "model_deleted", "model_not_ready",
                                                "training_history_unavailable", "engine_error", "line_model_mode", "not_found"):
-            line_keys.set_error(key_folder, key_id, received.timestamp(), exc.message)
-        if reserved and exc.code in REFUSALS:
-            with decision_records.connection(store.v2_dir(project)) as db:
-                db.execute("delete from mes.line_requests where key=? and decision is null", (idempotency_key,))
-        if (idempotency_key is not None and not reserved) or exc.code in REFUSALS:
+            _note_error(key_folder, key_id, received.timestamp(), exc.message)
+        if unnamed or (idempotency_key is not None and not reserved) or exc.code in REFUSALS:
             raise
         failed(exc.code)
     except Exception:
         if idempotency_key is not None and not reserved:
             raise
-        failed("processing_failed")
-        if commissioning is None and follows_designation:
-            line_keys.set_error(key_folder, key_id, received.timestamp(), "운영 모델을 불러올 수 없습니다.")
-    finally:
-        # Resume must wait for the error write as well as the worker. After a timeout
-        # the worker may still be evaluating, so only release on actual completion.
-        if future is not None:
-            future.add_done_callback(lambda unused, slot=_slot: slot.release())
+        photo_broken = bool(recorded and data and line_photo.broken(data))
+        failed("unreadable" if photo_broken else "processing_failed")
+        if commissioning is None and follows_designation and not photo_broken:
+            _note_error(key_folder, key_id, received.timestamp(), "운영 모델을 불러올 수 없습니다.")
     try:
         item["modelDisplayName"] = model_reference(project, model_id)
-    except ApiV2Error:
+    except Exception:  # a name decides no answer
         item["modelDisplayName"] = "학습 모델"
     item["approximatePart"] = partId is None
     if partId:
         item["partId"] = partId
     try:
-        record_line(project, item, idempotency_key, group=partId or bundleId, data=data, part_id=partId,
-                    received_at=received.timestamp(), admission=admission if follows_designation else None,
-                    normal_revision=normal_revision, rule_revision=rule_revision, commissioning=commissioning)
+        try:
+            if unread and commissioning is None:
+                raise SettingsUnreadable
+            record_line(project, item, idempotency_key, group=partId or bundleId, data=data, part_id=partId,
+                        received_at=received.timestamp(), admission=admission if follows_designation else None,
+                        normal_revision=normal_revision, rule_revision=rule_revision, commissioning=commissioning,
+                        region_revision=region_revision, wait_limit=timeoutSeconds, deadline=deadline, answering=True)
+        except SettingsUnreadable:
+            if commissioning is not None:
+                raise
+            _record_unread(project, item, idempotency_key, data)
     except Exception as exc:
         # The record's transaction did not commit (a locked ledger, for one): nothing of this answer is kept, so
-        # no verdict is given. The request key is released, so the same request sent again is decided again
-        # instead of waiting on this process for good.
-        if reserved:
-            try:
-                with decision_records.connection(store.v2_dir(project)) as db:
-                    db.execute("delete from mes.line_requests where key=? and decision is null", (idempotency_key,))
-            except Exception:
-                logging.exception("A line request key could not be released")
+        # no verdict is given. The request key is released (``infer``), so the same request sent again is decided again.
+        line_answers.close(item["decisionId"])
         if isinstance(exc, ApiV2Error):
             raise
         logging.exception("A line decision could not be recorded")
         raise ApiV2Error(503, "decision_pending",
                          "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.") from exc
-    if item["verdict"] == "합격" and commissioning is None:
-        # Between the record's commit and this answer a person may have decided the record, or the same picture
-        # in an inspection or another line record. The first answer is derived exactly as a resend of this
-        # request would be (``current_answer``: the record as it stands, and a person's decision on the same
-        # picture anywhere). A pass is answered only when that comparison could be made: when it cannot (a
-        # locked or unreadable ledger), the answer is re-check, never the pass from memory.
-        try:
-            answer = current_answer(project, item, data=data, name=name)
-        except ApiV2Error:
-            raise
-        except Exception:
+    if item["verdict"] != "합격":
+        return item
+    if commissioning is not None:
+        stopped = STOP_UNCONFIRMED if line_stops.waiting(project) else "timeout" if _too_late(deadline) else None
+        return _never_answered(project, item, stopped, commissioning=commissioning) if stopped else item
+    # Between the record's commit and this answer a person may have decided the record or the same picture, and what holds
+    # automatic pass may have changed. The first answer is derived exactly as a resend would be: the record as it stands,
+    # then ``_pass_refused``. A pass is answered only when both could be read; when not, the record stays what it was
+    # written as (``line_answers.opened``), and the answer says the same.
+    answer = item
+    asked = time.monotonic()
+    try:
+        answer = current_answer(project, item, data=data, name=name)
+        stopped = None
+        if answer["verdict"] == "합격":
+            stopped = _pass_refused(project, answer, data=data, name=name, asked=asked,
+                                    wait_limit=timeoutSeconds, deadline=deadline)
+    except Exception as failure:
+        if isinstance(failure, ApiV2Error) and failure.code == "source_decision_changed":
+            stopped = failure.code  # taken back between the commit and this look
+        else:
             logging.exception("A line pass could not be compared again before its answer")
-            return dict(item, verdict="재검", reasons=[UNCONFIRMED_ANSWER],
-                        reasonDetails=reason_details([UNCONFIRMED_ANSWER], item.get("fieldAssignment")),
-                        decisionSourceRun=None, carriedDecision=None, regionDecisions=[])
-        # Checks that only a pass needs before it leaves (a stop, an expiry) go here, on ``answer``.
-        return answer
-    return item
+            stopped = line_answers.NOT_DELIVERED
+    if stopped:
+        return _never_answered(project, dict(answer), stopped)
+    if answer["verdict"] != "합격":
+        line_answers.withhold(item["decisionId"], None)
+    elif getattr(request.state, "line_hand_over", False):
+        request.state.line_answer = item["decisionId"], deadline  # ``line_photo.LineRoute`` sends it and confirms
+    else:
+        line_answers.finish(item["decisionId"], True)  # called without the HTTP route: returning is the hand-over
+    return answer
 
 
 def _commissioning_closed(project, project_id, model_id, file, part_id, run):
@@ -797,7 +1212,55 @@ def line_commissioning_window(project_id: str, body: line_commissioning.WindowRe
         return line_commissioning.change(db, key_id, name, body.run, body.seconds)
 
 
-_readable = set()  # (ledger file, digest, size) of the kept photos this process has compared and decoded once
+class NotDelivered(BaseModel):
+    """The device says that a pass it was answered did not arrive where it counts."""
+    requestKey: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,128}$")]
+    decisionId: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    # The controller did not take the result; the part's own time was over; the line computer restarted in between; the
+    # device cannot prove that the photo is this part's.
+    reason: Literal["plc_not_accepted", "deadline_passed", "restart", "capture_unproven"]
+
+
+class NotDeliveredResult(BaseModel):
+    """What the record says after the call. Never a pass."""
+    decisionId: str
+    verdict: str
+    reasons: list[str]
+
+
+@router.post("/line-answers/not-delivered", openapi_extra=policy("direct", NotDelivered))
+def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Request) -> NotDeliveredResult:
+    """A stored pass becomes a re-check (``not_delivered``) because it did not reach the controller in time (line key only)."""
+    if not getattr(request.state, "line_key_id", None):
+        raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
+    project = routes._project(request)
+    key_id = request.state.line_key_id
+    with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("begin immediate")
+        known = db.execute("select 1 from mes.sqlite_master where name='line_requests'").fetchone()
+        columns = {row[1] for row in db.execute("pragma mes.table_info(line_requests)")} if known else set()
+        row = db.execute(f"select decision,{'line_key' if 'line_key' in columns else 'null'} from mes.line_requests "
+                         "where key=?", (body.requestKey,)).fetchone() if known else None
+        if row is None:
+            raise not_found("요청 키")
+        first = json.loads(row[0]) if row[0] is not None else {}
+        owner = row[1] or (first.get("lineKey") or {}).get("id")
+        if owner != key_id and (owner is not None or not _only_key(Path(project["project_dir"]).parent, project_id, key_id)):
+            raise ApiV2Error(409, "idempotency_conflict", "다른 라인 키가 사용한 요청 키입니다.")
+        if not first:
+            raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.")
+        if first["decisionId"] != body.decisionId:
+            raise ApiV2Error(409, "decision_mismatch", "이 요청 키의 판정 번호가 아닙니다. 응답의 decisionId를 확인하십시오.")
+        stored = db.execute("select body from mes.decisions where id=?", (body.decisionId,)).fetchone()
+        if stored is None:
+            raise ApiV2Error(409, "decision_record_missing", "이 요청의 결정 기록을 찾을 수 없습니다.")
+        item = json.loads(stored[0])
+        line_answers.withdraw(db, project, item, body.reason, key=body.requestKey)
+        return dict(decisionId=item["decisionId"], verdict=item["verdict"], reasons=item.get("reasons") or [])
+
+
+# (ledger file, digest, mark of its last write, size) of the kept photos this process has read and decoded once
+_readable = set()
 _readable_guard = threading.Lock()
 
 
@@ -822,6 +1285,24 @@ def _ledger(db):
     return next((row[2] for row in db.execute("pragma database_list").fetchall() if row[1] == "mes"), None)
 
 
+def mark_image_writes(db):
+    """Let the ledger give a kept photo a new mark in every transaction that writes it or gives its name to other
+    bytes, whoever writes. Photos kept before get their first mark here, so none stays without one."""
+    if db.execute("select 1 from mes.sqlite_master where name='field_image_rewritten'").fetchall():
+        return
+    own = not db.in_transaction
+    db.execute("create table if not exists mes.field_image_writes(digest text primary key, n integer not null)")
+    db.execute("drop trigger if exists mes.field_image_updated")  # it did not see a change of the name alone
+    db.execute("""insert or ignore into mes.field_image_writes(digest,n) select digest,random() from mes.field_images
+                  where digest is not null""")
+    for event, name in (("insert", "field_image_added"), ("update of digest,data", "field_image_rewritten")):
+        db.execute(f"""create trigger if not exists mes.{name} after {event} on field_images begin
+            insert into field_image_writes values(new.digest,random())
+            on conflict(digest) do update set n=excluded.n; end""")
+    if own:
+        db.commit()
+
+
 def _review_bytes(db, item):
     """Bind the photo being shown or confirmed to the exact retained input."""
     digest = item.get("photoHash")
@@ -844,25 +1325,33 @@ def _review_bytes(db, item):
 def unreadable_photos(db, digests):
     """Which of the kept line photos named by ``digests`` cannot be shown or compared any more (gone, not
     the bytes that were judged, or not decodable): the same answer as ``_review_bytes``, for the review
-    queue. A photo that was read once is not read again by this process; one that fails is read every time.
+    queue. A photo that was read once is read again only after another write of it, which the ledger marks
+    (a replaced photo can have the same length); one that fails is read every time.
     Every statement is read to its end, so the ledger can be detached afterwards."""
     ledger = _ledger(db)
     has_images = bool(db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchall())
     bad = set()
+    counted = has_images
+    if has_images:
+        try:
+            mark_image_writes(db)
+        except sqlite3.OperationalError:
+            counted = False  # the ledger is busy or read-only: read every photo this time
     for digest in digests:
-        rows = (db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchall()
+        key = None
+        if counted and digest:
+            writes = db.execute("select n from mes.field_image_writes where digest=?", (digest,)).fetchall()
+            size = db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchall()
+            # No mark on either side says nothing about the bytes: such a photo is read every time.
+            key = (ledger, digest, writes[0][0], size[0][0]) if writes and size else None
+            with _readable_guard:
+                if key is not None and key in _readable:
+                    continue
+        rows = (db.execute("select data from mes.field_images where digest=?", (digest,)).fetchall()
                 if has_images and digest else [])
-        if not rows:
+        if not rows or _photo_fault(rows[0][0], digest):
             bad.add(digest)
-            continue
-        key = ledger, digest, rows[0][0]
-        with _readable_guard:
-            if key in _readable:
-                continue
-        data = db.execute("select data from mes.field_images where digest=?", (digest,)).fetchall()[0][0]
-        if _photo_fault(data, digest):
-            bad.add(digest)
-        else:
+        elif key:
             with _readable_guard:
                 _readable.add(key)
     return bad
@@ -886,7 +1375,7 @@ class LineConfirmation(BaseModel):
     expectedClaim: review_claims.ClaimGuard = None
     revision: int
     verdict: Literal["OK", "NG"] | None
-    # A pass without the photo (it was not kept, or nobody opened it): the person states that the part itself was
+    # A pass without the photo (it was not kept, or cannot be read): the person states that the part itself was
     # checked, and how. Both are required for such a pass and are stored with the decision.
     partChecked: bool = False
     note: str = Field(default="", max_length=1000)
@@ -902,24 +1391,30 @@ def confirmation_basis(item):
     ``photo``: the photo the line sent was kept. It is shown, and its bytes are compared with the record
     before a decision is taken. ``part``: no photo was kept, and the record is an automatic answer with
     its field assignment or a withdrawn pass. The part itself is checked: a reject is recorded as it is, a
-    pass needs the person's statement and note. ``None``: nothing a person can decide (a request that was
-    never scored, another kind of record)."""
+    pass needs the person's statement and note. The same for a pass that was not handed over. ``None``: nothing a
+    person can decide (a request that was never scored, another kind of record). That a photo is stored does not say
+    that it was scored: both are asked."""
     if not isinstance(item, dict) or item.get("source") != "api":
         return None
-    if item.get("fieldImageAvailable") is True:
+    answered = any(isinstance(item.get(key), dict) and item[key] for key in ("fieldAssignment", "sourceDecisionChanged"))
+    if item.get("fieldImageAvailable") is True and (answered or item.get("modelVerdict") is not None):
         return "photo"
-    if any(isinstance(item.get(key), dict) and item[key] for key in ("fieldAssignment", "sourceDecisionChanged")):
+    if answered or item.get("answerState") in (line_answers.UNCONFIRMED, line_answers.NOT_DELIVERED):
         return "part"
     return None
 
 
 # The same rule over the stored records, for the queue (compared with the function above by a test).
-BASIS_SQL = """CASE WHEN json_extract(body,'$.source') IS NOT 'api' THEN NULL
-    WHEN json_type(body,'$.fieldImageAvailable')='true' THEN 'photo'
-    WHEN (json_type(body,'$.fieldAssignment')='object' AND json_extract(body,'$.fieldAssignment')<>'{}')
-      OR (json_type(body,'$.sourceDecisionChanged')='object' AND json_extract(body,'$.sourceDecisionChanged')<>'{}')
+_ANSWERED_SQL = """((json_type(body,'$.fieldAssignment')='object' AND json_extract(body,'$.fieldAssignment')<>'{}')
+      OR (json_type(body,'$.sourceDecisionChanged')='object' AND json_extract(body,'$.sourceDecisionChanged')<>'{}'))"""
+BASIS_SQL = f"""CASE WHEN json_extract(body,'$.source') IS NOT 'api' THEN NULL
+    WHEN json_type(body,'$.fieldImageAvailable')='true'
+     AND (coalesce({_ANSWERED_SQL},0) OR json_extract(body,'$.modelVerdict') IS NOT NULL) THEN 'photo'
+    WHEN coalesce({_ANSWERED_SQL},0) OR json_extract(body,'$.answerState') IN ('unconfirmed','not_delivered')
     THEN 'part' END"""
 PART_CHECK = "사진이 보관되지 않은 기록입니다. 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오."
+PART_CHECK_NOT_AVAILABLE = "이 기록에는 부품 직접 확인을 남길 수 없습니다."
+PART_CHECK_KEPT, PART_CHECK_UNCHANGED = " 판정은 재검으로 유지됩니다.", " 판정은 바뀌지 않았습니다."
 PART_CHECK_UNREADABLE = "보관한 사진을 읽을 수 없는 기록입니다. 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오."
 
 
@@ -958,7 +1453,8 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
             event.update(event="undo", act=act)
         return event
     second = pending is not None and user != pending.get("actor")
-    if pending is None and previous == verdict:
+    if pending is None and previous == verdict and line_answers.refusal(item) is None:
+        # Said already. A pass that a line was refused since is a re-check now, and is given anew.
         raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
     if pending is not None and not second and verdict == pending["verdict"]:
         # The same person can never supply both confirmations.
@@ -968,6 +1464,12 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
         event.update(partChecked=True, note=note)
     if unreadable:
         event["photoUnreadable"] = True  # decided without the photo: it could not be read
+    if verdict == "OK" and verdicts.rejected_first(item):
+        # The line was answered 불합격 and rejected the part (``verdicts`` rule 9): a good opinion, no verdict. It waits for
+        # nobody, and the part is inspected again with a new request.
+        event.update(event="disagreement", decision=None, opinion="OK",
+                     act=dict(kind=verdicts.DISAGREE, verdict="NG", via="decide"))
+        return event
     kind, target, disputed = verdicts.decide_action(standing, user, verdict)
     if pending is None and kind == verdicts.DISAGREE:
         # Rule 2 of ``verdicts``: someone else's reject stands. This pass does not settle it; it is recorded
@@ -1027,12 +1529,13 @@ def after_undo(item, user):
     after = dict(item, overrideHistory=list(item.get("overrideHistory") or []) + [event])
     repeats.keep_line_base(after)
     out = verdicts.line(after)
-    if out["humanVerdict"] is not None:
+    if out["humanVerdict"] is not None and not (out["humanVerdict"] == "OK" and out["verdict"] == "재검"):
         return out["humanVerdict"]
     return {"합격": "OK", "불합격": "NG"}.get(out["verdict"], "REVIEW")
 
 
 @router.put("/line-decisions/{decision_id}/confirmation", openapi_extra=policy("write", LineConfirmation))
+@line_stops.announces(lambda given: given["body"].verdict != "OK")
 def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineConfirmed:
     project = routes._project(request)
     repeats.ensure(project)  # before the ledger is reserved below
@@ -1060,21 +1563,30 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             # The kept photo is compared with the record before a decision is taken. One that cannot be read
             # any more is no photo to decide on: the record is decided like one whose photo was not kept.
             basis, unreadable = decision_basis(db, item)
-        # A pass rests on the photo this account was sent, or on the statement that the part itself was checked,
-        # and how. The second person has only the photo. Without a photo, confirming a pass the line was already
-        # given makes nothing more lenient and needs no statement.
-        stated = bool(body.partChecked and body.note.strip())
-        rests = None
-        # Without a statement, a record without a photo gets the same refusal whether or not a pass is waiting.
-        if body.verdict == "OK" and (basis == "photo" or stated):
-            rests = shown.require(project, state, user, shown.line(decision_id), stated=stated and not second)
+        note = body.note.strip()
+        asked = basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격"
+        checked = basis == "part" and body.verdict == "OK" and bool(body.partChecked and note)
+        given = [name for name, value in (("partChecked", body.partChecked), ("note", note)) if value]
+        if given and body.verdict != "NG" and not checked and not asked:
+            # A statement is never dropped in silence: stored, or refused (with a photo to decide on, with an undo, and an
+            # incomplete one that nobody asked for). A reject is taken whatever comes with it, and the answer names the
+            # fields that were not stored (``notStored``).
+            raise ApiV2Error(422, "part_check_not_available", PART_CHECK_NOT_AVAILABLE + (
+                PART_CHECK_KEPT if item.get("verdict") == "재검" else PART_CHECK_UNCHANGED))
+        # A pass rests on the photo this account was sent. Without a photo it rests on the statement that the part itself
+        # was checked, and how, which the first person gives and the second one cannot (``shown``). Confirming a pass
+        # the line was already given makes nothing more lenient and needs no statement.
+        if body.verdict == "OK" and basis == "photo":
+            shown.require(project, user, shown.line(decision_id))
+        elif checked:
+            shown.require_part(state, second=second)
         event = line_action(item, user, body.verdict, percent=review_claims.percent(state),
-                            decision_id=decision_id, checked=rests == "part", note=body.note.strip(), unreadable=unreadable)
+                            decision_id=decision_id, checked=checked, note=note, unreadable=unreadable)
         if event.get("secondCheck") in ("agreed", "disagreed"):
             said = [entry for entry in history if isinstance(entry, dict)]
             event["firstOpinionHidden"] = unaware(state, actor, next(
                 (entry for entry in reversed(said) if entry.get("actor") == waiting.get("first")), {}), said)
-        if basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격" and rests is None:
+        if asked and not checked:
             if not shown.part_check_allowed(state):
                 raise ApiV2Error(422, "part_check_off", shown.PART_OFF)
             raise ApiV2Error(422, "part_check_required", PART_CHECK_UNREADABLE if unreadable else PART_CHECK)
@@ -1099,7 +1611,8 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             for change in history:
                 if isinstance(change, dict):
                     change.pop("visibleMs", None)
-        return dict(item, revision=len(history))
+        return dict(_told_a_person(request, project, state, db, item), revision=len(history),
+                    notStored=given if body.verdict == "NG" else [])
 
     # A question alone writes nowhere (``pass_releases.trial``).
     with store.project_lock(project), (pass_releases.trial(project) if pass_releases.only_asked()
@@ -1114,6 +1627,21 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         return pass_releases.checked(project, db, lambda: apply(db, state), own=[decision_id])
 
 
+def _told_a_person(request, project, state, db, item):
+    """The answer to a person's decision on a line record: what stands now, as every list says it. After a good opinion on a
+    part the line was told to reject, also why the verdict stays (ruling of 2026-12-22)."""
+    from . import display_names, report_tables
+
+    told = decision_records.stands_now(project, state, db, item)
+    last = item["overrideHistory"][-1]
+    if verdicts.rejected_first(item) and "OK" in (last.get("opinion"), last.get("decision")):
+        who = report_tables.report_person(request)(last["actor"])
+        told["reasonDetails"] = [*told["reasonDetails"], dict(code="first_answer_rejected", message=(
+            f"사람 의견: 양품 ({who}, {display_names.local_timestamp(last['at'], display_names.display_zone(request))}). 라인에 불합격으로 답한 부품이므로 "
+            "판정은 불합격입니다. 부품을 다시 쓰려면 새 요청으로 다시 검사하십시오."))]
+    return decision_records.as_sent(told)
+
+
 class LineSettlement(BaseModel):
     """A manager's settlement of a disagreement on a line record (``verdicts`` rule 2): the decision that
     stands from now on and why, both kept in the record's history."""
@@ -1123,6 +1651,7 @@ class LineSettlement(BaseModel):
 
 
 @router.put("/line-decisions/{decision_id}/settlement", openapi_extra=policy("write", LineSettlement))
+@line_stops.announces(lambda given: given["body"].verdict != "OK")
 def settle_line(project_id: str, decision_id: str, body: LineSettlement, request: Request) -> LineDecision:
     """A manager settles a disagreement on a line record (이견 정리) with a decision and a written reason."""
     project = routes._project(request)
@@ -1151,7 +1680,7 @@ def settle_line(project_id: str, decision_id: str, body: LineSettlement, request
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
                                             task=project.get("task"))
         repeats.store_line(db, project, item, out, alert=returned is not None, was_pass=was_pass)
-        return item
+        return _told_a_person(request, project, state, db, item)
 
 
 @router.get("/line-decisions/{decision_id}/photo", response_class=Response, responses={200: {"content": {"image/png": {}}}}, openapi_extra=policy("read"))

@@ -837,11 +837,13 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         original = evidence._recount
         recounts = []
 
+        whole = evidence._count_again
+
         def recount(*args):
             recounts.append(args[1])
-            return original(*args)
+            return whole(*args)
 
-        monkeypatch.setattr(evidence, "_recount", recount)
+        monkeypatch.setattr(evidence, "_count_again", recount)
 
         def add(i, visual, *, rejected=False):
             ident = f"photo-{i:04d}"
@@ -855,7 +857,8 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
 
         first = add(0, "0000")
         other = add(1, "00ff")
-        assert other["fieldAssignment"]["newBundle"]
+        assert other["fieldAssignment"]["newBundle"] and recounts == [cfg["key"]]   # the first photo of the rule
+        recounts.clear()
         # A group takes at most BUNDLE_PHOTO_CAP photos (the real cap is on): these views fill the first one.
         for i in range(2, evidence.BUNDLE_PHOTO_CAP + 1):
             view = add(i, "000f", rejected=i % 2 == 0)
@@ -866,18 +869,15 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         assert not recounts
         assert evidence.read(db, cfg["key"])["approximateUnits"]
         confirm(db, other, "NG")
-        assert recounts and evidence.read(db, cfg["key"])["missed"] == 1
-        recounts.clear()
+        assert not recounts and evidence.read(db, cfg["key"])["missed"] == 1   # nor does a decision (R117)
         add(26, "000f", rejected=True)
-        assert not recounts
         add(27, "000f")
-        assert recounts
         confirm(db, other, None)
         add(28, "000f")
+        assert not recounts
         cfg["reentryAt"] = other["fieldAssignment"]["assignedAt"]
-        recounts.clear()
         add(29, "000f", rejected=True)
-        assert recounts
+        assert recounts   # what is kept was counted for another date
 
 
 def test_matching_keeps_exact_then_visual_priority_and_scope_after_index_upgrade(tmp_path):

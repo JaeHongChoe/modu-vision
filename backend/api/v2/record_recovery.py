@@ -39,7 +39,7 @@ UNMATCHED = "record_unmatched"           # the row can be read, and its history 
 UNAVAILABLE = "inspection_unavailable"   # the inspection file, or the photo in it, is not there or cannot be read
 UNLINKED = "unlinked_reject"             # a reject somewhere cannot be linked to its picture
 SAID = ("event", "decision", "actor", "at")   # what makes two rows of a history the same action
-FACT = ("at", "model", "trial", "final", "human", "part", "name")
+FACT = ("at", "model", "trial", "final", "human", "part", "name", "disputed")
 # A row that is no record. For a connection that ``as_text`` was called for: a text can be JSON to SQLite and no UTF-8.
 UNREADABLE = "(coalesce(case when json_valid(body) then json_type(body)='object' end,0)=0 or not is_text(cast(body as blob)))"
 NO_TEXT = "\ufffd"   # in front of what is no UTF-8, so that nobody takes it for a record
@@ -173,10 +173,11 @@ def _line_word(db, identifier):
 
 def line_record(db, identifier, stub, fact):
     """What takes the place of a line record that cannot be read: the answer kept for its request, with the reject that
-    the index or the trends still know of (nobody can say whose: a manager settles it). The line's own answer of pass
+    the index or the trends still know of (nobody can say whose: a manager settles it), also where the record waited because
+    others said good (J6-1). The line's own answer of pass
     stands only when the trends, written with each record, say that nothing had changed it. Else a re-check."""
     original, (_, word) = line_original(db, identifier), _line_word(db, identifier)
-    rejected = word == "reject" or word is None and bool(fact) and fact["human"] == "NG"
+    rejected = word in ("reject", "disputed") or word is None and bool(fact) and (fact["human"] == "NG" or bool(fact["disputed"]))
     if original is not None:
         original.setdefault("overrideHistory", [])
         untouched = bool(fact) and word is None and fact["human"] is None and (
@@ -485,7 +486,7 @@ def _add_answers(history, answers):
     inspection_evidence.region_schema(db)
     details = inspection_evidence.read(db, pid)
     for answer in missing:
-        place = {name: answer[name] for name in ("after", "seq", "held") if answer.get(name) is not None}
+        place = {name: answer[name] for name in ("after", "seq", "held", "viaAssistant") if answer.get(name) is not None}
         db.execute("""insert into main.region_decisions(pid,evidenceHash,previous,decision,actor,at,place)
                       values(?,?,null,?,?,?,?)""",
                    (pid, answer["evidenceHash"], answer.get("decision"), answer.get("actor"), answer.get("at"),
@@ -493,8 +494,10 @@ def _add_answers(history, answers):
         for region in (details or {}).get("regions") or []:
             if region.get("evidenceHash") == answer["evidenceHash"]:
                 region.pop("sourcePhotoId", None)
+                region.pop("viaAssistant", None)
                 region.update(decision=answer.get("decision"), sourceRun=None, reviewer=answer.get("actor"),
-                              reviewedAt=answer.get("at"))
+                              reviewedAt=answer.get("at"),
+                              **({"viaAssistant": True} if answer.get("viaAssistant") is True else {}))
     if details:
         db.execute("update main.evidence set details=? where pid=?", (json.dumps(details), pid))
         history.details = details

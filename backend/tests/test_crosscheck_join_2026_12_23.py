@@ -516,7 +516,7 @@ def test_line_waiting_pass_after_undo(reviewers, line):
     assert ledger(api, base)["line-pass"]["secondCheck"] == "pending"
     keep_line_photo(project, "line-pass", png(dot=0))
     look_line(other, base, "line-pass")   # the second person's good rests on the photo
-    other.put(url, json=dict(revision=5, verdict="OK", **STATED)).raise_for_status()
+    other.put(url, json=dict(revision=5, verdict="OK")).raise_for_status()
     assert resend().raise_for_status().json()["verdict"] == "합격"
     other.put(url, json=dict(revision=6, verdict=None)).raise_for_status()
     assert resend().raise_for_status().json()["verdict"] == "재검"

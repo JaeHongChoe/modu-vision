@@ -13,7 +13,7 @@ from backend.api.v2 import shown
 
 def store_of(api, project_id):
     app = api._transport.app
-    core = getattr(app.state, "core", app)
+    core = getattr(app, "core", None) or getattr(app.state, "core", app)   # ``TeamAccess`` around the server, or the server
     found, = Path(core.state.project_dir).glob(f"*-{project_id}/v2")
     return found / shown.FILE
 
@@ -47,6 +47,12 @@ def look(api, run, *photos):
 def look_line(api, base, decision_id):
     api.get(f"{base}/line-decisions/{decision_id}/photo")
     waited(api, base.rsplit("/", 1)[1], shown.line(decision_id))
+
+
+def look_line_of(api, url):
+    """``url`` is the path of the answer to a line record: ``…/line-decisions/<id>/confirmation``."""
+    base, rest = url.split("/line-decisions/")
+    look_line(api, base, rest.split("/")[0])
 
 
 def keep_line_photo(project, decision_id, data):

@@ -166,19 +166,20 @@ def released(project, db, act, *, own=(), run=None, after=None):
     rules, unlinked = _rules(db), _unlinked(db, state)
 
     def passing(rows, settings):
-        stops, modes = Stops(project, settings, db), {}
+        stops, modes = Stops(project, settings, db, lasting=True), {}
         return {identifier for identifier, body in rows if _passes(notice_follow, directory, body, settings, stops, modes)}
 
     with _taken_back(db):
         act()
         # A deleted inspection is not opened any more: what its own file held is held no longer.
-        opened = run is not None and _held(Stops(project, state, db), run) and not _held(Stops(project, after, db), run)
+        opened = run is not None and _held(Stops(project, state, db, lasting=True), run) and not _held(
+            Stops(project, after, db, lasting=True), run)
         found = passing(_asked(db, own, pictures | _pictures(db, own, run), run=run if opened else None,
                                every=bool(unlinked - _unlinked(db, after))), after)
         models = {json.loads(key)[0] for key, _ in rules ^ _rules(db)}
     if models:
         # Other evidence about a model concerns its passes of any picture: those of a rule that keeps them back now.
-        before = Stops(project, state, db)
+        before = Stops(project, state, db, lasting=True)
         closed = [rule for model, rule in _judged_by(db, models) if before.evidence_closed(model, json.loads(rule))]
         if closed:
             with _taken_back(db):

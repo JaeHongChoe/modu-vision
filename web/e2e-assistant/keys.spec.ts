@@ -313,7 +313,8 @@ test('도우미에서 누른 키는 뒤의 화면에서 판정을 기록하거�
     await test.step('이견 정리: 방금 정리한 것을 되돌리는 Z', async () => {
       await page.goto('/');
       // 정리하면 사진이 재검 목록에서 불합격 목록으로 옮겨 간다. 재검 목록이 먼저 답하면 사진이 어느 목록에도 없는
-      // 순간에 확인 화면이 다시 만들어져 Z가 방금 한 정리를 잊는다(이 회차 전부터 그렇다). 여기서는 키만 본다.
+      // 순간에 확인 화면이 다시 만들어져 Z가 방금 한 정리를 잊는다. 그 결함은 S470이고 되돌리기 키의 작성자가 고친다.
+      // 여기서는 키만 보므로 두 목록이 답하는 순서를 정한다. S470이 고쳐지면 이 순서를 없앤다.
       const lists = { asked: 0, answered: 0 };
       const listOf = (url: URL, verdict: string) =>
         url.pathname.endsWith(`/inspections/${split.id}/photos`) &&

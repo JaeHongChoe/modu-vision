@@ -98,6 +98,7 @@ test('두 사람 확인: 첫 확인자의 이름과 의견 표시 안 함은 확
     '/p/recent-screw/operate/inspect?fake=fast&role=manager&review=second-inspection',
   );
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작', exact: true }).first().click();
   const reject = page.getByRole('button', { name: '불합격으로 확정' });
@@ -229,6 +230,7 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
 test('재검 맡기: 맡은 사진을 확정하면 같은 검사의 다음 재검으로 이어 간다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',

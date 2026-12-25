@@ -1,7 +1,7 @@
 """The current decision, the proof it rests on and what is counted after a repair."""
 import json
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -26,6 +26,17 @@ def write(project, run, row):
                           (json.dumps(row, ensure_ascii=False), key(run))).rowcount == 1
 
 
+def day_of_the_work(plant):
+    """``day``, for a test that takes minutes: the 24 hours from the first record of the project on. The day of the server
+    can end while such a test runs, and the pass it asks for is then one of yesterday, correctly."""
+    with book(plant.project) as db:
+        first, = db.execute("select min(at) from mes.decisions").fetchone()
+    first = datetime.fromisoformat(first)
+    first = first if first.tzinfo else first.replace(tzinfo=timezone.utc)
+    return plant.manager.get(plant.base + "/decision-summary", params=dict(
+        start=first.isoformat(), end=(first + timedelta(hours=24)).isoformat())).raise_for_status().json()
+
+
 def views(plant, run):
     api, base = plant.manager, plant.base
     row = stored(plant, run)
@@ -40,7 +51,7 @@ def views(plant, run):
     found = [len(api.get(base + "/decision-search", params=dict(verdict=v)).raise_for_status().json()["items"])
              for v in ("합격", "재검")]
     return (decision_records.legible(row), not odd, bool(assignment) == decision_records.sample_unreadable(row),
-            shown, opened["decision"], counts.get("OK", 0), day(api, base)["passed"], trends(api, base)["passed"],
+            shown, opened["decision"], counts.get("OK", 0), day_of_the_work(plant)["passed"], trends(api, base)["passed"],
             filtered, found)
 
 

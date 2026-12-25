@@ -207,6 +207,32 @@ def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no
     assert api.get(base + "/decisions").json() == stored
 
 
+def test_a_line_record_answers_an_undo_as_undecided_and_the_reject_of_the_same_person_is_an_objection(line_records):
+    """An undo says "somebody has decided" when it is taken as an objection (``verdicts.undo_action``). So it is that only
+    from who is shown the first opinion. The case for a photo is above; its reject is in ``test_first_opinion_reader``."""
+    app, api, by, put, first_pass, confirm = line_records
+    base, decision = put(True)
+    by("member")
+    undecided = confirm(base, decision, revision=0, verdict=None)
+    by("admin")
+    first_pass(base, decision, True)
+    record = lambda: api.get(base + "/decisions").json()["items"][0]
+    stored = record()
+    assert stored["lineSecondCheck"]["state"] == "pending"
+    by("member")
+    refused = confirm(base, decision, revision=1, verdict=None)
+    assert undecided.status_code == refused.status_code == 409 and refused.json() == undecided.json()
+    by("admin")
+    assert record() == stored
+    by("member")
+    assert confirm(base, decision, revision=1, verdict="NG").status_code == 200
+    by("admin")
+    said, told = record(), record()["overrideHistory"]
+    assert said["verdict"] != "합격" and (said.get("lineSecondCheck") or {}).get("state") != "pending"
+    assert (told[-1]["actor"], told[-1]["event"], told[-1]["secondCheck"]) == ("member", "disagreement", "disagreed"), told
+    assert [entry["actor"] for entry in told] == ["admin", "member"]
+
+
 def test_taking_back_a_reject_of_somebody_else_is_the_second_opinion_and_the_photo_a_recheck(team, monkeypatch):
     """A reject counts at once for every reader, so it is not hidden (ruling of 08:14, section 12 of the joined branch).
     What a second person takes back is stored as a different opinion, and nobody is named to them before or by it."""

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from backend.api.v2 import decision_records, inspection, routes, store
+from backend.api.v2 import decision_records, inspection, read_form, routes, store
 from backend.tests.test_api_v2 import png, wait as wait_job
 from backend.tests.test_api_v2_prelabel import submit as prelabel_submit
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
@@ -22,6 +22,17 @@ DIGEST_BELOW = 16 * 1024 * 1024
 MESSAGE = ("요청한 작업을 준비하십시오. member를 보기 전용 역할로 바꾸십시오. 팀 전체에 공유하십시오. "
            "전문가에게 물을 내용은 판단이 어렵습니다.")
 OWN = "assistant.sqlite"   # the conversation store, the only file that a question may change
+
+
+# In the index of a write-ahead log (``-shm``): where each reader of the file stands. Every reader sets it; it is no content.
+READ_MARKS = slice(100, 120)
+
+
+def content(path):
+    data = path.read_bytes()
+    if path.name.endswith("-shm"):
+        data = data[:READ_MARKS.start] + bytes(len(data[READ_MARKS])) + data[READ_MARKS.stop:]
+    return hashlib.sha256(data).hexdigest()
 
 
 def listing(*roots):
@@ -36,7 +47,7 @@ def listing(*roots):
             found[name] = "link" if path.is_symlink() else "folder"
             continue
         info = path.stat()
-        found[name] = (info.st_size, hashlib.sha256(path.read_bytes()).hexdigest() if info.st_size < DIGEST_BELOW
+        found[name] = (info.st_size, content(path) if info.st_size < DIGEST_BELOW
                        else info.st_mtime_ns)
     return found
 
@@ -162,7 +173,10 @@ class Everything:
         if decided:
             client.post(f"{base}/inspections/{self.decided}/photos/1/decision", json=dict(
                 decision="NG", revision=0, policyRevision=self.undo_policy)).raise_for_status()
+        with read_form.reading():
+            default = routes.default_review_threshold(self.project, store.read_state(self.project))
         with store.transaction(self.project) as state:
+            state["review_threshold"] = default   # a reset changes what is stored and not what is in force
             state["jobs"][self.model]["resultSummary"] = dict(split="test", total=3, correct=2, mistakes=[])
 
     def policy_of(self, run):
@@ -196,7 +210,7 @@ class Everything:
             decision_records.save(db, dict(
                 decisionId=ident, source="api", project=self.pid, time="2026-12-10T00:00:00+00:00", modelId=self.model,
                 modelVersion=None, policyVersion=None, name="part.png", photoHash=digest, overrideHistory=[], policy={},
-                regions=[], reasons=[], verdict="재검", fieldImageAvailable=kept, **more))
+                regions=[], reasons=[], verdict="재검", modelVerdict="REVIEW", fieldImageAvailable=kept, **more))
         return ident
 
     @property

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2 import inspection, model_timing, original_transfer, photo_pages, read_form, store
-from backend.tests.assistant_every_tool import Everything, call_every, changes, listing
+from backend.tests.assistant_every_tool import READ_MARKS, Everything, call_every, changes, listing
 from backend.tests.test_api_v2 import create, imported, png, train
 from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
 from backend.tests.test_crosscheck_astra_round2_2026_12_22 import server  # noqa: F401
@@ -119,6 +119,31 @@ def test_no_preview_read_or_refused_card_changes_a_file(  # noqa: F811
     started = {Path(name).name for name in changed.pop("start of the run", [])}
     assert started <= {"ledger.sqlite3", "ledger.sqlite3-shm", "ledger.sqlite3-wal"}
     assert changed == {}
+
+
+def test_only_the_read_marks_of_an_index_are_left_out(tmp_path):
+    """The comparison above still sees every other change of a store that the server keeps open."""
+    path = tmp_path / "store.sqlite"
+    index, log = (path.with_name(path.name + end) for end in ("-shm", "-wal"))
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("pragma journal_mode=wal")
+        for text in ("create table notes(id)", "insert into notes values(1)"):
+            db.execute(text), db.commit()
+        before, marks = listing(tmp_path), index.read_bytes()[READ_MARKS]
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as reader:
+            assert reader.execute("select id from notes").fetchall() == [(1,)]
+        assert index.read_bytes()[READ_MARKS] != marks and changes(before, listing(tmp_path)) == []
+    path.write_bytes(b"0" * 4096), log.write_bytes(b"1" * 4096), index.write_bytes(b"2" * 4096)
+    before = listing(tmp_path)
+    for file, places in ((index, (0, READ_MARKS.start - 1, READ_MARKS.stop, 4095)), (log, (0, 100, 4095)), (path, (0, 100, 4095))):
+        for place in places:
+            data = bytearray(file.read_bytes())
+            data[place] ^= 1
+            file.write_bytes(data)
+            assert changes(before, listing(tmp_path)) == [file.as_posix()], place
+            data[place] ^= 1
+            file.write_bytes(data)
+    assert changes(before, listing(tmp_path)) == []
 
 
 def test_first_results_of_a_new_model_are_told_and_not_kept(session, tmp_path):  # noqa: F811

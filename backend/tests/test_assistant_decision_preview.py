@@ -225,10 +225,11 @@ def test_line_approval_includes_undo_effect_but_not_operator_identity():
     assert view["previous"] == "NG" and view["initial"] == "REVIEW"
     assert view["photoName"] == "재검.png" and view["revision"] == 1 and view["imageAvailable"]
     assert "담당자" not in str(view)
-    # Which line records can be decided is the confirmation route's rule: a kept photo is enough without a
-    # field assignment, and a record with neither a kept photo nor an assignment cannot be decided.
-    assert decision_preview._from_line(json.dumps({**item, "fieldAssignment": None}), target)["imageAvailable"]
-    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None, "fieldImageAvailable": False}):
+    # Which line records can be decided is the confirmation route's rule: a kept photo that was scored is enough without
+    # a field assignment. A record with neither a kept photo nor an assignment, or never scored, cannot be decided.
+    assert decision_preview._from_line(json.dumps({**item, "fieldAssignment": None, "modelVerdict": "REVIEW"}), target)["imageAvailable"]
+    for broken in ({"source": "watch"}, {"project": "other"}, {"fieldAssignment": None},
+                   {"fieldAssignment": None, "modelVerdict": "REVIEW", "fieldImageAvailable": False}):
         with pytest.raises(HTTPException, match="422"):
             decision_preview._from_line(json.dumps({**item, **broken}), target)
     for changed in ({"overrideHistory": []}, {"humanVerdict": None}):

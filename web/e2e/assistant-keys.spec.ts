@@ -141,7 +141,8 @@ const CASES: Case[] = [
         .click();
       await expect(page.locator('.lq-photo .zs-photo')).toBeVisible();
     },
-    keys: ['1', '2', '3', '+', '-', '0'],
+    // 마지막 키는 사진을 바꾸는 '+'이다. '0'으로 끝나면 처음 크기로 돌아가 샌 키를 볼 수 없다.
+    keys: ['1', '2', '3', '-', '0', '+'],
     works: '+',
   },
   {

@@ -22,6 +22,7 @@ from backend.tests.test_crosscheck_astra_round2_2026_12_22 import (
 )
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
+from backend.tests.test_operating_model import stand_in_weights
 from backend.tests.test_review_claude_astra_fix_2026_12_22 import (
     designation_facts, finish, interleaved, propose, second_check, values,
 )
@@ -612,6 +613,7 @@ def test_late_round_trip_on_second_opinion(session, monkeypatch):
     project, pid, item = second_check(session, monkeypatch, blind=True)
     with store.transaction(project) as state:
         store.add_job(state, "model_b", "training", last_state="done")
+    stand_in_weights(project, "model_b")
     designation_facts(monkeypatch, dict(defects=20, missed=0))
     # 두 번째 의견은 도우미가 받지 않습니다. 같은 도구로 할 수 있는 담당 해제로 왕복 변경을 확인합니다.
     _, refused = propose(session, pid, "review_action", body=dict(item=item, action="decide", verdict="NG"))

@@ -312,6 +312,9 @@ class JobResponse(Extensible):
     projectId: str | None = None
     modelId: str | None = None
     waitReason: str | None = None
+    # A training that waits: the trainings of all projects before it, and their measured time left (waiting_trainings.py)
+    trainingsAhead: int | None = None
+    trainingsAheadSeconds: float | None = None
     createdBy: str | None = None
     createdAt: str | None = None
     startedAt: str | None = None
@@ -384,6 +387,7 @@ class TrainingEstimateResponse(Extensible):
     trainingDevice: TrainingDeviceState | None = None
     estimatedSeconds: float | None
     basis: dict | None
+    measuredTimes: dict[str, ModelTiming] | None = None
 
 
 class PhotoVerification(BaseModel):
@@ -879,6 +883,8 @@ class ComparisonResponse(BaseModel):
     differentLabels: int | None = None
     rankingAllowed: bool | None = None
     canReevaluate: bool | None = None
+    regionRevision: int | None = None
+    """The inspection region every model was scored under. Absent when the project never had one."""
     split: str
     splitDigest: str
     models: list[ComparedModel]

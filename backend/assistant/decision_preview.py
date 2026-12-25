@@ -319,7 +319,7 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
             "revision": len(history), "previous": previous, "initial": initial, "standing": now(item),
             # What the review screen says of the part: which one it is, and what the line was told of it.
             "partId": _text(item["partId"]) if item.get("partId") else None,
-            "lineAnswer": "OK" if item.get("sourceDecisionChanged") else None if verdicts.first_answer_unknown(item) else
+            "lineAnswer": None if verdicts.first_answer_unknown(item) else "OK" if item.get("sourceDecisionChanged") else
             {**WORDS, "재검": "REVIEW"}.get(verdicts.line_base(item)["verdict"])}
     if state is not None:
         _line_disagreement(item, state, user, view)

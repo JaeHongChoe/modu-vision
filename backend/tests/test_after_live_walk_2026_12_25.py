@@ -6,12 +6,13 @@ import json
 
 import pytest
 
-from backend.api.v2 import access, decision_records, history_entries, store
+from backend.api.v2 import access, decision_records, field_settings, history_entries, record_recovery, shown, store
 from backend.assistant import decision_preview, intent, own_page
 from backend.assistant.runtime import approval_target
 from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2_reports import files
 from backend.tests.test_assistant_cards_match_writes_2026_12_22 import line_record
+from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
 from backend.tests.test_review_claude_astra_fix_2026_12_22 import finish, propose
 from backend.tests.test_review_pace_2026_12_20 import decide, held_run
@@ -90,6 +91,47 @@ def test_a_line_record_decided_on_a_card_says_so(session):  # noqa: F811
     assert MARK not in entries[0][0] and entries[1][0][MARK] is True
     assert all(history_entries.of_line(history[0], 1) for history in entries)
     assert not history_entries.of_line(dict(entries[1][0], **{MARK: "yes"}), 1)
+
+
+def test_an_answer_to_a_region_on_a_card_says_so_in_the_record(session, inspection_project):  # noqa: F811
+    """A confirmed region is a person's word for a defect. The ledger and the report say how it was given; the answer after
+    it says the way of its own."""
+    client = session[1]
+    args, path, _ = inspection_project
+    base = path.split("/inspections/")[0]
+    region, = client.get(path + "/photos").json()["items"][0]["regionDecisions"]
+    answer = dict(evidenceHash=region["evidenceHash"], decision="confirm")
+    rid, card = propose(session, args["project_id"], "review_region", "영역을 불량으로 확인하십시오.", jid=args["jid"], pid=1,
+                        index=0, body=answer)
+    assert finish(client, rid, card)["state"] == "done"
+    record, = client.get(base + "/decisions").json()["items"]
+    assert record["regionDecisions"][0][MARK] is True
+    assert BESIDE in files(client, client.post(path + "/reports"))[2]
+    hidden, = decision_records.unanswered_regions(record["regionDecisions"], "another")
+    assert MARK not in hidden and hidden["decision"] is None
+    client.put(path + "/photos/1/regions/0/decision", json=dict(answer, decision="dismiss")).raise_for_status()
+    record, = client.get(base + "/decisions").json()["items"]
+    assert MARK not in record["regionDecisions"][0]
+    project = project_of(session[0].state.core, args["project_id"])
+    with decision_records.preview_connection(store.v2_dir(project)) as db:
+        history = json.loads(db.execute("select body from mes.decisions").fetchone()[0])["regionHistory"]
+    assert [entry.get(MARK) for entry in history] == [True, None]
+
+
+def test_the_mark_goes_with_the_first_opinion_that_is_hidden(session, monkeypatch):  # noqa: F811
+    """No card gives a pass today; an entry of an earlier version, or one that an undo brought back, can carry the mark."""
+    client = session[1]
+    pid, run, summary, (photo,) = two_people(session, monkeypatch, "가린 표시", ["waits.png"], secondCheckBlind=True)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(shown, "by_assistant", lambda request: {MARK: True})
+        decide(client, run, summary, photo, "OK", 0, visibleMs=900).raise_for_status()
+    seen = {}
+    for who in ("admin", "member"):
+        as_user(client, who)
+        row, = client.get(run + "/photos").json()["items"]
+        seen[who] = MARK in row and row[MARK]
+    assert seen["admin"] is True and not seen["member"]
+    assert MARK not in json.dumps(client.get(run.split("/inspections/")[0] + "/decisions").json())
 
 
 def test_an_entry_of_before_says_nothing_of_the_way():
@@ -196,6 +238,25 @@ def test_the_card_of_a_line_record_names_the_part_and_what_the_line_was_told(ses
     assert view["opinions"] == dict(standing=item["disagreement"]["decision"], opinion=item["disagreement"]["opinion"])
 
 
+@pytest.mark.parametrize("kept", [None, "합격"], ids=["nobody knows", "the answer was kept"])
+def test_an_answer_to_the_line_that_nobody_knows_is_not_told_as_a_pass(session, kept):  # noqa: F811
+    """The stand-in of a damaged record says that its answer changed, because it may have been a pass. The card and the
+    list on the page say what the line was told only when that is known."""
+    app, client = session
+    pid, base, project = goodbad(app.state.core, client, "손상된 라인 기록")
+    ident = hashlib.sha256(b"damaged").hexdigest()[:32]
+    stub = record_recovery.placeholder(None, ident, "2026-12-10T00:00:00+00:00", {"part": "부품-9"}, None, pid)
+    assert stub["firstAnswerUnknown"] and stub["sourceDecisionChanged"]
+    if kept:
+        del stub["firstAnswerUnknown"]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        decision_records.save(db, stub)
+    item, = [row for row in client.get(base + "/review").json()["items"] if row["kind"] == "line"]
+    card = propose(session, pid, "confirm_line", decision_id=ident, body=dict(revision=0, verdict="NG"))[1]
+    assert card["type"] == "approval", card
+    assert (item.get("automaticResult"), card["target"]["review"]["lineAnswer"]) == (kept, "OK" if kept else None)
+
+
 # --------------------------------------------------------------------------------------- the owner of a project
 
 @pytest.fixture
@@ -257,6 +318,55 @@ def test_a_role_that_stands_on_an_owner_is_taken_away(owned):
     assert role_of(client, path, owner) == "inspector"
     client.put(path + "/assignment", json=dict(userId=owner, role=None)).raise_for_status()
     assert role_of(client, path, owner) == "manager"
+
+
+def test_only_the_server_administrator_takes_a_standing_role_from_an_owner(owned):
+    """The page shows the button to nobody else, so the route and the card ask for the same."""
+    app, client, pid, path, owner, _ = owned
+    free = dict(userId=owner, role=None)
+    as_lead(client)
+    # Nothing stands: nobody's rights change, for anybody who manages the project.
+    client.put(path + "/assignment", json=free).raise_for_status()
+    for standing in ("inspector", "manager"):
+        with store.transaction(project_of(app.state.core, pid)) as state:
+            state.setdefault("projectRoles", {})[owner] = standing
+        for become in (lambda: as_lead(client), lambda: as_user(client, "member")):
+            become()
+            answer = client.put(path + "/assignment", json=free)
+            assert answer.status_code == 403
+        as_lead(client)   # the owner with a lower role does not read the list of the members
+        assert role_of(client, path, owner) == standing
+        assert client.put(path + "/assignment", json=free).json()["message"] == access.OWNER_ROLE_KEPT
+        end = propose((app, client), pid, "assign_role", "member의 개별 역할을 해제하십시오.", body=free)[1]
+        assert (end["type"], end["reason"], end["text"], end["place"]) == (
+            "error", own_page.REASON, access.OWNER_ROLE_KEPT, dict(screen="settings#project-members"))
+        as_user(client, "admin")
+        rid, card = propose((app, client), pid, "assign_role", "member의 개별 역할을 해제하십시오.", body=free)
+        assert finish(client, rid, card)["state"] == "done"
+        assert role_of(client, path, owner) == "manager"
+        assert owner not in store.read_state(project_of(app.state.core, pid))["projectRoles"]
+
+
+def test_a_new_account_with_the_owners_name_starts_without_an_individual_role(session):  # noqa: F811
+    """A project can name an owner who has no account, for example after a restore."""
+    app, client = session
+    pid = client.post("/api/v2/projects", json=dict(name="계정이 없는 소유자")).json()["id"]
+    other = client.post("/api/v2/projects", json=dict(name="다른 프로젝트")).json()["id"]
+    project = project_of(app.state.core, pid)
+    with store.transaction(project) as state:
+        state["projectOwner"] = "gone"
+
+    def add(**roles):
+        return client.post("/api/session/users", json=dict(
+            username="gone", password="cobalt rotor cedar glass", administrator=False, projectRoles=roles))
+
+    refused = add(**{other: "viewer", pid: "viewer"})
+    assert (refused.status_code, refused.json()["code"], refused.json()["message"]) == (409, "owner_role", access.OWNER_ROLE)
+    assert "gone" not in [user["username"] for user in app.state.accounts.users()]
+    for one in (project, project_of(app.state.core, other)):
+        assert not store.read_state(one).get("projectRoles")   # none of the chosen roles is left behind
+    add(**{other: "viewer"}).raise_for_status()
+    assert role_of(client, f"/api/v2/projects/{pid}/access", user_id(app, "gone")) == "manager"
 
 
 def test_the_transfer_takes_the_new_owners_role_away_and_frees_the_old_owner(owned):
@@ -324,16 +434,73 @@ def test_the_kind_of_inspection_is_no_setting_of_a_card(session):  # noqa: F811
         approval_target("patch_project", dict(project_id=pid, body=dict(name="새 이름", variant="multiclass")))
 
 
-def test_a_card_that_names_the_value_in_force_changes_nothing(session):  # noqa: F811
-    """The card says "현재 설정과 같습니다." and no side effect. A save on the page still ends the early release."""
+SAME = "현재 설정과 같습니다."
+
+
+def settings_kinds(project):
+    """What a person asks for, and what the settings page sends for it: only the values that differ from the shown ones,
+    and the field check on its own route when no target changes with it (``ProjectSettings.tsx``)."""
+    now = field_settings.snapshot(store.read_state(project)).model_dump()
+    stricter = dict(now, fieldAuditPercent=now["fieldAuditPercent"] + 20, expected=now)
+    return {
+        "the value in force": (dict(missRateTarget=.05), None),
+        "the default by its name": (dict(missRateTarget=None), None),
+        "every value in force": (dict(missRateTarget=.05, targetReviewShare=.10, reviewThreshold=None, directionEnabled=False,
+                                      name="같은 값", normalLabel="OK"), None),
+        "with a stricter field check": (dict(missRateTarget=.05, fieldSettings=stricter), ("put", "/review/field-settings", stricter)),
+        "with a new name": (dict(missRateTarget=.05, name="새 이름"), ("patch", "", dict(name="새 이름"))),
+        "a stricter target": (dict(missRateTarget=.03, fieldSettings=now | dict(expected=now)),
+                              ("patch", "", dict(missRateTarget=.03))),
+        "the stored value of an earlier version": (dict(missRateTarget=.05), ("patch", "", dict(missRateTarget=.05))),
+    }
+
+
+@pytest.mark.parametrize("kind, withdrawn", [
+    ("the value in force", False), ("the default by its name", False), ("every value in force", False),
+    ("with a stricter field check", False), ("with a new name", False), ("a stricter target", True),
+    ("the stored value of an earlier version", True)])
+def test_a_card_leaves_the_settings_as_the_page_does(session, kind, withdrawn):  # noqa: F811
+    """W8. The card names only what the call changes, and the route has one rule for it and for the page: an early release
+    ends with a save of the target. Two equal projects, one changed on a card and one as the page saves."""
     app, client = session
-    pid, base, project = goodbad(app.state.core, client, "같은 값")
+    stored = {}
+    for way in ("card", "page"):
+        pid, base, project = goodbad(app.state.core, client, "같은 값")
+        with store.transaction(project) as state:
+            state["autoOkOverride"] = dict(modelId="model", enabled=True)
+            if kind.startswith("the stored"):
+                state["missRateTarget"] = .2   # shown and used as 5 percent
+        asked, page = settings_kinds(project)[kind]
+        before = store.read_state(project)
+        if way == "card":
+            rid, card = propose(session, pid, "patch_project", "말한 값으로 설정을 바꾸십시오.", body=asked)
+            if page is None:
+                assert (card["type"], card["status"], card["reason"]) == ("error", 409, "assistant_same_settings"), card
+                assert card["text"].startswith(SAME) and store.read_state(project) == before
+                return
+            changed = page[2] if page[0] == "patch" else dict(fieldSettings=page[2])
+            assert {key: card["target"][key] for key in changed} == changed
+            assert card["target"].keys() - changed.keys() == {"project_id", "projectName", "previousProject"}
+            if kind.startswith("the stored"):
+                assert card["target"]["previousProject"] == dict(missRateTarget=.2)
+            assert finish(client, rid, card)["state"] == "done"
+        else:
+            getattr(client, page[0])(base + page[1], json=page[2]).raise_for_status()
+        after = store.read_state(project)
+        assert bool((after.get("autoOkOverride") or {}).get("enabled")) is not withdrawn
+        # When a thing was done and the counters of the saves are of each project itself.
+        stored[way] = {key: value for key, value in after.items() if value != before.get(key) and key not in (
+            "accessHistory", "passCriterionHistory", "stateRevision")}
+        stored[way]["name"] = client.get(base).json()["name"]
+    assert stored["card"] == stored["page"]
+
+
+def test_a_save_of_the_target_in_force_ends_the_early_release(session):  # noqa: F811
+    """The route's own rule, whoever sends it."""
+    app, client = session
+    _, base, project = goodbad(app.state.core, client, "직접 저장")
     with store.transaction(project) as state:
         state["autoOkOverride"] = dict(modelId="model", enabled=True)
-        target = store.miss_rate_target(state)
-    rid, card = propose(session, pid, "patch_project", "목표 미검률을 5%로 바꾸십시오.", body=dict(missRateTarget=target))
-    assert card["target"]["previousProject"] == dict(missRateTarget=target) and target == .05
-    assert finish(client, rid, card)["state"] == "done"
-    assert store.read_state(project)["autoOkOverride"]["enabled"] is True
-    client.patch(base, json=dict(missRateTarget=target)).raise_for_status()
+    client.patch(base, json=dict(missRateTarget=.05)).raise_for_status()
     assert not store.read_state(project).get("autoOkOverride")
+

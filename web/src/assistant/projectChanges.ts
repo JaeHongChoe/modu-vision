@@ -27,7 +27,8 @@ function value(key: string, v: unknown, next: boolean) {
       const miss = key === 'missRateTarget';
       if (v === null && next) return copy.reset(percent.format(miss ? 0.05 : 0.1));
       if (typeof v !== 'number' || !Number.isFinite(v)) return null;
-      if (v < (miss ? 0.001 : 0) || v > (miss ? 0.05 : 1)) return null;
+      // 이전 버전이 저장한 느슨한 목표는 저장된 그대로 보인다. 새 값은 출하 기본값까지만 받는다.
+      if (v < (miss ? 0.001 : 0) || v > (miss && next ? 0.05 : 1)) return null;
       return percent.format(v);
     }
     default:
@@ -59,8 +60,7 @@ export function projectChanges(target: ApprovalItem['target']) {
   for (const [key, proposed] of Object.entries(changes)) {
     if (key === 'fieldSettings') {
       const fields = projectFieldChange(previousProject[key], proposed);
-      if (!fields || (!('targetReviewShare' in changes) && !('missRateTarget' in changes)))
-        return null;
+      if (!fields) return null;
       rows.push(...fields);
       continue;
     }
@@ -82,5 +82,11 @@ export function projectChanges(target: ApprovalItem['target']) {
   if (changed.has('normalLabel') && changes.normalLabel !== null) rows.push(copy.normalEffect);
   if (changed.has('missRateTarget')) rows.push(copy.missEffect);
   if (changed.has('targetReviewShare')) rows.push(copy.shareEffect);
+  // 목표 미검률의 안내에는 이 문장이 이미 있다.
+  if (
+    !changed.has('missRateTarget') &&
+    ['targetReviewShare', 'reviewThreshold', 'normalLabel'].some((key) => changed.has(key))
+  )
+    rows.push(copy.releaseEffect);
   return rows.length ? rows : null;
 }

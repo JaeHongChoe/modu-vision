@@ -172,7 +172,7 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
     writeFileSync(join(input, 'unreadable.png'), 'generated invalid PNG');
     await (await resultInspection(page)).click();
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
-    await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('시험 입력');
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('시험 입력');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/inspect\/[^/]+$/);

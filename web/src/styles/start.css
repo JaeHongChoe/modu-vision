@@ -350,6 +350,10 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.recent .next .pill {
+  margin-right: var(--s-3);
+  vertical-align: middle;
+}
 .recent-foot {
   border-top: 1px solid var(--line);
   padding: var(--s-2);

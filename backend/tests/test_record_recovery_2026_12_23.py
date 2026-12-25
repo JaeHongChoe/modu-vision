@@ -7,6 +7,7 @@ damaged records of one photo, and a comparison that is interrupted and taken up 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 import time
@@ -147,6 +148,25 @@ def test_j4_an_older_file_brings_the_reject_back_whole_and_its_author_can_change
     assert len(stored(project, key(run))["overrideHistory"]) == 2, "added once"
     answer(api, run, "OK").raise_for_status()
     is_pass(api, base, run)
+
+
+def test_j4_what_was_given_on_a_card_of_the_assistant_says_so_after_the_recovery(reviewers, monkeypatch):
+    """The decision and the answer to a region."""
+    case = Case(reviewers, monkeypatch).by_person_with_region()
+    backup = _copy(receipt(case.project, case.run))
+    with monkeypatch.context() as card:
+        card.setattr(inspection.shown, "by_assistant", lambda request: {"viaAssistant": True})
+        region_confirmed(case)
+        answer(case.api, case.run, "NG").raise_for_status()
+    before = stored(case.project, case.id)
+    assert before["overrideHistory"][-1]["viaAssistant"] and before["regionHistory"][-1]["viaAssistant"]
+    _put_back(backup, receipt(case.project, case.run))
+    _restart(case.project)
+    after = stored(case.project, case.id)
+    for history in ("overrideHistory", "regionHistory"):
+        assert [entry.get("viaAssistant") for entry in after[history]] == [entry.get("viaAssistant") for entry in before[history]]
+    assert after["regionDecisions"][0]["viaAssistant"] is True
+    assert photo(case.api, case.run)["viaAssistant"] is True
 
 
 def test_j4_a_pass_the_older_file_does_not_know_waits_for_a_person(reviewers):
@@ -630,7 +650,7 @@ def spoil(project, identifier, *, cut=False, table="decisions", column="body", k
                                     "and sql like '%json%'").fetchall():
                 db.execute(f'drop index "{name}"')
         raw, = db.execute(f"select cast({column} as blob) from {table} where {key}=?", (identifier,)).fetchone()
-        at = raw.index(b'"name": "') + len(b'"name": "')
+        at = re.search(rb'"name": ?"', raw).end()   # SQLite's own ``json_set`` writes no space
         spoiled = raw[:at] + b"\xff" + (b"" if cut else raw[at:])
         db.execute(f"update {table} set {column}=cast(? as text) where {key}=?", (spoiled, identifier))
         assert bool(db.execute(f"select json_valid({column}) from {table} where {key}=?", (identifier,)).fetchone()[0]) is not cut

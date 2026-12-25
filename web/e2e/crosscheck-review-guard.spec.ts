@@ -91,6 +91,7 @@ test('사진이 없는 승인 카드도 나온 뒤 400 ms 동안의 누름은 �
 test('사진을 화면 밖에 둔 채 다음 장으로 넘긴 경우 합격 키를 받지 않는다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click();
   await page.locator('.review[data-confirm-photo]').waitFor();
@@ -125,6 +126,7 @@ test('사진을 화면 밖에 둔 채 다음 장으로 넘긴 경우 합격 키�
 test('Enter를 누른 채 사진이 바뀌고 다른 탭을 열어도 반복 입력은 버린다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click();
   const reject = page.getByRole('button', { name: '불합격으로 확정' });

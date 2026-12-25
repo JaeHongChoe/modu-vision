@@ -13,7 +13,7 @@ from backend.tests.test_team_assistant import BASE, session, wait  # noqa: F401
 
 pytest_plugins = ["backend.tests.test_team_server"]
 
-BEFORE = ["이전확정문자", "02210"]
+BEFORE = ["이전확정문자", "02210번"]   # no text that an id or a digest in the stored run can hold by chance
 DRAFT = ["임시저장문자", " 03320 "]
 
 
