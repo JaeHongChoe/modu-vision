@@ -33,15 +33,29 @@ OLD = [(T + "linesim.py", None, "zz/old_linesim.py"), (FAULTS, None, "zz/old_fau
 MORE = [RESULT, REVIEW, *(T + n for n in ("test_no_pass.py", "test_handshake.py", "test_crosscheck_line_2026_12_22.py", "test_crosscheck_line_2026_12_20.py"))]
 CASES = {"only the client looks at the clock": [GATE, *FRAME, LOOP, WAIT], "only the client does not": ASK, "nobody, the client included": [GATE, *FRAME, LOOP, WAIT, *ASK]}
 JOBS = {}
-for name, changes in CASES.items():
-    JOBS["3 s: " + name] = (changes, LATE)
-    JOBS["1 s, the matrix before: " + name] = (changes + OLD, LATE)
-JOBS["others, base"] = ([], MORE)
-JOBS["others: gate off"] = ([GATE], MORE)
-JOBS["others: frame off"] = (FRAME, MORE)
-JOBS["others: loop off"] = ([LOOP], MORE)
-JOBS["others: the client's own check off"] = ([(CLIENT, "elif time.monotonic() >= end:", "elif False:")], MORE)
-JOBS["others: nobody"] = ([GATE, *FRAME, LOOP, WAIT, *ASK], MORE)
+VERIFIED = (COLLECTOR, "return not self.owed and (", "return (")
+BEHIND = [REVIEW, "-k", "stays_one_photo_behind"]
+ARG = (REVIEW, "def test_camera_that_stays_one_photo_behind(tmp_path, server):", "def test_camera_that_stays_one_photo_behind(tmp_path, server, proven):")
+ALOOF = (GATEWAY, "        temporary = self.folder / \".armed.json.tmp\"\n", "        temporary = self.folder / \".armed.json.tmp\"; time.sleep(%s)\n")
+JOBS["behind: base"] = ([], BEHIND)
+JOBS["behind: the rule for a missing frame off"] = ([VERIFIED], BEHIND)
+JOBS["behind: a proven camera"] = ([ARG], BEHIND)
+JOBS["behind: a proven camera, the rule off"] = ([ARG, VERIFIED], BEHIND)
+TAKE_ALL = [(COLLECTOR, "            return captured >= armed.armed_at\n", "            return True\n"), (COLLECTOR, "return not self.owed and (", "return True or (")]
+PAIR = [REVIEW, "-k", "stays_one_photo_behind or late_exposure_after"]
+ARG2 = (REVIEW, "def test_late_exposure_after_a_line_pause(tmp_path, server):", "def test_late_exposure_after_a_line_pause(tmp_path, server, proven):")
+JOBS["both: every photo is taken for the part"] = (TAKE_ALL, PAIR)
+JOBS["both: a proven camera"] = ([ARG, ARG2], PAIR)
+JOBS["both: a proven camera, every photo is taken for the part"] = ([ARG, ARG2, *TAKE_ALL], PAIR)
+for wait in (.1, .25, .5):
+    JOBS[f"behind: armed.json {wait} s late"] = ([(ALOOF[0], ALOOF[1], ALOOF[2] % wait)], BEHIND)
+G1 = [T + f"test_{n}.py" for n in ("crosscheck_line_2026_12_20", "crosscheck_line_2026_12_22", "crosscheck_line_round_2026_12_23", "handshake", "mqtt_output", "no_pass", "no_photo_lost")]
+G2 = [T + f"test_{n}.py" for n in ("protocols", "received_result", "review_claude_line_2026_12_22", "review_mqtt_code_2026_12_19", "review_line_windows_2026_12_18", "windows", "review_commission_2026_12_19", "part_code", "opcua_security", "measure", "gige")]
+for wait in (.15, .35):
+    slow = [(RECEIPTS, "        if not results:\n            return\n", f"        if not results:\n            return\n        time.sleep({wait})\n"),
+            (RECEIPTS, "        if not rows:\n            return\n", f"        if not rows:\n            return\n        time.sleep({wait})\n")]
+    for label, tests in (("the short tests, first half", G1), ("the short tests, second half", G2), ("the matrix", [FAULTS])):
+        JOBS[f"each transaction {wait} s longer: {label}"] = (slow, tests)
 FOUND, LOCK = {}, threading.Lock()
 
 
@@ -77,7 +91,7 @@ def one(name, base):
             path.write_text(text.replace(body, "@contextmanager\ndef opened(path, write):\n    with open(path, 'rb'):\n        yield\n\n\n"), encoding="utf-8")
             assert "skipif(False" in path.read_text(encoding="utf-8")
         got = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rf", "--tb=line", "-p", "no:cacheprovider", f"--basetemp={folder}/tmp", *tests],
-                             cwd=folder, capture_output=True, text=True, timeout=900)
+                             cwd=folder, capture_output=True, text=True, timeout=1800)
         lines = got.stdout.splitlines()
         failed = [re.sub(r"^FAILED integrations/tests/", "", l)[:150] for l in lines if l.startswith("FAILED")]
         last = lines[-1] if lines else got.stderr[-600:]
@@ -98,9 +112,4 @@ def results(tmp_path_factory):
 @pytest.mark.parametrize("name", JOBS)
 def test_undo(results, name):
     head, failed = results[name]
-    pytest.fail("\n".join(["RESULT " + head, *("  " + f for f in failed[:14]), f"  ({len(failed)} failed)"]), pytrace=False)
-
-
-def test_probe():
-    got = subprocess.run([sys.executable, "zz/serve_probe.py"], cwd=ROOT, capture_output=True, text=True, timeout=600)
-    pytest.fail("RESULT probe\n" + got.stdout[-7000:] + got.stderr[-1500:], pytrace=False)
+    pytest.fail("\n".join(["RESULT " + head, *("  " + f for f in failed[:70]), f"  ({len(failed)} failed)"]), pytrace=False)
