@@ -329,3 +329,13 @@ select:not([class]),
 .start-confirm input {
   margin-top: 4px;
 }
+/* 사전 학습 파일 안내 안에서는 파일 등록 단추 옆에 놓인다 */
+.pretrained-acts {
+  align-items: center;
+}
+.pretrained-acts:empty {
+  display: none;
+}
+.pretrained-acts .start-confirm {
+  margin-top: 0;
+}

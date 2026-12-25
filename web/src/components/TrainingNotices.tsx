@@ -223,14 +223,15 @@ export function PretrainedMissingNote({
         {S.pretrained[reason]} {advice}
       </p>
       {detection && <p>{S.pretrained.detection}</p>}
-      {admin && registrationHelps(reason) && (
-        <div className="acts">
+      {/* 단추와 확인 상자를 한 줄에 두어 작은 화면에서도 시작 단추가 함께 보인다 */}
+      <div className="acts pretrained-acts">
+        {admin && registrationHelps(reason) && (
           <Link className="btn sm" to="/admin/pretrained">
             {P.link}
           </Link>
-        </div>
-      )}
-      {children}
+        )}
+        {children}
+      </div>
     </div>
   );
 }

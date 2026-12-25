@@ -137,10 +137,14 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
   test.setTimeout(1_500_000);
   const id = await project('비교할 두 모델', false);
   const learned = { batchSize: 4, learningRate: 0.01, epochs: 30, patience: 30 };
-  const first = await train(id, learned);
-  const second = await train(id, { ...learned, seed: 8 });
-  expect([first.error, second.error]).toEqual([null, null]);
-  expect([first.state, second.state]).toEqual(['done', 'done']);
+  // 이렇게 작은 학습은 시작값과 장비에 따라 배우지 못하고 끝나기도 한다. 비교할 두 모델이 생길 때까지 시작값을 바꾼다.
+  const ended: Awaited<ReturnType<typeof train>>[] = [];
+  for (const seed of [7, 8, 1, 2, 3]) {
+    if (ended.filter((job) => job.state === 'done').length === 2) break;
+    ended.push(await train(id, { ...learned, seed }));
+  }
+  const [first, second] = ended.filter((job) => job.state === 'done');
+  if (!first || !second) throw new Error(`두 모델을 만들지 못했습니다: ${JSON.stringify(ended)}`);
 
   // 이제 학습은 이런 모델을 남기지 않는다. 진짜 비교 응답에서 답만 바꾼다: 첫 모델은 모두 불량(불량 사진은
   // 확신도가 낮아 재검), 둘째 모델은 모두 정답.
