@@ -482,7 +482,9 @@ def displaced_rejects(project, run=None):
     if not (directory / decision_records.FILE).is_file():
         return None
     first, last = (run + "#", run + "$") if run else ("", "\uffff")
-    with decision_records.connection(directory) as db:
+    with decision_records.preview_connection(directory) as db:   # a page waits for nobody who writes, and makes no table
+        if not db.execute("select 1 from mes.sqlite_master where name='deleted_words'").fetchone():
+            return None
         rows = db.execute("""select run,pid,pixels,max(at) from mes.deleted_words where instr(run,'#')>0 and run>=? and run<?
                              and opinion='NG' group by run,pid,pixels order by 4 desc,1""", (first, last)).fetchall()
         if not rows:

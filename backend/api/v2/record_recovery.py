@@ -397,36 +397,48 @@ def lacked_answers(answers, known):
     return lacked
 
 
-def index_alone(db, run, pid):
-    """Does the index hold a person's reject of this photo of which its inspection knows nothing: a decision of an early
-    version without a history, or one whose record cannot be read either? What the inspection got after that reject (a
-    higher ``seq``) is no trace of it. An entry about another picture is not about this photo (``carried.displace``)."""
+def index_alone(db, run, pid, record, *, asked=False):
+    """Does the index hold a person's reject of this photo of which its inspection knows nothing, and the ledger's ``record``
+    has no history either that could say so: a decision of an early version, or one whose record cannot be read? A record
+    with a history is compared action by action (``newer``, ``lacked_answers``) and never asked here: the index calls a pass
+    that somebody disagreed with a reject too. ``asked``: inside a change, whose own action is no trace of the reject.
+    An entry about another picture is not about this photo (``carried.displace``)."""
+    if any(isinstance(record.get(key), list) and record[key] for key in ("overrideHistory", "regionHistory")):
+        return False
     found = db.execute("select seq,pixels from mes.photo_decisions where run=? and pid=? and decision='NG' and sorting=0",
                        (run, pid)).fetchone()
-    if found is None:
-        return False
-    tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
+    if found is None or "id" not in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
+        return False   # (Receipts older than numbered photos keep only names.)
     details = inspection_evidence.read(db, pid) or {}
     if None not in (found[1], details.get("pixels")) and found[1] != details["pixels"]:
         return False
-    if any(region["decision"] == "confirm" for region in details.get("regions") or []) or any(
-            answer["decision"] == "confirm" for answer in inspection_evidence.region_answers(db, pid, tables)):
+    if any(region["decision"] == "confirm" for region in details.get("regions") or []):
         return False
-    if "decisions" not in tables or not db.execute("select 1 from main.decisions where pid=? limit 1", (pid,)).fetchone():
-        return db.execute("select decision from main.photos where id=?", (pid,)).fetchone()[0] != "NG"
-    number = ("(select json_extract(a.body,'$.seq') from main.decision_actions a where a.pid=d.pid and a.revision=d.revision)"
-              if "decision_actions" in tables else "null")
-    return db.execute(f"""select 1 from main.decisions d where pid=? and 'NG' in (d.decision,d.previous)
-                          and coalesce({number},0)<=? limit 1""", (pid, found[0])).fetchone() is None
+    from . import carried, inspection
+
+    recipe = inspection.photo_recipe(db, json.loads(db.execute("select spec from main.run").fetchone()[0]), pid)
+    history = photo_history.History(db, pid, photo_history.row_of(db, pid), details, recipe)
+    if any(answer["decision"] == "confirm" for answer in history.regions):
+        return False
+    asked = asked and bool(history.rows) and (history.events[-1].get("seq") or 0) > found[0]
+    before = history.rows[:-1] if asked else history.rows
+    if any(row[2] == "NG" for row in history.rows) or any(row[3] == "NG" for row in before):
+        return False
+    events = history.events[:-1] if asked else history.events
+    for end in range(len(events), -1, -1):   # did it ever make the index say so by itself (a disagreement)?
+        history.events = events[:end]
+        if any((row[4], row[7]) == ("NG", 0) for row in carried.index_rows(run, pid, None, details, history.derive(), False)[0]):
+            return False
+    return True
 
 
 def is_behind(db, run, pid):
     """Does the ledger hold an action of this photo, or an answer to one of its regions, that its inspection does not?
     Asked inside a change, when the inspection has the new one already. A person's reject that only the index holds is such
     an action too (``index_alone``)."""
-    if index_alone(db, run, pid):
-        return True
     record = record_of(db, run, pid)
+    if index_alone(db, run, pid, record, asked=True):
+        return True
     if (answers := record.get("regionHistory")) and lacked_answers(answers, inspection_evidence.region_answers(db, pid)):
         return True
     entries = record.get("overrideHistory")
@@ -686,7 +698,7 @@ def catch_up(db, root, *, in_step, next_seq, only=None, strange=False):
             said = BEHIND if not out["needsReview"] and (out["decision"] or row.get("verdict")) == "OK" else None
         elif number is not None:
             said = "NG" if word["decision"] == "NG" and not word["sorting"] else BEHIND
-        elif word is not None and index_alone(db, run, pid):
+        elif word is not None and index_alone(db, run, pid, record_of(db, run, pid)):
             said = "NG"
         elif pid in lost and not _rejected(out):
             fact, _ = lost[pid]

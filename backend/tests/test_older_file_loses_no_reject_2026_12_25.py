@@ -107,6 +107,28 @@ def test_a_rejected_picture_is_no_pass_when_its_number_gets_another_one(older, k
     assert passes(older, 77)   # a picture nobody said anything about
 
 
+def test_the_page_waits_for_nobody_who_writes(older, tmp_path):  # noqa: F811
+    """A ledger that is being made has no tables yet, and somebody writes in it for as long as that takes."""
+    project = older.part.project
+    file = store.v2_dir(project) / decision_records.FILE
+    with closing(sqlite3.connect(file, timeout=30, isolation_level=None)) as holder:
+        holder.execute("begin immediate")
+        decision_records.forget(store.v2_dir(project))   # as before the first opening in this process
+        started = time.monotonic()
+        assert carried.displaced_rejects(project) is None and time.monotonic() - started < 5
+        holder.execute("rollback")
+    empty = dict(project, project_dir=str(tmp_path / "new"))
+    made = store.v2_dir(empty) / decision_records.FILE
+    made.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(made, isolation_level=None)) as holder:
+        holder.execute("pragma user_version=1")
+        holder.execute("begin immediate")
+        assert carried.displaced_rejects(empty) is None
+        holder.execute("rollback")
+    with closing(sqlite3.connect(made)) as db:
+        assert not db.execute("select 1 from sqlite_master").fetchone()
+
+
 def test_its_author_ends_it_and_nobody_else(older):  # noqa: F811
     older.folder()
     rejected(older)
@@ -259,6 +281,28 @@ def test_a_reject_that_only_the_index_holds_is_not_written_over(older, monkeypat
     answer(older.client, older.run, "OK", 2).raise_for_status()
     assert older.passes_nowhere()["said"] == REVIEW
     never_passes(older, TWO)
+
+
+def test_a_settled_disagreement_is_no_reject_that_the_file_lacks(older):  # noqa: F811
+    """The index has a reject for a pass that somebody took back and a manager settled to good, although nobody said reject.
+    The file holds all of it, so nothing is refused, also where the record cannot be read, and the comparison makes no
+    reject of it."""
+    older.folder(completed=True)
+    answer(older.client, older.run, "OK", 2).raise_for_status()
+    undone(second(older), older)
+    row = next(item for item in older.client.get(older.run + "/photos").json()["items"] if item["id"] == 2)
+    older.client.post(older.run + "/photos/2/settlement", json=dict(
+        decision="OK", reason="두 판정을 함께 보고 정리했습니다.", revision=row["decisionRevision"],
+        policyRevision=older.client.get(older.run).json()["policyRevision"])).raise_for_status()
+    assert carried.idle(30)
+    with decision_records.connection(store.v2_dir(older.part.project)) as db:
+        assert db.execute("select decision from mes.photo_decisions where run=? and pid=2", (older.name,)).fetchone()[0] == "NG"
+    damage_live(older.part.project, older.name + "-2")
+    older.plant.restarted(lambda: None)
+    assert carried.idle(30) and older.passes_nowhere()["said"] == REVIEW
+    damage_live(older.part.project, older.name + "-2")
+    answer(older.client, older.run, "OK", 2).raise_for_status()
+    assert older.passes_nowhere()["said"] == REVIEW
 
 
 # ------------------------------------------------------------------ R318: an answer to a region that no version wrote
