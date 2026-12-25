@@ -821,7 +821,7 @@ test('후보의 지정 검토와 비교가 별도 시험 사진을 사용하기 
 }) => {
   test.setTimeout(1_500_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '별도 시험 확인',
+    name: '별도 시험 확인 (여러 후보)',
     task: 'classification',
   });
   await upload(
