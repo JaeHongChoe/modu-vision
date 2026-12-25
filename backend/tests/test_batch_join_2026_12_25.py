@@ -22,6 +22,8 @@ def test_an_act_names_the_line_pass_it_lets_count_while_it_is_being_stored(sende
     answer = infer("part").raise_for_status().json()
     assert answer["verdict"] == "합격"
     with decision_records.connection(store.v2_dir(project)) as db:
+        passes, = db.execute("""select count(*) from mes.decisions where json_extract(body,'$.source')='api'
+                                and json_extract(body,'$.verdict')='합격'""").fetchone()   # those of the fixtures too
         db.execute("insert into mes.unlinked_words values('lost',null,null,'part.png','unreadable','2026-12-01T00:00:00+00:00')")
 
     def released():
@@ -36,7 +38,7 @@ def test_an_act_names_the_line_pass_it_lets_count_while_it_is_being_stored(sende
                 assert pass_stops.Stops(project, state, db).reason(recorded(project, answer))
     else:
         found = released()
-    assert found == dict(photos=0, inspections=0, here=0, lines=1, total=1)
+    assert found == dict(photos=0, inspections=0, here=0, lines=passes, total=passes) and passes
 
 
 def test_a_setting_that_brings_a_line_pass_back_is_seen_beside_older_records(sender, monkeypatch):  # noqa: F811

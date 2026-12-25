@@ -388,6 +388,7 @@ def test_no_statement_takes_the_place_of_the_waiting_pass(run, hidden):
     assert waiting() == dict(stood, decisionRevision=2) and checks(api, path) == (1, 0)
 
 
+@pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -415,6 +416,7 @@ def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     api.put(url, json=dict(revision=revision, verdict="NG")).raise_for_status()
 
 
+@pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 @pytest.mark.parametrize("kept", [True, False], ids=["photo-kept", "photo-not-kept"])
 @pytest.mark.parametrize("first_step, hidden", [("reject", True), ("reject", False), ("undo", False)],
                          ids=["reject-blind", "reject-open", "undo-open"])

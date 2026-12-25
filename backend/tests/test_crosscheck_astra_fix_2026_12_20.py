@@ -137,13 +137,18 @@ def test_filter_must_bind_identities_even_when_count_is_unchanged(session, two_p
 
 
 @pytest.mark.parametrize(("key", "original", "default", "text"), [
-    # AD-14: a reset that makes a pass easier has no card, so the stored value is as easy as the default or easier.
+    # AD-14: a reset that makes a pass easier has no card, and the miss-rate target is never easier than its default: its
+    # reset is the page's, or it changes nothing and has no card either (W8).
     ("missRateTarget", .05, .05, "5%"), ("targetReviewShare", .05, .10, "10%"),
 ])
 def test_reset_shows_the_value_actually_saved(session, key, original, default, text):
     _, client = session
     pid = client.post(API, json={"name": "기준 초기화", key: original}).json()["id"]
     rid, card = propose(session, pid, "patch_project", {key: None})
+    if original == default:
+        assert (card["type"], card["status"], card["reason"]) == ("error", 409, "assistant_same_settings"), card
+        assert client.get(f"{API}/{pid}").json()[key] == default
+        return
     assert finish(client, rid, card)["state"] == "done"
     assert client.get(f"{API}/{pid}").json()[key] == default
     check(values(card)["body." + key] == text, (values(card), text))
