@@ -7,6 +7,8 @@ ffmpeg).
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
+from contextlib import contextmanager, nullcontext
+import ctypes
 import errno
 import os
 import hashlib
@@ -22,6 +24,7 @@ from PIL import Image
 import pytest
 
 from collector import Clock, Collector, Connection, Spool, load
+from gateway import Part, SpoolFrames
 import line_platform
 from pixels import FORMATS, demosaic, to_jpeg, to_rgb
 from sources import CameraLost, Frame, onvif_stream_uri, username_token, with_credentials
@@ -545,6 +548,103 @@ def test_a_photo_without_a_part_that_stays_open_is_counted_and_its_only_copy_nam
     status = json.loads((tmp_path / "status.json").read_text(encoding="utf-8"))
     assert (status["not_kept"], status["unattributed"]) == (1, 1)
     assert [path.read_bytes() for path in (line / "unattributed").glob("[!.]*")] == [b"frame-next"]
+
+
+@contextmanager
+def opened(path, write):
+    """Another program has ``path`` open and lets others read it, or read and write, but not remove it."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel.CreateFileW(str(path), 0x80000000, 3 if write else 1, None, 3, 0, None)   # GENERIC_READ, OPEN_EXISTING
+    assert handle not in (None, ctypes.c_void_p(-1).value), ctypes.get_last_error()
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
+def _one_photo_taken(line, part_code=None):
+    """A part with one photo, which the gateway has taken; a second frame must keep it from being confirmed."""
+    frames = SpoolFrames(line, part_code=part_code)
+    source, collector = make(line, "hardware", status_file=line / "status.json")
+    source.warm(time.monotonic() + .1)
+    handle_all(collector, source)
+    part = Part(1, "run-1-1", time.monotonic() + 5)
+    frames.arm(part)
+    if part_code:
+        collector.spool.part_code = part_code
+        code = Spool(line, part_code, code_only=True)
+        assert code._place(code.armed(), "run-1-1.cameracode", '{"token": "run-1-1", "code": "A"}')
+    source.shot(time.monotonic() + .03, label="first")
+    handle_all(collector, source)
+    assert frames.take(part)[0] == b"frame-first"
+    return frames, part, source, collector
+
+
+@on_windows
+@pytest.mark.parametrize("write", [False, True], ids=["others may read", "others may read and write"])
+@pytest.mark.parametrize("camera", ["photo", "code"])
+def test_a_second_frame_is_marked_while_another_program_holds_the_first_ones_file(line, camera, write):
+    """What the gateway needs for a pass cannot be taken away: the marker says it alone, and the collector goes on."""
+    frames, part, source, collector = _one_photo_taken(line, "camera" if camera == "code" else None)
+    with opened(line / ("run-1-1.source" if camera == "photo" else "run-1-1.cameracode"), write):
+        if camera == "photo":
+            source.shot(time.monotonic(), label="second")
+            handle_all(collector, source)
+        else:
+            code = Spool(line, "camera", code_only=True)
+            assert code.ambiguous(code.armed()) and not code.unmarked
+        assert (line / ("run-1-1.ambiguous" if camera == "photo" else "run-1-1.codeambiguous")).exists()
+        assert not frames.confirm(part)
+    assert not collector.spool.unmarked
+
+
+@on_windows
+def test_a_second_frame_whose_marker_is_held_still_keeps_the_part_from_passing(line, monkeypatch):
+    """The other way round: the file goes, the marker cannot get its name. As with a full disk (X3), no pass."""
+    frames, part, source, collector = _one_photo_taken(line)
+    write, holds = Path.write_text, []
+
+    def written(path, *args, **kwargs):
+        count = write(path, *args, **kwargs)
+        if ".ambiguous" in path.name:
+            holds.append(opened(path, True))
+            holds[-1].__enter__()
+        return count
+
+    monkeypatch.setattr(Path, "write_text", written)
+    source.shot(time.monotonic(), label="second")
+    try:
+        handle_all(collector, source)
+        assert holds and not (line / "run-1-1.ambiguous").exists() and not frames.confirm(part)
+    finally:
+        for hold in holds:
+            hold.__exit__(None, None, None)
+    assert not collector.spool.unmarked
+
+
+@on_windows
+@pytest.mark.parametrize("full", [False, True], ids=["held", "full disk"])
+def test_a_second_frame_nothing_can_mark_is_an_error_line_and_counted(line, monkeypatch, caplog, full):
+    frames, part, source, collector = _one_photo_taken(line)
+    place = collector.spool._place
+
+    def refused(armed, name, data):
+        if not name.endswith(".ambiguous"):
+            return place(armed, name, data)
+        if full:
+            raise OSError(errno.ENOSPC, "full")
+        return False
+
+    monkeypatch.setattr(collector.spool, "_place", refused)
+    source.shot(time.monotonic(), label="second")
+    with opened(line / "run-1-1.source", True):
+        with pytest.raises(OSError, match="full") if full else nullcontext():
+            handle_all(collector, source)
+    [message] = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+    assert "token=run-1-1" in message and "may be confirmed with one of them" in message
+    collector.write_status(force=True)
+    assert json.loads((line / "status.json").read_text(encoding="utf-8"))["ambiguous_unmarked"] == 1
 
 
 @pytest.mark.parametrize("number", [errno.ENOSPC, errno.EACCES], ids=["full disk", "missing rights"])

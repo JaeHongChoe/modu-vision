@@ -104,6 +104,7 @@ class Spool:
         self.folder = Path(folder)
         self.part_code, self.code_only = part_code, code_only
         self.trigger = trigger   # how the camera is triggered
+        self.unmarked = 0        # parts with two frames that could not be marked, see `ambiguous`
 
     def armed(self):
         try:
@@ -210,17 +211,41 @@ class Spool:
         """Mark a second frame for the token. Nothing is marked once the token was withdrawn.
 
         What the gateway needs for a pass is taken away first: that needs no space and no lock, so the
-        part cannot pass while the marker is being written or when it cannot be written."""
+        part cannot pass while the marker is being written or when it cannot be written. Another program that
+        holds that file (Windows) keeps it there: then the marker alone has to say it. Returns True when the
+        marker is in place or that file is gone."""
         if not self._still_armed(armed):
             return False
-        if self.code_only:
-            try:   # the code stays readable: it still names the recheck
-                replace_file(self.folder / f"{armed.token}.cameracode", self.folder / f"{armed.token}.codeambiguous")
+        marker, code = f"{armed.token}.{'code' if self.code_only else ''}ambiguous", self.folder / f"{armed.token}.cameracode"
+
+        def take_away():
+            """True: done. None: there is none. False: another program holds it."""
+            try:
+                if self.code_only:   # the code stays readable: it still names the recheck
+                    replace_file(code, self.folder / marker)
+                else:
+                    (self.folder / f"{armed.token}.source").unlink()
                 return True
             except FileNotFoundError:
-                return self._place(armed, f"{armed.token}.codeambiguous", "second frame for one part\n")
-        (self.folder / f"{armed.token}.source").unlink(missing_ok=True)
-        return self._place(armed, f"{armed.token}.ambiguous", "second frame for one part\n")
+                return None
+            except PermissionError as error:
+                if not sharing_error(error):
+                    raise
+                return False
+
+        gone, placed = take_away(), False
+        if gone and self.code_only:
+            return True
+        try:
+            placed = self._place(armed, marker, "second frame for one part\n")
+        finally:
+            if gone is False:
+                gone = take_away()
+            if gone is False and not placed and not (self.folder / marker).exists():   # an earlier frame may have marked it
+                self.unmarked += 1
+                LOG.error("part=%d token=%s has two frames and nothing says so: it may be confirmed with one of them",
+                          armed.part, armed.token)
+        return placed or gone is not False
 
     def untimed(self, armed):
         """The frame may belong to the token but its exposure time cannot be verified: recheck."""
@@ -441,7 +466,8 @@ class Collector:
         data = {"camera": self.camera, "kind": getattr(self.source, "kind", "?"), "trigger": self.trigger,
                 "lastError": self.last_error, "updatedAt": time.time(), "timestamps": self.timestamps,
                 "clockVerified": self.clock.trusted() and not self.owed,
-                "photoAfterSeconds": round(after, 3) if after < float("inf") else None, **self.counts}
+                "photoAfterSeconds": round(after, 3) if after < float("inf") else None,
+                "ambiguous_unmarked": self.spool.unmarked, **self.counts}
         temporary = self.status_file.with_suffix(".tmp")
         try:
             self.status_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
