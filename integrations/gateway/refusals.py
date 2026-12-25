@@ -53,7 +53,12 @@ class Refusals:
         self.look()
 
     def look(self):
-        """Somebody may have asked for another attempt: a record that is gone counts no more."""
+        """Somebody may have asked for another attempt: a record that is gone counts no more. One that could not be
+        stored is stored now: the check command knows only the files."""
+        with self.lock:
+            left = [item for item in self.known.items() if not item[1].get("stored")]
+        for ident, record in left:
+            self._store(ident, record)
         try:
             names = {entry.name[:-5] for entry in os.scandir(self.folder) if entry.name.endswith(".json")}
         except FileNotFoundError:
@@ -63,11 +68,16 @@ class Refusals:
         with self.lock:
             for ident in [ident for ident, record in self.known.items() if ident not in names and record.get("stored")]:
                 del self.known[ident]
-            for ident in names - self.known.keys():
-                try:
-                    self.known[ident] = dict(json.loads((self.folder / f"{ident}.json").read_text(encoding="utf-8")), stored=True)
-                except (OSError, ValueError, TypeError):
-                    self.known[ident] = dict(kind=PHOTO, name="?", reason="record_unreadable", at="", stored=True)
+            new = names - self.known.keys()
+        found = {ident: self._read(ident) for ident in new}   # without the lock: `summary` is asked on the PLC cycle
+        with self.lock:
+            self.known = {**found, **self.known}
+
+    def _read(self, ident):
+        try:
+            return dict(json.loads((self.folder / f"{ident}.json").read_text(encoding="utf-8")), stored=True)
+        except (OSError, ValueError, TypeError):
+            return dict(kind=PHOTO, name="?", reason="record_unreadable", at="", stored=True)
 
     def __contains__(self, ident):
         return ident in self.known
@@ -75,16 +85,21 @@ class Refusals:
     def add(self, kind, name, ident, reason):
         record = dict(kind=kind, name=name, reason=reason, at=datetime.now(timezone.utc).isoformat())
         LOG.error("%s refused by the server, not sent again until asked: %s (%s)", kind, name, reason)
+        error = self._store(ident, record)
+        if error:   # known in this run, and look() tries again
+            LOG.warning("refusal not recorded yet (%s)", type(error).__name__)
+        with self.lock:
+            self.known[ident] = record
+
+    def _store(self, ident, record):
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             temporary = self.folder / f".{ident}.tmp"
             temporary.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
             os.replace(temporary, self.folder / f"{ident}.json")
             record["stored"] = True
-        except OSError as error:   # known in this run; the next one finds out again
-            LOG.warning("refusal not recorded (%s)", type(error).__name__)
-        with self.lock:
-            self.known[ident] = record
+        except OSError as error:
+            return error
 
     def keep(self, kind, idents):
         """Forget the records of this kind whose photo is no longer there."""

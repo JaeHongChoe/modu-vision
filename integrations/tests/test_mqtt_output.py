@@ -1,6 +1,6 @@
 """Only loopback listeners. The broker sees actual MQTT packets over a verified TLS connection."""
 import asyncio
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import asynccontextmanager, closing, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
@@ -44,7 +44,7 @@ def verdict(i):
 
 
 def pending(box):
-    with box._db() as db:
+    with closing(sqlite3.connect(box.path, timeout=10)) as db:   # patient, unlike the gateway on a slow disk
         return db.execute("SELECT sequence FROM pending ORDER BY sequence").fetchall()
 
 
@@ -285,7 +285,7 @@ def test_windows_mqtt_paths_checked_before_opening_the_queue(tmp_path, monkeypat
     monkeypatch.setattr(line_platform, "WINDOWS", True)
     checked = []
     monkeypatch.setattr(line_platform, "require", lambda path, *a, **kw: checked.append(str(path)))
-    monkeypatch.setattr(line_platform, "require_output", lambda path: checked.append(str(path)))
+    monkeypatch.setattr(line_platform, "require_output", lambda path, *a: checked.append(str(path)))
     line_platform.require_mqtt(config)
     assert config["ca"] in checked
     assert all(config["outbox"] + suffix in checked for suffix in ("", "-journal", "-wal", "-shm"))
@@ -318,7 +318,7 @@ async def answer(link, trigger, seconds=10):
 
 
 def stored(box):
-    with box._db() as db:
+    with closing(sqlite3.connect(box.path, timeout=10)) as db:   # patient, unlike the gateway on a slow disk
         return [(epoch, json.loads(payload)) for epoch, payload in
                 db.execute("SELECT epoch, payload FROM pending ORDER BY sequence")]
 
@@ -480,6 +480,7 @@ def test_lost_notification_is_counted_announced_and_reported(tmp_path, monkeypat
     health = gateway.Health(str(status_file), "modbus-server")
     health.update(mqtt=box.status())
     health.flush(force=True)
+    assert health.file.wait(10)
     monkeypatch.setattr(mqtt_output, "connection", lambda *args: nullcontext())
     cfg = SimpleNamespace(mqtt=box.settings, status_file=str(status_file))
     ctx = SimpleNamespace(config=cfg, mqtt_password=PASSWORD, now=time.time)

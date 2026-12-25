@@ -101,7 +101,7 @@ def test_previous_exposure_after_timeout(tmp_path, server):
     inspect = gateway.Inspector(Client(server.url, "fixture"), frames)
 
     async def run():
-        async with running(config(tmp_path, None, part_code="camera", deadline=.4), inspect) as link:
+        async with running(config(tmp_path, None, part_code="camera", deadline=2), inspect) as link:
             await begin(link, 1)
             camera.step()
             exposure = time.monotonic()
@@ -161,7 +161,7 @@ def test_deadline_during_disarm(tmp_path, server):
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), SlowClose(tmp_path))
-        async with running(config(tmp_path, None, deadline=.35, watchdog=1), inspect) as link:
+        async with running(config(tmp_path, None, deadline=2, watchdog=3), inspect) as link:
             await begin(link, 1)
             deliver(tmp_path, None, photo())
             code = await result(link)
@@ -389,7 +389,9 @@ def test_outbox_and_status_file_alias(tmp_path):
     box = mqtt_output.Outbox(opts)
     box.record(1, replace(passed(1), verdict="불합격"), None)
     assert len(rows(box)) == 1
-    gateway.Health(cfg.status_file, cfg.mode).flush(force=True)
+    health = gateway.Health(cfg.status_file, cfg.mode)
+    health.flush(force=True)
+    assert health.file.wait(10)
     try:
         remaining = len(rows(box))
     except sqlite3.DatabaseError:
@@ -444,13 +446,13 @@ def test_late_answer_and_old_spool_do_not_pass(tmp_path, server):
     frames.startup()
     assert (tmp_path / "held" / "old.jpg").exists()   # kept for a person: nothing says in which run it was written (R10)
     server.mode = "slow"
-    server.delay = .55
+    server.delay = 2.5
     box = mqtt_output.Outbox(settings(tmp_path))
     image = photo("CURRENT")
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), frames)
-        async with running(config(tmp_path, box.settings, deadline=.25), inspect, box) as link:
+        async with running(config(tmp_path, box.settings, deadline=2), inspect, box) as link:
             await begin(link, 1)
             deliver(tmp_path, None, image)
             assert await result(link) == 3

@@ -2,6 +2,11 @@ import os
 
 import pytest
 
+if os.environ.get("MODU_TEST_ROUNDS"):   # TEMPORARY
+    def pytest_generate_tests(metafunc):
+        metafunc.fixturenames.append("_round")
+        metafunc.parametrize("_round", range(int(os.environ["MODU_TEST_ROUNDS"])))
+
 if os.name == "nt":
     import subprocess
 

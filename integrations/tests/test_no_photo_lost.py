@@ -79,7 +79,7 @@ def test_a_photo_no_part_can_claim_is_inspected_and_its_reject_is_told(tmp_path,
 
     async def run():
         link = Link()
-        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, deadline=.6), inspect, health=health, publisher=box))
+        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, deadline=3), inspect, health=health, publisher=box))
         try:
             await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
             if case == "no part":
@@ -132,7 +132,7 @@ def test_a_photo_another_program_holds_costs_that_part_only(tmp_path, server, in
 
     async def run():
         link = Link()
-        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, deadline=1), inspect, health=health))
+        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, deadline=3), inspect, health=health))
         worker.start()
         try:
             await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)

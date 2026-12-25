@@ -5,7 +5,7 @@ code (f0cd0bd2f) and are now regression tests for the fixes; the bodies are unch
 See docs/rebuild/review-mqtt-code-2026-12-19.md for the evidence, severity and fixes.
 """
 import asyncio
-from contextlib import suppress
+from contextlib import closing, suppress
 import json
 from pathlib import Path
 import socket
@@ -46,7 +46,8 @@ def passed(i, part="X"):
 
 
 def rows(box):
-    with box._db() as db:
+    # Patient: the gateway's own limit is short, and its writer may keep the file for longer on a slow disk.
+    with closing(sqlite3.connect(box.path, timeout=10)) as db:
         return [(sequence, json.loads(payload)) for sequence, payload in
                 db.execute("SELECT sequence, payload FROM pending ORDER BY sequence")]
 
@@ -66,7 +67,8 @@ async def cycle(link, trigger):
 
 
 def config(tmp_path, box_settings, **timing):
-    values = dict(poll=.01, watchdog=.5, deadline=.5) | timing
+    # 3 s for a part: its record goes to the disk twice, which took up to 1.6 s on a hosted Windows machine.
+    values = dict(poll=.01, watchdog=.5, deadline=3) | timing
     return gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path),
                           mqtt=box_settings, **values)
 

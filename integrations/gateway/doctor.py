@@ -119,6 +119,20 @@ def _status_file(path, now):
     return data
 
 
+def _old_status(path, now):
+    """A sentence when the gateway's status file is there but too old to be used. None otherwise."""
+    try:
+        age = now() - float(json.loads(Path(path).read_text(encoding="utf-8"))["updatedAt"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if abs(age) <= FRESH_SECONDS:
+        return None
+    since = f"{age:.0f}초" if age < 120 else f"{age / 60:.0f}분" if age < 7200 else f"{age / 3600:.0f}시간"
+    return (f"게이트웨이 상태 파일이 {since} 전의 것이어서 쓰지 않았습니다. 게이트웨이를 멈춘 상태라면 정상입니다. 실행 중이라면 다른 프로그램이 "
+            "이 파일을 열어 두었거나 라인 PC의 디스크가 느린 것입니다. 상태 폴더를 바이러스 검사와 백업에서 제외하십시오. 부품 판정은 이 "
+            "파일과 관계없이 계속됩니다.")
+
+
 @check("config")
 def config_check(ctx):
     if line_platform.WINDOWS:
@@ -132,6 +146,9 @@ def config_check(ctx):
             line_platform.require_config(ctx.site_path)
             if ctx.camera_path is not None:
                 line_platform.require_config(ctx.camera_path)
+    except PermissionError as error:
+        return "fail", str(error)   # which file or folder the path rule refuses
+    try:
         ctx.site = tomllib.loads(ctx.site_path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         return "fail", f"설정 파일을 읽지 못했습니다: {type(error).__name__}"
@@ -478,6 +495,13 @@ def plc_check(ctx):
             return "warn", (f"{detail} 시작한 뒤 불합격을 보냈으나 PLC가 재검으로 정한 부품이 {status['rejectsAsRecheck']}건 있습니다. PLC의 부품 "
                             "타이머가 먼저 끝났으면 정상이며, 되풀이되면 부품 타이머와 PLC 프로그램을 확인하십시오.")
         return "pass", detail
+    state, detail = _without_status(config)
+    old = _old_status(config.status_file, ctx.now)
+    return state, " ".join(filter(None, (old, detail)))
+
+
+def _without_status(config):
+    """The `plc` check when no running gateway tells its state."""
     found = received(config)
     if found:
         return "fail", found

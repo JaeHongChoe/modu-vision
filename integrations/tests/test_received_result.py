@@ -211,7 +211,7 @@ def test_what_was_taken_before_the_deadline_is_read_after_it(tmp_path, received,
 
     async def run():
         link = Late()
-        task = await serving(tmp_path, link, inspect, box=box, health=health, deadline=.5 if after == "deadline" else 4)
+        task = await serving(tmp_path, link, inspect, box=box, health=health, deadline=2 if after == "deadline" else 4)
         try:
             await cycle(link, 1)
             assert link.words[2] == 1
@@ -791,7 +791,7 @@ def test_no_photo_is_asked_for_before_the_part_is_registered_on_disk(tmp_path, m
     async def run():
         link = Holding()       # meanwhile "waiting" does not carry the number of the part before
         link.folder = tmp_path
-        task = await serving(tmp_path, link, inspect, deadline=.8)
+        task = await serving(tmp_path, link, inspect, deadline=3)
         try:
             await cycle(link, 1)
             link.take()

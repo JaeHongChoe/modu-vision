@@ -204,7 +204,7 @@ def test_a_photo_that_never_came_and_an_answer_that_never_came_are_not_one_reaso
 
     async def run():
         link = Link()
-        task = asyncio.create_task(gateway.serve(link, config(tmp_path, box.settings, deadline=.5), gateway.Inspector(
+        task = asyncio.create_task(gateway.serve(link, config(tmp_path, box.settings, deadline=2), gateway.Inspector(
             Client(stub.url, "fixture"), gateway.SpoolFrames(tmp_path)), health=health, publisher=box))
         try:
             for seq in (1, 2):
@@ -212,7 +212,7 @@ def test_a_photo_that_never_came_and_an_answer_that_never_came_are_not_one_reaso
                 link.seq = seq
                 await until(lambda: link.words[:2] == [seq, 1])
                 if seq == 2:
-                    stub.mode, stub.delay = "slow", 1.2
+                    stub.mode, stub.delay = "slow", 3
                     deliver(tmp_path, None, photo("A"))
                 await until(lambda: link.words[:2] == [seq, 0])
                 assert link.words[2:5:2] == [3, gateway.E_DEADLINE]

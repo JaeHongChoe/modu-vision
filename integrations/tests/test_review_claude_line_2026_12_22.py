@@ -195,7 +195,7 @@ def test_photo_path_mode_reuses_an_old_photo(tmp_path, server):  # noqa: F811
     root = tmp_path / "photos"
     root.mkdir()
     cfg = gateway.Config("modbus-server", "localhost", 1502, server.url, image=str(root / "{trigger}.jpg"),
-                         deadline=.6, poll=.01)
+                         deadline=2, poll=.01)
     inspect = gateway.Inspector(Client(server.url, "fixture"), gateway.TemplateFrames(cfg.image, cfg.deadline))
     inspect.apart.LOOK = .02
     inspect.startup()

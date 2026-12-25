@@ -285,7 +285,8 @@ def private_file(path, reader=GATEWAY):
     return protected(path, reader=reader)
 
 
-def require(value, label="경로", **options):
+def require(value, label, **options):
+    """label: what the path is, for the person who reads the refusal. Every caller names it."""
     if not protected(value, **options):
         raise PermissionError(f"{label} 및 상위 폴더의 존재 여부, 소유자와 접근 권한을 확인하십시오.")
 
@@ -390,8 +391,9 @@ def require_collector_site(folder):
 
 
 def require_config(path):
-    require(path)
-    require(Path(path).parent)
+    label = f"설정 파일({Path(path).name})"
+    require(path, label)
+    require(Path(path).parent, f"{label}의 폴더")
 
 
 def require_spool(folder):
@@ -405,14 +407,14 @@ def require_spool(folder):
     for name in ("inspected", "discarded"):
         child = folder / name
         if os.path.lexists(child):
-            require(child, spool=True)
+            require(child, f"스풀 폴더의 {name} 폴더", spool=True)
 
 
-def require_output(path):
+def require_output(path, label="상태 파일"):
     if path:
-        require(local_path(path).parent)
+        require(local_path(path).parent, f"{label}의 폴더")
         if os.path.lexists(path):
-            require(path)
+            require(path, label)
 
 
 def require_mqtt(settings):
@@ -421,7 +423,7 @@ def require_mqtt(settings):
     if settings.get("ca"):
         require(settings["ca"], "MQTT CA 파일")
     for suffix in ("", "-journal", "-wal", "-shm"):
-        require_output(settings["outbox"] + suffix)
+        require_output(settings["outbox"] + suffix, "MQTT 대기열 파일")
 
 
 def service_writable(value, sid=GATEWAY):
@@ -461,13 +463,13 @@ def require_gateway(config):
             raise PermissionError("CA 파일이 없습니다.")
     if config.opcua_key:
         require(config.opcua_key, "OPC UA 개인 키", reader=GATEWAY)
-        require(config.opcua_certificate)
+        require(config.opcua_certificate, "OPC UA 인증서 파일")
         trust = config.opcua_trust
         if isinstance(trust, str):
             require(trust, "OPC UA 신뢰 폴더")
             trust = Path(trust).glob("*.pem")
         for file in trust:
-            require(file)
+            require(file, f"OPC UA 신뢰 인증서 파일({Path(file).name})")
     if config.spool:
         require_spool(config.spool)
     else:
@@ -479,7 +481,7 @@ def require_gateway(config):
         require(folder, "사진 폴더")
         for child in ("inspected", "discarded"):
             if os.path.lexists(folder / child):
-                require(folder / child)
+                require(folder / child, f"사진 폴더의 {child} 폴더")
     require_output(config.status_file)
 
 
@@ -489,8 +491,9 @@ def _require_camera_program(camera):
         raise PermissionError("카메라 프로그램의 절대 경로를 지정하십시오.")
     if camera["kind"] != "genicam" and local_path(program).suffix.lower() != ".exe":
         raise PermissionError("FFmpeg 실행 파일(.exe)의 절대 경로를 지정하십시오.")
-    require(program, "GenTL 생산자" if camera["kind"] == "genicam" else "ffmpeg 프로그램")
-    require(Path(program).parent)
+    label = "GenTL 생산자" if camera["kind"] == "genicam" else "ffmpeg 프로그램"
+    require(program, label)
+    require(Path(program).parent, f"{label}의 폴더")
     if not Path(program).is_file():
         raise PermissionError("카메라 프로그램 파일이 없습니다.")
 
@@ -500,11 +503,11 @@ def require_camera(raw):
     if "code_camera" in raw:
         _require_camera_program(raw["code_camera"])
         if raw.get("status_file"):
-            require_output(Path(raw["status_file"]).with_suffix(".code.json"))
+            require_output(Path(raw["status_file"]).with_suffix(".code.json"), "코드 카메라 상태 파일")
     require_spool(raw["spool"])
     require_output(raw.get("status_file"))
     if raw.get("mirror_folder"):
-        require(raw["mirror_folder"])
+        require(raw["mirror_folder"], "사진 사본 폴더(mirror_folder)")
 
 
 def fast_startup():

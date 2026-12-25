@@ -456,6 +456,7 @@ def test_status_after_repeated_number(tmp_path):
             await cycle(link, 65535)
             assert link.words[2] == 3 and link.words[5:13] == [0] * 8
             health.flush(force=True)
+            assert health.file.wait(10)
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -726,6 +727,7 @@ def test_hardware_previous_exposure_passes_an_unphotographed_part(tmp_path, eith
     camera, source = camera_at(tmp_path, delay=.42)
     old = photo("A")
     inspect = gateway.Inspector(Client(either.url, "fixture"), gateway.SpoolFrames(tmp_path))
+    inspect.receipts.path = None   # the pace is the case: the records, which it does not look at, wait for no disk
 
     async def run():
         async with running(config(tmp_path, None, deadline=.75), inspect) as link:

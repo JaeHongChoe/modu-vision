@@ -45,9 +45,11 @@ from glob import escape
 import hashlib
 import json
 import logging
+from logging.handlers import QueueHandler
 import math
 import os
 from pathlib import Path
+import queue
 import re
 import secrets
 import signal
@@ -1200,11 +1202,60 @@ def reject_words(decision):
         return [0] * 8
 
 
+def _write_status(path, text):
+    temporary = path.with_suffix(".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+class StatusFile:
+    """Writes the newest status on a thread of its own: neither the PLC cycle nor the record of a part waits for this file.
+
+    A status that was not written yet is replaced by the next one. A failed one is not tried again, the next comes
+    within a second. The thread starts here, not on the cycle: a start can stand on a busy processor."""
+
+    def __init__(self, path):
+        self.path = path
+        self.changed = threading.Condition()
+        self.text, self.writing = None, False
+        threading.Thread(target=self._run, daemon=True, name="status-file").start()
+
+    def put(self, text):
+        with self.changed:
+            self.text = text
+            self.changed.notify_all()
+
+    def wait(self, seconds):
+        """Whether nothing is left to write, after ``seconds`` at the most. Never on the PLC cycle."""
+        with self.changed:
+            return self.changed.wait_for(lambda: self.text is None and not self.writing, seconds)
+
+    def _run(self):
+        failing = False
+        while True:
+            with self.changed:
+                self.changed.wait_for(lambda: self.text is not None)
+                text, self.text, self.writing = self.text, None, True
+            try:
+                _write_status(self.path, text)
+                failing = False
+            except Exception as error:   # this thread has to go on, whatever it is
+                if not failing:   # once for a failure that lasts, not once a second
+                    LOG.warning("status file not written (%s); the check command sees the last one until it can be",
+                                file_error(error) if isinstance(error, OSError) else type(error).__name__)
+                failing = True
+            with self.changed:
+                self.writing = False
+                self.changed.notify_all()
+
+
 class Health:
-    """Small JSON status for doctor and the line status card. Never holds the key."""
+    """Small JSON status for doctor. Never holds the key. Its own time says how old it is."""
 
     def __init__(self, path, mode, commissioning=None):
         self.path = Path(path) if path else None
+        self.file = StatusFile(self.path) if path else None
         self.mode = mode
         # lastPart, lastResult and lastError are the response number, result word and error word of the
         # last frame that closed a trigger, for a one-to-one comparison with what the PLC received. lastReceived is
@@ -1219,20 +1270,16 @@ class Health:
         self.data.update(values)
 
     def flush(self, force=False):
-        if self.path is None:
+        """Hands the status over to be written, at most once a second unless ``force``. Never waits for the file."""
+        if self.file is None:
             return
         now = time.monotonic()
         if not force and now - self.written < 1:
             return
         self.written = now
         self.data["updatedAt"] = time.time()
-        temporary = self.path.with_suffix(".tmp")
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(json.dumps(self.data, ensure_ascii=False), encoding="utf-8")
-            os.replace(temporary, self.path)
-        except OSError:
-            LOG.warning("status file not written")
+        self.data["logDropped"] = sum(log.dropped for log in logging.getLogger().handlers if isinstance(log, LogQueue))
+        self.file.put(json.dumps(self.data, ensure_ascii=False))
 
 
 async def serve(link, config, inspect_one, *, health=None, publisher=None, memory=None):
@@ -2014,10 +2061,49 @@ class _ProtocolErrorsOnOneLine(logging.Filter):
         return True
 
 
+class LogQueue(QueueHandler):
+    """Hands every log line to one thread that writes it, in order, with the handlers it stands for: a log file on a
+    slow disk, or in use elsewhere, does not hold the PLC cycle. A line that finds the queue full is dropped and counted
+    (`logDropped` in the status). `flush` waits for the lines handed over so far; a normal end of the process
+    does that by itself (logging.shutdown)."""
+
+    LINES = 10_000        # a few megabytes
+    LAST_SECONDS = 10     # what the end of the process waits for the disk at the most
+
+    def __init__(self, handlers):
+        super().__init__(queue.Queue(self.LINES))
+        self.handlers, self.dropped = handlers, 0
+        threading.Thread(target=self._write, daemon=True, name="log").start()
+
+    def enqueue(self, record):
+        try:
+            self.queue.put_nowait(record)
+        except queue.Full:
+            self.dropped += 1   # under the lock of the handler, see logging.Handler.handle
+
+    def _write(self):
+        while True:
+            record = self.queue.get()
+            try:
+                for handler in self.handlers:
+                    handler.handle(record)
+            except Exception:   # a handler reports its own errors; this thread has to go on
+                pass
+            finally:
+                self.queue.task_done()
+
+    def flush(self):
+        lines = self.queue
+        with lines.all_tasks_done:
+            lines.all_tasks_done.wait_for(lambda: not lines.unfinished_tasks, self.LAST_SECONDS)
+
+
 def configure_logging():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    for handler in logging.getLogger().handlers:
-        handler.addFilter(_ProtocolErrorsOnOneLine())
+    root = logging.getLogger()
+    log = LogQueue(root.handlers[:])
+    log.addFilter(_ProtocolErrorsOnOneLine())   # before the queue: afterwards the exception is text
+    root.handlers[:] = [log]
     # asyncua logs every read and write request at INFO; one line per PLC poll buries the part log.
     logging.getLogger("asyncua").setLevel(logging.WARNING)
 

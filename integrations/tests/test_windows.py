@@ -1,6 +1,8 @@
 """Portable policy tests and native checks for the Windows line PC."""
 import asyncio
+import contextlib
 import io
+import logging
 import os
 from pathlib import Path, PureWindowsPath
 import queue
@@ -20,6 +22,7 @@ import sources
 import windows_service as host
 from linesim import HeldTrigger, shared_for_reading
 from modu_line import Decision
+from refusals import PHOTO, Refusals, send_again
 
 native = pytest.mark.skipif(os.name != "nt", reason="requires Windows")
 
@@ -346,6 +349,14 @@ def test_service_dispatcher_reports_shutdown_or_start_failure(control, event, mo
     states = []
     result = []
     callbacks = []
+    lines, written = [], []
+
+    class Slow(logging.Handler):
+        def emit(self, record):
+            time.sleep(.002)
+            if record.name == "test":
+                lines.append(record.getMessage())
+    monkeypatch.setattr(logging.getLogger(), "handlers", [gateway.LogQueue([Slow()])])
 
     def register(name, handler, context):
         callbacks.append(handler)
@@ -354,6 +365,8 @@ def test_service_dispatcher_reports_shutdown_or_start_failure(control, event, mo
     def report(handle, pointer):
         status = pointer._obj
         states.append((status.state, status.error))
+        if status.state == 1:
+            written.extend(lines)
         if status.state == 4:
             assert callbacks[0](control, event, None, None) == 0
         return 1
@@ -364,6 +377,8 @@ def test_service_dispatcher_reports_shutdown_or_start_failure(control, event, mo
 
     def run(role, ready, stop, commissioning=None):
         assert commissioning is None  # no start arguments: production
+        for number in range(100):
+            logging.getLogger("test").warning("%d", number)
         if control is None:
             raise PermissionError()
         ready.set()
@@ -377,6 +392,7 @@ def test_service_dispatcher_reports_shutdown_or_start_failure(control, event, mo
     monkeypatch.setattr(host, "run_program", run)
     host.dispatch("gateway")
     assert states[0] == (2, 0)
+    assert written == [str(number) for number in range(100)]   # the log is whole before the service says it stopped
     if control is None:
         assert (4, 0) not in states and states[-1] == (1, 1067)
     else:
@@ -672,6 +688,84 @@ def test_gateway_refuses_untrusted_path_before_loading_key(tmp_path, monkeypatch
     with pytest.raises(PermissionError):
         host.run_program("gateway", ready, threading.Event())
     assert not ready.is_set()
+
+
+@pytest.mark.parametrize("obstacle", ["the folder", pytest.param("a file in use", marks=native)])
+def test_a_refusal_that_could_not_be_stored_reaches_the_check_command_later(tmp_path, obstacle):
+    known, folder = Refusals(tmp_path), tmp_path / "refused"
+    if obstacle == "the folder":
+        folder.write_bytes(b"")   # a file where the folder belongs: nothing can be stored
+        held = contextlib.nullcontext()
+    else:
+        folder.mkdir()
+        (folder / "1.json").write_text("{}", encoding="utf-8")
+        held = shared_for_reading(folder / "1.json")
+    with held:
+        known.add(PHOTO, "a.jpg", "1", "http_422")
+        known.look()
+        assert "1" in known and not known.known["1"].get("stored")
+    if obstacle == "the folder":
+        assert doctor._refused(tmp_path) == (None, 0)
+        folder.unlink()
+    known.look()
+    text, photos = doctor._refused(tmp_path)
+    assert photos == 1 and "http_422" in text
+    assert send_again(tmp_path) == 1
+    known.look()
+    assert "1" not in known
+
+
+REFUSED = {   # the path the rule refuses, below the test's folder -> the name a person reads
+    "line/site.toml": "설정 파일(site.toml)", "line/camera.toml": "설정 파일(camera.toml)", "line": "설정 파일(site.toml)의 폴더",
+    "opcua/own.pem": "OPC UA 인증서 파일", "trust/plc.pem": "OPC UA 신뢰 인증서 파일(plc.pem)",
+    "spool/inspected": "스풀 폴더의 inspected 폴더", "spool/discarded": "스풀 폴더의 discarded 폴더",
+    "photos/inspected": "사진 폴더의 inspected 폴더", "photos/discarded": "사진 폴더의 discarded 폴더",
+    "state/status.json": "상태 파일", "state": "상태 파일의 폴더",
+    "queue/out.db": "MQTT 대기열 파일", "queue": "MQTT 대기열 파일의 폴더",
+    "camera/ffmpeg.exe": "ffmpeg 프로그램", "camera": "ffmpeg 프로그램의 폴더",
+    "camera-state/camera.code.json": "코드 카메라 상태 파일", "copies": "사진 사본 폴더(mirror_folder)"}
+
+
+@pytest.mark.parametrize("refused", REFUSED)
+def test_a_refusal_of_the_path_rule_names_the_path(tmp_path, monkeypatch, refused):
+    for name in REFUSED:
+        path = tmp_path / name
+        (path.parent if path.suffix else path).mkdir(parents=True, exist_ok=True)
+        if path.suffix:
+            path.touch()
+    monkeypatch.setattr(platform, "WINDOWS", True)
+    monkeypatch.setattr(platform, "protected", lambda path, **kw: Path(path) != tmp_path / refused)
+    line = {"mode": "modbus-server", "host": "localhost", "port": 1502, "inference_url": "https://localhost/infer",
+            "opcua_key": str(tmp_path / "opcua" / "own.key"), "opcua_certificate": str(tmp_path / "opcua" / "own.pem"),
+            "opcua_trust": str(tmp_path / "trust"), "status_file": str(tmp_path / "state" / "status.json")}
+    queue = {"host": "localhost", "username": "line", "topic": "line", "outbox": str(tmp_path / "queue" / "out.db")}
+    program = {"kind": "uvc", "ffmpeg": str(tmp_path / "camera" / "ffmpeg.exe")}
+
+    def check():
+        platform.require_config(tmp_path / "line" / "site.toml")
+        platform.require_config(tmp_path / "line" / "camera.toml")
+        for photos in (dict(spool=str(tmp_path / "spool")), dict(spool=None, image=str(tmp_path / "photos" / "{trigger}.jpg"))):
+            platform.require_gateway(SimpleNamespace(**{"mqtt": queue, "certificate": None, "image": None, **line, **photos}))
+        platform.require_camera({"camera": program, "code_camera": program, "spool": str(tmp_path / "spool"),
+                                 "status_file": str(tmp_path / "camera-state" / "camera.json"),
+                                 "mirror_folder": str(tmp_path / "copies")})
+
+    with pytest.raises(PermissionError) as error:
+        check()
+    assert str(error.value).startswith(f"{REFUSED[refused]} 및 상위 폴더의")
+    refused = "nothing"
+    check()
+
+
+def test_the_doctor_names_the_configuration_file_the_path_rule_refuses(tmp_path, monkeypatch):
+    monkeypatch.setattr(platform, "WINDOWS", True)
+    for name in ("require_cold_boot", "require_python", "require_system_path"):
+        monkeypatch.setattr(platform, name, lambda: None)
+    monkeypatch.setattr(platform, "protected", lambda path, **kw: Path(path).name != "camera.toml")
+    (tmp_path / "site.toml").touch()
+    status, reason = doctor.config_check(SimpleNamespace(site_path=tmp_path / "site.toml",
+                                                         camera_path=tmp_path / "camera.toml"))
+    assert status == "fail" and reason.startswith("설정 파일(camera.toml) 및 상위 폴더의")
 
 
 def test_connection_loss_during_inspection_still_sends_initial_when_final_close_raises():
