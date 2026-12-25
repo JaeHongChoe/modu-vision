@@ -7,10 +7,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sqlite3
+import time
 
 import pytest
 
 from backend.api.v2 import decision_records, inspection, store
+from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_crosscheck_verdict import decide, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
@@ -246,6 +249,24 @@ def test_the_report_of_a_pass_that_waits_names_the_second_check(reviewers, monke
     report(case.api, case.base, case.run)
     answer = case.other.get(f"{case.base}/report-jobs/{made}/html")
     assert answer.status_code == 403 and "두 사람 확인이 끝나면 조회할 수 있습니다." in answer.text
+
+
+def test_a_locked_inspection_does_not_hold_up_the_refusal(reviewers, monkeypatch):
+    """The inspection is asked only for the better sentence. While somebody else holds its file the answer took 30 s."""
+    case = passed(reviewers, monkeypatch, UNMATCHED_PASSES["an action nobody can read"])
+    state = store.metadata(case.project)[0]
+    held = sqlite3.connect(case.root / "run.sqlite", isolation_level=None)
+    try:
+        held.execute("pragma locking_mode=exclusive")
+        held.execute("begin exclusive")
+        asked = time.monotonic()
+        with pytest.raises(ApiV2Error) as refused:
+            decision_records.require_unmasked_document(case.project, state, "inspector")
+        took = time.monotonic() - asked
+    finally:
+        held.close()
+    assert refused.value.status == 403 and refused.value.message == "두 사람 확인이 끝나면 조회할 수 있습니다."
+    assert .5 < took < 10, took   # it met the lock, and did not wait for thirty seconds
 
 
 def test_with_the_check_off_nothing_is_withheld(reviewers, monkeypatch):

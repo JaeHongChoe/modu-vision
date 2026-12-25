@@ -89,24 +89,24 @@ _NO_DECISION = (verdicts.UNDO, verdicts.RETURN, verdicts.DISAGREE, verdicts.SETT
 
 
 def _belongs(found, revision, decided, base, followed):
-    """Can this action stand beside its row? ``carried`` is the row of a photo that repeats another one: it says no verdict
-    of its own, and it was written beside a row 0 that names what is repeated (``base_of``, ``source``), or, by a start that
-    brought the history back from the ledger, before the action that came after it. The pass that a person gave last has
-    neither."""
+    """Can this action stand beside its row? ``carried`` is the first row of a photo that repeats another one, and no later
+    one: there it would hide the objection or the undo that it was written over. It says no verdict of its own, and it was
+    written beside a row 0 that names what is repeated (``base_of``, ``source``), or, by a start that brought the history
+    back from the ledger, before the action that came after it. The pass that a person gave last has neither."""
     if found["kind"] == verdicts.CARRIED:
         source = (base or {}).get("source")
-        named = revision == 1 and isinstance(source, dict) and bool(source.get("sourceRun"))
-        return found.get("verdict") is None and (named or followed)
+        named = isinstance(source, dict) and bool(source.get("sourceRun"))
+        return revision == 1 and found.get("verdict") is None and (named or followed)
     return not (decided and found["kind"] in _NO_DECISION)
 
 
-def action(body, revision, decided=False, base=None, followed=False):
+def action(body, revision, decided=False, base=None, followed=False, alone=False):
     """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
     where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
     beside row 0, one of ``history_entries.KINDS`` beside any other. What the index calculates with has its type
     (``_TYPES``), and the kind can stand beside its row (``_belongs``). ``body``: the bytes of the text; ``decided``: the row
-    is a ``decision`` that holds one; ``base``: the action beside row 0 of the photo; ``followed``: another one comes after it
-    (``read_actions``).
+    is a ``decision`` that holds one; ``base``: the action beside row 0 of the photo; ``followed``: another one comes after it;
+    ``alone``: the history has no such row, so nothing says what was done there; row 0 never has one (``read_actions``).
     A query has no twin of this that could say something else (as ``history_entries.register``)."""
     try:
         found = _decode(body.decode())
@@ -114,23 +114,24 @@ def action(body, revision, decided=False, base=None, followed=False):
         return None
     kind = found.get("kind") if isinstance(found, dict) else None
     known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
-    return found if known and _typed(found) and (revision == 0 or _belongs(found, revision, decided, base, followed)) else None
+    beside = revision == 0 or not alone and known and _belongs(found, revision, decided, base, followed)
+    return found if known and _typed(found) and beside else None
 
 
 def read_actions(db, pids=None):
     """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table."""
     rows = db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone()
     sql = f"""select a.pid,a.revision,case when typeof(a.body)='text' then cast(a.body as blob) end,
-                     {"d.event='decision' and d.decision is not null" if rows else "0"}
+                     {"d.event='decision' and d.decision is not null,d.pid is null" if rows else "0,1"}
               from main.decision_actions a {"left join main.decisions d on d.pid=a.pid and d.revision=a.revision" if rows else ""}"""
     if pids is not None:
         sql += " where a.pid in (select value from json_each(?))"
     rows = db.execute(sql + " order by a.pid,a.revision", () if pids is None else (json.dumps(list(pids)),))
     base = None
-    for (pid, revision, body, decided), after in pairwise(chain(rows, [(None,)])):
-        found = action(body, revision, bool(decided), base, after[0] == pid)
+    for (pid, revision, body, decided, alone), after in pairwise(chain(rows, [(None,)])):
+        found = action(body, revision, bool(decided), base, after[0] == pid, bool(alone))
         yield pid, revision, found
-        base = found if revision == 0 else base if after[0] == pid else None
+        base = None if after[0] != pid else found if revision == 0 else base   # never the row 0 of another photo
 
 
 NAMED = 1000   # damaged photos named in the log by one process

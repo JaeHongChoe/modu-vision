@@ -1307,7 +1307,8 @@ def ended_unmatched(db, state, reader, reasons):
 
 def _ends_with_the_second(directory, row, state):
     """Does the answer of a second person end what this record waits for? The inspection is asked as well: until a comparison
-    the record is whole and knows nothing of an action there that nobody can read."""
+    the record is whole and knows nothing of an action there that nobody can read. A file that somebody else holds is
+    waited for a second, not the usual thirty: the reader gets the general sentence then."""
     if row.get("source") == "api" or current_check(row, state) != "pending":
         return row.get("source") == "api"
     from . import inspection
@@ -1317,7 +1318,7 @@ def _ends_with_the_second(directory, row, state):
     if root is None or type(pid) is not int or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
         return True
     try:
-        with inspection.connection(root) as db:
+        with inspection.connection(root, timeout=1) as db:
             return (pid, "unmatched") not in list(review_claims.inspection_check_outcomes(db, state, run, [pid]))
     except (*ODD, sqlite3.Error):
         return True
