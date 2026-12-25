@@ -18,6 +18,7 @@ from fastapi.responses import Response
 from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from backend import line_timing
 from backend.assistant.catalogue import policy
 from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, store, verdicts
 from . import carried as repeats
@@ -304,6 +305,7 @@ def evaluate(request, project, model_id, data, name):
                 verdict=inspection.LABEL[verdict], reasons=[reason or verdict])
 
 
+@line_timing.holds_slot
 def _evaluate(request, project, model_id, data, name, keep):
     """``evaluate``, and a reject is written (``keep``) before anybody waits for it or has stopped waiting: as soon as the
     model has said it (``_rejected``), and again with what the comparison with earlier photos added."""
@@ -640,6 +642,7 @@ def _settings(project):
         raise SettingsUnreadable from exc
 
 
+@line_timing.settles
 def _record_unread(project, item, key, data):
     """A line answer while the project's settings cannot be read: never a pass and never an error. The record is written
     without them; a re-check of the model keeps its reason and a reject stays a reject."""
@@ -662,6 +665,7 @@ def _region_revision(state):
     return (state.get(inspection_region.KEY) or {}).get("revision", 0)
 
 
+@line_timing.settles
 def record_line(project, item, key=None, *, group=None, data=None, part_id=None, received_at=None,
                 admission=None, normal_revision=None, rule_revision=None, commissioning=None, region_revision,
                 wait_limit, deadline, answering):

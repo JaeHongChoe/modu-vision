@@ -169,9 +169,9 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
   await page.goto('/help');
   await expect(page.getByRole('heading', { level: 1, name: '사용 설명서' })).toBeVisible();
   const contents = page.getByRole('navigation', { name: '설명서 목차' });
-  // 첫 화면과 목차의 18쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
+  // 첫 화면과 목차의 19쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
   const links = contents.locator('.help-pages a');
-  await expect(links).toHaveCount(18);
+  await expect(links).toHaveCount(19);
   await expect(links).toHaveText([
     '설명서 처음',
     '처음 10분',
@@ -189,6 +189,7 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
     '용어집',
     '라인 연결',
     '라인 시운전 기록',
+    '라인 응답 시간',
     '설치와 평가 참고 자료',
     '모델이 본 곳',
   ]);

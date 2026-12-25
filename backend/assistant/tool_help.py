@@ -198,6 +198,15 @@ AREAS = {
             "Read the operating model's drift watch: state, measurement gaps, pending alerts, the measures "
             "against the designation reference, window size and the hold history. Only a manager releases a hold, on screen."
         ),
+        "line_response": (
+            "Read how the line requests of a period were answered. judged is a verdict in time; late is a verdict after "
+            "the deadline and is not judged. Times cover these two only; busy, timed-out, repeated, over-limit and failed "
+            "requests are separate counts of the same requests and are never fast inspections. A null time means too few "
+            "samples. incomplete lists the parts of the period in which requests may be missing, and why. If it is not "
+            "empty, requests is null: the counts are only what was recorded, so give no total and no rate, never say that "
+            "all were judged in time, and name the parts. assumedSeconds applies only to the withoutDeadline requests. Requests are "
+            "not parts."
+        ),
         "operation_trends": (
             "Read production counts and rates by installation server calendar day and for the entire period, excluding trials. "
             "No figures while preparing. If partial, only report known failures and pending counts as minima. "
