@@ -107,8 +107,11 @@ def test_budget_from_training_endpoint(tmp_path, budget, photos):
         assert done["state"] == "done", done
         rows = done["candidates"]
         assert [r["state"] for r in rows] == ["done"] * budget, rows
-        assert len({r["validation"]["photoIdsHash"] for r in rows}) == 1
-        assert done["selectedModelId"] == winner(rows)["jobId"]
+        if budget == 1:  # one candidate is not compared with anything, so it has no scores for a choice
+            assert done["selectedModelId"] == rows[0]["jobId"]
+        else:
+            assert len({r["validation"]["photoIdsHash"] for r in rows}) == 1
+            assert done["selectedModelId"] == winner(rows)["jobId"]
         project = client.get(base).json()
         assert project["latestAutoModelId"] == done["selectedModelId"]
         result = client.get(base + "/models/" + done["selectedModelId"] + "/results")
