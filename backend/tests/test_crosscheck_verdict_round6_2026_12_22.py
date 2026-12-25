@@ -641,7 +641,7 @@ def test_revival_over_rejection(reviewers, line, agree, where):
         if agree:
             keep_line_photo(project, "line-pass", png(dot=0))
             look_line(other, base, "line-pass")   # the second person opens the photo
-            other.put(url, json=dict(revision=2, verdict="OK", **STATED)).raise_for_status()
+            other.put(url, json=dict(revision=2, verdict="OK")).raise_for_status()   # which is what they judge by
         api.put(url, json=dict(revision=2 + int(agree), verdict="NG")).raise_for_status()
     _restart(project)
     decide(other, conflict, terminal(other, conflict), 1, "NG", 0, override=True).raise_for_status()
