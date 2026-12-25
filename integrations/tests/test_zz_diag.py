@@ -187,3 +187,27 @@ def test_doctor_missing_photo_folder(line_pc, monkeypatch, tmp_path):  # noqa: F
         rows, failed = site.check(monkeypatch, camera=False)
         say("photo folder", state, "failed", failed, "config", rows["config"], "spool", rows["spool"])
         photos.mkdir(exist_ok=True)
+
+
+@pytest.mark.parametrize("which", ["old", "new"])
+@pytest.mark.parametrize("slow", [0, .1, .3])
+def test_receipt_file(which, slow, tmp_path, monkeypatch):
+    """The end of a part reaches the disk ``slow`` seconds late: which form of the test still sees it?"""
+    import diag_old_received
+    import receipts
+    import test_received_result
+    store = receipts.Receipts._store
+
+    def late(self, rows):
+        time.sleep(slow if any(row[7] is not None or row[8] is not None for row in rows) else 0)
+        store(self, rows)
+    monkeypatch.setattr(receipts.Receipts, "_store", late)
+    module, results = diag_old_received if which == "old" else test_received_result, []
+    for n in range(10):
+        (tmp_path / f"n{n}").mkdir()
+        try:
+            module.test_a_new_session_reports_nothing_and_an_earlier_reply_stays(tmp_path / f"n{n}")
+            results.append("ok")
+        except Exception as error:
+            results.append(str(error).splitlines()[0][:60])
+    say("receipt", which, "disk late by", slow, "ok", results.count("ok"), "of 10", [r for r in results if r != "ok"][:1])

@@ -219,6 +219,7 @@ def test_what_was_taken_before_the_deadline_is_read_after_it(tmp_path, received,
             link.hidden = None
             await until(lambda: health.data["lastReceived"] == received)
             await until(lambda: len(rows(box)) == (2 if received == 1 else 1))
+            await until(inspect.receipts.stored)
         finally:
             await stop(task)
 
@@ -246,6 +247,7 @@ def test_a_new_session_reports_nothing_and_an_earlier_reply_stays(tmp_path):
             await cycle(link, 2)
             link.session, link.occurrence, link.seq = link.session + 1000, 0, 0   # taken or not: the PLC no longer knows
             await until(lambda: health.data["receivedUnknown"] == 1)
+            await until(inspect.receipts.stored)   # counted at once, on disk a moment later
         finally:
             await stop(task)
 
@@ -296,6 +298,7 @@ def test_everything_else_is_unknown(tmp_path, change, why):
                     break
                 await asyncio.sleep(.005)
             assert health.data["receivedUnknown"] == 1
+            await until(inspect.receipts.stored)
             return words
         finally:
             await stop(task)
@@ -333,6 +336,7 @@ def test_a_change_without_marks_and_a_dead_plc_say_nothing_yet(tmp_path, gone):
             link.take(2)
             link.taken, link.received = link.occurrence, 2
             await until(lambda: health.data["lastReceived"] == 2)
+            await until(inspect.receipts.stored)
         finally:
             await stop(task)
 
