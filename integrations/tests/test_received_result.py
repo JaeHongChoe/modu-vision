@@ -5,8 +5,11 @@ goes out in this release: where a test needs one, ``passed`` stands in for the e
 """
 import asyncio
 from dataclasses import replace
+import gc
+import json
 import re
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -219,6 +222,7 @@ def test_what_was_taken_before_the_deadline_is_read_after_it(tmp_path, received,
             link.hidden = None
             await until(lambda: health.data["lastReceived"] == received)
             await until(lambda: len(rows(box)) == (2 if received == 1 else 1))
+            await until(inspect.receipts.stored)
         finally:
             await stop(task)
 
@@ -246,6 +250,7 @@ def test_a_new_session_reports_nothing_and_an_earlier_reply_stays(tmp_path):
             await cycle(link, 2)
             link.session, link.occurrence, link.seq = link.session + 1000, 0, 0   # taken or not: the PLC no longer knows
             await until(lambda: health.data["receivedUnknown"] == 1)
+            await until(inspect.receipts.stored)   # counted at once, on disk a moment later
         finally:
             await stop(task)
 
@@ -296,6 +301,7 @@ def test_everything_else_is_unknown(tmp_path, change, why):
                     break
                 await asyncio.sleep(.005)
             assert health.data["receivedUnknown"] == 1
+            await until(inspect.receipts.stored)
             return words
         finally:
             await stop(task)
@@ -333,6 +339,7 @@ def test_a_change_without_marks_and_a_dead_plc_say_nothing_yet(tmp_path, gone):
             link.take(2)
             link.taken, link.received = link.occurrence, 2
             await until(lambda: health.data["lastReceived"] == 2)
+            await until(inspect.receipts.stored)
         finally:
             await stop(task)
 
@@ -698,6 +705,45 @@ def test_a_reject_goes_out_only_when_it_is_on_disk(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("slow,deadline,result", [("the part", .5, 3), ("the pass", .5, 3), (None, 5, 1)],
+                         ids=["the part", "the pass", "in time"])
+def test_a_store_that_takes_longer_than_the_part_has_gives_a_recheck(tmp_path, monkeypatch, slow, deadline, result):
+    """The part's record is on disk before its photo is asked for, the pass before the PLC can see it. A disk that needs
+    longer than the part has turns a good part into a recheck, also when the store is done afterwards."""
+    inspect = Inspect(tmp_path, {7: "합격"})
+    record, store, took = inspect.receipts._record, inspect.receipts._store, []
+
+    def late(write, rows, this):
+        if this:
+            time.sleep(1.2)
+            took.append(slow)
+        write(rows)
+
+    monkeypatch.setattr(inspect.receipts, "_record", lambda rows: late(record, rows, slow == "the part" and rows and not took))
+    monkeypatch.setattr(inspect.receipts, "_store", lambda rows: late(
+        store, rows, slow == "the pass" and any(1 in json.loads(row[6]) for row in rows) and not took))
+
+    async def run():
+        link = Link()
+        task = await serving(tmp_path, link, inspect, deadline=deadline)
+        try:
+            link.take()
+            link.seq = 0
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            link.seq = 7
+            await until(lambda: link.words[:2] == [7, 0] and link.words[15] == 2)
+            assert link.words[2] == result and (link.words[4] == 0) == (result == 1)
+            await until(lambda: inspect.receipts.writer is None)
+            await asyncio.sleep(.1)     # the PLC still holds the trigger, and the store is done
+            assert link.words[:3] == [7, 0, result]
+        finally:
+            await stop(task)
+        assert took == [slow] * (slow is not None) and len(inspect.asked) == (slow != "the part")
+        assert any(words[:3] == [7, 0, 1] for _, words in link.writes) == (result == 1)
+
+    asyncio.run(run())
+
+
 def test_the_part_the_disk_took_only_the_result_of_is_still_the_one_the_plc_holds(tmp_path):
     """The disk fails between the two tables: part 2 has its reject on record and no row of what was shown. The next
     process finds that part still raised and answers its reject, not a recheck."""
@@ -788,6 +834,35 @@ def test_a_record_read_while_its_change_waits_for_the_disk_is_that_same_record(t
     again = Receipts(tmp_path)
     again.startup()
     assert again.rejects == [] and again.find("apart-x").told == 1
+
+
+def test_one_thread_stores_everything_in_order_and_ends_with_the_records(tmp_path, monkeypatch):
+    """The PLC cycle hands over what is to be stored and starts no thread for it: on a busy processor a start can stand."""
+    store = Receipts(tmp_path)
+    seen, write = [], (store._record, store._store)
+    monkeypatch.setattr(store, "_record", lambda rows: (seen.extend((threading.get_ident(), row[0], row[7]) for row in rows),
+                                                        write[0](rows)))
+    monkeypatch.setattr(store, "_store", lambda rows: (seen.extend((threading.get_ident(), row[0], row[7]) for row in rows),
+                                                       write[1](rows)))
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", lambda self: pytest.fail("a thread was started"))
+        for n in range(1, 31):
+            part = gateway.Part(n, f"t-{n}", 0, (n, 1, n))
+            store.register(part)
+            store.decide(part.record, replace(passed(n), verdict=RECHECK))
+            store.end(part, 3)
+            if n % 3 == 0:     # with a pause and without one: the thread also sleeps in between
+                wait(lambda: store.writer is None)
+    assert {ident for ident, *_ in seen} == {store.thread.ident}
+    for n in range(1, 31):     # the part, its result, what the PLC took
+        assert [what for _, token, what in seen if token == f"t-{n}"][-3:] == [None, RECHECK, 3]
+    assert [row["part"] for row in table(tmp_path)] == list(range(1, 31))
+    thread = store.thread
+    monkeypatch.undo()
+    del store, write, part
+    gc.collect()
+    thread.join(5)
+    assert not thread.is_alive()
 
 
 def test_nobody_is_told_of_a_reject_before_it_is_on_disk(tmp_path, monkeypatch):

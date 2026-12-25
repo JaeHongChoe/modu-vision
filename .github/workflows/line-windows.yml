@@ -47,7 +47,7 @@ jobs:
           $kind = $key.GetValueKind('Path')
           try {
             $key.SetValue('Path', '%SystemRoot%\System32;%SystemRoot%', 'ExpandString')
-            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" integrations/tests/test_windows.py integrations/tests/test_spool_hold.py integrations/tests/test_collector.py integrations/tests/test_commission_timing.py integrations/tests/test_commission.py integrations/tests/test_no_photo_lost.py   # TEMPORARY: the files with new Windows cases only
+            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" integrations/tests
           } finally {
             $key.SetValue('Path', $original, $kind)
             $key.Close()

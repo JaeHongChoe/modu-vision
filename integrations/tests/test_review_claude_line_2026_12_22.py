@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -66,7 +67,8 @@ def test_late_exposure_after_a_line_pause(tmp_path, server):  # noqa: F811
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), gateway.SpoolFrames(tmp_path))
-        async with running(config(tmp_path, None, deadline=.4), inspect) as link:
+        # Room for the store of the part's record, which comes before the photo is asked for.
+        async with running(config(tmp_path, None, deadline=3), inspect) as link:
             await begin(link, 1)
             camera.step()
             exposure = time.monotonic()
@@ -125,6 +127,9 @@ def test_camera_that_stays_one_photo_behind(tmp_path, server):  # noqa: F811
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), gateway.SpoolFrames(tmp_path))
+        # The pace is the case, and the clock check knows limits in seconds, so the parts cannot be given more time.
+        # Their records, which the case does not look at, wait for no disk instead.
+        inspect.receipts.path = None
         async with running(config(tmp_path, None, deadline=.3), inspect) as link:
             start = time.monotonic()
             held = None   # (part, exposure) waiting in the camera path, and the opening it belongs to
@@ -370,7 +375,7 @@ def test_recheck_names_the_code_a_camera_already_read(tmp_path, server, proven, 
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), Frames(tmp_path, part_code=mode))
-        async with running(config(tmp_path, box.settings, part_code=mode, deadline=.8), inspect, box) as link:
+        async with running(config(tmp_path, box.settings, part_code=mode, deadline=3), inspect, box) as link:
             await begin(link, 1)
             if mode == "camera":
                 deliver(tmp_path, mode, photo("X"), True)
@@ -788,6 +793,65 @@ def test_retry_keeps_the_first_deadline():
         decision = Client(url, "fixture", timeout=.5).inspect_bytes(b"photo", request_id="one")
         took = time.monotonic() - start
     require(took < .7 and decision.verdict != "합격", (round(took, 2), decision.verdict, len(seen)))
+
+
+def _behind_a_silent_address(monkeypatch):
+    """The name of the server has two addresses from now on, and the first one does not answer: ``localhost`` on Windows,
+    where a refused connection takes two seconds."""
+    class Socket(socket.socket):
+        def connect(self, address):
+            if address[0] == "192.0.2.1":
+                time.sleep(self.gettimeout())
+                raise TimeoutError
+            super().connect(address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kw: [
+        (socket.AF_INET, socket.SOCK_STREAM, 0, "", (address, port)) for address in ("192.0.2.1", "127.0.0.1")])
+    monkeypatch.setattr(socket, "socket", Socket)
+
+
+@pytest.mark.parametrize("wait,verdict", [(0, "불합격"), (5, "재검")])
+def test_an_address_that_does_not_answer_takes_no_more_than_the_time_of_the_call(monkeypatch, wait, verdict):
+    """The second address is still asked in time, and the server hears how much is left."""
+    with answering([wait], "불합격") as (url, seen):
+        _behind_a_silent_address(monkeypatch)
+        start = time.monotonic()
+        decision = Client(url, "fixture", timeout=1, retries=0).inspect_bytes(b"photo", request_id="one")
+        took = time.monotonic() - start
+    require(took < 1.3 and decision.verdict == verdict, (round(took, 2), decision.verdict, decision.reasons))
+    require(len(seen) == 1 and int(seen[0][1]) <= 500, seen)
+
+
+def test_an_answer_that_trickles_in_behind_a_silent_address_is_cut_at_the_end_of_the_call(monkeypatch):
+    """Every byte starts a socket's own time limit again, so only the end of the whole call can end this one. The call took
+    nine times its limit while the connection was not part of it."""
+    class Trickle(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", "40")
+            self.end_headers()
+            try:
+                for _ in range(40):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    time.sleep(.1)
+            except OSError:
+                pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Trickle) as http:
+        threading.Thread(target=http.serve_forever, args=(.02,), daemon=True).start()
+        try:
+            _behind_a_silent_address(monkeypatch)
+            start = time.monotonic()
+            decision = Client(f"http://localhost:{http.server_port}/infer", "fixture", timeout=.45).inspect_bytes(b"photo")
+            took = time.monotonic() - start
+        finally:
+            http.shutdown()
+    require(took < .7 and decision.verdict == "재검", (round(took, 2), decision.verdict, decision.reasons))
 
 
 def test_request_carries_the_remaining_time_of_the_part(tmp_path):

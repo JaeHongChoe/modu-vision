@@ -7,10 +7,14 @@ ffmpeg).
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
+from contextlib import contextmanager, nullcontext
+import ctypes
+import errno
 import os
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
 import random
 import threading
 import time
@@ -20,6 +24,7 @@ from PIL import Image
 import pytest
 
 from collector import Clock, Collector, Connection, Spool, load
+from gateway import Part, SpoolFrames
 import line_platform
 from linesim import lock_file_in_use
 from pixels import FORMATS, demosaic, to_jpeg, to_rgb
@@ -171,6 +176,15 @@ def disarm(spool_dir):
 def run_for(collector, seconds):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
+        collector.step(wait=.002)
+
+
+def handle_all(collector, source, seconds=10):
+    """Until the collector has dealt with every frame. A disk can stand for most of a second in one write (seen on
+    Windows: 0.93 s); the frames behind it wait in the camera's queue and are not lost, they are only late."""
+    end = time.monotonic() + seconds
+    while source.queue:
+        assert time.monotonic() < end, f"{len(source.queue)} frames still wait"
         collector.step(wait=.002)
 
 
@@ -366,17 +380,40 @@ def test_a_lock_file_in_use_costs_the_part_of_that_moment_its_photo_and_no_other
     assert (line / "run-1-3.jpg").read_bytes() == b"frame-part3" and collector.camera == "up", collector.counts
 
 
+def test_a_photo_in_use_does_not_keep_the_spool_lock_from_the_gateway(line, monkeypatch):
+    """The gateway asks for the lock just after the collector got it, and the file the collector places stays in use."""
+    armed_at = arm(line, 2, "run-1-2", deadline=5)
+    spool, placing, got = Spool(line), threading.Event(), []
+
+    def refuse(source, target):
+        placing.set()
+        error = PermissionError(13, "in use", str(source), None, str(target))
+        error.winerror = 32
+        raise error
+
+    def gateway_side():
+        assert placing.wait(5)
+        with line_platform.spool_lock(line, line_platform.LOCK_SECONDS) as held:
+            got.append(held)
+    waiter = threading.Thread(target=gateway_side)
+    waiter.start()
+    monkeypatch.setattr(line_platform.os, "replace", refuse)
+    assert armed_at and not spool.deliver(spool.armed(), b"photo")
+    waiter.join(5)
+    assert got == [True]
+
+
 def test_hardware_frame_of_an_expired_part_is_not_taken_for_the_next(line):
     """Part 1 closed without its frame; the frame arrives while part 2 is armed."""
     source, collector = make(line, "hardware")
     source.warm(time.monotonic() - .1)
-    run_for(collector, .02)
+    handle_all(collector, source)
     first = arm(line, 1, "run-1-1", deadline=.05)
     run_for(collector, .06)
     second = arm(line, 2, "run-1-2")
     source.queue.append(Frame(arrived=second + .01, jpeg=b"frame-old", pixel_format="JPEG",
                               device_seconds=first + .01 - LAG - EPOCH))
-    run_for(collector, .05)
+    handle_all(collector, source)
     assert not list(line.glob("run-1-2.*"))
     assert collector.counts["too_early"] == 1
 
@@ -505,15 +542,216 @@ def test_a_photo_without_a_part_carries_the_run_it_was_taken_in(line):
     publish("production")
     source, collector = make(line, "hardware")
     source.warm(time.monotonic() + .1)
-    run_for(collector, .15)
+    handle_all(collector, source)
     assert runs() == ["production"] * 5
     old = time.monotonic()
     publish("a" * 16)
     collector.step()
     source.shot(time.monotonic(), lag=time.monotonic() - old + LAG)
     source.shot(time.monotonic() + .05)
-    run_for(collector, .1)
+    handle_all(collector, source)
     assert runs() == ["None", "a" * 16] + ["production"] * 5
+
+
+class Reader:
+    """Another program (a virus scanner, a backup) opens the photo while it still has its temporary name, in the folder
+    ``where``. Windows refuses to rename or remove a file that is open like this. It lets go after the first refusal,
+    or with ``stays`` only when `close` is called."""
+
+    def __init__(self, monkeypatch, where, stays):
+        self.held, self.refused, self.renamed = [], [], []
+        write, replace = Path.write_bytes, os.replace
+
+        def written(path, data):
+            count = write(path, data)
+            if path.parent == where and ".jpg" in path.name and not self.refused:
+                self.held.append(open(path, "rb"))
+            return count
+
+        def rename(source, target):
+            try:
+                replace(source, target)
+                self.renamed.append(Path(target))
+            except PermissionError:
+                self.refused.append(Path(source))
+                if not stays:
+                    self.close()
+                raise
+
+        monkeypatch.setattr(Path, "write_bytes", written)
+        monkeypatch.setattr(os, "replace", rename)
+
+    def close(self):
+        while self.held:
+            self.held.pop().close()
+
+
+on_windows = pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename a file that is open")
+
+
+def _in_production(line, **values):
+    (line / "armed.json").write_text(json.dumps({"part": 0, "token": None, "run": "production", **values}), encoding="utf-8")
+
+
+@on_windows
+@pytest.mark.parametrize("place", ["of the part", "without a part"])
+def test_a_photo_that_is_read_for_a_moment_keeps_its_name(line, monkeypatch, caplog, place):
+    _in_production(line)
+    source, collector = make(line, "hardware")
+    source.warm(time.monotonic() + .1)
+    handle_all(collector, source)
+    before = set((line / "unattributed").iterdir())
+    reader = Reader(monkeypatch, line if place == "of the part" else line / "unattributed", False)
+    now = time.monotonic()
+    if place == "of the part":
+        _in_production(line, part=7, token="run-1-7", armedAt=now, deadlineAt=now + 5)
+    source.shot(now + .03, label="read")
+    handle_all(collector, source)
+    found = [line / "run-1-7.jpg"] if place == "of the part" else list(set((line / "unattributed").iterdir()) - before)
+    assert reader.refused and [path.read_bytes() for path in found] == [b"frame-read"]
+    if place == "of the part":
+        assert json.loads((line / "run-1-7.source").read_text(encoding="utf-8"))["run"] == "production"
+    else:
+        assert line_platform.run_of(found[0].name) == "production"
+    assert not list(line.rglob(".*.jpg*")) and collector.counts["not_kept"] == 0
+    assert not caplog.records
+
+
+@on_windows
+def test_a_photo_without_a_part_that_stays_open_is_counted_and_its_only_copy_named(line, tmp_path, monkeypatch, caplog):
+    _in_production(line)
+    source, collector = make(line, "hardware", status_file=tmp_path / "status.json")
+    reader = Reader(monkeypatch, line / "unattributed", True)
+    source.shot(time.monotonic(), label="held")
+    source.shot(time.monotonic(), label="next")
+    handle_all(collector, source)
+    reader.close()
+    collector.write_status(force=True)
+    [left] = (line / "unattributed").glob(".*")
+    assert left.read_bytes() == b"frame-held"
+    [message] = [record.getMessage() for record in caplog.records]
+    assert left.name in message and message.endswith("(PermissionError 32)")
+    status = json.loads((tmp_path / "status.json").read_text(encoding="utf-8"))
+    assert (status["not_kept"], status["unattributed"]) == (1, 1)
+    assert [path.read_bytes() for path in (line / "unattributed").glob("[!.]*")] == [b"frame-next"]
+
+
+@contextmanager
+def opened(path, write):
+    """Another program has ``path`` open and lets others read it, or read and write, but not remove it."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel.CreateFileW(str(path), 0x80000000, 3 if write else 1, None, 3, 0, None)   # GENERIC_READ, OPEN_EXISTING
+    assert handle not in (None, ctypes.c_void_p(-1).value), ctypes.get_last_error()
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
+def _one_photo_taken(line, part_code=None):
+    """A part with one photo, which the gateway has taken; a second frame must keep it from being confirmed."""
+    frames = SpoolFrames(line, part_code=part_code)
+    source, collector = make(line, "hardware", status_file=line / "status.json")
+    source.warm(time.monotonic() + .1)
+    handle_all(collector, source)
+    part = Part(1, "run-1-1", time.monotonic() + 5)
+    frames.arm(part)
+    if part_code:
+        collector.spool.part_code = part_code
+        code = Spool(line, part_code, code_only=True)
+        assert code._place(code.armed(), "run-1-1.cameracode", '{"token": "run-1-1", "code": "A"}')
+    source.shot(time.monotonic() + .03, label="first")
+    handle_all(collector, source)
+    assert frames.take(part)[0] == b"frame-first"
+    return frames, part, source, collector
+
+
+@on_windows
+@pytest.mark.parametrize("write", [False, True], ids=["others may read", "others may read and write"])
+@pytest.mark.parametrize("camera", ["photo", "code"])
+def test_a_second_frame_is_marked_while_another_program_holds_the_first_ones_file(line, camera, write):
+    """What the gateway needs for a pass cannot be taken away: the marker says it alone, and the collector goes on."""
+    frames, part, source, collector = _one_photo_taken(line, "camera" if camera == "code" else None)
+    with opened(line / ("run-1-1.source" if camera == "photo" else "run-1-1.cameracode"), write):
+        if camera == "photo":
+            source.shot(time.monotonic(), label="second")
+            handle_all(collector, source)
+        else:
+            code = Spool(line, "camera", code_only=True)
+            assert code.ambiguous(code.armed()) and not code.unmarked
+        assert (line / ("run-1-1.ambiguous" if camera == "photo" else "run-1-1.codeambiguous")).exists()
+        assert not frames.confirm(part)
+    assert not collector.spool.unmarked
+
+
+@on_windows
+def test_a_second_frame_whose_marker_is_held_still_keeps_the_part_from_passing(line, monkeypatch):
+    """The other way round: the file goes, the marker cannot get its name. As with a full disk (X3), no pass."""
+    frames, part, source, collector = _one_photo_taken(line)
+    write, holds = Path.write_text, []
+
+    def written(path, *args, **kwargs):
+        count = write(path, *args, **kwargs)
+        if ".ambiguous" in path.name:
+            holds.append(opened(path, True))
+            holds[-1].__enter__()
+        return count
+
+    monkeypatch.setattr(Path, "write_text", written)
+    source.shot(time.monotonic(), label="second")
+    try:
+        handle_all(collector, source)
+        assert holds and not (line / "run-1-1.ambiguous").exists() and not frames.confirm(part)
+    finally:
+        for hold in holds:
+            hold.__exit__(None, None, None)
+    assert not collector.spool.unmarked
+
+
+@on_windows
+@pytest.mark.parametrize("full", [False, True], ids=["held", "full disk"])
+def test_a_second_frame_nothing_can_mark_is_an_error_line_and_counted(line, monkeypatch, caplog, full):
+    frames, part, source, collector = _one_photo_taken(line)
+    place = collector.spool._place
+
+    def refused(armed, name, data):
+        if not name.endswith(".ambiguous"):
+            return place(armed, name, data)
+        if full:
+            raise OSError(errno.ENOSPC, "full")
+        return False
+
+    monkeypatch.setattr(collector.spool, "_place", refused)
+    source.shot(time.monotonic(), label="second")
+    with opened(line / "run-1-1.source", True):
+        with pytest.raises(OSError, match="full") if full else nullcontext():
+            handle_all(collector, source)
+    [message] = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+    assert "token=run-1-1" in message and "may be confirmed with one of them" in message
+    collector.write_status(force=True)
+    assert json.loads((line / "status.json").read_text(encoding="utf-8"))["ambiguous_unmarked"] == 1
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EACCES], ids=["full disk", "missing rights"])
+def test_a_disk_that_refuses_the_photo_of_a_part_is_an_error_as_before(line, monkeypatch, number):
+    """Only a file another program holds is dealt with like a part that closed."""
+    source, collector = make(line, "hardware")
+    source.warm(time.monotonic() + .1)
+    handle_all(collector, source)
+    at, replace = arm(line, 7, "run-1-7"), os.replace
+
+    def refusing(source, target):
+        if Path(target).name == "run-1-7.jpg":
+            raise OSError(number, "refused")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", refusing)
+    source.shot(at + .02, label="ours")
+    with pytest.raises(OSError) as error:
+        handle_all(collector, source)
+    assert error.value.errno == number
+    assert not list(line.glob("*.jpg")) and not list(line.glob(".run-1-7*")) and collector.counts["delivered"] == 0
 
 
 def test_software_trigger_fires_once_and_ignores_older_frames(line):
