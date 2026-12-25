@@ -63,7 +63,8 @@ def act_on(person, url, index, verdict):
         return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated))
 
     if verdict == "OK":
-        look_line(person, url.split("/line-decisions/")[0], LINE)
+        base, record = url.split("/line-decisions/")
+        look_line(person, base, record.split("/")[0])
     said = put()
     if said.status_code == 422 and said.json()["code"] == "part_check_required":
         said = put(partChecked=True, note="checked")
