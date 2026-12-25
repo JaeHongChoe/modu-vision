@@ -611,8 +611,10 @@ def install(app, core, data, origin):
         )
         rt.event(run, "plan", "요청 내용을 확인하고 실행할 수 있는 작업인지 판단합니다.",
                  before_commit=bind_uploads)
+        from backend.api.v2 import shown
+
         run["client"] = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app), base_url=origin, headers=headers
+            transport=httpx.ASGITransport(shown.assistant_app(app)), base_url=origin, headers=headers
         )
         rt.tasks[run["id"]] = run
         run["task"] = asyncio.create_task(rt.loop(run))

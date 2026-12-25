@@ -563,7 +563,8 @@ def table_exists(db, name):
 
 
 def inspection_checks(current, jid, histories, human, person, timestamp):
-    table = Table("두 사람 확인 이력", ("사진 번호", "판정 차수", "첫 판정", "첫 확인자", "두 번째 확인자", "확인 결과", "확인 시각"))
+    table = Table("두 사람 확인 이력", ("사진 번호", "판정 차수", "첫 판정", "첫 확인자", "두 번째 확인자", "확인 결과", "확인 시각",
+                                      "첫 확인자의 이름과 의견 표시 여부"))
     results = current.get("reviewResults", {})
     if not isinstance(results, dict):
         return table, "두 사람 확인 기록을 읽을 수 없습니다."
@@ -583,7 +584,8 @@ def inspection_checks(current, jid, histories, human, person, timestamp):
             agree = check["action"] == "agree"
             agreed += agree
             table.rows.append([pid, row["revision"], human(pid, row["decision"]), person(row["actor"]),
-                               person(check["who"]), "동의" if agree else "다른 의견", timestamp(check["at"])])
+                               person(check["who"]), "동의" if agree else "다른 의견", timestamp(check["at"]),
+                               review_claims.BASIS_LABELS[review_claims.basis_of(check)]])
     linked = len(table.rows)
     summary = f"동의 {agreed:,}건 · 다른 의견 {linked - agreed:,}건" if linked else "판정과 대조한 기록 없음"
     if total > linked:

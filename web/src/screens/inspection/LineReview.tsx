@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useApi, type Project } from '../../api';
+import { photoToCheck, useApi, usePhotoAsk, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
 import type { LineConfirmation } from '../../api/generated';
 import { useOperationDay } from '../../api/operationDay';
@@ -50,6 +50,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const clock = calendar.error ? undefined : calendar.data;
   const zone = clock?.legacy ? undefined : clock?.timeZone;
   const [image, setImage] = useState<'loading' | 'failed' | 'ready'>('loading');
+  const ask = usePhotoAsk();
   const [armed, setArmed] = useState<number | null>(null);
   const passReady = usePendingPass(armed);
   const [saved, setSaved] = useState<(Change & { outcome: Outcome }) | null>(null);
@@ -73,12 +74,16 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', id] }),
   });
   const save = useMutation({
-    mutationFn: ({ body, item }: Change) =>
-      api!.confirmLine!(
-        id,
-        decisionId,
-        shared ? { ...body, expectedClaim: expectedClaim(item) } : body,
-      ),
+    mutationFn: async ({ body, item }: Change) => {
+      if (!shared) return api!.confirmLine!(id, decisionId, body);
+      if (body.verdict)
+        return api!.confirmLine!(id, decisionId, { ...body, expectedClaim: expectedClaim(item) });
+      // 맡기는 확정과 함께 끝났다. 되돌리기는 저장한 판정 번호만으로 보내고, 되돌린 기록을 이어서 보도록 다시 맡는다.
+      // 다시 맡지 못해도 되돌리기는 저장되었다. 그때에는 화면이 맡기 단추를 보인다.
+      const undone = await api!.confirmLine!(id, decisionId, body);
+      await api!.act(id, { item: item.id, action: 'claim' }).catch(() => undefined);
+      return undone;
+    },
     onSuccess: (result, { item, body }) => {
       // 방금 확정한 사진은 대기 목록에서 사라진다. 되돌릴 때에는 저장된 판정의 번호를 쓴다.
       const latest = result.overrideHistory.at(-1);
@@ -94,9 +99,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
               ? 'pending'
               : null;
       setSaved(
-        body.verdict
-          ? { item, outcome, body: { ...body, revision: result.overrideHistory.length } }
-          : null,
+        body.verdict ? { item, outcome, body: { ...body, revision: result.revision } } : null,
       );
     },
     onSettled: async () => {
@@ -193,7 +196,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       return;
     }
     setArmed(null);
-    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 0.4초 미만의 합격은 서버도 거절한다.
+    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 서버는 0.4초 미만의 합격을 거절한다.
     const visibleMs = shownFor(token?.visibleMs);
     save.mutate({
       item,
@@ -355,7 +358,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                   fill
                   image={null}
                   losslessSource
-                  src={api!.linePhotoUrl!(id, decisionId)}
+                  src={photoToCheck(api!.linePhotoUrl!(id, decisionId), ask)}
                   name={photoName}
                   alt={photoName}
                   resetKey={decisionId}
@@ -386,9 +389,10 @@ export function LineReview({ project, decisionId }: { project: Project; decision
               </div>
               {noPhoto ? (
                 <div className="stack-sm">
-                  <p>{M.noPhoto.rule}</p>
+                  <p className="small">{M.noPhoto.rule}</p>
                   {!saved && (
                     <>
+                      {item.secondCheckOn && <p className="small">{M.noPhoto.secondCheck}</p>}
                       <label className="check">
                         <input
                           type="checkbox"
@@ -469,7 +473,9 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     )
                   ) : confirm ? (
                     <span className="decide-armed" id="line-pass-note">
-                      {R.passArmedIndependent(R.keyHint.pass)}
+                      {noPhoto
+                        ? R.passArmedPart(R.keyHint.pass)
+                        : R.passArmedIndependent(R.keyHint.pass)}
                     </span>
                   ) : saved && !failed ? (
                     <strong>
@@ -485,6 +491,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                                 ? M.savedCheck
                                 : M.saved(saved.body.verdict === 'OK')}
                     </strong>
+                  ) : gate.covered && !noPhoto && canDecide ? (
+                    R.notInView
                   ) : null}
                 </div>
               </div>

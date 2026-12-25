@@ -14,6 +14,7 @@ import pytest
 
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, store
 from backend.tests import line_photos
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import stand_in
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
@@ -26,6 +27,8 @@ NOTE = "부품을 꺼내 치수와 표면을 확인했습니다."
 
 
 def confirm(api, base, answer, verdict, revision=0, **more):
+    if verdict == "OK":
+        look_line(api, base, answer["decisionId"])   # the screen shows the photo, when one was kept
     return api.put(f"{base}/line-decisions/{answer['decisionId']}/confirmation",
                    json=dict(visibleMs=800, revision=revision, verdict=verdict, **more))
 

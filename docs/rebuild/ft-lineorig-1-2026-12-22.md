@@ -1023,3 +1023,57 @@ read-only. Nothing is written except by ``mark_image_writes``, and every stateme
 이런 프로젝트가 있을 때 제품이 하는 일도 보았습니다. 이번에는 바꾸지 않았습니다. 서버는 시작할 때 표를 만듭니다(75개, 약 700 KB). 프로젝트의 읽는 주소 55개는 저장소가 온전한 서버와 같은 상태 코드로 답합니다. 로그에는 아무것도 남지 않습니다. 따라서 기록을 잃어 빈 파일이 된 저장소도 시작한 뒤에는 새 저장소와 구별되지 않습니다.
 
 시험은 `backend/tests/test_ledger_without_records_2026_12_25.py`입니다. 사진이 있는 프로젝트 옆의 세 저장소를 백업하고, 다른 프로젝트에 기록이 두 건 있는 채로 복원하며, 읽을 수 없는 저장소는 프로젝트 번호로 거절합니다.
+
+## 24. 사진 확인 규칙 브랜치와 합친 것 · 2026년 12월 25일
+
+`JaeHongChoe/rc-guard-1`의 `fee6101e9`를 합쳤습니다. 글이 충돌한 파일은 여덟입니다. 규칙은 하나입니다. 두 부모 가운데 하나라도 거절하는 합격은 거절합니다.
+
+| 파일 | 남긴 것 | 이 브랜치에서 옮긴 것 |
+|---|---|---|
+| `carried.py`의 `waiting` | 그쪽의 조건 하나로 건수와 줄을 모두 셉니다 (`withdrawn`, 또는 재검인 `settled`) | 줄에 `photoHash`를 읽고, 다시 볼 수 있는지는 `which_kept`로 답합니다 |
+| `field_learning.py`의 이름표 후보 | 첫 확인자의 의견을 모르는 사람에게는 아무도 판정하지 않은 사진처럼 보냅니다. 403 `blind_second_check`는 없어졌습니다 | 두 번째 확인을 기다리는 합격의 거절은 `_require_second_person` 한 곳. 잠금 안의 비교는 가리기 전에 읽은 기록으로 합니다 |
+| `field_learning.py`의 고정 평가 | 기다리는 판정이 있는지 모르는 사람에게 주는 두 답 | 같은 자리에 넣었습니다. 라인 사진을 잠금 전에 읽는 것, 부품 번호와 그림 비교는 그대로입니다 |
+| `review_queue.py`의 `_act` | `require_listed`가 맡기를 보기 전에 묻습니다 | 라인 사진은 잠금 안에서 찾지 않습니다(`without_photos`) |
+| `line_inference.py` | 가져오기 줄만 충돌했습니다 | 두 쪽의 이름 모두 |
+| 시험 파일 셋 | 가져오기 줄만 충돌했습니다. 양쪽의 경우를 모두 남겼습니다 | |
+| `inspector.md` | 그쪽의 문단과 제목 순서 | `원본 보관`의 이유를 적은 문장 하나 |
+
+이름표 후보를 합칠 때 주의할 곳이 하나 있었습니다. 그쪽은 기록에서 의견을 지운 사본을 씁니다. 그 사본을 잠금 안에서 지금의 기록과 비교하면 언제나 달라 `revision_conflict`가 되고, 그 답이 다른 사람의 판정이 있음을 알립니다. 그래서 처음 읽은 기록을 따로 두고 비교합니다.
+
+합격은 세 길(`inspection.change_decision`, `review_queue.second_opinion`, `line_inference.confirm_line`)에서 두 조건을 모두 묻습니다. `shown.require` 옆에 `refuse_hasty_pass`가 각각 한 번 있습니다.
+
+### `PUT /line-decisions/{id}/confirmation`의 거절 순서에서 이 브랜치의 답이 있는 자리
+
+그쪽 표의 번호를 그대로 씁니다. 순서는 바뀌지 않았습니다.
+
+| 자리 | 답 | 언제 |
+|---|---|---|
+| 6 | `part_check_not_available` | 되돌리기에 부품 확인이나 내용이 함께 옴 |
+| 7과 8 사이 | `decision_basis` | 거절이 아니라 근거를 정하는 곳. 사진은 잠금 전에 읽었습니다(`looked_at`). 읽을 수 없으면 근거가 사진에서 부품으로 바뀝니다 |
+| 8 | `part_check_not_available` | 사진을 볼 수 있는데 부품 확인이 옴. 또는 아무도 요구하지 않은 불완전한 부품 확인 |
+| 9 | `photo_not_shown` | 보관한 사진이 이 사람에게 보내지지 않음 |
+| 10, 11 | `photo_not_shown`, `part_check_off` | 두 번째 사람의 부품 확인. 부품 확인을 받지 않는 프로젝트 |
+| 15 | `part_check_required` | 사진이 없거나 읽을 수 없고 부품 확인도 없음. 읽을 수 없을 때의 문장은 따로 있음 |
+
+근거를 8보다 먼저 정하므로, 사진을 본 뒤에 그 사진이 손상되거나 없어지면 앞서 본 것은 합격의 근거가 되지 않습니다. 부품을 직접 확인했다고 적어야 합니다. 그 기록이 두 번째 사람을 기다리면 부품 확인으로도 합격이 되지 않습니다.
+
+### 시험
+
+기대값은 바꾸지 않았습니다. `test_unmatched_records_2026_12_23.py::test_a_damaged_assignment_of_a_line_record_with_its_photo_is_decided_on_the_photo`(20절의 새 시험)는 합격하기 전에 사진을 엽니다(`look_line`).
+
+같은 이유로 `test_line_confirmation_join_2026_12_24.py::test_the_second_person_has_no_statement_in_place_of_a_photo_that_was_lost`의 준비도 바꿨습니다. 사진은 이제 결정 기록 저장소의 표가 아니라 파일에 있으므로, 표의 바이트를 바꾸던 줄이 파일을 바꿉니다(`line_photos.damage`).
+
+새 시험은 `test_line_photo_needs_a_look_2026_12_25.py`입니다. 보관한 사진은 보낸 뒤에만 합격하고(메모리에 있을 때와 디스크에 있을 때), 본 뒤에 사진이 손상되거나 없어지면 부품 확인이 필요하며, 읽을 수 없는 사진을 열어 본 것은 사진이 돌아온 뒤에도 세지 않습니다. 불합격은 어느 것도 필요하지 않습니다.
+
+### 확인자가 남긴 네 가지
+
+합친 커밋 `f78b632ae`에 네 가지가 모두 요구한 대로 있어 제품을 고치지 않았습니다. 줄을 하나씩 빼고 시험을 돌려 실패하는지 확인했습니다.
+
+| 자리 | 있는 것 | 빼면 실패하는 시험 |
+|---|---|---|
+| 1. 이름표 후보 | 기다리는 합격을 모르는 사람에게는 아무도 판정하지 않은 사진처럼 보냅니다. 403은 없습니다 | 새 시험 `test_a_waiting_pass_is_sent_as_an_example_like_a_photo_nobody_decided`. 잠금 안에서 처음 읽은 기록으로 비교하는 줄도 같은 시험이 지킵니다 |
+| 2. 고정 평가 | 가린 판정을 묻는 줄. 부품의 사진임이 증명되지 않은 사진의 거절은 따로 있으며 이 질문을 대신하지 않습니다 | `test_open_totals_2026_12_23.py::test_a_photo_that_waits_unseen_is_refused_by_name_for_the_comparison_set`, `test_line_capture_evidence.py::test_a_photo_found_unproven_while_it_is_sent_is_refused_under_the_lock` |
+| 3. `carried.waiting` | 그쪽의 조건으로 건수와 줄을 세고, 줄의 `photoHash`를 `which_kept`에 묻습니다 | `test_line_confirmation_join_2026_12_24.py::test_a_pass_that_was_taken_back_stays_listed_until_the_record_is_decided_for_good`, `test_kept_line_photos.py::test_a_pass_taken_back_can_be_decided_on_its_photo` |
+| 4. `require_listed` | `without_photos()` 안, 잠금 안 | 새 시험 `test_a_second_check_named_by_its_number_is_unknown_whether_or_not_a_pass_waits`, `test_no_photo_of_the_line_is_read_when_an_item_is_taken` |
+
+2번에서 부품의 사진임이 증명되지 않은 사진은 가린 판정보다 먼저 거절됩니다. `record()`가 기록을 읽을 때 묻기 때문입니다. 이 답은 판정이 있는지와 상관없이 같으므로 기다리는 합격을 알리지 않습니다. 새 시험은 `test_line_photos_and_first_opinions_2026_12_25.py`에 있습니다.

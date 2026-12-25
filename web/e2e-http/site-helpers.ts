@@ -83,6 +83,12 @@ export async function api<T = unknown>(path: string, json?: unknown, method?: st
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** 합격을 API로 바로 보내기 전에 사진을 연다: 서버는 이 계정에 사진을 보낸 지 0.4초가 지난 합격만 받는다. */
+export async function openPhotos(run: string, ids: readonly (number | string)[]) {
+  for (const id of ids) await call(`${run}/photos/${id}/image`);
+  await sleep(500);
+}
+
 export async function until<T>(
   what: string,
   read: () => Promise<T>,

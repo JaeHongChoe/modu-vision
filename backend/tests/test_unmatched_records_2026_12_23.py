@@ -22,6 +22,7 @@ from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_field_evidence import config, confirm, inspect as sampled
 from backend.tests.line_photos import file_of, lose
+from backend.tests.photo_shown import look_line
 from backend.tests.test_join_copy_folders_2026_12_23 import confirms_again, shown_elsewhere
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
@@ -589,6 +590,7 @@ def test_a_damaged_assignment_of_a_line_record_with_its_photo_is_decided_on_the_
     after = line_record(project)
     assert ledger(api, base)["line-pass"]["verdict"] == REJECT and len(after["overrideHistory"]) == revision
     assert decision_records.sample_unreadable(after) and after == before
+    look_line(api, base, "line-pass")
     api.put(url, json=dict(revision=revision, verdict="OK")).raise_for_status()
     for _ in range(2):
         record = line_record(project)

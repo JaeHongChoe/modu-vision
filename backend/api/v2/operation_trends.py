@@ -600,8 +600,8 @@ def search_decisions(project_id: str, request: Request,
     if defectType is not None:
         filters.append("f.final='F' and (exists(select 1 from json_each(f.types) where value=?) or (?='' and f.types='[]'))")
         args.extend((defectType, defectType))
-    # The verdict searched for is the one the page shows (``decision_records.show_verdict``): a pass that waits
-    # for its second person is found under 재검, never under 합격.
+    # The verdict searched for is the one the page shows to every reader (``decision_records.show_verdict``): a pass
+    # that waits for its second person is found under 재검, never under 합격, and a reject under 불합격 at once.
     waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK')"
                " and pass_held(cast(d.body as blob)))")
     if verdict == "재검":

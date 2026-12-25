@@ -82,6 +82,14 @@ def require_expected(claim, user, expected: ClaimGuard):
         raise ApiV2Error(409, "review_claim_changed", "검토 배정이 바뀌었습니다. 맡은 사람과 시각을 다시 확인하십시오.")
 
 
+def require_for_undo(claim, user, expected: ClaimGuard):
+    """An undo needs no claim: the revision it names proves that nobody acted since, and the claim taken for the decision
+    ended with it. A request that still names that claim of ``user``'s own (a page from before) is taken like one without.
+    Who holds the item now is asked as for every other action."""
+    if expected is not None and expected != "mine" and expected.claimedBy != user:
+        require_expected(claim, user, expected)
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -197,6 +205,26 @@ def second_check_matches(check, key, jid, row):
         return verified.tzinfo is not None and original.tzinfo is not None and verified >= original
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+def basis_of(opinion):
+    """Whether the first person's name and opinion were displayed to the account that gave this second opinion, as it
+    was stored with it: ``hidden`` (not displayed), ``readable`` (displayed, or the server cannot say that they were
+    not) or ``unknown`` for an opinion of a version that did not store it. It says nothing of what the person knew."""
+    return {True: "hidden", False: "readable"}.get(opinion.get("firstOpinionHidden"), "unknown")
+
+
+BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 확인할 수 없음", "unknown": "기록 없음"}
+
+
+def photo_basis(state, jid, pid, revision):
+    """``basis_of`` the latest second opinion on an inspected photo, up to decision ``revision`` (an undo can let an
+    earlier decision stand). None without one."""
+    results = state.get("reviewResults")
+    for number in range(revision, 0, -1) if isinstance(results, dict) else ():
+        if isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict):
+            return basis_of(found)
+    return None
 
 
 ON = 100   # the two-person check of this release: off (0) or every pass (100)
@@ -566,9 +594,13 @@ def end_claim(project, state, run_id, photo_id, user):
     """The claim of ``user`` on a photo of an inspection ends when the decision it was taken for is stored: from then on
     it would only keep everybody else from the photo. ``state``: as this request read it; nothing is written when it holds
     no such claim."""
+    end_claims(project, state, [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")], user)
+
+
+def end_claims(project, state, items, user):
+    """``end_claim`` for any items of the review list."""
     from . import store
 
-    items = [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")]
     if not any(active_claim(state, item).get("owner") == user for item in items):
         return
     with store.transaction(project) as now:

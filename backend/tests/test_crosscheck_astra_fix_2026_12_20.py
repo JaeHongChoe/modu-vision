@@ -7,6 +7,7 @@ from fastapi import Request
 
 from backend.api.v2 import decision_records, inspection_folders, photo_pages, routes, store
 from backend.engine import ocr_runtime
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import installed_optional_task_engines, png  # noqa: F401
 from backend.tests.test_assistant_approval_delivery import ordinary, second_window, submit
 from backend.tests.test_assistant_photo_edits import two_photos  # noqa: F401
@@ -52,6 +53,7 @@ def test_line_resend_follows_project_sampling(team, monkeypatch, percent):
     assert first["verdict"] == "재검"
     decision = first["decisionId"]
     endpoint = f"{base}/line-decisions/{decision}/confirmation"
+    look_line(api, base, decision)
     one = api.put(endpoint, json=dict(revision=0, verdict="OK"))
     one.raise_for_status()
     again = resend()
@@ -66,6 +68,8 @@ def test_line_resend_follows_project_sampling(team, monkeypatch, percent):
     assert refused.status_code == 409 and refused.json()["code"] == "second_check_same_person"
     assert resend()["verdict"] == "재검"
     api.headers.update(login(api, "member"))
+    look_line(api, base, decision)
+    # The number of stored answers is the same for everybody (ruling of 2026-12-23); what was said is not shown.
     other = api.put(endpoint, json=dict(revision=1, verdict="OK"))
     other.raise_for_status()
     last = resend()

@@ -19,11 +19,7 @@ export function LineIdentity({ item, zone }: { item: QueueItem; zone: string | u
   const id = item.id.slice('line/'.length);
   return (
     <span className="small muted" title={M.id(id)}>
-      {date && (
-        <>
-          {date} ({zone})<span className="line-separator"> · </span>
-        </>
-      )}
+      {date && `${date} (${zone})`}
       <span className="line-number">{M.id(formatShortId(id))}</span>
     </span>
   );

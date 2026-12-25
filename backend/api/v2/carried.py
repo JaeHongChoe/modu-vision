@@ -2788,17 +2788,20 @@ def returned(project):
 
 
 def waiting(project):
-    """For the operation status: repeats not yet returned, and withdrawn line passes nobody has decided."""
+    """For the operation status: repeats not yet returned, and withdrawn line passes that are not decided for good. One that
+    somebody decided and that is a re-check all the same (it waits for a second person, or two people disagree) stays with
+    the same entry: a list that lost it would tell the second person that somebody passed it."""
+    waits = """from mes.line_copies c left join mes.decisions d on d.id=c.id where c.state=? or (c.state=? and
+               case when json_valid(d.body) then json_extract(d.body,'$.verdict')='재검' end)"""
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None, None
     with decision_records.connection(directory) as db:
         pending = db.execute("select count(*) from mes.carry_pending").fetchone()[0]
-        count = db.execute("select count(*) from mes.line_copies where state=?", (WITHDRAWN,)).fetchone()[0]
-        rows = db.execute("""select c.id,c.reason,c.at,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId'),
-                                    json_extract(d.body,'$.fieldImageAvailable'),json_extract(d.body,'$.photoHash')
-                             from mes.line_copies c left join mes.decisions d on d.id=c.id
-                             where c.state=? order by c.at desc, c.id limit ?""", (WITHDRAWN, SHOWN)).fetchall() if count else []
+        count = db.execute(f"select count(*) {waits}", (WITHDRAWN, SETTLED)).fetchone()[0]
+        rows = db.execute(f"""select c.id,c.reason,c.at,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId'),
+                                     json_extract(d.body,'$.fieldImageAvailable'),json_extract(d.body,'$.photoHash')
+                              {waits} order by c.at desc, c.id limit ?""", (WITHDRAWN, SETTLED, SHOWN)).fetchall() if count else []
         photos = which_kept(db, [row[-1] for row in rows])  # the mark on the record does not say that it is there now
     lines = dict(count=count, items=[
         dict(decisionId=identifier, reason=reason, at=at, name=name, reviewable=bool(marked) and digest in photos,

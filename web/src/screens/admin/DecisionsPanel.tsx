@@ -522,7 +522,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
       </div>
       <p>
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
-        {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
+        {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
       </p>
       <RecordedVerdict row={d} />
       {d.partCheck && (
@@ -602,7 +602,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
         <RecordedVerdict row={d} reason={false} />
         {d.secondCheck && (
           <div>
-            <b>{secondCheckText(d.secondCheck)}</b>
+            <b>{secondCheckText(d.secondCheck, d.secondOpinionBasis)}</b>
           </div>
         )}
         {d.partCheck && (

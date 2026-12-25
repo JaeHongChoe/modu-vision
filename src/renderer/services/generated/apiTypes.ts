@@ -1038,12 +1038,12 @@ export type DecisionRecord = {
   time: string;
   project: string;
   source: "api" | "watch" | "run";
-  modelId: string;
-  modelVersion: string | null;
+  modelId?: string | null;
+  modelVersion?: string | null;
   modelDisplayName?: string | null;
-  policy: { [key: string]: unknown } | null;
-  policyVersion: string | null;
-  photoHash: string | null;
+  policy?: { [key: string]: unknown } | null;
+  policyVersion?: string | null;
+  photoHash?: string | null;
   reservedHoldout?: boolean | null;
   reservedTraining?: boolean | null;
   name: string;
@@ -1053,6 +1053,7 @@ export type DecisionRecord = {
   regions: Array<{ [key: string]: unknown }>;
   overrideHistory: Array<{ [key: string]: unknown }>;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
+  secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   partCheck?: PartCheck | null;
@@ -2689,6 +2690,7 @@ export type LineConfirmed = {
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
+  revision: number;
   notStored?: Array<string>;
 };
 
@@ -4159,6 +4161,7 @@ export type ReviewItem = {
   partId?: string | null;
   photoAvailable?: boolean | null;
   photoUnreadable?: boolean | null;
+  secondCheckOn?: boolean | null;
   automaticResult?: "합격" | "불합격" | "재검" | null;
   reasonText?: string | null;
   originalNote?: string | null;
@@ -4218,6 +4221,7 @@ export type ReviewRow = {
 export type ReviewSettingsView = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
   missRateTarget?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;
 };
@@ -4393,6 +4397,7 @@ export type SessionReuse = {
 export type Settings = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
+  partCheckAllowed?: boolean | null;
 };
 
 export type SettingsRequest = {

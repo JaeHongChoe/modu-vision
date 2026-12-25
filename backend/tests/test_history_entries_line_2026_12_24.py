@@ -12,6 +12,8 @@ import httpx
 import pytest
 
 from backend.api.v2 import carried, decision_records, history_entries, store
+from backend.tests.photo_shown import keep_line_photo, look_line
+from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
@@ -23,7 +25,7 @@ from backend.tests.test_team_server import team  # noqa: F401
 
 LINE = "line-pass"
 ENTRY = ("revision", "event", "previous", "decision", "actor", "at", "act", "opinion", "secondCheck", "firstReviewer", "reason",
-         "partChecked", "photoUnreadable", "note", "visibleMs", "restored")
+         "partChecked", "photoUnreadable", "note", "visibleMs", "restored", "firstOpinionHidden")
 ACT = ("kind", "target", "verdict", "via", "pending", "confirms", "held", "sampleUnreadable")
 KEYS = (*ENTRY, *(f"act.{name}" for name in ACT))
 FEW = "only some entries have it, so there is nothing to miss"
@@ -45,6 +47,7 @@ TAKEN = {
     "note": {ABSENT: FEW, **dict.fromkeys(("nothing", "a blank", *TEXTS), "a person's own words")},
     "visibleMs": {ABSENT: FEW, **dict.fromkeys(("0", "2^80"), "how long the photo was shown: no verdict rests on it")},
     "restored": {ABSENT: FEW},
+    "firstOpinionHidden": {ABSENT: FEW, **dict.fromkeys(("true", "false"), "it is shown, and no verdict rests on it")},
     "act.target": {ABSENT: "an undo that names nothing takes nothing back", "null": "the same"},
     "act.via": {ABSENT: FEW},
     "act.pending": {ABSENT: FEW, "true": "a decision that waits for a second person", "false": "one that does not"},
@@ -55,13 +58,17 @@ TAKEN = {
 
 
 def act_on(person, url, index, verdict):
-    def answered(**stated):
+    """As the screen: the photo is shown when one was kept, and the statement about the part is sent only when it is asked for."""
+    def put(**stated):
         return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated))
 
-    answer = answered(**(dict(partChecked=True, note="checked") if verdict == "OK" else {}))
-    if answer.status_code == 422 and answer.json()["code"] == "part_check_not_available":
-        answer = answered()   # there is a photo to decide on, and then no statement about the part is taken
-    answer.raise_for_status()
+    if verdict == "OK":
+        base, record = url.split("/line-decisions/")
+        look_line(person, base, record.split("/")[0])
+    said = put()
+    if said.status_code == 422 and said.json()["code"] == "part_check_required":
+        said = put(partChecked=True, note="checked")
+    said.raise_for_status()
 
 
 SETTLE = ("settlement", "settle")
@@ -95,6 +102,8 @@ def tell(plant, url, setting, steps, each=lambda: None):  # noqa: F811
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 
     percent(plant.manager, plant.base, setting)
+    if setting:   # the second person agrees on the photo only (``shown.require``)
+        keep_line_photo(plant.project, LINE, png(dot=0))
     for who, said in steps:
         index = len(stored(plant.project, LINE)["overrideHistory"])
         if said == "settle":
