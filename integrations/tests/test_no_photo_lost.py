@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
 import time
 from types import SimpleNamespace
 
@@ -13,11 +14,14 @@ import pytest
 
 import collector
 import gateway
-from line_platform import with_run
+from line_platform import run_of, with_run
 from linesim import InferenceStub
 from modu_line import Client, Decision
 import mqtt_output
+from proven_gateway import proven  # noqa: F401 (stand-in for capture evidence)
 import refusals
+from test_collector import on_windows, Reader
+from test_crosscheck_line_2026_12_22 import camera_at
 from test_review_mqtt_code_2026_12_19 import Link, config, passed, rows, settings, until
 
 
@@ -113,6 +117,53 @@ def test_a_photo_no_part_can_claim_is_inspected_and_its_reject_is_told(tmp_path,
     assert (message["partId"], message["reasons"][0], message["decisionId"]) == (None, "unattributed_photo", apart[0]["decision"])
     assert "run-0-9" in message["cycle"] if case == "before the start" else message["cycle"]
     assert not list((tmp_path / "unattributed").iterdir()) and inspect.waiting()["unattributed"] == 0
+
+
+@on_windows
+@pytest.mark.parametrize("stays", [False, True], ids=["let go", "held"])
+def test_a_photo_another_program_holds_costs_that_part_only(tmp_path, server, inspector, proven, monkeypatch, stays):
+    """The virus scanner or a backup reads the photo of part 1 at the moment it gets its name. The model passes
+    everything, and a stand-in proves every photo: whatever is no pass here is none because of the reader."""
+    camera, source = camera_at(tmp_path, delay=.004)
+    inspect, health, results = inspector(), gateway.Health(None, "modbus-server"), []
+    reader = Reader(monkeypatch, tmp_path, stays)
+    end = threading.Event()
+    worker = threading.Thread(target=camera.run, args=(end,), daemon=True)
+
+    async def run():
+        link = Link()
+        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, deadline=1), inspect, health=health))
+        worker.start()
+        try:
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            for part in (1, 2):
+                link.seq = part
+                await until(lambda: link.words[:2] == [part, 1])
+                source.shot(time.monotonic() + .02, jpeg=frame(part, "pass"))
+                await until(lambda: link.words[:2] == [part, 0] and link.words[2])
+                results.append(link.words[2])
+                assert worker.is_alive()
+                link.take()
+                link.seq = 0
+                await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            await until(lambda: len([r for r in server.records if r["frame_part"] == "1"]) == 1)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    try:
+        asyncio.run(run())
+    finally:
+        reader.close()
+        end.set()
+        worker.join(5)
+    assert reader.refused and results == ([3, 1] if stays else [1, 1])
+    [record] = [r for r in server.records if r["frame_part"] == "1"]
+    apart = [path for path in reader.renamed if path.parent.name == "unattributed" and run_of(path.name)]
+    if stays:   # nobody can say any more that it is of part 1: inspected apart, in its run
+        assert record["part"] is None and [run_of(path.name) for path in apart] == ["production"]
+    else:
+        assert record["part"] == "1" and not apart
 
 
 def test_a_photo_the_server_never_got_is_kept_and_inspected_later(tmp_path, server, inspector):

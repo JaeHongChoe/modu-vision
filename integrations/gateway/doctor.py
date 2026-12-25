@@ -582,6 +582,8 @@ def _camera_state(ctx, settings, path):
         detail = f"카메라 수집기가 동작 중입니다(사진 {status.get('frames', 0)}장, 전달 {status.get('delivered', 0)}건)."
         if status.get("trigger") in ("hardware", "software") and not status.get("clockVerified"):
             detail += " 카메라 시각 확인 전이므로 다음 부품 몇 개는 재검입니다(사유 camera_clock_unverified)."
+        if status.get("not_kept"):
+            detail += f" 부품을 알 수 없는 사진 {status['not_kept']}장을 보관하지 못했습니다. 수집기 로그를 확인하십시오."
         return "pass", detail
     values = ctx.camera_values
     if line_platform.WINDOWS:
