@@ -614,6 +614,16 @@ def test_an_upgrade_that_stops_before_the_switch_without_a_version_says_what_the
     assert done.stderr.splitlines()[-1] == "이전 버전이 실행 중인지 확인하지 못했습니다. 확인할 때까지 라인은 모든 부품을 재검으로 보내십시오."
 
 
+def test_a_stop_before_the_switch_names_the_version_it_asked_to_start(site):
+    """Nobody waits for the answer of the service, so only the request can be said."""
+    tool = site.release("backend/team_restore.py", "import sys\nif sys.argv[1:2] == ['backup']:\n    sys.exit('the archive cannot be written')\n"
+                        + site.source("backend/team_restore.py"))
+    done = site.upgrade(tool, MV_UPGRADE_START_WAIT="0")
+    assert done.returncode == 1 and site.head() == site.previous, (done.stdout, done.stderr)
+    assert done.stdout.splitlines()[-1] == f"이전 버전의 시작을 요청했습니다: {site.previous}"
+    assert "실행 중입니다" not in done.stdout
+
+
 def test_a_return_that_ends_before_the_exchange_starts_the_new_version_again(site, tmp_path):
     """The backup is there when it is asked about, and gone after the stop."""
     release, command = opened(site)

@@ -17,10 +17,11 @@ from backend.tests.output_copies import pytestmark, publish, site  # noqa: F401
 from backend.tests.test_return_copies_2026_12_24 import BESIDE, LEDGER, RUN, Return, ledger, name
 
 KNOWN, SINCE = (live.PASS, live.PASS), (live.PASS, None)
-AGAIN = ("되돌린 버전은 시작한 뒤 합격 폴더의 사본 {}장을 다시 확인합니다. 확인이 끝날 때까지는 화면에 재검으로 표시된 사진의 사본이 합격 "
-         "폴더에 남아 있을 수 있으므로, 그동안 합격 폴더만 보고 부품을 넘기지 마십시오.")
+AGAIN = ("되돌린 버전은 시작한 뒤 합격 폴더의 사본 {}장을 다시 확인해 화면에 재검으로 표시된 사진의 사본을 뺍니다. 뺄 사본 1,000장에 약 "
+         "4분이 걸립니다. 확인이 끝날 때까지는 화면에 재검으로 표시된 사진의 사본이 합격 폴더에 남아 있을 수 있으므로, 그동안 합격 폴더만 보고 부품을 "
+         "넘기지 마십시오.")
 NEVER = ("되돌린 버전은 합격 폴더의 사본을 다시 확인하지 않습니다. 화면에 재검으로 표시된 사진의 사본이 합격 폴더에 있으면 직접 "
-         "빼십시오.")
+         "빼십시오. 파일 이름을 화면의 사진과 대조하는 일을 마칠 때까지는 프로젝트의 합격 폴더 전체를 재검으로 취급하십시오.")
 
 
 def installed(site, monkeypatch, before, compares=True, **more):  # noqa: F811
@@ -48,7 +49,7 @@ def give_back(made):
     return rows, notes, [note.removeprefix("last ") for note in notes if note.startswith("last ")]
 
 
-def test_a_copy_that_the_kept_data_does_not_know_leaves_and_is_named(site, monkeypatch):  # noqa: F811
+def test_a_copy_that_the_kept_data_does_not_know_leaves_and_is_named(site, monkeypatch, capfd):  # noqa: F811
     made = installed(site, monkeypatch, {1: SINCE, 2: KNOWN, 3: SINCE})
     publish(site, live.REJECT, name(7))   # nobody knows this one either, and it is in no pass folder
     ledger(made.kept, {}, project="beside", run=BESIDE)
@@ -57,6 +58,9 @@ def test_a_copy_that_the_kept_data_does_not_know_leaves_and_is_named(site, monke
     publish(site, live.PASS, name(4, BESIDE))
     ledger(made.data, {4: KNOWN}, project="beside", run=BESIDE)
     rows, notes, last = give_back(made)
+    # deploy/upgrade shows the other output only when everything is put back.
+    assert capfd.readouterr().err.splitlines() == [
+        "합격 폴더에서 뺄 사본 3장을 옮깁니다. 서비스는 멈춰 있으며 1,000장에 약 2분이 걸립니다. 끝날 때까지 기다리십시오."]
     asked = "\n".join(undo.loss_text(rows))
     assert f"합격 폴더의 사본 3장을 뺍니다. {undo.NO_PASS['since']}" in asked and f"- {made.out}/{live.PASS}/{name(1)} → {live.REVIEW}" in asked
     assert [made.places(pid) for pid in (1, 2, 3, 7)] == [[live.REVIEW], [live.PASS], [live.REVIEW], [live.REJECT]]
@@ -117,16 +121,8 @@ def test_nothing_is_said_about_a_comparison_where_no_copy_is_left(site, monkeypa
     assert give_back(made)[2] == [] and names(made) is None
 
 
-@pytest.mark.parametrize("columns, row, table", [
-    ("pid integer, copied integer", (1, 1), "snapshots"),   # up to 2026-12-16
-    ("pid integer, copied integer, copiedLabel text", (1, 1, None), "snapshots"),
-    ("pid integer, copied integer, copiedLabel text", (1, 1, live.REVIEW), "snapshots"),
-    ("snapshot text, pid integer", ("", 1), "export_copies"),
-    ("snapshot text, pid integer, label text", ("", 1, live.REVIEW), "export_copies"),
-], ids=["no folder on record", "no folder said", "another folder", "a per-verdict copy", "a per-verdict copy elsewhere"])
-def test_a_copy_that_only_a_receipt_knows_is_known(site, monkeypatch, columns, row, table):  # noqa: F811
-    """A release without the list. A copy that is on no receipt is unknown there as well."""
-    made = installed(site, monkeypatch, {1: SINCE, 2: SINCE}, False)
+def only_a_receipt(made, columns, row, table, queue=None, state=live.MOVED):
+    """The kept data is of a release without the list. ``queue``: the first form of its queue, with one row in this table."""
     root = made.kept / "projects/sample/v2/inspections" / RUN
     root.mkdir(parents=True)
     with closing(sqlite3.connect(root / "run.sqlite")) as db, db:
@@ -134,5 +130,74 @@ def test_a_copy_that_only_a_receipt_knows_is_known(site, monkeypatch, columns, r
         db.execute(f"insert into {table} values({','.join('?' * len(row))})", row)
     with closing(sqlite3.connect(made.kept / LEDGER.format("sample"))) as db, db:
         db.execute("drop table copy_files")
+        db.execute("drop table live_copy_returns")
+        db.execute("create table live_copy_returns(run text, pid integer, name text, state text, primary key(run, pid))")
+        db.execute("create table export_copy_returns(run text, pid integer, snapshot text, name text, state text, primary key(run, pid, snapshot))")
+        if queue:
+            db.execute(f"insert into {queue}(run,pid,name,state) values(?,1,?,?)", (RUN, name(1), state))
+
+
+WATCH = "pid integer, copied integer, copiedLabel text"
+
+
+@pytest.mark.parametrize("columns, row, table, ends", [
+    ("pid integer, copied integer", (1, 1), "snapshots", live.PASS),   # up to 2026-12-16
+    (WATCH, (1, 1, None), "snapshots", live.PASS),
+    (WATCH, (1, 1, live.PASS), "snapshots", live.PASS),
+    (WATCH, (1, 1, live.REVIEW), "snapshots", live.REVIEW),
+    (WATCH, (1, 1, live.REJECT), "snapshots", live.REJECT),
+    ("snapshot text, pid integer", ("", 1), "export_copies", live.PASS),
+    ("snapshot text, pid integer, label text", ("", 1, live.REVIEW), "export_copies", live.REVIEW),
+], ids=["no folder on record", "no folder said", "the pass folder", "another folder", "the reject folder", "a per-verdict copy",
+        "a per-verdict copy elsewhere"])
+def test_a_copy_that_only_a_receipt_knows_is_known(site, monkeypatch, columns, row, table, ends):  # noqa: F811
+    """A release without the list. A copy that is on no receipt is unknown there as well; one that the receipt has in another
+    folder goes there, because that release takes no copy out that it does not have in the pass folder (R269)."""
+    made = installed(site, monkeypatch, {1: SINCE, 2: SINCE}, False)
+    only_a_receipt(made, columns, row, table)
+    rows, _, _ = give_back(made)
+    assert (made.places(1), made.places(2)) == ([ends], [live.REVIEW]) and len(names(made)) == 1
+    said = f"합격 폴더의 사본 1장을 뺍니다. {undo.NO_PASS['elsewhere']}\n- {made.out}/{live.PASS}/{name(1)} → {ends}"
+    assert (said in "\n".join(undo.loss_text(rows))) == (ends != live.PASS)
+
+
+@pytest.mark.parametrize("state", [live.MOVED, live.MISSING])
+def test_a_copy_that_the_kept_queue_took_out_goes_to_the_review_folder(site, monkeypatch, state):  # noqa: F811
+    """Its receipt still says the pass folder, and that release never takes the copy out a second time."""
+    made = installed(site, monkeypatch, {1: SINCE, 2: SINCE}, False)
+    only_a_receipt(made, WATCH, (1, 1, live.PASS), "snapshots", "live_copy_returns", state)
+    rows, _, _ = give_back(made)
+    assert made.places(1) == [live.REVIEW] and len(names(made)) == 1   # the other one is the copy that nobody knows
+    assert undo.NO_PASS["elsewhere"] in "\n".join(undo.loss_text(rows))
+
+
+@pytest.mark.parametrize("queue, ends", [("export_copy_returns", live.REVIEW), (None, live.PASS)], ids=["taken out", "never taken out"])
+def test_a_per_verdict_copy_follows_its_own_queue(site, monkeypatch, queue, ends):  # noqa: F811
+    """The photo has a watch copy as well, and each of the two is asked about by itself."""
+    made, moment = installed(site, monkeypatch, {1: KNOWN}, False), "20261220-090000"
+    only_a_receipt(made, WATCH, (1, 1, live.PASS), "snapshots")
+    with closing(sqlite3.connect(made.kept / "projects/sample/v2/inspections" / RUN / "run.sqlite")) as db, db:
+        db.execute("create table export_copies(snapshot text, pid integer)")
+        db.execute("insert into export_copies values(?,1)", (moment,))
+    with closing(sqlite3.connect(made.kept / LEDGER.format("sample"))) as db, db:
+        if queue:
+            db.execute(f"insert into {queue} values(?,1,?,?,?)", (RUN, moment, name(1), live.MOVED))
+    with closing(sqlite3.connect(made.data / LEDGER.format("sample"))) as db, db:
+        db.execute("""insert into copy_files(run,pid,snapshot,folder,name,photo,label,published,at)
+                      values(?,1,?,'보관함',?,'image.jpg',?,1,'')""", (RUN, moment, name(1), live.PASS))
+    (made.out / moment).mkdir()
+    publish(site, f"{moment}/{live.PASS}", name(1))
     give_back(made)
-    assert (made.places(1), made.places(2)) == ([live.PASS], [live.REVIEW]) and len(names(made)) == 1
+    assert made.places(1) == [live.PASS] and names(made) is None
+    assert [folder for folder in live.FOLDERS if (made.out / moment / folder / name(1)).exists()] == [ends]
+
+
+def test_a_line_break_in_a_name_makes_no_second_line(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("backend.tests.test_return_copies_2026_12_24.name", lambda pid, run=RUN: f"{run}-{pid}-a\nb.jpg")
+    made = installed(site, monkeypatch, {1: SINCE})
+    _, notes, _ = give_back(made)
+    file = f"{RUN}-1-a\nb.jpg"
+    assert (made.out / live.REVIEW / file).is_file()
+    clean = file.replace("\n", "?")
+    assert names(made) == [f"sample\t{made.out}/{live.PASS}/{clean}\t{live.REVIEW}/{clean}"]
+    assert f"- {made.out}/{live.PASS}/{clean} → {live.REVIEW}/{clean}" in "\n".join(notes)

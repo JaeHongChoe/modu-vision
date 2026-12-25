@@ -806,6 +806,8 @@ NO_PASS = {
     "damaged": "되돌릴 판정 기록 파일이 손상되어 합격인지 확인할 수 없는 사진입니다.",
     # A pass there, but no version looks at a file again that the kept data does not know, also not at a later reject.
     "since": "이전 데이터에도 합격인 사진이지만, 업그레이드 이후에 만들어져 이전 버전의 기록에 없는 사본입니다.",
+    # The same for one that it had taken out, or never put in: a version does not look there for a copy to take out.
+    "elsewhere": f"이전 데이터에도 합격인 사진이지만, 이전 버전의 기록에는 사본이 {PASS} 폴더에 없습니다.",
 }
 # The versions up to 2026-12-21 show a pass that waits for its second person as a pass. This name in this file tells them
 # from the later ones.
@@ -815,6 +817,9 @@ HOLDS = "unconfirmed_passes", "backend/api/v2/review_claims.py"
 WEIGHS = "defects_that_count", "backend/api/v2/verdicts.py"
 # A version with this name compares every copy on its list with its record after a start (2026-12-23).
 COMPARES = "_compare_due", "backend/api/v2/live_copies.py"
+# Minutes for 1,000 copies, measured on the development server (docs/deploy.md): the moves of a return, and those of a
+# version that compares its copies after its start.
+MOVES, COMPARED = 2, 4
 
 
 def _outputs(data):
@@ -874,23 +879,31 @@ def _receipts(project, run):
 
 
 def _kept_folders(ledger, run):
-    """{(photo, folder of a per-verdict copy or ""): the folder the copy belongs in} by the list of the kept ledger. One
-    that still waited to be moved belongs where it was to go, or in the review folder when that is not on record. "": the
-    list has the copy and does not say where."""
+    """{(photo, folder of a per-verdict copy or ""): the folder the copy belongs in} by the list and the queue of the kept
+    ledger. One that still waited to be moved belongs where it was to go, or in the review folder when that is not on record.
+    "": the list has the copy and does not say where. Where the list does not name a folder, one that was moved lies where it
+    went. The first queues (2026-12-17 to 12-23) name no target: they moved into the review folder only, and never again a
+    copy that they had moved or had not found."""
     found = {}
     if ledger is None or not ledger.is_file():
         return found
     with _reading(ledger) as db:
         columns = {table: {row[1] for row in db.execute(f"pragma table_info({table})")}
-                   for table in ("copy_files", "live_copy_returns")}
+                   for table in ("copy_files", "live_copy_returns", "export_copy_returns")}
         if {"run", "pid", "snapshot", "label"} <= columns["copy_files"]:
             found = {(pid, snapshot or ""): label or "" for pid, snapshot, label in db.execute(
                 "select pid,snapshot,label from copy_files where run=?", (run,))}
-        if {"run", "pid", "publication", "state", "target"} <= columns["live_copy_returns"]:
-            for pid, snapshot, target in db.execute("""select pid,publication,target from live_copy_returns
-                                                       where run=? and state in ('pending','failed')""", (run,)):
-                if target or found.get((pid, snapshot or "")) == PASS:
-                    found[pid, snapshot or ""] = target or REVIEW
+        for table, name in (("live_copy_returns", "publication"), ("export_copy_returns", "snapshot")):
+            if not {"run", "pid", "state"} <= columns[table]:
+                continue
+            first = "target" not in columns[table]
+            for pid, snapshot, state, target in db.execute(
+                    f"""select pid,{name if name in columns[table] else "''"},state,{"null" if first else "target"}
+                        from {table} where run=?""", (run,)):
+                key = pid, snapshot or ""
+                waits = state in ("pending", "failed") and (target or found.get(key) == PASS)
+                if waits or not found.get(key) and (first or state == "moved"):
+                    found[key] = target or REVIEW
     return found
 
 
@@ -1058,7 +1071,8 @@ def _copy_losses(ledger, ledger_before, earlier, state, outputs, add, broken=Non
     result of the photo, and so before any copy.) ``state``: the kept settings, or None when they cannot be read.
     ``broken``: what ``_broken`` says of the kept ledger. It is not trusted in part, neither for a pass nor for a reject:
     every copy goes to the review folder. So does a pass whose copy the kept data does not know, neither by its list nor by
-    a receipt: whatever is decided about the photo later, no version would move that file."""
+    a receipt: whatever is decided about the photo later, no version would move that file. For the same reason a copy that
+    the kept data has in another folder, by its list, its queue or a receipt, goes there."""
     def place(row):
         return row["folder"], row.get("snapshot") or "", row["name"]
     def damaged(why):
@@ -1081,14 +1095,17 @@ def _copy_losses(ledger, ledger_before, earlier, state, outputs, add, broken=Non
     for row in copies:
         run, photo, snapshot = row.get("run"), row.get("pid"), row.get("snapshot") or ""
         folders, verdicts, receipts = known.get(run, ({}, {}, {}))
-        folder = folders.get((photo, snapshot)) or (
-            PASS if receipts.get((snapshot, photo)) == PASS or place(row) in listed else None)
+        receipt = receipts.get((snapshot, photo))
+        folder = folders.get((photo, snapshot)) or (PASS if receipt == PASS or place(row) in listed else
+                                                    receipt if receipt in (REJECT, REVIEW) else None)
         unknown = not folder and (photo, snapshot) not in folders and (snapshot, photo) not in receipts
         verdict, why = verdicts.get(photo, (None, None))
         if (run, photo) in disputed:
             verdict, why = REVIEW, disputed[run, photo]
         if folder in (None, PASS):
             folder = verdict or (REVIEW if judged else folder) or REVIEW
+        elif verdict == PASS:
+            why = "elsewhere"
         if folder == PASS and unknown:
             folder, why = REVIEW, "since"
         if broken:
@@ -1100,7 +1117,7 @@ def _copy_losses(ledger, ledger_before, earlier, state, outputs, add, broken=Non
         # Told, and no reason against a return by itself: that one must not leave the line without a server.
         add(COPY, path, output=row["folder"], name=row.get("photo"), sure=row["sure"], told=True, run=run, pid=photo,
             snapshot=snapshot, file=row["name"], target=folder if folder in (REJECT, REVIEW) else REVIEW,
-            **({"noPass": why} if why and folder != REJECT else {}))
+            **({"noPass": why} if why and (folder != REJECT or why == "elsewhere") else {}))
 
 
 def _ask_copies(data, rows, note=None):
@@ -1118,9 +1135,13 @@ def _ask_copies(data, rows, note=None):
     rows = [row for row in rows if row["id"] not in done]
     if not rows:
         return done
-    if note and note.exists():
-        with note.open("a", encoding="utf-8") as stream:
-            stream.write("\n")
+    if note:
+        # On the error output: deploy/upgrade keeps the other one until everything is put back.
+        print(f"{PASS} 폴더에서 뺄 사본 {len(rows):,}장을 옮깁니다. 서비스는 멈춰 있으며 1,000장에 약 {MOVES}분이 걸립니다. 끝날 때까지 "
+              "기다리십시오.", file=sys.stderr, flush=True)
+        if note.exists():
+            with note.open("a", encoding="utf-8") as stream:
+                stream.write("\n")
     answer = _ask(ASK_COPIES, dict(rows=rows, outputs=_outputs(data)), str(data), "move" if note else "look", str(note or ""))
     if note:
         return read(note.read_text(encoding="utf-8")) if note.exists() else done
@@ -1142,7 +1163,7 @@ def _say_what_is_shown(facts, rows):
     known = {}
     for row in rows:
         why = row.get("noPass")
-        if why in (None, "damaged", "since"):   # "since": nothing is held against the photo itself
+        if why in (None, "damaged", "since", "elsewhere"):   # the last two: nothing is held against the photo itself
             continue
         if why not in known:
             known[why] = why == "repeats" or (_without(facts, WEIGHS) or None if why == "defect" else _without(facts, HOLDS))
@@ -1165,9 +1186,11 @@ def after_start(data, rows):
     shown = f"화면에 {REVIEW}으로 표시된 사진의 사본이 {PASS} 폴더에"
     return [*(["되돌린 버전이 사본을 다시 확인하는 버전인지 알 수 없으므로 다음 두 가지를 모두 적습니다."] if never is None else []),
             *([] if never else [
-                f"되돌린 버전은 시작한 뒤 {PASS} 폴더의 사본 {stay:,}장을 다시 확인합니다. 확인이 끝날 때까지는 {shown} 남아 있을 수 "
-                f"있으므로, 그동안 {PASS} 폴더만 보고 부품을 넘기지 마십시오."]),
-            *([f"되돌린 버전은 {PASS} 폴더의 사본을 다시 확인하지 않습니다. {shown} 있으면 직접 빼십시오."] if never is not False else [])]
+                f"되돌린 버전은 시작한 뒤 {PASS} 폴더의 사본 {stay:,}장을 다시 확인해 화면에 {REVIEW}으로 표시된 사진의 사본을 뺍니다. 뺄 사본 "
+                f"1,000장에 약 {COMPARED}분이 걸립니다. 확인이 끝날 때까지는 {shown} 남아 있을 수 있으므로, 그동안 {PASS} 폴더만 보고 부품을 "
+                "넘기지 마십시오."]),
+            *([f"되돌린 버전은 {PASS} 폴더의 사본을 다시 확인하지 않습니다. {shown} 있으면 직접 빼십시오. 파일 이름을 화면의 사진과 대조하는 "
+               f"일을 마칠 때까지는 프로젝트의 {PASS} 폴더 전체를 {REVIEW}으로 취급하십시오."] if never is not False else [])]
 
 
 def _look_at_copies(data, rows):
@@ -1334,9 +1357,10 @@ def _copy_text(rows, most=None, done=False):
           "라인 입력을 열기 전에 빼십시오.",
           lambda row: ("" if row["sure"] else " (옮기던 중이어서 다른 판정 폴더에 있을 수 있음)") + f" · {_why(row['stays'])}")
     named(gone, f"목록에 있는 사본 {{:,}}장이 {PASS} 폴더에 없습니다. {{}} 이미 가져갔을 수 있으므로 해당 부품을 찾아 확인하십시오.",
-          lambda row: f" · {_why(row['stays'])}" + (f": {row['other']}" if row.get("other") else "") if row["stays"] != "gone" else "")
+          lambda row: "" if row["stays"] == "gone" else f" · {_why(row['stays'])}" + (
+              f": {upgrade_changes.plain(row['other'], 4096)}" if row.get("other") else ""))
     named(moves, f"{'되돌리면서' if done else '되돌리면'} {PASS} 폴더의 사본 {{:,}}장을 {'뺐습니다' if done else '뺍니다'}. {{}}",
-          lambda row: f" → {row.get('put') or row['target']}")
+          lambda row: f" → {upgrade_changes.plain(row.get('put') or row['target'], 4096)}")
     shown = [row for row in moves if row.get("shown", False) is not False]
     if shown:
         reasons = {row["noPass"] if row["noPass"] in ("repeats", "defect") else "alone" for row in shown}
@@ -1368,7 +1392,8 @@ def _new_copies(rows, again):
     for row in copies:
         counts[row["projectName"]] = counts.get(row["projectName"], 0) + 1
     path.touch(mode=0o600)
-    path.write_text("".join(f"{upgrade_changes.plain(row['projectName'])}\t{upgrade_changes.plain(row['id'], 4096)}\t{row['put']}\n"
+    path.write_text("".join(f"{upgrade_changes.plain(row['projectName'])}\t{upgrade_changes.plain(row['id'], 4096)}"
+                            f"\t{upgrade_changes.plain(row['put'], 4096)}\n"
                             for row in copies), encoding="utf-8")
     named = ", ".join(f"{upgrade_changes.plain(name)} {count:,}장" for name, count in counts.items())
     return (f"업그레이드 이후에 만들어진 사본 {len(copies):,}장은 이전 버전의 기록에 없어 {REVIEW} 폴더로 옮겼습니다({named}). "
