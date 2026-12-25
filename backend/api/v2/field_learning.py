@@ -399,6 +399,16 @@ def _record_unreadable(did):
                       details={"staleDecisionId": did})
 
 
+UNPROVEN = "사진이 해당 부품의 것임을 확인할 수 없어 학습이나 평가에 사용할 수 없습니다."
+
+
+def _require_proven(d):
+    """Nobody can say that this photo shows the part its record names (``verdicts.capture_unproven``): whatever a person
+    decided, it is no example of a good or of a defect. Asked when the record is read and again under the project's lock."""
+    if verdicts.capture_unproven(d):
+        raise ApiV2Error(409, verdicts.CAPTURE_UNPROVEN, UNPROVEN)
+
+
 def record(project, did, expected=None, *, require_revision=False):
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (did,)).fetchone()
@@ -407,6 +417,7 @@ def record(project, did, expected=None, *, require_revision=False):
     d = record_recovery.readable(row[0])
     if d is None:
         raise _record_unreadable(did)
+    _require_proven(d)
     if d["source"] == "api":
         return _line_record(project, d, expected, require_revision)
     decision_records.restore_sorting(d, store.v2_dir(project), {})
@@ -606,6 +617,7 @@ def _require_unchanged(project, d, photo, state):
         now = record_recovery.readable(row[0]) if row else {}
         if now is None:
             raise _record_unreadable(d["decisionId"])
+        _require_proven(now)
         if (any(now.get(key) != d.get(key) for key in ("verdict", "humanVerdict", "lineSecondCheck"))
                 or len(now.get("overrideHistory") or []) != len(d.get("overrideHistory") or [])):
             raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.",
@@ -673,6 +685,7 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
         for row in rows[:limit]:
             if row.get("photoHash") in unreadable:
                 originals[row["decisionId"]] = line_originals.checked(project, db, row, originals[row["decisionId"]])
+    unproven = {row["decisionId"] for row in rows[:limit] if verdicts.capture_unproven(row)}
     with photo_pages.connection(project) as db:
         db.execute("BEGIN")
         state, _ = photo_pages.metadata(db)
@@ -685,8 +698,9 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
     page = decision_records.decision_response(request, project, rows, limit, "json")
     return dict(nextCursor=page["nextCursor"], items=[
         dict(decision=row, originalAvailable=(originals[row["decisionId"]].state == "kept"
-                                              and originals[row["decisionId"]].reason is None),
-             originalReason=originals[row["decisionId"]].message,
+                                              and originals[row["decisionId"]].reason is None
+                                              and row["decisionId"] not in unproven),
+             originalReason=UNPROVEN if row["decisionId"] in unproven else originals[row["decisionId"]].message,
              holdoutReason=None if parts.get(row.get("photoHash")) else UNNUMBERED) for row in page["items"]])
 
 

@@ -10,6 +10,7 @@ from backend.api.v2 import decision_records, field_evidence, line_inference, sto
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
+from backend.tests.test_field_evidence import confirm as found_defective, inspect
 from backend.tests.test_line_answers_2026_12_22 import notices, outputs, receiver, sender, vote  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
     check, infer, line_key, must, own_pass, recorded,
@@ -221,3 +222,47 @@ def test_a_device_that_reports_an_unproven_photo_of_a_recheck_is_remembered(send
     confirm(api, base, answer, "OK")
     again = infer("part").raise_for_status().json()
     check((again["verdict"], *outputs(api, base, answer["decisionId"])) == ("재검",) * 3, again["reasons"])
+
+
+def as_defined(project, record):
+    """The stored count, which must be what a count of all the records gives."""
+    counted = evidence(project, record)
+    counted.pop("_otherStops", None)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        check(counted == field_evidence._recount(db, record["fieldAssignment"]["key"], None), counted)
+    return counted
+
+
+@pytest.mark.parametrize("says", ["a resend", "the device"])
+def test_a_reject_is_counted_anew_when_its_photo_turns_out_to_be_unproven(sender, monkeypatch, says):  # noqa: F811
+    """It was a miss of the pass. Of a photo that may show another part it is a miss in the count as well, at once."""
+    api, base, project, infer, undelivered = sender
+    with monkeypatch.context() as patch:
+        patch.setattr(line_inference.line_stops, "waiting", lambda *_: True)
+        answer = infer("part").raise_for_status().json()
+    confirm(api, base, answer, "NG")
+    record = recorded(project, answer)
+    must((as_defined(project, record)["missed"], as_defined(project, record)["observedPassMiss"]) == (0, True))
+    if says == "a resend":
+        infer("part", capture="unproven").raise_for_status()
+    else:
+        undelivered("part", answer["decisionId"], "capture_unproven").raise_for_status()
+    must(recorded(project, answer)["capture"] == "unproven")
+    check(as_defined(project, record)["missed"] == 1, "the count did not hear of it")
+
+
+def test_a_pass_that_left_waits_for_nobody_in_the_count(sender):  # noqa: F811
+    """Until it was handed over its record was a re-check that waits for a person."""
+    _, _, project, infer, _ = sender
+    answer = infer("part").raise_for_status().json()
+    record = recorded(project, answer)
+    must((record["verdict"], record["answerState"]) == ("합격", "confirmed"), record["verdict"])
+    caught = as_defined(project, record)["caught"]
+    # Found defects count only as far as no earlier part waits. So a defect caught on a later part shows whether the count
+    # still takes the part that left for one that waits.
+    with decision_records.connection(store.v2_dir(project)) as db:
+        later = inspect(db, dict(record["fieldAssignment"]["config"], percent=100), "later", group="later", score=.9)
+        must(later["fieldAssignment"]["stream"] == "audit" and not later["fieldAssignment"]["wouldPass"])
+        found_defective(db, later, "NG")
+    counted = as_defined(project, record)
+    check((counted["caught"], counted.get("waitingForReview")) == (caught + 1, None), counted)

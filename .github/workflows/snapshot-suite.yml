@@ -198,7 +198,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_zz_loop_1.py' 'backend/tests/test_zz_loop_2.py' 'backend/tests/test_zz_loop_3.py' 'backend/tests/test_backup_holds_what_it_lists_2026_12_25.py' 'backend/tests/test_model_identity_after_a_move_2026_12_24.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_unmatched_records_2026_12_23.py' 'backend/tests/test_line_capture_evidence.py' 'backend/tests/test_line_originals.py' 'backend/tests/test_line_originals_ledger.py' 'backend/tests/test_kept_line_photos.py' 'backend/tests/test_line_photo_parts.py' 'backend/tests/test_v2_field_learning.py' 'backend/tests/test_field_learning_stops.py' 'backend/tests/test_crosscheck_lineorig_2026_12_22.py' 'backend/tests/test_crosscheck_lineorig_round2_2026_12_22.py' 'backend/tests/test_line_capture_2026_12_22.py' 'backend/tests/test_line_commissioning.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_field_tally_2026_12_24.py' 'backend/tests/test_crosscheck_line_server_2026_12_22.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_service_s1_10_types.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true

@@ -3,6 +3,8 @@
 Each test runs the real gateway process, a loopback PLC of one protocol (through a TCP fault
 proxy), a camera that answers the gateway's armed token, and an inference stub whose verdict
 comes from the frame. The ladder consumes results as the manual tells the PLC programmer to.
+No camera gives capture evidence yet, so the product passes no part at all (test_no_pass.py). These tests
+give the gateway a stand-in for it (proven_gateway.py): they check everything else a pass depends on.
 audit() checks every pass and reject the ladder consumed against the stub's records. Each
 test also checks that the line recovers, so a broken line cannot pass by producing nothing.
 The test names are the cells of the table in docs/rebuild/line-connection-2026-12-14.md.
@@ -35,7 +37,7 @@ def expected(seq, overrides=None):
 
 def run(mode, tmp_path, body, *, overrides=None, **kw):
     async def main():
-        async with Line(mode, tmp_path, plan=standard_plan(overrides), **kw) as line:
+        async with Line(mode, tmp_path, plan=standard_plan(overrides), proven=True, **kw) as line:
             await line.warm()
             await body(line)
             wrong = audit(line.ladder.outputs, line.stub, line.camera)
@@ -252,7 +254,7 @@ def test_reused_number_needs_its_own_new_frame(mode, tmp_path):
         return ("reject" if seq % PLAN_REJECT_EVERY == 0 else "pass"), "now"
 
     async def main():
-        async with Line(mode, tmp_path, plan=plan) as line:
+        async with Line(mode, tmp_path, plan=plan, proven=True) as line:
             await line.warm()
             first = await line.ladder.cycle(7)
             second = await line.ladder.cycle(7)
