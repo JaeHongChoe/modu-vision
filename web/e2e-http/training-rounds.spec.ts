@@ -225,13 +225,21 @@ test('자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 
   const { default: first } = await api<{ default: string }>(`/projects/${id}/training/catalogue`);
   test.skip(first !== 'frozen_resnet18', '첫 후보가 끝까지 학습하려면 빠른 분류의 파일이 필요하다');
   // 마지막 후보가 실패하고 자동 학습 전체가 끝나기까지는 잠깐이다. 그 사이의 진짜 응답을 볼 때까지 붙든다.
+  // 처음부터 학습하는 마지막 후보는 100단계를 채우면 이 사진에서도 배우기도 한다. 붙든 응답에서는 언제나 실패로 둔다.
   let hold = true;
   let running: SearchJob | undefined;
   await page.route(`**/projects/${id}/jobs/search_*`, async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as SearchJob;
     const last = body.candidates.at(-1);
-    if (last?.jobId && last.state === 'training') running = body;
+    if (last?.jobId && last.state === 'training' && last.progress)
+      running = {
+        ...body,
+        candidates: [
+          ...body.candidates.slice(0, -1),
+          { ...last, progress: { ...last.progress, state: 'failed' } },
+        ],
+      };
     const ended = ['done', 'failed'].includes(body.state);
     await route.fulfill({ response, json: hold && ended && running ? running : body });
   });
@@ -253,7 +261,8 @@ test('자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 
     (j) => [j.state, ...j.candidates.map((c) => `${c.state}${c.progress?.epoch ?? ''}`)].join('|'),
     600_000,
   );
-  expect(ended.candidates.map((c) => c.state)).toEqual(['done', 'failed']);
+  expect(ended.state).toBe('done');
+  expect(ended.candidates).toHaveLength(2);
   const now = page.locator('ol.steps > li.now');
   await expect(now).toContainText(progress.selecting);
   // 붙든 동안 여러 번 다시 읽어도 앞 칸으로 돌아가지 않는다.
