@@ -269,9 +269,13 @@ details.prelabel-panel > summary {
   resize: vertical;
   min-width: 0;
 }
-.line-key-input {
+/* 여러 줄을 적는 칸은 적은 만큼 높아진다. 칸 안에서 따로 굴리지 않는다. */
+.line-key-input,
+#alert-mail-recipients {
   field-sizing: content;
-  max-height: 8em;
+}
+#alert-mail-recipients {
+  min-height: 6em;
 }
 .line-key-name {
   flex: 1 1 260px;
@@ -322,14 +326,26 @@ details.prelabel-panel > summary {
   gap: var(--s-3);
   flex-wrap: wrap;
 }
-.decision-fields label.row {
-  flex-wrap: nowrap;
+/* 결정 기록: 기간·검색·판정을 한 줄에 놓는다. 좁으면 기간 묶음과 검색 묶음이 통째로, 더 좁으면 칸 하나씩 내려간다. */
+.decision-fields,
+.decision-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-3);
+}
+.decision-fields {
+  column-gap: var(--s-6);
+}
+.decision-fields label {
+  display: grid;
+  gap: var(--s-1);
 }
 .decision-fields .input {
   height: 40px;
 }
 .decision-fields .day-input {
-  width: 11em;
+  width: 8.5em;
 }
 .decision-fields select.input {
   width: auto;
@@ -550,6 +566,9 @@ details.prelabel-panel > summary {
 }
 .region-rule.sel {
   border-color: var(--accent);
+}
+.reading-result #tr-title {
+  scroll-margin-top: calc(var(--header-h) + var(--s-4));
 }
 .read-preview {
   max-width: 480px;
@@ -1094,16 +1113,17 @@ details.prelabel-panel > summary {
 /* 긴 서버 경로와 폴더 이름이 상태와 작업 열을 밀어내지 않게 한다. */
 .folder-table {
   table-layout: fixed;
-  min-width: 46rem;
+  min-width: 40rem;
 }
 .folder-table thead th:first-child {
   width: 25%;
 }
 .folder-table thead th:nth-child(4) {
-  width: 17%;
+  width: 19%;
 }
+/* 단추 글자가 줄바꿈하지 않으므로 가장 긴 단추 '복사 폴더 확인'이 들어갈 폭을 둔다. */
 .folder-table thead th:last-child {
-  width: 7rem;
+  width: 9rem;
 }
 .folder-table tr:has(th[scope='row']:focus) {
   background: var(--accent-soft);
@@ -1123,6 +1143,10 @@ details.prelabel-panel > summary {
 }
 .modal .folder-path {
   display: block;
+}
+.withdrawn-copies {
+  max-height: 20rem;
+  overflow-y: auto;
 }
 .folder-roots {
   margin: var(--s-1) 0 0;
@@ -1145,4 +1169,40 @@ details.prelabel-panel > summary {
 .folder-edit .input {
   min-width: 0;
   width: 100%;
+}
+/* 기간 안내와 검색 안내는 한 줄에 둔다. 검색 안내를 펼치면 아래 줄 전체를 쓴다. */
+.decision-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-6);
+}
+.decision-notes details[open] {
+  flex-basis: 100%;
+}
+/* 오늘 검사: 운영 검사와 비운영 검사를 나란히 둔다. 칸이 늘어도 한 줄을 지키고, 좁은 화면은 두 열 그대로다. */
+@media (min-width: 861px) {
+  .stat-row.op-stats.with-trial {
+    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  }
+}
+/* 운영 현황의 알림 묶음과 상태 칸: 관리 요약에서 바로 열 때 고정된 머리 아래에 보인다. */
+.op-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.op-notices:empty {
+  display: none;
+}
+.op-notices,
+#op-status {
+  scroll-margin-block-start: calc(var(--top-h, var(--header-h)) + var(--header-h) + var(--s-3));
+}
+/* 사람과 역할: 바꾼 결과와 되돌리기를 고른 칸 바로 아래에 둔다. */
+.role-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  margin-top: var(--s-1);
 }

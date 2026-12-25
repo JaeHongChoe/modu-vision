@@ -41,7 +41,7 @@ export function coverageLines(value: MailAttempt['coverage']): string[] {
 
 export const mail = {
   title: '메일 알림',
-  lead: '자동 불합격 중지, 검사 입력 중지, 예약 백업 실패·기한 초과, 저장 공간 부족, 운영 모델 지정 해제, 현장 판정 변화 감지를 메일로 보냅니다. 판정 결과는 메일로 보내지 않습니다.',
+  lead: '자동 불합격 중지, 검사 입력 중지, 카메라 멈춤 의심, 예약 백업 실패·기한 초과, 저장 공간 부족, 운영 모델 지정 해제, 현장 판정 변화 감지를 메일로 보냅니다. 판정 결과는 메일로 보내지 않습니다.',
   serverTitle: '메일 중계 서버',
   serverNote: '메일 중계 서버는 설치 관리자가 서비스 환경에서 정합니다.',
   serverMissing:
@@ -121,12 +121,18 @@ export const mail = {
   attemptLabel: (id: number, n: number) => `#${id} · ${n}번째 시도`,
   types: {
     input_stopped: '검사 입력 중지',
+    frozen_camera: '카메라 멈춤 의심',
     backup_failed: '예약 백업 실패',
     backup_overdue: '백업 기한 초과',
     low_disk_space: '저장 공간 부족',
     designation_removed: '운영 모델 지정 해제',
+    model_files_changed: '운영 모델 파일 변경',
     drift_alert: '현장 판정 변화 감지',
+    drift_watch: '사진 변화 감지',
     reject_suspended: '자동 불합격 중지',
+    pass_copy_missing: '거둔 합격의 사본 없음',
+    line_pass_withdrawn: '라인 합격의 근거 판정 변경',
+    passes_changed: '여러 기록의 합격 변경',
     test: '시험 메일',
   } as Record<string, string>,
   coverage: (value: MailAttempt['coverage']) => coverageLines(value).join(' · '),
@@ -153,6 +159,10 @@ export const mail = {
       recipients_refused: '중계 서버가 이번에 보낸 주소를 모두 거절했습니다',
       rejected: '중계 서버가 메일을 거절했습니다',
       not_configured: '메일 중계 서버가 설정되지 않았습니다',
+      recipients_unreadable:
+        '저장된 받을 주소를 읽을 수 없습니다. 메일 알림에서 주소를 다시 저장하십시오',
+      notice_unreadable:
+        '저장된 메일을 읽을 수 없어 대기열에서 뺐습니다. 운영 현황에서 확인하십시오',
       route_changed: '받을 주소가 바뀌어 시험 메일을 보내지 않았습니다. 현재 주소를 확인하십시오',
     };
     return `실패: ${reason[error ?? ''] ?? '보내지 못했습니다'}${code}`;

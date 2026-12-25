@@ -83,7 +83,9 @@ test('편집기: 회전 박스를 그리고 숫자·키보드·손잡이로 돌�
   await expect(page.getByText('첫 꼭짓점이 머리 쪽이라는 작성 규약을 확인했습니다')).toBeVisible();
   await page.keyboard.press('Escape');
   await openTool(page, '이름표 내보내기');
-  for (const name of ['DOTA로 내보내기', 'YOLO OBB로 내보내기', 'LabelMe(회전)로 내보내기'])
+  await expect(page.getByText(/LabelMe는 축 정렬 박스와 회전 박스를 함께/)).toBeVisible();
+  await expect(page.getByText(/DOTA와 YOLO OBB는 모든 박스가 회전 박스일 때만/)).toBeVisible();
+  for (const name of ['DOTA로 내보내기', 'YOLO OBB로 내보내기', 'LabelMe로 내보내기'])
     await expect(page.getByRole('button', { name })).toBeVisible();
 });
 
