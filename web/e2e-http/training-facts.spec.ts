@@ -274,9 +274,35 @@ async function sameAnswerElsewhere(
     await expect(page.getByText(inspectionText.reasons.pass_candidate_held!)).toHaveCount(0);
   }
 
-  const made = await call<{ id: string }>(`/projects/${id}/models/${model}/reports`, {
-    method: 'POST',
-  });
+  // 운영 모델의 보류를 설정 화면도 같은 까닭과 할 일로 말한다.
+  await page.goto(`/p/${id}/settings`);
+  const refused = page.getByText(`${evidence.summary.held[reason]} ${advice}`).first();
+  await atBothSizes(page, `settings-${reason}`, refused);
+  // 다시 학습할 때 후보가 하나인 까닭이 파일이면 학습 강도 대신 그 계획을 말한다 (R283).
+  const { singleReason } = await api<{ singleReason: string | null }>(
+    `/projects/${id}/training/estimate?speed=fast`,
+  );
+  if (singleReason === 'others_from_nothing') {
+    await page.goto(`/p/${id}/train`);
+    await atBothSizes(page, `again-${reason}`, page.getByText(trainText.onlyDefault.again));
+  }
+
+  const cover = await reportCover(page, id, `/projects/${id}/models/${model}/reports`);
+  await expect(cover).not.toContainText('30장');
+  await expect(cover).not.toContainText('충족 정도');
+  await expect(cover.locator('figure')).toHaveCount(1);
+  await atBothSizes(page, `report-${reason}`, cover.getByText('보류 사유'));
+  const why = (await cover.getByText('보류 사유').locator('..').innerText()).split('\n').at(-1)!;
+  // 현장 검사 보고서의 첫 쪽도 같은 까닭과 할 일을 말한다.
+  const runCover = await reportCover(page, id, `${inspection}/reports`);
+  await expect(runCover).toContainText(why);
+  await expect(runCover).not.toContainText('30장');
+  await atBothSizes(page, `run-report-${reason}`, runCover.getByText(why).first());
+}
+
+/** 보고서를 만들어 첫 쪽을 연다. */
+async function reportCover(page: Page, id: string, path: string) {
+  const made = await call<{ id: string }>(path, { method: 'POST' });
   const report = `/projects/${id}/report-jobs/${made.body.id}`;
   await expect
     .poll(async () => (await api<{ state: string }>(report)).state, { timeout: 120_000 })
@@ -284,10 +310,7 @@ async function sameAnswerElsewhere(
   await page.setContent(String((await call<string>(`${report}/html`)).body));
   const cover = page.locator('section.cover');
   await expect(cover).toContainText('보류 사유');
-  await expect(cover).not.toContainText('30장');
-  await expect(cover).not.toContainText('충족 정도');
-  await expect(cover.locator('figure')).toHaveCount(1);
-  await atBothSizes(page, `report-${reason}`, cover.getByText('보류 사유'));
+  return cover;
 }
 
 test('이름표가 셋인 모델의 결과 화면은 보류의 까닭으로 이름표 수를 말한다', async ({ page }) => {
