@@ -5,14 +5,13 @@ import os
 from pathlib import Path
 import shutil
 import tarfile
-import time
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend import team_restore
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import model_binding, store
+from backend.api.v2 import model_binding, model_timing, store
 from backend.engine import model_files
 from backend.tests.test_api_v2 import create, imported, png, train, wait
 
@@ -53,20 +52,17 @@ def installation(tmp_path_factory):
         pid = create(api, "자료 이전")
         imported(api, pid, per_label=6)
         model = train(api, pid)["modelId"]
+    # The end of a training starts a measurement of the model's time per photo in the background (thread "model-timing").
+    # It outlives the server's stop and still writes the catalogue in ``v2``, the training times and ``timing.json``. It
+    # is one thread, so work given to it now runs only after the measurement has ended.
+    model_timing._background.submit(lambda: None).result(timeout=300)
     project = opened(root, pid)
     with store.transaction(project) as state:
         state["activeModelId"] = model
     # The bytes, not a copy of the folder: the records inside name this place.
     kept = root.parent / "kept.tar"
-    for attempt in range(10):
-        try:
-            with tarfile.open(kept, "w") as tar:
-                tar.add(root, arcname=".")
-            break
-        except FileNotFoundError:   # the closed server's threads still end a transaction, and its journal goes
-            if attempt == 9:
-                raise
-            time.sleep(.2)
+    with tarfile.open(kept, "w") as tar:
+        tar.add(root, arcname=".")
     shutil.rmtree(root)
     return root, kept, pid, model
 
