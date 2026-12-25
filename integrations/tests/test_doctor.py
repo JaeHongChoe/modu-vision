@@ -323,7 +323,9 @@ def line_pc(tmp_path, pki, servers):
 
 def test_a_healthy_line_passes_every_check_and_never_prints_the_key(line_pc):
     site = line_pc.site
-    site.camera["camera"] = {"kind": "genicam", "producer": str(site.folder / "camera.cti"), "trigger": "hardware"}
+    producer = site.folder / "camera.cti"
+    producer.touch()   # Windows takes no camera program that is not there
+    site.camera["camera"] = {"kind": "genicam", "producer": str(producer), "trigger": "hardware"}
     site.collector(kind="genicam", trigger="hardware", timestamps=True, clockVerified=True)
     config, camera = site.write()
     env = {**os.environ, "PATH": f"{site.bin}{os.pathsep}{os.environ['PATH']}"}

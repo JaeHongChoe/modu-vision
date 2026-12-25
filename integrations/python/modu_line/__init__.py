@@ -78,24 +78,53 @@ class Client:
     def _within(self, seconds: float):
         """A connection that is cut after ``seconds``, however slowly the answer trickles in. A socket
         timeout alone starts again with every byte that arrives."""
-        conn = self._connection(seconds)
+        conn, end = self._connection(seconds), time.monotonic() + seconds
+        opened = None   # http.client lets go of the socket while the answer is still being read
 
         def cut():
             try:
-                (opened or conn.sock).shutdown(socket.SHUT_RDWR)
+                opened.shutdown(socket.SHUT_RDWR)
             except (AttributeError, OSError):
                 pass
-        opened = None
         timer = threading.Timer(seconds, cut)
         timer.daemon = True
         timer.start()
         try:
-            conn.connect()
-            opened = conn.sock   # http.client lets go of the socket while the answer is still being read
+            opened = conn.sock = self._connected(conn, end)
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("no connection in time")
+            opened.settimeout(left)
+            if self.url.scheme == "https":
+                opened = conn.sock = self.context.wrap_socket(opened, server_hostname=conn.host,
+                                                              do_handshake_on_connect=False)
+                opened.do_handshake()
             yield conn
         finally:
             timer.cancel()
             conn.close()
+
+    @staticmethod
+    def _connected(conn, end: float) -> socket.socket:
+        """A socket to the first address of the name that answers, all of them together until ``end``.
+        ``socket.create_connection`` gives each address the whole time: a name whose first address does not
+        answer (``localhost`` on Windows, where the server listens on IPv4 only) would double the call."""
+        addresses = socket.getaddrinfo(conn.host, conn.port, type=socket.SOCK_STREAM)
+        failure = None
+        for i, (family, kind, protocol, _, address) in enumerate(addresses):
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            sock = socket.socket(family, kind, protocol)
+            try:
+                sock.settimeout(left / (len(addresses) - i))
+                sock.connect(address)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                return sock
+            except OSError as error:
+                sock.close()
+                failure = error
+        raise failure or TimeoutError("no connection in time")
 
     def _connection(self, timeout: float | None = None):
         host, timeout = self.url.hostname or "", self.timeout if timeout is None else timeout
@@ -187,15 +216,16 @@ class Client:
             if stop is not None and stop.is_set():
                 return Decision.review("withdrawn")
             try:
-                extra = f"remainingMs={max(1, int(left * 1000))}"
-                query = extra if not self.url.query else self.url.query + "&" + extra
-                if part_id:
-                    query += "&partId=" + quote(part_id, safe="")
-                if capture:
-                    query += "&capture=" + quote(capture, safe="")
-                if self.commissioning:
-                    query += "&commissioningRun=" + self.commissioning
                 with self._within(left) as conn:
+                    # Told after the connection stands: that may have taken a part of the time.
+                    extra = f"remainingMs={max(1, int((end - time.monotonic()) * 1000))}"
+                    query = extra if not self.url.query else self.url.query + "&" + extra
+                    if part_id:
+                        query += "&partId=" + quote(part_id, safe="")
+                    if capture:
+                        query += "&capture=" + quote(capture, safe="")
+                    if self.commissioning:
+                        query += "&commissioningRun=" + self.commissioning
                     conn.request("POST", self.url.path + "?" + query, body, headers)
                     response = conn.getresponse()
                     status = response.status
