@@ -39,10 +39,10 @@ def expected(seq, overrides=None):
 
 def run(mode, tmp_path, body, *, overrides=None, plan=None, **kw):
     """The body on a fresh line. The timings are tight: a watchdog of 0.5 s and a part deadline of 1 s, where a line PC
-    has 2 s and 7 s. When the disk keeps the gateway's loop standing for longer, the line answers rechecks, as it
-    must. Such an attempt proves nothing about a normal part and is made again, at most three attempts in all, and only
-    when the witness inside its own gateway process saw the loop stand in a file operation (Windows only). Any other
-    failure, a wrong pass and a traceback fail at once."""
+    has 2 s and 7 s. When the disk keeps the gateway's loop standing for longer, or keeps the part's record, the line
+    answers rechecks, as it must. Such an attempt proves nothing about a normal part and is made again, at most three
+    attempts in all, and only on evidence from its own gateway process (Line.stood). Any other failure, a wrong pass
+    and a traceback fail at once."""
     async def attempt(folder, last):
         async with Line(mode, folder, plan=plan or standard_plan(overrides), proven=True, **kw) as line:
             try:

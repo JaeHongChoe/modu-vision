@@ -6,6 +6,7 @@ from pathlib import Path, PureWindowsPath
 import queue
 import socket
 import subprocess
+import time
 import threading
 from types import SimpleNamespace
 
@@ -17,7 +18,7 @@ import gateway
 import line_platform as platform
 import sources
 import windows_service as host
-from linesim import HeldTrigger
+from linesim import HeldTrigger, shared_for_reading
 from modu_line import Decision
 
 native = pytest.mark.skipif(os.name != "nt", reason="requires Windows")
@@ -278,6 +279,45 @@ def test_a_refusal_that_is_no_collision_fails_at_once(tmp_path):
     with pytest.raises(FileNotFoundError):
         platform.replace_file(tmp_path / "missing", tmp_path / "armed.json")
     assert time.monotonic() - begun < platform.LOCK_SECONDS
+
+
+def test_a_lock_file_that_cannot_be_opened_for_another_reason_is_an_error(tmp_path):
+    with pytest.raises(FileNotFoundError), platform.spool_lock(tmp_path / "missing", .1):
+        pass
+
+
+@native
+def test_a_lock_file_without_the_right_to_write_is_an_error_at_once(tmp_path):
+    lock = tmp_path / platform.SPOOL_LOCK
+    lock.touch()
+    lock.chmod(0o400)   # write-protected: Windows error 5, where a file in use is 32
+    try:
+        begun = time.monotonic()
+        with pytest.raises(PermissionError) as refused, platform.spool_lock(tmp_path, 5):
+            pass
+        assert time.monotonic() - begun < 2 and not platform.sharing_error(refused.value)
+        with shared_for_reading(lock), pytest.raises(PermissionError), platform.spool_lock(tmp_path, 5):
+            pass   # in use as well: the missing right comes first
+    finally:
+        lock.chmod(0o600)
+
+
+@native
+def test_a_lock_file_in_use_is_a_lock_not_obtained(tmp_path):
+    lock = tmp_path / platform.SPOOL_LOCK
+    lock.touch()
+    with shared_for_reading(lock):
+        begun = time.monotonic()
+        with platform.spool_lock(tmp_path, .1) as held:
+            assert not held
+        assert .1 <= time.monotonic() - begun
+    reader = shared_for_reading(lock)
+    reader.__enter__()
+    threading.Timer(.03, reader.__exit__, (None, None, None)).start()
+    with platform.spool_lock(tmp_path, 5) as held:
+        assert held
+    with lock.open("rb"), platform.spool_lock(tmp_path, .1) as held:   # a reader that shares writing does no harm
+        assert held
 
 
 @native

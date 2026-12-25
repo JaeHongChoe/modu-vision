@@ -94,6 +94,34 @@ def replace_file(source, target, until=None):
 SPOOL_LOCK = ".spool.lock"
 
 
+def _open_lock(path):
+    """The open lock file, or None while another program has it open and shares no writing (Windows)."""
+    try:
+        return os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    except PermissionError:
+        if os.name != "nt" or not _in_use(path):
+            raise
+        return None
+
+
+def _in_use(path):
+    """Why Windows refused to open this file for writing: True when only another program is in the way. os.open gives
+    the same error for that and for a missing right, without the Windows number. Asked directly, Windows says 32 for
+    the first and 5 for the second, and it looks at the rights first. No error: that program has just let go."""
+    import ctypes as ct
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [ct.c_wchar_p, ct.c_uint32, ct.c_uint32, ct.c_void_p, ct.c_uint32, ct.c_uint32, ct.c_void_p]
+    kernel.CreateFileW.restype = ct.c_void_p
+    kernel.CloseHandle.argtypes = [ct.c_void_p]
+    # Read and write, shared as os.open does it, only a file that exists.
+    handle = kernel.CreateFileW(str(path), 0xC0000000, 3, None, 3, 0x80, None)
+    if handle == ct.c_void_p(-1).value:
+        return ct.get_last_error() == 32
+    kernel.CloseHandle(handle)
+    return True
+
+
 @contextmanager
 def spool_lock(folder, timeout):
     """Exclusive lock the gateway and the collectors of one spool folder share.
@@ -101,15 +129,19 @@ def spool_lock(folder, timeout):
     A collector holds it from checking that a token is still armed until its file for that
     token is in place; the gateway holds it while it withdraws a token and confirms the part.
     Each side therefore sees either all of the other's step or none of it. Yields False when
-    the lock was not obtained within `timeout` seconds; the caller then must not rely on it.
+    the lock was not obtained within `timeout` seconds; the caller then must not rely on it. That is
+    also the answer while another program keeps the lock file open and shares no writing.
     The check uses the real platform: tests that pretend to be Windows still lock as Linux.
     """
-    fd = os.open(Path(folder) / SPOOL_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
-    held = False
+    fd, held = None, False
     try:
         until = time.monotonic() + timeout
         while True:
+            if fd is None:
+                fd = _open_lock(Path(folder) / SPOOL_LOCK)
             try:
+                if fd is None:
+                    raise BlockingIOError
                 if os.name == "nt":
                     import msvcrt
                     os.lseek(fd, 0, os.SEEK_SET)
@@ -133,7 +165,8 @@ def spool_lock(folder, timeout):
             else:
                 import fcntl
                 fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 def _powershell(script, timeout=15, **variables):

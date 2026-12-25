@@ -3,6 +3,7 @@ stop of the last part, and the commissioning record and the check command name i
 before."""
 import asyncio
 from contextlib import suppress
+from dataclasses import replace
 import json
 import logging
 import os
@@ -16,7 +17,9 @@ import commission
 import commission_io
 import doctor
 import gateway
-from linesim import PlcLink
+import receipts
+from gateway import REJECT
+from linesim import Line, PlcLink, lock_file_in_use
 from test_mqtt_output import answer, until, verdict
 
 
@@ -186,3 +189,159 @@ def test_a_request_held_longer_than_the_limit_at_the_arming_leaves_the_line_not_
     assert "armed.json WinError 5" in explain() and "쓰기 권한" in explain(), explain()
     assert any("part=1 spool file not changed" in r.getMessage() and "armed.json WinError 5" in r.getMessage()
                for r in caplog.records)
+
+
+@pytest.mark.parametrize("native", [False, NATIVE])
+def test_a_lock_file_in_use_costs_the_part_of_that_moment_and_no_other(tmp_path, monkeypatch, native):
+    """Another program has .spool.lock open and shares only reading: the lock is not obtained, the gateway goes on."""
+    config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path / "spool"),
+                            poll=.01, watchdog=2, deadline=5)
+    frames = gateway.SpoolFrames(tmp_path / "spool")
+    frames.startup()
+
+    class Line:
+        arm, close = frames.arm, frames.close
+
+        def confirm(self, part):
+            if part.seq > 1:
+                return frames.confirm(part)
+            with lock_file_in_use(frames.folder, native, monkeypatch):
+                return frames.confirm(part)
+
+        def __call__(self, part):
+            return verdict(part.seq)
+    health = gateway.Health(None, config.mode)
+
+    async def run():
+        link, told = PlcLink(), []
+        task = asyncio.create_task(gateway.serve(link, config, Line(), health=health))
+        try:
+            for seq in (1, 2):
+                await answer(link, seq)
+                await until(lambda: health.data["lastPart"] == seq)
+                told.append(([link.words[2], link.words[4]], any(link.words[5:13]), health.data["lastReasons"]))
+            assert not task.done()
+            return told
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+    first, second = asyncio.run(run())
+    assert first[:2] == ([3, gateway.E_FAILED], False) and "inspection_error" in first[2], first
+    assert second[:2] == ([1, 0], True), second
+
+
+def test_a_reject_the_disk_took_too_late_leaves_the_reason_of_the_recheck(tmp_path, monkeypatch):
+    """The deadline comes while the inspection thread hands the reject to the disk: the PLC is told recheck. The status
+    says why, though the reject on record has no reason of its own."""
+    save, store = receipts.Receipts._save, receipts.Receipts._record
+
+    def slow_hand_over(self, record):
+        save(self, record)
+        if record.rejected and threading.current_thread() is not threading.main_thread():
+            time.sleep(1.5)
+
+    def slow_store(self, rows):
+        if any(REJECT in row for row in rows):
+            time.sleep(3)   # until then the reject may not go out
+        return store(self, rows)
+    monkeypatch.setattr(receipts.Receipts, "_save", slow_hand_over)
+    monkeypatch.setattr(receipts.Receipts, "_record", slow_store)
+    config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path / "spool"),
+                            poll=.01, watchdog=2, deadline=1)
+    health = gateway.Health(None, config.mode)
+
+    async def run():
+        link = PlcLink()
+        task = asyncio.create_task(gateway.serve(link, config, lambda part: replace(verdict(part.seq), verdict=REJECT, reasons=[]),
+                                                 health=health))
+        try:
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            link.seq = 1
+            await until(lambda: health.data["lastPart"] == 1)
+            return dict(health.data)
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+    info = asyncio.run(run())
+    assert (info["lastResult"], info["lastError"], info["lastOccurrence"]) == (3, gateway.E_DEADLINE, 1), info
+    assert info["lastReasons"] == ["deadline"] and "부품 기한 안에" in commission.why(info["lastReasons"]), info
+
+
+def test_the_record_of_an_earlier_photo_of_the_same_part_number_is_not_taken_for_this_one():
+    """The part was photographed again: until the gateway's status is about this occurrence, the tool waits."""
+    run = object.__new__(commission.Run)
+    old = dict(lastPart=2, lastOccurrence=7, lastResult=2, lastError=0, lastDecisionId="old")
+    reads = [old, old, dict(old, lastOccurrence=8, lastDecisionId="new")]
+    run.health = lambda: reads.pop(0)
+    frame = SimpleNamespace(words=[2, 0, 2, 0, 0] + [7] * 8 + [1, 8, 2, 5, 5])
+    assert asyncio.run(run.gateway_agrees(2, frame))["lastDecisionId"] == "new" and not reads
+
+
+@pytest.mark.parametrize("stores, sentence", [
+    (dict(record=2.6, result=1.4, seconds=4.7), "4.7초 가운데 4.0초를 라인 PC의 디스크 저장에 썼습니다(부품 기록 2.6초 · 판정 결과 1.4초). "
+                                                "게이트웨이는 부품 기록을 저장한 뒤에만 사진을 요청합니다."),
+    (dict(record=.1, result=5.2, seconds=6.9), "6.9초 가운데 5.3초를 라인 PC의 디스크 저장에 썼습니다(부품 기록 0.1초 · 판정 결과 5.2초). "
+                                               "게이트웨이는 판정 결과를 저장한 뒤에만 PLC에 내보냅니다."),
+    (dict(record=1.6, result=1.6, seconds=6.9), None),   # the smaller part of the part's time
+    (dict(record=.03, result=.02, seconds=.06), None)])   # the larger part of nothing
+def test_a_disk_that_took_the_part_s_time_is_named_and_not_the_server(tmp_path, stores, sentence):
+    status_file = tmp_path / "gateway.json"
+    config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path / "spool"),
+                            watchdog=2, deadline=7, status_file=str(status_file))
+    health = gateway.Health(str(status_file), config.mode)
+    health.update(connected=True, live=True, heartbeatAge=.1, lastPart=4, lastError=3, lastReasons=["deadline"],
+                  stores=dict(stores, part=4))
+    health.flush(force=True)
+    info = json.loads(status_file.read_text(encoding="utf-8"))
+    station = SimpleNamespace(ctx=SimpleNamespace(config=config))
+    told = commission.Run.explain(station, info)
+    state, detail = doctor.plc_check(SimpleNamespace(config=config, now=time.time))
+    if sentence:
+        assert sentence in told and sentence in detail and state == "warn" and "검사 서버" not in told + detail, (told, detail)
+    else:
+        assert told == commission.why(["deadline"]) and state == "pass", (told, detail)
+    # A part of an earlier number, or one that was judged, blames nothing.
+    assert "디스크 저장" not in commission.Run.explain(station, dict(info, lastPart=5))
+    assert commission.Run.explain(station, dict(info, lastReasons=["low_confidence"])) == commission.why(["low_confidence"])
+
+
+@pytest.mark.parametrize("which, call", [("record", 1), ("result", 2)])
+def test_the_status_keeps_how_long_the_last_part_waited_for_its_record(tmp_path, monkeypatch, caplog, which, call):
+    store, calls = receipts.Receipts._record, []
+
+    def slow(self, rows):
+        calls.append(rows)
+        if len(calls) == call:
+            time.sleep(.6)
+        return store(self, rows)
+    monkeypatch.setattr(receipts.Receipts, "_record", slow)
+    caplog.set_level(logging.INFO, "modu.gateway")
+    config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path / "spool"),
+                            poll=.01, watchdog=2, deadline=5)
+    health = gateway.Health(None, config.mode)
+
+    async def run():
+        link = PlcLink()
+        task = asyncio.create_task(gateway.serve(link, config, lambda part: verdict(part.seq), health=health))
+        try:
+            await answer(link, 1)
+            await until(lambda: health.data["lastPart"] == 1)
+            return dict(health.data["stores"])
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+    stores = asyncio.run(run())
+    other = {"record": "result", "result": "record"}[which]
+    assert stores["part"] == 1 and .55 <= stores[which] <= stores["seconds"] and stores[other] < .55, stores
+    line = next(r.getMessage() for r in caplog.records if "part=1 " in r.getMessage() and " stores=" in r.getMessage())
+    assert f"stores={stores['record']:.3f}+{stores['result']:.3f}" in line
+
+
+@pytest.mark.parametrize("stores, excused", [("0.444+0.310", False), ("0.600+0.399", False), ("0.600+0.400", True)])
+def test_an_attempt_is_repeated_only_for_a_store_that_can_have_made_the_part_late(tmp_path, stores, excused):
+    line = Line("modbus-server", tmp_path, deadline=3.0)
+    line.gateway = SimpleNamespace(lines=lambda: [f"INFO part=1 token=t result=3 error=3 seconds=2.9 hold=0.001 stores={stores}"])
+    assert line.stood() == (["WAITED FOR THE DISK 1.00 s with the record of part 1"] if excused else [])

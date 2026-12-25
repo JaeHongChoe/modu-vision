@@ -251,6 +251,23 @@ class Part:
         self.judged = None      # the inspector's decision, before it is on disk
         self.outcome = None     # the result it was counted with
         self.photographed = False   # its photo was taken in: any further one under its name is another photo
+        self.stores = dict(record=0.0, result=0.0)   # seconds it waited for its record on disk: before its photo is
+        self.store = None                            # asked for, before its result goes out; the one it waits for now
+
+    def store_begins(self, which):
+        self.store = which, time.monotonic()
+
+    def store_ends(self):
+        store, self.store = self.store, None
+        if store:
+            self.stores[store[0]] += time.monotonic() - store[1]
+
+    def waited(self):
+        """`stores` up to now."""
+        store, waited = self.store, dict(self.stores)
+        if store:
+            waited[store[0]] += time.monotonic() - store[1]
+        return {which: round(seconds, 3) for which, seconds in waited.items()}
 
     def remaining(self):
         return self.deadline_at - time.monotonic()
@@ -1097,8 +1114,12 @@ class Inspector:
 
     def _keep(self, part, decision):
         """Whether the photo has done its duty. That of a reject which is not on disk by the deadline stays."""
-        self.receipts.decide(part.record, decision)
-        return decision.verdict != REJECT or part.record.wait(max(RECORD, part.remaining()))
+        part.store_begins("result")
+        try:
+            self.receipts.decide(part.record, decision)
+            return decision.verdict != REJECT or part.record.wait(max(RECORD, part.remaining()))
+        finally:
+            part.store_ends()
 
     def _inspect(self, part):
         spool = isinstance(self.frames, SpoolFrames)
@@ -1190,8 +1211,8 @@ class Health:
         # the received result the PLC reported for it, "unknown" when nobody can tell, None while it is open.
         self.data = {"mode": mode, "instance": secrets.token_hex(8), "parts": 0, "passes": 0, "rechecks": 0, "rejects": 0, "late": 0,
                      "receivedUnknown": 0, "rejectsAsRecheck": 0, "unattributedRejects": 0, "lastReceived": None,
-                     "lastError": None, "lastPart": None, "lastResult": None, "commissioning": commissioning,
-                     "spool": None}
+                     "lastError": None, "lastPart": None, "lastOccurrence": None, "lastResult": None, "commissioning": commissioning,
+                     "spool": None, "stores": None}
         self.written = 0
 
     def update(self, **values):
@@ -1333,18 +1354,22 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                 record_close(outcome, E_SYNC)
                 raise
 
-    def record_close(outcome, error):
+    def record_close(outcome, error, reason=None):
         nonlocal part, latest
-        elapsed = clock() - part.raised_at
-        LOG.info("part=%d token=%s result=%d error=%d seconds=%.3f hold=%.3f", part.seq, part.token, outcome, error,
-                 elapsed, hold)
-        health.update(lastPart=part.seq, lastResult=outcome, lastError=error, parts=health.data["parts"] + 1,
-                      spool=dict(part=part.seq, hold=round(hold, 3), error=refused))
+        elapsed, stores = clock() - part.raised_at, part.waited()
+        LOG.info("part=%d token=%s result=%d error=%d seconds=%.3f hold=%.3f stores=%.3f+%.3f", part.seq, part.token,
+                 outcome, error, elapsed, hold, stores["record"], stores["result"])
+        health.update(lastPart=part.seq, lastOccurrence=part.key[2], lastResult=outcome, lastError=error, parts=health.data["parts"] + 1,
+                      spool=dict(part=part.seq, hold=round(hold, 3), error=refused),
+                      stores=dict(stores, part=part.seq, seconds=round(elapsed, 3)))
         health.data[COUNTERS[outcome]] += 1
         health.data["late"] += error == E_DEADLINE
         # The decision and the model of an earlier part never stand beside this one. The reasons are those on its record.
         decision = part.record and part.record.decision
-        health.update(lastDecisionId=None, lastReasons=list(decision.reasons) if decision else [], lastModel=None, lastFacts=None, lastReceived=part.received)
+        reasons = list(decision.reasons) if decision else []
+        if decision and decision.verdict == REJECT and outcome == RESULT[RECHECK] and reason:
+            reasons.insert(0, reason)   # the reject on record came too late for this answer: say why it is a recheck
+        health.update(lastDecisionId=None, lastReasons=reasons, lastModel=None, lastFacts=None, lastReceived=part.received)
         part.outcome = outcome
         latest, part = part, None
 
@@ -1530,7 +1555,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
             strays.append((target, inspection, why, blocks))
         note(target.seq, verdict, reason, target)
         release()
-        record_close(3, error)
+        record_close(3, error, reason)
 
     def stray(target, inspection, why):
         """The server's answer for a part that has ended: a reject still counts, a pass is reported back."""
@@ -1542,10 +1567,14 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
     def judge(target):
         """On the inspection thread: the decision, and on disk before anything is made from it."""
         decision = inspect_one(target)
-        receipts.identify(target.record, target.identity)
-        record = receipts.decide(target.record, decision)
-        target.judged = decision
-        record.wait(max(RECORD, target.remaining()))
+        target.store_begins("result")
+        try:
+            receipts.identify(target.record, target.identity)
+            record = receipts.decide(target.record, decision)
+            target.judged = decision
+            record.wait(max(RECORD, target.remaining()))
+        finally:
+            target.store_ends()
         return decision
 
     def rejected():
@@ -1561,6 +1590,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         """Asks for the photo of the part: its record is on disk, so whatever comes of the photo finds its part, in a
         later process too."""
         nonlocal pending
+        part.store_ends()
         part.armed_at = time.monotonic()   # a photo from before this moment is not its photo
         timed(arm_hook, part)
         pending = asyncio.create_task(asyncio.to_thread(judge, part))
@@ -1606,7 +1636,11 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     if shown is target:
                         target.decision, target.ready = decision, ready
                         target.written.append(RESULT[PASS])
-                        await asyncio.wait_for(asyncio.wrap_future(receipts.show(target)), max(0, target.remaining()))
+                        target.store_begins("result")
+                        try:
+                            await asyncio.wait_for(asyncio.wrap_future(receipts.show(target)), max(0, target.remaining()))
+                        finally:
+                            target.store_ends()
                     # What the PLC holds now, not what it held when the inspection began.
                     command = await read_command(certain=True)
                     missing = missing_fact(target, decision, command, clock())
@@ -1654,15 +1688,15 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         if words:
             LOG.warning("part=%d the reject is written again", command.seq)
             answer(COMPLETE, RESULT[REJECT], OK, words)
-            health.update(lastPart=command.seq, lastResult=2, lastError=OK)
+            health.update(lastPart=command.seq, lastOccurrence=command.occurrence, lastResult=2, lastError=OK)
             record_decision(shown.record.decision, shown.code_unreadable)
             latest = shown
             return
         LOG.warning("part=%d error=%d trigger without a waiting gateway", command.seq, E_UNARMED)
         discard_hook(command.seq)
         answer(COMPLETE, RESULT[RECHECK], E_UNARMED, [0] * 8)
-        health.update(lastPart=command.seq, lastResult=3, lastError=E_UNARMED, lastDecisionId=None,
-                      lastReasons=["not_armed"], lastModel=None, lastFacts=None, lastReceived=None)
+        health.update(lastPart=command.seq, lastOccurrence=command.occurrence, lastResult=3, lastError=E_UNARMED,
+                      lastDecisionId=None, lastReasons=["not_armed"], lastModel=None, lastFacts=None, lastReceived=None)
         latest = shown
         receipts.decide(shown.record, Decision(RECHECK, ["not_armed"], [], None))
         note(command.seq, RECHECK, "not_armed", cycle=shown.record.name)
@@ -1740,6 +1774,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     part = armed_part = Part(command.seq, f"{run}-{counter}-{command.seq}", now + cutoff(config), command.key)
                     # Without part codes the trigger is the part number, known before any photo arrives.
                     part.identity = None if codes else str(part.seq)
+                    part.store_begins("record")
                     begin(part)
                     if await asyncio.to_thread(part.record.wait, config.poll):
                         ask()

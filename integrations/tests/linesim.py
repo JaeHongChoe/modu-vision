@@ -24,6 +24,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+import line_platform
 from line_platform import COMMAND_WORDS, STATUS_WORDS
 
 INTEGRATIONS = Path(__file__).resolve().parents[1]
@@ -66,6 +67,37 @@ def free_port(kind=socket.SOCK_STREAM):
     with socket.socket(socket.AF_INET, kind) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+@contextlib.contextmanager
+def shared_for_reading(path):
+    """Another program on Windows has the file open and shares only reading, as some scanners and viewers do."""
+    import ctypes as ct
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [ct.c_wchar_p, ct.c_uint32, ct.c_uint32, ct.c_void_p, ct.c_uint32, ct.c_uint32, ct.c_void_p]
+    kernel.CreateFileW.restype = ct.c_void_p
+    kernel.CloseHandle.argtypes = [ct.c_void_p]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 1, None, 3, 0x80, None)
+    if handle == ct.c_void_p(-1).value:
+        raise ct.WinError(ct.get_last_error())
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+@contextlib.contextmanager
+def lock_file_in_use(folder, native, monkeypatch):
+    """The spool's lock file while another program has it open and shares only reading: for real, or as told by
+    line_platform._open_lock."""
+    if native:
+        (Path(folder) / line_platform.SPOOL_LOCK).touch()
+        with shared_for_reading(Path(folder) / line_platform.SPOOL_LOCK):
+            yield
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(line_platform, "_open_lock", lambda path: None)
+            yield
 
 
 # --------------------------------------------------------------------------- inference
@@ -964,10 +996,6 @@ def toml_value(value):
 WINDOWS_HOST = """
 import asyncio, os, pathlib, sys, threading
 import gateway, holdwatch
-if os.environ.get("MODU_TEST_TRACE"):
-    sys.path.append(os.environ["MODU_TEST_TRACE"])
-    import linetrace
-    linetrace.gateway_side()
 if sys.argv[2:]:   # the stand-in for capture evidence, as proven_gateway.py puts it in (PROVEN)
     sys.path.append(sys.argv[2])
     import proven_gateway
@@ -1268,8 +1296,15 @@ class Line:
         self.stub.stop()
 
     def stood(self):
-        """What the witness in this attempt's gateway process wrote (Windows only, see holdwatch)."""
-        return [line for line in self.gateway.lines() if "STOOD IN A FILE OPERATION" in line]
+        """Evidence that this attempt's disk, not its gateway, was slow: what the witness in the gateway process wrote
+        (Windows only, see holdwatch), and the gateway's own word on a part whose record took a third of the part's time
+        or longer to get to the disk. Less than that cannot make a part late."""
+        found = [line for line in self.gateway.lines() if "STOOD IN A FILE OPERATION" in line]
+        for line in self.gateway.lines():
+            stores = re.search(r"part=(\d+) .* stores=([\d.]+)\+([\d.]+)", line)
+            if stores and float(stores[2]) + float(stores[3]) >= self.deadline / 3:
+                found.append(f"WAITED FOR THE DISK {float(stores[2]) + float(stores[3]):.2f} s with the record of part {stores[1]}")
+        return found
 
     def story(self, *entries):
         """What an assertion about an entry prints. One text: pytest shortens the parts of any other value."""

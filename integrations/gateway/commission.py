@@ -185,8 +185,14 @@ class Run:
     def explain(self, info):
         """Why the last part was a recheck. A stop of the gateway in the spool's files is named before the rest."""
         reasons = info.get("lastReasons") or []
-        stood = doctor.spool_trouble(info, self.ctx.config) if SPOOL_REASONS & set(reasons) else None
-        return f"{stood} {why(reasons)}" if stood else why(reasons)
+        if not SPOOL_REASONS & set(reasons):
+            return why(reasons)
+        stood = doctor.spool_trouble(info, self.ctx.config)
+        if stood:
+            return f"{stood} {why(reasons)}"
+        stored = doctor.store_trouble(info, self.ctx.config)
+        # Then the disk took the time, not the inspection server, the camera or the PLC.
+        return f"부품이 시간 안에 끝나지 못했습니다. {stored}" if stored else why(reasons)
 
     def health(self):
         return doctor._status_file(self.ctx.config.status_file, time.time) or {}
@@ -308,12 +314,14 @@ class Run:
         await self.plc.request(seq, operation)
         return start
 
-    async def gateway_agrees(self, seq, frame, decision=None, since=0):
-        """The gateway's own record of this trigger must equal, word for word, what the PLC received."""
+    async def gateway_agrees(self, seq, frame, decision=None):
+        """The gateway's own record of this trigger must equal, word for word, what the PLC received. The same part
+        number may have been photographed before: the PLC's occurrence number tells the two apart."""
+        occurrence = frame.words[14]
         async with asyncio.timeout(5):
             while True:
                 info = self.health()
-                if (info.get("lastPart") == seq and info.get("updatedAt", 0) > since
+                if (info.get("lastPart") == seq and occurrence in (0, info.get("lastOccurrence"))
                         and (decision is None or info.get("lastDecisionId") == decision)):
                     break
                 await asyncio.sleep(.05)
@@ -395,14 +403,14 @@ class Run:
         """One photo of the part in place. ``again``: why the earlier photos of this part did not count."""
         report = self.report
         before = await self.idle()
-        since = time.time()
+        earlier = self.health().get("lastOccurrence")
         start = await self.trigger(seq, 4 if unreadable else 1)
         try:
             frame = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 0],
                                     self.ctx.config.deadline + 1)
         except TimeoutError:
             info = self.health()
-            if info.get("lastPart") != seq or not info.get("lastReasons"):
+            if info.get("lastPart") != seq or info.get("lastOccurrence") == earlier or not info.get("lastReasons"):
                 raise
             # The gateway gave the part up without an answer for it: a heartbeat stood.
             sentence = self.explain(info)
@@ -425,7 +433,7 @@ class Run:
 
         # Match the result word, the error word and all eight decision words to the running gateway.
         try:
-            info = await self.gateway_agrees(seq, frame, since=since)
+            info = await self.gateway_agrees(seq, frame)
         except CheckFailed as problem:
             step.finish(str(problem), duration, "fail")
             raise
@@ -490,8 +498,15 @@ class Run:
             self.stopped = True
             await asyncio.to_thread(self.service, "collector", "stop")
         start = await self.trigger(seq, 3 if restart else 2)
-        busy = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 1],
-                               self.ctx.config.deadline)
+        try:
+            busy = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 1],
+                                   self.ctx.config.deadline)
+        except TimeoutError:
+            info = self.health()
+            stored = info.get("lastPart") == seq and doctor.store_trouble(info, self.ctx.config)
+            raise CheckFailed("검사 중 상태(준비 1)가 되지 않아 이 항목을 시험하지 못했습니다. "
+                              + (stored or "게이트웨이는 부품을 디스크에 기록한 뒤에만 이 상태를 알립니다. 라인 PC의 디스크 상태와 스풀 "
+                                           "폴더의 백신 검사 설정을 확인하십시오.")) from None
         if restart:
             await self.enter_commissioning()
             if free:

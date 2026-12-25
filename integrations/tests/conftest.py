@@ -2,16 +2,6 @@ import os
 
 import pytest
 
-if os.environ.get("MODU_TEST_TRACE"):
-    def pytest_collection_finish(session):
-        import linetrace
-        linetrace.test_side()
-
-if os.environ.get("MODU_TEST_ROUNDS"):
-    def pytest_generate_tests(metafunc):
-        metafunc.fixturenames.append("_round")
-        metafunc.parametrize("_round", range(int(os.environ["MODU_TEST_ROUNDS"])))
-
 if os.name == "nt":
     import subprocess
 
@@ -31,8 +21,13 @@ if os.name == "nt":
     # The inspection server and its fixtures run on Linux.
     collect_ignore = ["test_replay.py", "test_soak.py"]
 
-    def pytest_terminal_summary(terminalreporter):
-        terminalreporter.line("NOT COLLECTED " + ", ".join(collect_ignore) + ": they run the inspection server, "
-                              "whose packages a Windows line PC does not carry")
 else:
     from backend.conftest import *  # isolate backend stores for the HTTP integration test
+
+
+def pytest_terminal_summary(terminalreporter):
+    if os.name == "nt":
+        terminalreporter.line("NOT COLLECTED " + ", ".join(collect_ignore) + ": they run the inspection server, "
+                              "whose packages a Windows line PC does not carry")
+    again = [w for w in terminalreporter.stats.get("warnings", ()) if "attempt made again" in str(w.message)]
+    terminalreporter.line(f"FAULT MATRIX ATTEMPTS MADE AGAIN: {len(again)} (each with its seconds in the warnings above)")

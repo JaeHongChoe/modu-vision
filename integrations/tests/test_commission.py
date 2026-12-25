@@ -153,7 +153,7 @@ async def setup(folder, mode, mqtt=None, corrupt=None):
     camera = Camera(folder).start()
     plc.camera = camera
     host, port = end.gateway_endpoint()
-    settings = dict(mode=mode, host=host, port=port, poll=.02, deadline=5, watchdog=.65,
+    settings = dict(mode=mode, host=host, port=port, poll=.02, deadline=5, watchdog=2,
                     inference_url=stub.url, certificate=stub.ca, part_code="photo", spool=folder / "spool",
                     status_file=folder / "gateway.json", **getattr(end, "gateway_settings", dict)())
     process = GatewayProcess(folder, settings)
@@ -279,7 +279,7 @@ def test_commission_with_broker(tmp_path, broker):
         error.add_note("\n".join([
             *(f"broker {at} trigger={m['trigger']} sequence={m['sequence']} late={m['late']} waiting={rows}"
               for at, m, (*_, rows) in zip(broker.arrived, broker.messages, broker.received)),
-            *(line for line in log if "MQTT" in line or "TRACE" in line or " result=" in line or "commissioning mode" in line)]))
+            *(line for line in log if "MQTT" in line or " result=" in line or "commissioning mode" in line)]))
         raise
 
 
@@ -411,7 +411,7 @@ def test_a_good_reference_part_is_a_recheck_whatever_the_camera(monkeypatch, tri
     async def wait(match, timeout=15):
         return answer
 
-    async def agrees(seq, frame, decision=None, since=0):
+    async def agrees(seq, frame, decision=None):
         return {"codeUnreadable": False, "lastReasons": reasons, "lastDecisionId": "0007" * 8}
 
     run.idle, run.trigger, run.wait, run.gateway_agrees = idle, trigger, wait, agrees

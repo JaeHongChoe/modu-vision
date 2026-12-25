@@ -6,7 +6,6 @@ The stations are those of test_commission.py: the real gateway process, the real
 """
 import asyncio
 import json
-import os
 import re
 import sqlite3
 import threading
@@ -67,8 +66,6 @@ def commissioned(tmp_path, broker):
     log = (tmp_path / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace")
     notices = "\n".join(f"broker {at} trigger={m['trigger']} late={m['late']}"
                         for at, m in zip(broker.arrived, broker.messages))
-    if os.environ.get("MODU_TEST_TRACE"):  # TEMPORARY: the record as the tool writes it
-        print(text)
     return report, f"{text}\n{notices}\n{log}", seen
 
 

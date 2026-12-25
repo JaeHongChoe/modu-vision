@@ -21,6 +21,7 @@ import pytest
 
 from collector import Clock, Collector, Connection, Spool, load
 import line_platform
+from linesim import lock_file_in_use
 from pixels import FORMATS, demosaic, to_jpeg, to_rgb
 from sources import CameraLost, Frame, onvif_stream_uri, username_token, with_credentials
 
@@ -343,6 +344,26 @@ def test_a_photo_without_a_part_that_waits_for_its_file_does_not_cost_the_next_p
             source.shot(time.monotonic() + LAG, label="ours")
     assert len(armed) == 1 and collector.clock.trusted() and collector.counts["untimed"] == (trigger == "software")
     assert (line / "run-1-2.jpg").read_bytes() == b"frame-ours", collector.counts
+
+
+@pytest.mark.parametrize("native", [False, pytest.param(True, marks=pytest.mark.skipif(
+    os.name != "nt", reason="a program that shares only reading keeps others out on Windows only"))])
+def test_a_lock_file_in_use_costs_the_part_of_that_moment_its_photo_and_no_other(line, monkeypatch, native):
+    source, collector = make(line, "hardware")
+    source.warm(time.monotonic() - .1)
+    run_for(collector, .02)
+
+    def photo(part, done):
+        source.shot(arm(line, part, f"run-1-{part}", deadline=5) + LAG + .01, label=f"part{part}")
+        end = time.monotonic() + 4
+        while time.monotonic() < end and not done():
+            collector.step(wait=.002)
+    with lock_file_in_use(line, native, monkeypatch):
+        photo(2, lambda: any((line / "unattributed").glob("run-1-2*")))
+    assert not (line / "run-1-2.jpg").exists()   # no photo, so the part is a recheck; the photo is inspected apart
+    assert [path.read_bytes() for path in (line / "unattributed").glob("run-1-2*")] == [b"frame-part2"]
+    photo(3, (line / "run-1-3.jpg").exists)
+    assert (line / "run-1-3.jpg").read_bytes() == b"frame-part3" and collector.camera == "up", collector.counts
 
 
 def test_hardware_frame_of_an_expired_part_is_not_taken_for_the_next(line):
