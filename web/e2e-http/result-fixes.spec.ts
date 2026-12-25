@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { join } from 'node:path';
 import { api, fixture } from './site-helpers';
 
@@ -8,6 +8,18 @@ import { api, fixture } from './site-helpers';
 const shot = async (page: Page, name: string) => {
   const dir = process.env.MV_CAPTURE_DIR;
   if (dir) await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' });
+};
+/** 서버의 답을 고쳐 화면에 준다. 화면이 답을 기다리지 않고 떠났으면 줄 곳이 없으므로 그만둔다. */
+const changed = async (
+  route: Route,
+  change: (body: Record<string, unknown>) => Record<string, unknown>,
+) => {
+  const response = await route.fetch();
+  const body = await response.json().catch((error: Error) => {
+    if (error.message.includes('disposed')) return undefined;
+    throw error;
+  });
+  if (body) await route.fulfill({ response, json: change(body) });
 };
 const SIZES = [
   [1366, 768],
@@ -225,26 +237,18 @@ for (const [width, height] of SIZES)
     const id = await pair();
     let files: typeof OTHER_FILES = OTHER_FILES;
     await page.route('**/designation-preview*', async (route) => {
-      const response = await route.fetch();
       const warning = files === OTHER_FILES ? 'evaluation_other_files' : null;
-      await route.fulfill({
-        response,
-        json: {
-          ...(await response.json()),
-          warning,
-          reasonRequired: warning !== null,
-          candidateMisses: { missed: 0, misclassifiedDefects: 0, missedLocations: 0 },
-          candidateEvaluationFiles: files,
-        },
-      });
+      await changed(route, (body) => ({
+        ...body,
+        warning,
+        reasonRequired: warning !== null,
+        candidateMisses: { missed: 0, misclassifiedDefects: 0, missedLocations: 0 },
+        candidateEvaluationFiles: files,
+      }));
     });
-    await page.route('**/models/*/results*', async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({
-        response,
-        json: { ...(await response.json()), evaluationFiles: files },
-      });
-    });
+    await page.route('**/models/*/results*', (route) =>
+      changed(route, (body) => ({ ...body, evaluationFiles: files })),
+    );
     await page.setViewportSize({ width, height });
     const look = async (name: string, sentence: string, reason: boolean) => {
       await page.goto(`/p/${id}/operate/model`);
@@ -282,16 +286,12 @@ for (const [width, height] of SIZES)
       (url) =>
         /\/(designation-preview|results)$/.test(url.pathname) ||
         url.pathname.endsWith(`/projects/${id}/models`),
-      async (route) => {
-        const response = await route.fetch();
-        const body = await response.json();
-        await route.fulfill({
-          response,
-          json: body.items
+      (route) =>
+        changed(route, (body) =>
+          Array.isArray(body.items)
             ? { ...body, items: body.items.map((item: object) => ({ ...item, ...approved })) }
             : { ...body, ...approved },
-        });
-      },
+        ),
     );
     await page.setViewportSize({ width, height });
     const why = '불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다.';

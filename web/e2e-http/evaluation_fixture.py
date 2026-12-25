@@ -51,7 +51,11 @@ def record_files(project, model):
 def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
     misses = int(cohort in ("missed", "legacy"))
-    result = dict(modelId=model, split="val", total=2, correct=2-misses, mistakes=[], usedForSelection=True)
+    if method == "segmentation" and misses:
+        # One miss in four: a model that locates a defect in fewer than 70 % of the defect photos is not designated.
+        defects = 4
+    total = max(2, defects + 1)
+    result = dict(modelId=model, split="val", total=total, correct=total-misses, mistakes=[], usedForSelection=True)
     if method in ("binary", "classes"):
         labels = ["OK", "NG"] if method == "binary" else ["OK", "scratch", "crack"]
         cells = [[0] * len(labels) for _ in labels]
@@ -60,17 +64,17 @@ def evaluation(method, cohort, model=MODEL):
     if method == "detection":
         return dict(result, totalPhotos=2, defectivePhotos=defects,
                     photosWithMatchedDefect=defects-misses, perClass={})
-    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i else .2 if misses else .8,
-                 defective=bool(defects and not i), label="defect" if defects and not i else "good",
-                 verdict="REVIEW", verdictAtThreshold="OK" if i or misses or not defects else "NG",
+    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i >= max(defects, 1) else .2 if i < misses else .8,
+                 defective=i < defects, label="defect" if i < defects else "good",
+                 verdict="REVIEW", verdictAtThreshold="NG" if misses <= i < defects else "OK",
                  perClass={}, missedRegions=[], falseRegions=[], originalUrl=None, heatmapUrl=None, polygons=[])
-            for i in range(2)]
+            for i in range(total)]
     if method == "segmentation":
         # The approval gate checks the target counts of every validation photo,
         # including explicit zeroes on good photos, and the recorded split sizes.
         for row in rows:
-            target = row["defective"]
-            row["perClass"] = {"scratch": dict(found=int(target and not misses), missed=int(target and misses), false=0)}
+            target, hit = row["defective"], row["verdictAtThreshold"] == "NG"
+            row["perClass"] = {"scratch": dict(found=int(target and hit), missed=int(target and not hit), false=0)}
             if not target:
                 row["score"] = .1
         return dict(result, photos=rows, threshold=.5, splitCounts={"val": len(rows), "test": 0},
