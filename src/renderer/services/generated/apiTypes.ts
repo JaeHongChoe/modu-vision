@@ -151,6 +151,9 @@ export type AlertsOverview = {
   suspendedRejectProjects?: number;
   blockedMailProjects?: number;
   stoppedInputs?: number;
+  copyFolders?: Array<string>;
+  copyNotices?: number;
+  stoppedProjects?: number;
   projectsWithIssues?: number;
   projectsChecked?: number;
   affectedProjects?: Array<AlertProject>;
@@ -2165,6 +2168,7 @@ export type HomeProject = {
   latestInputNotice?: InputStoppedNotice | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
 };
 
 export type HomeRun = {
@@ -2300,6 +2304,9 @@ export type InspectionFolders = {
   output: Array<string>;
   outputNames?: {
     [key: string]: string;
+  };
+  outputHolds?: {
+    [key: string]: "no_answer" | "unconfirmed" | "missing" | "other";
   };
 };
 
@@ -3118,7 +3125,7 @@ export type PassCopyIssue = {
   publication?: string;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "unlisted";
+  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "replaced" | "unlisted";
   at: string;
   file?: string | null;
   path?: string | null;
@@ -3139,8 +3146,10 @@ export type PassCopyIssues = {
   found?: number;
   elsewhere?: number;
   foreign?: number;
+  replaced?: number;
   unlisted?: number;
   folderChanged?: number;
+  inPassFolder?: number;
   moved?: number;
   acknowledged?: number;
   settingsUnreadSince?: string | null;

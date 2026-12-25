@@ -9,6 +9,7 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
+import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
@@ -376,6 +377,7 @@ function Run({
           </div>
         </section>
       )}
+      {run.watch?.copyTo && <CopyFolderHold projectId={project.id} folder={run.watch.copyTo} />}
       {run.watch &&
         active &&
         (manage ? (

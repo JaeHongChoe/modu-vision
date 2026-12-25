@@ -195,6 +195,7 @@ export function PassCopyNotice({
   return (
     <div className="warn" role="group" aria-label={title}>
       <b>{title}</b>
+      {(issues.inPassFolder ?? 0) > 0 && <p>{M.inPassFolder(issues.inPassFolder ?? 0)}</p>}
       {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {released > 0 && <p>{M.released(released)}</p>}
       {unsure > 0 && <p>{M.unconfirmed(unsure)}</p>}

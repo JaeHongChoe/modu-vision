@@ -9,7 +9,7 @@ import os
 import pytest
 
 from backend.api.v2 import (
-    decision_records, inspection_folders as folders, live_copies as copies, model_binding, pass_stops, store,
+    decision_records, inspection, inspection_folders as folders, live_copies as copies, model_binding, pass_stops, store,
 )
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, local  # noqa: F401
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import line, reject, sorted_pass  # noqa: F401
@@ -273,10 +273,10 @@ def test_no_copy_goes_into_a_pass_folder_that_lost_its_mark(sorted_pass, monkeyp
 
 
 def test_a_rename_into_the_pass_folder_that_nobody_asked_for_is_not_made(tmp_path):
-    """``_into`` has no answer of its own: who moves a file there without the last question gets an error."""
+    """``_into`` has no answer of its own: who moves a file there without the last question gets an error. Nor is the question
+    of an earlier move left for it (``test_the_question_of_one_move_is_gone_after_it``)."""
     (tmp_path / copies.REVIEW).mkdir()
     (tmp_path / copies.REVIEW / "a.png").write_bytes(b"a")
-    vars(copies._question).clear()
     fd = os.open(tmp_path, os.O_RDONLY)
     try:
         with pytest.raises(AttributeError):
@@ -284,3 +284,40 @@ def test_a_rename_into_the_pass_folder_that_nobody_asked_for_is_not_made(tmp_pat
     finally:
         os.close(fd)
     assert (tmp_path / copies.REVIEW / "a.png").exists() and not list((tmp_path / copies.PASS).iterdir())
+
+
+def test_the_question_of_one_move_is_gone_after_it(sorted_pass, monkeypatch):  # noqa: F811
+    """It was asked of one folder and of what one pass rested on. The next move in the same thread has to set its own."""
+    _, project, run, *_, path = sorted_pass
+    held, original = path.parents[1] / copies.REVIEW / path.name, weights(project).read_bytes()
+    weights(project).write_bytes(b"other files")
+    compared(project)
+    assert held.exists() and not path.exists()
+    weights(project).write_bytes(original)
+    real, left = copies._move, []
+
+    def move(project, row, known_pass):
+        found = real(project, row, known_pass)
+        left.append((row.get("target"), found[0], dict(vars(copies._question))))
+        return found
+
+    monkeypatch.setattr(copies, "_move", move)
+    compared(project)
+    assert path.exists() and (copies.PASS, copies.MOVED, {}) in left and not any(question for *_, question in left), left
+
+
+def test_whoever_makes_a_copy_visible_has_to_say_which_folder_was_opened(tmp_path):
+    """A rule that is skipped by leaving an argument out is no rule."""
+    fd = os.open(tmp_path, os.O_RDONLY)
+    (tmp_path / "stage").mkdir()
+    try:
+        for call in (lambda: copies.show(fd, "out", "stage", "shown"),
+                     lambda: copies.show(fd, "out", "stage", "shown", None, rests=None),
+                     lambda: copies.StagedCopy(None, None, tmp_path, 1, fd),
+                     lambda: inspection.copy_watch_results(tmp_path, None, fd),
+                     lambda: inspection.sorted_copy(tmp_path, "out", fd, project_name="검사", unprocessed=0)):
+            with pytest.raises(TypeError, match="opened"):
+                call()
+    finally:
+        os.close(fd)
+    assert [path.name for path in tmp_path.iterdir()] == ["stage"]

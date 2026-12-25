@@ -168,6 +168,8 @@ export interface InspectionFolders {
   inputs?: InspectionInput[];
   output: string[];
   outputNames?: Record<string, string>;
+  /** 지금 사본을 넣지 않는 판정별 복사 폴더와 까닭. 모두 넣을 수 있으면 서버가 보내지 않는다. */
+  outputHolds?: Record<string, 'no_answer' | 'unconfirmed' | 'missing' | 'other'>;
 }
 
 /** 결과 확인·검사 시작·패키지에서 사용자가 확인한 모델과 프로젝트 설정. */

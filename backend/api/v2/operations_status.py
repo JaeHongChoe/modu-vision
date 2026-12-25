@@ -212,6 +212,8 @@ class PassCopyIssues(BaseModel):
     replaced: int = 0
     unlisted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
+    inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and still lie "
+                              "in the pass folder")
     moved: int = 0
     # Copies that were gone, or removed from a released folder by hand, as a manager or administrator recorded.
     acknowledged: int = 0

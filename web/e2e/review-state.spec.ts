@@ -643,6 +643,19 @@ test('사본의 이름으로 합격 폴더에 있던 다른 파일은 판정한 
   await expect(items).toHaveCount(0);
 });
 
+test('합격이 끝난 사진의 사본이 합격 폴더에 남아 있는 동안 남은 수를 사본 알림의 첫 줄에 보인다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-leaving&role=inspector');
+  const notice = page.getByRole('group', {
+    name: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
+  });
+  await expect(notice.getByRole('paragraph').first()).toHaveText(
+    /^합격이 아니게 된 사진의 사본 24개가 아직 합격 폴더에 있습니다\./,
+  );
+  await expect(notice.getByRole('listitem').first()).toContainText('지금 합격 폴더, 옮길 곳');
+});
+
 test('서버 프로그램에 GPU가 보이지 않으면 물리 장치가 학습에 쓰이는 것처럼 보이지 않는다', async ({
   page,
 }) => {
