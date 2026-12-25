@@ -1786,8 +1786,10 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
         # Two or more labels, each with a training photo. On real boards with three and four labels this model met the
         # measure in 8 of 18 trainings and the fine-tuned network with its file in 2 of 54
         # (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 15).
+        # Above the measured size 분류 경량형 is the default, but only with its file: no training the server chooses starts
+        # from nothing while a model with its file can be trained (R357).
         eligible = (len(labels) >= 2 and len(store.all_labels(state)) == len(labels)
-                    and len(train) <= training_options.FROZEN_MAX_TRAIN_PHOTOS)
+                    and (len(train) <= training_options.FROZEN_MAX_TRAIN_PHOTOS or not _pretrained("classification")))
         if model == "frozen_resnet18" or (model is None and eligible):
             device = _getitune_device(request, "MODU_ANOMALY_PYTHON")
             from .verdict import project_normal_classes
@@ -2038,12 +2040,14 @@ def _candidate_estimate(request, project, body, validation_only):
         options(project,body.advanced)
         return dict(estimatedSeconds=None,basis=None)
     state, defaults, options, _ = _training_preview(request, project, body)
-    basis = _duration_basis(request, project, state, body.speed, scratch_recipe.facts(state, defaults, options))
+    scratch = scratch_recipe.facts(state, defaults, options)
+    basis = _duration_basis(request, project, state, body.speed, scratch)
     if options is not None:
         basis["advanced"] = options
     if validation_only:
         basis["validationOnly"] = True
-    return durations.estimate(request, project["id"], basis)
+    # The form of a search says it at the candidate, as the page of a single training does before its start.
+    return dict(durations.estimate(request, project["id"], basis), **({"fromNothing": scratch} if scratch else {}))
 
 
 @router.post("/projects/{project_id}/training", status_code=202, responses=output.json_response(output.JobResponse, 202), openapi_extra=policy('compute', StartTrainingBody))

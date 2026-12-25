@@ -18,7 +18,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, store, verdicts
-from . import live_copies, second_check_raise, unstarted
+from . import live_copies, second_check_raise, stored_values, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -362,7 +362,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     raise closed
                 if store.run_file(root) and not (root.is_symlink() or os.path.islink(root / "run.sqlite")):
                     with closing(sqlite3.connect((root / "run.sqlite").as_uri() + "?mode=ro", uri=True)) as run_db:
-                        specs[run] = json.loads(run_db.execute("select spec from run").fetchone()[0])
+                        specs[run] = stored_values.run_spec(run_db)
             except unstarted.UNREADABLE as exc:
                 if unstarted.passing(exc):
                     raise
@@ -477,7 +477,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     if decision_records.settled_check(record, state) is not None:
                         continue
                 if d["verdict"] == "재검":
-                    yield row("blocked" if "changed_evidence" in d["reasons"] else "inspection", did, **fields)
+                    yield row("blocked" if "changed_evidence" in stored_values.reason_codes(d["reasons"]) else "inspection", did, **fields)
                 else:
                     if not d["overrideHistory"]:
                         continue

@@ -79,6 +79,16 @@ export function nextSearchChoice(
   return { model: (models[0] ?? catalogue[0])?.model ?? '', inputSize: '' };
 }
 
+/** ‘직접 지정’을 열 때의 두 후보. 첫 후보는 이 프로젝트의 기본 모델이다. */
+export function firstSearchChoices(
+  catalogue: readonly SearchModel[],
+  preferred: string | undefined,
+): SearchChoice[] {
+  const start = catalogue.find((m) => m.model === preferred && m.trainable);
+  const first = start ? { model: start.model, inputSize: '' } : nextSearchChoice(catalogue, []);
+  return [first, nextSearchChoice(catalogue, [first])];
+}
+
 /** 검출처럼 일반 학습이 검증 성적만 저장할 때도 모델 비교와 보정 확인은 시험 사진을 쓴다. */
 export function comparisonTestCount(item: Pick<ModelListItem, 'metrics' | 'splitCounts'>): number {
   const test = item.splitCounts?.test;

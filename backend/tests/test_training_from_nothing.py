@@ -153,12 +153,13 @@ def test_the_page_names_the_file_that_would_change_the_training(server_of, monke
     with monkeypatch.context() as patch:
         patch.setattr(training_options, "available", lambda model: model == "resnet18.a1_in1k")
         assert routes._scratch_facts(request, PROJECT, photos(24), "fast")["reason"] == "environment_missing"
-    # Above its number of photos the other model is the default, with a file of its own.
+    # R357: also above the number of photos up to which it is the default whatever is installed, since its file alone is
+    # enough there too.
     monkeypatch.setattr(training_options, "FROZEN_MAX_TRAIN_PHOTOS", 10)
-    facts = routes._scratch_facts(request, PROJECT, photos(24), "fast")
-    assert (facts["reason"], facts["model"]) == ("server_disabled", "efficientnet_b0")
-    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED")
-    assert routes._scratch_facts(request, PROJECT, photos(24), "fast")["reason"] == "file_missing"
+    for _ in ("0", None):
+        facts = routes._scratch_facts(request, PROJECT, photos(24), "fast")
+        assert (facts["reason"], facts["model"]) == ("file_missing", "frozen_resnet18")
+        monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
 
 
 def test_the_settings_of_the_sample_hold_only_for_the_photos_it_came_with(server_of, monkeypatch):

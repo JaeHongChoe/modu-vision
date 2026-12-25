@@ -51,7 +51,7 @@ from backend.api.routes_evaluation import _evaluation_class_semantics
 from . import folder_facts
 from .verdict import project_normal_classes
 from . import display_names
-from . import inspection_region, line_stops
+from . import inspection_region, line_stops, stored_values
 from .decision_reasons import never_opens, reason_message
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -278,15 +278,15 @@ def photo_recipe(db, spec, pid):
         row = db.execute("select previous_spec from watch_models where last_photo>=? order by seq limit 1",
                          (pid,)).fetchone()
         if row:
-            return json.loads(row[0])
-    return spec
+            return stored_values.recipe(json.loads(row[0]))
+    return stored_values.recipe(spec)
 
 
 def photo_recipes(db, spec):
     """``photo_recipe`` for many photos: the superseded recipes are read once, for the whole file or page."""
     changes = []
     if spec.get("watch") and db.execute("select 1 from sqlite_master where name='watch_models'").fetchone():
-        changes = [(last, json.loads(raw)) for last, raw in
+        changes = [(last, stored_values.recipe(json.loads(raw))) for last, raw in
                    db.execute("select last_photo, previous_spec from watch_models order by seq")]
     return lambda pid: next((previous for last, previous in changes if last >= pid), spec)
 
@@ -1886,7 +1886,7 @@ def policy_view(project, model_id, state):
 
 
 def policy_revision(jid, spec, db=None):
-    key = [jid, spec]
+    key = [jid, stored_values.recipe(spec)]   # the same number for whoever read the recipe
     if db is not None and inspection_counts.has_model_hold(db):
         key.append("legacy_model_inputs")
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
@@ -1931,7 +1931,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     inspection_counts.ensure(root)
     with connection(root) as db:
         db.execute("begin")
-        recipe = json.loads(db.execute("select spec from run").fetchone()[0])
+        recipe = stored_values.run_spec(db)
         recipe["policyRevision"] = policy_revision(root.name, recipe, db)
         frozen = recipe.pop("policyState", None) or {}
         if frozen.get(inspection_region.KEY):
@@ -2212,7 +2212,7 @@ def attach_undo_records(db, request, items):
                where d.pid in ({marks}) and (a.pid is null or json_extract(a.body, '$.kind')='{verdicts.LEGACY}')"""
            if "decision_actions" in tables else f"select distinct pid from main.decisions where pid in ({marks})")
     unsure = {row[0] for row in db.execute(sql, ids)}
-    spec = json.loads(db.execute("select spec from run").fetchone()[0]) if unsure else None
+    spec = stored_values.run_spec(db) if unsure else None
     for item in own:
         pid = item["id"]
         if pid not in unsure:
@@ -2243,7 +2243,7 @@ def attach_settlements(db, request, jid, items):
     state = store.metadata(routes._project(request))[0] if found else None
     if not found or role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
         return
-    spec = json.loads(db.execute("select spec from run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     for item in items:
         pid = item["id"]
         if pid not in found:
@@ -2291,7 +2291,7 @@ def attach_second_checks(db, request, jid, items):
     for pid in review_claims.settled_waiting_for(db, state, jid, waiting, actor(request)):
         confirmed[pid]["settledPassAsks"] = True
     reader = getattr(request.state, "blind_reader", None)
-    if reader and confirmed and json.loads(db.execute("select spec from run").fetchone()[0])["mode"] != "sorting":
+    if reader and confirmed and stored_values.run_spec(db)["mode"] != "sorting":
         for pid in review_claims.hidden_checks(db, state, jid, reader, list(confirmed)):
             # What was said is left out, the sign that somebody said something too; the verdict of now is the same for
             # every reader (``current_verdicts``).
@@ -2343,7 +2343,7 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
     hidden = {item["id"] for item in items if item.pop("opinionHidden", False)}
     # The policy each photo was judged under: a live inspection can have changed its model since.
-    recipe_of = photo_recipes(db, json.loads(db.execute("select spec from run").fetchone()[0])) if hidden else None
+    recipe_of = photo_recipes(db, stored_values.run_spec(db)) if hidden else None
     for item in items:
         if item["id"] not in hidden:
             continue
@@ -2357,7 +2357,7 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
             item.pop("secondCheck")
     ended = {item["id"] for item in items if item.pop("saidPass", False) and item["id"] not in hidden}
     passes = [item for item in items if item["id"] in ended or (item.get("decision") or item.get("verdict")) == "OK"]
-    spec = json.loads(db.execute("select spec from run").fetchone()[0]) if passes else {}
+    spec = stored_values.run_spec(db) if passes else {}
     if not passes or spec.get("mode") == "sorting":
         return
     asked = []
@@ -2428,7 +2428,7 @@ def inspection_results(
         if order == "defect":
             inspection_counts.ensure_review_order(db)
         db.execute("BEGIN")
-        spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         if hasattr(request.state, "inspection_check_state"):
             # Read after the run's records: a setting read before them never counts their pass (R6-26).
             request.state.inspection_check_state = review_claims.read_after(
@@ -2592,7 +2592,7 @@ def scored_region(spec, item):
 
 def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
     if spec is None:
-        spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+        spec = stored_values.run_spec(db)
     spec = photo_recipe(db, spec, item["id"])
     details = carry.read(db, item["id"]) or {}
     item = checked_result(item, details)
@@ -2666,7 +2666,7 @@ def inspection_image(
     region = None
     if modelInput:
         with connection(root) as db:
-            spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             region = scored_region(photo_recipe(db, spec, pid), item)
             if overlay or not region or not inspection_region.geometry.has_mask(region):
                 raise ApiV2Error(422, "region_preview_unavailable", "검사 당시 가린 곳을 확인할 수 없습니다.")
@@ -2945,7 +2945,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
 
     def apply(db):
         row = photo(db, pid)
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         if expected_policy is not None and expected_policy != policy_revision(jid, spec, db):
             raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
         trial = bool(spec.get("trial"))
@@ -3074,7 +3074,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
             raise ApiV2Error(409, "evidence_changed", "검사 영역이 변경되었습니다.")
         # A repeat whose original changed is taken back first, as before a decision.
         carried.require_not_queued(db, jid, pid)
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         trial, recipe, at = bool(spec.get("trial")), photo_recipe(db, spec, pid), datetime.now(timezone.utc).isoformat()
         read = lambda: photo_history.History(db, pid, photo_history.row_of(db, pid), details, recipe)  # noqa: E731
         history = read()
@@ -3162,7 +3162,7 @@ def close_handled(project_id: str, jid: str, pid: int, request: Request, body: H
         handled = dict(note=body.note, by=actor(request), at=datetime.now(timezone.utc).isoformat())
         db.execute("update photos set result=json_set(result,'$.handled',json(?)) where id=?", (json.dumps(handled), pid))
         inspection_counts.note_handled(db, pid)
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         decision_records.run_record(db, root, project_id, photo_recipe(db, spec, pid), pid)
         return photo_view(db, root, project_id, photo(db, pid), spec)
 
@@ -3204,7 +3204,7 @@ def inspection_csv(project_id: str, jid: str, request: Request, timeZone: str | 
     # Retain the legacy query parameter for old links.
     zone = display_names.display_zone(request, fallback=timeZone)
     with connection(root) as db:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         scope = "검사 중_"
         if not live:
             total, _, buckets = inspection_counts.read(db)
@@ -3248,7 +3248,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                                  uri=True, check_same_thread=False, timeout=30)) as db:
         db.row_factory = sqlite3.Row
         db.execute("begin")
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         recipe_of = photo_recipes(db, spec)
         check_state = review_claims.read_after(project, check_state)   # after the records (R6-26)
         trial = spec.get("trial")
@@ -3483,7 +3483,7 @@ def _copy_plan(db, plan, label_limit, project=None, run_id=None, ledger=None):
     # needed for copying, spilling large runs locally instead of locking out reviewers.
     db.execute("begin")
     version = db.execute("pragma data_version").fetchone()[0]
-    spec = json.loads(db.execute("select spec from run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     if db.execute("select 1 from evidence where json_extract(details,'$.needsReview')=1 limit 1").fetchone():
         raise ApiV2Error(409, "needs_review", "재검토가 필요한 사진을 확인하십시오.")
     now = copy_verdict.moment(db, project, run_id, spec, ledger=ledger)

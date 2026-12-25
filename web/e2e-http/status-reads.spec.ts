@@ -311,9 +311,20 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
         return { model, ...(size ? { inputSize: Number(size) } : {}) };
       }),
     );
+  // 첫 후보는 이 프로젝트의 기본 모델이고, 두 후보는 서로 다르다 (R358)
+  const { default: preferred } = await api<{ default: string }>(`/projects/${id}/training/catalogue`);
+  const opened = await selected();
+  expect(opened[0]).toEqual({ model: preferred });
+  expect(opened[1]!.model.length).toBeGreaterThan(0);
+  expect(opened[0]).not.toEqual(opened[1]);
+  // 아래는 입력 크기를 바꿀 수 있는 모델로 잇는다: 빠른 분류에는 고를 크기가 없다
+  for (const i of [0, 1]) await rows.nth(i).locator('select').first().selectOption('efficientnet_b0');
+  await rows.nth(1).locator('select').last().selectOption('128');
   const visible = await selected();
-  expect(visible.every((c) => c.model.length > 0)).toBe(true);
-  expect(visible[0]).not.toEqual(visible[1]);
+  expect(visible).toEqual([
+    { model: 'efficientnet_b0' },
+    { model: 'efficientnet_b0', inputSize: 128 },
+  ]);
   await expect(main.getByText(/후보별 예상 시간을 확인하지 못했습니다/)).toBeVisible();
   interrupted = false;
   await main.getByRole('button', { name: '예상 시간 다시 확인' }).click();
@@ -391,6 +402,20 @@ for (const [width, height] of [
     await expect(main).not.toContainText('서버가 고르는 후보로는 시작할 수 없습니다.');
     await expect(main.getByText('시작하기 전에: 학습 횟수')).toBeVisible();
     await expect(start).toBeEnabled();
+    // 기본 모델로 시작하고, 파일이 없는 후보는 단일 학습과 같은 문장으로 알린다 (R358)
+    const rows = main.locator('.candidate-row');
+    await expect(rows.nth(0).locator('select').first()).toHaveValue('frozen_resnet18');
+    await expect(rows.nth(1).locator('select').first()).toHaveValue('efficientnet_b0');
+    const cause = /‘분류 경량형’ 모델의 사전 학습 파일이 없습니다|사전 학습 가중치를 쓰지 않도록 설정/;
+    await expect(rows.nth(1)).toContainText(cause);
+    await expect(rows.nth(0)).not.toContainText(cause);
+    const note = main.getByTestId('scratch-candidates');
+    await expect(note).toContainText('사전 학습 파일 없이 처음부터 학습하는 후보가 있습니다');
+    await expect(note).toContainText('자동 합격이 열리지 않으며');
+    await shot(page, `search-named-${width}`);
+    // 파일이 있는 모델만 남기면 안내도 사라진다
+    await rows.nth(1).locator('select').first().selectOption('frozen_resnet18');
+    await expect(note).toHaveCount(0);
   });
 
 test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 곧바로 요청하지 않는다', async ({

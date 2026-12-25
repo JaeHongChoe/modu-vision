@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, decision_records, field_evidence, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, field_evidence, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, stored_values, verdict
 from .access import person_formatter
 from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
@@ -101,7 +101,7 @@ def policy_rows(policy, person, task=None):
         rows.append([name, ("예" if value else "아니오") if isinstance(value,bool) else value])
     if policy.get("automaticRejectHeld"):
         rows.append(["자동 불합격 중지", "예 · 불합격 후보도 사람이 확인합니다."])
-    criterion = policy.get("passCriterion") or {}
+    criterion = stored_values.pass_criterion(policy) or {}
     if criterion.get("rule") in PASS_RULE_LABELS:
         rows.append(["자동 합격 기준", PASS_RULE_LABELS[criterion["rule"]]])
     if criterion.get("reason") and not policy.get("autoOkOverride"):
@@ -605,7 +605,7 @@ class InspectionPeriods:
                     raise ValueError("실시간 검사 기준 변경 기록의 사진 번호가 올바르지 않습니다.")
                 self.ends.append(last)
                 self.starts.append(row["at"] if "at" in row.keys() else None)
-                self.specs.append(json.loads(row["previous_spec"]))
+                self.specs.append(stored_values.recipe(json.loads(row["previous_spec"])))
         self.specs.append(spec)
         self.models = [(model_number(s.get("modelId")), inspection_model_name(s, zone)) for s in self.specs]
 
@@ -687,7 +687,7 @@ def make_inspection(request, project, root, generated, job_id=None):
         # Release it as soon as both snapshots are fixed, before walking the photos.
         with store.project_lock(project):
             db.execute("begin")
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             current = store.metadata(project)[0]
         settings = _settings(deepcopy(current))
         model_id = spec["modelId"]
@@ -950,7 +950,7 @@ def issuing(project, root):
                         if now[0] != read[0] or _settings(state) != settings:
                             return False
                         if now[1] != read[1] and standing is not None:
-                            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+                            spec = stored_values.run_spec(db)
                             unconfirmed, stopped, heading = _standing(project, db, spec, root.name, state, ledger)
                             if (set(unconfirmed), stopped, heading) != standing:
                                 return False

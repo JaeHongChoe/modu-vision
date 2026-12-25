@@ -25,7 +25,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store, verdicts
+from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
@@ -368,7 +368,7 @@ def sorting_result(record):
     An evidence hold or a failed photo closed as rejected still takes precedence.
     """
     record["sorting"] = True
-    reasons = record.get("reasons", [])
+    reasons = stored_values.reason_codes(record.get("reasons"))
     if "changed_evidence" in reasons:
         return
     history = record.get("overrideHistory") or []
@@ -1345,6 +1345,9 @@ def decision_response(request, project, rows, limit, format):
     zone = display_zone(request)
     model_names = {}
     modes = {}
+    for row in rows:
+        if "reasons" in row:
+            row["reasons"] = stored_values.reason_codes(row["reasons"])
     reader = getattr(request.state, "review_reader", None)
     blind = getattr(request.state, "blind_reader", None)
     review_state = store.metadata(project)[0] if blind else None
@@ -1422,7 +1425,7 @@ def decision_response(request, project, rows, limit, format):
             if col == "modelNumber":
                 val = model_number(row.get("modelId"))
             elif col in ("passRule", "exceptionReason"):
-                criterion = (row.get("policy") or {}).get("passCriterion") or {}
+                criterion = stored_values.pass_criterion(row.get("policy")) or {}
                 val = PASS_RULE_LABELS.get(criterion.get("rule")) if col == "passRule" else criterion.get("reason")
             elif col in ("time", "modelVersion"):
                 val = local_timestamp(val, zone)

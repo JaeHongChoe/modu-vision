@@ -745,5 +745,7 @@ def test_resume_waits_for_error_persistence(server, monkeypatch):
     item = line.infer(pid, "operating", request, UploadFile(io.BytesIO(png()), filename="p.png"),
                       timeoutSeconds=10)
     assert item["reasons"] == ["model_not_ready"]
+    assert item["reasonDetails"] == [dict(  # R359: a sentence, not only the code
+        code="model_not_ready", message="학습이 끝나지 않았거나 학습 결과 파일이 없는 모델이어서 판정하지 않았습니다.")]
     with line_keys.connect(directory) as db:
         assert db.execute("select at,message from key_errors where id=?", (kid,)).fetchone() == (2, "준비 중")

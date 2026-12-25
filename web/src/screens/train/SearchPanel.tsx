@@ -36,6 +36,7 @@ import {
   chosenByValidation,
   totalSeconds,
   type SearchChoice,
+  firstSearchChoices,
   nextSearchChoice,
   defaultSize,
   searchSizes,
@@ -49,6 +50,7 @@ import { candidateTime, roundFraction, searchTime } from '../../domain/progress'
 import { failureReason, failureSentence, serverSentence } from '../../domain/trainingFailure';
 import { trainingState } from '../../messages.trainingState';
 import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices';
+import { ScratchCandidatesNote, scratchCause } from './StartChecks';
 import { progress as P } from '../../messages.progress';
 import { server, train as TR, training as M } from '../../messages';
 
@@ -56,6 +58,7 @@ import { server, train as TR, training as M } from '../../messages';
 export function SearchPanel({
   project,
   estimatedSeconds,
+  labels,
   blockedReason,
   ready,
   busy,
@@ -63,6 +66,8 @@ export function SearchPanel({
 }: {
   project: Project;
   estimatedSeconds: number | null | undefined;
+  /** 이름표 수: 처음부터 학습하는 후보의 한계를 적는 문장이 달라진다 */
+  labels: number;
   blockedReason?: string | undefined;
   ready: boolean;
   busy: boolean;
@@ -109,6 +114,8 @@ export function SearchPanel({
             }
             projectId={project.id}
             catalogue={catalogue}
+            preferred={options.data?.default}
+            labels={labels}
             refusal={options.data?.searchRefusal ?? null}
             estimatedSeconds={estimatedSeconds}
             busy={busy || start.isPending}
@@ -167,6 +174,8 @@ function SearchForm({
   previous,
   projectId,
   catalogue,
+  preferred,
+  labels,
   refusal,
   estimatedSeconds,
   busy,
@@ -178,6 +187,9 @@ function SearchForm({
   previous: SearchJob | null;
   projectId: string;
   catalogue: CatalogueModel[];
+  /** 이 프로젝트의 기본 모델 */
+  preferred: string | undefined;
+  labels: number;
   /** 서버가 후보를 고르지 않는 까닭. 직접 지정한 후보에는 해당하지 않는다. */
   refusal: string | null;
   estimatedSeconds: number | null | undefined;
@@ -193,11 +205,9 @@ function SearchForm({
   const [maxRuns, setMaxRuns] = useState(2);
   const [restored] = useState(() => previousChoices(previous));
   const [manual, setManual] = useState(restored !== null);
-  const [rows, setRows] = useState<SearchChoice[]>(() => {
-    if (restored) return restored;
-    const first = nextSearchChoice(catalogue, []);
-    return [first, nextSearchChoice(catalogue, [first])];
-  });
+  const [rows, setRows] = useState<SearchChoice[]>(
+    () => restored ?? firstSearchChoices(catalogue, preferred),
+  );
   const key = useRef<{ plan: string; id: string } | null>(null);
   const runs = manual ? rows.length : maxRuns;
   const refused = manual ? null : refusal;
@@ -234,6 +244,16 @@ function SearchForm({
   const unavailable = [...new Set(estimates.filter((q) => q.isError))];
   const warning = unavailable.map((q) => storageWarning(q.error)).find(Boolean);
   const settled = manual && !invalid && estimates.every((q) => q.isSuccess);
+  // 파일 없이 처음부터 학습하는 후보는 단일 학습과 같은 문장으로 시작 전에 알린다.
+  const scratch = estimates.map((q) => q.data?.fromNothing ?? null);
+  // 다른 모델의 파일만 있는 서버에서 고른 모델: 파일로 시작해야 하지만 이 서버에는 그 파일이 없다.
+  const causes = models.map((m, i) => {
+    if (scratch[i]) return scratchCause(scratch[i]);
+    return m?.fromNothing && m.defaults?.pretrained && !m.pretrainedAvailable
+      ? scratchCause({ reason: 'file_missing', model: m.model })
+      : null;
+  });
+  const firstScratch = scratch.find((facts) => facts !== null);
   const total = settled ? totalSeconds(estimates.map((q) => q.data?.estimatedSeconds)) : null;
   return (
     <Card pad className="stack search-form">
@@ -370,6 +390,7 @@ function SearchForm({
                   {issues[i]}
                 </p>
               )}
+              {causes[i] && <p className="small warn-text">{causes[i]}</p>}
             </div>
           ))}
           <div className="row">
@@ -382,6 +403,7 @@ function SearchForm({
             </Button>
             <span className="small muted">{M.candidateRule}</span>
           </div>
+          {firstScratch && <ScratchCandidatesNote facts={firstScratch} labels={labels} />}
           {repeated && (
             <p role="status" className="small warn-text">
               {M.candidateRepeat}

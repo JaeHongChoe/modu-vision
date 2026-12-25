@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from html import escape
 import math
 
+from . import stored_values
+
 SPLIT_NAMES = {"train": "학습", "val": "검증", "test": "시험"}
 
 PASS_STATUS = {
@@ -650,7 +652,7 @@ def model_status(policy, evidence, active):
     if policy.get("automaticPassSuspended") is True:
         status = "held"
     elif policy.get("automaticPassSuspended") is False and (policy.get("autoOkOverride") or
-             (policy.get("passCriterion") or {}).get("rule") == "manager_exception"):
+             (stored_values.pass_criterion(policy) or {}).get("rule") == "manager_exception"):
         status = "manager_release"
     elif status in (None, "no_evidence"):
         status = {False: "open", True: "held"}.get(policy.get("automaticPassSuspended"), "no_evidence")
@@ -929,7 +931,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         facts.append(["검사 영역", policy["regionNotice"]])
     trial = bool(policy.get("trainingNotice"))
     evidence = result.get("operatingEvidence") or {}
-    criterion = policy.get("passCriterion") or evidence.get("passCriterion")
+    criterion = stored_values.pass_criterion(policy) or stored_values.pass_criterion(evidence)
     status, reason = model_status(policy, evidence, active)
     closed = never_opens(evidence.get("reason") or policy.get("fieldReason"), evidence.get("remedy"))
     basis = []
@@ -1074,7 +1076,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
         Kpi("과검출 정정", f"{false_rejects:,}장", "자동 불합격을 사람이 합격으로 고친 사진", "muted"),
         Kpi("확인 없이 자동 합격", f"{unseen:,}장", "사람이 보지 않은 사진의 불량 여부는 알 수 없습니다", "muted"),
     ]
-    criterion = policy.get("passCriterion")
+    criterion = stored_values.pass_criterion(policy)
     suspended = policy.get("automaticPassSuspended")
     status = "held" if spec.get("trial") or suspended is True else "open" if suspended is False else "no_evidence"
     if status == "open" and (policy.get("autoOkOverride") or (criterion or {}).get("rule") == "manager_exception"):

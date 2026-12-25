@@ -116,6 +116,23 @@ export function LargePhotoNote({ estimate }: { estimate: LargePhotoEstimate }) {
  * 시작 단추 바로 위에 놓인다.
  */
 export function ScratchNote({ facts, labels }: { facts: TrainingFromNothing; labels: number }) {
+  return (
+    <div className="warn" role="status" data-testid="scratch-note">
+      <b>{R.scratch.title}</b>
+      <p>
+        {scratchCause(facts)} <ScratchResult facts={facts} labels={labels} />
+      </p>
+      <p className="small">{R.scratch.strength(facts.rounds)}</p>
+    </div>
+  );
+}
+
+/** 처음부터 시작하는 까닭: 어느 모델의 무엇이 없는가 */
+export const scratchCause = (facts: Pick<TrainingFromNothing, 'reason' | 'model'>) =>
+  R.scratch.cause[facts.reason](modelName(facts.model).primary);
+
+/** 그렇게 만든 모델의 한계와 할 일 */
+function ScratchResult({ facts, labels }: { facts: TrainingFromNothing; labels: number }) {
   const admin = useCanAdminister();
   const S = R.scratch;
   // 파일 설치가 자동 합격까지 열 수 있는 것은 이름표 2개의 빠른 분류뿐이다.
@@ -126,13 +143,26 @@ export function ScratchNote({ facts, labels }: { facts: TrainingFromNothing; lab
         ? S.result
         : S.resultAnyway.model;
   return (
-    <div className="warn" role="status" data-testid="scratch-note">
-      <b>{S.title}</b>
+    <>
+      {result} {S.ask[facts.reason][admin ? 'admin' : 'member']}
+    </>
+  );
+}
+
+/** 후보 시험: 까닭은 후보마다 적고(`scratchCause`), 한계와 할 일은 후보 아래에 한 번 적는다. */
+export function ScratchCandidatesNote({
+  facts,
+  labels,
+}: {
+  facts: TrainingFromNothing;
+  labels: number;
+}) {
+  return (
+    <div className="warn" role="status" data-testid="scratch-candidates">
+      <b>{R.scratch.candidates}</b>
       <p>
-        {S.cause[facts.reason](modelName(facts.model).primary)} {result}{' '}
-        {S.ask[facts.reason][admin ? 'admin' : 'member']}
+        <ScratchResult facts={facts} labels={labels} />
       </p>
-      <p className="small">{S.strength(facts.rounds)}</p>
     </div>
   );
 }

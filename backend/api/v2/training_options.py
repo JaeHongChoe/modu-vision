@@ -30,7 +30,7 @@ MODELS = {
     "segmentation": ("segnext_t", "segnext_s"),
     "anomaly": ("resnet18.a1_in1k", "resnet34.a1_in1k", "wide_resnet50_2.racm_in1k", *ANOMALY_RECIPES),
 }
-FROZEN_MAX_TRAIN_PHOTOS = 5195
+FROZEN_MAX_TRAIN_PHOTOS = 5195  # above it 분류 경량형 is the default, when its file is there (R357)
 PATCH_MODELS = tuple(BACKBONES)
 PATCH_RANGES = dict(
     patchSize=[128, 256, 384],
@@ -357,9 +357,10 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         elif not installed:
             entries[0]["typicalUse"] += " · 이 서버에는 빠른 분류가 설치되지 않아 이 모델을 기본으로 사용합니다."
         entries.append(dict(model="frozen_resnet18", displayName=DISPLAY_NAMES["frozen_resnet18"],
-                            typicalUse=(f"이름표가 2개 이상이고 학습 사진이 {FROZEN_MAX_TRAIN_PHOTOS:,}장 이하일 때 기본으로 사용합니다. "
+                            typicalUse=("이름표가 2개 이상일 때 기본으로 사용합니다. "
                                         "미리 학습한 특징은 그대로 두고 이름표를 구분하는 마지막 단계만 학습합니다. "
-                                        "사진이 더 많으면 분류 경량형을 기본으로 사용합니다. "
+                                        f"학습 사진이 {FROZEN_MAX_TRAIN_PHOTOS:,}장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 "
+                                        "분류 경량형을 기본으로 사용합니다. "
                                         "이름표가 3개 이상이면 합격 기준을 정하지 않으므로 자동 합격을 보류합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
@@ -1124,9 +1125,13 @@ class Search(BaseModel):
 
 
 def search_choices(project, state):
-    """Every candidate the server can choose for a search, in the order it takes them."""
+    """Every candidate the server can choose for a search, in the order it takes them. A model that would start from
+    its file is none of them while the file is missing: the engine would have to fetch it."""
+    from .routes import _pretrained
+
     task = project["task"]
-    models = [m for m in MODELS[task] if task != "anomaly" or available(m)]
+    needs_file = task == "anomaly" or task == "classification" and _pretrained(task)
+    models = [m for m in MODELS[task] if not needs_file or available(m)]
     if task == "detection":
         labels = [b for p in state["photos"].values() if p.get("reviewed") for b in p.get("boxes", [])]
         if labels and all(b.get("rotated") for b in labels):

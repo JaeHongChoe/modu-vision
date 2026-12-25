@@ -3,6 +3,7 @@ import { hasTrainedModel, inspectionTask, supportsCalibration, trainingTask } fr
 import type { CandidateValidation } from '../api/training';
 import {
   bestMarks,
+  firstSearchChoices,
   nextSearchChoice,
   sameSearchChoice,
   searchScores,
@@ -135,6 +136,29 @@ it('시험 후보는 훈련할 수 있는 일반 모델을 고르고 같은 기�
   expect(nextSearchChoice(models, [first, second])).toEqual({ model: 'second', inputSize: '' });
   expect(nextSearchChoice([base], [first, second])).toEqual(first);
   expect(nextSearchChoice([{ ...base, model: 'patch_only' }], []).model).toBe('patch_only');
+});
+it('직접 지정은 프로젝트의 기본 모델로 시작한다', () => {
+  const light = {
+    model: 'efficientnet_b0',
+    trainable: true,
+    defaults: { inputSize: 256 },
+    ranges: { inputSize: [128, 224] },
+  };
+  const fast = { model: 'frozen_resnet18', trainable: true, defaults: {}, ranges: {} };
+  expect(firstSearchChoices([light, fast], 'frozen_resnet18')).toEqual([
+    { model: 'frozen_resnet18', inputSize: '' },
+    { model: 'efficientnet_b0', inputSize: '' },
+  ]);
+  const plain = [
+    { model: 'efficientnet_b0', inputSize: '' },
+    { model: 'efficientnet_b0', inputSize: '128' },
+  ];
+  expect(firstSearchChoices([light, fast], 'efficientnet_b0')).toEqual(plain);
+  // 학습할 수 없는 기본 모델과 목록에 없는 기본 모델로는 시작하지 않는다
+  expect(firstSearchChoices([light, { ...fast, trainable: false }], 'frozen_resnet18')).toEqual(
+    plain,
+  );
+  expect(firstSearchChoices([light], undefined)).toEqual(plain);
 });
 it('분류를 처음 고른 방법과 관계없이 지금의 양품 이름표가 다음 학습 방식을 정한다', () => {
   for (const task of ['kinds', 'goodbad'] as const) {

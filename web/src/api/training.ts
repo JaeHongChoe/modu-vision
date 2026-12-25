@@ -1,7 +1,7 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
 import type { ModelTiming, TrainingFailure } from './generated';
-import type { SingleReason } from './types';
+import type { SingleReason, TrainingFromNothing } from './types';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
 
@@ -335,6 +335,8 @@ export interface TrainingPreflight {
 export interface CandidateEstimate {
   estimatedSeconds: number | null;
   basis: object | null;
+  /** 이 후보가 사전 학습 파일 없이 처음부터 학습할 때만: 단일 학습의 시작 전 안내와 같은 사실 */
+  fromNothing?: TrainingFromNothing | null;
 }
 
 export type { ModelDescription as ModelDescriptionPatch } from './generated';

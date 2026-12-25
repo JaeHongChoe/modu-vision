@@ -72,28 +72,87 @@ def _report(api, base, run):
     return state, api.get(job + "/html").text if state == "completed" else ""
 
 
+def _edit_record(project, name, change):
+    with decision_records.connection(store.v2_dir(project)) as db:
+        found = [(did, json.loads(body)) for did, body in db.execute("select id, body from mes.decisions")]
+        did, body = next(row for row in found if row[1]["name"] == name)
+        db.execute("update mes.decisions set body=? where id=?", (json.dumps(change(body)), did))
+        db.commit()
+
+
+def _decisions(api, base, query=""):
+    """The list of decisions as the page, the lines and the table give it. Each has every record."""
+    items = {row["name"]: row for row in api.get(base + "/decisions?format=json" + query).raise_for_status().json()["items"]}
+    lines = [json.loads(line) for line in api.get(base + "/decisions?format=jsonl" + query).raise_for_status().text.splitlines()]
+    table = api.get(base + "/decisions?format=csv" + query).raise_for_status().content.decode("utf-8-sig")
+    rows = {row["사진"]: row for row in csv.DictReader(io.StringIO(table))}
+    assert items.keys() == {row["name"] for row in lines} == rows.keys() == {"10.png", "20.png", "40.png"}
+    return items, rows
+
+
 @pytest.mark.parametrize("change", [
     lambda policy: "text", lambda policy: [1], lambda policy: 5,
     lambda policy: dict(policy, noCutoffReason=["more_than_two_labels"]),
     lambda policy: dict(policy, noCutoffReason={"a": 1}),
 ], ids=["policy is a text", "policy is a list", "policy is a number", "reason is a list", "reason is an object"])
 def test_one_kept_record_of_another_form_takes_no_list_of_decisions(inspected, change):
-    api, project, base, _, _ = inspected
-    with decision_records.connection(store.v2_dir(project)) as db:
-        found = [(did, json.loads(body)) for did, body in db.execute("select id, body from mes.decisions")]
-        did, body = next(row for row in found if row[1]["name"] == "10.png")
-        broken = dict(body, policy=change(body["policy"]))
-        db.execute("update mes.decisions set body=? where id=?", (json.dumps(broken), did))
-        db.commit()
-    items = {row["name"]: row for row in api.get(base + "/decisions").raise_for_status().json()["items"]}
+    api, project, base, run, _ = inspected
+    _edit_record(project, "10.png", lambda body: dict(body, policy=change(body["policy"])))
+    items, rows = _decisions(api, base)
     # The record itself falls back to the general sentence of its code; its neighbour keeps the reason of the model.
     assert items["10.png"]["reasonDetails"][0]["message"] == decision_reasons.MESSAGES["pass_candidate_held"]
     assert items["20.png"]["reasonDetails"][0]["message"] == THREE_LABELS
-    lines = api.get(base + "/decisions?format=jsonl").raise_for_status().text.splitlines()
-    assert len(lines) == 3
-    if isinstance(broken["policy"], dict):
-        table = api.get(base + "/decisions?format=csv").raise_for_status().content.decode("utf-8-sig")
-        assert len(list(csv.reader(io.StringIO(table)))) == 4
+    assert rows["10.png"]["사유"] == decision_reasons.MESSAGES["pass_candidate_held"]
+    _decisions(api, base, "&run=" + run.rsplit("/", 1)[1])
+
+
+@pytest.mark.parametrize("criterion, reason", [("text", ""), (dict(rule=["measured"], reason="예외"), "예외")],
+                         ids=["a text", "its rule is a list"])
+def test_a_pass_criterion_of_another_form_takes_no_table_of_decisions(inspected, criterion, reason):
+    api, project, base, _, _ = inspected
+    _edit_record(project, "10.png", lambda body: dict(body, policy=dict(body["policy"], passCriterion=criterion)))
+    _, rows = _decisions(api, base)
+    assert (rows["10.png"]["자동 합격 기준"], rows["10.png"]["자동 합격 예외 사유"]) == ("", reason)
+
+
+@pytest.mark.parametrize("stored, codes", [(5, []), (None, []), ([["x"]], []), ("low_confidence", []),
+                                           ([["x"], "low_confidence"], ["low_confidence"])],
+                         ids=["a number", "null", "a list in the list", "a text", "a list beside a text"])
+def test_reasons_of_another_form_take_no_list_of_decisions_and_no_list_of_what_waits(inspected, stored, codes):
+    api, project, base, _, _ = inspected
+    waiting = sorted(row["photoName"] for row in api.get(base + "/review").raise_for_status().json()["items"])
+    assert "10.png" in waiting
+    _edit_record(project, "10.png", lambda body: dict(body, reasons=stored))
+    items, rows = _decisions(api, base)
+    assert (items["10.png"]["reasons"], items["10.png"]["verdict"]) == (codes, "재검")
+    assert [detail["code"] for detail in items["10.png"]["reasonDetails"]] == codes
+    assert items["20.png"]["reasonDetails"][0]["message"] == THREE_LABELS
+    assert sorted(row["photoName"] for row in api.get(base + "/review").raise_for_status().json()["items"]) == waiting
+
+
+@pytest.mark.parametrize("policy", [[1], "text", 5], ids=["a list", "a text", "a number"])
+def test_an_inspection_whose_policy_has_another_form_can_be_read_reported_and_decided(inspected, policy):
+    api, project, base, run, _ = inspected
+    with sqlite3.connect(_run_file(project)) as db:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        db.execute("update run set spec=?", (json.dumps(dict(spec, policy=policy)),))
+    summary = api.get(run).raise_for_status().json()
+    assert summary["policy"] is None
+    for page in ("/photos", "/rows"):
+        assert [row["name"] for row in api.get(run + page).raise_for_status().json()["items"]] == ["10.png", "20.png", "40.png"]
+    assert _file(api, run).keys() == {"10.png", "20.png", "40.png"}
+    assert _report(api, base, run)[0] == "completed"
+    # The number of the policy that the page gives is the one a decision is asked for.
+    decide(api, run, summary, 1, "NG", 0).raise_for_status()
+    assert api.get(run + "/photos").json()["items"][0]["decision"] == "NG"
+
+
+@pytest.mark.parametrize("criterion", ["text", dict(rule=["measured"], facts=dict(defects=3, missed=0))],
+                         ids=["a text", "its rule is a list"])
+def test_an_inspection_whose_pass_criterion_has_another_form_has_its_report(inspected, criterion):
+    api, project, base, run, _ = inspected
+    _edit_policy(project, passCriterion=criterion)
+    assert _report(api, base, run)[0] == "completed"
 
 
 @pytest.mark.parametrize("reason", [["more_than_two_labels"], {"a": 1}], ids=["a list", "an object"])

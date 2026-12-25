@@ -8,11 +8,11 @@ FURTHER_CLASSIFICATION = (dict(augmentation="strong"), dict(inputSize=320), dict
 
 
 # A search for which the server would choose the candidates (``picked``).
+NO_FILE = "이 서버가 고를 수 있는 모델의 사전 학습 파일이 없어 후보 시험을 시작하지 않습니다."
 REFUSED = "이 서버가 고르는 후보는 모두 사전 학습 파일 없이 처음부터 시작하므로 후보 시험을 시작하지 않습니다."
 FILE_FIRST = "후보를 비교하려면 관리자가 먼저 ‘분류 경량형’ 모델의 사전 학습 파일을 설치해야 합니다."
 SETTING_FIRST = "후보를 비교하려면 관리자가 먼저 서버의 사전 학습 설정을 확인해야 합니다."
 ONE_BUTTON = "지금 학습하려면 학습 화면에서 기본 모델 1개를 학습하십시오."
-CHOOSE_FAST = "지금 학습하려면 ‘고급 학습’에서 ‘빠른 분류’ 모델을 고르십시오."
 
 
 def from_nothing(request, project, state, plan=None):
@@ -45,7 +45,11 @@ def picked(request, project, state, plans, budget):
     As in the one-button training, no candidate starts from nothing while a model with its file can be trained;
     without any such file the choice stays as it is. The search answers with the reason, and the catalogue gives it to
     the form, which says it before the press."""
-    if project["task"] != "classification" or not options.frozen_available():
+    if project["task"] != "classification":
+        return plans[:budget], None
+    if not plans:  # the server is told to use the files, and there is none (options.search_choices)
+        return [], f"{NO_FILE} {FILE_FIRST}"
+    if not options.frozen_available():
         return plans[:budget], None
     # The weights belong to the model, whatever its input size.
     first = {plan.model: plan for plan in reversed(plans)}
@@ -54,9 +58,7 @@ def picked(request, project, state, plans, budget):
     if len(chosen) >= 2:
         return chosen, None
     way = SETTING_FIRST if nothing[plans[0].model]["reason"] == "server_disabled" else FILE_FIRST
-    # Above the size at which the fast classifier is the default, the one button starts from nothing too.
-    now = CHOOSE_FAST if from_nothing(request, project, state) else ONE_BUTTON
-    return chosen, f"{REFUSED} {way} {now}"
+    return chosen, f"{REFUSED} {way} {ONE_BUTTON}"
 
 
 def candidates(request, project, budget):

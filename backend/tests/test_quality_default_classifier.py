@@ -7,6 +7,9 @@ def test_the_default_classifier_and_explicit_finetuning(monkeypatch):
     monkeypatch.setattr(routes, "_training_profile", lambda request: "product")
     monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: "cpu")
     monkeypatch.setattr(training_options, "frozen_available", lambda: True)
+    # R357: the number of photos decides only where the file of 분류 경량형 is there; without it the default stays.
+    installed = [True]
+    monkeypatch.setattr(routes, "_pretrained", lambda task: installed[0])
     project = dict(task="classification", source_dataset_dir="/unused")
     state = dict(photos={"1": {"label": "ok","split":"train"}, "2": {"label": "ng","split":"train"}}, labels=["ok", "ng"])
     def options(model=None):
@@ -29,6 +32,9 @@ def test_the_default_classifier_and_explicit_finetuning(monkeypatch):
     assert options()["frozen_backbone"] == "resnet18"
     state["photos"]["5196"] = {"label": "ok", "split": "train"}
     assert "frozen_backbone" not in options()
+    installed[0] = False
+    assert options()["frozen_backbone"] == "resnet18"
+    installed[0] = True
     del state["photos"]["5196"]
     # The cap counts the photos of every label.
     state["photos"]["5195"] = {"label": "other", "split": "train"}

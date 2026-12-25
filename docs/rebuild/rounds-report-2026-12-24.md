@@ -526,3 +526,103 @@ The look found three things. The start notice still said "끝나기 쉬우므로
 - The advice to use 빠른 분류 was not followed to an open pass in one run; that takes more verified defects than a test has.
 
 No process of mine is left on the server or on the Mac.
+
+## 14. Fifth round, 25 December 2026
+
+This round answers the examiner's verdict on `a6bbecbca` and the eight points of the coordinator, with a ninth that came during the work. Each point is one commit. No other branch was merged.
+
+### What was built
+
+- **A stored value of another form (R1, S478).** `policy` counts only when it is an object, `reason` only when it is text, and an unknown remedy gives the sentence of no remedy. One such record no longer takes a list, a file or a report from anybody. The examiner's four rows are cases through the routes. **More than the reason was still open** (corrected in the sixth round; this sentence named only the csv of the decision list). A `policy`, a `passCriterion` or a `rule` of another form still stopped the csv of the decision list, the pages, the file and the report of an inspection. `reasons` of another form stopped the decision list in all three forms and the list of 재검. All of it was so at `b94aea1f9`, and section 15 repairs it.
+- **A search for which the server chooses (R283, second half).** The server asks `automatic_training.from_nothing` for each candidate it would choose, as the one button does. With the file of 빠른 분류 only, fewer than two are left and the search is refused with 422. The sentence says that all candidates would start from nothing, that an administrator installs the file of 분류 경량형 first, and that the one button trains now. Where the setting of the server keeps the file away, it names the setting. Without any file of this kind the choice stays. The catalogue carries the same sentence in `searchRefusal`, so 후보 시험 shows it in place of the number of trainings, and its button cannot be pressed. 직접 지정 still works, and `limits.md` says so in one sentence.
+- **The reason of a photo (S478).** The list of current verdicts and the result file take the policy of each photo, read once for a file or a page. This holds in both directions of a changed model, in the list, the rows, the file and the view of a hidden opinion.
+- **재검 for a line photo that was not kept.** It now shows the reason of its record.
+- **First page of the report.** It adds "서버에 이 모델의 사전 학습 파일이 없으므로 관리자가 먼저 설치해야 합니다." when the file is not there. A report is made in the server itself, so the state is at hand.
+- **A candidate of a comparison is no model before its answer (R322).** One function does decide it for every door. `_job_state_view` shows such a training as still running (`search_jobs.hold`), and all lists read the `last_state` that this view keeps. Two other places asked the engine directly: the list of models, which now asks the view, and the curve of a training, which is no door. Only the search sees that the training has ended. Its answer and the state of the candidate are written in one step. When the search ends without an answer, the candidate is settled as no model; the same holds after a restored backup or when the record of the search is lost. Models from before this version carry no such mark and stay as they were.
+- **The case of preflight (point 9).** See "Cases that depended on the machine".
+
+### More than 5,195 training photos
+
+Up to that number 빠른 분류 is the default of the one button. Above it, with the file of 빠른 분류 and without the one of EfficientNet, this is what happens:
+
+- **The one button** trains one EfficientNet model from nothing. The page says before the press that it starts from nothing, and that the pass does not open.
+- **The advice 빠른 분류 can be followed.** 고급 학습 → 빠른 분류 has no limit of photos; 5,195 is only the limit of the default. A case asks the preflight with that choice for 5,196 training photos: it is accepted, and nothing starts from nothing.
+- **One sentence would have been wrong there and is not used:** the refusal of 후보 시험 names "학습 화면에서 기본 모델 1개" as the way to train now. Above the limit it names 고급 학습 → 빠른 분류 instead. The case holds this too.
+- **For the coordinator:** the one button still chooses the model from nothing there, although a model with its file could be trained. Changing the default needs a measurement of 빠른 분류 at that size, so I left it.
+
+### Cases that depended on the machine
+
+`test_training_preview_and_estimate_never_submit` compared the whole answer of preflight. Since `8ac4a5d92` that answer holds `fromNothing`: the facts of the start without the file, and `null` with it. So the case failed on every machine and not only on one without the file; I had not run this file on the development server either. It now sets the state of the file itself and holds both answers.
+
+I looked for every case that compares a whole answer of preflight, estimate, the catalogue or a search. There is no second one of this kind: the other whole comparison, the estimate in the same case, is the same with and without the file. The hosted lane has no such file and the development server has the one of 빠른 분류; the changed files and their neighbours passed on both (see the runs).
+
+### Measurements
+
+Development server, load 13 to 17. Median of five, two rounds each.
+
+| 20,000 photos | Before | After |
+| --- | --- | --- |
+| Result file, folder inspection, held photos | 0.27 s | 0.27 to 0.29 s |
+| Result file, folder inspection, passes | 0.44 to 0.47 s | 0.44 to 0.45 s |
+| Result file, live inspection with 11 changes of the model, held photos | 0.27 to 0.28 s | 0.29 to 0.30 s |
+| Result file, live inspection with 11 changes of the model, passes | 0.60 s | 0.46 to 0.49 s |
+| Catalogue of the models, file of 빠른 분류 only | 0.34 to 0.36 s | 0.73 to 0.85 s, measured before one of its four questions was saved |
+| Catalogue of the models, both files | 0.29 to 0.30 s | 0.30 to 0.36 s |
+
+The result file grows by at most 0.03 seconds. The catalogue of the final code was measured only at load 33, where every value was higher: 0.80 to 0.82 s before and 1.08 to 1.56 s after with the file of 빠른 분류 only, and no growth with both files. The page asks for it once when 고급 학습 opens.
+
+### Cases
+
+| Point | Cases | What they hold |
+| --- | --- | --- |
+| R1 | `test_reason_of_the_photo.py` | the four rows of the examiner's table, through the list, the files and the report |
+| R283 | `test_search_the_server_chooses.py` | the four rows of files, each with 2 and 4 trainings, for the search and the catalogue; named candidates; the setting of the server; more than 5,195 photos |
+| R283, form | `status-reads.spec.ts`, two cases | 1366x768 and 1920x1080: the sentence before the press, the button that cannot be pressed, the same answer from the server, 직접 지정 that still starts |
+| S478 | `test_reason_of_the_photo.py` | a live inspection whose model changed, both directions, at the four places; the line photo that was not kept |
+| First page | `test_api_v2_report_cover.py` | with and without the file |
+| R322 | `test_candidate_before_its_answer.py` | ten cases of the rule: the view, the door of the line, the answer, a stop before the scoring, a failed scoring, a lost record, a restored backup, a model from before |
+| R322, real trainings | the same file, two journeys | in the window six doors refuse with the sentence, the operating model stays, the candidate is in no list; a restart in the window; a stop in the window |
+
+For a line request the answer in the window is 재검 with the code `model_not_ready`, as for every model that cannot judge. No photo is lost by it.
+
+In the first draft of R322 the search could not score its own candidate, because the scoring asks the same door again further in. The existing journey of R284 showed it. The search now names the candidate for its own thread.
+
+### Runs of the fifth round
+
+"Server" is the development server with the file of 빠른 분류, "hosted" the hosted lane. Nothing ran on the Mac. The rows marked "final" ran on the code as it is now; after them only this report changed.
+
+| What | Lane | Result |
+| --- | --- | --- |
+| 105 backend files of the changed parts and their neighbours, before the last repair of R322 | hosted, 51797846240 | 4,084 passed, 60 skipped, 10 expected failures |
+| 18 backend files of the changed parts, final | hosted, 51821809929 | 351 passed, 15 skipped |
+| 20 backend files, final | server | 466 passed |
+| Training journeys, seven files, no file of any kind, final | hosted, 51802781473 | 92 passed, 4 skipped |
+| Training journeys with the file: `test_automatic_training`, `test_automatic_training_restart`, `test_sample_project`, the journey of `test_v2_training_options`, final | server | 28 passed |
+| The two journeys through the window with the file, final | server | 2 passed |
+| 12 browser files against a real server, final | hosted, 51808533808 | 81 passed, 1 skipped, 1 failed: `training.spec.ts`, see below |
+| `training.spec.ts` alone, final | hosted, 51819312698 | 1 passed |
+| `training`, `status-reads`, `progress-time`, `training-rounds`, final | server | 17 passed |
+| Six browser files with the stand-in backend, final | hosted, 51822372379 | 52 passed |
+| Types, lint, unit tests, build, final | hosted, 51822763035 | passed |
+
+The whole backend suite did not run.
+
+**The one failure was the time limit.** `training.spec.ts` waited 600 seconds for its first two trainings. Most other cases with trainings took 1.2 to 3 times as long on that machine as in the last round. The file passed alone on another hosted machine and on the server, with the same code. An earlier run of `test_advanced_journey` on the server ended at its limit of 420 seconds while the load was about 40; it passed there later at load 8.
+
+### Pages looked at
+
+The pictures are on the development server under `captures/fx-rounds-1-round-five`, each at 1366x768 and at 1920x1080.
+
+- 후보 시험 with 서버가 고름 on a server with the file of 빠른 분류 only. The browser server keeps the other file away by its setting, so the picture shows the sentence of the setting. The sentence with the file is of the same length and is held by the backend cases.
+- The first page of 모델 결과 보고서 and of 현장 검사 보고서 for a model from nothing, on a server without any file (folder `nothing`).
+
+Nothing was cut off.
+
+### What is left
+
+- Other stored values of another form, and the one button above 5,195 training photos: both are done in section 15.
+- Named candidates can still start from nothing, because a person chose them (`limits.md`).
+- While a candidate waits for its comparison, the curve of its training already says that it has ended. The curve is no door.
+- S492 and R323 are not mine.
+
+No process of mine is left on the server or on the Mac.
