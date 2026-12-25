@@ -139,18 +139,19 @@ def test_free_run_stream_stop_and_restart(camera):
 
 def arm(spool, part, token, deadline):
     now = time.monotonic()
-    (spool / ".a.tmp").write_text(json.dumps({"part": part, "token": token, "armedAt": now, "deadlineAt": now + deadline}))
+    (spool / ".a.tmp").write_text(json.dumps({"part": part, "token": token, "armedAt": now, "deadlineAt": now + deadline}), encoding="utf-8")
     (spool / ".a.tmp").replace(spool / "armed.json")
     return now
 
 
 def test_camera_restart_mid_part_never_attaches_an_old_frame(camera, tmp_path):
-    """The camera dies with a part armed, comes back, and the part still gets a frame taken
-    after the trigger the collector repeats; a part armed while it is down gets nothing."""
+    """The camera dies with a part armed and comes back. A part armed while it is down gets nothing. The first
+    photo after the camera was opened may answer a trigger of an earlier program: it is no part's photo and is
+    kept apart. The part after it gets its own."""
     from collector import Collector, Spool
     spool = tmp_path / "spool"
     spool.mkdir()
-    (spool / "armed.json").write_text(json.dumps({"part": 0, "token": None}))
+    (spool / "armed.json").write_text(json.dumps({"part": 0, "token": None}), encoding="utf-8")
     collector = Collector(source(trigger="software", pixel_format="Mono8"), Spool(spool), trigger="software",
                           reconnect_seconds=.3, check_seconds=.3)
     stop = threading.Event()
@@ -161,9 +162,29 @@ def test_camera_restart_mid_part_never_attaches_an_old_frame(camera, tmp_path):
         while collector.camera != "up" and time.monotonic() < deadline:
             time.sleep(.05)
         assert collector.camera == "up"
-        arm(spool, 1, "run-1-1", 3)
-        time.sleep(.6)
-        assert (spool / "run-1-1.jpg").exists()
+        def photo_of(part, token, seconds):
+            """How the part's photo ended: "jpg" (its own), "untimed" (kept apart) or None."""
+            arm(spool, part, token, seconds)
+            until = time.monotonic() + seconds - 1
+            while time.monotonic() < until:
+                for end in ("jpg", "untimed"):
+                    if (spool / f"{token}.{end}").exists():
+                        return end
+                time.sleep(.02)
+
+        def until_own(name):
+            """Parts one after the other until one gets its own photo. The fake camera loses frames on a busy
+            computer, and the part after a lost one is not certain of its photo either."""
+            ends = []
+            while "jpg" not in ends and len(ends) < 8:
+                ends.append(photo_of(1, f"{name}-{len(ends)}", 5))
+            assert ends[-1] == "jpg", (ends, collector.counts, collector.last_error)
+            return ends
+
+        ends = until_own("run-1")
+        assert ends[0] != "jpg"                     # the first photo after the camera was opened
+        apart = set((spool / "unattributed").glob("*.jpg"))
+        assert len(apart) >= ends.count("untimed") >= 1
 
         camera.stop()                               # camera gone; part 2 armed meanwhile
         arm(spool, 2, "run-2-2", 1.0)
@@ -175,10 +196,14 @@ def test_camera_restart_mid_part_never_attaches_an_old_frame(camera, tmp_path):
         restarted = time.monotonic()
         camera.start(wait=False)
         deadline = time.monotonic() + 11
-        while not (spool / "run-3-3.jpg").exists() and time.monotonic() < deadline:
+        while not (spool / "run-3-3.untimed").exists() and time.monotonic() < deadline:
             time.sleep(.05)
-        assert (spool / "run-3-3.jpg").exists(), (collector.counts, collector.last_error)
-        assert (spool / "run-3-3.jpg").stat().st_mtime > time.time() - (time.monotonic() - restarted)
+        assert (spool / "run-3-3.untimed").exists(), (collector.counts, collector.last_error)
+        assert not (spool / "run-3-3.jpg").exists()
+        own = spool / f"run-4-{len(until_own('run-4')) - 1}.jpg"
+        since = time.time() - (time.monotonic() - restarted)
+        later = set((spool / "unattributed").glob("*.jpg")) - apart
+        assert later and all(path.stat().st_mtime > since for path in [*later, own])
         assert collector.counts["reconnects"] >= 1
         assert not list(spool.glob("*.ambiguous"))
     finally:
@@ -188,7 +213,7 @@ def test_camera_restart_mid_part_never_attaches_an_old_frame(camera, tmp_path):
 
 def test_whole_line_with_the_real_collector(camera, tmp_path):
     """Gateway process, MC 3E simulator, collector process with the fake camera, inference stub."""
-    from linesim import GatewayProcess, InferenceStub, Ladder, plc_end
+    from linesim import GatewayProcess, InferenceStub, Ladder, decision_of, plc_end
 
     async def body():
         stub = InferenceStub().start()
@@ -203,9 +228,9 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
         config = tmp_path / "camera.toml"
         config.write_text(f'spool = "{spool}"\nstatus_file = "{tmp_path}/collector.json"\n[camera]\nkind = "genicam"\n'
                           f'producer = "{PRODUCER}"\nserial = "{SERIAL}"\ntrigger = "software"\npixel_format = "BayerRG8"\n'
-                          'exposure_us = 1000\n')
+                          'exposure_us = 1000\n', encoding="utf-8")
         collector = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parents[1] / "collector" / "collector.py"),
-                                      str(config)], stdout=open(tmp_path / "collector.log", "w"), stderr=subprocess.STDOUT)
+                                      str(config)], stdout=open(tmp_path / "collector.log", "w", encoding="utf-8"), stderr=subprocess.STDOUT)
         ladder = Ladder(end, part_deadline=4.0)
         try:
             async with ladder:
@@ -213,7 +238,7 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
                     try:
-                        if json.loads((tmp_path / "collector.json").read_text())["camera"] == "up":
+                        if json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["camera"] == "up":
                             break
                     except (OSError, ValueError, KeyError):
                         pass
@@ -225,18 +250,30 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
             gateway.stop()
             await end.stop()
             stub.stop()
-        return outputs, stub.records, gateway.lines(), (tmp_path / "collector.log").read_text().splitlines()
+        return outputs, stub.records, gateway.lines(), (tmp_path / "collector.log").read_text(encoding="utf-8").splitlines()
 
     outputs, records, log, collector_log = asyncio.run(body())
-    assert [o["output"] for o in outputs] == ["pass"] * 20, [o["output"] for o in outputs]
-    assert len(records) == 20 and all(r["is_jpeg"] for r in records)
-    assert [r["part"] for r in records] == [str(n) for n in range(1, 21)]
-    assert len({r["key"] for r in records}) == 20
+    # No part passes. A photo that is not certain to be the part's is inspected apart: the first one after the camera
+    # was opened, and one after a lost frame. The fake camera loses frames on a busy computer, so the collector's log
+    # says which parts these are.
+    assert [o["output"] for o in outputs] == ["recheck"] * 20, [o["output"] for o in outputs]
+    assert all(r["is_jpeg"] and r["model"] == "합격" and r["capture"] == "unproven" for r in records)
+    apart = [r for r in records if r["part"] is None]
+    records = [r for r in records if r["part"] is not None]
+    assert all(r["key"].startswith("apart-") for r in apart)
+    assert len(records) >= 5 and len({r["key"] for r in records}) == len(records)
+    without = {int(line.split("part=")[1].split()[0]) for line in collector_log
+               if "closed without a frame" in line or "camera clock check not passed" in line}
+    assert 1 in without
+    assert sorted([int(r["part"]) for r in records] + list(without)) == list(range(1, 21))
     # The fake camera renders the same picture on every trigger, so the photo cannot tell frames
     # apart; the collector's log says which token each delivered frame was captured for.
     delivered = [line.split("token=")[1].split()[0] for line in collector_log if "frame delivered" in line]
     assert sorted(delivered) == sorted(r["key"] for r in records)
     by_decision = {r["decision"]: r for r in records}
     for entry in outputs:
-        assert by_decision[entry["decision"]]["part"] == str(entry["seq"])
+        if entry["seq"] in without:
+            assert entry["words"][4] != 0 and not any(entry["words"][5:13]), entry
+            continue
+        assert by_decision[decision_of(entry["words"])]["part"] == str(entry["seq"])
     assert not any("Traceback" in line for line in log)

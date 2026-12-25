@@ -1,4 +1,4 @@
-import { ApiError } from '../types';
+import { AllowedFolderInUse, ApiError } from '../types';
 import { gpu } from '../../messages.line';
 import { admin } from '../../messages.admin';
 import {
@@ -7,7 +7,14 @@ import {
   folderDestination,
 } from '../../domain/serverFolderNames';
 import { friendlyMessage } from '../errors';
-import type { GpuApi, GPUInventory, GPUSettings, QueueJob, RegisteredFolder } from '../gpu';
+import type {
+  AllowedFolder,
+  GpuApi,
+  GPUInventory,
+  GPUSettings,
+  QueueJob,
+  RegisteredFolder,
+} from '../gpu';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -17,6 +24,7 @@ export function createFakeGpu(
   unavailable: boolean,
   hidden = false,
   deviceOff = false,
+  copyFolderHeld = false,
 ): GpuApi {
   // 설정을 저장하지 않은 서버는 동시 학습 수의 기본값을 GPU 수로 준다
   let settings: GPUSettings = { allowedGpuIndices: null, maxConcurrentJobs: 2 };
@@ -32,6 +40,23 @@ export function createFakeGpu(
       issues: {},
     },
   ];
+  // 이전 버전에서 등록해 관리자가 아직 확인하지 않은 복사 폴더 (record=copy-folder-held)
+  if (copyFolderHeld)
+    folders.push({
+      id: 'f-line3',
+      name: '3라인 입고',
+      input: '/srv/modu/line/line3/incoming',
+      output: '/srv/modu/line/line3/sorted',
+      outputMark: 'unconfirmed',
+      issues: {
+        output:
+          "이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. 확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.",
+      },
+    });
+  // 관리자가 화면에서 추가한 허용 경로 (설치 설정의 ROOTS는 고정)
+  let allowed: AllowedFolder[] = [];
+  const within = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
+  const allRoots = () => [...ROOTS, ...allowed.map((row) => row.path)];
   const folderError = (code: string, message: string) => new ApiError(code, message);
   function checkNames(row: RegisteredFolder, previous?: RegisteredFolder) {
     const others = folders.filter((other) => other !== previous);
@@ -144,7 +169,65 @@ export function createFakeGpu(
     },
     async listServerFolders() {
       await sleep(80 / speedUp);
-      return { items: folders.map((f) => ({ ...f })), roots: [...ROOTS] };
+      return {
+        items: folders.map((f) => ({ ...f })),
+        roots: allRoots(),
+        orderRevision: JSON.stringify([folders, allowed]),
+        changeable: true,
+        allowedFolders: [
+          ...ROOTS.map((path) => ({ id: null, path, fixed: true, writable: true, issue: null })),
+          ...allowed.map((row) => ({ ...row })),
+        ],
+      };
+    },
+    async addAllowedFolder({ path }) {
+      await sleep(120 / speedUp);
+      if (!path.startsWith('/') || path.split('/').includes('..'))
+        throw folderError('invalid_folder_path', '상위 폴더 이동 없이 절대 경로를 입력하십시오.');
+      const clean = '/' + path.split('/').filter(Boolean).join('/');
+      if (clean === '/' || ['/etc', '/usr', '/proc', '/sys', '/dev'].some((s) => within(clean, s)))
+        throw folderError(
+          'allowed_folder_system',
+          '운영체제 폴더이거나 운영체제 폴더를 포함하는 경로는 허용할 수 없습니다.',
+        );
+      for (const root of allRoots()) {
+        if (within(clean, root))
+          throw folderError(
+            'allowed_folder_covered',
+            `이미 허용한 경로 '${root}' 안에 있습니다. 따로 허용할 필요가 없습니다.`,
+          );
+        if (within(root, clean))
+          throw folderError(
+            'allowed_folder_widens',
+            `허용한 경로 '${root}'를 포함하므로 허용 범위를 넓히게 됩니다. 그 경로와 겹치지 않는 폴더를 지정하십시오.`,
+          );
+      }
+      const row: AllowedFolder = {
+        id: `r-${Date.now().toString(36)}`,
+        path: clean,
+        fixed: false,
+        addedBy: 'admin',
+        addedAt: new Date().toISOString(),
+        writable: true,
+        issue: null,
+      };
+      allowed = [...allowed, row].sort((a, b) => a.path.localeCompare(b.path));
+      return { ...row };
+    },
+    async removeAllowedFolder(id) {
+      await sleep(80 / speedUp);
+      const row = allowed.find((r) => r.id === id);
+      if (!row) throw folderError('not_found', '허용한 경로를 찾을 수 없습니다.');
+      const users = folders
+        .filter((f) => [f.input, f.output].some((path) => path && within(path, row.path)))
+        .map((f) => f.name);
+      if (users.length)
+        throw new AllowedFolderInUse(
+          `이 경로를 쓰는 등록 폴더가 있어 허용을 해제하지 않았습니다. 등록 폴더: ${users.map((n) => `'${n}'`).join(', ')}.`,
+          users,
+          [],
+        );
+      allowed = allowed.filter((r) => r.id !== id);
     },
     async addServerFolder(body) {
       await sleep(120 / speedUp);
@@ -152,10 +235,10 @@ export function createFakeGpu(
       for (const path of [body.input, body.output].filter(Boolean) as string[]) {
         if (!path.startsWith('/') || path.split('/').includes('..'))
           throw folderError('invalid_folder_path', '상위 폴더 이동 없이 절대 경로를 입력하십시오.');
-        if (!ROOTS.some((r) => path === r || path.startsWith(`${r}/`)))
+        if (!allRoots().some((r) => within(path, r)))
           throw folderError(
             'folder_outside_roots',
-            '설치 설정에서 허용한 경로 안의 폴더를 선택하십시오.',
+            '허용한 경로 안의 폴더를 선택하십시오. 등록할 수 있는 경로는 관리 → 서버 폴더에서 추가합니다.',
           );
       }
       const row: RegisteredFolder = {
@@ -182,6 +265,19 @@ export function createFakeGpu(
       checkNames(next, row);
       Object.assign(row, next);
       return { ...row };
+    },
+    async confirmServerFolder(id) {
+      await sleep(80 / speedUp);
+      const row = folders.find((f) => f.id === id);
+      if (!row) throw folderError('not_found', '등록 폴더를 찾을 수 없습니다.');
+      const issues = { ...row.issues };
+      delete issues.output;
+      Object.assign(row, { issues, outputMark: 'confirmed' });
+      return { ...row };
+    },
+    async releaseServerFolder(id) {
+      await sleep(80 / speedUp);
+      folders = folders.filter((f) => f.id !== id);
     },
     async removeServerFolder(id) {
       await sleep(80 / speedUp);

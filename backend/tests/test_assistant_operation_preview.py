@@ -19,7 +19,8 @@ REGISTRY = "/api/v2/server/inspection-folders"
 
 
 @pytest.fixture
-def pair(session, tmp_path, monkeypatch):
+def pair(session, tmp_path_factory, monkeypatch):
+    tmp_path = tmp_path_factory.mktemp("share")
     _, client = session
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
     src, dest = tmp_path / "incoming", tmp_path / "sorted"
@@ -144,7 +145,8 @@ def test_copy_never_reaches_a_replacement_folder(session, pair, inspection_proje
     end = wait(client, rid, "failed", "done")["events"][-1]
     assert end["type"] == "error" and end["status"] == 412, end
     assert end["reason"] == "assistant_operation_changed" and end["tool"] == tool
-    assert not list(dest.iterdir()) and not list(dest.with_name("old").glob("*"))
+    # A registration puts its mark into the folder. Nothing else came in.
+    assert not [path for folder in (dest, dest.with_name("old")) for path in folder.glob("*") if path.name != inspection_folders.MARK]
     assert provider.calls == [tool]
 
 
