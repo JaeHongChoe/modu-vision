@@ -237,6 +237,23 @@ def test_a_pass_that_stands_again_before_its_turn_stays(floor, monkeypatch):
     assert floor.labels() == ([PASS] * PARTS,) * 2 and floor.queue("leaves") == [(None,)] * PARTS
 
 
+def test_no_file_leaves_for_a_pass_that_stands_again_before_its_turn(floor, monkeypatch):
+    """Not for a moment: whoever takes good parts from the folder just then would miss one."""
+    weights = model_binding.folder(floor.project, "model") / "weights.bin"
+    original, go_out, replace, moved, asked = weights.read_bytes(), copies._go_out, os.replace, [], []
+
+    def renamed(source, target, **kwargs):
+        if source in {path.name for path in floor.files}:
+            moved.append(source)
+        return replace(source, target, **kwargs)
+
+    floor.ends()
+    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_go_out", lambda *args: asked.append(weights.write_bytes(original)) or go_out(*args))
+    again(floor.project)
+    assert asked and moved == [] and floor.lies()[PASS] == [path.name for path in floor.files]
+
+
 def test_a_pass_that_stands_again_after_the_stop_goes_back_without_a_finding(floor, monkeypatch):
     """The server took the files out itself: that is on record, so none counts as found in another folder."""
     weights = model_binding.folder(floor.project, "model") / "weights.bin"

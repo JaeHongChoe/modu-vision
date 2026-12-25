@@ -18,6 +18,16 @@ test('관리 요약은 확인을 기다리는 복사 폴더와 사본 알림을 
   await expect(page).toHaveURL(/\/admin\/folders/);
 });
 
+test('관리 요약은 합격 폴더에 남아 기다리는 사본도 센다', async ({ page }) => {
+  await page.goto('/admin?fake=fast&record=pass-copy-leaving');
+  const alerts = page.locator('.summary-tile').filter({
+    has: page.getByRole('heading', { name: '알림', exact: true }),
+  });
+  await expect(alerts).toHaveAttribute('data-tone', 'warn');
+  await expect(alerts).toContainText('확인이 필요한 합격 사본 24건');
+  await expect(alerts).not.toContainText('조치할 알림이 없습니다');
+});
+
 test('폴더 등록 화면은 확인할 폴더를 표시 하나로 보이고, 누르면 까닭이 열리며, 확인은 지우는 단추처럼 보이지 않는다', async ({
   page,
 }) => {

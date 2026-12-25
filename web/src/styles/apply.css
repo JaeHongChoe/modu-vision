@@ -741,12 +741,18 @@ span[role='alert']:not([class]) {
 }
 
 /* 검사 실행: 확인할 사진이 먼저, 나머지는 접힘 */
+/* 안내의 길이가 바뀌어도 ‘확인 시작’은 오른쪽 위 같은 자리에 있다. 긴 안내는 단추 옆에서 줄을 바꾼다. */
 .review-start {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: var(--s-4);
-  flex-wrap: wrap;
+}
+.review-start > div {
+  flex: 1;
+  min-width: 0;
+}
+.review-start > .btn {
+  flex: none;
 }
 .run-fold > .body {
   display: grid;
