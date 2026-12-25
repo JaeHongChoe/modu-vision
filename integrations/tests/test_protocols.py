@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
+import logging
 import socket
 import threading
 import time
@@ -196,6 +197,60 @@ def test_wire_faults(mode, tmp_path):
                     running.cancel()
                 await asyncio.gather(plc, task, return_exceptions=True)
     asyncio.run(run())
+
+
+def test_a_plc_session_that_timed_out_leaves_one_line_in_the_log(tmp_path):
+    """OPC UA: the PLC goes silent for longer than its session lasts, then its connection closes. The library (asyncua
+    1.1.8) ends the session, and stumbles over its own clean-up when it closes the connection: no gateway fault."""
+    lines, records = [], []
+
+    class Lines(logging.Handler):
+        def emit(self, record):
+            lines.append(self.format(record))
+
+    class Raw(logging.Handler):
+        def emit(self, record):
+            records.append((record.name, record.exc_info and record.exc_info[1]))
+    raw, shown = Raw(), Lines()
+    shown.addFilter(gateway._ProtocolErrorsOnOneLine())
+    root = logging.getLogger()
+
+    async def run():
+        async with transport("opcua-server", "127.0.0.1", port):
+            plc = UaClient(f"opc.tcp://127.0.0.1:{port}/modu/")
+            plc.session_timeout = 500
+            await plc.connect()
+            closing = []
+            for task in asyncio.all_tasks():     # the client's own sign of life
+                if "_monitor_server_loop" in repr(task) or "_renew_channel_loop" in repr(task):
+                    task.cancel()
+                    closing.append(task)
+            assert closing
+            async with asyncio.timeout(10):
+                while not any("Session timed out" in line for line in lines):
+                    await asyncio.sleep(.02)
+            await asyncio.sleep(.1)
+            plc.uaclient.protocol.transport.abort()
+            await asyncio.sleep(.3)
+            await asyncio.gather(*closing, return_exceptions=True)
+    port = free_port()
+    root.addHandler(raw)      # first: the filter takes the traceback out of the record
+    root.addHandler(shown)
+    try:
+        asyncio.run(run())
+    finally:
+        root.removeHandler(raw)
+        root.removeHandler(shown)
+    assert [error for name, error in records if isinstance(error, RuntimeError)], (records, lines)   # it still does that
+    assert not [line for line in lines if "Traceback" in line], lines
+    assert sum("OPC UA session that had timed out" in line for line in lines) == 1, lines
+
+
+def test_an_error_that_only_looks_like_it_keeps_its_traceback():
+    for name, error in (("asyncua.server.binary_server_asyncio", RuntimeError("no running event loop")),
+                        ("modu.gateway", RuntimeError("Task cannot await on itself: x"))):
+        record = logging.LogRecord(name, logging.ERROR, "", 0, "Unexpected crash", (), (type(error), error, None))
+        assert gateway._ProtocolErrorsOnOneLine().filter(record) and record.exc_info and record.levelno == logging.ERROR
 
 
 def test_invalid_config(tmp_path):

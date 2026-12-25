@@ -188,10 +188,14 @@ def test_server_slow_past_deadline_never_turns_into_pass(mode, tmp_path):
         line.stub.mode, line.stub.delay = "slow", 3.6
         entry = await line.ladder.cycle(2)
         assert entry["output"] == "recheck" and entry["words"][4] == 3, line.story(entry)
-        await asyncio.sleep(1.0)  # the late pass arrives while the next idle settles
+        # The late pass arrives while the next idle settles. The photo itself may have been late too, with a slow disk.
+        end = time.monotonic() + line.stub.delay + line.deadline
+        while not any(r["part"] == "2" and r["verdict"] == "합격" for r in line.stub.records):
+            assert time.monotonic() < end, f"the server got no photo of part 2{line.story(entry)}"
+            await asyncio.sleep(.01)
+        await asyncio.sleep(.2)
         line.stub.mode = "ok"
         await normal(line, [3, 4])
-        assert any(r["part"] == "2" and r["verdict"] == "합격" for r in line.stub.records)
     run(mode, tmp_path, body)
 
 

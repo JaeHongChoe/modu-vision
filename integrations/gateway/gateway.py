@@ -2054,7 +2054,8 @@ class _ProtocolErrorsOnOneLine(logging.Filter):
 
     The library then closes the connection as OPC UA Part 6 requires, the gateway sees the link drop
     and answers recheck. That is a network event, not a gateway fault, so it is logged as one warning
-    line. Any other exception keeps its traceback.
+    line. The same for a session that timed out: when its connection closes, asyncua (1.1.8) finds that its own
+    clean-up had waited for itself. The session is closed all the same. Any other exception keeps its traceback.
     """
 
     def filter(self, record):
@@ -2062,6 +2063,11 @@ class _ProtocolErrorsOnOneLine(logging.Filter):
         if error is not None and any(kind.__name__ == "UaError" for kind in type(error).__mro__):
             record.msg = "%s: %s: %s" % (record.getMessage(), type(error).__name__, error)
             record.args = ()
+            record.exc_info = record.exc_text = None
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+        elif (record.name.startswith("asyncua.") and isinstance(error, RuntimeError)
+                and str(error).startswith("Task cannot await on itself")):
+            record.msg, record.args = "OPC UA session that had timed out: its connection is closed", ()
             record.exc_info = record.exc_text = None
             record.levelno, record.levelname = logging.WARNING, "WARNING"
         return True
