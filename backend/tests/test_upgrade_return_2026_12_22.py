@@ -619,6 +619,7 @@ def test_a_stop_before_the_switch_names_the_version_it_asked_to_start(site):
     tool = site.release("backend/team_restore.py", "import sys\nif sys.argv[1:2] == ['backup']:\n    sys.exit('the archive cannot be written')\n"
                         + site.source("backend/team_restore.py"))
     done = site.upgrade(tool, MV_UPGRADE_START_WAIT="0")
+    assert site.health() == 200   # first: a server that has not announced itself yet could not be stopped at the end
     assert done.returncode == 1 and site.head() == site.previous, (done.stdout, done.stderr)
     assert done.stdout.splitlines()[-1] == f"이전 버전의 시작을 요청했습니다: {site.previous}"
     assert "실행 중입니다" not in done.stdout

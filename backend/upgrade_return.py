@@ -807,7 +807,7 @@ NO_PASS = {
     # A pass there, but no version looks at a file again that the kept data does not know, also not at a later reject.
     "since": "이전 데이터에도 합격인 사진이지만, 업그레이드 이후에 만들어져 이전 버전의 기록에 없는 사본입니다.",
     # The same for one that it had taken out, or never put in: a version does not look there for a copy to take out.
-    "elsewhere": f"이전 데이터에도 합격인 사진이지만, 이전 버전의 기록에는 사본이 {PASS} 폴더에 없습니다.",
+    "elsewhere": f"이전 데이터에도 합격인 사진이지만, 이전 버전의 기록으로는 {PASS} 폴더에 둘 사본이 아닙니다.",
 }
 # The versions up to 2026-12-21 show a pass that waits for its second person as a pass. This name in this file tells them
 # from the later ones.
@@ -833,7 +833,9 @@ def _outputs(data):
 
 def _listed_passes(ledger):
     """[{run, pid, snapshot, folder, name, photo, sure}]: the files that lie in a pass folder by the list of this ledger
-    (``live_copies``). ``sure`` False: the list has another folder, and a move into the pass folder had not ended."""
+    (``live_copies``). ``sure`` False: the list has another folder, and a move into the pass folder had not ended. None: the
+    list names no folder, because the version that made the copy kept none (per-verdict copies up to 2026-12-23, those of a
+    watch up to 2026-12-16). Only the output folder says where such a file lies."""
     if ledger is None or not ledger.is_file():
         return []
     with _reading(ledger) as db:
@@ -843,6 +845,8 @@ def _listed_passes(ledger):
         shown = [column for column in ("run", "pid", "snapshot", "folder", "name", "photo") if column in columns]
         found = [dict(zip(shown, row), sure=True) for row in db.execute(
             f"select {','.join(shown)} from copy_files where label=? order by {','.join(shown)}", (PASS,))]
+        found += [dict(zip(shown, row), sure=None) for row in db.execute(
+            f"select {','.join(shown)} from copy_files where label is null order by {','.join(shown)}")]
         waiting = {row[1] for row in db.execute("pragma table_info(live_copy_returns)")}
         if {"run", "pid", "publication", "state", "target"} <= waiting and {"run", "pid", "snapshot"} <= set(columns):
             # One that waits for this reason was not let into the pass folder (live_copies: no proof, or its name is taken).
@@ -851,7 +855,7 @@ def _listed_passes(ledger):
             found += [dict(zip(shown, row), sure=False) for row in db.execute(
                 f"""select {','.join('c.' + column for column in shown)} from copy_files c join live_copy_returns q
                     on q.run=c.run and q.pid=c.pid and q.publication=c.snapshot
-                    where q.state in ('pending','failed') and q.target=?1 and c.label is not ?1 {never}
+                    where q.state in ('pending','failed') and q.target=?1 and c.label!=?1 {never}
                     order by c.folder, c.name""", (PASS,))]
         return found
 
@@ -1170,25 +1174,56 @@ def _say_what_is_shown(facts, rows):
         row["shown"] = known[why]
 
 
+def _queued(ledger):
+    """How many moves the kept queue still has. The version that comes back goes through them one after the other, in the
+    order they were asked for and so before what it finds itself, also where the return has moved the file already."""
+    try:
+        with _reading(ledger) as db:
+            return db.execute("select count(*) from live_copy_returns where state in ('pending','failed')").fetchone()[0]
+    except (sqlite3.Error, OSError):
+        return 0   # no queue, or a row of ``losses`` says so
+
+
+def _without_folder(data, rows, listed):
+    """How many of the listed copies whose folder is not on record lie in a pass folder and stay there: [(project, copy)].
+    One that was taken, or that lies in another verdict folder, does not count; one that cannot be looked at now does."""
+    leave = {(row["project"], row["run"], row["pid"], row["snapshot"]) for row in rows if row["kind"] == COPY}
+    asked = [dict(id=str(number), project=project, run=copy.get("run"), pid=copy.get("pid"), snapshot=copy.get("snapshot") or "",
+                  output=copy["folder"], file=copy["name"], target=REVIEW) for number, (project, copy) in enumerate(listed)
+             if (project, copy.get("run"), copy.get("pid"), copy.get("snapshot") or "") not in leave]
+    try:
+        answers = _ask_copies(data, asked)
+    except (sqlite3.Error, OSError):
+        answers = {}
+    found = [answers.get(row["id"], {}) for row in asked]
+    return sum(answer.get("state") != "gone" and answer.get("place", PASS) == PASS for answer in found)
+
+
 def after_start(data, rows):
     """What the version that comes back does about the copies that a return leaves in the pass folders, in one line each. It
     can hold a pass for a reason that is in no record (a stopped model, a reject of the same picture elsewhere), and only
     its own comparison takes such a copy out."""
-    stay = -sum(row["kind"] == COPY and row["sure"] for row in rows)
-    for ledger in ledgers(data).values():
+    stay, nowhere = -sum(row["kind"] == COPY and row["sure"] is True for row in rows), []
+    for project, ledger in ledgers(data).items():
         try:
-            stay += sum(row["sure"] for row in _listed_passes(ledger))
+            listed = _listed_passes(ledger)
         except (sqlite3.Error, OSError):
-            pass   # a row of ``losses`` says so
+            continue   # a row of ``losses`` says so
+        stay += sum(copy["sure"] is True for copy in listed)
+        nowhere += [(project, copy) for copy in listed if copy["sure"] is None]
+    stay += _without_folder(data, rows, nowhere)
     if stay <= 0:
         return []
+    waits = sum(map(_queued, ledgers(data / KEPT / "data").values()))
+    first = f"이전 버전이 옮기려던 사본 {waits:,}장을 먼저 처리하므로 " if waits else ""
     never = _without(record(data), COMPARES)
     shown = f"화면에 {REVIEW}으로 표시된 사진의 사본이 {PASS} 폴더에"
     return [*(["되돌린 버전이 사본을 다시 확인하는 버전인지 알 수 없으므로 다음 두 가지를 모두 적습니다."] if never is None else []),
             *([] if never else [
                 f"되돌린 버전은 시작한 뒤 {PASS} 폴더의 사본 {stay:,}장을 다시 확인해 화면에 {REVIEW}으로 표시된 사진의 사본을 뺍니다. 뺄 사본 "
-                f"1,000장에 약 {COMPARED}분이 걸립니다. 확인이 끝날 때까지는 {shown} 남아 있을 수 있으므로, 그동안 {PASS} 폴더만 보고 부품을 "
-                "넘기지 마십시오."]),
+                f"1,000장에 약 {COMPARED}분이 걸리며, {first}{stay:,}장을 모두 빼더라도 최대 약 "
+                f"{-(-(stay + waits) * COMPARED // 1000):,}분입니다. "
+                f"확인이 끝날 때까지는 {shown} 남아 있을 수 있으므로, 그동안 {PASS} 폴더만 보고 부품을 넘기지 마십시오."]),
             *([f"되돌린 버전은 {PASS} 폴더의 사본을 다시 확인하지 않습니다. {shown} 있으면 직접 빼십시오. 파일 이름을 화면의 사진과 대조하는 "
                f"일을 마칠 때까지는 프로젝트의 {PASS} 폴더 전체를 {REVIEW}으로 취급하십시오."] if never is not False else [])]
 
@@ -1355,7 +1390,8 @@ def _copy_text(rows, most=None, done=False):
     stays, gone, moves = _by_place(copies)
     named(stays, f"{'출력' if done else '되돌려도 출력'} 폴더의 {PASS} 폴더에 사본 {{:,}}장이 그대로 남습니다. {{}} 서버가 옮기지 못하므로 "
           "라인 입력을 열기 전에 빼십시오.",
-          lambda row: ("" if row["sure"] else " (옮기던 중이어서 다른 판정 폴더에 있을 수 있음)") + f" · {_why(row['stays'])}")
+          lambda row: {True: "", False: " (옮기던 중이어서 다른 판정 폴더에 있을 수 있음)", None:
+                       " (폴더가 기록되지 않아 다른 판정 폴더에 있을 수 있음)"}[row["sure"]] + f" · {_why(row['stays'])}")
     named(gone, f"목록에 있는 사본 {{:,}}장이 {PASS} 폴더에 없습니다. {{}} 이미 가져갔을 수 있으므로 해당 부품을 찾아 확인하십시오.",
           lambda row: "" if row["stays"] == "gone" else f" · {_why(row['stays'])}" + (
               f": {upgrade_changes.plain(row['other'], 4096)}" if row.get("other") else ""))
