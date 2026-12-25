@@ -19,6 +19,10 @@
 .op-first-step details[open] {
   flex-basis: 100%;
 }
+/* 자동 불합격 중지 알림: 모자란 사진 수는 단추 위에 한 줄로 선다 */
+.warn .acts > .refit-needs {
+  flex-basis: 100%;
+}
 .op-first-step p {
   margin-block: var(--s-2);
 }
@@ -205,4 +209,15 @@
 }
 .drift-details table {
   margin-bottom: var(--s-3);
+}
+
+/* 중지한 검사가 판정하지 않은 사진의 이름: 100개도 한 화면에서 훑는다 */
+.unjudged-names {
+  columns: 16rem;
+  margin: 0;
+  padding-left: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.unjudged-names li {
+  overflow-wrap: anywhere;
 }

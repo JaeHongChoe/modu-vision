@@ -91,8 +91,9 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
     with store.transaction(project) as state:
         for model in ("a", "b"):
             store.add_job(state, model, "training", last_state="done")
-    from backend.tests.test_operating_model import seed_approved_dense_fixture
+    from backend.tests.test_operating_model import seed_approved_dense_fixture, stand_in_weights
     for model in ("a", "b"):
+        stand_in_weights(project, model)
         seed_approved_dense_fixture(project, model, tmp_path / "test-weights", monkeypatch)
     for model in ("a", "b", "a"):
         changed = api.put(f"{base}/models/{model}/active", json={"reason": "운영 확인"})
@@ -119,7 +120,7 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
         def registered(*args, **kwargs):
             fd = os.open(inbox, os.O_RDONLY)
             try:
-                yield inbox, fd
+                yield inspection.registry.OpenedFolder((inbox, fd))
             finally:
                 os.close(fd)
 
@@ -424,7 +425,7 @@ def test_live_copy_preserves_original_basename(tmp_path):
         db.execute("insert into snapshots values(1,0)")
         fd = os.open(output, os.O_RDONLY)
         try:
-            inspection.copy_watch_results(root, db, fd)
+            inspection.copy_watch_results(root, db, fd, opened=None)
         finally:
             os.close(fd)
         assert db.execute("select copied from snapshots").fetchone()[0] == 1
@@ -460,8 +461,8 @@ def test_live_sorting_copies_class_names_separately_from_verdicts_and_keeps_revi
             db.execute("insert into snapshots values(?, 0)", (i,))
         fd = os.open(output, os.O_RDONLY)
         try:
-            inspection.copy_watch_results(root, db, fd, recipe=recipe)
-            inspection.copy_watch_results(root, db, fd, recipe=recipe)
+            inspection.copy_watch_results(root, db, fd, recipe=recipe, opened=None)
+            inspection.copy_watch_results(root, db, fd, recipe=recipe, opened=None)
         finally:
             os.close(fd)
         assert db.execute("select sum(copied) from snapshots").fetchone()[0] == 13
@@ -696,7 +697,7 @@ for _ in range(5):
                 spec = dict(projectId=project_id, modelId=model, folder="입력 폴더", watch=dict(publication="settled"))
                 for i in (2, 3, 4):
                     decision_records.skipped_frame(db, root / "watch", spec, i, "반복.png", "a" * 64,
-                                                   operations_status.timestamp(tick), i == 3)
+                                                   operations_status.timestamp(tick), i == 3, tick - 5)
                 assert db.execute("select count(*) from mes.outbox").fetchone() == (1,)
             for attempt in (0., 3600.):
                 clock.time = lambda: tick + attempt
@@ -898,13 +899,13 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
     from backend.api.v2 import inspection, line_inference, store
     from backend.tests.test_api_v2 import create, png
-    from backend.tests.test_operating_model import _project, mark_designated
+    from backend.tests.test_operating_model import _project, mark_designated, named_files, stand_in_weights
 
     app, api = server
     pid = create(api, task="detection")
     project = _project(app, pid)
     base, model = f"/api/v2/projects/{pid}", "job_publication"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done",
                       resultSummary=dict(defectivePhotos=30, photosWithMatchedDefect=30))
@@ -941,8 +942,9 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
 
     if source == "line":
         def evaluate(*_):
+            files = named_files(project, model)
             during_scoring()
-            return dict(modelVerdict=model_call, verdict=inspection.LABEL[model_call], policy=admitted, reasons=[])
+            return dict(modelVerdict=model_call, verdict=inspection.LABEL[model_call], policy=admitted, reasons=[], **files)
         monkeypatch.setattr(line_inference, "evaluate", evaluate)
         request = Request(dict(type="http", app=app, path_params={"project_id": pid}))
         request.state.scoped_project = project

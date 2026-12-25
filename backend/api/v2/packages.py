@@ -14,7 +14,9 @@ from backend.assistant.catalogue import policy
 from backend.engine import patchcore_tiles, getitune_portable
 from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
-from . import acceleration, calibration, designation, inspection_region, model_kind, routes, store, verdict
+from . import acceleration, calibration, designation, evaluation_jobs, inspection_region, model_kind
+from . import response_models as output
+from . import routes, store, verdict
 from .display_names import TASK_NAMES, TRIAL_NOTICE, display_zone, model_number, model_reference, task_title
 from .errors import ApiV2Error
 from .package_privacy import portable_metadata, write_graph
@@ -166,7 +168,7 @@ def readme(project, meta, files):
                      + (" 가린 영역은 회색으로 칠합니다." if masked else ""))
         if not sorting and not restoration:
             if masked:
-                lines.append("   가린 곳의 불량은 검사하지 않습니다.")
+                lines.append("   가린 곳의 불량은 검사하지 않습니다. 가린 곳이 있으므로 합격을 내지 않고 합격 후보를 모두 REVIEW로 보냅니다.")
             lines.append("   검사 영역 밖에서만 찾은 불량 후보는 REVIEW(outside_inspection_region)로 나옵니다.")
         if not sorting and region.get("approvalBlockedBy") == "inspection_region_normal_changed":
             lines.append("   자동 합격 보류 · 영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
@@ -364,9 +366,15 @@ def metadata(project, model_id):
 @router.get(
     "/projects/{project_id}/models/{model_id}/package", openapi_extra=policy("read"),
     response_class=FileResponse,
-    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
+    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}}
+    | output.json_response(output.EvaluationPending, 202),
 )
 def download_model_package(project_id: str, model_id: str, request: Request):
+    """202 with a job when many photos have to be compared or evaluated first. Ask again when that job is done."""
+    return evaluation_jobs.answered(lambda: model_package(project_id, model_id, request))
+
+
+def model_package(project_id, model_id, request):
     project = routes._project(request)
     routes._model(request, project, model_id)
     if project["task"] == "text_reading":
@@ -381,7 +389,7 @@ def download_model_package(project_id: str, model_id: str, request: Request):
     meta.update(modelDisplayName=model_reference(project, model_id, zone=display_zone(request)),
                 modelNumber=model_number(model_id))
     if project["task"] in acceleration.SUPPORTED_TASKS and not meta.get("enhancement"):
-        meta["acceleration"] = acceleration.package_summary(project, model_id)
+        meta["acceleration"] = acceleration.package_summary()
     if graph.is_symlink() or not graph.is_file():
         raise ApiV2Error(409, "graph_unavailable", "ONNX 파일을 찾을 수 없습니다.")
     spec = meta.get("enhancement")

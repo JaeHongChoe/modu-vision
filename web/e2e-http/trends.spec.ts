@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import { api, call, switchableRoute, trainFast, until, upload } from './site-helpers';
+import { api, call, openPhotos, switchableRoute, trainFast, until, upload } from './site-helpers';
 
 /**
  * 진짜 백엔드의 운영 추이: 운영 모델로 검사하고 사람이 재검을 마친 뒤, 화면의 숫자(검사·수율·재검률·불합격·확인 대기,
@@ -158,6 +158,10 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   const info = await api<{ policyRevision: string }>(run);
   const review = (await api<{ items: Row[] }>(`${run}/photos?verdict=REVIEW&limit=100`)).items;
   const decided = review.slice(0, Math.max(0, review.length - 1));
+  await openPhotos(
+    run,
+    decided.map((r) => r.id),
+  );
   for (const [k, r] of decided.entries())
     await api(`${run}/photos/${r.id}/decision`, {
       decision: k % 2 === 0 ? 'NG' : 'OK',
@@ -677,6 +681,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await page.reload();
   await expect(today.locator('.op-stats b')).toHaveText([
     '9,990장 이상',
+    '10장 이상',
     '3,000장 이상',
     '4,000장 이상',
     '2,990장 이상',
@@ -690,7 +695,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     '기준 미충족 · 합격 후보 재검',
   );
   await expect(today).toContainText('처음 10,000장');
-  await expect(today).toContainText('비운영 검사 10장');
+  await expect(today.locator('.op-stats > div').nth(1)).toHaveText('10장 이상비운영 검사');
   await expect(inputs).toContainText('일부 기록만 읽어 마지막 시각을 알 수 없습니다.');
   await expect(inputs).not.toContainText('오늘 마지막 요청');
   confirmed = false;

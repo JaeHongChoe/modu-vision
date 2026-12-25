@@ -21,9 +21,13 @@
     "src",
     "e2e",
     "e2e-http",
+    "e2e-team",
+    "e2e-assistant",
     "vite.config.ts",
     "playwright.config.ts",
     "playwright.http.config.ts",
+    "playwright.team.config.ts",
+    "playwright.assistant.config.ts",
     "eslint.config.js"
   ]
 }

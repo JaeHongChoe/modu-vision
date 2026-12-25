@@ -64,17 +64,19 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
 });
 
-test('두 사람 확인: 앞선 판정 가림은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
+test('두 사람 확인: 첫 확인자의 이름과 의견 표시 안 함은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
   page,
 }) => {
   await page.goto(settings('manager'));
   await page.locator('summary', { hasText: '두 사람 확인' }).click();
-  const blind = page.getByRole('checkbox', { name: '앞선 판정을 가리고 확인' });
+  const blind = page.getByRole('checkbox', {
+    name: '첫 확인자의 이름과 의견을 표시하지 않고 확인',
+  });
   // 처음에는 켜져 있다
   await expect(blind).toBeChecked();
   await blind.uncheck();
-  await expect(page.getByRole('status').filter({ hasText: '보이도록 바꿨습니다' })).toBeVisible();
-  // 두 사람 확인을 켜도 가림 설정은 그대로다
+  await expect(page.getByRole('status').filter({ hasText: '표시하도록 바꿨습니다' })).toBeVisible();
+  // 두 사람 확인을 켜도 이 설정은 그대로다
   await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
   await page.getByRole('button', { name: '설정 적용' }).click();
   await expect(
@@ -82,7 +84,9 @@ test('두 사람 확인: 앞선 판정 가림은 확인 설정 옆에서 켜고 
   ).toBeVisible();
   await expect(blind).not.toBeChecked();
   await blind.check();
-  await expect(page.getByRole('status').filter({ hasText: '가리도록 바꿨습니다' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: '표시하지 않도록 바꿨습니다' }),
+  ).toBeVisible();
 
   const pace = page.getByRole('table', { name: '검토 속도' });
   await expect(pace.locator('thead')).toContainText('검토자판정1초 안측정 안 됨');
@@ -94,6 +98,7 @@ test('두 사람 확인: 앞선 판정 가림은 확인 설정 옆에서 켜고 
     '/p/recent-screw/operate/inspect?fake=fast&role=manager&review=second-inspection',
   );
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작', exact: true }).first().click();
   const reject = page.getByRole('button', { name: '불합격으로 확정' });
@@ -225,6 +230,7 @@ test('보기 전용은 사진·결과·변화 감지를 읽기만 한다', async
 test('재검 맡기: 맡은 사진을 확정하면 같은 검사의 다음 재검으로 이어 간다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',

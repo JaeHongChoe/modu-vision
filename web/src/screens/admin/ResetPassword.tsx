@@ -3,7 +3,9 @@ import { useId, useRef, useState } from 'react';
 import type { User } from '../../api/session';
 import { Button } from '../../components/Button';
 import { accounts as M, common } from '../../messages';
+import { userForm as F } from '../../messages.signin';
 import { userList as U } from '../../messages.team';
+import { temporaryPassword } from './temporaryPassword';
 
 // 다른 계정은 임시 비밀번호가 된다. 본인 계정은 즉시 모든 로그인이 끝나므로 다시 입력해 확인한다.
 export function ResetPassword({
@@ -25,6 +27,15 @@ export function ResetPassword({
     setConfirm(false);
     setMismatch(false);
     if (input.current) input.current.value = '';
+  };
+  const generate = () => {
+    const field = input.current;
+    if (!field) return;
+    field.value = temporaryPassword(user.username);
+    // 앞선 제출에서 남은 형식 안내를 지운다.
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.focus();
+    field.select();
   };
   // 비밀번호를 상태에 두지 않고, 확인을 취소해도 두 입력을 모두 지운다.
   const submit = (check?: HTMLInputElement) => {
@@ -48,14 +59,18 @@ export function ResetPassword({
           else submit();
         }}
       >
+        {/* 다른 사람에게 전달할 비밀번호는 새 사용자 양식처럼 보이는 글자 칸이다. 암호 칸이면 브라우저가 관리자의
+            비밀번호로 저장하겠느냐고 묻는다. 본인의 비밀번호는 전달하지 않으므로 가린다. */}
         <input
           ref={input}
           className="input sm"
           name="password"
-          type="password"
+          type={own ? 'password' : 'text'}
           required
           minLength={12}
-          autoComplete="new-password"
+          autoComplete={own ? 'new-password' : 'off'}
+          autoCapitalize="none"
+          spellCheck={false}
           aria-label={M.resetAria(user.username)}
           placeholder={M.newPassword}
         />
@@ -63,6 +78,11 @@ export function ResetPassword({
           {M.reset}
         </Button>
       </form>
+      {!own && (
+        <Button size="sm" aria-label={F.generateFor(user.username)} onClick={generate}>
+          {F.generate}
+        </Button>
+      )}
       {own && (
         <AlertDialog.Root
           open={confirm}

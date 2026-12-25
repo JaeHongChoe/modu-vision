@@ -10,12 +10,12 @@ from .designation import PassCriterion, needs_pretrained_file
 from .paging import Limit, Offset, visible_projects
 from .response_models import ProjectTask, TrainingDeviceState
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, inspection, photo_pages, routes, store
-from .errors import ApiV2Error
+from . import access, evaluation_jobs, inspection, model_binding, photo_pages, routes, store
+from .errors import ApiV2Error, NotKnownYet
 from . import operations_status, unstarted
 
 router = APIRouter()
@@ -62,6 +62,7 @@ class HomeProject(BaseModel):
     reviewCount: int
     needsReviewCount: int
     automaticPassHeld: bool | None = None
+    automaticPassUnknown: bool = False   # a job makes the evaluation that decides it
     automaticRejectHeld: bool | None = None
     passAuthority: Literal["verified", "manager_release", "unverified_pass"] | None = None
     passReason: str | None = None
@@ -70,6 +71,9 @@ class HomeProject(BaseModel):
     latestInputNotice: operations_status.InputStoppedNotice | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
+    copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
+        None, description="for whoever manages the project: copies wait because the output folder they are for is not "
+                          "confirmed as the registered one")
 
 
 class StorageWarning(BaseModel):
@@ -217,12 +221,19 @@ def summarize(project, actor=None):
     else:
         stage, action = "model", "train_model"
     reject_held = held = notice = config = authority = pass_reason = criterion = None
+    unknown = False
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
         policy_state = dict(state, photos={}, labels=sorted(
             set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold
         ))
-        facts = inspection.run_policy(project, designated, policy_state) or {}
-        held = facts.get("automaticPassSuspended")
+        with evaluation_jobs.only_looking():
+            try:
+                facts = inspection.run_policy(project, designated, policy_state)
+            except NotKnownYet as pending:
+                facts, unknown = None, not pending.failed
+        # Without a policy an inspection leaves every pass to a person, so the page says "held".
+        held = None if unknown else True if facts is None else facts.get("automaticPassSuspended")
+        facts = facts or {}
         reject_held = facts.get("automaticRejectHeld")
         criterion = facts.get("passCriterion") or {}
         pass_reason = criterion.get("reason") if held is False else None
@@ -245,6 +256,10 @@ def summarize(project, actor=None):
             project, designated, policy_state
         ) == "sorting":
             held = reject_held = criterion = authority = pass_reason = None
+            unknown = False
+        if (unknown or held is not None) and model_binding.changed_at(state):
+            # every photo waits until it is designated again
+            held, unknown, authority, pass_reason = True, False, None, None
     if notice and not notice.get("lineDecisionId"):
         run_id = notice.get("runId") or (notice.get("decisionId") or "").partition("-")[0]
         if state.get("archivedInspections", {}).get(run_id, {}).get("deletedAt"):
@@ -259,7 +274,13 @@ def summarize(project, actor=None):
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
-    return dict(trialReviewCount=trials, automaticPassHeld=held, automaticRejectHeld=reject_held,
+    hold = None
+    if access.role(state, actor) in ("admin", "manager"):
+        from . import live_copies
+        why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
+        hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
+    return dict(copyFolderHold=hold, trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown,
+                automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,

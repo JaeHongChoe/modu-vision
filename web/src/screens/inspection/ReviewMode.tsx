@@ -30,6 +30,8 @@ import {
   useInspectionPhotoView,
   useInspectionUrls,
   useInspectionViewUrl,
+  photoToCheck,
+  usePhotoAsk,
   usePrefetchInspectionPhotoView,
   useSettleInspection,
   type InspectionBox,
@@ -47,6 +49,7 @@ import { useShortcuts } from '../../components/ShortcutSheet';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
+import { PhotoWindowLink } from '../../components/PhotoWindowLink';
 import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
@@ -79,7 +82,7 @@ import { CarryPanel } from './CarryPanel';
 import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
 import { scorePercentText } from '../../domain/thresholdText';
-import { formatTimeOfDay } from '../../domain/format';
+import { formatStampSeconds, formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
 import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
 import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
@@ -92,6 +95,7 @@ import {
 } from './useConfirmGate';
 import {
   isProcessingFailed,
+  isWithoutPhoto,
   modelOpinion,
   overturned,
   passConfirmation,
@@ -118,7 +122,7 @@ export function ReviewMode({
   rank,
   more,
   check,
-  hideDecision = false,
+  ownDecision = false,
   assignment,
   listLabel = M.filterAll,
   returnToToday = false,
@@ -147,8 +151,8 @@ export function ReviewMode({
    * 사진·근거·확대는 그대로 쓴다.
    */
   check?: ReactNode;
-  /** 앞선 판정을 보지 않는 두 사람 확인: 사진의 지금 판정을 가리고, 단축키 안내도 직접 판정으로 바꾼다. */
-  hideDecision?: boolean;
+  /** 동의 여부가 아니라 합격·불합격을 직접 고르는 두 사람 확인: 단축키 안내를 직접 판정으로 바꾼다. */
+  ownDecision?: boolean;
   /** 오늘에서 맡은 사진을 보고 있을 때만 맡기 해제를 보인다. */
   assignment?: ReactNode;
   listLabel?: string;
@@ -166,6 +170,7 @@ export function ReviewMode({
     claimed,
     saved,
     record,
+    close,
     undo,
     busy,
     undoing,
@@ -200,6 +205,7 @@ export function ReviewMode({
   const settling = useSettleInspection(project.id, run.id);
   const passReady = usePendingPass(armed);
   const urls = useInspectionUrls(project.id, run.id, '');
+  const ask = usePhotoAsk();
   const [overlay, setOverlay] = useState(true);
   const [highlight, setHighlight] = useState<{ rowId: number; index: number } | null>(null);
   const toggleOverlay = useCallback(() => {
@@ -373,7 +379,7 @@ export function ReviewMode({
     rows.slice(at + 1, at + 1 + count).forEach((r, index) => {
       if (unsupportedPhoto(r)) return;
       const showOverlay = overlay && !isAuditSample(r) && r.reason !== 'legacy_model_inputs';
-      const src = tiled ? viewUrl(r.id, 'base', showOverlay) : shown(r, showOverlay, urls);
+      const src = tiled ? viewUrl(r.id, 'base', showOverlay) : shown(r, showOverlay, urls, ask);
       if (index < 2) prepare(src);
       if (tiled)
         void prefetchView(r.id).then((info) => {
@@ -384,7 +390,7 @@ export function ReviewMode({
     return () => {
       active = false;
     };
-  }, [rows, at, urls, overlay, tiled, viewUrl, prefetchView, lookahead]);
+  }, [rows, at, urls, ask, overlay, tiled, viewUrl, prefetchView, lookahead]);
 
   const sorting = run.mode === 'sorting';
   // 사진 칸은 남은 화면 높이를 채운다 (1366×768에서도 사진과 확정 단추가 한 화면에 들어온다)
@@ -421,11 +427,14 @@ export function ReviewMode({
     ? ''
     : view || (view === undefined && tiled)
       ? viewUrl(row.id, 'base', showOverlay)
-      : shown(row, showOverlay, urls);
+      : shown(row, showOverlay, urls, ask);
   const forCurrentImage =
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
-  const imageFailed = Boolean(unsupported || (forCurrentImage && !imageResult.ready));
+  const withoutPhoto = !!row && isWithoutPhoto(row);
+  const imageFailed = Boolean(
+    unsupported || withoutPhoto || (forCurrentImage && !imageResult.ready),
+  );
   const processFailed = !!row && isProcessingFailed(row);
   const unavailable = processFailed || imageFailed;
   const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id) && !locked;
@@ -464,7 +473,7 @@ export function ReviewMode({
   const countKeys = rowPending && !unavailable ? Math.min(9, choices.length) : 0;
   const digitKeys = countKeys === 0 ? null : countKeys === 1 ? '1' : `1–${countKeys}`;
   const shortcutRows = check
-    ? hideDecision
+    ? ownDecision
       ? SC.reviewSecondBlind(hasOverlay)
       : SC.reviewSecond(hasOverlay)
     : unavailable || locked
@@ -858,17 +867,21 @@ export function ReviewMode({
           ) : imageFailed ? (
             <div className="stack review-image-failed">
               <p role="alert" className="small">
-                {M.photoLoadFailed} {processFailed ? M.checkSource : M.photoDecisionBlocked}
+                {withoutPhoto
+                  ? RF.handled.title
+                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked}`}
               </p>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setImageResult(null);
-                  setArmed(null);
-                }}
-              >
-                {common.retry}
-              </Button>
+              {!withoutPhoto && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setImageResult(null);
+                    setArmed(null);
+                  }}
+                >
+                  {common.retry}
+                </Button>
+              )}
             </div>
           ) : (
             <ReviewImage
@@ -898,18 +911,14 @@ export function ReviewMode({
             {row.name}
           </p>
           <div className="row review-verdict">
-            {hideDecision ? (
-              <Pill>{SC.hiddenDecision}</Pill>
-            ) : (
-              <VerdictBadge tone={tone}>{word}</VerdictBadge>
-            )}
+            <VerdictBadge tone={tone}>{word}</VerdictBadge>
             {row.needsReview && <Pill tone="warn">{M.decisionRecheck}</Pill>}
             {patch && <Pill tone="warn">{M.experimentalTag}</Pill>}
             {!blind && !independent && project.task !== 'anomaly' && ranked && rank && (
               <Suspicion score={rank(row)} />
             )}
           </div>
-          {!hideDecision && <RecordedVerdict row={row} />}
+          <RecordedVerdict row={row} />
           {changedNormal && !independent && !blind && !check && (
             <p className="small warn-text" role="note">
               {watchHistory.previous(normal)}
@@ -977,6 +986,11 @@ export function ReviewMode({
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!rowPending || !closureReason.trim() || busy || rowKey === null) return;
+                    if (withoutPhoto) {
+                      close(row, closureReason.trim());
+                      advance(row.id);
+                      return;
+                    }
                     const token = guard.point(rowKey);
                     if (!token) return;
                     record(
@@ -992,7 +1006,7 @@ export function ReviewMode({
                   }}
                 >
                   <label className="field">
-                    {RF.closure.reason}
+                    {withoutPhoto ? RF.handled.reason : RF.closure.reason}
                     <textarea
                       className="input"
                       maxLength={500}
@@ -1005,12 +1019,26 @@ export function ReviewMode({
                       type="submit"
                       disabled={!closureReason.trim() || busy || !confirmGate.open}
                     >
-                      {RF.closure.submit}
+                      {withoutPhoto ? RF.handled.submit : RF.closure.submit}
                     </Button>
                   </div>
                 </form>
               )}
               {row.closureReason && <p className="small">{RF.closure.line(row.closureReason)}</p>}
+              {row.partCheck && !row.needsReview && (
+                <p className="small">
+                  {RF.partCheck(person(row.partCheck.by ?? null) || null, row.partCheck.note)}
+                </p>
+              )}
+              {row.handled && (
+                <p className="small">
+                  {RF.handled.line(row.handled.note)}
+                  <span className="muted">
+                    {' '}
+                    {RF.handled.by(person(row.handled.by), formatStampSeconds(row.handled.at))}
+                  </span>
+                </p>
+              )}
               {!processFailed && (
                 <div className="row decide-buttons">
                   {choices.map((c, i) => {
@@ -1058,7 +1086,9 @@ export function ReviewMode({
                 </div>
               )}
               <div className="decide-status small" role="status">
-                {confirmGate.early && rowPending && armed !== row.id ? (
+                {confirmGate.covered && rowPending && imageReady ? (
+                  <span className="muted">{RF.notInView}</span>
+                ) : confirmGate.early && rowPending && armed !== row.id ? (
                   <span className="muted">{RF.tooEarly}</span>
                 ) : armed === row.id ? (
                   <span className="decide-armed" id="decide-armed-note">
@@ -1112,8 +1142,12 @@ export function ReviewMode({
                       </>
                     )}
                   </>
+                ) : row.handled ? (
+                  <span className="muted">{M.handledStatus}</span>
                 ) : claimed.has(row.id) ? (
                   <span className="muted">{M.recording}</span>
+                ) : withoutPhoto ? (
+                  <span className="muted">{RF.handled.note}</span>
                 ) : processFailed ? (
                   <span className="muted">
                     {sorting ? RF.failedSort : RF.failedPass}
@@ -1263,14 +1297,9 @@ export function ReviewMode({
               {view && Math.max(view.width, view.height) > 2560 && (
                 <p className="small">{M.inspectPixels(view.width, view.height)}</p>
               )}
-              <a
-                className="small"
-                href={urls.image(row.id, false, 2560)}
-                target="_blank"
-                rel="noreferrer"
-              >
+              <PhotoWindowLink href={urls.image(row.id, false, 2560)} name={row.name}>
                 {M.openPreview}
-              </a>
+              </PhotoWindowLink>
             </>
           )}
           {opinion?.exactLine && (
@@ -1309,9 +1338,10 @@ function shown(
   row: InspectionRow,
   overlay: boolean,
   urls: { image: (rowId: number, overlay: boolean, size?: number) => string },
+  ask: string,
 ): string {
-  if (overlay) return row.overlayPreviewUrl ?? urls.image(row.id, true);
-  return row.previewUrl ?? urls.image(row.id, false);
+  const url = (overlay ? row.overlayPreviewUrl : row.previewUrl) ?? urls.image(row.id, overlay);
+  return photoToCheck(url, ask);
 }
 
 function CandidateList({ row }: { row: InspectionRow }) {

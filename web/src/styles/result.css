@@ -1016,6 +1016,10 @@ button.ph-zoom:focus-visible {
 .region-check-link {
   display: inline-block;
 }
+/* 결과 위의 알림: 운영 모델 파일 변경, 가림 없이 학습한 모델, 비교하지 않고 지정한 모델 */
+.result-page > [role='status'] {
+  margin: 0 0 var(--s-3);
+}
 .result-context {
   display: flex;
   align-items: baseline;
@@ -1026,6 +1030,9 @@ button.ph-zoom:focus-visible {
 }
 .result-context .result-model-line {
   margin: 0;
+}
+.result-region-kept {
+  visibility: hidden;
 }
 .result-area-failed {
   font-weight: 600;
@@ -1118,6 +1125,23 @@ button.ph-zoom:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 .decision-card[data-figure='miss'].is-bad .decision-num {
+  color: var(--fail);
+}
+/* 놓친 불량은 0장이고 위치만 못 찾은 결과: 두 수를 같은 크기로 두고 나쁨 색은 위치 수에만 쓴다. */
+.decision-card[data-figure='miss'].is-bad .decision-num.is-zero {
+  color: inherit;
+}
+/* 위의 0장과 같은 차례로 읽도록 수를 먼저, 이름을 그 아래에 보인다. */
+.decision-sub:has(> .decision-places) {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+}
+.decision-places {
+  font-size: var(--fs-display);
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
   color: var(--fail);
 }
 .decision-classification {
@@ -1426,11 +1450,32 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   padding: var(--s-4) var(--s-5);
 }
+/* 낮은 화면에서 내용이 길어도 지정과 취소는 창 아래에 늘 보인다.
+   Tab으로 옮긴 초점이 그 줄에 가리지 않도록 창은 줄의 높이(40px 단추와 위아래 여백)와 초점 테두리만큼 더 스크롤한다. */
+.designation-dialog {
+  --dd-acts-pad: var(--s-2);
+  scroll-padding-bottom: calc(40px + 2 * var(--dd-acts-pad) + var(--s-2));
+}
+.designation-dialog .modal-acts {
+  position: sticky;
+  bottom: 0;
+  padding-block: var(--dd-acts-pad);
+  background: var(--surface);
+}
+/* 표가 제 폭을 다 쓰고도 확인할 양이 옆에 들어갈 때만 나란히 두고, 아니면 표 아래로 내린다. */
 .dd-figures {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(228px, 0.62fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--s-3);
   align-items: stretch;
+}
+.dd-figures > .table-scroll {
+  flex: 2 1 auto;
+  min-width: 0;
+}
+.dd-table th:first-child {
+  min-width: 9em;
+  word-break: keep-all;
 }
 .dd-table td.num,
 .dd-table td.num > div {
@@ -1440,7 +1485,8 @@ button.ph-zoom:focus-visible {
 }
 .dd-table td.num > div {
   font-size: var(--fs-md);
-  white-space: nowrap;
+  word-break: keep-all;
+  text-wrap: balance;
 }
 .dd-table .dd-normal {
   display: block;
@@ -1458,6 +1504,7 @@ button.ph-zoom:focus-visible {
   color: var(--fail);
 }
 .dd-daily {
+  flex: 1 1 228px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1493,12 +1540,6 @@ button.ph-zoom:focus-visible {
     gap: var(--s-2);
   }
 }
-@media (max-width: 730px) {
-  .dd-figures {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 /* ===== 불량 위치 검출 안내(학습·오늘 화면): 숫자 세 칸 (components/TrainingNotices.tsx LocationNotice) ===== */
 .notice-figures {
   display: grid;

@@ -12,10 +12,11 @@ import type {
   InspectionSource,
   InspectionState,
   InspectionVerdict,
+  UnjudgedPhotos,
   WatchSettings,
 } from '../inspection';
 import { canDecide, canOverride, isCarried, isPending } from '../../domain/inspection';
-import { isProcessingFailed } from '../../domain/reviewOpinion';
+import { isProcessingFailed, isWithoutPhoto } from '../../domain/reviewOpinion';
 import { friendlyMessage } from '../errors';
 import { buildZip } from '../../domain/zip';
 import type { FieldRow, Stream } from './fieldEvidence';
@@ -65,7 +66,7 @@ interface FakeRun {
   /** 확정·되돌리기 기록 (감사 기록의 흉내) */
   audit: {
     rowId: number;
-    event: 'decision' | 'undo' | 'disagreement' | 'settlement';
+    event: 'decision' | 'undo' | 'disagreement' | 'settlement' | 'handled';
     before: string | null;
     after: string | null;
   }[];
@@ -647,6 +648,7 @@ export class FakeInspections {
       counts,
       reviewCount: review,
       decisionVersion: run.audit.length,
+      handledCount: run.rows.filter((r) => r.handled).length,
       ...(run.watch ? { watch: run.watch, queueLength: run.paused ? 3 : 1 } : {}),
       pace: this.pace(run),
       createdAt: run.createdAt,
@@ -710,7 +712,9 @@ export class FakeInspections {
       if (changed) return changed.has(r.id);
       if (q.awaitingSecond) return r.secondCheck === 'pending';
       if (!q.verdict) return true;
+      if (q.verdict === 'HANDLED') return Boolean(q.current && r.handled);
       if (q.current) {
+        if (r.handled) return false;
         if (r.needsReview) return q.verdict === 'REVIEW';
         if (r.decision !== null) return r.decision === q.verdict;
         return r.verdict === q.verdict;
@@ -847,6 +851,18 @@ export class FakeInspections {
     return this.view(run, row);
   }
 
+  close(projectId: string, runId: string, rowId: number, note: string): InspectionRow {
+    const run = this.get(projectId, runId);
+    const row = run.rows.find((r) => r.id === rowId);
+    if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
+    if (!isWithoutPhoto(row))
+      throw new ApiError('picture_exists', '사진이 있는 기록은 사진을 보고 판정하십시오.');
+    if (row.handled) throw new ApiError('already_handled', '이미 처리 완료로 닫은 기록입니다.');
+    row.handled = { note, by: '시험 사용자', at: new Date().toISOString() };
+    run.audit.push({ rowId, event: 'handled', before: null, after: null });
+    return this.view(run, row);
+  }
+
   /** 담당자의 이견 정리 (서버처럼 이견이 없으면 거절한다) */
   settle(
     projectId: string,
@@ -979,6 +995,18 @@ export class FakeInspections {
       this.withdraw(run, rowId, null);
     }
     return this.view(run, row);
+  }
+
+  /** 접수했으나 판정하지 않은 사진 (서버처럼 100장씩) */
+  unjudged(projectId: string, runId: string, after: number): UnjudgedPhotos {
+    const run = this.get(projectId, runId);
+    const left = run.names.map((name, index) => ({ id: index + 1, name })).slice(run.processed);
+    const items = left.filter((photo) => photo.id > after);
+    return {
+      items: items.slice(0, 100),
+      nextCursor: items.length > 100 ? items[99]!.id : null,
+      total: after ? null : left.length,
+    };
   }
 
   csv(projectId: string, runId: string): string {

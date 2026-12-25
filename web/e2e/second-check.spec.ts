@@ -3,13 +3,14 @@ import { confirmKey, slowContinuation } from './confirm';
 
 // 두 사람 확인(검사 사진): 오늘에서 한 번 맡으면 한 장을 판정할 때마다 다음 두 사람 확인을 맡아 바로 연다.
 // 첫 확인의 확정 단추·되돌리기·이전/다음·남은 재검을 빌려 쓰지 않고, 자기 위치를 보인다. 다 보면 오늘로 돌아간다.
-// 처음 설정(앞선 판정 가림)에서는 첫 판정을 보이지 않고 합격(P)·불합격(F)을 직접 고른다.
-// 가림을 끈 프로젝트(?review=second-inspection-shown)에서는 첫 판정을 보이고 동의(A)·다른 의견(D)을 고른다.
+// 처음 설정(첫 확인자의 이름과 의견 표시 안 함)에서는 첫 의견을 보이지 않고 합격(P)·불합격(F)을 직접 고른다.
+// 첫 확인자의 이름과 의견을 표시하는 프로젝트(?review=second-inspection-shown)에서는 첫 판정을 보이고 동의(A)·다른 의견(D)을 고른다.
 
 /** 세 장을 불합격으로 먼저 확정하고(가짜 서버는 민수가 확정한 것으로 본다) 오늘에서 두 사람 확인을 맡는다. */
 async function openSecondCheck(page: Page, scene: string) {
   await page.goto(`/p/recent-screw/operate/inspect?fake=fast&review=${scene}`);
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',
@@ -63,7 +64,7 @@ async function expectReturned(page: Page, run: string) {
   await expect(page.getByRole('button', { name: '불합격으로 확정' })).toBeEnabled();
 }
 
-test('두 사람 확인: 앞선 판정을 보이지 않고 합격·불합격을 직접 고르며, 한 장씩 이어서 확인한다', async ({
+test('두 사람 확인: 첫 확인자의 이름과 의견을 보이지 않고 합격·불합격을 직접 고르며, 한 장씩 이어서 확인한다', async ({
   page,
 }) => {
   const run = await openSecondCheck(page, 'second-inspection');
@@ -77,11 +78,12 @@ test('두 사람 확인: 앞선 판정을 보이지 않고 합격·불합격을 
   const heading = review.locator('h2 .mono');
   const position = page.getByLabel('두 사람 확인 위치');
   await expect(position).toHaveText('1번째 · 남은 3장');
-  await expect(review).toContainText('민수님이 먼저 판정했습니다.');
+  await expect(review).toContainText('첫 확인자의 이름과 의견은 판정을 저장한 뒤 표시합니다.');
+  await expect(review).not.toContainText('민수');
   await expect(review).toContainText('이 사진을 직접 판정하십시오.');
   await expect(review).not.toContainText('먼저 확정한 판정');
-  // 사진의 지금 판정(첫 판정)을 가린다
-  await expect(review.locator('.review-verdict')).toHaveText('앞선 판정 가림');
+  // 현재 판정은 모든 사람에게 같게 표시한다
+  await expect(review.locator('.review-verdict')).toContainText('불합격');
   await expect(review.getByRole('button', { name: /동의/ })).toHaveCount(0);
   await expect(review.getByRole('button', { name: '불합격으로 확정' })).toHaveCount(0);
   await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(0);
@@ -112,7 +114,7 @@ test('두 사람 확인: 앞선 판정을 보이지 않고 합격·불합격을 
   await expectReturned(page, run);
 });
 
-test('두 사람 확인: 가림을 끈 프로젝트는 첫 판정을 보이고 동의·다른 의견을 받는다', async ({
+test('두 사람 확인: 첫 확인자의 이름과 의견을 표시하는 프로젝트는 첫 판정을 보이고 동의·다른 의견을 받는다', async ({
   page,
 }) => {
   const run = await openSecondCheck(page, 'second-inspection-shown');

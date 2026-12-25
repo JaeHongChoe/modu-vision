@@ -57,7 +57,7 @@ TITLES = dict(
     activate_model="운영 모델 지정",
     designations="운영 모델 지정 이력",
     designation_preview="운영 모델 지정 전 확인",
-    acceleration_status="검사 실행 가속 상태", acceleration_check="가속 실행 동등성 확인 결과",
+    acceleration_status="검사 실행 가속 측정", acceleration_check="가속 실행 측정 결과",
     training_estimate="예상 학습 시간",
     training_history="프로젝트의 학습 기록",
     training_curves="학습 곡선(회차별 손실·검증 점수)", model_timing="모델의 한 장 처리 시간", measure_model_timing="모델 처리 시간 측정",
@@ -140,6 +140,7 @@ TITLES = dict(
     audit_enhancement="검증·시험 사진의 보정 전후 판정 비교",
     home_summary="시작 화면 요약",
     operations_status="운영 입력과 모델 상태 확인",
+    list_pass_copies="확인할 합격 사본 목록 조회",
     photo_counts="사진과 이름표 수 확인",
     get_gpu_settings="GPU 허용 범위와 동시 작업 수 확인",
     server_queue="서버 작업 대기열",
@@ -174,6 +175,7 @@ TITLES = dict(
     configure="결정 통보 주소 변경",
     drift_report="현장 데이터 변화 확인",
     drift_watch_status="변화 감지 상태 확인",
+    line_response="라인 응답 시간과 과부하 확인",
     operation_trends="운영 추이 확인", search_decisions="부품 번호·사진 이름으로 결정 기록 검색",
     drift_thresholds="변화 감지 허용 범위 변경",
     send_candidate="현장 사진을 학습 후보로 보내기",
@@ -583,6 +585,9 @@ class Runtime:
                 out[k]=v
             elif k=="counts" and obj.get("mode") in ("sorting","inspection") and isinstance(v,dict):
                 out[k]={(self.alias(r,key) if obj["mode"]=="sorting" else key):count for key,count in v.items()}
+            elif k == "region" and isinstance(v, dict) and type(v.get("masked")) is bool:
+                # Whether something is hidden decides if anything can pass. Drawings and their free text stay here.
+                out[k] = {name: v[name] for name in ("revision", "masked", "whole") if type(v.get(name)) in (int, bool)}
             elif k == "regionDecisions" and isinstance(v, list):
                 # Providers can refer to a region only by a run-local alias, without an image fingerprint.
                 aliases = r.setdefault("region_aliases", {})
@@ -1001,14 +1006,18 @@ class Runtime:
                 if name in {"set_access", "assign_role"}:
                     kw["headers"]["x-mv-access-review"] = r.pop("reviewed_members")
         download = name in DOWNLOADS or (
-            name == "decisions" and args.get("format") in {"csv", "jsonl"}
+            name in {"decisions", "line_response"} and args.get("format") in {"csv", "jsonl"}
         )
         if download:
             from urllib.parse import urlencode
 
-            async with r["client"].stream(op["method"], path, params=args, **kw) as response:
-                if not response.is_success:
-                    reject(response.status_code)
+            while True:
+                async with r["client"].stream(op["method"], path, params=args, **kw) as response:
+                    if not response.is_success:
+                        reject(response.status_code)
+                    if response.status_code != 202:
+                        break
+                await asyncio.sleep(3)   # a job makes the evaluation that the file needs: it is no file yet
             query = urlencode(args)
             self.event(r, "result", op["title"],
                        result={"downloadUrl": path + ("?" + query if query else "")},
@@ -1216,6 +1225,13 @@ class Runtime:
                 result["hold"] = ({k: raw["hold"][k] for k in ("level", "measures", "placedAt", "photos")}
                                   if raw.get("hold") else None)
                 result["history"] = [{k: e[k] for k in ("event", "at", "level")} for e in raw["history"]]
+            elif name == "line_response":
+                # The marks travel with the counts. A line is named like a label: its real name stays on the server.
+                result = {k: raw[k] for k in ("state", "hours", "start", "end", "assumedSeconds", "withoutDeadline",
+                                               "incomplete", "commissioning", "keyLimitPerMinute", "totals")}
+                result["lines"] = [
+                    {"line": self.alias(r, row["keyName"] or row["keyId"][:8]),
+                     **{k: v for k, v in row.items() if k not in {"keyId", "keyName"}}} for row in raw["lines"][:100]]
             elif name == "drift_report":
                 result = self.compact(r, {k: v for k, v in raw.items() if k != "timeZone"})
             else:
@@ -1497,8 +1513,14 @@ class Runtime:
             return await asyncio.to_thread(r["check_class_change"], name, args)
         if name == "cancel_job":
             return await job_preview.preview(r, base, target)
+        if name == "review_action":
+            decision_preview.require_own_screen(name, args)
         if name in decision_preview.DECISIONS:
-            return await asyncio.to_thread(r["check_decision"], name, target)
+            decided = await asyncio.to_thread(r["check_decision"], name, target)
+            if decided["review"].get("blind"):
+                # The card cannot say that it would replace someone's hidden verdict.
+                reject(409, decision_preview.HIDDEN)
+            return decided
         if name == "revoke_inference_key":
             key = await asyncio.to_thread(r["check_operation"], name, target)
             if not key or key["revoked"]:

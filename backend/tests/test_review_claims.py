@@ -103,7 +103,8 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
     assert client.put(path + "/access/assignment", headers=admin, json={
         "userId": member_id, "role": "labeller",
     }).is_success
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 0, "secondCheckBlind": True}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 0, "secondCheckBlind": True,
+                                                                "partCheckAllowed": True}
     # C3 (adjusted by the worker): a percentage between off and every pass is refused; the check is turned on.
     refused = client.put(path + "/review/settings", headers=admin, json={"secondCheckPercent": 23})
     assert refused.status_code == 422 and refused.json()["code"] == "second_check_value", refused.text
@@ -123,7 +124,8 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
         datetime.fromisoformat(claim["claimedAt"]) + review_claims.CLAIM_TTL
     )
     admin = login(client, "admin")
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 100, "secondCheckBlind": True}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 100, "secondCheckBlind": True,
+                                                                "partCheckAllowed": True}
     assert client.get(path + "/review").json()["items"] == []
     visible, = client.get(path + "/review", params={"includeClaimed": True}).json()["items"]
     assert visible["claimedBy"] == "member" and visible["claimedAt"] == claim["claimedAt"]
@@ -151,7 +153,8 @@ def test_takeover_permissions_audit_and_expiry(team, monkeypatch):
     photo = next(item for item in client.get(path + "/review").json()["items"] if item["kind"] == "photo")
     assert client.post(actions, headers=admin, json={"item": photo["id"], "action": "claim"}).is_success
     member = login(client, "member")
-    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 100, "secondCheckBlind": True}
+    assert client.get(path + "/review/settings").json() == {"secondCheckPercent": 100, "secondCheckBlind": True,
+                                                                "partCheckAllowed": True}
     takeover = client.post(actions, headers=member, json={"item": photo["id"], "action": "takeover"})
     assert takeover.json()["claimedBy"] == "member"
 

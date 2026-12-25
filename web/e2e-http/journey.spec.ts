@@ -1096,6 +1096,8 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
     const name = samples[index]!.name;
     await page.getByRole('button', { name: new RegExp('^' + name) }).click();
     await expect(stage).toHaveAccessibleName(new RegExp('^' + name));
+    // 편집기는 사진을 불러오는 동안 끌기를 받지 않는다
+    await expect(stage).toHaveAttribute('aria-busy', 'false');
     await stage.scrollIntoViewIfNeeded();
     const b = (await stage.boundingBox())!;
     await page.mouse.move(b.x + b.width * 0.24, b.y + b.height * 0.26);

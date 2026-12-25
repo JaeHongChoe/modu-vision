@@ -197,7 +197,7 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
     .getByRole('button', { name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하/ })
     .click();
   await expect(
-    page.getByText(/사진 1장을 처리했습니다. 제안이 없는 사진도 직접 확인하십시오/),
+    page.getByText(/사진 1장을 처리했습니다. 사전 박스가 없는 사진도 직접 확인하십시오/),
   ).toBeVisible({
     timeout: 120_000,
   });
@@ -222,7 +222,7 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   const count = proposed.batch.proposals.length;
   if (count === 0) {
     // 제안이 0개인 사진도 확인 대기다: 바로 확인을 완료한다
-    await expect(page.getByText('이 사진에는 제안이 없습니다')).toBeVisible();
+    await expect(page.getByText('이 사진에는 채택한 사전 박스가 없습니다')).toBeVisible();
   } else {
     await expect(page.locator('.box.proposal')).toHaveCount(count);
     await expect(page.locator('.box.proposal').first()).toHaveCSS('border-top-style', 'dashed');

@@ -66,6 +66,7 @@ export interface ServerProject {
   legacyNormalLabels?: string[] | null;
   reviewThreshold?: number;
   activeModelId?: string | null;
+  modelFilesChangedAt?: string | null;
   blockedModelIds?: string[] | null;
   latestSearchId?: string | null;
   latestPrelabelJobId?: string | null;
@@ -77,6 +78,8 @@ export interface ServerProject {
   /** 분류·이상 영역: 지금 기준과 목표로 다시 판단한 판정 근거 (보류 이유, 허용 기록, 위험 상한) */
   validationPolicy?:
     ({ reason?: string | null; autoOkOverride?: unknown } & Record<string, unknown>) | null;
+  /** validationPolicy가 없을 때만: 평가 중(unknown) 또는 평가하지 못해 보류(held) */
+  automaticPassState?: 'unknown' | 'held' | null;
   /** 목표 미검률·확인할 양품 비율 (분류·이상 영역) */
   missRateTarget?: number | null;
   targetReviewShare?: number | null;
@@ -166,6 +169,9 @@ export interface ServerJob {
   step?: number | null;
   steps?: number | null;
   device?: string | null;
+  /** 대기 중일 때: 이 서버 전체 프로젝트의 앞선 학습 수와, 서버가 잰 기록이 있을 때만 그 학습들의 남은 시간(초) */
+  trainingsAhead?: number | null;
+  trainingsAheadSeconds?: number | null;
   /** 대기 중일 때 이유: no_free_gpu, insufficient_gpu_memory, gpu_concurrency_limit, gpu_inventory_unavailable */
   waitReason?: string | null;
   modelId?: string;

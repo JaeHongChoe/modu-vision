@@ -212,6 +212,7 @@ test('실시간 검사와 재검토 필요', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   for (let i = 0; i < 2; i++) {
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await page
       .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })
@@ -378,6 +379,7 @@ test('검토 대기와 한 장씩 확인, 맡은 확인', async ({ page }) => {
 test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',
@@ -385,6 +387,7 @@ test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) 
   );
   // 판정별 복사를 마친 줄
   await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await page.getByRole('button', { name: '복사', exact: true }).click();
   const outputs = page.locator('.outputs');
   await expect(outputs.getByRole('status')).toContainText('판정별 복사를 마쳤습니다');
@@ -536,19 +539,19 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
 });
 
 test('검사 실행 가속', async ({ page }) => {
-  await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=applied');
+  await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=stale');
   await h1(page, '검사 실행 가속');
   await shot(page, 'acceleration');
   await page.goto('/p/recent-screw/operate/model/acceleration?fake=fast&accel=refuse');
   await h1(page, '검사 실행 가속');
   await page
-    .getByRole('table', { name: '이 서버에서 쓸 수 있는 실행 방식' })
+    .getByRole('table', { name: '이 서버에서 측정할 수 있는 실행 방식' })
     .getByRole('row')
     .filter({ hasText: 'OpenVINO' })
     .getByRole('button', { name: '동등성 확인' })
     .click();
   const report = page.locator('[aria-labelledby="accel-report"]');
-  await expect(report.locator('[data-state]')).toHaveText('사용 거절', { timeout: 20_000 });
+  await expect(report.locator('[data-state]')).toHaveText('기준 미충족', { timeout: 20_000 });
   // 긴 카드를 찍을 때 고정 머리글이 카드 위에 겹치지 않게 한다
   await page.evaluate(() => {
     for (const el of document.querySelectorAll<HTMLElement>('body *')) {

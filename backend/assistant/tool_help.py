@@ -124,10 +124,11 @@ AREAS = {
         "list_inspections": "List inspection runs and their current states.",
         "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
                              "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it. "
-                             "A person who can still decide second does not receive those two fields.",
+                             "A person who decides photos and manages nothing does not receive those two fields.",
+        "list_pass_copies": "List pass copies that need a person, and copies that wait to be moved to the folder of their verdict; page with offset.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
-        "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
-        "acceleration_check": "Read one accelerated-runtime equivalence check report.",
+        "acceleration_status": "Show the accelerated runtimes this server can measure. None gives a verdict.",
+        "acceleration_check": "Read one measurement of an accelerated runtime (speed and differing answers).",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
         "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
                               "current one; recordedVerdict is what was said at the time of a pass that is a "
@@ -185,7 +186,7 @@ AREAS = {
         "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100) or off (0). No other value is accepted. Turning it off makes a pass that waited one person's final pass; it is recorded as the manager's act.",
         "flag_expert": "Flag one photo for expert review with a reason after approval.",
         "disagreements": "List second-review disagreements and their item IDs.",
-        "review_action": "After approval, claim or release an item or record the user’s explicit review decision. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
+        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
         "label_queue": "Rank photos for labelling given a model and optional comparison model.",
         "label_quality": "Summarise blind second-label agreement per defect class, rejection reasons and each labeller's workload.",
         "defect_book": "Read the project's defect definitions, criteria and reference photo list per class.",
@@ -196,6 +197,15 @@ AREAS = {
         "drift_watch_status": (
             "Read the operating model's drift watch: state, measurement gaps, pending alerts, the measures "
             "against the designation reference, window size and the hold history. Only a manager releases a hold, on screen."
+        ),
+        "line_response": (
+            "Read how the line requests of a period were answered. judged is a verdict in time; late is a verdict after "
+            "the deadline and is not judged. Times cover these two only; busy, timed-out, repeated, over-limit and failed "
+            "requests are separate counts of the same requests and are never fast inspections. A null time means too few "
+            "samples. incomplete lists the parts of the period in which requests may be missing, and why. If it is not "
+            "empty, requests is null: the counts are only what was recorded, so give no total and no rate, never say that "
+            "all were judged in time, and name the parts. assumedSeconds applies only to the withoutDeadline requests. Requests are "
+            "not parts."
         ),
         "operation_trends": (
             "Read production counts and rates by installation server calendar day and for the entire period, excluding trials. "
@@ -236,7 +246,7 @@ AREAS = {
         "revoke_inference_key": "Revoke a line key after approval by a user with project management permission. Use the full public key ID, never the secret.",
         "webhook_state": "Read webhook configuration and delivery status without exposing destinations or secrets.",
         "alert_mail_state": "Read the project's e-mail alert recipients, relay summary and recent delivery attempts without secrets.",
-        "inspection_region": "Read the project's inspection region, exclusion areas, change history and whether the operating model was evaluated with it.",
+        "inspection_region": "Read the project's inspection region, exclusion areas, change history and whether the operating model was evaluated with it. While region.masked is true, no photo passes automatically: every pass candidate goes to a person.",
         "alert_mail_failures": "List e-mail alerts that failed all attempts for the project.",
         "list_registered_folders": "List administrator-visible folder registration IDs without exposing filesystem paths.",
     },

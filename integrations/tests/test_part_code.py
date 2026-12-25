@@ -18,6 +18,7 @@ import line_platform
 from linesim import InferenceStub
 from modu_line import Client, Decision
 from part_code import decode
+from proven_gateway import proven  # noqa: F401 (stand-in for capture evidence)
 from test_collector import ScriptedSource
 
 
@@ -93,7 +94,7 @@ def deliver(folder, mode, jpeg, code_only=False):
     ("camera", (), None, None, "code_unreadable"),
     ("camera", (), "duplicate", None, "second_frame"),
 ])
-def test_http_inspection_and_code_binding(tmp_path, mode, primary, other, expected, reason):
+def test_http_inspection_and_code_binding(tmp_path, proven, mode, primary, other, expected, reason):  # noqa: F811
     stub = InferenceStub().start()
     stub.default_want = "pass"
     frames = gateway.SpoolFrames(tmp_path, part_code=mode, code_wait=.02)
@@ -133,6 +134,26 @@ def test_http_inspection_and_code_binding(tmp_path, mode, primary, other, expect
     assert not list(tmp_path.glob("*.photocode")) and not list(tmp_path.glob("*.cameracode"))
 
 
+@pytest.mark.parametrize("mode", ["photo", "camera", "both"])
+def test_a_read_code_alone_is_no_pass(tmp_path, mode):
+    """The product as it is: the code names the part of the record, but nothing shows when the photo was exposed."""
+    stub = InferenceStub().start()
+    stub.default_want = "pass"
+    inspect = gateway.Inspector(Client(stub.url, "fixture"), gateway.SpoolFrames(tmp_path, part_code=mode, code_wait=.02))
+    part = gateway.Part(42, "test-42", time.monotonic() + 5)
+    inspect.arm(part)
+    try:
+        if mode != "photo":
+            deliver(tmp_path, mode, photo("B"), True)
+        deliver(tmp_path, mode, photo("B"))
+        result = inspect(part)
+        assert (result.verdict, result.reasons, result.part_id) == ("재검", ["capture_unproven"], "B")
+        assert (stub.records[0]["part"], stub.records[0]["capture"], stub.records[0]["verdict"]) == ("B", "unproven", "재검")
+    finally:
+        inspect.close(part)
+        stub.stop()
+
+
 @pytest.mark.parametrize("problem", ["wrong_token", "bad_acl", "decoder", "misconfigured", "old_collector"])
 def test_no_fallback_to_trigger(tmp_path, problem, monkeypatch):
     mode = None if problem == "misconfigured" else "photo"
@@ -155,7 +176,7 @@ def test_no_fallback_to_trigger(tmp_path, problem, monkeypatch):
         monkeypatch.setattr(gateway, "read_frame", checked)
 
     class Endpoint:
-        def inspect_bytes(self, jpeg, name, *, request_id, part_id):
+        def inspect_bytes(self, jpeg, name, *, request_id, part_id, **_):
             assert part_id is None
             return Decision("합격", [], [], "ac" * 16)
 
@@ -164,14 +185,14 @@ def test_no_fallback_to_trigger(tmp_path, problem, monkeypatch):
 
 
 @pytest.mark.parametrize("echo", [None, "other", "7"])
-def test_code_pass_needs_the_exact_echo(tmp_path, echo):
+def test_code_pass_needs_the_exact_echo(tmp_path, proven, echo):  # noqa: F811
     frames = gateway.SpoolFrames(tmp_path, part_code="photo")
     part = gateway.Part(7, "test-7", time.monotonic() + 5)
     frames.arm(part)
     deliver(tmp_path, "photo", photo("A"))
 
     class Endpoint:
-        def inspect_bytes(self, jpeg, name, *, request_id, part_id):
+        def inspect_bytes(self, jpeg, name, *, request_id, part_id, **_):
             assert part_id == "A"
             return Decision("합격", [], [], "ac" * 16, echo)
 
@@ -192,10 +213,12 @@ part_code = "both"
 kind = "uvc"
 ffmpeg = '{program}'
 device = 'first'
+settle_s = 0.5
 [code_camera]
 kind = "uvc"
 ffmpeg = '{program}'
 device = 'second'
+settle_s = 0.5
 """, encoding="utf-8")
     ctx = doctor.Context(tmp_path / "site.toml", path)
     ctx.config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost/infer",
@@ -210,7 +233,7 @@ device = 'second'
         monkeypatch.setattr(line_platform, "require", lambda path, *a, **kw: checked.append(Path(path)))
         line_platform.require_camera(ctx.camera)
         assert checked.count(program) == 2
-    for state, expected in [("down", "fail"), ("up", "pass")]:
+    for state, expected in [("down", "fail"), ("up", "warn")]:   # a UVC camera runs free: working, but no part passes
         source.camera = state
         source.write_status(force=True)
         assert doctor.part_code_check(ctx)[0] == expected
@@ -236,7 +259,7 @@ def test_windows_camera_passwords_are_isolated(tmp_path, monkeypatch):
     assert "MODU_CODE_CAMERA_PASSWORD" not in os.environ
 
 
-def test_a_late_second_code_frame_turns_the_pass_into_a_recheck(tmp_path):
+def test_a_late_second_code_frame_turns_the_pass_into_a_recheck(tmp_path, proven):  # noqa: F811
     """The code camera fires twice for one part, the second frame arriving after the identity was
     read and the server answered: which frame was the part is unknown, so the result is withheld."""
     frames = gateway.SpoolFrames(tmp_path, part_code="camera", code_wait=.02)
@@ -244,7 +267,7 @@ def test_a_late_second_code_frame_turns_the_pass_into_a_recheck(tmp_path):
     frames.arm(part)
 
     class Endpoint:
-        def inspect_bytes(self, jpeg, name, *, request_id, part_id):
+        def inspect_bytes(self, jpeg, name, *, request_id, part_id, **_):
             assert part_id == "B"
             return Decision("합격", [], [], "af" * 16, "B", "model", "v1", "criterion", None, "B")
 
@@ -290,18 +313,33 @@ def test_a_confirmation_without_the_spool_lock_is_a_recheck(tmp_path):
     assert collector.Spool(tmp_path).armed() is None
 
 
-@pytest.mark.parametrize("image,accepted", [
-    ("http://localhost:8080/frames/{trigger}.jpg", True),
-    ("http://localhost:8080/frame?part={trigger}", True),
-    ("http://localhost:8080/frame#{trigger}", False),           # never sent to the camera server
-    ("http://localhost:8080/frame?part={trigger}#top", False),
-    ("http://{trigger}.localhost:8080/frame", False),
+@pytest.mark.parametrize("image", [
+    "http://localhost:8080/frames/{trigger}.jpg",
+    "https://localhost/frame?part={trigger}",
+    "http://localhost:8080/frame#{trigger}",
+    "HTTP://localhost:8080/frame/{trigger}",
 ])
-def test_the_photo_address_carries_the_trigger_to_the_camera_server(image, accepted):
-    def build():
-        return gateway.Config("modbus-server", "localhost", 1502, "https://localhost/infer", image=image)
-    if accepted:
-        build()
-    else:
-        with pytest.raises(ValueError):
-            build()
+def test_a_photo_address_is_refused_and_says_what_to_use(image):
+    with pytest.raises(ValueError, match="카메라 수집기와 spool"):
+        gateway.Config("modbus-server", "localhost", 1502, "https://localhost/infer", image=image)
+
+
+def test_only_one_readable_code_names_a_part_without_identity(tmp_path):
+    from gateway import Part, SpoolFrames
+    frames = SpoolFrames(tmp_path, part_code="both")
+    part = Part(1, "run-1-1", time.monotonic() + 5)
+
+    def sidecar(suffix, code, reason=None, token=part.token):
+        (tmp_path / f"{part.token}.{suffix}").write_text(
+            json.dumps(dict(token=token, code=code, eci=None, reason=reason)), encoding="utf-8")
+
+    assert frames.seen_code(part) is None
+    sidecar("cameracode", "X")
+    assert frames.seen_code(part) == "X"
+    sidecar("photocode", None, "code_unreadable")
+    assert frames.seen_code(part) == "X"
+    sidecar("photocode", "Y")
+    assert frames.seen_code(part) is None
+    sidecar("photocode", "X")
+    sidecar("cameracode", "Y", token="run-0-0")   # another part's file never names this one
+    assert frames.seen_code(part) == "X"

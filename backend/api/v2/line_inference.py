@@ -1,5 +1,6 @@
 """Synchronous production-line decisions with bounded admission and a fresh runtime per request."""
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from contextlib import contextmanager
 import contextvars
 import functools
 from datetime import datetime, timezone
@@ -18,8 +19,10 @@ from fastapi.responses import Response
 from fastapi import APIRouter, File, Header, Query, Request, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from backend import line_timing
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, pass_invariant, pass_stops, review_claims, routes, store, verdicts
+from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
+from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -98,6 +101,8 @@ class LineDecision(LineAnswer):
 
 
 class LineConfirmed(LineDecision):
+    """The record after a person's decision, with the number to send for the next one."""
+    revision: int
     # Fields of an accepted reject that this version does not store, by name. Empty: everything that was sent is stored.
     notStored: list[str] = []
 
@@ -169,29 +174,25 @@ def _require_line_role(state):
 
 
 def prepare_line_model(request, project, model_id):
-    from backend.engine.patch_runtime import load
+    from backend.engine import model_files
     _require_line_role(store.metadata(project)[0])
     routes._model(request, project, model_id, kind="inspection")
     root = Path(project["models_dir"]) / model_id
-    # A job can keep its creation time while the graph, external weights or metadata change.
     if "created_at" not in store.job_entry(project, model_id):
         raise ValueError("training_history_unavailable")
-    runtime = load(root)
-    if runtime is None:
-        if project["task"] == "classification":
-            runtime = inspection.classifier(model_id, root.parent)
-        elif project["task"] == "detection":
-            runtime = inspection.Detector(project, model_id)
-        elif project["task"] == "segmentation":
-            from backend.engine.segmentation_runtime import Segmenter
-            runtime = Segmenter(root)
-    identity = inspection.carry.runtime_identity(root)
-    spec = inspection.freeze_policy(project, model_id)
-    if spec["mode"] == "sorting":
+    # A job can keep its creation time while its files change. What is compared here is what judges the photo.
+    # The kind of the model, its criterion and the evaluation the criterion rests on come from the same read.
+    files = model_binding.load(project, model_id)
+    with model_files.using(files):
+        runtime = model_files.bind(inspection.open_runtime(project, model_id), files)
+        identity = inspection.carry.runtime_identity(root, files)
+        spec = inspection.freeze_policy(project, model_id)
+    if spec["mode"] == "sorting" or inspection.lacks_good_class(
+            project, spec["policyState"], model_id=model_id, meta=getattr(runtime, "metadata", None) or getattr(runtime, "meta", None)):
         raise ApiV2Error(409, "line_model_mode", "양품과 불량을 판정하는 운영 모델을 지정하십시오.")
     if spec["policy"] is None:
         raise ValueError("policy_unavailable")
-    return spec, runtime, identity
+    return dict(spec, modelFingerprint=files.digest, modelFiles=files), runtime, identity
 
 
 @router.post("/inference-keys/{kid}/resume", response_model=bool, openapi_extra=policy("direct"))
@@ -229,10 +230,16 @@ _rejected: contextvars.ContextVar = contextvars.ContextVar("line_reject", defaul
 
 
 def evaluate(request, project, model_id, data, name):
+    from backend.engine import model_files
+    root = Path(project["models_dir"]) / model_id
+    model_binding.finish_evaluation(project, model_id)
+    stamp = inspection.carry.runtime_stamp(root)
     spec, runtime, identity = prepare_line_model(request, project, model_id)
+    files = spec.pop("modelFiles", None)
     state = spec["policyState"]
     facts = spec["policy"]
-    result = routes._predict(request, project, model_id, data, name, policy_state=state, runtime=runtime)
+    with model_files.using(files):
+        result = routes._predict(request, project, model_id, data, name, policy_state=state, runtime=runtime)
     verdict = result.get("verdict")
     from .anomaly import review_reason
     reason = result.get("processingError") or review_reason(result)
@@ -247,8 +254,10 @@ def evaluate(request, project, model_id, data, name):
             verdict, reason = "REVIEW", "inspection_region_changed" if region_only else "pass_candidate_held"
     from .field_evidence import photo_score, score_valid, would_pass
     valid = score_valid(result, spec)
-    # What the model itself said, whatever people said of the same picture.
-    said = dict(modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
+    # What the model itself said, whatever people said of the same picture, and the files that judged it, also where only a
+    # reject or a re-check came of it (model_binding.pass_stop).
+    said = dict(modelFingerprint=spec.get("modelFingerprint"),
+                modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
                 **({"prediction": result["prediction"]} if isinstance(result.get("prediction"), str) else {}),
                 fieldPhotoScore=photo_score(result, spec) if valid else None, fieldScoreValid=valid,
                 wouldPass=would_pass(result, spec) if valid else None, modelVerdict=result.get("verdict"),
@@ -257,6 +266,13 @@ def evaluate(request, project, model_id, data, name):
                 regions=result.get("boxes") or result.get("regions") or result.get("candidates") or [])
     if result.get("verdict") == "NG" and (keep := _rejected.get()) is not None:
         keep(dict(said, verdict=inspection.LABEL["NG"], reasons=["NG"]))
+    if stamp is None or inspection.carry.runtime_stamp(root) != stamp:
+        # The model files or the accelerated runtime changed while this photo was judged. No identity is recorded,
+        # and only a reject stands: it is the answer of the files that were compared.
+        identity = None
+        same = model_binding.unchanged(project, model_id)  # noted in the project record whatever this photo's verdict is
+        if verdict == "OK":
+            verdict, reason = "REVIEW", "changed_evidence" if same else model_binding.REASON
     region_decisions = []
     source_run = carried = check = pixels = None
     directory = inspection.home(project)
@@ -294,6 +310,7 @@ def evaluate(request, project, model_id, data, name):
                 verdict=inspection.LABEL[verdict], reasons=[reason or verdict])
 
 
+@line_timing.holds_slot
 def _evaluate(request, project, model_id, data, name, keep):
     """``evaluate``, and a reject is written (``keep``) before anybody waits for it or has stopped waiting: as soon as the
     model has said it (``_rejected``), and again with what the comparison with earlier photos added."""
@@ -402,6 +419,7 @@ def current_answer(project, first, *, data=None, name=None):
             if line_answers.keep_first(stored, told):
                 db.execute("update mes.decisions set body=? where id=?",
                            (json.dumps(stored, ensure_ascii=False), stored["decisionId"]))
+                field_evidence.recount_record(db, stored)   # its first answer may have been a reject
             against = False
             if stored.get("verdict") == "합격":
                 own = not stored.get("carriedDecision") and (
@@ -630,6 +648,7 @@ def _settings(project):
         raise SettingsUnreadable from exc
 
 
+@line_timing.settles
 def _record_unread(project, item, key, data):
     """A line answer while the project's settings cannot be read: never a pass and never an error. The record is written
     without them; a re-check of the model keeps its reason and a reject stays a reject."""
@@ -652,6 +671,7 @@ def _region_revision(state):
     return (state.get(inspection_region.KEY) or {}).get("revision", 0)
 
 
+@line_timing.settles
 def record_line(project, item, key=None, *, group=None, data=None, part_id=None, received_at=None,
                 admission=None, normal_revision=None, rule_revision=None, commissioning=None, region_revision,
                 wait_limit, deadline, answering):
@@ -665,7 +685,8 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
     # Publish the decision before a competing designation, or recheck under its new authority.
     check = item.pop("carriedCheck", None)
     pixels = item.pop("linePixels", None)
-    with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
+    directory = store.v2_dir(project)
+    with store.project_lock(project), decision_records.connection(directory) as db:
         db.execute("begin immediate")
         state = _settings(project)
         read_late = wait_limit is not None and time.monotonic() - started > wait_limit
@@ -773,8 +794,13 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             item.update(verdict="재검", reasons=[reason], decisionSourceRun=None, carriedDecision=None)
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
-        if drift_held and (item["verdict"] == "합격" or item["reasons"] == ["pass_candidate_held"]):
-            item.update(verdict="재검", reasons=[field_evidence.DRIFT_HOLD], decisionSourceRun=None,
+        # Nothing passes while something is hidden from the model, not even a repeated decision.
+        region_hidden = (inspection_region.hidden(state)
+                         or ((item.get("policy") or {}).get("inspectionRegion") or {}).get("masked"))
+        if (drift_held or region_hidden) and (item["verdict"] == "합격" or item["reasons"][:1] in (
+                ["pass_candidate_held"], [inspection_region.CHANGED_REASON], [inspection_region.HIDDEN_REASON])):
+            item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden
+                                               else field_evidence.DRIFT_HOLD], decisionSourceRun=None,
                         carriedDecision=None, regionDecisions=[])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
@@ -809,13 +835,12 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # withdrawal (above), the answer then repeats nothing and waits for a person.
             item.update(decisionSourceRun=None, carriedDecision=None, regionDecisions=[])
         if item["verdict"] == "재검":
-            keep_for_review = keep_for_review or (item.get("reasons") or [None])[0] == pass_invariant.HELD
+            keep_for_review = keep_for_review or (item.get("reasons") or [None])[0] in (
+                pass_invariant.HELD, model_binding.REASON)
         if commissioning is None and line_answers.take(db, item):
             keep_for_review = True  # the model's reject came after the answer (a timeout) and is part of the record
         if keep_for_review and item["verdict"] == "재검" and data and item.get("photoHash"):
-            db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
-            db.execute("insert or ignore into mes.field_images values(?,?)", (item["photoHash"], data))
-            item["fieldImageAvailable"] = True
+            item["fieldImageAvailable"] = True  # line_originals.keep, below, once the decision is committed
         if normal_revision is not None:
             item["normalRevision"] = normal_revision
         if rule_revision is not None:
@@ -846,6 +871,9 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # A resend is answered from this copy. Keep what is needed to compare a repeated decision again.
             cached = dict(item, carriedCheck=check) if carries and stored is item else stored
             db.execute("update mes.line_requests set decision=? where key=?", (json.dumps(cached), key))
+    # Outside the decision: it never raises, and the answer does not wait for the photo to reach the disk.
+    line_originals.at(project, directory)
+    line_originals.keep(project, item, data)
 
 
 @router.post("/models/{model_id}/infer", response_model=LineAnswer, openapi_extra=policy("direct", upload="file"))
@@ -943,6 +971,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
     # Which line sent this record: the key's number and the equipment name it had at this moment. A person who
     # must find the part of a record without a photo starts there. Records of earlier versions have none.
     item["lineKey"] = dict(id=key_id, name=line_keys.key_name(key_folder, key_id))
+    item["designationRevision"] = admission[1]  # stored with the decision, like the model files (model_binding.pass_stop)
     if unproven:
         item["capture"] = "unproven"  # no value is a proof in this release
     data = None
@@ -1235,7 +1264,8 @@ def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Requ
         return dict(decisionId=item["decisionId"], verdict=item["verdict"], reasons=item.get("reasons") or [])
 
 
-_readable = set()  # (ledger file, digest, size) of the kept photos this process has compared and decoded once
+# (ledger file, digest, mark of its last write, size) of the kept photos this process has read and decoded once
+_readable = set()
 _readable_guard = threading.Lock()
 
 
@@ -1251,7 +1281,10 @@ def _photo_fault(data, digest):
         with Image.open(BytesIO(data)) as image:
             require_original(image)
             image.verify()
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        with Image.open(BytesIO(data)) as image:  # verify() accepts a JPEG that stops in the middle
+            image.draft("L", (1, 1))
+            image.load()
+    except (OSError, SyntaxError, ValueError, EOFError, Image.DecompressionBombError):
         return ApiV2Error(409, "review_origin_missing", "검사 사진을 읽을 수 없습니다. 원본을 다시 확인하십시오.")
     return None
 
@@ -1260,16 +1293,58 @@ def _ledger(db):
     return next((row[2] for row in db.execute("pragma database_list").fetchall() if row[1] == "mes"), None)
 
 
+_looked = contextvars.ContextVar("line_photos_looked_at", default=None)
+
+
+@contextmanager
+def looked_at(project, decision_id):
+    """Read the photo of this line record now, before the caller takes the project's lock. Inside, whoever asks
+    whether it can be shown (``decision_basis``, ``check_photo``) gets that answer: a line request never waits for
+    the lock while a photo is being read."""
+    found = {}
+    with decision_records.connection(store.v2_dir(project)) as db:
+        row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
+        item = json.loads(row[0]) if row else {}
+        if item.get("source") == "api" and item.get("photoHash"):
+            try:
+                _review_bytes(db, dict(item, fieldImageAvailable=True))
+                found[item["photoHash"]] = None
+            except ApiV2Error as fault:
+                found[item["photoHash"]] = fault
+    token = _looked.set(found)
+    try:
+        yield
+    finally:
+        _looked.reset(token)
+
+
+@contextmanager
+def without_photos():
+    """For code that holds the project's lock and does not need to know which photos can be shown."""
+    token = _looked.set({})
+    try:
+        yield
+    finally:
+        _looked.reset(token)
+
+
+def check_photo(db, item):
+    """Raises when the photo of this record cannot be shown or is not the one that was judged."""
+    looked = _looked.get()
+    if looked is None:
+        _review_bytes(db, item)
+    elif (fault := looked.get(item.get("photoHash"), not_found("현장 검사 사진"))) is not None:
+        raise fault
+
+
 def _review_bytes(db, item):
     """Bind the photo being shown or confirmed to the exact retained input."""
     digest = item.get("photoHash")
-    if (not digest or not item.get("fieldImageAvailable") or
-            not db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchone()):
+    if not digest or not item.get("fieldImageAvailable"):
         raise not_found("현장 검사 사진")
-    row = db.execute("select data from mes.field_images where digest=?", (digest,)).fetchone()
-    if not row:
+    data = unverified_photo(db, digest)
+    if data is None:
         raise not_found("현장 검사 사진")
-    data = row[0]
     fault = _photo_fault(data, digest)
     if fault:
         with _readable_guard:
@@ -1282,25 +1357,35 @@ def _review_bytes(db, item):
 def unreadable_photos(db, digests):
     """Which of the kept line photos named by ``digests`` cannot be shown or compared any more (gone, not
     the bytes that were judged, or not decodable): the same answer as ``_review_bytes``, for the review
-    queue. A photo that was read once is not read again by this process; one that fails is read every time.
+    queue. A photo that was read once is read again only after another write of it (a replaced photo can have the same
+    length); one that fails is read every time. The store that holds the photo says whether it was written again: a file
+    beside the ledger by its own mark (``Kept.mark``), a photo in the ledger by the number the ledger gives each write.
     Every statement is read to its end, so the ledger can be detached afterwards."""
+    if _looked.get() is not None:
+        return {digest for digest in digests if _looked.get().get(digest) is not None}
     ledger = _ledger(db)
-    has_images = bool(db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchall())
+    kept = which_kept(db, digests)
+    stored, writes = [digest for digest, photo in kept.items() if photo.mark[0] == "ledger"], {}
+    if stored:
+        try:
+            mark_image_writes(db)
+            writes = dict(db.execute("select digest,n from mes.field_image_writes where digest in "
+                                     "(select value from json_each(?))", (json.dumps(stored),)).fetchall())
+        except sqlite3.OperationalError:
+            pass  # the ledger is busy or read-only: read every photo of it this time
     bad = set()
     for digest in digests:
-        rows = (db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchall()
-                if has_images and digest else [])
-        if not rows:
+        photo, key = kept.get(digest), None
+        if photo is not None:
+            mark = writes.get(digest) if photo.mark[0] == "ledger" else photo.mark
+            # No mark says nothing about the bytes: such a photo is read every time.
+            key = (ledger, digest, mark, photo.size) if mark is not None else None
+            with _readable_guard:
+                if key is not None and key in _readable:
+                    continue
+        if photo is None or _photo_fault(kept_photo(db, digest), digest):
             bad.add(digest)
-            continue
-        key = ledger, digest, rows[0][0]
-        with _readable_guard:
-            if key in _readable:
-                continue
-        data = db.execute("select data from mes.field_images where digest=?", (digest,)).fetchall()[0][0]
-        if _photo_fault(data, digest):
-            bad.add(digest)
-        else:
+        elif key:
             with _readable_guard:
                 _readable.add(key)
     return bad
@@ -1314,7 +1399,7 @@ def decision_basis(db, item):
     basis = confirmation_basis(item)
     if basis == "photo":
         try:
-            _review_bytes(db, item)
+            check_photo(db, item)
         except ApiV2Error:
             return "part", True
     return basis, False
@@ -1324,11 +1409,12 @@ class LineConfirmation(BaseModel):
     expectedClaim: review_claims.ClaimGuard = None
     revision: int
     verdict: Literal["OK", "NG"] | None
-    # A pass on a record whose photo was not kept: the person states that the part itself was checked,
-    # and how. Both are required for such a pass and are stored with the decision.
+    # A pass without the photo (it was not kept, or it cannot be read any more): the person states that the part itself
+    # was checked, and how. Both are required for such a pass and are stored with the decision.
     partChecked: bool = False
     note: str = Field(default="", max_length=1000)
     # How long the photo (or the part-check form of a record without one) was on screen before the decision (ms).
+    # A pass reported under ``inspection.MIN_VISIBLE_MS`` is refused. Absent means unmeasured and is not refused.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
 
 
@@ -1482,15 +1568,22 @@ def after_undo(item, user):
     return {"합격": "OK", "불합격": "NG"}.get(out["verdict"], "REVIEW")
 
 
+def part_check_not_available(item):
+    return ApiV2Error(422, "part_check_not_available", PART_CHECK_NOT_AVAILABLE + (
+        PART_CHECK_KEPT if item.get("verdict") == "재검" else PART_CHECK_UNCHANGED))
+
+
 @router.put("/line-decisions/{decision_id}/confirmation", openapi_extra=policy("write", LineConfirmation))
 @line_stops.announces(lambda given: given["body"].verdict != "OK")
 def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineConfirmed:
     project = routes._project(request)
     repeats.ensure(project)  # before the ledger is reserved below
-    with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
+    with (looked_at(project, decision_id) if body.verdict is not None else without_photos(),
+          store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db):
         state = store.metadata(project)[0]
         claim = review_claims.active_claim(state, f"line/{decision_id}")
-        review_claims.require_expected(claim, inspection.actor(request), body.expectedClaim)
+        require = review_claims.require_for_undo if body.verdict is None else review_claims.require_expected
+        require(claim, inspection.actor(request), body.expectedClaim)
         if claim.get("owner") not in (None, inspection.actor(request)):
             raise ApiV2Error(409, "claimed", "다른 사람이 검토 중입니다.")
         db.execute("begin immediate")
@@ -1502,29 +1595,52 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             raise not_found("현장 검사")
         history = item["overrideHistory"]
         user = inspection.actor(request)
-        if len(history) != body.revision:
+        waiting = item.get("lineSecondCheck") or {}
+        second = waiting.get("state") == "pending" and waiting.get("first") != user
+        from .access import blind_reader, unaware
+        actor = getattr(request.state, "team_actor", None)
+        blind = blind_reader(project, state, actor)
+        if body.revision != len(history):
             raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
-        inspection.refuse_hasty_pass(body.visibleMs, body.verdict == "OK")
+        inspection.refuse_hasty_pass(body.visibleMs, body.verdict == "OK")   # with a photo as well as with a statement
+        # A statement is never dropped in silence: stored, or refused. A reject is taken whatever comes with it, and the
+        # answer names the fields that were not stored (``notStored``).
+        note = body.note.strip()
+        stated = bool(body.partChecked and note)
+        sent = [name for name, value in (("partChecked", body.partChecked), ("note", note)) if value]
+        if sent and body.verdict is None:
+            raise part_check_not_available(item)   # asked before the next one, which only a waiting pass gets
+        if blind and second and body.verdict is None:
+            # This account is not told that there is a decision to take back: the answer of an undecided record.
+            raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
         unreadable = False
         if basis == "photo" and body.verdict is not None:
-            # The kept photo is compared with the record before a decision is taken. One that cannot be read
+            # The kept photo was compared with the record just now (``looked_at``). One that cannot be read
             # any more is no photo to decide on: the record is decided like one whose photo was not kept.
             basis, unreadable = decision_basis(db, item)
         # Nobody saw a photo of this part. Turning it into a pass says that the part itself was checked, and
         # how. Confirming a pass the line was already given makes nothing more lenient and needs no statement.
-        note = body.note.strip()
-        checked = basis == "part" and body.verdict == "OK" and bool(body.partChecked and note)
         asked = basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격"
-        stated = [name for name, value in (("partChecked", body.partChecked), ("note", note)) if value]
-        if stated and body.verdict != "NG" and not checked and not asked:
-            # A statement is never dropped in silence: stored, or refused (with a photo to decide on, with an undo, and an
-            # incomplete one that nobody asked for). A reject is taken whatever comes with it, and the answer names the
-            # fields that were not stored (``notStored``).
-            raise ApiV2Error(422, "part_check_not_available", PART_CHECK_NOT_AVAILABLE + (
-                PART_CHECK_KEPT if item.get("verdict") == "재검" else PART_CHECK_UNCHANGED))
+        if sent and body.verdict == "OK" and not asked and not (basis == "part" and stated):
+            raise part_check_not_available(item)   # with a photo to decide on, and an incomplete one that nobody asked for
+        # A pass on a kept photo rests on that photo, sent to this account. Without one it rests on the statement, which
+        # the first person can give while the project takes it. The second person has only the photo.
+        if body.verdict == "OK" and basis == "photo":
+            shown.require(project, user, shown.line(decision_id))
+        elif body.verdict == "OK" and stated:
+            shown.require_part(state, second=second)
+        checked = basis == "part" and body.verdict == "OK" and stated
         event = line_action(item, user, body.verdict, percent=review_claims.percent(state),
                             decision_id=decision_id, checked=checked, note=note, unreadable=unreadable)
+        if event.get("secondCheck") in ("agreed", "disagreed"):
+            said = [entry for entry in history if isinstance(entry, dict)]
+            # An entry nobody can read could name anybody: what was displayed before cannot be said then.
+            event["firstOpinionHidden"] = all(
+                history_entries.of_line(entry, place) for place, entry in enumerate(history, 1)) and unaware(state, actor, next(
+                    (entry for entry in reversed(said) if entry.get("actor") == waiting.get("first")), {}), said)
         if asked and not checked:
+            if not shown.part_check_allowed(state):
+                raise ApiV2Error(422, "part_check_off", shown.PART_OFF)
             raise ApiV2Error(422, "part_check_required", PART_CHECK_UNREADABLE if unreadable else PART_CHECK)
         # Every action is appended to the record's history and what stands is derived from the whole history
         # and the current facts (``verdicts.line``). Nothing is restored from a saved earlier state.
@@ -1546,7 +1662,20 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             for change in history:
                 if isinstance(change, dict):
                     change.pop("visibleMs", None)
-        return dict(_told_a_person(request, project, state, db, item), notStored=stated if body.verdict == "NG" else [])
+        answer = dict(_told_a_person(request, project, state, db, item), revision=len(history),
+                      notStored=sent if body.verdict == "NG" else [])
+    if event.get("event") != "undo":   # after one's own undo the record is undecided again: a claim taken for it stays
+        _claim_ends(project, state, decision_id, user)
+    return answer
+
+
+def _claim_ends(project, state, decision_id, user):
+    """The decision is stored. The claim taken for it ends with it, so that the next person can take the record at once."""
+    try:
+        review_claims.end_claims(project, state, [f"line/{decision_id}"], user)
+    except (ApiV2Error, sqlite3.Error, OSError):
+        # The answer has to say that the decision is stored. The claim ends by itself later.
+        logging.getLogger(__name__).warning("A claim could not be ended after its decision", exc_info=True)
 
 
 def _told_a_person(request, project, state, db, item):
@@ -1602,7 +1731,9 @@ def settle_line(project_id: str, decision_id: str, body: LineSettlement, request
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
                                             task=project.get("task"))
         repeats.store_line(db, project, item, out, alert=returned is not None, was_pass=was_pass)
-        return _told_a_person(request, project, state, db, item)
+        answer = _told_a_person(request, project, state, db, item)
+    _claim_ends(project, state, decision_id, event["actor"])
+    return answer
 
 
 @router.get("/line-decisions/{decision_id}/photo", response_class=Response, responses={200: {"content": {"image/png": {}}}}, openapi_extra=policy("read"))
@@ -1617,11 +1748,13 @@ def line_review_photo(project_id: str, decision_id: str, request: Request):
         item = json.loads(row[0]) if row else {}
         if item.get("source") != "api":
             raise not_found("현장 검사 사진")
-        data = _review_bytes(db, item)
+        # Any line photo that was kept can be looked at, also one that nobody can or has to decide.
+        data = _review_bytes(db, dict(item, fieldImageAvailable=True))
     out = BytesIO()
     with Image.open(BytesIO(data)) as source:
         image = ImageOps.exif_transpose(source).convert("RGB")
         if view_only:
             image.thumbnail((2048, 2048))
         image.save(out, format="PNG")
-    return Response(out.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+    return shown.sent_response(request, project, shown.line(decision_id), out.getvalue(), media_type="image/png",
+                               headers={"Cache-Control": "no-store"})

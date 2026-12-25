@@ -12,7 +12,9 @@ import { missCounts as C } from '../../messages';
 import { classReview } from '../../messages.routing';
 import { region } from '../../messages.region';
 import { useResultModel } from './useResultModel';
+import { operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
+import { operation } from '../../messages.operation';
 import { ReviewFigure } from './RoutingForecast';
 import { result2 as M } from '../../messages.result2';
 
@@ -30,6 +32,8 @@ export interface MissedFigure {
   unknown?: boolean;
   /** 검출·분할의 둘째 수: 위치를 찾지 못한 불량 사진 (놓친 불량과 다른 이름으로 따로 적는다) */
   locations?: string | null;
+  /** 놓친 불량은 0장이고 위치만 못 찾았을 때의 사진 수. 나쁜 쪽인 이 수를 큰 숫자와 같은 크기로 적는다 */
+  places?: number | null;
   classification?: { errors: number; defects: number };
 }
 
@@ -103,8 +107,11 @@ export function DecisionStrip({
   const unsure = checking && verdict === 'ready' && !trialOnly;
   const restricted = project.access?.canDesignate === false;
   const title = project.activeModelId ? D.active : restricted ? D.requestDesignation : null;
-  const tone =
-    trialOnly || unsure || (hasErrors && verdict === 'ready')
+  /** 파일이 바뀐 운영 모델은 다시 지정할 때까지 판정하지 않는다. 평가 숫자보다 먼저 말한다. */
+  const stopped = operatingStopped(project);
+  const tone = stopped
+    ? 'bad'
+    : trialOnly || unsure || (hasErrors && verdict === 'ready')
       ? 'warn'
       : verdict === 'ready'
         ? 'ok'
@@ -117,40 +124,46 @@ export function DecisionStrip({
         <div className={`decision-card is-${tone}`} data-figure="use">
           <span className="decision-q">{D.use}</span>
           <strong className="decision-verdict" data-verdict={verdict}>
-            {unsure
-              ? pending
-              : trialOnly
-                ? D.trialOnly
-                : title && verdict === 'ready'
-                  ? title
-                  : title && verdict === 'held'
-                    ? D.heldWith(title)
-                    : D.verdict[verdict]}
+            {stopped
+              ? operation.filesChanged.pill
+              : unsure
+                ? pending
+                : trialOnly
+                  ? D.trialOnly
+                  : title && verdict === 'ready'
+                    ? title
+                    : title && verdict === 'held'
+                      ? D.heldWith(title)
+                      : D.verdict[verdict]}
           </strong>
           <span className="decision-sub">
-            {boxLimit
-              ? D.verdictWhyBoxLimit
-              : pretrained
-                ? pretraining === 'approval_missing'
-                  ? W.approvalMissing
-                  : pretraining === 'unsupported'
-                    ? W.unsupported
-                    : D.verdictWhyPretrained
-                : unsure
-                  ? region.status.checkArea
-                  : forecast?.regionHold && verdict !== 'improve'
-                    ? forecast.regionHold === 'inspection_region_normal_changed'
-                      ? region.status.normalChanged
-                      : forecast.regionMismatch
-                        ? region.status.changed
-                        : measured
-                          ? region.status.checkReassessment
-                          : region.status.hold[forecast.regionHold]
-                    : verdict === 'caution' && (!missed || missed.unknown)
-                      ? D.verdictWhyNoDefects
-                      : hasErrors && verdict === 'ready'
-                        ? classReview.reviewed
-                        : D.verdictWhy[verdict]}
+            {stopped
+              ? operation.filesChanged.short
+              : boxLimit
+                ? D.verdictWhyBoxLimit
+                : pretrained
+                  ? pretraining === 'approval_missing'
+                    ? W.approvalMissing
+                    : pretraining === 'unsupported'
+                      ? W.unsupported
+                      : D.verdictWhyPretrained
+                  : unsure
+                    ? region.status.checkArea
+                    : forecast?.regionHold === 'inspection_region_hidden' && verdict !== 'improve'
+                      ? region.status.hold[forecast.regionHold]
+                      : forecast?.regionHold && verdict !== 'improve'
+                        ? forecast.regionHold === 'inspection_region_normal_changed'
+                          ? region.status.normalChanged
+                          : forecast.regionMismatch
+                            ? region.status.changed
+                            : measured
+                              ? region.status.checkReassessment
+                              : region.status.hold[forecast.regionHold]
+                        : verdict === 'caution' && (!missed || missed.unknown)
+                          ? D.verdictWhyNoDefects
+                          : hasErrors && verdict === 'ready'
+                            ? classReview.reviewed
+                            : D.verdictWhy[verdict]}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">
@@ -206,14 +219,25 @@ export function DecisionStrip({
                   <strong className="decision-num">{missed.value}</strong>
                 </div>
               ) : (
-                <strong className="decision-num">{missed.value}</strong>
+                <strong className={missed.places ? 'decision-num is-zero' : 'decision-num'}>
+                  {missed.value}
+                </strong>
               )}
               <span className="decision-sub">{missed.line}</span>
               {photos}
               {missed.note && <span className="decision-sub">{missed.note}</span>}
               {missed.locations && (
                 <span className="decision-sub" data-figure="locations">
-                  {missed.locations}
+                  {missed.places ? (
+                    <>
+                      {C.locations}{' '}
+                      <strong className="decision-places">
+                        {region.status.photoCount(missed.places)}
+                      </strong>
+                    </>
+                  ) : (
+                    missed.locations
+                  )}
                 </span>
               )}
             </>
@@ -317,7 +341,7 @@ export function missedFigure(
 /**
  * 검출·분할의 "무엇을 놓치는가". 서버의 평가 사실이 있으면 다른 화면(운영 준비, 지정 창, 모델 목록, 보고서)과
  * 같은 놓친 불량(합격으로 볼 불량 사진)이 큰 숫자이고, 위치를 찾지 못한 불량 사진은 제 이름으로 한 줄 따로 적는다.
- * 위치만 놓쳐도 칸은 나쁜 쪽으로 표시한다.
+ * 위치만 놓쳐도 칸은 나쁜 쪽(bad)이다. 그때는 두 수를 같은 크기로 적고, 나쁨 표시는 0장이 아니라 위치 수에 둔다(places).
  */
 export function denseMissedFigure(
   facts: { missed: number; defects: number; missedLocations?: number | null },
@@ -329,6 +353,7 @@ export function denseMissedFigure(
   return {
     ...figure,
     locations: C.locationsPhotos(locations),
+    places: facts.missed === 0 && locations > 0 ? locations : null,
     bad: figure.bad || locations > 0,
   };
 }

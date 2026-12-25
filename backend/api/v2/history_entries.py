@@ -92,7 +92,10 @@ def _verdict(value, entry, graded):
 
 
 # What only some entries have, and what it is there. ``reason``: why a manager settled, null in an entry of another kind.
-OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands,
+# ``partChecked`` and its ``note``: a pass given on the part itself, which no request can write on a photo any more
+# (``shown.refuse_part``).
+OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, partChecked=_flag,
+                note=lambda value, entry, graded: isinstance(value, str),
                 reason=lambda value, entry, graded: value is None or says(value))
 ACT_OPTIONAL = dict(target=_target, verdict=_verdict, opinion=_verdict, reason=_text, unverified=_flag, repeatEnded=_flag,
                     sampleUnreadable=_flag, via=lambda value, entry, graded: isinstance(value, str) and value in VIA,
@@ -146,6 +149,8 @@ LINE_OPTIONAL = dict(
     reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
     partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str),
     visibleMs=lambda value: type(value) is int and value >= 0,
+    # With a second opinion: was the first one not displayed to this person until then (``access.unaware``)?
+    firstOpinionHidden=lambda value: isinstance(value, bool),
     # After an undo: whose decision stands again, and since when.
     restored=lambda value: isinstance(value, dict) and value.keys() == {"actor", "at"} and all(
         value[key] is None or good(value[key]) for key, good in (("actor", says), ("at", timed))))
@@ -158,9 +163,11 @@ LINE_ACT_OPTIONAL = dict(
 def _recovered(entry, place):
     """The reject that a start wrote into a line record nobody could read (``record_recovery.line_record``, from 17fa023ab of
     2026-12-23 until 2026-12-24): the one line entry whose ``event`` is ``decision``. It is the first of its history, names
-    nobody, and is a reject like any other: nobody can take it back alone."""
-    return (place == 1 and entry["event"] == "decision" and entry.get("actor", "") is None and entry.get("previous", "") is None
-            and entry.get("decision") == "NG" and entry.get("act") == dict(kind=DECIDE, verdict="NG"))
+    nobody, and is a reject like any other: nobody can take it back alone. It has the keys that start wrote and no other:
+    always its time, a ``reason`` that says nothing, and no word of a second person (J6-8)."""
+    return (place == 1 and timed(entry.get("at")) and type(entry.get("revision")) is int
+            and entry == dict(actor=None, at=entry["at"], revision=1, event="decision", decision="NG", previous=None, reason=None,
+                              act=dict(kind=DECIDE, verdict="NG")))
 
 
 def of_line(entry, place):
@@ -262,7 +269,7 @@ def supports_good(row):
     """Does the good that a person gave on this record hold by its own history? Whoever counts or uses a person's good asks
     this, since the record says ``humanVerdict`` whatever became of its history: what the reader does not take is no evidence
     for anything. (A person's reject is never asked: it counts, also where its history is damaged.) A record of a line is
-    asked for what stands on it, which reads every entry by ``of_line``."""
+    asked for what stands on it, which reads every entry by ``of_line`` (a history that is no list is one it does not take)."""
     if row.get("source") != "api":
         return legible(row)
     from .verdicts import line

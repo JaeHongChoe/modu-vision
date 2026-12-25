@@ -71,22 +71,32 @@ def seed(project_dir, method, second=False):
     ids = {}
     for cohort in ("missed", "zero", "unmeasured", "legacy"):
         variant = {"binary": "goodbad", "classes": "kinds"}.get(method)
-        response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
-                                                     "task": task, "variant": variant})
-        response.raise_for_status()
+        # The running server may open the new project first: a project's lock holds inside one process, so one of the two
+        # is answered 409 project_changed, and a creation can be asked for again.
+        for _ in range(5):
+            response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
+                                                         "task": task, "variant": variant})
+            if response.status_code != 409 or "project_changed" not in response.text:
+                break
+        assert response.status_code == 201, (response.status_code, response.text)
         project_id = response.json()["id"]
         folder, = Path(project_dir).glob(f"*-{project_id}")
         project = _load_project_unfenced(folder)
         if second and method in ("detection", "segmentation"):
             # A second finished model with the same saved evaluation, for tests that change the operating model.
             from backend.tests.test_operating_model import seed_approved_dense_fixture
-            (Path(project["models_dir"]) / SECOND).mkdir(parents=True)
+            second_dir = Path(project["models_dir"]) / SECOND
+            second_dir.mkdir(parents=True)
+            (second_dir / "best_model.pt").write_bytes(b"stand-in weights of the second model")
             seed_approved_dense_fixture(project, SECOND, Path(project_dir).parent / "fixture-weights")
             with store.transaction(project) as state:
                 store.add_job(state, SECOND, "training", last_state="done",
                               frozenResults=evaluation(method, cohort, SECOND))
         model_dir = Path(project["models_dir"]) / MODEL
         model_dir.mkdir(parents=True)
+        if method not in ("binary", "classes"):
+            # Never opened, but a designation names the files it accepts and refuses a model without any.
+            (model_dir / "best_model.pt").write_bytes(b"stand-in weights")
         if method in ("detection", "segmentation"):
             from backend.tests.test_operating_model import seed_approved_dense_fixture
             seed_approved_dense_fixture(project, MODEL, Path(project_dir).parent / "fixture-weights")

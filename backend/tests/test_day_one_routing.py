@@ -18,6 +18,7 @@ from PIL import Image
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2 import verdict
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_field_evidence import config, confirm
 
@@ -339,6 +340,8 @@ def _fake_predict(monkeypatch, outputs):
         with Image.open(io.BytesIO(data)) as image:
             return dict(outputs[_shade(image.convert("RGB"))], modelId=model_id, name=name)
     monkeypatch.setattr(inspection.routes, "_predict", predict)
+    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
+    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
 
 
 def _fake_policy(monkeypatch, threshold):
@@ -546,12 +549,16 @@ def test_delete_preserves_pending_field_reviews_until_last_agreement(server, mon
     assert row["verdict"] == "REVIEW"
     retained()
     waiting(True)
+    second_person = inspection.actor
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
+    look(api, run, 1)
     api.post(run + "/photos/1/decision", json={"decision": candidate, "revision": 0,
                                                "policyRevision": policy}).raise_for_status()
     retained()
     waiting(False)
     item, = api.get(base + "/review?summary=true&kind=second&source=inspection").json()["items"]
+    monkeypatch.setattr(inspection, "actor", second_person)
+    look(api, run, 1)
     for action in ("claim", "agree"):
         api.post(base + "/review/actions", json={"item": item["id"], "action": action}).raise_for_status()
     assert api.delete(run).json()["deletedAt"] and not root.exists()
@@ -835,8 +842,10 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     assert inspection.crossed_normal_role(state, before)
     assert not verdict.project_normal_classes(["good", "defect"], state, {"good": "normal"})
     assert routes._validation_policy(fake, state) is None
-    assert inspection.freeze_policy(project, model_id)["mode"] == "sorting"
-    assert api.get(base).json()["classificationMode"] == "sorting"
+    # R367: the model has no good class now. It is no sorter: each photo goes to a person.
+    asked = inspection.freeze_policy(project, model_id)
+    assert asked["mode"] == "inspection" and asked["policy"]["automaticPassSuspended"] and not asked["policy"]["normalLabel"]
+    assert api.get(base).json()["classificationMode"] == "inspection"
     rejected = api.put(base + "/pass-criterion", json=approval)
     assert rejected.status_code == 409 and rejected.json()["code"] == "exception_miss_bound_exceeded"
     # A real role switch must not be accepted as a renaming of the original good label.

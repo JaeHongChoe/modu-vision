@@ -37,6 +37,7 @@ import {
 } from './training';
 import { ApiError } from './types';
 import { isRevisionConflict, storageWarning } from './errors';
+import { inspectionInterval } from './inspectionPolling';
 import type {
   Annotation,
   Photo,
@@ -70,6 +71,7 @@ export const keys = {
   plan: (id: string, speed: Speed) => ['plan', id, speed] as const,
   job: (id: string) => ['job', id] as const,
   results: (id: string) => ['results', id] as const,
+  resultsChecking: (id: string) => ['results-checking', id] as const,
   samples: (id: string) => ['samples', id] as const,
   catalogue: (id: string) => ['catalogue', id] as const,
   models: (id: string) => ['models', id] as const,
@@ -361,6 +363,7 @@ export function useProject(
     enabled: id !== undefined,
     refetchInterval: (q) => {
       if (options?.retryStorageWarning && storageWarning(q.state.error)) return 2000;
+      if (q.state.data?.passState === 'unknown') return 5000; // 평가가 끝나면 상태를 바로 보인다
       if (!options?.watchModels || !q.state.data) return false;
       return trainingInProgress(q.state.data) ? 5000 : 20_000;
     },
@@ -719,11 +722,38 @@ export function useCancelTraining(projectId: string) {
 /* ---------- 결과 ---------- */
 export function useResults(projectId: string, enabled = true) {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: keys.results(projectId),
-    queryFn: () => api.getResults(projectId),
+    queryFn: () => {
+      let checked = false;
+      const checking = (now: boolean) => qc.setQueryData(keys.resultsChecking(projectId), now);
+      return api
+        .getResults(projectId, () => {
+          checked = true;
+          checking(true);
+        })
+        .finally(() => {
+          checking(false);
+          if (!checked) return;
+          // 확인하는 동안 프로젝트와 모델 목록은 이 모델에 대해 아무 말도 하지 않는다.
+          refreshProject(qc, projectId);
+          void qc.invalidateQueries({ queryKey: keys.catalogue(projectId) });
+          void qc.invalidateQueries({ queryKey: ['evaluationCharts', projectId] });
+        });
+    },
     enabled,
   });
+}
+
+/** 서버가 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 중인가 (사진이 많은 모델을 처음 열 때) */
+export function useResultsChecking(projectId: string) {
+  return useQuery({
+    queryKey: keys.resultsChecking(projectId),
+    queryFn: () => false,
+    enabled: false,
+    initialData: false,
+  }).data;
 }
 
 export function useResolveWrongPhoto(projectId: string) {
@@ -910,8 +940,7 @@ export function useInspection(projectId: string, runId: string | undefined) {
     structuralSharing: shareInspectionData,
     enabled: runId !== undefined,
     // 팀원이 완료된 검사의 재검을 확정하거나 되돌릴 수 있다. 요약만 주기적으로 다시 읽는다.
-    refetchInterval: (q) =>
-      !storageWarning(q.state.error) && q.state.data && !isOpenRun(q.state.data) ? 10_000 : 1000,
+    refetchInterval: inspectionInterval,
   });
 }
 
@@ -955,7 +984,7 @@ export function shareInspectionRows(old: unknown, fresh: unknown) {
 export function useInspectionRows(
   projectId: string,
   runId: string | undefined,
-  verdict: InspectionVerdict | undefined,
+  verdict: InspectionVerdict | 'HANDLED' | undefined,
   /** defect: 서버가 불량 가능성 순서로 쪽을 나눈다 (쪽 경계와 무관하게 순서가 맞다) */
   order: 'id' | 'defect' = 'id',
   current = false,
@@ -983,6 +1012,18 @@ export function useInspectionRows(
 }
 
 export const ROW_PAGE = 100;
+
+/** 중지한 검사가 판정하지 않은 사진. 목록을 펼친 뒤에만 읽는다. */
+export function useUnjudgedPhotos(projectId: string, runId: string, enabled: boolean) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['unjudgedPhotos', projectId, runId],
+    queryFn: ({ pageParam }) => api.listUnjudgedPhotos(projectId, runId, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    enabled,
+  });
+}
 
 /**
  * 검사 사진의 확정·되돌리기는 현장 근거를 바꾼다 (자동 합격까지 남은 수, 표본, 다시 닫힘과 알림).
@@ -1024,11 +1065,15 @@ function afterQuiet(qc: QueryClient, key: string, wait: number, work: () => void
   );
 }
 
-function invalidateEvidenceSoon(qc: QueryClient, projectId: string) {
+/** `runId`: 확정한 검사. 그 검사를 읽지 못하는 동안에는 프로젝트도 다시 읽지 않는다. 읽지 못한 프로젝트가 열어 둔 확인 화면을 닫는다. */
+function invalidateEvidenceSoon(qc: QueryClient, projectId: string, runId: string) {
   // 확정 전에 시작한 요약은 앞쪽에 이미 지난 판정이 담겼을 수 있다.
   const previous = qc.getQueryState(['home']);
   if (previous?.fetchStatus === 'fetching') void qc.cancelQueries({ queryKey: ['home'] });
   afterQuiet(qc, JSON.stringify(keys.project(projectId)), EVIDENCE_QUIET_MS, () => {
+    const run = qc.getQueryCache().find({ queryKey: keys.inspection(projectId, runId) });
+    if (run?.isActive() && run.state.data !== undefined && run.state.error)
+      return invalidateEvidenceSoon(qc, projectId, runId);
     invalidateEvidence(qc, projectId);
     // 확정 뒤 오늘로 돌아가거나 직접 다시 읽었다면 그 요청을 끝까지 쓴다.
     const current = qc.getQueryState(['home']);
@@ -1100,7 +1145,7 @@ export function settleDecision(
   });
   // 검사 목록은 다른 화면에 있다: 열려 있지 않으면 표시만 하고 그 화면을 열 때 읽는다.
   void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
-  invalidateEvidenceSoon(qc, projectId);
+  invalidateEvidenceSoon(qc, projectId, runId);
 }
 
 export function useDecideInspection(projectId: string, runId: string) {
@@ -1109,6 +1154,16 @@ export function useDecideInspection(projectId: string, runId: string) {
   return useMutation({
     mutationFn: (v: { rowId: number; decision: string; guard: DecisionGuard }) =>
       api.decideInspection(projectId, runId, v.rowId, v.decision, v.guard),
+    onSettled: (row) => settleDecision(qc, projectId, runId, row),
+  });
+}
+
+export function useCloseInspectionRecord(projectId: string, runId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { rowId: number; note: string }) =>
+      api.closeInspectionRecord(projectId, runId, v.rowId, v.note),
     onSettled: (row) => settleDecision(qc, projectId, runId, row),
   });
 }

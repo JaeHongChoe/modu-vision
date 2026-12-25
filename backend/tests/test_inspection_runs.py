@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from backend.api.v2 import inspection
+from backend.tests.photo_shown import look
 from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server
 
@@ -55,6 +56,7 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     assert api.get(base + "/inspection-folders").json() == {
         "input": ["camera"],
+        "inputs": [dict(name="camera", path=str(tmp_path / "input"), unreadable=False, training=False, output=False)],
         "output": ["out"],
         "outputNames": {},
     }
@@ -149,6 +151,7 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     assert files == [prefix + "1-high.png", prefix + "2-low.png"]
     again = api.post(run + "/copy", json={"folder": "out"}).json()
     assert again["snapshot"] != copied["snapshot"]  # 같은 초에 다시 복사해도 덮어쓰지 않는다
+    look(api, run, 2)
     review = api.post(run + "/photos/2/decision", json={"decision": "나사"})
     review.raise_for_status()
     # Both the filename and the sheet follow the site even for a remote browser.
@@ -190,11 +193,12 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
     state.update(normal_label="원판", normal_aliases=["원형"])
     check("inspection")
     state.update(normal_label="삼각형", normal_aliases=[])
-    check("sorting")
+    check("inspection")   # R367: a model without the good class is no sorter; each photo goes to a person
     roles = class_semantics_record(names, {"원형": "normal"}, "classification")
     path.write_text(json.dumps({"classes": names, "class_semantics": roles}))
     # A saved normal role cannot authorize a pass for an unrelated current label.
-    check("sorting")
+    check("inspection")
+    assert inspection.lacks_good_class(project, state, model_id="model")
     state.pop("normal_label")
     check("inspection")  # A legacy project with no role policy retains the model's saved role.
     state.update(normal_label=None, explicit_roles=True)
@@ -285,6 +289,7 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     monkeypatch.setattr(inspection, "freeze_policy", lambda *a, **k: spec.copy())
     monkeypatch.setattr(inspection, "run_policy", lambda *a: spec["policy"])
     monkeypatch.setattr(inspection.routes, "_predict", lambda *a, **k: dict(prediction="OK", verdict="REVIEW"))
+    second_person = inspection.actor
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
     submission = api.post(base + "/models/test/inspections/upload",
                           files=[("files", (f"{i}.png", png(), "image/png")) for i in range(7)])
@@ -292,6 +297,7 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     run = base + "/inspections/" + submission.json()["id"]
     status = terminal(api, run)
     assert status["reviewCount"] == 7
+    look(api, run, 1, 3, 7)
     for pid in (1, 3, 4, 6, 7):
         api.post(run + f"/photos/{pid}/decision", json=dict(
             decision="OK" if pid % 2 else "NG", revision=0, policyRevision=status["policyRevision"])).raise_for_status()
@@ -305,6 +311,8 @@ def test_second_check_page_ignores_verdict_and_keeps_position_after_agreement(se
     assert first["pendingBefore"] == 0
     assert api.get(run + "/photos?before=4").status_code == 422
     assert api.get(url + "&before=4&after=1").status_code == 422
+    monkeypatch.setattr(inspection, "actor", second_person)
+    look(api, run, 1, 3)
     item = next(row["id"] for row in api.get(review).json()["items"]
                 if row["kind"] == "second" and row["photoId"] == "3")
     for action in ("claim", "agree"):
@@ -352,6 +360,7 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *a, **k: dict(prediction=kind, confidence=1., verdict=None))
+    second_person = inspection.actor
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
     submission = api.post(base + "/models/test/inspections/upload", files=[
         ("files", ("kind.png", png(), "image/png")),
@@ -367,6 +376,7 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
         return [r for r in api.get(review).json()["items"] if r["kind"] == "second"]
 
     assert not second()
+    look(api, run, 1)
     api.post(url, json={**decide, "revision": 0}).raise_for_status()
     original, = second()
     actions = review + "/actions"
@@ -385,6 +395,8 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
     assert before["secondCheckVersion"] == 0
     assert before["secondChecks"] == dict(pending=1, agreed=0, disagreed=0, unmatched=0)
     assert api.get(base + "/inspections").json()["items"][0]["secondChecks"] == before["secondChecks"]
+    monkeypatch.setattr(inspection, "actor", second_person)
+    look(api, run, 1)
     for action in ("claim", "agree"):
         api.post(actions, json={"item": current["id"], "action": action}).raise_for_status()
         after = api.get(run).json()
@@ -397,8 +409,9 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
             assert photo["secondCheck"] == ("agreed" if action == "agree" else "pending")
             assert photo["decision"] == kind and "firstReviewer" not in photo
         exported = api.get(run + "/results.csv").content.decode("utf-8-sig").splitlines()
-        assert exported[0].endswith(",두 사람 확인")
-        assert exported[1].endswith(",동의" if action == "agree" else ",대기")
+        assert exported[0].endswith(",두 사람 확인,첫 확인자의 이름과 의견 표시 여부")
+        assert exported[1].endswith(
+            ",동의,표시했거나 확인할 수 없음" if action == "agree" else ",대기,")
     assert not second()
 
 
@@ -667,6 +680,8 @@ def test_segmentation_review_reason_distinguishes_a_hold_from_a_score_in_the_ban
                     regions=[], threshold=.6)
 
     monkeypatch.setattr(inspection.routes, "_predict", predict)
+    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
+    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
     submission = api.post(base + "/models/test/inspections/upload",
                           files=[("files", (name, png())) for name in ("held.png", "band.png")])
     submission.raise_for_status()
@@ -730,6 +745,7 @@ def test_review_order_across_pages_and_held_load(server, monkeypatch):
         second = api.get(url + f"&after={first['nextCursor']}").json()
         assert first["total"] == 3 and second["total"] is None and second["nextCursor"] is None
         assert [row["id"] for row in first["items"] + second["items"]] == expected
+    look(api, run, 2)
     api.post(run + "/photos/2/decision", json={"decision": "OK"}).raise_for_status()
     final = api.get(run).json()
     for order in ("id", "defect"):
@@ -848,7 +864,7 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
     from contextlib import contextmanager
     from types import SimpleNamespace
 
-    from backend.api.v2 import decision_records
+    from backend.api.v2 import decision_records, shown
     from backend.api.v2.errors import ApiV2Error
     from backend.tests.test_polish_safety import receipt
 
@@ -865,6 +881,8 @@ def test_overlapping_review_commits_verify_every_revision_and_keep_both_ledgers_
                        [(i, f"{i}.png", '{"verdict":"REVIEW"}') for i in (2, 3, 4)])
     inspection.store.metadata(project)   # the answer to a pass reads the catalogue, which would take the lock to make it
     requests = [(1, "NG", policy), (1, "NG", policy), (2, "NG", "stale"), (3, "OK", policy), (4, "NG", policy)]
+    # The photo to pass was opened, a second ago.
+    shown.record(project, "담당", shown.inspected(root.name, 3), time.monotonic() - 1)
     barrier = threading.Barrier(len(requests))
     lock = inspection.store.project_lock(project)
     groups = []

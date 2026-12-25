@@ -28,9 +28,11 @@ import { CalibrationPanel } from './CalibrationPanel';
 import { calibration as C } from '../../messages.calibration';
 import { acceleration as X } from '../../messages.acceleration';
 import { ModelsPanel } from '../train/ModelsPanel';
+import { FilesChangedNotice } from './FilesChangedNotice';
 import { DesignationHistory } from './DesignationHistory';
 import { OperationOverview } from './OperationOverview';
 import { TrendsScreen } from './TrendsScreen';
+import { LineResponseScreen } from './LineResponseScreen';
 import { supportsCalibration } from '../../domain/tasks';
 import { operatePath } from './paths';
 
@@ -45,7 +47,8 @@ const PART: Record<Tab, string> = {
 
 /** 주소 → 묶음. 변화 감지는 현황, 현장에서 배운 것·모델 패키지는 모델에 속한다. */
 function tabOf(sub: string): Tab | null {
-  if (sub === '' || sub === 'drift' || sub === 'trends') return 'overview';
+  if (sub === '' || sub === 'drift' || sub === 'trends' || sub === 'line-response')
+    return 'overview';
   if (sub === 'inspect' || sub.startsWith('inspect/')) return 'inspect';
   if (
     sub === 'model' ||
@@ -95,6 +98,8 @@ export function OperationScreen() {
       <DriftScreen key={projectId} id={projectId} />
     ) : sub === 'trends' ? (
       <TrendsScreen key={projectId} project={p} />
+    ) : sub === 'line-response' ? (
+      <LineResponseScreen key={projectId} project={p} />
     ) : tab === 'overview' ? (
       <OperationOverview project={p} />
     ) : tab === 'inspect' ? (
@@ -160,6 +165,7 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
       </div>
       {operate ? (
         <>
+          <FilesChangedNotice project={project} />
           <ModelsPanel
             key={project.id}
             project={project}
