@@ -9,7 +9,6 @@ import {
   trainFast,
   unrouteSettled,
   until,
-  upload,
   uploadGoodAndBad,
 } from './site-helpers';
 

@@ -8,7 +8,6 @@ import {
   requirePassCandidates,
   trainFast,
   until,
-  upload,
   uploadGoodAndBad,
 } from './site-helpers';
 
