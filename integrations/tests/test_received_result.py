@@ -453,7 +453,7 @@ def test_the_inspector_asks_what_became_of_a_pass_before_it_reports_one(tmp_path
     second = gateway.Inspector(Server(), gateway.SpoolFrames(tmp_path))
     second.startup()
     try:
-        wait(lambda: told)
+        wait(lambda: told and list(second.undelivered.open) == ["open"])
         time.sleep(.1)
         assert told == ["never"] and list(second.undelivered.open) == ["open"]
     finally:
@@ -695,8 +695,9 @@ def test_a_reject_goes_out_only_when_it_is_on_disk(tmp_path, monkeypatch):
             link.seq = 7
             await until(lambda: link.words[:2] == [7, 1] and on_disk() == [None])
             full[0] = True
+            await until(lambda: inspect.asked)
             await asyncio.sleep(.5)
-            assert inspect.asked and link.words[:3] == [7, 1, 3]    # judged, and still in work
+            assert link.words[:3] == [7, 1, 3]    # judged, and still in work
             full[0] = False
             await until(lambda: link.words[:3] == [7, 0, 2])
         finally:
@@ -1015,6 +1016,8 @@ def test_the_two_words_are_never_seen_before_their_marks(tmp_path, mode):
                     if task is None:
                         await asyncio.sleep(.05)
                         task = asyncio.create_task(read())
+                    if at == 6:
+                        await asyncio.wait([task], timeout=10)
                     await asyncio.sleep(.05)
                     assert task.done() == (at == 6), (at, task)
                 assert list(await task) == new

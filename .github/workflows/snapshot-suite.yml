@@ -97,7 +97,8 @@ jobs:
               integrations/tests/test_faults.py::test_two_frames_for_one_part_is_recheck `
               integrations/tests/test_faults.py::test_server_slow_past_deadline_never_turns_into_pass `
               integrations/tests/test_faults.py::test_server_unavailable_503_is_recheck `
-              -k 'broker or (opcua and not unavailable) or (unavailable and melsec and not ascii)'
+              integrations/tests/test_no_photo_lost.py::test_a_photo_another_program_holds_costs_that_part_only `
+              -k 'another_program_holds or broker or (opcua and not unavailable) or (unavailable and melsec and not ascii)'
             $rounds = $LASTEXITCODE
             echo "ROUNDS EXIT $rounds"
             if ($code -eq 0) { $code = $rounds }

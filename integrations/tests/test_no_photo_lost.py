@@ -116,7 +116,8 @@ def test_a_photo_no_part_can_claim_is_inspected_and_its_reject_is_told(tmp_path,
     message = next(m for _, m in rows(box) if m["verdict"] == "불합격")
     assert (message["partId"], message["reasons"][0], message["decisionId"]) == (None, "unattributed_photo", apart[0]["decision"])
     assert "run-0-9" in message["cycle"] if case == "before the start" else message["cycle"]
-    assert not list((tmp_path / "unattributed").iterdir()) and inspect.waiting()["unattributed"] == 0
+    # The photo is moved away after its result is told, by a thread of the inspector.
+    wait(lambda: not list((tmp_path / "unattributed").iterdir()) and inspect.waiting()["unattributed"] == 0)
 
 
 @on_windows
@@ -360,9 +361,9 @@ def test_a_server_without_the_call_is_not_flooded_and_one_refusal_holds_up_nobod
     time.sleep(.5)
     # Every one of them is kept, and the calls do not grow with their number.
     assert passes.waiting() + len(passes.aside) == 40 and len(asked) <= (time.monotonic() - began) / .2 + 1
-    wait(lambda: len(list((tmp_path / "undelivered").glob("*.json"))) == 40)
+    wait(lambda: len(list((tmp_path / "undelivered").glob("*.json"))) == 40, 30)
     answer["status"] = 200
-    wait(lambda: not passes.waiting())
+    wait(lambda: not passes.waiting(), 30)   # the time between two calls has grown until now
     assert list(passes.aside) == ["part-0"] and asked.count("part-0") == 1   # 409: put aside, not asked again
 
 
@@ -502,8 +503,8 @@ def test_a_refused_photo_is_put_aside_counted_and_sent_again_by_hand(tmp_path, r
     server = Answers(status, code)
     lay(tmp_path, "a 1.jpg", frame(1))
     inspect = run(server)
-    wait(lambda: inspect.waiting()["refusedPhotos"] == 1)
-    time.sleep(.2)
+    wait(lambda: inspect.waiting()["refusedPhotos"] == 1 and inspect.waiting()["unattributed"] == 0)
+    time.sleep(.2)   # and nothing is sent again
     shown = inspect.waiting()
     assert len(server.asked) == 1 and shown["unattributed"] == 0 and shown["sendingStopped"] is None
     assert shown["refusedReason"] == " ".join(filter(None, (f"http_{status}", code)))
@@ -583,11 +584,12 @@ def test_a_refused_report_is_put_aside_and_sent_again_by_hand(tmp_path, quick, s
     passes = gateway.Undelivered(tmp_path, server.not_delivered)
     passes.hold("run-1-1", "0" * 32)
     passes.refused("run-1-1", "restart")
-    wait(lambda: passes.refusals.summary()["refusedReports"] == 1)
-    time.sleep(.15)
+    wait(lambda: passes.refusals.summary()["refusedReports"] == 1 and not passes.waiting())
+    time.sleep(.15)   # and nothing is sent again
     assert server.reported == ["run-1-1"] and not passes.waiting()
     again = gateway.Undelivered(tmp_path, server.not_delivered)   # the next run
     again.startup()
+    wait(lambda: not again.waiting())
     time.sleep(.15)
     assert server.reported == ["run-1-1"] and not again.waiting()
     server.status = 200
@@ -671,10 +673,12 @@ def test_photos_the_camera_software_left_belong_to_the_run_before(tmp_path, quic
     (tmp_path / "12.jpg").write_bytes(frame(12))
     inspect = gateway.Inspector(Answers(200), gateway.TemplateFrames(str(tmp_path / "{trigger}.jpg"), 5))
     inspect.startup()
+    place = tmp_path / ("inspected" if before else "held")
     try:
-        time.sleep(.2)
+        wait(lambda: place.is_dir() and len(list(place.iterdir())) == 1)
+        time.sleep(.2)   # and nothing more is sent
         assert len(inspect.client.asked) == sent
-        assert len(list((tmp_path / ("inspected" if before else "held")).iterdir())) == 1
+        assert len(list(place.iterdir())) == 1
     finally:
         inspect.apart.stop.set()
 

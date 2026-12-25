@@ -791,27 +791,26 @@ def test_the_doctor_follows_a_running_gateway(tmp_path, monkeypatch):
                                  opcua_certificate=None, opcua_key=None, opcua_trust=None)
         return doctor.plc_check(SimpleNamespace(config=config, now=time.time))
 
+    async def says(line, state, text=""):
+        """The gateway writes its status once a second, and later on a busy disk."""
+        end = time.monotonic() + 15
+        while (found := await asyncio.to_thread(plc_check, line))[0] != state or text not in found[1]:
+            assert time.monotonic() < end, found
+            await asyncio.sleep(.1)
+
     async def scenario():
         async with Line("melsec-3e", tmp_path) as line:
             line.port = line.io_port = None
             await line.warm()
-            await asyncio.sleep(.3)
-            status, detail = await asyncio.to_thread(plc_check, line)
-            assert status == "pass", detail
+            await says(line, "pass")
             line.ladder.freeze = True
-            await asyncio.sleep(line.watchdog * 2)
-            status, detail = await asyncio.to_thread(plc_check, line)
-            assert status == "fail" and "하트비트" in detail, detail
+            await says(line, "fail", "하트비트")
             line.ladder.freeze = False
             await line.end.server.stop()
-            await asyncio.sleep(2.0)
-            status, detail = await asyncio.to_thread(plc_check, line)
-            assert status == "fail" and "연결되지 않았습니다" in detail, detail
+            await says(line, "fail", "연결되지 않았습니다")
             await line.end.server.start()
             await line.warm()
-            await asyncio.sleep(1.5)
-            status, detail = await asyncio.to_thread(plc_check, line)
-            assert status == "pass", detail
+            await says(line, "pass")
             line.gateway.kill()
             await asyncio.sleep(2.0)
             # SIGKILL leaves the last status behind; it goes stale and is no longer believed.
