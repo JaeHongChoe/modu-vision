@@ -2432,10 +2432,7 @@ def _job_view(request: Request, project: dict, job_id: str, entry: dict, *, eval
     return training_history.visible_job(view, getattr(request.state, "team_actor", None))
 
 
-def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *, evaluate_on_completion=False,
-                    to_compare=False) -> dict:
-    """``to_compare`` is for the search alone: it sees that the training of a candidate has ended before the
-    comparison has answered, when it is no model for anybody else (search_jobs.hold)."""
+def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *, evaluate_on_completion=False) -> dict:
     if entry.get("preparing"):
         from .training_preparation import status
         return status(project,job_id,entry)
@@ -2474,10 +2471,9 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
         # The engine finished, and the comparison found that the model tells nothing apart (search_jobs.drop_unlearned).
         view.update(state="failed", stage="failed", error=entry.get("error"))
         view.pop("modelId", None)
-    held = dict(view)
-    search_jobs.hold(project, entry, held)
+    held = search_jobs.hold(project, entry, view)
     kept_state = held["state"] if held["state"] != view["state"] else None  # what the lists read
-    if not to_compare:
+    if not search_jobs.works_on(job_id):
         view = held
     view.update({k:entry[k] for k in ("initialization", "weightFile", "weightsSha256", "initializationWarning") if k in entry})
     view["createdBy"] = entry.get("created_by")
@@ -2586,7 +2582,7 @@ def cancel_job(project_id: str, job_id: str, request: Request):
             return visible_job(response, getattr(request.state, "team_actor", None))
         view = _job_view(request, project, job_id, entry)
         # A candidate that waits for its comparison has nothing left to stop; its search has.
-        waits = entry.get("comparison") and _job_state_view(request, project, job_id, entry, to_compare=True)["state"] == "done"
+        waits = entry.get("comparison") and search_jobs.child_view(request, project, job_id, entry)["state"] == "done"
     if view["state"] in ("done", "failed") or waits:
         raise ApiV2Error(409, "job_finished", "이미 끝난 작업은 중지할 수 없습니다.")
     if view["state"] in ("stopped", "stopping"):
@@ -2606,12 +2602,11 @@ def cancel_job(project_id: str, job_id: str, request: Request):
 
 # ---------------------------------------------------------------- models
 
-def _model(request: Request, project: dict, model_id: str, *, kind=None, to_compare=False) -> dict:
+def _model(request: Request, project: dict, model_id: str, *, kind=None) -> dict:
     entry = require_model_kind(project, model_id, kind=kind)
     if entry.get("deletedAt"):
         raise ApiV2Error(410, "model_deleted", "저장 파일이 삭제된 모델입니다.")
-    view = (_job_state_view(request, project, model_id, entry, to_compare=True) if to_compare
-            else _job_view(request, project, model_id, entry))
+    view = _job_view(request, project, model_id, entry)
     if view["state"] != "done":
         raise ApiV2Error(409, "model_not_ready",
                          "후보 시험이 끝나지 않은 후보입니다. 비교가 끝난 뒤 사용하십시오."

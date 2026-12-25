@@ -655,8 +655,7 @@ def compare(request, project, models, split=None, policy_snapshot=None):
     # Read once: every model is scored under the same region, also when it changes during the comparison.
     region = settings.get(inspection_region.KEY) if regional else None
     for model in models:
-        # Only the search itself scores the validation photos, for a candidate that is no model yet.
-        routes._model(request, project, model, **({"to_compare": True} if split == "val" else {}))
+        routes._model(request, project, model)
         job = store.job_entry(project, model)
         digest = job.get("manifestDigest")
         if not digest:

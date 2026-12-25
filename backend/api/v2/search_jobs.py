@@ -1,6 +1,7 @@
 """Durable sequential model searches in the project's v2 job catalogue."""
 
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 import json
 import logging
 import re
@@ -67,21 +68,38 @@ def _answered(db, row):
     return {row["jobId"]: child}
 
 
+# The search alone sees that the training of its candidate has ended: it has to score it before it is a model. The
+# scoring asks the same doors as everybody else, so the search names the candidate for its own thread.
+_own = ContextVar("candidate the search works on", default=None)
+
+
+@contextmanager
+def working_on(job):
+    token = _own.set(job)
+    try:
+        yield
+    finally:
+        _own.reset(token)
+
+
+def works_on(job):
+    return _own.get() == job
+
+
 def hold(project, entry, view):
-    """Change the view of a finished training that is a candidate without an answer of its comparison."""
+    """What everybody but the search is shown of a finished training: no model while its comparison has not answered."""
     if view["state"] != "done" or not entry.get("comparison"):
-        return
-    view.pop("modelId", None)
+        return view
+    view = {k: v for k, v in view.items() if k != "modelId"}
     if entry["comparison"] == "waiting":
         try:
             search = store.job_entry(project, entry["searchId"])
         except ApiV2Error:
             search = {}
         if search.get("last_state", "failed") not in TERMINAL:
-            view.update(state="running", stage="finishing")
-            return
+            return dict(view, state="running", stage="finishing")
     # Also a search that a restored backup or a lost record ended without settling its candidates.
-    view.update(state="failed", stage="failed", error=entry.get("error") or UNANSWERED)
+    return dict(view, state="failed", stage="failed", error=entry.get("error") or UNANSWERED)
 
 
 def _candidate_view(row, project=None):
@@ -265,7 +283,8 @@ def child_view(request,project,jid,entry=None):
     entry = entry or store.job_entry(project,jid)
     if entry.get("preparing"):
         return training_preparation.status(project,jid,entry)
-    return routes._job_state_view(request,project,jid,entry,to_compare=True)
+    with working_on(jid):
+        return routes._job_state_view(request,project,jid,entry)
 
 
 def status(request, project, jid):
@@ -460,7 +479,8 @@ def run(request, project, jid, index=0):
             if evaluate:
                 # Validation may take minutes. Keep polling and cancellation responsive.
                 try:
-                    metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
+                    with working_on(child):
+                        metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
                     evaluation_error = None
                 except Exception as exc:
                     if not entry.get("automatic"):

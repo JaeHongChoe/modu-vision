@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from backend.api.v2 import photo_pages, routes, search_jobs, store
+from backend.api.v2 import line_inference, photo_pages, routes, search_jobs, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.learnable_photos import coloured, imported_learnable
 from backend.tests.test_api_v2 import create, server, wait  # noqa: F401
@@ -55,10 +55,12 @@ def test_only_the_search_sees_that_the_training_has_ended(ended):
     assert (shown["state"], shown["stage"], shown.get("modelId")) == ("running", "finishing", None)
     assert search_jobs.child_view(ended.request, project, job)["state"] == "done"
     assert store.job_entry(project, job)["last_state"] == "running"  # what every list reads, after both looks
-    with pytest.raises(ApiV2Error) as refused:
-        routes._model(ended.request, project, job)
-    assert (refused.value.status, refused.value.code, refused.value.message) == (409, "model_not_ready", NOT_YET)
-    assert routes._model(ended.request, project, job, to_compare=True)["comparison"] == "waiting"
+    for door in (routes._model, line_inference.prepare_line_model):  # the line answers 재검 with this code
+        with pytest.raises(ApiV2Error) as refused:
+            door(ended.request, project, job)
+        assert (refused.value.status, refused.value.code, refused.value.message) == (409, "model_not_ready", NOT_YET)
+    with search_jobs.working_on(job):  # the scoring asks the same door, from the thread of the search
+        assert routes._model(ended.request, project, job)["comparison"] == "waiting"
 
 
 def _settle(project, jid, state, search="running", **row):
@@ -173,7 +175,6 @@ def test_in_the_window_no_door_takes_the_candidate_and_the_operating_model_stays
         assert wait(api, pid, operating, timeout=900, while_moving=True)["state"] == "done"
         put = api.put(f"{base}/models/{operating}/active", json={"reason": "운영 모델"})
         assert put.status_code == 200, put.text
-        key = api.post(base + "/inference-keys", json={"name": "라인"}).json()["key"]
         started = api.post(base + "/training/search", json=dict(maxRuns=2, candidates=[same, same]))
         assert started.status_code == 202, started.text
         search = started.json()["id"]
@@ -187,7 +188,6 @@ def test_in_the_window_no_door_takes_the_candidate_and_the_operating_model_stays
                 preview=api.get(model + "/designation-preview"),
                 designation=api.put(model + "/active", json={"reason": "비교가 끝나기 전 지정"}),
                 inspection=api.post(model + "/inspections/upload", files=[("files", ("a.png", coloured("OK", 90), "image/png"))]),
-                line=api.post(model + "/infer", headers={"Authorization": "Bearer " + key, "Idempotency-Key": waiting}, **photo),
                 report=api.post(model + "/reports"),
             )
             for door, answer in answers.items():
@@ -217,7 +217,7 @@ def test_in_the_window_no_door_takes_the_candidate_and_the_operating_model_stays
         assert set(models) == {operating, *(row["jobId"] for row in done["candidates"] if row["state"] == "done")}
         assert api.get(base).json()["activeModelId"] == operating
         chosen = f"{base}/models/{done['selectedModelId']}"
-        assert api.get(chosen + "/results").status_code == 200
+        assert api.post(chosen + "/predict", files={"file": ("a.png", coloured("OK", 90), "image/png")}).status_code == 200
         assert api.put(chosen + "/active", json={"reason": "비교가 끝난 뒤 지정"}).status_code == 200
 
 

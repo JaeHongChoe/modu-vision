@@ -238,35 +238,35 @@ function SearchForm({
   return (
     <Card pad className="stack search-form">
       {!refused && (
-      <div className="budget" role="status">
-        <b>{M.budgetTitle}</b>
-        <p>{M.budget(runs)}</p>
-        {!invalid &&
-          (unavailable.length ? (
-            <div role="alert" className="row">
-              <span className="small warn-text">{warning ?? M.budgetFailed}</span>
-              <Button
-                size="sm"
-                disabled={unavailable.some((q) => q.isFetching)}
-                onClick={() => unavailable.forEach((q) => void q.refetch())}
-              >
-                {M.budgetRetry}
-              </Button>
-            </div>
-          ) : (
-            <p className="small muted">
-              {manual
-                ? !settled
-                  ? M.budgetEstimating
-                  : total !== null
-                    ? M.budgetTotal(total)
-                    : M.budgetPartial
-                : estimatedSeconds
-                  ? M.budgetPer(estimatedSeconds, runs)
-                  : M.budgetUnknown}
-            </p>
-          ))}
-      </div>
+        <div className="budget" role="status">
+          <b>{M.budgetTitle}</b>
+          <p>{M.budget(runs)}</p>
+          {!invalid &&
+            (unavailable.length ? (
+              <div role="alert" className="row">
+                <span className="small warn-text">{warning ?? M.budgetFailed}</span>
+                <Button
+                  size="sm"
+                  disabled={unavailable.some((q) => q.isFetching)}
+                  onClick={() => unavailable.forEach((q) => void q.refetch())}
+                >
+                  {M.budgetRetry}
+                </Button>
+              </div>
+            ) : (
+              <p className="small muted">
+                {manual
+                  ? !settled
+                    ? M.budgetEstimating
+                    : total !== null
+                      ? M.budgetTotal(total)
+                      : M.budgetPartial
+                  : estimatedSeconds
+                    ? M.budgetPer(estimatedSeconds, runs)
+                    : M.budgetUnknown}
+              </p>
+            ))}
+        </div>
       )}
       {previous && (
         <p className={restored ? 'small muted' : 'small warn-text'}>
