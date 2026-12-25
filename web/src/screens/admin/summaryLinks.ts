@@ -40,6 +40,8 @@ export function alertLinks(alerts: Alerts) {
       STORAGE[issue] ? { text, to: STORAGE[issue] } : text,
     notices: (text: string) =>
       line(text, (id) => `${operatePath(id)}#${OPERATION_ANCHORS.notices}`),
+    /** 복사 폴더의 확인은 프로젝트가 아니라 서버 폴더 화면에서 한다 */
+    folders: (text: string): SummaryLine => ({ text, to: '/admin/folders' }),
     inputs: (text: string) => line(text, (id) => `${operatePath(id)}#${OPERATION_ANCHORS.status}`),
     mail: (text: string) => line(text, settings('alert-mail-title')),
     webhook: (text: string) => line(text, settings('webhook-title')),

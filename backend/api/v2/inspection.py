@@ -7,6 +7,7 @@ import csv
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
 import io
 import json
@@ -65,17 +66,19 @@ LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검"}
 SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 
 
-@router.get("/inspection-folders", openapi_extra=policy("read"))
+@router.get("/inspection-folders", response_model_exclude_unset=True, openapi_extra=policy("read"))
 def inspection_folders(project_id: str, request: Request, limit: Limit = 100, offset: Offset = 0) -> InspectionFolders:
     project = routes._project(request)
     with registry.registry(request) as db:
         rows = db.execute("select * from folders order by name limit ? offset ?", (limit,offset)).fetchall()
-    return dict(
+    holds = folder_facts.output_holds(request, rows)   # asked now, together with the input folders
+    answer = dict(
         input=[row["name"] for row in rows if row["input"] is not None],
         output=[row["name"] for row in rows if row["output"] is not None],
         outputNames={row["name"]: row["outputName"] for row in rows if row["output"] and row["outputName"]},
         inputs=folder_facts.inputs(request, project, rows),
     )
+    return dict(answer, outputHolds=held) if (held := holds()) else answer
 
 
 @router.get("/inspection-folders/photos", openapi_extra=policy("read"))
@@ -455,8 +458,12 @@ def pending_rows(request, project, root, recipe, db, load_model):
                     continue
                 try:
                     copy_watch_results(root, db, fd, recipe=recipe, project=project,
-                                       registration=getattr(output, "registration", None))
+                                       registration=getattr(output, "registration", None), opened=output)
                     live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
+                except registry.FolderNotConfirmed as exc:   # since it was opened: as above
+                    live_copies.closed(project, options["copyTo"], exc.mark)
+                    request.app.state.inspection_shutdown.wait(1)
+                    continue
                 except ApiV2Error as exc:
                     if exc.code not in ("disk_nearly_full", "copy_folder_no_answer"):
                         raise
@@ -503,18 +510,23 @@ def live_copy_label(item, facts, recipe, limit):
     return label
 
 
-def watch_copy_label(root, db, pid, limit, *, recipe, project):
-    """The folder a live copy of a photo belongs in, from its verdict as it stands now."""
+def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None):
+    """The folder a live copy of a photo belongs in, from its verdict as it stands now. ``asker``: gets what the answer rests
+    on, as ``asker.rests`` (``pass_stops.Stops.rests``)."""
     item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
     facts = carry.read(db, pid) or {}
     item = checked_result(item, facts)
     now = copy_verdict.moment(db, project, root.name, recipe, ledger=db, photo_ids=[pid])
-    return copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)[0]
+    label = copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)[0]
+    if asker is not None and now.stops is not None:
+        asker.rests = now.stops.rests()
+    return label
 
 
-def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, registration=None):
+def copy_watch_results(root, db, output_fd, *, opened, recipe=None, project=None, registration=None):
     """Sort each judged photo of a watch once. Which folder is ``watch_copy_label``; how a copy gets there and what is
-    on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``)."""
+    on record about it belongs to ``live_copies`` (``finish_earlier_attempt``, ``StagedCopy``, ``record_copy``).
+    ``opened``: the registered folder of ``output_fd``. It raises ``FolderNotConfirmed`` when its mark is gone meanwhile."""
     from .lifecycle import check_space
 
     recipe = recipe or {}
@@ -525,9 +537,10 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, regist
 
     for pid, photo in db.execute("""select photos.id,photos.name from photos join snapshots on photos.id=snapshots.pid
                                     where result is not null and copied=0""").fetchall():
-        def handed_out(pid=pid):
+        def handed_out(staged, pid=pid):
             """The folder this photo may go to now: its verdict, and everything that stops a pass."""
-            label = watch_copy_label(root, db, pid, limit, recipe=photo_recipe(db, recipe, pid), project=project)
+            label = watch_copy_label(root, db, pid, limit, recipe=photo_recipe(db, recipe, pid), project=project,
+                                     asker=staged)
             # Before the records are compared with their inspections (a ledger that was exchanged, a start that is under
             # way) no pass leaves; the comparison moves the file.
             return LABEL["REVIEW"] if folder and label == LABEL["OK"] and (
@@ -540,9 +553,9 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, regist
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
         check_space(output_fd, required=src.stat().st_size)
-        with live_copies.StagedCopy(project, db, root, pid, output_fd, folder=folder) as staged:
+        with live_copies.StagedCopy(project, db, root, pid, output_fd, folder=folder, opened=opened) as staged:
             copy_file(src, output_fd, staged.stage)
-            label = handed_out()
+            label = handed_out(staged)
             with child_directory(output_fd, label) as dest:
                 name = copy_photo_name(dest, f"{root.name}-{pid}-", photo)
             passed = label == LABEL["OK"]
@@ -551,7 +564,7 @@ def copy_watch_results(root, db, output_fd, *, recipe=None, project=None, regist
             # A decision or a hold can arrive until here. The verdict is asked again where nobody can change it until
             # the file has appeared: one step under the project lock.
             with store.project_lock(project) if project is not None else nullcontext():
-                published = staged.publish(label, name, photo, registration, handed_out)
+                published = staged.publish(label, name, photo, registration, partial(handed_out, staged))
             if published and passed:
                 staged.confirm()
         if published:  # otherwise the verdict changed first: sorted again next time
@@ -3435,7 +3448,7 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
         registry.confirmed(output)
         return sorted_copy(root, body.folder, output[1], project_name=project["name"],
                            unprocessed=facts["total"] - facts["processed"], zone=zone, project=project,
-                           registration=getattr(output, "registration", None))
+                           registration=getattr(output, "registration", None), opened=output)
 
 
 @contextmanager
@@ -3548,12 +3561,16 @@ def _copy_plan(db, plan, label_limit, project=None, run_id=None, ledger=None):
     return version, spec, now
 
 
-def _passes_changed(db, project, spec, before, passes, ledger):
-    """Inside the locks of the publication: is a photo that the plan copies as a pass none any more? It is asked always:
-    not everything that stops a pass has a version (``pass_stops.not_started``, a file that cannot be read now)."""
+def _passes_rest_on(db, project, spec, before, passes, ledger):
+    """Inside the locks of the publication: is every photo that the plan copies as a pass still one? It is asked always:
+    not everything that stops a pass has a version (``pass_stops.not_started``, a file that cannot be read now). They are
+    asked one after the other, so the answer is what all of them rest on (``pass_stops.Stops.rests``), to be asked once more
+    for the whole copy when it becomes visible (``live_copies.may_appear``)."""
     now = copy_verdict.moment(db, project, before.run, spec, ledger=ledger, photo_ids=passes)
-    return any(_copy_label_now(db, db.execute(_COPY_ROWS + " and p.id=?", (pid,)).fetchone(), spec, -1, now)[2]
-               for pid in passes)
+    if any(_copy_label_now(db, db.execute(_COPY_ROWS + " and p.id=?", (pid,)).fetchone(), spec, -1, now)[2]
+           for pid in passes):
+        raise live_copies.PassesChanged()
+    return now.stops and now.stops.rests()
 
 
 def _publication_stopped(project, db, root, parent_fd, snapshot):
@@ -3561,10 +3578,11 @@ def _publication_stopped(project, db, root, parent_fd, snapshot):
     live_copies.abandon(project, root.name, snapshot, parent_fd)
 
 
-def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None, project=None, registration=None):
+def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, zone=None, project=None, registration=None):
     """``project``: ask what the project says of each pass (``copy_verdict``), and again at publication (its
     settings are not in this inspection, so the inspection's own version does not tell of their change).
-    ``registration``: the one ``parent_fd`` was opened for."""
+    ``registration``: the one ``parent_fd`` was opened for. ``opened``: that registered folder, whose mark is read once more
+    before anything is visible (``live_copies.may_appear``)."""
     inspection_counts.ensure(root)
     region_held = 0   # copies that the inspection region alone keeps out of the pass folder
     stage = "." + uuid.uuid4().hex
@@ -3624,19 +3642,18 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, zone=None
                     db.execute("begin immediate")
                     if listed:
                         ledger.execute("begin immediate")   # rule C5: the check below and the rename are one step
-                    if (version != db.execute("pragma data_version").fetchone()[0]
-                            or project is not None and passes
-                            and _passes_changed(db, project, spec, planned, passes, ledger)):
-                        # A pass drawn for the two-person check since the plan was made is no pass now: the pass
-                        # folder would hold it.
-                        raise ApiV2Error(409, "copy_results_changed",
-                                         "복사 중 검사 결과가 바뀌어 복사본을 저장하지 않았습니다. 최신 판정을 확인한 뒤 다시 복사하십시오.")
+                    if version != db.execute("pragma data_version").fetchone()[0]:
+                        raise live_copies.PassesChanged()
+                    # A pass drawn for the two-person check since the plan was made is no pass now: the pass folder would
+                    # hold it.
+                    rests = (_passes_rest_on(db, project, spec, planned, passes, ledger)
+                             if project is not None and passes else None)
                     if listed:
                         # The inspection says by itself where its files were put, also when the ledger is lost.
                         live_copies.exported(db, snapshot, folder, [(pid, name, label) for pid, name, _, label in files],
                                              **place)
                     live_copies.show(parent_fd, folder, stage, snapshot,
-                                     listed and (lambda: live_copies.settle(project, retry=True, wait=0)))
+                                     listed and (lambda: live_copies.settle(project, retry=True, wait=0)), opened, rests)
                     # The inspection first: a stop between the two leaves a plan, which is compared with what is there.
                     db.commit()
                     if listed:

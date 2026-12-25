@@ -416,7 +416,8 @@ def sorted_folder(case):
     target.mkdir()
     descriptor = os.open(target, os.O_RDONLY)
     try:
-        made = inspection.sorted_copy(case.root, str(target), descriptor, project_name="검사", unprocessed=0, project=case.project)
+        made = inspection.sorted_copy(case.root, str(target), descriptor, project_name="검사", unprocessed=0,
+                                      project=case.project, opened=None)
     except ApiV2Error as refused:
         assert not list(target.rglob("*part.png"))
         if refused.code != "needs_review":
@@ -1992,8 +1993,11 @@ WAYS_OUT = {
     "inspection.watch_copy_label": (live_folder,),
     "live_copies.verdict_now": (followed_copy,),
     "live_copies._compare": (followed_copy,),
+    "live_copies._asked_again": (followed_copy,),   # moves nothing: the comparison queues by it what changed since it was read
     "live_copies._correct": (followed_copy,),   # moves nothing: the list says where a file lies, and the comparison follows
     "live_copies._record": (followed_copy,),
+    "live_copies._ended_together": (followed_copy,),   # moves nothing: what it answers has the files compared
+    "live_copies._still_ended": (followed_copy,),   # takes files out of the pass folder only
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),
