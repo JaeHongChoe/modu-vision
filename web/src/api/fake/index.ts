@@ -200,6 +200,9 @@ export interface FakeOptions {
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
+   *   csv-refused 검사 결과 파일을 만드는 동안 합격 여부가 바뀌어 서버가 내려받기를 거절한다
+   *   results-checking 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 작업이 3초 걸린다
+   *   files-changed 지정한 뒤에 운영 모델의 파일이 바뀌어 다시 지정할 때까지 판정하지 않는다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
    */
   record?: string[];
@@ -1010,6 +1013,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     inputChanges: inputChangesOf(p.id),
     reached: [...p.reached],
     activeModelId: training.activeOf(p.id) ?? readingActive.get(p.id) ?? null,
+    modelFilesChangedAt: training.filesChangedAt(p.id),
     latestModelId: training.latest(p.id) ?? readingActive.get(p.id) ?? null,
     latestSearchId: training.latestSearch(p.id),
     latestPrelabelJobId: prelabelLatest.get(p.id) ?? null,
@@ -1540,6 +1544,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             ...(r.project.sample ? { sample: true } : {}),
             latestModelId: training.latest(r.project.id),
             activeModelId: training.activeOf(r.project.id),
+            modelFilesChangedAt: training.filesChangedAt(r.project.id),
             lastTraining: lastRun(r.project.id),
           };
         });
@@ -1566,6 +1571,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             resumeAt: x.resumeAt,
             latestModelId: training.latest(x.id),
             activeModelId: training.activeOf(x.id),
+            modelFilesChangedAt: training.filesChangedAt(x.id),
             cover: { id: `${x.id}-cover`, file: 'cover.jpg', url: photoDataUrl(x.cover) },
             lastTraining: last,
           };
@@ -1965,8 +1971,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return jobSnapshot(j);
     },
 
-    async getResults(projectId) {
+    async getResults(projectId, onWait) {
       if (opts.slow) await sleep(600);
+      if (opts.record?.includes('results-checking')) {
+        onWait?.('evaluating');
+        await sleep(3000);
+      }
       const r = rec(projectId);
       if (training.isPatch(projectId))
         return {
@@ -2035,6 +2045,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
+      if (opts.record?.includes('region-lost')) results.regionLostInTraining = true;
+      if (opts.record?.includes('uncompared')) results.designatedUncompared = true;
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
@@ -2258,6 +2270,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async operationsStatus(projectId) {
       return {
         activeModelId: training.designations(projectId).activeModelId,
+        ...(training.filesChangedAt(projectId)
+          ? {
+              modelFilesChangedAt: training.filesChangedAt(projectId),
+              storageIssues: ['model_files_changed' as const],
+            }
+          : {}),
         watches: [],
         lineKeys: [],
         ...(scene.has('returned-inherited')
@@ -2751,6 +2769,22 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),
       );
     },
+    async downloadInspectionCsv(projectId, runId) {
+      await sleep(40 / opts.speedUp);
+      if (scene.has('csv-refused'))
+        throw new ApiError(
+          'changed_while_written',
+          '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 진행 중인 판정이 끝난 뒤 다시 내려받으십시오.',
+        );
+      return {
+        blob: new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),
+        filename: '검사 결과.csv',
+      };
+    },
+    async listUnjudgedPhotos(projectId, runId, after = 0) {
+      await sleep(40 / opts.speedUp);
+      return inspections.unjudged(projectId, runId, after);
+    },
     async copyInspection(projectId, runId, folder) {
       return inspections.copy(projectId, runId, folder, rec(projectId).project.name);
     },
@@ -2950,7 +2984,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           needsReviewCount: blocked,
           awaitingReviewCount: awaiting,
           trialReviewCount: runs.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
-          automaticPassHeld: evidence ? evidenceState(evidence) === 'held' : null,
+          automaticPassHeld: evidence
+            ? evidenceState(evidence) === 'held' || training.filesChangedAt(summary.id) !== null
+            : null,
           latestFieldNotice: fieldTracked(r.project) ? fieldStateOf(summary.id).notice : null,
         };
       }),

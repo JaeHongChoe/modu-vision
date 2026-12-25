@@ -39,42 +39,81 @@ def status(project, jid):
     return view
 
 
-def run(project, kind, fn, *args):
-    future = Future()
-    guard = threading.Lock()
-    polling = False
-    view = dict(id="eval_" + uuid.uuid4().hex, projectId=project["id"], kind=kind,
-                state="running", stage="waiting")
+class _Work:
+    """One evaluation. It gets a receipt as soon as someone stops waiting for it."""
 
-    def work():
+    def __init__(self, project, kind, shared):
+        self.project, self.shared = project, shared
+        self.future, self.guard, self.polling = Future(), threading.Lock(), False
+        self.view = dict(id="eval_" + uuid.uuid4().hex, projectId=project["id"], kind=kind,
+                         state="running", stage="waiting")
+
+    def __call__(self, fn, args):
         try:
-            with guard:
-                view["stage"] = "evaluating"
-                if polling:
-                    _write(project, view)
-            with model_manifests.pin(project):
+            with self.guard:
+                self.view["stage"] = "evaluating"
+                if self.polling:
+                    _write(self.project, self.view)
+            with model_manifests.pin(self.project):
                 result = fn(*args)
-            with guard:
-                if polling:
-                    _write(project, dict(view, state="done", stage="done", result=result))
-                future.set_result(result)
+            self._leave()
+            with self.guard:
+                if self.polling:
+                    _write(self.project, dict(self.view, state="done", stage="done", result=result))
+                self.future.set_result(result)
         except Exception as exc:
-            with guard:
+            self._leave()
+            with self.guard:
                 try:
-                    if polling:
-                        _write(project, dict(view, state="failed", stage="failed",
+                    if self.polling:
+                        _write(self.project, dict(self.view, state="failed", stage="failed",
                                code=getattr(exc,"code","evaluation_failed"),
                                error=getattr(exc,"message","평가에 실패했습니다.")))
                 finally:
-                    future.set_exception(exc)
+                    self.future.set_exception(exc)
 
-    _workers.submit(contextvars.copy_context().run, work)
-    try:
-        return future.result(timeout=WAIT_SECONDS)
-    except TimeoutError:
-        with guard:
-            if future.done():
-                return future.result()
-            _write(project, view)
-            polling = True
-            return JSONResponse(status_code=202, content=view)
+    def _leave(self):
+        with _shared_lock:
+            if _shared.get(self.shared) is self:
+                del _shared[self.shared]
+
+    def answer(self, wait):
+        try:
+            return self.future.result(timeout=wait)
+        except TimeoutError:
+            with self.guard:
+                if self.future.done():
+                    return self.future.result()
+                if not self.polling:
+                    _write(self.project, self.view)
+                    self.polling = True
+                return JSONResponse(status_code=202, content=dict(self.view))
+
+
+_shared, _shared_lock = {}, threading.Lock()
+
+
+def run(project, kind, fn, *args, shared=None, wait=None):
+    """``shared``: who asks for the same evaluation while it runs waits for that one."""
+    with _shared_lock:
+        work = _shared.get(shared) if shared else None
+        if work is None:
+            work = _Work(project, kind, shared)
+            if shared:
+                _shared[shared] = work
+            _workers.submit(contextvars.copy_context().run, work, fn, args)
+    return work.answer(WAIT_SECONDS if wait is None else wait)
+
+
+RESULTS_WAIT_SECONDS = 5
+
+
+def results(request, project, model_id, evaluate):
+    """The evaluation of a model with many photos, before its results are read: None when it is there, or the receipt
+    of the job that compares the photos with the record of the training and evaluates. No page waits for that."""
+    def work():
+        evaluate()
+        return dict(modelId=model_id)
+
+    done = run(project, "results", work, shared=(project["project_dir"], model_id), wait=RESULTS_WAIT_SECONDS)
+    return done if isinstance(done, JSONResponse) else None

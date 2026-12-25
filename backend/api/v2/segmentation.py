@@ -327,11 +327,11 @@ def labelme_document(photo, filename):
 
 
 def snapshot(project, state, assigned=None, synthetic_class=None):
+    from .inspection_region import masked_photo
     from .model_manifests import preserve
     import tempfile
     import shutil
     from .detection import assign_splits, signature, split_signature
-    from PIL import ImageOps
 
     # The evaluation worker scopes mask overlays to the parent of this dataset.
     root = store.v2_dir(project) / ("model-input-segmentation-" + signature(state) + ("-" + split_signature(assigned) if assigned else ""))
@@ -355,8 +355,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     try:
         rows = []
         for pid, p in checked:
-            with Image.open(preserve(project, p)) as im:
-                ImageOps.exif_transpose(im).convert("RGB").save(tmp / (pid + ".png"))
+            masked_photo(preserve(project, p)).save(tmp / (pid + ".png"))
             with Image.open(io.BytesIO(base64.b64decode(p["maskPng"]))) as mask:
                 lut = [0] * 256
                 for i, c in enumerate(p["maskClasses"]):
@@ -389,12 +388,10 @@ def model_root(project, model_id):
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
-    from backend.engine.training_files import MissingPicture
+    from .model_manifests import refusing
     from .training_options import finish_evidence
-    try:
+    with refusing():
         finish_evidence(project, root, "segmentation")
-    except MissingPicture as exc:
-        raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
     if not root or not (root / "segmentation-results.json").is_file():
         raise not_found("영역 분할 모델")
     return root

@@ -625,7 +625,8 @@ def search_decisions(project_id: str, request: Request,
         if bound is not None:
             filters.append("f.at " + operator + " ?")
             args.append(bound.isoformat().replace("+00:00", ""))
-    with decision_records.reading(store.v2_dir(project)) as db:
+
+    def read(db):
         if prepare(db, directory=store.v2_dir(project)):
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
@@ -642,8 +643,8 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        found = [(item, body) for (body,) in db.execute(
+        return [(item, body) for (body,) in db.execute(
             "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
             + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
-    return decision_records.decision_answer(
-        request, project, [item for item, _ in found], limit, format, [body for _, body in found])
+
+    return decision_records.decision_answer(request, project, read, limit, format)

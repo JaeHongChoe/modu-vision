@@ -82,13 +82,23 @@ def validation_recall(task, result, counts):
     return dict(photo=photos, object=rate(found, found + missed))
 
 
+def measured_counts(detector, threshold):
+    """The found and missed locations of the detector's evaluation. One that cannot measure the photos of its training
+    found nothing: it opens no pass, and everything else goes on. The results page says which photo it is."""
+    from backend.engine.training_files import MissingPicture
+    try:
+        return detection_counts(detector.saved_evaluation(threshold))
+    except MissingPicture:
+        return {}
+
+
 def current(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
     if project["task"] == "detection":
         counts = {}
         if model_files.stored(root / "detection_evaluation.json") is not None:
             from backend.engine.getitune_detection import Detector
-            counts = detection_counts(Detector(project, model_id).saved_evaluation(state.get("review_threshold")))
+            counts = measured_counts(Detector(project, model_id), state.get("review_threshold"))
     else:
         text = model_files.stored(root / "segmentation-results.json")
         counts = {} if text is None else segmentation_counts(json.loads(text))

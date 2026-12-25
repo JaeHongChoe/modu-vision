@@ -3,6 +3,10 @@ that is handed out says what a new one says, or there is none."""
 import csv
 import io
 import json
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 
 import pytest
 
@@ -10,6 +14,7 @@ from backend.api.v2 import carried, decision_records, inspection, leaving, model
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_a_report_is_one_moment_2026_12_25 import judged
 from backend.tests.test_api_v2 import server  # noqa: F401
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
 from backend.tests.test_one_verdict_at_every_exit import reviewers, stored_evaluation_pass, team  # noqa: F401
 
 
@@ -177,9 +182,6 @@ def test_the_model_files_are_compared_once_at_each_end_however_many_rows(reviewe
 
 
 def test_new_photos_of_an_inspection_that_goes_on_are_no_change(reviewers, monkeypatch):  # noqa: F811
-    from contextlib import closing
-    import sqlite3
-
     case = judged(exits.Case(reviewers, monkeypatch), 2)
     root = case.root
 
@@ -195,7 +197,188 @@ def test_new_photos_of_an_inspection_that_goes_on_are_no_change(reviewers, monke
             other.execute("update photos set result=json_set(result,'$.confidence',.9) where id=2")
 
     def said():
-        exits.stand.decide(case.api, case.run, exits.terminal(case.api, case.run), 1, "NG", 0).raise_for_status()
+        exits.stand.decide(case.api, case.run, exits.terminal(case.api, case.run), 1, "NG", 0,
+                           override=True).raise_for_status()
 
     assert held(True, another) and not held(False, another)
     assert not held(True, said)
+
+
+def a_writer_waits(root):
+    """Come back when a writer of this file waits until its readers have ended: nobody can begin to read it then."""
+    path = (root / "run.sqlite").resolve().as_uri() + "?mode=ro"
+    for _ in range(1200):
+        with closing(sqlite3.connect(path, uri=True, timeout=0)) as look:
+            try:
+                look.execute("select 1 from run").fetchone()
+            except sqlite3.OperationalError:
+                return
+        time.sleep(.005)
+    raise AssertionError("No writer waited for the file")
+
+
+def during_the_first_rows(monkeypatch, action):
+    """Run ``action`` once, while the rows of ``results.csv`` are read."""
+    original, rounds = inspection.handout_stops, []
+
+    def rows_read(*args, **kwargs):
+        rounds.append(1)
+        if len(rounds) == 1:
+            action()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(inspection, "handout_stops", rows_read)
+
+
+SOON = 15   # seconds: a writer that is kept out gives up after 30
+
+
+def test_a_decision_during_a_download_is_saved_and_is_in_the_file(reviewers, monkeypatch):  # noqa: F811
+    case = judged(exits.Case(reviewers, monkeypatch), 3)
+    summary = exits.terminal(case.api, case.run)
+    with ThreadPoolExecutor(1) as person, monkeypatch.context() as patch:
+        said = []
+
+        def reject():
+            said.append(person.submit(exits.stand.decide, case.api, case.run, summary, 1, "NG", 0, override=True,
+                                      visibleMs=600))
+            a_writer_waits(case.root)
+
+        ended = writings(patch)
+        during_the_first_rows(patch, reject)
+        begun = time.monotonic()
+        response = case.api.get(case.run + "/results.csv")
+        answer = said[0].result()
+        took = time.monotonic() - begun
+    assert answer.status_code == 200, answer.text
+    assert ended == [False, True] and took < SOON
+    assert verdicts_of(response, "inspection") == ["불합격", exits.PASS, exits.PASS]
+
+
+def test_an_inspection_goes_on_while_its_results_are_downloaded(reviewers, monkeypatch):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch)
+    exits.stand._STORED_EVALUATION_PASSES["on"] = True
+    go_on = []
+
+    def slowly(name):
+        if name == "photo-0.png":
+            return exits.model_pass(name)
+        for _ in range(4000):   # the second photo waits for the download: the inspection still runs then
+            if go_on:
+                break
+            time.sleep(.005)
+        return exits.model_pass(name)
+
+    exits.stand_in(monkeypatch, slowly)
+    case.run = exits.upload(case.api, case.base, [f"photo-{number}.png" for number in range(12)])
+    for _ in range(2000):
+        if case.api.get(case.run).raise_for_status().json()["counts"].get("OK"):
+            break
+        time.sleep(.01)
+
+    def next_photo():
+        go_on.append(1)
+        a_writer_waits(case.root)
+
+    with monkeypatch.context() as patch:
+        ended = writings(patch)
+        during_the_first_rows(patch, next_photo)
+        begun = time.monotonic()
+        response = case.api.get(case.run + "/results.csv")
+        took = time.monotonic() - begun
+    done = exits.terminal(case.api, case.run)
+    assert (done["state"], done["counts"]["OK"]) == ("completed", 12)
+    assert ended == [True] and took < SOON   # a new photo of an inspection that goes on is no change
+    assert set(verdicts_of(response, "inspection")) == {exits.PASS}
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_a_change_between_the_moment_and_the_first_row_is_in_the_file(reviewers, monkeypatch, name):  # noqa: F811
+    """The moment of the file begins before its rows are read, so nothing falls between the two."""
+    case = judged(exits.Case(reviewers, monkeypatch), 2)
+    original, begun = leaving.Moment.__init__, []
+
+    def then_a_change(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        begun.append(1)
+        if len(begun) == 1:
+            CHANGES[name](case)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(leaving.Moment, "__init__", then_a_change)
+        said = verdicts_of(case.api.get(case.run + "/results.csv"), "inspection")
+    assert said == verdicts_of(case.api.get(case.run + "/results.csv"), "inspection") and exits.REVIEW in said
+
+
+LEDGER_FILES = {"csv": "/decisions?limit=1000&format=csv", "jsonl": "/decisions?limit=1000&format=jsonl",
+                "search": "/decision-search?q=part&limit=200&format=csv",
+                "search-jsonl": "/decision-search?q=part&limit=200&format=jsonl"}
+
+
+def at_the_beginning_of_the_moment(monkeypatch, change, *, after):
+    """Run ``change`` once, directly before the comparison of a file begins, or directly after it has."""
+    original, begun = leaving.moment, []
+
+    def once():
+        begun.append(1)
+        if len(begun) == 1:
+            change()
+
+    @contextmanager
+    def moment(*args, **kwargs):
+        if not after:
+            once()
+        with original(*args, **kwargs) as found:
+            if after:
+                once()
+            yield found
+
+    monkeypatch.setattr(leaving, "moment", moment)
+
+
+def words_of(case, form, name):
+    """The verdict of the record of this photo in the file, or None: it is not in it."""
+    text = case.api.get(case.base + LEDGER_FILES[form]).raise_for_status().content.decode("utf-8-sig")
+    if form.endswith("jsonl"):
+        found = [row["verdict"] for row in map(json.loads, text.splitlines()) if row.get("name") == name]
+    else:
+        found = [row["판정"] for row in rows_of(text) if row["사진"] == name]
+    return found[0] if found else None
+
+
+@pytest.mark.parametrize("after", (False, True), ids=("before", "after"))
+@pytest.mark.parametrize("form", LEDGER_FILES)
+@pytest.mark.parametrize("word", ("rejected", "taken back"))
+def test_a_word_on_a_line_record_as_the_comparison_begins_is_in_the_file(
+        reviewers, line, monkeypatch, word, form, after):  # noqa: F811
+    """No record is read before the moment the file is compared with: a pass that ended in between leaves in none."""
+    api, _, base, project = reviewers
+    case = exits.SimpleNamespace(api=api, base=base, project=project)
+    said = 0
+    if word == "taken back":   # a person's pass; what stands after it is taken back is no pass
+        exits.hold(project)
+        api.put(line[0], json=exits.GOOD | dict(revision=0)).raise_for_status()
+        said = 1
+    assert words_of(case, form, "part.png") == exits.PASS
+    ends = exits.DEFECT if word == "rejected" else exits.TAKEN_BACK
+    with monkeypatch.context() as patch:
+        at_the_beginning_of_the_moment(
+            patch, lambda: api.put(line[0], json=ends | dict(revision=said)).raise_for_status(), after=after)
+        found = words_of(case, form, "part.png")
+    assert found == words_of(case, form, "part.png") == ("불합격" if word == "rejected" else exits.REVIEW)
+
+
+@pytest.mark.parametrize("after", (False, True), ids=("before", "after"))
+@pytest.mark.parametrize("form", LEDGER_FILES)
+def test_a_reject_of_a_photo_as_the_comparison_begins_is_in_the_file(reviewers, monkeypatch, form, after):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch).automatic()
+    assert words_of(case, form, "part.png") == exits.PASS
+
+    def reject():
+        exits.stand.decide(case.api, case.run, exits.terminal(case.api, case.run), 1, "NG", 0,
+                           override=True, visibleMs=600).raise_for_status()
+
+    with monkeypatch.context() as patch:
+        at_the_beginning_of_the_moment(patch, reject, after=after)
+        found = words_of(case, form, "part.png")
+    assert found == words_of(case, form, "part.png") == "불합격"

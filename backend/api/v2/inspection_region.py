@@ -734,9 +734,10 @@ def _refuse_conflicts(conflicts):
                      details=[c["photoId"] for c in conflicts])
 
 
-def masked_photo(source, region):
-    """The picture that stands in a masked training input. Whoever changes these steps changes what a frozen photo of
-    an earlier manifest is compared with (``model_manifests.frozen_difference``)."""
+def masked_photo(source, region=None):
+    """The picture that stands in a training input as a copy: upright, and masked when the region masks pixels. Whoever
+    changes these steps changes what a frozen photo of an earlier training is compared with
+    (``model_manifests.frozen_difference``)."""
     from PIL import Image, ImageOps
     with Image.open(source) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGB")
@@ -751,6 +752,39 @@ def _masked_file(source, target, region):
 def applied(state):
     """For a frozen manifest: the region its photos and scores were made with."""
     return state.get(KEY)
+
+
+def training_state(recorded):
+    """The state of a frozen manifest as a state that a training starts from.
+
+    A manifest keeps the region of its photos under ``APPLIED`` and a project keeps its own under ``KEY``, which is
+    what a training reads. Whoever starts from a manifest again asks here, so that the region is not lost."""
+    state = {key: value for key, value in recorded.items() if key != APPLIED}
+    if recorded.get(APPLIED):
+        state[KEY] = recorded[APPLIED]
+    return state
+
+
+def lost_in_search(project, entry):
+    """Whether this model was trained with photos that show what its search had hidden: an earlier version gave the
+    region only to the first candidate. The record of its training says so itself, no region, so the comparison of its
+    photos with that record finds nothing. Its search says which region there was."""
+    from . import model_manifests
+    if not entry.get("searchId") or not entry.get("manifestDigest"):
+        return False
+    try:
+        if model_manifests.read(project, entry["manifestDigest"])["state"].get(APPLIED):
+            return False
+        search = store.job_entry(project, entry["searchId"])
+        if not search.get("manifestDigest"):
+            return False   # each candidate of such a search read the project itself
+    except (ApiV2Error, OSError, ValueError, KeyError):
+        return False       # the evaluation says what is wrong with the record
+    try:
+        region = model_manifests.read(project, search["manifestDigest"])["state"].get(APPLIED)
+    except (ApiV2Error, OSError, ValueError, KeyError):
+        region = (search.get("policy") or {}).get(KEY)   # the first candidate was deleted, and its record with it
+    return geometry.has_mask(region or {})
 
 
 def place_photo(original, dest, region):

@@ -9,6 +9,7 @@ import {
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Pill } from '../../components/Tag';
+import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { WarningBox } from '../../components/Warning';
 import { pretrainingBlocks } from '../../domain/denseReading';
 import { classificationCounts, comparisonEvidence } from '../../domain/comparePhotos';
@@ -277,7 +278,9 @@ export function ComparisonView({
                   </td>
                   <td className="num">{formatModelSize(r.sizeBytes)}</td>
                   <td>
-                    {r.modelId === activeModelId && <Pill tone="ok">{O.current}</Pill>}
+                    {r.modelId === activeModelId && (
+                      <OperatingPill stopped={operatingStopped(project)} />
+                    )}
                     {r.modelId !== activeModelId &&
                       project.access &&
                       !project.access.canDesignate &&

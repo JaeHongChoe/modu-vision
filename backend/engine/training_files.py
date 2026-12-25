@@ -13,6 +13,25 @@ DATA = "v2"
 
 class MissingPicture(ValueError):
     """A picture that an evaluation needs is not in the present project. Nothing was evaluated."""
+    code, details = "evaluation_input_missing", None
+
+
+class ChangedPicture(MissingPicture):
+    """A picture that an evaluation needs is not the photo of the training, or nothing can show that it is."""
+    code = "photo_integrity"
+
+    def __init__(self, name, changed):
+        said = f"학습 이후 사진이 없어졌거나 바뀌어 평가하지 않았습니다: {name}. 다시 학습하십시오."
+        if changed == "original":
+            said = (f"보관한 사진 원본이 없거나 내용이 달라 평가하지 않았습니다: {name}. "
+                    "관리자에게 사진 폴더 확인과 재색인을 요청하십시오.")
+        super().__init__(said)
+        self.details = dict(evaluationPhoto=name, changed=changed)
+
+
+class UnreadableRecord(MissingPicture):
+    """The record of the training that names its photos cannot be read."""
+    code = "manifest_integrity"
 
 
 def present(project_dir, stored):
@@ -27,6 +46,11 @@ def present(project_dir, stored):
     return Path(project_dir).joinpath(DATA, *rest)
 
 
+def project_of(path):
+    """The project folder whose data folder holds this file, or None."""
+    return next((folder.parent for folder in Path(path).parents if folder.name == DATA), None)
+
+
 def recipe(project_dir, stored, splits):
     """The recipe of a trained model with the rows of ``splits`` only, their files named where they lie now, the truth
     masks of a segmentation and what is kept beside each file (its digest, its rotated boxes) included.
@@ -39,7 +63,7 @@ def recipe(project_dir, stored, splits):
         path = present(project_dir, name)
         if path is None or not path.is_file() or not path.resolve().is_relative_to(root):
             raise MissingPicture("학습에 사용한 사진 파일이 이 프로젝트에 없어 평가를 시작하지 않았습니다: "
-                                 + os.fspath(name).replace(os.sep, "/").split("/")[-1])
+                                 + os.fspath(name).replace(os.sep, "/").split("/")[-1] + ". 다시 학습하십시오.")
         names[name] = str(path)
         return names[name]
 

@@ -643,6 +643,7 @@ ROUTES = {
     "inspection_results": "read",
     "inspection_rows": "read",
     "inspection_status": "read",
+    "inspection_unjudged": "read",
     "list_inspections": "read",
     "list_photos": "read",
     "list_projects": "read",

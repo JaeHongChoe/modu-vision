@@ -90,6 +90,20 @@ export async function toApiError(res: Response): Promise<ApiError> {
   return serverError(code, message, details);
 }
 
+/** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */
+export function filenameOf(headers: Headers, fallback: string): string {
+  const value = headers.get('content-disposition') ?? '';
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(value);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1]);
+    } catch {
+      /* 그대로 둔다 */
+    }
+  }
+  return /filename="([^"]+)"/i.exec(value)?.[1] ?? fallback;
+}
+
 export class Http {
   private readonly base: string;
   private readonly doFetch: Fetch;
@@ -158,6 +172,12 @@ export class Http {
 
   get<T>(path: string): Promise<T> {
     return this.json<T>(path);
+  }
+
+  /** 응답 상태와 본문을 함께 받는다 (서버가 오래 걸리는 확인을 202로 작업에 넘기는 조회). */
+  async getWithStatus<T>(path: string): Promise<{ status: number; data: T }> {
+    const res = await this.send(path, {});
+    return { status: res.status, data: (await res.json()) as T };
   }
 
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */

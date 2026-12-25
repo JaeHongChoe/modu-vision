@@ -101,14 +101,15 @@ def overlay(mask, classes):
 
 def evaluate(root, recipe, cancelled, validation_only=False):
     from backend.api.v2.image_cache import save_mask
+    from backend.api.v2.model_manifests import prove_inputs
 
+    given = [row for row in recipe["rows"] if row[2] == "val" or row[2] != "train" and not validation_only]
+    prove_inputs(root.name, "segmentation", [(row[0], row[3], row[4]) for row in given])
     runtime = Segmenter(root)
     rows = []
-    for image, maskpath, split, pid, name in recipe["rows"]:
+    for image, maskpath, split, pid, name in given:
         if cancelled.is_set():
             return
-        if split == "train" or validation_only and split != "val":
-            continue
         with Image.open(image) as im, Image.open(maskpath) as mask:
             start = time.monotonic()
             pred, confidence = runtime.run(im)

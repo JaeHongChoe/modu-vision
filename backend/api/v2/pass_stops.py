@@ -173,7 +173,7 @@ class Stops:
         self.project = project if not project or project.get("models_dir") else dict(
             project, models_dir=str(Path(project["project_dir"]) / "models"))
         self.state, self.ledger = state, ledger
-        self._known, self._reads = {}, {}
+        self._known, self._reads, self._ahead = {}, {}, {}
         self.pictures, self.names = set(), set()   # of the passes that a word elsewhere could end (``_rejected``)
 
     @property
@@ -259,22 +259,34 @@ class Stops:
     def once(self, key, read):
         if key not in self._known:
             self._reads[key] = read
-            self._known[key] = read()
+            self._known[key] = self._ahead.pop(key) if key in self._ahead else read()
         return self._known[key]
+
+    def ask_inspection(self, run):
+        """Ask now what a pass of this inspection asks of its file, which opens the file (``carried.follows``): for a
+        caller that will hold a read transaction on it while the passes are asked about. The answer waits for the first
+        pass that asks: without one, nothing rests on it (``asked_again``)."""
+        known, self._known = self._known, {}
+        reads, self._reads = self._reads, {}
+        try:
+            self._asked(lambda: _inspection(self, run))
+            self._ahead.update(self._known)
+        finally:
+            self._known, self._reads = known, reads
 
     def asked_again(self, state, ledger):
         """Once more, at the end of what leaves the system (``leaving``): is the answer to all that was asked once for
         its passes still the same? The files of the model are among it, whoever changed them. ``state`` and
         ``ledger`` as they are now. The number of questions does not grow with the number of passes."""
-        before = self.state, self.ledger, self._known, self._reads
-        self.state, self.ledger, self._known, self._reads = state, ledger, {}, {}
+        before = self.state, self.ledger, self._known, self._reads, self._ahead
+        self.state, self.ledger, self._known, self._reads, self._ahead = state, ledger, {}, {}, {}
         try:
             return all(self.once(key, read) == before[2][key] for key, read in before[3].items() if key in before[2])
         except Exception:   # what cannot be read now is not "the same"
             logging.exception("What decides the passes of a file could not be compared at its end")
             return False
         finally:
-            self.state, self.ledger, self._known, self._reads = before
+            self.state, self.ledger, self._known, self._reads, self._ahead = before
 
     def _kept(self, run, pid):
         from . import inspection

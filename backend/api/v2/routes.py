@@ -46,7 +46,7 @@ from . import inspection_region
 from backend.engine import model_files
 from . import approval_revision
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
-from . import legacy_inputs
+from . import legacy_inputs, model_binding
 from .model_kind import active_model, job_model_kind, project_model_kind, require_model_kind
 from .ocr_family import OCRModelResults
 from .enhancement_options import RestorationTraining
@@ -249,6 +249,7 @@ def _project_view(project: dict, state: dict, actor=None, *, request=None, detec
             "latestPrelabelJobId": max(((j["created_at"], jid) for jid, j in state["jobs"].items()
                                         if j["kind"] == "prelabel"), default=(None, None))[1],
             "activeModelId": active_model(project, state),
+            "modelFilesChangedAt": model_binding.changed_at(state),
             "latestModelId": latest_model,
             # Count completed trainings for history, including deleted and validation-only models.
             "modelCount": sum(job.get("last_state") == "done" for _, job in trainings),
@@ -283,8 +284,12 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
     if project["task"] == "anomaly":
         roles["reviewThreshold"] = state.get("review_threshold")
         if model_id:
-            facts = _anomaly_data(project,model_id)[2]
-            roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
+            try:
+                facts = _anomaly_data(project,model_id)[2]
+                roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
+            except ApiV2Error as exc:
+                if exc.code not in ("photo_integrity", "manifest_integrity", model_binding.REASON):
+                    raise  # no evaluation, so no policy: the results page of the model says which photo it is
     if project["task"] == "classification":
         # A cleared role already has a revision in older projects. An explicit null can also
         # precede the first role, when there is no earlier decision to invalidate.
@@ -2110,7 +2115,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     search_manifest = state["jobs"][search_id].get("manifestDigest") if search_id else None
     if search_manifest:
         recorded = model_manifests.read(project, search_manifest)["state"]
-        state = dict(recorded, jobs=state["jobs"],
+        state = dict(inspection_region.training_state(recorded), jobs=state["jobs"],
                      frozenTrainingSplits={p["sha256"]: p["split"] for p in recorded["photos"].values() if p.get("split")})
     if any(p.get("sha256") in state.get("fieldHoldout",{}) for p in state["photos"].values()):
         raise ApiV2Error(409,"holdout_overlap","학습 사진과 평가 사진이 겹칩니다.")
@@ -2186,12 +2191,17 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     config._search_child_id = job_id
     config._on_reserved = lambda link: training_preparation.forward_cancel(project, job_id, link.store)
     fresh = {"jobs": {}}
+    from . import field_learning
+    # A manifest does not say which photos came from the field. The candidates of a search share their photos.
+    from_field = field_learning.search_used_field_photos(project, search_id) if search_manifest else any(
+        p.get("sha256") in state.get("fieldCandidates", {}) and p.get("split") == "train"
+        for p in state["photos"].values())
     splits = {p["sha256"]: p["split"] for p in state["photos"].values() if p.get("sha256") and p.get("split")}
     # Which photo each trained file was: results find a wrong photo by this id even after it is moved.
     photos_at_start = {f"{store.photo_folder(p)}/{p['file']}": pid for pid, p in state["photos"].items() if p["label"]}
     store.add_job(fresh, job_id, "training", speed=speed, photos=photos_at_start, manifestDigest=digest, frozenSource=str(source),
                   driftBaseline=baseline,
-                  usedFieldCandidates=any(p.get("sha256") in state.get("fieldCandidates",{}) and p.get("split")=="train" for p in state["photos"].values()),
+                  usedFieldCandidates=from_field,
                   splitDigest=training_options.split_digest(state), validationOnly=validation_only, searchId=search_id,
                   splitCounts={k:sum(p.get("split")==k for p in state["photos"].values()) for k in ("train","val","test")},
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values()
@@ -2473,7 +2483,11 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
             # Evaluate once while the data is exactly the training data, before any later photo change can
             # make the engine refuse (results keep this copy; see _evaluate).
             try:
-                _evaluate(request, project, job_id)
+                if model_manifests.many(project, entry):
+                    from . import evaluation_jobs
+                    evaluation_jobs.results(request, project, job_id, lambda: _evaluate(request, project, job_id))
+                else:
+                    _evaluate(request, project, job_id)
             except ApiV2Error as exc:
                 logging.getLogger(__name__).warning("v2 evaluation of %s at completion failed: %s", job_id, exc.message)
         model_timing.after_training(request, project, job_id, entry, view["state"])
@@ -2575,13 +2589,11 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     model got wrong, by photo id, after such a change. Raises ApiV2Error from the engine."""
     from backend.api.routes_evaluation import _matches_source_dataset, run_or_load_evaluation
     from backend.engine.getitune_runtime import classifier
-    from backend.engine.training_files import MissingPicture
     if project["task"] == "detection":
         from backend.engine.getitune_detection import Detector
         try:
-            return Detector(project, model_id).saved_evaluation(override)
-        except MissingPicture as exc:
-            raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
+            with model_manifests.refusing():
+                return Detector(project, model_id).saved_evaluation(override)
         except (OSError, ValueError, RuntimeError) as exc:
             raise ApiV2Error(502, "engine_error", str(exc)) from None
     model = classifier(model_id, Path(project["models_dir"]))
@@ -2617,10 +2629,8 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         kept = store.job_entry(project, model_id).get("evaluation")
         if kept:
             return kept
-        try:
+        with model_manifests.refusing():
             result = model.evaluate(source, rows=rows, project_dir=project["project_dir"])
-        except MissingPicture as exc:
-            raise ApiV2Error(409, "evaluation_input_missing", str(exc)) from None
     else:
         result = _engine(run_or_load_evaluation, job_id=model_id, source_dataset_path=source,
                          local_device=_server_device(request))
@@ -2704,9 +2714,39 @@ def _validation_policy(model, state, *, scores=None):
     return dict(facts, counts=opened, heldCounts=held)
 
 
-@router.get("/projects/{project_id}/models/{model_id}/results",
-            responses=output.json_response(OCRModelResults | output.ModelResultsResponse),
+def _evaluation_is_kept(project, model_id, entry):
+    if project["task"] != "detection":
+        return "frozenResults" in entry
+    # The boxes are counted again for every threshold of the project.
+    from backend.engine.getitune_detection import Detector
+    threshold = store.metadata(project)[0].get("review_threshold")
+    try:
+        return ("frozenResults" in entry
+                and Detector(project, model_id).saved_evaluation(threshold, make=False) is not None)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+@router.get("/projects/{project_id}/models/{model_id}/results", name="model_results",
+            responses=output.json_response(OCRModelResults | output.ModelResultsResponse)
+            | output.json_response(output.EvaluationPending, 202),
             openapi_extra=policy('read'))
+def read_model_results(project_id: str, model_id: str, request: Request, includeCurrentLabels: bool = False):
+    """202 with a job when many photos have to be compared or evaluated first. Ask again when that job is done."""
+    project = _project(request)
+    if project["task"] in ("classification", "detection", "anomaly", "segmentation"):
+        entry = require_model_kind(project, model_id, kind="managed")
+        if (not (entry.get("deletedAt") or entry.get("inputFormatBlocked") or entry.get("enhancementFit")
+                 or approval_revision.previewing.get())
+                and not _evaluation_is_kept(project, model_id, entry) and model_manifests.many(project, entry)):
+            from . import evaluation_jobs
+            pending = evaluation_jobs.results(request, project, model_id,
+                                              lambda: model_results(project_id, model_id, request))
+            if pending is not None:
+                return pending
+    return model_results(project_id, model_id, request, includeCurrentLabels)
+
+
 def model_results(project_id: str, model_id: str, request: Request, includeCurrentLabels: bool = False):
     project = _project(request)
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
@@ -2798,6 +2838,11 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
+    if inspection_region.lost_in_search(project, entry):
+        result = dict(result, regionLostInTraining=True)
+    from . import field_learning
+    if field_learning.designated_uncompared(project, state, model_id):
+        result = dict(result, designatedUncompared=True)
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
@@ -3011,7 +3056,6 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     if len(data) > MAX_FILE_BYTES:
         raise ApiV2Error(413, "too_large", "사진이 너무 큽니다 (50 MiB 이하).")
     started = time.monotonic()
-    from . import model_binding
     # A photo that cannot be judged is refused with its own reason, whatever is known about the model.
     await run_in_threadpool(require_original_bytes, data)
     try:
@@ -3040,7 +3084,6 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
 
 def _files_for_answer(project, model_id):
     """The one read a single answer rests on. A picture enhancement gives no verdict and reads its own files."""
-    from . import model_binding
     require_model_kind(project, model_id)
     if project["task"] == "image_enhancement":
         return None
@@ -3152,9 +3195,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
             verdict = "REVIEW" if truncated else detection_verdict(boxes, threshold)
             reason = "box_limit" if truncated else None
             if verdict == "OK":
-                from .localization_gate import detection_counts, policy
-                saved = detector.saved_evaluation(state.get("review_threshold"))
-                gate = policy(project, model_id, state, detection_counts(saved))
+                from .localization_gate import measured_counts, policy
+                gate = policy(project, model_id, state, measured_counts(detector, state.get("review_threshold")))
                 if gate["reviewAllNormal"]:
                     verdict, reason = "REVIEW", "unverified_empty_detection"
             extra = {}
@@ -3290,7 +3332,8 @@ def _anomaly_data(project, model_id, policy_state=None, *, operating=True):
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
     if root and model_files.bundle(root) is None:
-        training_options.finish_evidence(project, root, "anomaly")
+        with model_manifests.refusing():
+            training_options.finish_evidence(project, root, "anomaly")
     text = model_files.stored(root / "anomaly-results.json") if root else None
     if text is None:
         raise not_found("이상 탐지 모델")

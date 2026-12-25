@@ -3,6 +3,7 @@ import { useTrainingCatalogue, type Project } from '../../api';
 import { useResultModel } from './useResultModel';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region as regionCopy } from '../../messages.region';
+import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
 import { Pill } from '../../components/Tag';
 import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
@@ -38,7 +39,13 @@ export function ResultModelLine({ project }: { project: Project }) {
     );
   return (
     <p className="small result-model-line" role="note">
-      {activeId ? <Pill tone="ok">{M.label}</Pill> : <Pill tone="warn">{M.notOperating}</Pill>}{' '}
+      {!activeId ? (
+        <Pill tone="warn">{M.notOperating}</Pill>
+      ) : operatingStopped(project) ? (
+        <OperatingPill stopped />
+      ) : (
+        <Pill tone="ok">{M.label}</Pill>
+      )}{' '}
       {activeId
         ? newer
           ? M.resultOf.newer(name)

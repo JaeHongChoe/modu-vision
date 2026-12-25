@@ -105,6 +105,7 @@
 | `POST /api/v2/projects/{project_id}/inspections/{jid}/reports` | `create_inspection_report` | compute | 필수 | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/results.csv` | `inspection_csv` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/inspections/{jid}/rows` | 직접 사용 | read | — | 구성원 | read | 도우미는 같은 사진과 정렬을 inspection_results로 조회합니다. |
+| `GET /api/v2/projects/{project_id}/inspections/{jid}/unjudged` | 직접 사용 | read | — | 구성원 | read | 중지한 검사가 판정하지 않은 사진의 이름은 검사 화면에서 확인합니다. |
 | `POST /api/v2/projects/{project_id}/inspections/{jid}/watch/{action}` | `watch_control` | state | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/jobs/{job_id}` | `get_job` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/jobs/{job_id}/cancel` | `cancel_job` | destructive | 필수 | 구성원 | operate | — |
@@ -297,5 +298,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 292개 중 도구 179개.
+전체 293개 중 도구 179개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

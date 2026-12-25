@@ -90,11 +90,21 @@ def stopped(project, model_id, state=None):
     return bool(found and found.get("changedAt"))
 
 
-def _finish(project, model_id):
-    """Make the stored evaluation of a model that has none yet. Never for one whose identity is recorded."""
+def require_evidence(project, model_id, name, unfinished):
+    """For a reader that misses the stored evaluation ``name``. Raises ``Changed`` for a model with a recorded identity
+    that had it, or that would get it only now (``unfinished``): a read adds no file to a designated model. Only the
+    next load notes the difference in the project record."""
+    found = recorded(store.metadata(project)[0], model_id)
+    if found and (unfinished or name in (found.get("files") or {})):
+        raise Changed()
+
+
+def _finish(project, model_id, *, designating=False):
+    """Make the stored evaluation of a model that has none yet. For one whose identity is recorded only when a manager
+    designates it again."""
     if project["task"] in ("anomaly", "segmentation"):
         from . import training_options
-        training_options.finish_evidence(project, folder(project, model_id), project["task"])
+        training_options.finish_evidence(project, folder(project, model_id), project["task"], designating=designating)
     elif project["task"] == "detection":
         _finish_detection(project, model_id)
 
@@ -214,7 +224,7 @@ def identity(project, model_id):
 
     Raises when it cannot be said. A designation without an identity would accept whatever files come first."""
     try:
-        _finish(project, model_id)
+        _finish(project, model_id, designating=True)
         files = _read(project, model_id)
     except (OSError, ValueError):
         log.warning("The files of model %s could not be read for its identity", model_id, exc_info=True)

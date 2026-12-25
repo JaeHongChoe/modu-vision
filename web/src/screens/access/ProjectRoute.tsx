@@ -22,6 +22,7 @@ import {
   useProject,
   useDataset,
   useResults,
+  useResultsChecking,
   useInspections,
   useInspectionRecord,
   useInspectionPhotoView,
@@ -310,6 +311,7 @@ function ResultView({ project }: { project: Project }) {
   const qc = useQueryClient();
   const { models, usedId } = useResultModel(project);
   const q = useResults(project.id, !!usedId);
+  const checking = useResultsChecking(project.id);
   const showRegion = project.task !== 'reading' && project.task !== 'enhancement' && !!usedId;
   const forecast = useRoutingForecast(project.id, showRegion ? usedId : null);
   // ‘오늘’에서 근거 보기를 연 검사자에게도 현재 모델의 근거를 보여 준다.
@@ -323,7 +325,8 @@ function ResultView({ project }: { project: Project }) {
   const deleted = lastDeletedModel(project);
   if (deleted && !usedId) return <DeletedResult project={project} modelId={deleted} />;
   if (usedId && !error && !matchesResultModel(project, models.data, q.data?.selection)) {
-    if (models.isFetching || q.isFetching) return <LoadingBlock />;
+    if (models.isFetching || q.isFetching)
+      return <LoadingBlock text={checking ? result.checking : common.loading} />;
     return (
       <section className="screen">
         <ErrorBlock
@@ -368,7 +371,7 @@ function ResultView({ project }: { project: Project }) {
           />
         ) : opening || models.isLoading || (usedId && !q.data) ? (
           <p className="muted small" role="status">
-            {common.loading}
+            {checking ? result.checking : common.loading}
           </p>
         ) : usedId && q.data ? (
           <>

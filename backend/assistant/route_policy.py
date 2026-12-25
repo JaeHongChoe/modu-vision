@@ -14,6 +14,7 @@ EXCLUSIONS = {
     "delete_label_legacy": "도우미는 이름표를 쿼리로 받는 delete_label을 사용합니다.",
     "line_review_photo": "작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다.",
     "project_start_check": "업그레이드 확인의 진행 정도는 화면이 직접 읽습니다. 확인 중인 프로젝트의 요청은 진행 정도가 적힌 응답을 받습니다.",
+    "inspection_unjudged": "중지한 검사가 판정하지 않은 사진의 이름은 검사 화면에서 확인합니다.",
     "inspection_rows": "도우미는 같은 사진과 정렬을 inspection_results로 조회합니다.",
     "server_original_transfers": "설치 전체 프로젝트의 원본 이전 상태는 관리자 화면에서 확인합니다.",
     "settle_inspection": "이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다.",

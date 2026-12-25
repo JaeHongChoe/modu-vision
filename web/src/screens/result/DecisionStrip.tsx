@@ -12,7 +12,9 @@ import { missCounts as C } from '../../messages';
 import { classReview } from '../../messages.routing';
 import { region } from '../../messages.region';
 import { useResultModel } from './useResultModel';
+import { operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
+import { operation } from '../../messages.operation';
 import { ReviewFigure } from './RoutingForecast';
 import { result2 as M } from '../../messages.result2';
 
@@ -105,8 +107,11 @@ export function DecisionStrip({
   const unsure = checking && verdict === 'ready' && !trialOnly;
   const restricted = project.access?.canDesignate === false;
   const title = project.activeModelId ? D.active : restricted ? D.requestDesignation : null;
-  const tone =
-    trialOnly || unsure || (hasErrors && verdict === 'ready')
+  /** 파일이 바뀐 운영 모델은 다시 지정할 때까지 판정하지 않는다. 평가 숫자보다 먼저 말한다. */
+  const stopped = operatingStopped(project);
+  const tone = stopped
+    ? 'bad'
+    : trialOnly || unsure || (hasErrors && verdict === 'ready')
       ? 'warn'
       : verdict === 'ready'
         ? 'ok'
@@ -119,42 +124,46 @@ export function DecisionStrip({
         <div className={`decision-card is-${tone}`} data-figure="use">
           <span className="decision-q">{D.use}</span>
           <strong className="decision-verdict" data-verdict={verdict}>
-            {unsure
-              ? pending
-              : trialOnly
-                ? D.trialOnly
-                : title && verdict === 'ready'
-                  ? title
-                  : title && verdict === 'held'
-                    ? D.heldWith(title)
-                    : D.verdict[verdict]}
+            {stopped
+              ? operation.filesChanged.pill
+              : unsure
+                ? pending
+                : trialOnly
+                  ? D.trialOnly
+                  : title && verdict === 'ready'
+                    ? title
+                    : title && verdict === 'held'
+                      ? D.heldWith(title)
+                      : D.verdict[verdict]}
           </strong>
           <span className="decision-sub">
-            {boxLimit
-              ? D.verdictWhyBoxLimit
-              : pretrained
-                ? pretraining === 'approval_missing'
-                  ? W.approvalMissing
-                  : pretraining === 'unsupported'
-                    ? W.unsupported
-                    : D.verdictWhyPretrained
-                : unsure
-                  ? region.status.checkArea
-                  : forecast?.regionHold === 'inspection_region_hidden' && verdict !== 'improve'
-                    ? region.status.hold[forecast.regionHold]
-                    : forecast?.regionHold && verdict !== 'improve'
-                      ? forecast.regionHold === 'inspection_region_normal_changed'
-                        ? region.status.normalChanged
-                        : forecast.regionMismatch
-                          ? region.status.changed
-                          : measured
-                            ? region.status.checkReassessment
-                            : region.status.hold[forecast.regionHold]
-                      : verdict === 'caution' && (!missed || missed.unknown)
-                        ? D.verdictWhyNoDefects
-                        : hasErrors && verdict === 'ready'
-                          ? classReview.reviewed
-                          : D.verdictWhy[verdict]}
+            {stopped
+              ? operation.filesChanged.short
+              : boxLimit
+                ? D.verdictWhyBoxLimit
+                : pretrained
+                  ? pretraining === 'approval_missing'
+                    ? W.approvalMissing
+                    : pretraining === 'unsupported'
+                      ? W.unsupported
+                      : D.verdictWhyPretrained
+                  : unsure
+                    ? region.status.checkArea
+                    : forecast?.regionHold === 'inspection_region_hidden' && verdict !== 'improve'
+                      ? region.status.hold[forecast.regionHold]
+                      : forecast?.regionHold && verdict !== 'improve'
+                        ? forecast.regionHold === 'inspection_region_normal_changed'
+                          ? region.status.normalChanged
+                          : forecast.regionMismatch
+                            ? region.status.changed
+                            : measured
+                              ? region.status.checkReassessment
+                              : region.status.hold[forecast.regionHold]
+                        : verdict === 'caution' && (!missed || missed.unknown)
+                          ? D.verdictWhyNoDefects
+                          : hasErrors && verdict === 'ready'
+                            ? classReview.reviewed
+                            : D.verdictWhy[verdict]}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">

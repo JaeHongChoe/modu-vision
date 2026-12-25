@@ -46,6 +46,7 @@ import type {
   InspectionFolders,
   InspectionRow,
   InspectionRowPage,
+  UnjudgedPhotos,
   InspectionRowQuery,
   InspectionRun,
   InspectionSource,
@@ -69,7 +70,12 @@ import type {
 import { readPackage } from '../../domain/zip';
 import { SAMPLE_PROJECT_NAME } from '../../messages.home';
 import { evidence } from '../../messages.evidence';
-import { createHttpEvaluations, inputChangesFromServer, settleEvaluation } from './evaluationHttp';
+import {
+  createHttpEvaluations,
+  inputChangesFromServer,
+  settledResults,
+  settleEvaluation,
+} from './evaluationHttp';
 import {
   maskInfo,
   segmentationDataset,
@@ -99,7 +105,7 @@ import {
   detectionJudgment,
   detectionResults,
 } from './detectionMapping';
-import { Http, SkippedUpload, type ClientOptions } from './client';
+import { filenameOf, Http, SkippedUpload, type ClientOptions } from './client';
 import { predictUpload } from './predictUpload';
 import { createHttpPrelabel } from './prelabelHttp';
 import { createHttpOrganize } from './organizeHttp';
@@ -1417,24 +1423,43 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async getResults(projectId) {
+    async getResults(projectId, onWait) {
       const { modelId, trial, task, canExport } = await latestModel(projectId);
       const selection = { modelId, trial };
       const path = `/projects/${projectId}/models/${modelId}/results`;
       // 실험용 패치 모델의 결과는 어느 작업에서나 같은 경로에서 다른 모양으로 온다 (family: 'patch').
-      const raw = await http.get<unknown>(
+      const raw = await settledResults<unknown>(
+        http,
+        projectId,
         task === 'classification' ? `${path}?includeCurrentLabels=true` : path,
+        pollMs,
+        onWait,
       );
       // 선택을 확인한 직후 다른 화면에서 지운 경우, 삭제 당시 요약을 현재 판정으로 넘기지 않는다.
       if ((raw as { deletedAt?: string }).deletedAt)
         throw new ApiError('model_deleted', friendlyMessage('model_deleted', ''));
       // 평가를 읽는 사이 운영 지정이나 최신 후보가 바뀌었는지 목록 전체를 기다리지 않고 확인합니다.
       await latestModel(projectId, selection, R.modelChanged);
-      const { evaluationFacts, inputFormatBlocked, modelDisplayName } = raw as Pick<
+      const {
+        evaluationFacts,
+        inputFormatBlocked,
+        modelDisplayName,
+        regionLostInTraining,
+        designatedUncompared,
+      } = raw as Pick<
         Results,
-        'evaluationFacts' | 'inputFormatBlocked' | 'modelDisplayName'
+        | 'evaluationFacts'
+        | 'inputFormatBlocked'
+        | 'modelDisplayName'
+        | 'regionLostInTraining'
+        | 'designatedUncompared'
       >;
+      const said = {
+        ...(regionLostInTraining ? { regionLostInTraining } : {}),
+        ...(designatedUncompared ? { designatedUncompared } : {}),
+      };
       const empty = {
+        ...said,
         selection,
         score: null,
         headline: { before: '', highlight: '', after: '' },
@@ -1471,6 +1496,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           (raw as { operatingEvidence?: unknown }).operatingEvidence,
         );
         return {
+          ...said,
           selection,
           ...detectionResults(ev, dataset, passEvidence?.reason, (m) => ({
             id: m.photoId,
@@ -1549,6 +1575,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       }
       return {
         ...resultsFromServer(raw as ServerEvaluation, photoUrl, {}, canExport),
+        ...said,
         selection,
         evaluationFacts,
       };
@@ -1816,6 +1843,17 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     inspectionCsvUrl(projectId, runId) {
       return http.url(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/results.csv`,
+      );
+    },
+    async downloadInspectionCsv(projectId, runId) {
+      const { blob, headers } = await http.blobWithHeaders(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/results.csv`,
+      );
+      return { blob, filename: filenameOf(headers, `${runId}.csv`) };
+    },
+    listUnjudgedPhotos(projectId, runId, after = 0): Promise<UnjudgedPhotos> {
+      return http.get<UnjudgedPhotos>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/unjudged?after=${after}`,
       );
     },
     copyInspection(projectId, runId, folder): Promise<InspectionCopy> {

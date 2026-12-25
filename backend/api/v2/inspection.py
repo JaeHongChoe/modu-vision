@@ -42,7 +42,7 @@ from . import anomaly, calibration, designation, model_kind, pass_invariant, rou
 from .errors import ApiV2Error, not_found
 from .inspection_contract import (
     InspectionCopy, InspectionFolders, InspectionList, InspectionPage, InspectionPhoto,
-    InspectionReceipt, InspectionStatus,
+    InspectionReceipt, InspectionStatus, UnjudgedPhotos,
 )
 from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
@@ -2530,6 +2530,20 @@ def inspection_results(
         )
 
 
+@router.get("/inspections/{jid}/unjudged", responses={200: {"model": UnjudgedPhotos}}, openapi_extra=policy("read"))
+def inspection_unjudged(project_id: str, jid: str, request: Request, after: int = Query(0, ge=0),
+                        limit: int = Query(100, ge=1, le=500)):
+    """The photos that this inspection took in and did not judge, by the name they came with. A stopped inspection
+    counts them; no verdict list and no file holds them."""
+    with connection(context(request, jid)) as db:
+        db.execute("BEGIN")
+        rows = db.execute("SELECT id, name FROM photos WHERE result IS NULL AND id>? ORDER BY id LIMIT ?",
+                          (after, limit + 1)).fetchall()
+        total = None if after else db.execute("SELECT count(*) FROM photos WHERE result IS NULL").fetchone()[0]
+    return dict(items=[dict(id=row["id"], name=row["name"]) for row in rows[:limit]],
+                nextCursor=rows[limit - 1]["id"] if len(rows) > limit else None, total=total)
+
+
 def page_total(db, verdict, machine):
     """How many photos the whole list holds (the first page only): screens say "12 / 450", not "12 / 100+".
     A machine verdict does not change after a decision, so the number holds while people review."""
@@ -3234,9 +3248,15 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
     with closing(sqlite3.connect((root/"run.sqlite").resolve().as_uri()+"?mode=ro",
                                  uri=True, check_same_thread=False, timeout=30)) as db, ExitStack() as opened:
         db.row_factory = sqlite3.Row
+        moment, mode = None, json.loads(db.execute("select spec from run").fetchone()[0]).get("mode")
+        if project is not None and mode != "sorting":
+            # Before the first row is read: what changes from here on is seen at the end.
+            moment = opened.enter_context(leaving.moment(project, run=root.name, read=db, live=live))
         db.execute("begin")
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
         check_state = review_claims.read_after(project, check_state)   # after the records (R6-26)
+        if moment and check_state is not None:
+            moment.checks = check_state
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
         if not sorting:
@@ -3250,10 +3270,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         if show_checks:
             header.append("두 사람 확인")
         stops = None
-        if project is not None and not sorting:
+        if moment:
             # Every verdict of a row is the one of now; why a pass is none any more is named beside it.
-            moment = opened.enter_context(
-                leaving.moment(project, run=root.name, read=db, live=live, checks=check_state))
             stops = moment.stops
             header.append(stops.heading)
         periods = InspectionPeriods(db, spec, zone)
