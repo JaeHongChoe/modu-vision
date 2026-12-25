@@ -128,24 +128,24 @@ def frozen_state(project, digest):
 def _detection_files(project, model_id):
     """A changed cut-off is evaluated into a second file, which the next cut-off replaces."""
     root = Path(project.get("models_dir") or "") / model_id
-    return [path for path in (root / name for name in DETECTION_FILES) if path.is_file() and not path.is_symlink()]
+    return [path for path in (root / name for name in DETECTION_FILES) if stored_results.there(path)]
 
 
 def _good_names(meta):
     """The good label of today with its earlier names, as the mark of a reading keeps it; "" while there is none."""
-    recorded = meta.get("normal_label")
-    return _encoded(sorted({store.role_key(name) for name in (recorded, *meta.get("normal_aliases", []))})) if recorded else ""
+    if not meta.get("normal_label"):
+        return ""
+    meta = dict(meta, photos={})  # One answer for the whole state and for its settings alone.
+    others = sorted(label_names.of_others(meta))
+    return _encoded(sorted({store.role_key(name) for name in store.normal_names(meta)}) + ([others] if others else []))
 
 
 def _covers(project, stamp, outside):
     """The results marked with ``stamp`` were read under conditions that show every miss of today's. A miss needs a
-    prediction with the good label, so a good label that is cleared, or that loses an earlier name, adds none."""
+    prediction with the good label, so a good label that is cleared adds none. One that loses an earlier name can: a photo
+    with that name is a defect now."""
     read = stamp.partition("|")[2]
-    try:
-        return read == outside or project["task"] == "classification" and (
-            not outside or set(json.loads(outside)) <= set(json.loads(read)))
-    except ODD:
-        return False
+    return read == outside or project["task"] == "classification" and not outside
 
 
 def _outside(project, model_id, meta):
@@ -189,13 +189,13 @@ def _found(project, model_id, job, meta, odd):
     state = frozen_state(project, trained)
     # The good class the model was trained with, if it had one, and the one of today: what the result page counts as a
     # miss under today's good label is a miss, whichever class was good before (R169).
-    readings = [names for names in (store.normal_names(roles) for roles in (state, meta) if roles is not None)
-                if names is not None] if task == "classification" else []
-    good = ["good"] if task == "anomaly" else next(iter(readings), [])
+    readings = [(roles, names) for roles in (state, meta) if roles is not None
+                and (names := store.normal_names(roles)) is not None] if task == "classification" else []
+    good = ["good"] if task == "anomaly" else next((names for _, names in readings), [])
     common = dict(manifest=trained, good=good, regions=None, label=None)
 
-    def normal(names, *classes):
-        return verdict.normal_classes(classes, names, None, fallback_unmatched=False)
+    def normal(roles, *classes):
+        return verdict.project_normal_classes(classes, roles)
 
     results = [("training", stored.found.get(key)) for key in ("frozenResults", "evaluation")]
     results += [("training", content) for content in stored.files.values()]
@@ -216,8 +216,8 @@ def _found(project, model_id, job, meta, odd):
             if task == "classification":
                 truth, prediction = row["truth"], row.get("prediction")
                 if prediction and not result_agreement.unanswered(result, row):
-                    for names in readings:
-                        if normal(names, prediction, truth) == {prediction}:
+                    for roles, names in readings:
+                        if normal(roles, prediction, truth) == {prediction}:
                             return dict(facts, photo=pid, label=truth, good=sorted({*names, prediction}))
             elif task == "detection" and row.get("missed"):
                 regions = [_region(box) for box in row["missed"]]
@@ -229,7 +229,7 @@ def _found(project, model_id, job, meta, odd):
             return [row for row in result.get("predictionRows") or () if row.get("photoId") in known] if known else ()
 
         def passed(row):
-            if any(normal(names, row["prediction"]) for names in readings):
+            if any(normal(roles, row["prediction"]) for roles, _ in readings):
                 return dict(facts, photo=row["photoId"])
 
         def judged(row):

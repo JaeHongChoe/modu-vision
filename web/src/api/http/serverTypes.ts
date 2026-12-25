@@ -285,7 +285,8 @@ export interface DetectionEvaluation {
   usedForSelection: boolean;
   totalPhotos: number;
   stale?: boolean;
-  perClass: Record<string, { found: number; missed: number; false: number }>;
+  /** 읽을 수 없는 평가에서는 서버가 이 항목을 뺀다 */
+  perClass?: Record<string, { found: number; missed: number; false: number }>;
   family?: string;
   orientedMetrics?: OrientedMetrics;
   /** 학습에 실제로 쓴 설정 (model_meta). pretrained가 false이면 사전 학습 파일 없이 학습했다 */

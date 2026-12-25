@@ -1438,3 +1438,95 @@ No expected number changed.
 - Small hunks in files that others hold as well: `designation.py`, `inspection.py`, `localization_gate.py`, `home_summary.py`, `report_tables.py`, `report_cover.py`, `training_options.py`, `routes.py`, `response_models.py`, `ResultScreen.tsx`, `ReviewView.tsx`, `SegmentationReview.tsx`, `messages.ts`, `limits.md` (one item).
 
 **Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.
+
+## 23. The single photo says what the other doors say (R324)
+
+Four commits on 03d3b71ae and this report: a32b7e93a and 30a43113b hold the code, 10e36d3ad and 35da8ea28 change one test each. The head of the code and its tests is 35da8ea28. Nothing was merged. The sentence of section 21 is in `limits.md`, section 3, item 4.
+
+### What it does
+
+`POST …/models/{id}/predict` hands the engine's answer to `inspection.judge_single`. That function goes through the steps that the worker of an inspection goes through, in the same order: the evidence from the field, a re-entry, a model out of operation, the stored criterion, the region, a missing good label, the change watch. The steps are the same code: `hold_pass`, `hold_for_drift` and `explain_hold` were taken out of the worker without a change of behaviour, and both call them. The last guard is `automaticPassSuspended` from `policy_view`, as at the line: a pass that is not expressly allowed is held.
+
+`_predict` and `_predict_model` are not touched. A line request, a named folder and an upload read nothing more than before.
+
+The door itself costs more: 14.2 and 16.6 ms instead of 7.5 and 10.1 ms for a photo of a classification (small project, development server, median of 40, two rounds).
+
+### Each kind of task, before and now
+
+"합격" and "재검" are the answers of the door on 03d3b71ae, where the other doors held the pass. The reason in the last column is the one that the inspection gives as well.
+
+| Hold | Classification | Detection | Segmentation | Anomaly | Now, all four |
+| --- | --- | --- | --- | --- | --- |
+| stored criterion held (too few defects, or a missed one), evidence from the field confirmed | 합격 | 합격 | 합격 | 합격 | 재검, `pass_candidate_held` |
+| another region | 합격 | 합격 | 합격 | 합격 | 재검, `inspection_region_changed` |
+| too few defects and another region | 합격 | 합격 | 합격 | 합격 | 재검, `pass_candidate_held` |
+| not the operating model | 합격 | 합격 | 합격 | 합격 | 재검, `trial_run` |
+| back in operation, not confirmed again (re-entry) | 재검, no reason | 재검, `unverified_empty_detection` | 재검, no reason | had it | 재검, `redesignation_confirmation_required` |
+| change watch, alone or with too few defects | 재검, no reason | 재검, `unverified_empty_detection` | 재검, no reason | had it | 재검, `drift_hold` |
+| evidence from the field not confirmed | 재검, no reason | 재검, `unverified_empty_detection` | not compared | not compared | 재검, `pass_candidate_held`; the case is for the classification, the other three by reading only |
+| no good label | had it, `normal_label_required` | does not arise | does not arise | does not arise | unchanged |
+
+- **The patch models** had every hold already: they never pass a part by themselves and say so with a reason of their own, `automatic_pass_suspended`. Verdict and reason are unchanged. New is only the field `heldModelGood`, by which the page knows that the model saw no defect.
+- **Reading of text** is served by the door too and was not in your list. It answered 합격. An inspection of a reader never passes a photo by itself, because a reader has no stored criterion, so the single photo now answers 재검 with `pass_candidate_held`. The single readings keep their verdicts.
+- **A detector that finds nothing and whose finding of places is not verified**, out of operation: the reason stays the detector's own, `unverified_empty_detection`, at the single photo and in an inspection alike. `trial_run` stands where the detector itself would have passed the photo.
+- **Where doors refuse.** For a model out of operation, live inspection and a line request by number answer 409 `model_not_designated`; upload, folder and single photo give `trial_run`. Without a good label the line refuses with `line_model_mode`, and the other four give `normal_label_required`.
+
+### Cases
+
+`test_single_photo_door_2026_12_25.py`, 43 cases. In 13 a classification is asked at the six doors for verdict and reason (upload, named folder, live, the line by both addresses, single photo): without a hold all six pass the part, then each hold of the table and two mixtures. One of the 13 sees that the single photo leaves no record. In 30 a detection, a segmentation, an anomaly and the patch models are asked at the single photo, at an upload and at the line by number; live and the named folder are not asked for these. Reading is held by `test_ocr_family.py`, at the single photo only. Stand-ins are the answer of the network, the number of defects that the field confirmed, and for the dense kinds the known starting weights. No new case covers an answer of 불합격 or a failed photo; by reading, `judge_single` returns both unchanged.
+
+On the backend code of 03d3b71ae 34 fail and 9 pass. `Site.answers()` in `test_names_of_deleted_labels_2026_12_25.py` gives verdict and reason of every door now, and its older cases use it.
+
+### Still different, on purpose
+
+- The single photo draws no sample for a person, and it does not know what a person said about the same picture or its bundle earlier. An inspection does.
+- **The hold of automatic rejects** (`reject_suspended`) is not applied: where an inspection gives 재검 because of it, the single photo says 불합격. Your point was the pass, so I left it.
+- A sorting project without a good label shows the name of the class, as before.
+
+### The page
+
+The page shows the reason in the words of the inspection list (new file `web/src/domain/heldReason.ts`). A missing good label is no longer explained by a low confidence, which was wrong.
+
+**Looked at** at full size on the development server, at 1366x768 and 1920x1080: classification (`pass_candidate_held`, `inspection_region_changed`, `trial_run`), detection (`pass_candidate_held`, `trial_run`), segmentation (`drift_hold`), anomaly (`redesignation_confirmation_required`) and reading (`pass_candidate_held`). Each says that the model sees no defect and that the automatic pass is held. None reads as a failed photo. For the first four kinds the page received a fixed answer in the form that the server gives; the page of the reading was looked at with the real engine from end to end. The pictures are outside the repository.
+
+**A model that is not the operating one:** the sentence promises no pass. It is `자동 합격이 보류되어 재검으로 판정했습니다. 작업자가 다시 확인하십시오. 비운영 검사입니다. 운영 모델로 지정하지 않은 모델을 사용해 사람이 판정합니다.` There is nothing to give a row.
+
+The first commit did not send `heldModelGood` for such a model, so the server's own answer would have shown only the second half of that sentence, while my fixed answer had the field. 30a43113b sends it, and five cases hold it.
+
+### Changed expectations of existing tests
+
+| Test | Before | Now | Why |
+| --- | --- | --- | --- |
+| `test_ocr_family.py::test_reader_api`, single photo | verdict `OK` | readings `OK`, photo `REVIEW` with `pass_candidate_held` and `heldModelGood` | an inspection of a reader passes nothing by itself |
+| `test_patch_classification.py::test_search_and_inspection`, output of the exported script beside the single photo | equal but for `modelId`, `name`, `processingMs`, `heatmapUrl` | `heldModelGood` is left out as well | a field that only the server adds; verdict and reason are equal as before |
+
+`test_api_v2_detection.py::test_cpu_journey` keeps its expectation (`unverified_empty_detection`) and now asks an inspection of the same photo as well. In a32b7e93a I had changed the expected reason by reasoning alone, and the run on the server showed that this was wrong; 10e36d3ad takes it back.
+
+### Runs
+
+| Run | Head | What | Failed | Passed |
+| --- | --- | --- | --- | --- |
+| hosted 51801055199, `mvg pytest` | 30a43113b | 208 files: the 195 of section 22, and the files that use the single photo | none | 5,601, with 3 expected failures and 79 skipped |
+| hosted 51806968107, `mvg web` | 35da8ea28 | types, lint, unit tests, build | none | all steps |
+| hosted 51807537053, `mvg http` | 35da8ea28 | 13 page files: `crosscheck-drift`, `evaluation-figures`, `evaluation-charts`, `operation`, `watch-markers`, `apply`, `journey`, `ocr`, `oriented`, `reading`, `patch`, `model-selection`, `routing` | 1, the known one of that machine: `journey.spec.ts`, `이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기록된 자동 합격 예외 허용` (its training never ends there) | 65, 1 skipped |
+| development server | 35da8ea28 | that one page case | none | 1 |
+| development server | 30a43113b | the 43 new cases | none | 43 |
+| development server | 30a43113b | the withheld file of the names and the two security files | none | 10, and 1 expected failure |
+| development server | 10e36d3ad | the 13 files that use the single photo and need the real engine | 1, `test_patch_classification.py::test_search_and_inspection`, see above | 209, 6 skipped |
+| development server | 35da8ea28 | `test_patch_classification.py` | none | 15 |
+| development server | a32b7e93a | `ocr.spec.ts` with the real reading engine | none | passed |
+
+The two tests changed after the hosted pytest run need the real engine, so the server is what proves them. The six skipped there need an engine or weights that are not installed, or a graphics card.
+
+*Not run:* the whole backend suite (yours); the withheld files on 35da8ea28, which differs from their head in two tests only; the page files that are not named. No merged tree was tried.
+
+### At the merge
+
+- A new hold of an automatic pass belongs in `inspection.hold_pass`. Then the inspection and the single photo both have it.
+- `inspection.work` lost the three blocks that are now functions. A branch that changes one of them there needs its change in the function.
+- `routes.predict` no longer asks the change watch itself.
+- Small hunks in files that others hold as well: `routes.py`, `inspection.py`, `field_evidence.py`, `mapping.ts`, `detectionMapping.ts`, `serverTypes.ts`, `AnomalyReview.tsx`, `SegmentationReview.tsx`, `ReadingResult.tsx`, `limits.md` (one item).
+
+**Open:** the checked loading of a model for the API (R325), after the merge; the 9 to 11 readings per line request (R306 (b)), with the line contract.
+
+**Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.

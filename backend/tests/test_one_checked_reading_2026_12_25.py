@@ -7,14 +7,17 @@ import copy
 import json
 import os
 import random
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import field_evidence, missed_evidence, model_manifests, routes, store, stored_results
-from backend.tests.stored_result_models import FILES, HARMED, TASKS, WHOLE, finish, harm, pictures, two  # noqa: F401
+from backend.api.v2 import (field_evidence, localization_gate, missed_evidence, model_manifests, photo_pages, routes, store,
+                            stored_results)
+from backend.tests.stored_result_models import DEFECTS, FILES, HARMED, TASKS, WHOLE, finish, harm, pictures, two  # noqa: F401
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_damaged_results_pages_2026_12_25 import later, listed, operate
 from backend.tests.test_crosscheck_verdict import project_of
@@ -315,6 +318,131 @@ def test_a_line_request_asks_once_and_the_next_one_does_not_ask(team, answering,
 
     # Another file: the kept answer does not count any more, and the very next request sees the damage.
     assert damaged.status_code == 200 and damaged.json()["verdict"] == "재검", damaged.text
+
+
+def missed_more(task, text):
+    """The same number of bytes, and a defect that the model found is one that it passed."""
+    if task == "classification":
+        rows = json.loads(text)
+        next(row for row in rows if row[0] == "NG")[1] = "OK"
+        return json.dumps(rows)
+    if task == "detection":
+        return text.replace('"found": %d' % DEFECTS, '"found": %d' % (DEFECTS - 1), 1).replace("[true, 0.9, null]", "[true, 0.1, null]", 1)
+    if task == "segmentation":
+        return text.replace('"found": 1, "missed": 0', '"found": 0, "missed": 1', 1)
+    return text.replace('"score": 0.9', '"score": 0.0', 1)
+
+
+def swap(path, text):
+    """In place, with the same length and the time of before, as ``rsync -t --inplace`` leaves it."""
+    info, new = path.stat(), text.encode()
+    assert len(new) == info.st_size
+    time.sleep(.05)  # The clock of the file system takes steps of some milliseconds.
+    with path.open("r+b") as stream:
+        stream.write(new)
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns, after.st_size) == (info.st_ino, info.st_mtime_ns, info.st_size)
+
+
+@pytest.mark.parametrize("task", TASKS)
+def test_a_file_changed_in_place_is_read_again(asked, task):
+    """Its number, its time and its length are the same (R344)."""
+    client, base, project = asked(task)
+    path = Path(project["models_dir"]) / WHOLE / own_file(task)
+    path.write_text(json.dumps(json.loads(path.read_text())))
+    seen = stored_results._marks(project, WHOLE)
+    swap(path, missed_more(task, path.read_text()))
+
+    assert stored_results._marks(project, WHOLE) != seen
+
+
+def test_a_changed_file_holds_the_pass_at_the_single_photo(asked, answering, monkeypatch):
+    counted = field_evidence.read
+    monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))
+    monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *args: (set(), set(), True))
+    client, base, project = asked("segmentation")
+    root = Path(project["models_dir"]) / WHOLE
+    meta = json.loads((root / "model_meta.json").read_text())
+    monkeypatch.setitem(localization_gate.PINNED_WEIGHTS, meta.get("recipe"), ("", meta["initialWeightsSha256"]))
+    operate(project, WHOLE)
+    ask = lambda: client.post(f"{base}/models/{WHOLE}/predict", files={"file": ("a.png", png(dot=99), "image/png")}).json()  # noqa: E731
+    assert ask()["verdict"] == ask()["verdict"] == "OK"
+    swap(root / own_file("segmentation"), missed_more("segmentation", (root / own_file("segmentation")).read_text()))
+
+    held = ask()
+
+    assert (held["verdict"], held["reason"]) == ("REVIEW", "pass_candidate_held")
+
+
+def test_a_kept_answer_is_not_older_than_a_minute(asked, monkeypatch):
+    """Damage that changes no mark of the file is seen without a restart (R344)."""
+    client, base, project = asked("segmentation")
+    now, seen, check = [1000.], [], stored_results.check
+    monkeypatch.setattr(stored_results.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(stored_results, "check", lambda *args: seen.append(1) or check(*args))
+    ask = lambda: stored_results.unread(project, WHOLE)  # noqa: E731
+    stored_results._kept.clear()
+    assert ask() == () and len(seen) == 1
+    now[0] += 59
+    assert ask() == () and len(seen) == 1  # Asked by many, and it does not get younger by that.
+    path = Path(project["models_dir"]) / WHOLE / own_file("segmentation")
+    marks = stored_results._marks(project, WHOLE)
+    path.write_text("[5]")
+    monkeypatch.setattr(stored_results, "_marks", lambda *args: marks)
+    assert ask() == ()
+
+    now[0] += 1
+
+    assert ask() == ("training",) and len(seen) == 2
+
+
+@pytest.mark.parametrize("task", TASKS)
+def test_a_result_file_that_is_a_link(asked, server, answering, task):  # noqa: F811
+    """Results are moved to another disk, and a link is left (R354). It is read, and one that leads elsewhere is read again.
+    The engine of a detector refuses such a file of its own, as it always did: these pages have an answer with a code."""
+    client, base, project = asked(task)
+    operate(project, WHOLE)
+    path = Path(project["models_dir"]) / WHOLE / own_file(task)
+    before = {url: client.get(url).status_code for url in get_routes(server[0], base, WHOLE)}
+    other = path.with_name("elsewhere.json")
+    path.rename(other)
+    path.symlink_to(other)
+
+    after = {url: client.get(url).status_code for url in before}
+    one = client.post(f"{base}/models/{WHOLE}/predict", files={"file": ("a.png", png(dot=99), "image/png")})
+
+    changed = {url.removeprefix(f"{base}/models/{WHOLE}"): code for url, code in after.items() if code != before[url]}
+    assert changed == (dict.fromkeys(("/results", "/evaluation-charts", "/routing-forecast"), 502) if task == "detection" else {})
+    assert one.status_code == (502 if task == "detection" else 200), one.text
+    assert stored_results.unread(project, WHOLE) == ()
+    broken = path.with_name("broken.json")
+    broken.write_text("[5]")
+    os.utime(broken, ns=(other.stat().st_atime_ns, other.stat().st_mtime_ns))
+    path.unlink()
+    path.symlink_to(broken)
+    assert stored_results.unread(project, WHOLE) == ("training",)
+
+
+@pytest.mark.parametrize("task", TASKS)
+def test_the_single_photo_reads_the_record_once(asked, answering, monkeypatch, task):
+    client, base, project = asked(task)
+    operate(project, WHOLE)
+    ask = lambda: client.post(f"{base}/models/{WHOLE}/predict", files={"file": ("a.png", png(dot=99), "image/png")})  # noqa: E731
+    first = ask().raise_for_status().json()
+    seen, opened_ = [], photo_pages.connection
+
+    @contextmanager
+    def watched(*args, **kwargs):
+        with opened_(*args, **kwargs) as db:
+            db.set_trace_callback(lambda text: seen.append(text) if "FROM jobs" in text else None)
+            yield db
+    monkeypatch.setattr(photo_pages, "connection", watched)
+
+    again = ask().raise_for_status().json()
+
+    assert len(seen) == 1, seen
+    assert (again["verdict"], again.get("reason")) == (first["verdict"], first.get("reason"))
 
 
 # ---------------------------------------------------------------- the survey

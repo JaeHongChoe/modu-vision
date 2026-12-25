@@ -1705,8 +1705,10 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
             label_requests.refuse_good_class(project, state, old)
         waiting = label_requests.standing(state)
         if store.normal_label(state) == old:  # Its earlier names stay good, so the good label has one name more.
-            missed_evidence.require_read(project, dict(state, normal_label=new,
-                                                       normal_aliases=[old, *state.get("normal_aliases", [])]))
+            missed_evidence.require_read(project, dict(
+                state, normal_label=new, normal_aliases=[old, *state.get("normal_aliases", [])],
+                labels=[new if label == old else label for label in state.get("labels", [])],
+                labelRenames=[*(state.get("labelRenames") or []), [old, new]]))
         if new != old:
             state.setdefault("labelRenames", []).append([old, new])
             if project["task"] == "segmentation":
@@ -3099,25 +3101,34 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     if len(data) > MAX_FILE_BYTES:
         raise ApiV2Error(413, "too_large", "사진이 너무 큽니다 (50 MiB 이하).")
     started = time.monotonic()
-    result = await run_in_threadpool(_predict, request, project, model_id, data, name)
-    if explain and project["task"] != "image_enhancement":
-        from .explanations import single
-        try:
-            preview = await run_in_threadpool(single, project, model_id, data, result.get("prediction"), inline=inline)
-            for key, value in preview.items():
-                result.setdefault(key, value)
-        except (OSError, ValueError, SyntaxError):
-            logging.getLogger(__name__).exception("Prediction preview unavailable")
-    if project["task"] != "image_enhancement":
-        from . import inspection
-        result = await run_in_threadpool(inspection.judge_single, project, model_id, result, received_at)
+    with store.one_reading():
+        result = await run_in_threadpool(_predict, request, project, model_id, data, name)
+        if explain and project["task"] != "image_enhancement":
+            from .explanations import single
+            try:
+                preview = await run_in_threadpool(single, project, model_id, data, result.get("prediction"), inline=inline)
+                for key, value in preview.items():
+                    result.setdefault(key, value)
+            except (OSError, ValueError, SyntaxError):
+                logging.getLogger(__name__).exception("Prediction preview unavailable")
+        if project["task"] != "image_enhancement":
+            from . import inspection
+            result = await run_in_threadpool(inspection.judge_single, project, model_id, result, received_at)
     return dict(result, processingMs=round((time.monotonic() - started) * 1000, 2))
+
+
+def _photo_state(project, model_id, entry):
+    """The settings of now that judge one photo. No photo and no other model is read for it."""
+    state, counts = store.metadata(project)
+    return dict(state, photos={}, labels=sorted({*state.get("labels", []), *counts.get("labels", {})}), jobs={model_id: entry})
 
 
 def _predict(request: Request, project: dict, model_id: str, data: bytes, name: str, *, policy_state=None, runtime=None, audit=False) -> dict:
     from backend.engine.enhancement_runtime import LEARNED
     require_original_bytes(data)
     entry = require_model_kind(project, model_id)
+    if not policy_state:
+        policy_state = _photo_state(project, model_id, entry)
     spec = entry.get("enhancement")
     if spec:
         root = Path(project["models_dir"]) / model_id
@@ -3127,7 +3138,7 @@ def _predict(request: Request, project: dict, model_id: str, data: bytes, name: 
     model_input, region = inspection_region.prepare(project, data, policy_state)
     result = inspection_region.finish(_predict_model(request, project, model_id, model_input, name, policy_state=policy_state, runtime=runtime), region)
     if (project["task"] == "classification" and not result.get("processingError")
-            and (policy_state or store.metadata(project)[0]).get("normalLabelRequired")):
+            and policy_state.get("normalLabelRequired")):
         result.update(verdict="REVIEW", reason="normal_label_required", heldModelGood=False)
     if spec and not audit:
         result["enhancement"] = spec

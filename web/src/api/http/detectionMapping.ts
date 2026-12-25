@@ -41,7 +41,9 @@ export function detectionAnnotation(p: DetectionPhoto): Annotation {
   };
 }
 
-export function detectionFacts(perClass: DetectionEvaluation['perClass']): Results['facts'] {
+export function detectionFacts(
+  perClass: NonNullable<DetectionEvaluation['perClass']>,
+): Results['facts'] {
   return Object.entries(perClass).map(([cls, n]) => ({
     tone: n.missed || n.false ? 'bad' : 'ok',
     text: M.counts(cls, n.found, n.missed, n.false),
@@ -56,6 +58,7 @@ export function detectionResults(
   evidencePhoto?: (mistake: DetectionEvaluation['mistakes'][number]) => Photo,
 ): Results {
   const split = server.splitWord(e.split);
+  const perClass = e.perClass ?? {};
   const photos = new Map(dataset?.photos.map((p) => [p.id, p]));
   // 0에 가까운 결과 위에 "평가했습니다" 같은 중립 제목을 두지 않는다. 다음 할 일은 하나만 따로 보인다.
   const incomplete = e.countsComplete === false || (e.truncatedPhotos ?? 0) > 0;
@@ -78,9 +81,9 @@ export function detectionResults(
   });
   const located = d?.photo ? { defects: d.photo.total, found: d.photo.hit } : null;
   const noDefects =
-    Object.keys(e.perClass).length > 0 &&
+    Object.keys(perClass).length > 0 &&
     !d?.weak &&
-    Object.values(e.perClass).every((c) => c.found + c.missed === 0);
+    Object.values(perClass).every((c) => c.found + c.missed === 0);
   const scratchHeadline =
     d?.weak && d.pretrained && d.pretrained !== 'used' ? W.headline.pretrained[d.pretrained] : null;
   const headline =
@@ -111,7 +114,7 @@ export function detectionResults(
             },
           ]
         : []),
-      ...detectionFacts(e.perClass).map((fact) =>
+      ...detectionFacts(perClass).map((fact) =>
         incomplete ? { tone: 'bad' as const, text: M.partial(fact.text) } : fact,
       ),
     ],

@@ -95,6 +95,26 @@ def present(state, name, labels=None):
                 next((label for known, label in owners if store.same_label(known, name)), name))
 
 
+def good_aliases(state):
+    """The earlier names of the good label that still mean it. One that a label of today has, whatever its capitals, is that
+    label's (R349)."""
+    aliases = state.get("normal_aliases") or []
+    if not aliases:
+        return []
+    good = store.normal_label(state)
+    taken = {store.role_key(label) for label in store.all_labels(state) if label != good}
+    return [name for name in aliases if store.role_key(name) not in taken]
+
+
+def of_others(state, names=None):
+    """Those of the names that are like the good label, or like an earlier name of its own, in all but the capitals, and were
+    another label's. ``names`` None: all that the log knows. A frozen policy has no log and keeps them itself."""
+    good = store.normal_names(state) or []
+    wanted = {store.role_key(name) for name in good}
+    known = {*theirs(state, store.normal_label(state)), *(state.get("namesOfOthers") or ())}
+    return {name for name in (known if names is None else known & set(names)) if name not in good and store.role_key(name) in wanted}
+
+
 def keep_aliases(state):
     """The good label is about to change: what only its own list says about its earlier names goes into the log."""
     good = store.normal_label(state)

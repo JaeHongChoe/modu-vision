@@ -189,7 +189,8 @@ def seed_unread_results(project_dir, method="binary"):
 
 
 def seed_unread_detector(project_dir, damage):
-    """A detector that found every defect. One part of its stored results is damaged after the first look at them."""
+    """A detector that found every defect, or all but two (``missed``). One part of its stored results is damaged after the
+    first look at them."""
     from backend.tests.stored_result_models import finish, pictures
     from backend.tests.test_api_v2 import create
 
@@ -198,13 +199,16 @@ def seed_unread_detector(project_dir, damage):
     pid = create(api, f"읽을 수 없는 평가 {damage} {uuid4().hex[:8]}", "detection")
     folder, = Path(project_dir).glob(f"*-{pid}")
     project = _load_project_unfenced(folder)
-    finish(project, "detection", MODEL, pictures(project, "detection"), 0, Path(project_dir).parent / "fixture-weights", None)
+    finish(project, "detection", MODEL, pictures(project, "detection"), 2 if damage == "missed" else 0,
+           Path(project_dir).parent / "fixture-weights", None)
     allow_saved_model()
     api.get(f"/api/v2/projects/{pid}/models/{MODEL}/results").raise_for_status()
     api.close()
     with store.edit_job(project, MODEL) as entry:
-        if damage == "list":  # The file of the detector is whole, its frozen copy is not.
+        if damage in ("list", "missed"):  # The file of the detector is whole, its frozen copy is not.
             entry["frozenResults"]["mistakes"] = [None]
+        elif damage == "classes":
+            entry["frozenResults"]["perClass"] = 5
         elif damage == "later":
             entry["evaluations"] = [5]
     if damage == "file":

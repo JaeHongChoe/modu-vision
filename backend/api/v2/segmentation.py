@@ -435,9 +435,9 @@ def predict(project, model_id, rgb, name, policy_state=None, runtime=None):
     runtime = runtime or Segmenter(root)
     mask, confidence = runtime.run(Image.fromarray(rgb))
     _, regions = components(mask, runtime.meta["classes"], confidence, fingerprint=True)
-    held = dict(threshold=store.review_threshold(store.read_state(project) if policy_state is None else policy_state),
-                passEvidence=dict(allowAutomaticPass=False))
-    facts = missed_evidence.or_unknown(project, model_id, lambda: results(project, model_id, policy_state), held)
+    facts = missed_evidence.or_unknown(project, model_id, lambda: results(project, model_id, policy_state)) or dict(
+        threshold=store.review_threshold(store.read_state(project) if policy_state is None else policy_state),
+        passEvidence=dict(allowAutomaticPass=False))
     raw, verdict = decision(
         max((r["confidence"] for r in regions), default=0.0),
         facts["threshold"],

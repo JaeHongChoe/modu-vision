@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from fastapi import Request
 
-from . import photo_pages, store
+from . import label_names, photo_pages, store
 from .errors import ApiV2Error
 
 TERMINAL = {"done", "failed", "stopped"}
@@ -163,7 +163,7 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 k: meta.get(k)
                 for k in ("normal_label", "review_threshold", "autoOkOverride")
             }
-            entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
+            entry["policy"]["normal_aliases"] = label_names.good_aliases(meta)
             save(project, jid, entry)
             thread = threading.Thread(
                 target=copy_context().run,

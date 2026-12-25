@@ -38,7 +38,7 @@ from backend.engine.job_store import UnknownJob, ledger
 from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
-from . import anomaly, calibration, designation, missed_evidence, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
+from . import anomaly, calibration, designation, label_names, missed_evidence, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
 from .errors import ApiV2Error, not_found
 from .inspection_contract import (
     InspectionCopy, InspectionFolders, InspectionList, InspectionPage, InspectionPhoto,
@@ -1070,13 +1070,15 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         secondCheckPercent=review_claims.percent(state),
         photos={},
         labels=sorted(set(state.get("labels", [])) | set(counts.get("labels", {})),key=str.casefold),
-        normal_aliases=state.get("normal_aliases", []),
+        normal_aliases=label_names.good_aliases(dict(state, photos={}, labels=[*state.get("labels", []), *counts.get("labels", {})])),
         normalRevision=state.get("normalRevision", 0),
         passRuleRevision=state.get("passRuleRevision", 0),
         explicit_roles=store.explicit_roles(state),
     )
     if state.get("normalLabelRequired"):
         frozen["normalLabelRequired"] = True
+    if others := label_names.of_others(dict(state, photos={})):  # Only there if there are any: evidence is bound to this policy.
+        frozen["namesOfOthers"] = sorted(others)
     frozen[inspection_region.KEY] = state.get(inspection_region.KEY)
     classes = frozen["labels"]
     mode = "inspection"

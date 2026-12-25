@@ -234,7 +234,8 @@ def normal_names(state: dict) -> Optional[List[str]]:
     """None means sorting was chosen. Only legacy projects with no role policy return an empty list."""
     current = normal_label(state)
     if current:
-        return [current, *state.get("normal_aliases", [])]
+        from .label_names import good_aliases
+        return [current, *good_aliases(state)]
     return None if explicit_roles(state) else []
 
 
@@ -271,6 +272,7 @@ def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> No
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
     state["normal_aliases"] = label_names.earlier_names(state, label)
+    state["normal_aliases"] = label_names.good_aliases(state)
 
 
 DEFAULT_MISS_RATE_TARGET = .05
@@ -459,6 +461,20 @@ def catalogue_mark(project: dict):
         return None
 
 
+_readings: ContextVar[dict | None] = ContextVar("job_readings", default=None)
+
+
+@contextmanager
+def one_reading() -> Iterator[None]:
+    """Within it ``job_entry`` reads and parses the row of a job once, until something is committed to the catalogue. With
+    many kept comparisons one reading takes long. Whoever is given the row does not write into its parts."""
+    token = _readings.set({})
+    try:
+        yield
+    finally:
+        _readings.reset(token)
+
+
 def job_entry(project: dict, job_id: str) -> dict:
     """The job if it was started for this project through v2; any other id is 404."""
     if not isinstance(job_id, str) or len(job_id) > 128:
@@ -466,6 +482,11 @@ def job_entry(project: dict, job_id: str) -> dict:
     from .approval_revision import previewing
     from .photo_pages import connection
     mark = None if previewing.get() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
+    kept, key = _readings.get(), (str(project["project_dir"]), job_id)
+    if kept is not None and mark and key in kept and kept[key].mark == mark:
+        entry = JobRow(kept[key])
+        entry.mark = mark
+        return entry
     with connection(project) as db:
         row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
     entry = json.loads(row[0]) if row else None
@@ -473,6 +494,10 @@ def job_entry(project: dict, job_id: str) -> dict:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
     entry = JobRow(entry)
     entry.mark = mark
+    if kept is not None and mark:
+        kept[key] = entry
+        entry = JobRow(entry)
+        entry.mark = mark
     return entry
 
 

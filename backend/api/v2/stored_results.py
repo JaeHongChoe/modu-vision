@@ -15,7 +15,9 @@ A field that is not there is not recorded, as in the results of earlier versions
 left out, or its row if the row cannot be understood without it.
 """
 import json
+import stat
 import threading
+import time
 from collections import OrderedDict
 from functools import cache, cached_property
 from pathlib import Path
@@ -338,9 +340,14 @@ def _content(path):
         raise Damaged from None
 
 
+def there(path):
+    """Whether the model has this result file. A link to one is one, as it always was: results are moved to another disk."""
+    return path.is_file()
+
+
 def _files(root):
-    """The result files of the model that are there. A link is none: no reader follows it."""
-    return [path for path in (root / name for name in OWN_FILES) if path.is_file() and not path.is_symlink()]
+    """The result files of the model that are there."""
+    return [path for path in (root / name for name in OWN_FILES) if there(path)]
 
 
 def _file(project, entry, path):
@@ -401,7 +408,15 @@ COMPARISONS = Named(COMPARISON)
 
 # ---------------------------------------------------------------- the answer is kept
 
-_kept, _guard, KEEP = OrderedDict(), threading.Lock(), 512
+# Damage that changes no mark of a file is seen after so many seconds at the latest (R344).
+_kept, _guard, KEEP, SECONDS = OrderedDict(), threading.Lock(), 512, 60
+
+
+def _mark(path):
+    """The identity of a file. A link has two: its own, and that of the file it leads to now."""
+    own = path.lstat()
+    return path.name, *((info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+                        for info in ((own, path.stat()) if stat.S_ISLNK(own.st_mode) else (own,)))
 
 
 def _marks(project, model_id):
@@ -409,10 +424,9 @@ def _marks(project, model_id):
     marks = [store.catalogue_mark(project)]
     for path in _files(Path(project["models_dir"]) / model_id) if project.get("models_dir") else ():
         try:
-            info = path.stat()
+            marks.append(_mark(path))
         except OSError:
             return None
-        marks.append((path.name, info.st_ino, info.st_mtime_ns, info.st_size))
     return tuple(marks) if marks[0] else None
 
 
@@ -421,10 +435,11 @@ def _key(project, model_id):
 
 
 def _known(project, model_id):
-    """The kept answer ``(damaged, same)``, if everything it was read from is the same still."""
+    """The kept answer ``(damaged, same)``, if it is not old and everything it was read from is the same still."""
     with _guard:
         kept = _kept.get(_key(project, model_id)) if project.get("project_dir") else None
-    return kept[1] if kept and kept[0] == _marks(project, model_id) else None
+    fresh = kept and time.monotonic() - kept[2] < SECONDS
+    return kept[1] if fresh and kept[0] == _marks(project, model_id) else None
 
 
 def _asked(project, model_id, entry):
@@ -441,11 +456,12 @@ def _asked(project, model_id, entry):
     marks = _marks(project, model_id) if getattr(entry, "mark", None) else None
     if marks and marks[0] == entry.mark and (told := _known(project, model_id)) is not None:
         return told
+    began = time.monotonic()
     stored = check(project, model_id, entry)
     told = stored.damaged, stored.same
     if marks:
         with _guard:
-            _kept[_key(project, model_id)] = ((entry.mark, *marks[1:]), told)
+            _kept[_key(project, model_id)] = ((entry.mark, *marks[1:]), told, began)
             _kept.move_to_end(_key(project, model_id))
             while len(_kept) > KEEP:
                 _kept.popitem(last=False)
@@ -479,7 +495,7 @@ def require(project, model_id, name):
     """Raise ``Unread`` if this result file of the model is damaged. One that is not there is not."""
     known, path = _known(project, model_id), Path(project["models_dir"]) / model_id / name
     told = known and known[0]
-    if told is None and path.is_file() and not path.is_symlink():
+    if told is None and there(path):
         try:
             told = () if _file(project, {}, path)[1] else (name,)
         except Damaged:
@@ -492,7 +508,7 @@ def file(project, model_id, name):
     """The content of one result file, None if the model has none. The caller may change what it gets."""
     require(project, model_id, name)
     path = Path(project["models_dir"]) / model_id / name
-    if not path.is_file() or path.is_symlink():
+    if not there(path):
         return None
     content = _content(path)
     return _titled(content) if name in ("segmentation-results.json", "anomaly-results.json") else content

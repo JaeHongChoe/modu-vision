@@ -109,9 +109,11 @@ export const evalCharts = {
   tileOpen: (what: string, n: number) => `${what} ${num(n)}장 사진 보기`,
   photoCount: (n: number) => `${num(n)}장`,
 
-  missedCost: (missed: number, defects: number) =>
-    `자동 합격을 허용하면 이 기준에서 검증 불량 ${num(defects)}장 중 ${num(missed)}장(${pct(missed, defects)})이 사람의 확인 없이 합격 처리됩니다. 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
-  missedCostTitle: (n: number) => `자동 합격을 허용하면 불량 ${num(n)}장이 합격 처리됩니다`,
+  /** partial: 읽을 수 없거나 판정하지 못한 사진이 있어 장수가 최솟값이다. 이때 비율은 말하지 않는다 */
+  missedCost: (missed: number, defects: number, partial = false) =>
+    `자동 합격을 허용하면 이 기준에서 검증 불량 ${num(defects)}장 중 ${partial ? `최소 ${num(missed)}장` : `${num(missed)}장(${pct(missed, defects)})`}이 사람의 확인 없이 합격 처리됩니다. 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
+  missedCostTitle: (n: number, partial = false) =>
+    `자동 합격을 허용하면 불량 ${partial ? '최소 ' : ''}${num(n)}장이 합격 처리됩니다`,
   missedListTitle: '합격 처리되는 불량 사진',
   noMissed: '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',
   noMissedPartial:

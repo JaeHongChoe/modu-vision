@@ -1211,7 +1211,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
     ev.pretrainedWeights,
   );
   expect(ev.totalPhotos).toBeGreaterThan(0);
-  const counts = ev.perClass['긁힘']!;
+  const counts = ev.perClass!['긁힘']!;
   const objects = counts.found + counts.missed;
   expect(ev.validationRecall?.object).toEqual({
     hit: counts.found,

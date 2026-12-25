@@ -110,7 +110,7 @@ for (const [width, height] of [
   test(`검출의 읽을 수 없는 평가에는 초록 표시와 온전한 목록이 없다 (${width})`, async ({
     page,
   }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(180_000);
     const look = async (name: string) => {
       if (process.env.MV_CAPTURE_DIR)
         await page.screenshot({ path: join(process.env.MV_CAPTURE_DIR, `${name}-${width}.png`) });
@@ -163,6 +163,27 @@ for (const [width, height] of [
     await expect(preview.locator('.is-clear, .tp-clear')).toHaveCount(0);
     await preview.evaluate((card) => card.scrollIntoView({ block: 'center' }));
     await look('unread-detector-file');
+
+    // 이름표마다 센 수를 읽을 수 없다: 화면 전체가 오류로 바뀌지 않고 무엇이 손상되었는지 알린다.
+    await open('classes');
+    await expect(
+      page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText('결과를 불러오지 못했습니다.')).toHaveCount(0);
+    await expect(none).toHaveCount(0);
+    await expect(preview.locator('.is-clear, .tp-clear')).toHaveCount(0);
+    await look('unread-detector-classes');
+
+    // 놓친 불량이 있다: 비용을 알리는 상자도 위의 수처럼 최솟값이라고 말한다.
+    await open('missed');
+    await expect(preview.locator('[data-tile="missed"]')).toContainText('최소 2장');
+    const cost = preview.locator('.tp-cost').first();
+    await expect(cost.getByRole('heading')).toHaveText(
+      '자동 합격을 허용하면 불량 최소 2장이 합격 처리됩니다',
+    );
+    await expect(cost).toContainText('검증 불량 30장 중 최소 2장이 사람의 확인 없이');
+    await cost.evaluate((card) => card.scrollIntoView({ block: 'center' }));
+    await look('unread-detector-missed');
 
     // 다시 평가한 결과만 읽을 수 없다: 모델 목록의 펼친 행이 그 평가가 있음을 알린다.
     const id = await open('later');

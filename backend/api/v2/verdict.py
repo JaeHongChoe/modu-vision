@@ -16,9 +16,15 @@ NO_VALID_CUTOFF = frozenset(("no_training_pass_cutoff", "normal_label_changed"))
 
 
 def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Optional[Mapping[str, str]] = None) -> set:
-    """An explicit role is authoritative, including when a model lacks that class."""
+    """An explicit role is authoritative, including when a model lacks that class. A class that is like a good name in all
+    but the capitals is not good if it was another label's."""
     from . import store
-    return normal_classes(classes, store.normal_names(state), model_roles, fallback_unmatched=False)
+    names = store.normal_names(state)
+    found = normal_classes(classes, names, model_roles, fallback_unmatched=False)
+    if names and (alike := found.difference(names)):
+        from .label_names import of_others
+        found -= of_others(state, alike)
+    return found
 
 
 def normal_classes(classes: Iterable[str], recorded: Optional[Iterable[str]], model_roles: Optional[Mapping[str, str]],
