@@ -282,6 +282,15 @@ def photo_recipe(db, spec, pid):
     return spec
 
 
+def photo_recipes(db, spec):
+    """``photo_recipe`` for many photos: the superseded recipes are read once, for the whole file or page."""
+    changes = []
+    if spec.get("watch") and db.execute("select 1 from sqlite_master where name='watch_models'").fetchone():
+        changes = [(last, json.loads(raw)) for last, raw in
+                   db.execute("select last_photo, previous_spec from watch_models order by seq")]
+    return lambda pid: next((previous for last, previous in changes if last >= pid), spec)
+
+
 def uses_model(root, model_id):
     """Check the live policy and every superseded one in the same receipt snapshot."""
     with connection(root) as db:
@@ -2305,13 +2314,14 @@ def handout_stops(db, stops, spec, jid, rows, waiting):
     """``{photo: stop}`` (``pass_stops.shown``) of the rows whose current verdict is a pass that would not be handed
     out now. ``rows``: photos with ``PASS_FACTS``; ``waiting``: the photos whose pass waits for its second person."""
     found = {}
+    recipe_of = photo_recipes(db, spec)
     for row in rows:
         if row["blocked"] or row["id"] in waiting:
             continue
         item = checked_result(values(row), dict(inputIssue=row["issue"], modelInputIssue=row["model_issue"]))
         if (item.get("decision") or item.get("verdict")) != "OK":
             continue
-        code = stops.photo(photo_recipe(db, spec, row["id"]), item,
+        code = stops.photo(recipe_of(row["id"]), item,
                            dict(sourceRun=row["source_run"], pixels=row["pixels"]), jid, waiting=False)
         if code:
             found[row["id"]] = pass_stops.shown(code, item.get("fieldAssignment"))
@@ -2332,14 +2342,16 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
     ``asked_for``: the list of what waits for a second person was asked for; its photos keep that sign.
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
     hidden = {item["id"] for item in items if item.pop("opinionHidden", False)}
-    hidden_policy = json.loads(db.execute("select spec from run").fetchone()[0]).get("policy") if hidden else None
+    # The policy each photo was judged under: a live inspection can have changed its model since.
+    recipe_of = photo_recipes(db, json.loads(db.execute("select spec from run").fetchone()[0])) if hidden else None
     for item in items:
         if item["id"] not in hidden:
             continue
         if item["decision"] == "OK":
             code = item.get("reason") or item.get("processingError")   # the model's, as ``inspection_reason`` gives it
             item.update(decision=None, verdict="REVIEW", undoRecords=None, reasonCode=code,
-                        reasonMessage=reason_message(code, item.get("fieldAssignment"), dict(item, policy=hidden_policy)) if code else None)
+                        reasonMessage=reason_message(code, item.get("fieldAssignment"),
+                                                     dict(item, policy=recipe_of(item["id"]).get("policy"))) if code else None)
             item.pop("settledPassAsks", None)   # an ordinary re-check, whose buttons they have
         if not asked_for:
             item.pop("secondCheck")
@@ -3237,6 +3249,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         db.row_factory = sqlite3.Row
         db.execute("begin")
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        recipe_of = photo_recipes(db, spec)
         check_state = review_claims.read_after(project, check_state)   # after the records (R6-26)
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
@@ -3327,7 +3340,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     item["reason"] = reason_message("legacy_model_reviewed")
                 elif item.get("reason"):
                     item["reason"] = reason_message(item["reason"], item.get("fieldAssignment"),
-                                                    dict(item, policy=spec.get("policy")))
+                                                    dict(item, policy=recipe_of(row["id"]).get("policy")))
                 item["reviewedAt"] = local_timestamp(item.get("reviewedAt"), zone)
                 cells = [item.get(k) for k in columns] + [current, hold_reason]
                 if not sorting:

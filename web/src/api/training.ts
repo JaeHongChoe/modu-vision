@@ -71,6 +71,8 @@ export interface TrainingCatalogue {
   task: string;
   default: string;
   models: CatalogueModel[];
+  /** 후보를 정하지 않은 후보 시험을 서버가 받지 않을 때 그 까닭과 할 일 */
+  searchRefusal?: string | null;
 }
 
 /** 고급 설정. 보내는 값만 서버가 바꾸고 나머지는 기본값이다. */

@@ -213,6 +213,9 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
     CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending' THEN json_extract(body,'$.initialReasons[0]')
          WHEN json_extract(body,'$.verdict')='합격' THEN '{verdicts.LEGACY_HELD}'
          ELSE json_extract(body,'$.reasons[0]') END AS reason,
+    json_object('prediction', json_extract(body,'$.prediction'), 'policy', json_object(
+        'normalLabel', json_extract(body,'$.policy.normalLabel'),
+        'noCutoffReason', json_extract(body,'$.policy.noCutoffReason'))) AS judged,
     CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'NG'
          WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
          THEN coalesce(json_extract(body,'$.overrideHistory[#-1].act.verdict'),
@@ -389,9 +392,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             _inspection_snapshot(db, second_checks=review_claims.checking(state), only_line=only_line)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
-                 opinion, body) in db.execute(
+                 opinion, body, judged) in db.execute(
                     """SELECT id, name, revision, at, part, first, basis, automatic, reason, sender, sender_name,
-                              disputed, opinion, said
+                              disputed, opinion, said, judged
                        FROM review_items WHERE source='api' ORDER BY basis!='photo', at, id"""):
                 if first is not None and first == actor:
                     # Their own pass waits for a different person: it is not theirs to confirm again.
@@ -406,7 +409,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["originalUrl"] = f"/api/v2/projects/{project['id']}/line-decisions/{did}/photo"
                 else:
                     fields.update(photoAvailable=False, automaticResult=automatic, reason=reason,
-                                  reasonText=reason_message(reason) if reason else None,
+                                  reasonText=reason_message(reason, judged=json.loads(judged)) if reason else None,
                                   **({"photoUnreadable": True} if basis == UNREADABLE else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
                 yield row("line", did, **fields)

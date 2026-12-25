@@ -754,6 +754,8 @@ class CatalogueResponse(BaseModel):
     task: str
     default: str
     models: list[CatalogueModel]
+    # Why 후보 시험 with the server's own choice of candidates is refused here, and what to do.
+    searchRefusal: str | None = None
 
 
 class ActivatedModel(BaseModel):

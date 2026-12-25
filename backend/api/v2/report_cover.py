@@ -43,6 +43,7 @@ CUTOFF_REMEDY = {
     "fast_classifier": "자동 합격을 열려면 ‘빠른 분류’ 모델로 다시 학습하십시오.",
     None: "사진을 늘려도 자동 합격은 열리지 않습니다.",
 }
+FILE_FIRST = "서버에 이 모델의 사전 학습 파일이 없으므로 관리자가 먼저 설치해야 합니다."
 MODEL_CHART = "정답별 운영 판정 구성 · 표본 확인 전"
 MODEL_DECISION = "운영 판정 (표본 확인 전)"
 MODEL_SCOPE = "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다."
@@ -485,9 +486,16 @@ def thresholds(policy, task=None):
 
 
 def never_opens(reason, remedy):
-    """The held reason with what would open the pass, or None for every reason that evidence can clear."""
+    """The held reason with what would open the pass, or None for every reason that evidence can clear.
+
+    Both are stored values. A remedy this version does not know, as a later one may have written, is no remedy here."""
     from .verdict import NO_CUTOFF_FAMILY
-    return f"{HELD_REASONS[reason]} {CUTOFF_REMEDY[remedy]}" if reason in NO_CUTOFF_FAMILY else None
+    if not isinstance(reason, str) or reason not in NO_CUTOFF_FAMILY:
+        return None
+    known = isinstance(remedy, str) and remedy in CUTOFF_REMEDY
+    line = f"{HELD_REASONS[reason]} {CUTOFF_REMEDY[remedy if known else None]}"
+    from .training_options import available
+    return line if not known or available("resnet18.a1_in1k") else f"{line} {FILE_FIRST}"
 
 
 def stored_line(criterion, *, counted=True):

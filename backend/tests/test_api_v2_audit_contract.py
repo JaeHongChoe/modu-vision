@@ -5,6 +5,7 @@ import io
 import json
 import time
 
+import pytest
 from PIL import Image
 
 from backend.api.v2 import inspection, routes, store, training_options
@@ -202,8 +203,12 @@ def test_normal_aliases_and_role_revisions_still_guard_project_changes():
     assert routes._policy_revision(dict(role, normalRevision=1)) != initial
 
 
-def test_training_preview_and_estimate_never_submit(server, monkeypatch):
+@pytest.mark.parametrize("installed", [True, False])
+def test_training_preview_and_estimate_never_submit(server, monkeypatch, installed):
     _, api = server
+    # Which files a server has decides whether the training would start from nothing; the case sets it itself.
+    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+    monkeypatch.setattr(routes, "_pretrained", lambda task: installed)
     project = create(api)
     base = "/api/v2/projects/" + project
     monkeypatch.setattr(routes, "_training_profile", lambda request: "product")
@@ -214,6 +219,9 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch):
     assert api.post(base + "/training/preflight", json=payload).json() == {
         "device": "cuda:0", "status": "insufficient", "memory": memory,
         "designationBlocker": None, "largePhotos": None,
+        "fromNothing": None if installed else {
+            "reason": "file_missing", "model": "efficientnet_b0", "photos": 0, "batchSize": 4, "rounds": 100,
+            "steps": 0, "minimumSteps": 100},
     }
     for path in ("/training/preflight", "/training/estimate"):
         assert api.post(base + path, json={"advanced": {"inputSize": 0}}).json()["code"] == "invalid_training_option"

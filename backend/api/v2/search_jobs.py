@@ -26,8 +26,62 @@ def save(project, jid, entry):
         if row["state"] in ("done", "failed", "cancelled") and row.get("startedAt") and not row.get("finishedAt"):
             row["finishedAt"] = now
     with photo_pages.connection(project) as db:
-        db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db, {jid: entry})
+        jobs = {jid: entry}
+        for row in entry["candidates"]:
+            if row.get("jobId") and row["state"] != "training":
+                jobs.update(_answered(db, row))
+        for job, body in jobs.items():
+            db.execute("DELETE FROM jobs WHERE id=?", (job,))
+            photo_pages.insert_jobs(db, {job: body})
+
+
+# A candidate of a comparison is no model until the comparison has answered for it (R322). Its training carries
+# ``comparison``: "waiting" from its start, nothing once the search has scored it, "unanswered" when the search ended
+# without a score. ``routes._job_state_view`` reads it through ``hold``, and every door and list asks that view or the
+# ``last_state`` it keeps. Trainings from before this rule carry no such field.
+UNANSWERED = "후보 시험이 이 후보를 비교하기 전에 끝나 모델로 사용할 수 없습니다. 후보 시험을 다시 시작하십시오."
+
+
+def _answered(db, row):
+    """The training of a candidate whose row was settled, to be written with the search in one step; {} when the
+    training needs no change."""
+    from backend.api.routes_training import job_ledger
+    from backend.engine.job_store import UnknownJob
+
+    stored = db.execute("SELECT body FROM jobs WHERE id=?", (row["jobId"],)).fetchone()
+    child = json.loads(stored[0]) if stored else {}
+    if child.get("comparison") != "waiting":
+        return {}
+    if row["state"] == "done":
+        del child["comparison"]
+        child["last_state"] = "done"
+        return {row["jobId"]: child}
+    child["comparison"] = "unanswered"
+    if child.get("last_state") not in TERMINAL:
+        child["error"] = row.get("error") or UNANSWERED
+        try:
+            if job_ledger().record(row["jobId"])["state"] == "completed":
+                child["last_state"] = "failed"  # nobody has to open it first; one that still runs ends by itself
+        except UnknownJob:
+            pass
+    return {row["jobId"]: child}
+
+
+def hold(project, entry, view):
+    """Change the view of a finished training that is a candidate without an answer of its comparison."""
+    if view["state"] != "done" or not entry.get("comparison"):
+        return
+    view.pop("modelId", None)
+    if entry["comparison"] == "waiting":
+        try:
+            search = store.job_entry(project, entry["searchId"])
+        except ApiV2Error:
+            search = {}
+        if search.get("last_state", "failed") not in TERMINAL:
+            view.update(state="running", stage="finishing")
+            return
+    # Also a search that a restored backup or a lost record ended without settling its candidates.
+    view.update(state="failed", stage="failed", error=entry.get("error") or UNANSWERED)
 
 
 def _candidate_view(row, project=None):
@@ -211,7 +265,7 @@ def child_view(request,project,jid,entry=None):
     entry = entry or store.job_entry(project,jid)
     if entry.get("preparing"):
         return training_preparation.status(project,jid,entry)
-    return routes._job_state_view(request,project,jid,entry)
+    return routes._job_state_view(request,project,jid,entry,to_compare=True)
 
 
 def status(request, project, jid):
@@ -296,6 +350,7 @@ def drop_unlearned(project, row):
     text = _learned_nothing_text(project, row)
     row.update(state="failed", error=text)
     with store.edit_job(project, row["jobId"]) as child:
+        child.pop("comparison", None)
         child.update(learnedNothing=True, last_state="failed", error=text)
 
 
@@ -360,7 +415,8 @@ def run(request, project, jid, index=0):
                                                search_id=jid,child_id=child_id,recorded_state=state)
                     with photo_pages.connection(project) as db:
                         job = training_preparation.dispatch(request,project,db,child,prepare,
-                                                           speed=speed,searchId=jid,validationOnly=selection)
+                                                           speed=speed,searchId=jid,validationOnly=selection,
+                                                           **({"comparison": "waiting"} if selection else {}))
                     entry.setdefault("inputReference",job["inputReference"])
                     save(project,jid,entry)
                 child = row["jobId"]
@@ -375,11 +431,8 @@ def run(request, project, jid, index=0):
                         entry["last_state"] == "stopping"
                         or progress["state"] == "stopped"
                     ):
-                        row["state"] = (
-                            "cancelled"
-                            if progress["state"] == "stopped"
-                            else progress["state"]
-                        )
+                        # One that finished has no answer of the comparison, and there will be none.
+                        row["state"] = "failed" if progress["state"] == "failed" else "cancelled"
                         finish(entry, "stopped")
                     elif progress["state"] == "failed":
                         row.update(state="failed", error=progress.get("error"))

@@ -574,7 +574,13 @@ def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named
     ("trained_from_nothing", "fast_classifier", "‘빠른 분류’ 모델로 다시 학습하십시오."),
     ("model_without_pass_cutoff", "fast_classifier", "‘빠른 분류’ 모델로 다시 학습하십시오."),
 ])
-def test_a_model_that_never_derives_a_cutoff_gets_its_reason_and_no_needed_number(named, reason, remedy, opens):
+@pytest.mark.parametrize("installed", [True, False], ids=["file installed", "no file"])
+def test_a_model_that_never_derives_a_cutoff_gets_its_reason_and_no_needed_number(
+        named, monkeypatch, reason, remedy, opens, installed):
+    from backend.api.v2 import training_options
+    monkeypatch.setattr(training_options, "available", lambda model: installed)
+    if remedy and not installed:  # as the result page: the advice cannot be followed before an administrator acts
+        opens = f"{opens} {rc.FILE_FIRST}"
     rows = [dict(defective=True, verdict="NG")] * 6 + [dict(defective=False, verdict="REVIEW")] * 6
     criterion = {"rule": "held", "minimumDefects": 30, "facts": {"defects": 6, "missed": 0}}
     evidence = {"status": "held", "independentDefects": 6, "independentMisses": 0, "missRateTarget": .05}

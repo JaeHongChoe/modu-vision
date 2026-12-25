@@ -109,6 +109,7 @@ export function SearchPanel({
             }
             projectId={project.id}
             catalogue={catalogue}
+            refusal={options.data?.searchRefusal ?? null}
             estimatedSeconds={estimatedSeconds}
             busy={busy || start.isPending}
             ready={ready}
@@ -166,6 +167,7 @@ function SearchForm({
   previous,
   projectId,
   catalogue,
+  refusal,
   estimatedSeconds,
   busy,
   ready,
@@ -176,6 +178,8 @@ function SearchForm({
   previous: SearchJob | null;
   projectId: string;
   catalogue: CatalogueModel[];
+  /** 서버가 후보를 고르지 않는 까닭. 직접 지정한 후보에는 해당하지 않는다. */
+  refusal: string | null;
   estimatedSeconds: number | null | undefined;
   busy: boolean;
   ready: boolean;
@@ -196,6 +200,7 @@ function SearchForm({
   });
   const key = useRef<{ plan: string; id: string } | null>(null);
   const runs = manual ? rows.length : maxRuns;
+  const refused = manual ? null : refusal;
   const models = rows.map((row) => catalogue.find((m) => m.model === row.model));
   const repeated =
     manual &&
@@ -232,6 +237,7 @@ function SearchForm({
   const total = settled ? totalSeconds(estimates.map((q) => q.data?.estimatedSeconds)) : null;
   return (
     <Card pad className="stack search-form">
+      {!refused && (
       <div className="budget" role="status">
         <b>{M.budgetTitle}</b>
         <p>{M.budget(runs)}</p>
@@ -261,6 +267,7 @@ function SearchForm({
             </p>
           ))}
       </div>
+      )}
       {previous && (
         <p className={restored ? 'small muted' : 'small warn-text'}>
           {restored ? M.recoverChoices : M.chooseAgain}
@@ -275,7 +282,11 @@ function SearchForm({
         ]}
         onChange={(v) => setManual(v === 'manual')}
       />
-      {!manual ? (
+      {refused ? (
+        <div role="status">
+          <WarningBox tone="warn" title={M.searchRefused} body={refused} />
+        </div>
+      ) : !manual ? (
         <>
           <div className="field">
             <label htmlFor="search-runs">{M.maxRuns}</label>
@@ -381,7 +392,14 @@ function SearchForm({
       <div className="row">
         <Button
           variant="primary"
-          disabled={busy || !ready || invalid || Boolean(warning) || catalogue.length === 0}
+          disabled={
+            busy ||
+            !ready ||
+            invalid ||
+            Boolean(refused) ||
+            Boolean(warning) ||
+            catalogue.length === 0
+          }
           aria-busy={starting}
           onClick={() => {
             const plan = JSON.stringify(input);

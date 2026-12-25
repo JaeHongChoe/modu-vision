@@ -120,13 +120,15 @@ NEVER_OPENS = {
 
 def never_opens(code, judged):
     """The reason of the model behind a photo it called good, or None. ``judged`` has the ``policy`` the photo was judged
-    under and the ``prediction``."""
-    policy = (judged or {}).get("policy") or {}
+    under and the ``prediction``. A stored value of another form is no reason: one record takes no list from the others."""
+    policy = (judged or {}).get("policy")
+    if not isinstance(policy, dict):
+        return None
     good = policy.get("normalLabel")
     if code != "pass_candidate_held" and not (code == "low_confidence" and good and judged.get("prediction") == good):
         return None
     reason = policy.get("noCutoffReason")
-    return reason if reason in NEVER_OPENS else None
+    return reason if isinstance(reason, str) and reason in NEVER_OPENS else None
 
 
 def reason_message(code, assignment=None, judged=None):

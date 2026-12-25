@@ -342,8 +342,9 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                 pass
         entries[0]["typicalUse"] = ("양품 사진과 다른 부분을 찾습니다. 서버의 GPU 메모리가 6GiB 이상이면 "
                                     "더 큰 특징 추출 모델을 사용합니다.")
+    search_refusal = None
     if task == "classification":
-        from . import scratch_recipe
+        from . import automatic_training, scratch_recipe
         scratch = scratch_recipe.choice(request, project, state)
         for entry in entries:
             if entry["model"] in scratch_recipe.MODELS and scratch:
@@ -367,7 +368,8 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                             codeLicence=dict(status="approved", name="Apache-2.0 / BSD-3-Clause",
                                              source="https://github.com/scikit-learn/scikit-learn/blob/main/COPYING"),
                             weightLicence=dict(status="approved", name="Apache-2.0", source=SOURCES["resnet18.a1_in1k"])))
-    return dict(task=task, default=default, models=entries)
+        _, search_refusal = automatic_training.picked(request, project, state, search_choices(project, state), 2)
+    return dict(task=task, default=default, models=entries, searchRefusal=search_refusal)
 
 
 def invalid(message):
@@ -653,7 +655,8 @@ def compare(request, project, models, split=None, policy_snapshot=None):
     # Read once: every model is scored under the same region, also when it changes during the comparison.
     region = settings.get(inspection_region.KEY) if regional else None
     for model in models:
-        routes._model(request, project, model)
+        # Only the search itself scores the validation photos, for a candidate that is no model yet.
+        routes._model(request, project, model, **({"to_compare": True} if split == "val" else {}))
         job = store.job_entry(project, model)
         digest = job.get("manifestDigest")
         if not digest:
@@ -1121,6 +1124,27 @@ class Search(BaseModel):
     confirmations: list[Literal["pretrained_required"]] = []
 
 
+def search_choices(project, state):
+    """Every candidate the server can choose for a search, in the order it takes them."""
+    task = project["task"]
+    models = [m for m in MODELS[task] if task != "anomaly" or available(m)]
+    if task == "detection":
+        labels = [b for p in state["photos"].values() if p.get("reviewed") for b in p.get("boxes", [])]
+        if labels and all(b.get("rotated") for b in labels):
+            models.append("oriented_yolox_tiny")
+    return [Advanced(model=m, inputSize=s) for s in SIZES[task] for m in models]
+
+
+def _server_choice(request, project, budget):
+    from . import automatic_training, store
+
+    state = store.read_state(project)
+    chosen, refused = automatic_training.picked(request, project, state, search_choices(project, state), budget)
+    if refused:
+        invalid(refused)
+    return chosen
+
+
 @router.post(
     "/projects/{project_id}/training/search", status_code=202, responses=output.json_response(output.JobResponse, 202),
     openapi_extra=policy("compute", Search)
@@ -1133,20 +1157,7 @@ async def search_models(project_id: str, request: Request, body: Search):
     task = project["task"]
     if task in ("text_reading", "image_enhancement"):
         invalid("이 과제는 후보 탐색을 지원하지 않습니다.")
-    available_models = [m for m in MODELS[task] if task != "anomaly" or available(m)]
-    if task=="detection" and body.candidates is None:
-        photos = store.read_state(project)["photos"].values()
-        labels = [b for p in photos if p.get("reviewed") for b in p.get("boxes",[])]
-        if labels and all(b.get("rotated") for b in labels):
-            available_models.append("oriented_yolox_tiny")
-    candidates = (
-        body.candidates
-        or [
-            Advanced(model=m, inputSize=s)
-            for s in SIZES[task]
-            for m in available_models
-        ][: body.maxRuns]
-    )
+    candidates = body.candidates or await run_in_threadpool(_server_choice, request, project, body.maxRuns)
     if len(candidates) < 2:
         invalid("서버에 비교할 수 있는 후보가 두 개 이상 필요합니다.")
     if any(
@@ -1509,7 +1520,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             continue
         if (
             entry.get("last_state") != "done"
-            and routes._training_view(request, project, model)["state"] != "done"
+            and routes._job_state_view(request, project, model, entry)["state"] != "done"
         ):
             continue
         folder = trusted_job_dir(model, project_models_dir=project["models_dir"])

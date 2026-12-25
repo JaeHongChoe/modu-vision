@@ -1,6 +1,14 @@
 import { expect, test, type Route } from '@playwright/test';
 import { colourImage, partImage } from './images';
-import { api, call, confirmScratchStart, pickStrength, trainFast, upload } from './site-helpers';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  pickStrength,
+  shot,
+  trainFast,
+  upload,
+} from './site-helpers';
 
 // 약 20 GiB를 확보해야 하는 서버를 가정한다. 브라우저의 조회 응답만 바꾼다.
 const storage = (route: Route) =>
@@ -348,6 +356,42 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
     await expect(candidate).not.toContainText('놓친 불량');
   }
 });
+
+for (const [width, height] of [
+  [1366, 768],
+  [1920, 1080],
+] as const)
+  test(`서버가 고르는 후보가 모두 파일 없이 시작하면 누르기 전에 까닭과 할 일을 알린다 (${width})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const id = await classification('서버가 고르는 후보', 20);
+    const { default: first, searchRefusal } = await api<{ default: string; searchRefusal: string }>(
+      `/projects/${id}/training/catalogue`,
+    );
+    test.skip(first !== 'frozen_resnet18', '빠른 분류의 파일이 있는 서버에서만 나오는 안내다');
+    test.skip(!searchRefusal, '분류 경량형의 파일도 있는 서버에서는 후보를 고른다');
+    await page.goto(`/p/${id}/train/advanced/search`);
+    const main = page.getByRole('region', { name: '후보 시험' });
+    await expect(main).toContainText('서버가 고르는 후보로는 시작할 수 없습니다.');
+    await expect(main).toContainText(searchRefusal);
+    await expect(main.getByText('시작하기 전에: 학습 횟수')).toHaveCount(0);
+    const start = main.getByRole('button', { name: '후보 시험 시작' });
+    await expect(start).toBeDisabled();
+    await shot(page, `search-refused-${width}`);
+    // 화면이 묻지 않아도 서버의 답은 같다
+    const refused = await call<{ message: string }>(`/projects/${id}/training/search`, {
+      method: 'POST',
+      json: { maxRuns: 2 },
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body.message).toBe(searchRefusal);
+    // 사람이 지정한 후보는 사람의 선택이다
+    await main.getByRole('radio', { name: '직접 지정' }).check({ force: true });
+    await expect(main).not.toContainText('서버가 고르는 후보로는 시작할 수 없습니다.');
+    await expect(main.getByText('시작하기 전에: 학습 횟수')).toBeVisible();
+    await expect(start).toBeEnabled();
+  });
 
 test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 곧바로 요청하지 않는다', async ({
   page,

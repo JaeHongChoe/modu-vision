@@ -475,4 +475,54 @@ A model without a cutoff has a threshold of 100%. A photo it calls good with a c
 
 ### Runs of the fourth round
 
-The table is filled in when the runs are read.
+"Server" is the development server, "hosted" the hosted lane. Nothing ran on the Mac. After a run only the things named in its row or below changed.
+
+| What | Lane | Result |
+| --- | --- | --- |
+| Ten backend files: day-one routing, report cover, training rounds, finished model, review share, hold reasons across paths, one verdict at every exit, reports, carried inspections, line timing | server | 542 passed, 31 expected failures |
+| Training journeys with the fast classifier's file: `test_automatic_training`, `test_sample_project`, `test_automatic_training_restart`, `test_training_rounds_engine` | server | 30 passed |
+| `test_v2_training_options`, `test_quality_default_classifier` | server | 50 passed |
+| 19 backend files of the changed parts | hosted, 51756769859 | 667 passed, 17 skipped |
+| Trainings on the processor engine, five files | hosted, 51768807330 | 43 passed, 3 skipped |
+| Types, lint, format, unit tests of the web part | server | clean; 253 files, 2,365 tests passed |
+| Types, lint, unit tests, build | hosted, 51758336212 and 51787178253 | passed |
+| 16 browser files with the stand-in backend | hosted, 51759878122 | 176 passed |
+| `training-failure-wording`, `training-state` with the stand-in backend | server | 10 passed |
+| `training-facts`, `training-rounds` against a real server, with the fast classifier's file | server | 10 passed; `training-facts` again after the last change of the page: 6 passed; its two cases of the reasons again, after they were extended to three more pages: 2 passed |
+| `training-facts` and the sample case without any file | server | 5 passed, 1 skipped; 1 passed |
+| 20 browser files against a real server | hosted, 51762449926 | 72 passed, 1 skipped, 7 failed: see below, all repaired |
+| 41 browser files that start a training | hosted, 51778456992 | 162 passed, 2 skipped, 2 failed: see below, both repaired |
+| `operation`, `synthetic` after the repair | hosted, 51785449218 | 7 passed |
+| `training-facts` as it is now | hosted, 51787614964 | 6 passed |
+| Five browser files against a team server | hosted, 51783292691 | 21 passed, 1 skipped |
+
+The whole backend suite did not run.
+
+**Nine browser cases failed on the hosted lane, and none of them is on the list of known failures.** They are cases of the tests, not of the product, and each is repaired in a commit of its own cause:
+
+- `training`, `progress-time`, `operation` and two cases of `status-reads` counted on two automatic candidates, or on 빠르게, on a server that has only the file of the fast classifier. R283 plans one there. They now name their project with "(여러 후보)", the mark this round introduced for such cases, and their expectations are unchanged. A third case of `status-reads` accepts the button 새 학습 시작 without a strength.
+- `sf-train` and `synthetic` trained one round and got no model. This comes from the second round of this branch, and I had not run the two files then. The server names the reason `NothingLearned` for `synthetic`. They train 5 rounds on 320 photos and 30 rounds now; `synthetic` passed ten of ten on the server.
+- `journey` (불량 위치 검출) failed by chance since the third round. The split of its 12 photos follows their random ids. With some splits two candidates are compared, and the comparison drops a detector that learned nothing, as the product should. The browser server left this check out only at the end of a training, and now also in the comparison. The case passed five of five after that.
+
+**All nine passed again on the hosted lane after the repairs.** Run 51778456992 has seven of the repairs in its tree, and those seven cases passed there. Its two failures are the last two cases, in `operation` and `synthetic`; they passed in run 51785449218.
+
+### Pages looked at
+
+Each at 1366x768 and at 1920x1080. The pictures are on the server under `captures/fx-rounds-1-round-four`; those of a server without any file are in its folder `nothing`.
+
+- 학습 시작 with one candidate because the others have no file, for two and three labels and for the sample; the same page without any file (R283, S478, S485).
+- 후보 시험 after one candidate, with both reasons (S479).
+- 결과 확인 with 근거 보기 open, 운영 모델 지정 closed and with its details open, one photo in 재검, and the first page of 모델 결과 보고서; each for three labels and for a model from nothing (S478).
+- 설정 with its sentence on 자동 합격, 다시 학습 with one candidate, and the first page of 현장 검사 보고서; each for three labels and for a model from nothing (S478, R283).
+- 학습에 실패했습니다, 할 일 보기 in 학습 기록, and 오늘; each for an administrator and for a member (S484).
+- 고급 학습 with three rounds typed (S485).
+
+The look found three things. The start notice still said "끝나기 쉬우므로", and the first card of the result page gave another reason while the forecast was loading; both are repaired. The sentence for a single candidate was below the edge of the first picture at 1366x768, so it was taken again at its place. The pictures of the start without any file, for two and three labels, are older than the word "끝날 수 있으므로"; the new word was looked at on the start page of the sample. The decision record was not looked at; it takes its sentence from the same place as the photo in 재검, and tests assert it.
+
+### What is left
+
+- The sentence of S479 and the sentence for the update notes are proposals.
+- R285 ("2 b") and R286 (a third label added to a model of two labels) are on the coordinator's lists.
+- The advice to use 빠른 분류 was not followed to an open pass in one run; that takes more verified defects than a test has.
+
+No process of mine is left on the server or on the Mac.

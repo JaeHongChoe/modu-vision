@@ -3771,6 +3771,7 @@ export const training = {
   searchStart: '후보 시험 시작',
   searchStarting: '시작하는 중…',
   searchFailed: '후보 시험을 시작하지 못했습니다.',
+  searchRefused: '서버가 고르는 후보로는 시작할 수 없습니다.',
   searchRunning: '후보 시험 진행 중',
   searchStopping: '후보 시험을 중지하는 중',
   searchDone: '후보 시험을 마쳤습니다',

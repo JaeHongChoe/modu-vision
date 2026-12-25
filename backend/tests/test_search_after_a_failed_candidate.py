@@ -30,7 +30,7 @@ def run(server, monkeypatch, *ends, automatic=True):  # noqa: F811
         started.append(child)
         from backend.api.v2 import photo_pages
         state = {"jobs": {}}
-        store.add_job(state, child, "training", searchId=jid)
+        store.add_job(state, child, "training", **{k: v for k, v in kwargs.items() if k in ("searchId", "comparison")})
         photo_pages.insert_jobs(db, state["jobs"])
         return dict(inputReference="photos")
 
@@ -56,6 +56,7 @@ def run(server, monkeypatch, *ends, automatic=True):  # noqa: F811
         child = store.job_entry(project, row["jobId"]) if row["jobId"] else {}
         dropped = bool(row.get("validation") and row["state"] == "failed")
         assert child.get("learnedNothing", False) is dropped
+        assert "comparison" not in child or row["state"] != "done"  # the answer makes it a model (R322)
         if dropped:
             assert (child["last_state"], child["error"]) == ("failed", row["error"])
     chosen = entry.get("selectedModelId")
