@@ -520,16 +520,17 @@ def standing(db, pixels, name, *, trial, sorting, fingerprint=None, own=None, de
              line=None, catalogue=None):
     """What the people who decided this photo currently say (``_standing``). Where nothing of it stands against a pass, a
     reject of the same picture in a deleted inspection does (``deleted_reject``): its ``row`` names no inspection, and
-    nothing is repeated from it. ``catalogue``: the settings for that question, where ``state`` is not given."""
+    nothing is repeated from it. ``catalogue``: the settings for that question, and for whether a second person's reject still
+    counts on a photo of this picture (``second_rejects``), where ``state`` is not given."""
     word = _standing(db, pixels, name, trial=trial, sorting=sorting, fingerprint=fingerprint, own=own, deleted=deleted,
-                     exclude=exclude, state=state, line=line)
+                     exclude=exclude, state=state, line=line, catalogue=state or catalogue)
     if not sorting and not verdicts.against_pass(word) and deleted_reject(db, pixels, deleted, state or catalogue):
         return dict(kind="reject", row=dict(run=None, pid=None, decision="NG", sorting=0, seq=0, reject=True, disputed=False),
                     decision="NG", reason=DELETED_REJECT)
     return word
 
 
-def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, exclude, state, line):
+def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, exclude, state, line, catalogue):
     """What the people who decided this photo currently say, in the inspections that are there.
 
     ``kind`` is ``carry`` (everyone agrees and ``row`` decided the same evidence), ``reject`` (a reject
@@ -545,6 +546,7 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
     pixels where a person's reject stands, or that a person's action left waiting for a person
     (``line_words``), weighs the same wherever the picture is inspected or sent again; its ``row`` names no
     inspection (``run`` None).
+    A pass whose second person's reject still counts (``second_rejects``) is one that two people disagree about.
     """
     checking = state is not None and (review_claims.checking(state) or bool(state.get("reviewResults")))
 
@@ -572,6 +574,8 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
         # it no longer waits for its second person.
         if not item["disputed"] and waits(item):
             item.update(waiting=True, disputed=True, weighs=item["weighs"] or not item["sorting"])
+        elif not item["disputed"] and second_rejects(db, item, catalogue):
+            item.update(disputed=True, weighs=True)
     relevant = [r for r in same if r["weighs"] or peer(r)]
     said = {(r["decision"], r["reject"]) for r in relevant}
     rejects = [r for r in relevant if r["reject"]]
@@ -631,9 +635,20 @@ def _counts(db, item, state):
     return record is not None and not decision_records.unsupported(record, state or {})
 
 
+def second_rejects(db, item, state):
+    """Does the reject of a second person still count on this photo, which the first person passes since
+    (``decision_records.reject_agreed``, the question that its own verdict asks)? The ledger's row of the photo (``_row``) says
+    the pass alone: the catalogue keeps the answer. No other photo of the picture is a pass then either, whoever gave it."""
+    if item["decision"] != "OK" or item["trial"] or item["sorting"] or not (state or {}).get("reviewResults"):
+        return False
+    row = db.execute("select body from mes.decisions where id=?", (f"{item['run']}-{item['pid']}",)).fetchone()
+    record = record_recovery.readable(row[0]) if row else None
+    return record is not None and decision_records.reject_agreed(record, state)
+
+
 def unconfirmed(db, state, run, pid):
-    """Does the person's pass on this inspected photo still wait for its second person, or does a kept answer of one hold it
-    (with the check off as well, ``decision_records.held_by_answer``)?"""
+    """Does the person's pass on this inspected photo still wait for its second person, or, with the check off as well, does
+    an answer that nobody can read hold it (``decision_records.unclear_answer``)?"""
     row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
     try:
         record = json.loads(row[0]) if row else None
@@ -643,7 +658,7 @@ def unconfirmed(db, state, run, pid):
         return False
     if review_claims.checking(state):
         return decision_records.current_check(record, state) in ("pending", "unmatched")
-    return decision_records.held_by_answer(record, state) is not None
+    return decision_records.unclear_answer(record, state) is not None
 
 
 def _catalogue(project):

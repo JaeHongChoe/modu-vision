@@ -807,8 +807,9 @@ def unified_bundles(rows):
 
 
 def changed_at(history, fallback=None):
-    """When the last readable history entry was made; an entry an earlier version left unreadable says nothing."""
-    times = [entry["at"] for entry in history or () if isinstance(entry, dict) and isinstance(entry.get("at"), str)
+    """When the last readable history entry was made; an entry an earlier version left unreadable says nothing, nor does a
+    history that is no list."""
+    times = [entry["at"] for entry in (history if isinstance(history, list) else ()) if isinstance(entry, dict) and isinstance(entry.get("at"), str)
              and entry["at"]]
     return times[-1] if times else fallback
 

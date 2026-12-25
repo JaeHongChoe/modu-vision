@@ -407,5 +407,5 @@ def test_which_word_the_second_person_agreed_with(plant, setting):
         assert history_entries.legible(other)
         write(plant.project, run, other)
         state = cases.seen(plant, run)[3:]
-        assert state == cases.ALONE[int(bool(setting))], state
-        assert cases.confirmed(plant, run) == int(not setting)
+        assert state == cases.ALONE[1], state   # R239: with the check off as with it on
+        assert cases.confirmed(plant, run) == 0

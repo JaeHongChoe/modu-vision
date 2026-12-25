@@ -10,7 +10,7 @@ import pytest
 from backend.api.v2 import decision_records, field_evidence, inspection, model_binding, routes, store
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import photo, run_id
-from backend.tests.test_crosscheck_verdict import terminal
+from backend.tests.test_crosscheck_verdict import decide, terminal
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
 from backend.tests.test_field_evidence import config
 from backend.tests.test_line_answers_2026_12_22 import sender  # noqa: F401  (fixture)
@@ -290,6 +290,53 @@ def test_the_same_on_the_line(sender, monkeypatch, change, word):   # noqa: F811
     unproven = int(change != SAME)
     assert {name: now[name] - before[name] for name in COUNTS} == (
         gives(observedPassMiss=1, missed=unproven) if word == "NG" else gives(confirmedGood=1 - unproven))
+
+
+def in_a_folder(api, base):
+    sent = api.post(base + "/models/model/inspections/upload", files=[("files", ("part.png", png(dot=7), "image/png"))])
+    run = base + "/inspections/" + sent.raise_for_status().json()["id"]
+    return run, terminal(api, run)
+
+
+def repeats_a_reject(api, base, project, monkeypatch, judge):
+    """The model calls a picture bad and a person rejects it; then it calls the same picture good (``judge``). A decision is
+    repeated for the same evidence only: the fingerprint of the evidence is made the same by hand for all of them."""
+    judged = inspection.carry.evidence
+    monkeypatch.setattr(inspection.carry, "evidence", lambda *args: dict(judged(*args), fingerprint="same"))
+    judging(monkeypatch, project, BAD)
+    run, summary = in_a_folder(api, base)
+    decide(api, run, summary, 1, "NG", 0, override=True).raise_for_status()
+    judging(monkeypatch, project, GOOD["classification"])
+    return judge()
+
+
+def is_observed(project, identifier, reject):
+    """The part was rejected without a look, because a person had rejected the same evidence. When a person rejects this record
+    too, the model has missed it: observed, and never in the number of the sample as well."""
+    record = recorded(project, dict(decisionId=identifier))
+    given = record["fieldAssignment"]
+    assert (record["verdict"], bool(record["carriedDecision"]), record["modelWouldPass"]) == ("불합격", True, True), record["reasons"]
+    assert (given["stream"], given["wouldPass"], given["automaticPass"], given["passWithheld"]) == ("unsampled", True, False, True)
+    before = counted(project, record)
+    reject().raise_for_status()
+    now = counted(project, record)
+    assert {name: now[name] - before[name] for name in COUNTS} == gives(observedPassMiss=1)
+
+
+def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_on_the_line(sender, monkeypatch):   # noqa: F811
+    api, base, project, infer, _ = sender
+    answer = repeats_a_reject(api, base, project, monkeypatch,
+                              lambda: infer("again", data=png(dot=7)).raise_for_status().json())
+    is_observed(project, answer["decisionId"], lambda: api.put(
+        base + f"/line-decisions/{answer['decisionId']}/confirmation", json=dict(revision=0, verdict="NG")))
+
+
+def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_in_a_folder(plant, monkeypatch):   # noqa: F811
+    api = plant.manager
+    open_rule(plant)
+    run, summary = repeats_a_reject(api, plant.base, plant.project, monkeypatch, lambda: in_a_folder(api, plant.base))
+    is_observed(plant.project, run_id(run) + "-1",
+                lambda: decide(api, run, summary, 1, "NG", photo(api, run)["decisionRevision"]))
 
 
 # ---------------------------------------------------------------- the readers

@@ -15,11 +15,16 @@ from backend.api.v2 import (
     review_claims, store, verdicts,
 )
 from backend.tests import test_crosscheck_verdict as stand
+from backend.tests import test_history_entries_2026_12_24 as stories
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_earlier_records_2026_12_24 import FILES, PASS, REVIEW, corpus, inspected, is_line, state_of
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
+from backend.tests.test_record_recovery_2026_12_23 import damage_live, key as key_of, stored
+from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+from backend.tests.test_settled_agreement_2026_12_23 import everything_answers, plant  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent, second_person
 
 OFF, ON = 0, 100
@@ -316,3 +321,58 @@ def test_the_same_picture_elsewhere_is_told_the_same(case):
     on = waits()
     percent(case.api, case.base, OFF)
     assert waits() == on == (True, "conflict", True)
+
+
+# ------------------------------------------------------------------ how far it reaches, and records of another form
+
+@pytest.mark.parametrize("check", (OFF, ON))
+def test_an_agreement_that_matches_its_decision_is_a_pass_with_one_confirmed_good(plant, check):  # noqa: F811
+    """The other side of the rule: the second person's kept answer names the first person of the history."""
+    stories.counts_as_evidence(plant)
+    percent(plant.manager, plant.base, ON)
+    run = stories.inspected(plant, ("first", "OK"), ("second", "OK"))
+    answer, = store.metadata(plant.project)[0]["reviewResults"].values()
+    assert (answer["action"], answer["firstReviewer"]) == ("agree", stored(plant.project, key_of(run))["overrideHistory"][-1]["actor"])
+    percent(plant.manager, plant.base, check)
+    assert stories.seen(plant, run)[3:] == stories.ALONE[0]
+    assert stories.confirmed(plant, run) == 1
+
+
+def answers_and_holds(plant, run, good):
+    """With the check off and on: every list answers, the damaged photo is a re-check, and the one beside it is still a pass."""
+    for check in (OFF, ON, OFF):
+        percent(plant.manager, plant.base, check)
+        assert everything_answers(plant, summed=False) == check
+        said = [plant.manager.get(one + "/photos").raise_for_status().json()["items"][0]["decision"] for one in (run, good)]
+        assert said == ["REVIEW", "OK"], (check, said)
+
+
+def two_answered(plant):
+    percent(plant.manager, plant.base, ON)
+    return [stories.inspected(plant, ("first", "OK"), ("second", "OK")) for _ in range(2)]
+
+
+def in_the_work_list(plant, run):
+    return [row for row in plant.second.get(plant.base + "/review").raise_for_status().json()["items"] if str(row["id"]).endswith(key_of(run))]
+
+
+def test_a_row_that_only_sqlite_can_read_stops_no_list(plant):  # noqa: F811
+    """A trailing comma, in the row of a photo with a second person's answer: the work list read the whole record as JSON and
+    failed for the project. The next start writes the row again from the inspection, where both people's words are whole."""
+    run, good = two_answered(plant)
+    damage_live(plant.project, key_of(run))
+    answers_and_holds(plant, run, good)
+    _restart(plant.project, service=True)
+    assert everything_answers(plant) == OFF
+    assert [stories.seen(plant, one)[3:5] for one in (run, good)] == [(PASS, "OK")] * 2
+
+
+def test_a_history_that_is_a_number_stops_no_reading(plant):  # noqa: F811
+    """In the record of a photo with a second person's answer. Nobody can read such a history: the photo waits for a person."""
+    run, good = two_answered(plant)
+    row = dict(stored(plant.project, key_of(run)), overrideHistory=7)
+    write(plant.project, run, row)
+    state = with_check(store.metadata(plant.project)[0], OFF)
+    assert not decision_records.reject_agreed(row, state) and decision_records.show_verdict(dict(row), state)["verdict"] == REVIEW
+    answers_and_holds(plant, run, good)
+    assert in_the_work_list(plant, run) and not in_the_work_list(plant, good)

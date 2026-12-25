@@ -852,8 +852,9 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             db.rollback()
             line_commissioning.record(db, item, commissioning)
             return
-        if passed and item["verdict"] == "재검" and not item["fieldAssignment"].get("automaticPass"):
-            # One of the holds above took the pass back: a defect found in the part is a miss of it (``withheld``).
+        if passed and item["verdict"] != "합격" and not item["fieldAssignment"].get("automaticPass"):
+            # The model passed it, and the answer is none: a hold above took the pass back (재검), or the answer repeats a
+            # person's reject of the same picture (불합격). A defect found in the part is a miss of that pass (``withheld``).
             item["fieldAssignment"]["passWithheld"] = True
         stored, later = item, {}
         carries = bool(original and item.get("carriedDecision") and item["verdict"] == "합격")
