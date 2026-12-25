@@ -143,8 +143,10 @@ def plant(team, tmp_path_factory, monkeypatch, caplog):  # noqa: F811
 
 
 def settings_are(part, body):
-    """As damage leaves them: without the triggers and indexes of the table, which would refuse this content."""
-    with closing(sqlite3.connect(part.settings)) as db, db:
+    """As damage leaves them: without the triggers and indexes of the table, which would refuse this content. In one
+    transaction: a running server that opens the settings between two of these steps makes the triggers again."""
+    with closing(sqlite3.connect(part.settings, timeout=30)) as db, db:
+        db.execute("begin immediate")
         for kind, name in db.execute("""select type,name from sqlite_master where tbl_name='meta' and sql is not null
                                         and type in ('trigger','index')""").fetchall():
             db.execute(f'drop {kind} "{name}"')

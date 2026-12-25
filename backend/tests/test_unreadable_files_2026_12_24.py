@@ -340,8 +340,9 @@ def ledger_of(part):
 
 def damaged_ledger(part):
     """Its pages are other bytes. The heading stays, so that it opens.
-    It is given back with one rename. Written over in place it is empty for a moment: a running server that opens it then
-    finds a valid ledger without tables, lays them out, and may start the project without the list of its copied files."""
+    It is given back in the same file, which is never empty meanwhile. A running server that opens an empty one finds a valid
+    ledger without tables, lays them out, and may start the project without the list of its copied files. And a live
+    inspection keeps the file open: after a rename it would still read the damaged one, and stop at its next photo."""
     file = ledger_of(part)
     with closing(sqlite3.connect(file)) as db:
         db.execute("pragma wal_checkpoint(truncate)")
@@ -353,9 +354,9 @@ def damaged_ledger(part):
     def back():
         for more in file.parent.glob(file.name + "-*"):
             more.unlink()
-        beside = file.with_name(".kept-ledger")
-        beside.write_bytes(kept)
-        os.replace(beside, file)
+        with file.open("r+b") as out:
+            out.write(kept)
+            out.truncate()
     return back
 
 
