@@ -270,6 +270,7 @@ function Body({
   const filesWarning =
     preview.warning === 'evaluation_other_files' ||
     preview.warning === 'evaluation_files_unrecorded';
+  const filesQuiet = files?.status === 'noted' || Boolean(files?.reevaluatedAt);
   // 검사할 수 없는 모델은 서버가 지정을 거절한다. 다른 경고 대신 그 이유를 말한다 (사전 학습 승인은 아래에서 따로 말한다).
   const refusal =
     !preview.pretrainedRequired && preview.inspectionRefusal
@@ -591,9 +592,7 @@ function Body({
       )}
       {files && !filesWarning && !filesChanged && !changedFilesBesideWarning(preview) && (
         <p
-          className={
-            files.status === 'noted' || files.reevaluatedAt ? 'small muted' : 'small candidate-risk'
-          }
+          className={filesQuiet ? 'small muted' : 'small candidate-risk'}
           role="note"
           data-testid="designation-evaluation-files"
         >
