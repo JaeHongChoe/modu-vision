@@ -114,6 +114,15 @@ export const shortcuts = {
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '한 장씩 확인 닫기'],
     ] as readonly KeyRow[],
+  /** 검사 이력에 해석할 수 없는 항목이 있어 불합격만 저장되는 사진 */
+  reviewRejectOnly: (overlay: boolean): readonly KeyRow[] =>
+    [
+      ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
+      ['F', '불합격으로 확정'],
+      ['F', CONFIRM_RULE],
+      ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
+      ['Esc', '한 장씩 확인 닫기'],
+    ] as readonly KeyRow[],
   reviewSorting: (digits: string | null, overlay: boolean): readonly KeyRow[] => [
     ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
     ...(digits ? [[digits, '종류로 확정'] as const, [digits, CONFIRM_RULE] as const] : []),

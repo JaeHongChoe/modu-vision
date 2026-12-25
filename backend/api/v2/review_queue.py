@@ -1095,6 +1095,11 @@ def _act(project_id, request, body, *, take=False):
                 raise ApiV2Error(404,"not_found","검토 항목을 찾을 수 없습니다.")
             if owner == user and row["kind"] == "second" and body.action in ("agree", "disagree", "decide"):
                 body = second_opinion(project, state, user, row, body, blind_second_check(state))
+                if (body.action == "agree" and row.get("source") == "inspection" and not row.get("sorting")
+                        and row.get("decision") != "NG"):
+                    # No pass is stored on a photo with an action nobody can read, whoever sends it.
+                    with inspection.connection(inspection.context(request, row["run"])) as db:
+                        inspection.require_readable(db, int(row["photoId"]))
                 # Whether the first opinion was displayed to this person before theirs is stored with it. Everyone in a
                 # sorting inspection could read it, and a manager or an administrator before they took the check.
                 unaware = row.get("source") == "inspection" and not row.get("sorting") and access.unaware(

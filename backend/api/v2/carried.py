@@ -725,8 +725,9 @@ def index_rows(run, pid, name, details, out, trial):
     The one rule for the decision route, the return of a repeat and the reading after a start, a restore
     or an upgrade. A decision in dispute keeps its weight (marked); a decision that is held for a person
     is no decision that stands, except a re-check an undo left (a person's decision taken back, none confirmed
-    since) or one whose latest word cannot be shown (``record_recovery.BEHIND``): it weighs on the same picture as a
-    dispute (``HELD_WORD``) until a person decides the photo again;
+    since), one whose latest word cannot be shown (``record_recovery.BEHIND``) or one beside an action nobody can read
+    (``UNMATCHED``: it may have been a reject): it weighs on the same picture as a dispute (``HELD_WORD``) until a person
+    decides the photo again;
     a repeat is indexed as a copy of its original."""
     details = details or {}
     pixels, fingerprint = details.get("pixels"), details.get("fingerprint")
@@ -737,7 +738,8 @@ def index_rows(run, pid, name, details, out, trial):
                   int(bool(out.get("disputedSorting"))), fingerprint)], [(run, pid)], [])
     region = (([(run, pid, pixels, name, "NG", seq, int(bool(trial)), 0, fingerprint)], [(run, pid)])
               if out.get("regionDefect") else ([], []))
-    if out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND) and not out.get("regionDefect"):
+    if (out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND, record_recovery.UNMATCHED)
+            and not out.get("regionDefect")):
         return ([(run, pid, pixels, name, HELD_WORD, seq, int(bool(trial)), int(bool(out.get("sorting"))),
                   fingerprint)], [(run, pid)], [])
     if out.get("decision") is None or out.get("needsReview"):

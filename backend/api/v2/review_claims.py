@@ -326,17 +326,21 @@ UNCONFIRMED = ("pending", "unmatched")
 
 
 def unconfirmed_passes(db, state, run_id, photo_ids=None):
-    """The photos of a run whose pass waits for its second person, or whose record cannot be read (with the check off as
-    well)."""
+    """The photos of a run whose pass waits for its second person, or whose record or history cannot be read (with the
+    check off as well, and a pass of the model too)."""
+    from .photo_history import unreadable
+
+    tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+    odd = unreadable(db, photo_ids, tables) if "status_items" in tables else ()
+    held = {row[0] for row in db.execute("""select id from status_items where id in (select value from json_each(?))
+        and processed=1 and blocked=0 and pending=0 and bucket=json_quote('OK')""", (json.dumps(list(odd)),))} if odd else set()
     if not checking(state):
-        tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
-        return unreadable_records(db, run_id, photo_ids) | {pid for pid, decision in _unread_actions(db, tables, photo_ids)
-                                                            if decision == "OK"}
+        return unreadable_records(db, run_id, photo_ids) | held
     waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
-        return set()
+        return held
     marks = ",".join("?" * len(waiting))
-    return {row[0] for row in db.execute(f"select id from photos where decision='OK' and id in ({marks})", tuple(waiting))}
+    return held | {row[0] for row in db.execute(f"select id from photos where decision='OK' and id in ({marks})", tuple(waiting))}
 
 
 def hidden_checks(db, state, run_id, reader, photo_ids=None):
@@ -451,7 +455,7 @@ def _check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude
     if "decisions" not in tables:
         yield from unread
         return
-    odd = {pid for pid, _ in _unread_actions(db, tables, photo_ids)}
+    odd = _unread_actions(db, tables, photo_ids)
     unread += [(pid, "unmatched") for pid in odd]
     # J5: a pass on a photo whose history holds a manager's settlement is checked by who stands behind it, as the
     # decision record says (``decision_records.settled_check``); its exact revision is not asked about.
@@ -516,14 +520,14 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
 
 
 def _unread_actions(db, tables, photo_ids):
-    """``(photo, decision)`` where a decision stands that is no reject, with an action in the history that nobody can read
+    """The photos where a person's decision stands that is no reject, with an action in the history that nobody can read
     (``photo_history.unreadable``): nobody can say which decision a second person would have to confirm. A reject stays
     one without it."""
     from .photo_history import unreadable
 
     odd = unreadable(db, photo_ids, tables) if {"photos", "status_items"} <= tables else ()
-    return {tuple(row) for row in db.execute(
-        """select p.id, p.decision from photos p join status_items s on s.id=p.id
+    return {row[0] for row in db.execute(
+        """select p.id from photos p join status_items s on s.id=p.id
            where p.id in (select value from json_each(?)) and trim(p.decision)!='' and p.decision!='NG'
              and s.blocked=0 and s.pending=0 and s.processed=1 and s.bucket=json_quote(p.decision)""",
         (json.dumps(list(odd)),))} if odd else set()

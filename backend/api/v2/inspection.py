@@ -1888,6 +1888,10 @@ def attach_undo_records(db, request, jid, items):
     user = actor(request)
     state = getattr(request.state, "inspection_check_state", None) or {}
     own, unread = [], photo_history.unreadable(db, [item["id"] for item in items])
+    if unread and json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting":
+        for item in items:
+            if item["id"] in unread:
+                item["rejectOnly"] = True
     for item in items:
         if item.get("decision") is None or item["id"] in unread:   # an undo there is refused (``change_decision``)
             item["undoRecords"] = None
@@ -2705,7 +2709,10 @@ def unmatched_pass(db, project, jid, spec, pid):
     return record is not None and decision_records.unmatched(record, store.metadata(project)[0])
 
 
-def refuse_unreadable():
+def require_readable(db, pid):
+    """Before anything but a reject is stored on a photo (``photo_history.unreadable``)."""
+    if not photo_history.unreadable(db, [pid]):
+        return
     raise ApiV2Error(409, "record_unmatched", "이 사진의 판정 기록에 해석할 수 없는 항목이 있어 합격 판정과 되돌리기, 이견 정리를 "
                                               "저장할 수 없습니다. 불합격 판정만 저장할 수 있습니다.")
 
@@ -2740,7 +2747,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         unread = pid in photo_history.unreadable(db, [pid])
         if unread and not stale and (decision is None or settlement is not None
                                      or decision != "NG" and spec.get("mode") != "sorting"):
-            refuse_unreadable()
+            require_readable(db, pid)
         if stale and not unread and disagreement and revision is not None and revision < current:
             # A second person disagrees with the decision they were shown, by its revision. An undo may have
             # brought that decision back after later rows (RV4-7): it is still the one to check while it stands.
@@ -2861,8 +2868,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         region = details["regions"][index]
         if region["evidenceHash"] != body.evidenceHash:
             raise ApiV2Error(409, "evidence_changed", "검사 영역이 변경되었습니다.")
-        if photo_history.unreadable(db, [pid]):
-            refuse_unreadable()
+        require_readable(db, pid)
         # A repeat whose original changed is taken back first, as before a decision.
         carried.require_not_queued(db, jid, pid)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
