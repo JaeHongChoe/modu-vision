@@ -3127,7 +3127,7 @@ def _predict(request: Request, project: dict, model_id: str, data: bytes, name: 
     from backend.engine.enhancement_runtime import LEARNED
     require_original_bytes(data)
     entry = require_model_kind(project, model_id)
-    if not policy_state:
+    if policy_state is None:
         policy_state = _photo_state(project, model_id, entry)
     spec = entry.get("enhancement")
     if spec:
@@ -3138,7 +3138,7 @@ def _predict(request: Request, project: dict, model_id: str, data: bytes, name: 
     model_input, region = inspection_region.prepare(project, data, policy_state)
     result = inspection_region.finish(_predict_model(request, project, model_id, model_input, name, policy_state=policy_state, runtime=runtime), region)
     if (project["task"] == "classification" and not result.get("processingError")
-            and policy_state.get("normalLabelRequired")):
+            and (policy_state or store.metadata(project)[0]).get("normalLabelRequired")):
         result.update(verdict="REVIEW", reason="normal_label_required", heldModelGood=False)
     if spec and not audit:
         result["enhancement"] = spec
