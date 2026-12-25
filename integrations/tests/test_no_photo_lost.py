@@ -120,13 +120,15 @@ def test_a_photo_no_part_can_claim_is_inspected_and_its_reject_is_told(tmp_path,
 
 
 @on_windows
-@pytest.mark.parametrize("stays", [False, True], ids=["let go", "held"])
-def test_a_photo_another_program_holds_costs_that_part_only(tmp_path, server, inspector, proven, monkeypatch, stays):
+@pytest.mark.parametrize("stays, armed_first", [(False, False), (True, False), (True, True)],
+                         ids=["let go", "held", "held, after armed.json was refused"])
+def test_a_photo_another_program_holds_costs_that_part_only(tmp_path, server, inspector, proven, monkeypatch, stays, armed_first):
     """The virus scanner or a backup reads the photo of part 1 at the moment it gets its name. The model passes
-    everything, and a stand-in proves every photo: whatever is no pass here is none because of the reader."""
+    everything, and a stand-in proves every photo: whatever is no pass here is none because of the reader. The gateway
+    may have found armed.json open as well a moment before, as it does when the collector reads it: it tries again."""
     camera, source = camera_at(tmp_path, delay=.004)
     inspect, health, results = inspector(), gateway.Health(None, "modbus-server"), []
-    reader = Reader(monkeypatch, tmp_path, stays)
+    reader = Reader(monkeypatch, tmp_path, stays, armed_first)
     end = threading.Event()
     worker = threading.Thread(target=camera.run, args=(end,), daemon=True)
 
@@ -157,7 +159,8 @@ def test_a_photo_another_program_holds_costs_that_part_only(tmp_path, server, in
         reader.close()
         end.set()
         worker.join(5)
-    assert reader.refused and results == ([3, 1] if stays else [1, 1])
+    assert reader.refused and results == ([3, 1] if stays else [1, 1]), (reader.refused, reader.others, results)
+    assert not armed_first or reader.others[0] == ".armed.json.tmp"
     [record] = [r for r in server.records if r["frame_part"] == "1"]
     apart = [path for path in reader.renamed if path.parent.name == "unattributed" and run_of(path.name)]
     if stays:   # nobody can say any more that it is of part 1: inspected apart, in its run

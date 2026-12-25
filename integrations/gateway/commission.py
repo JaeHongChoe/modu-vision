@@ -33,6 +33,7 @@ RENEW_SECONDS = 30
 CLOCK_CYCLES = 8
 CLOCK_TRIGGER = 60000
 STATUS_WAIT = 10  # the gateway and the collector write their status files about once a second
+LAST_WORD = 2   # for what the gateway says of a part that got no answer in time
 NOTICES_WAIT = 45  # broker log-in after a restart, and everything that still waits in the outbox
 # A reference part is photographed again when its answer says nothing about the part or the wiring: a recheck
 # because the camera clock check has to start over, or a notification the outbox could not publish in time.
@@ -190,9 +191,9 @@ class Run:
         stood = doctor.spool_trouble(info, self.ctx.config)
         if stood:
             return f"{stood} {why(reasons)}"
-        stored = doctor.store_trouble(info, self.ctx.config)
-        # Then the disk took the time, not the inspection server, the camera or the PLC.
-        return f"부품이 시간 안에 끝나지 못했습니다. {stored}" if stored else why(reasons)
+        took = doctor.time_trouble(info, self.ctx.config)
+        # Then the line PC took the time, not the inspection server or the camera.
+        return f"부품이 시간 안에 끝나지 못했습니다. {took}" if took else why(reasons)
 
     def health(self):
         return doctor._status_file(self.ctx.config.status_file, time.time) or {}
@@ -330,6 +331,18 @@ class Run:
                               f"게이트웨이 {info.get('lastResult')} / {info.get('lastError')}")
         return info
 
+    async def last_word(self, seq, earlier):
+        """What the gateway says of this part, whose time is over here, or None. ``earlier`` is the occurrence before it.
+        A gateway that stood closes the part when it goes on, a moment after this side has given up."""
+        until = time.monotonic() + LAST_WORD
+        while True:
+            info = self.health()
+            if info.get("lastPart") == seq and info.get("lastOccurrence") != earlier and info.get("lastReasons"):
+                return info
+            if time.monotonic() >= until:
+                return None
+            await asyncio.sleep(.05)
+
     async def received(self, seq):
         """What the PLC program says it took for this trigger: only then does the result count as delivered."""
         until = time.monotonic() + 5
@@ -409,10 +422,10 @@ class Run:
             frame = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 0],
                                     self.ctx.config.deadline + 1)
         except TimeoutError:
-            info = self.health()
-            if info.get("lastPart") != seq or info.get("lastOccurrence") == earlier or not info.get("lastReasons"):
+            info = await self.last_word(seq, earlier)
+            if info is None:
                 raise
-            # The gateway gave the part up without an answer for it: a heartbeat stood.
+            # The gateway gave the part up without an answer for it, or too late: a heartbeat or its cycle stood.
             sentence = self.explain(info)
             step.finish(sentence, elapsed(start), "fail")
             raise CheckFailed(sentence) from None
@@ -497,15 +510,15 @@ class Run:
             # A free-running camera would answer the held part before the restart; it restarts with the gateway.
             self.stopped = True
             await asyncio.to_thread(self.service, "collector", "stop")
+        earlier = self.health().get("lastOccurrence")
         start = await self.trigger(seq, 3 if restart else 2)
         try:
             busy = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 1],
                                    self.ctx.config.deadline)
         except TimeoutError:
-            info = self.health()
-            stored = info.get("lastPart") == seq and doctor.store_trouble(info, self.ctx.config)
+            took = doctor.time_trouble(await self.last_word(seq, earlier) or {}, self.ctx.config)
             raise CheckFailed("검사 중 상태(준비 1)가 되지 않아 이 항목을 시험하지 못했습니다. "
-                              + (stored or "게이트웨이는 부품을 디스크에 기록한 뒤에만 이 상태를 알립니다. 라인 PC의 디스크 상태와 스풀 "
+                              + (took or "게이트웨이는 부품을 디스크에 기록한 뒤에만 이 상태를 알립니다. 라인 PC의 디스크 상태와 스풀 "
                                            "폴더의 백신 검사 설정을 확인하십시오.")) from None
         if restart:
             await self.enter_commissioning()

@@ -556,10 +556,12 @@ def test_a_photo_without_a_part_carries_the_run_it_was_taken_in(line):
 class Reader:
     """Another program (a virus scanner, a backup) opens the photo while it still has its temporary name, in the folder
     ``where``. Windows refuses to rename or remove a file that is open like this. It lets go after the first refusal,
-    or with ``stays`` only when `close` is called."""
+    or with ``stays`` only when `close` is called. Only the refusal of a photo counts: that of another file, for instance
+    of armed.json while the collector reads it, neither lets the photo go nor keeps it from being held. With
+    ``armed_first`` the next armed.json is refused once, before any photo comes."""
 
-    def __init__(self, monkeypatch, where, stays):
-        self.held, self.refused, self.renamed = [], [], []
+    def __init__(self, monkeypatch, where, stays, armed_first=False):
+        self.held, self.refused, self.renamed, self.others = [], [], [], []
         write, replace = Path.write_bytes, os.replace
 
         def written(path, data):
@@ -569,10 +571,19 @@ class Reader:
             return count
 
         def rename(source, target):
+            nonlocal armed_first
             try:
-                replace(source, target)
+                if armed_first and Path(target).name == "armed.json":
+                    armed_first = False
+                    with open(target, "rb"):
+                        replace(source, target)
+                else:
+                    replace(source, target)
                 self.renamed.append(Path(target))
             except PermissionError:
+                if ".jpg" not in Path(source).name:
+                    self.others.append(Path(source).name)
+                    raise
                 self.refused.append(Path(source))
                 if not stays:
                     self.close()
@@ -733,6 +744,78 @@ def test_a_second_frame_nothing_can_mark_is_an_error_line_and_counted(line, monk
     assert json.loads((line / "status.json").read_text(encoding="utf-8"))["ambiguous_unmarked"] == 1
 
 
+@pytest.mark.parametrize("taken", [False, True], ids=["before the gateway took the photo", "after it"])
+@pytest.mark.parametrize("full", [False, True], ids=["not placed", "full disk"])
+def test_a_marker_that_cannot_be_written_is_told_when_nothing_else_says_it(line, monkeypatch, caplog, taken, full):
+    """A gateway that takes the photo after the second frame does not know that its evidence was there."""
+    if taken:
+        frames, part, source, collector = _one_photo_taken(line)
+    else:
+        frames = SpoolFrames(line)
+        source, collector = make(line, "hardware")
+        source.warm(time.monotonic() + .1)
+        handle_all(collector, source)
+        part = Part(1, "run-1-1", time.monotonic() + 5)
+        frames.arm(part)
+        source.shot(time.monotonic() + .03, label="first")
+        handle_all(collector, source)
+    place = collector.spool._place
+
+    def refused(armed, name, data):
+        if not name.endswith(".ambiguous"):
+            return place(armed, name, data)
+        if full:
+            raise OSError(errno.ENOSPC, "full")
+        return False
+
+    monkeypatch.setattr(collector.spool, "_place", refused)
+    source.shot(time.monotonic(), label="second")
+    with pytest.raises(OSError, match="full") if full else nullcontext():
+        handle_all(collector, source)
+    if not taken:
+        assert frames.take(part)[0] == b"frame-first"
+    told = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+    # Known limit (R256): that part is confirmed, but no longer in silence.
+    assert (frames.confirm(part), len(told), collector.spool.unmarked) == ((False, 0, 0) if taken else (True, 1, 1))
+    assert taken or "token=run-1-1" in told[0]
+
+
+def test_a_third_frame_is_no_error_when_the_second_one_is_marked(line, monkeypatch, caplog):
+    frames, part, source, collector = _one_photo_taken(line)
+    armed = collector.spool.armed()
+    assert collector.spool.ambiguous(armed)
+    (line / "run-1-1.source").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(Path, "unlink", _in_use("run-1-1.source", Path.unlink))
+    monkeypatch.setattr(collector.spool, "_place", lambda *args: False)
+    collector.spool.ambiguous(armed)
+    assert not collector.spool.unmarked and not [r for r in caplog.records if r.levelname == "ERROR"]
+    assert not frames.confirm(part)
+
+
+def test_the_evidence_is_taken_away_at_the_second_try_when_the_marker_fails(line, monkeypatch, caplog):
+    """Another program holds it for a moment only."""
+    frames, part, source, collector = _one_photo_taken(line)
+    monkeypatch.setattr(Path, "unlink", _in_use("run-1-1.source", Path.unlink, times=1))
+    monkeypatch.setattr(collector.spool, "_place", lambda *args: False)
+    assert collector.spool.ambiguous(collector.spool.armed())
+    assert not (line / "run-1-1.source").exists() and not frames.confirm(part)
+    assert not collector.spool.unmarked and not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+def _in_use(name, unlink, times=None):
+    """Path.unlink as Windows answers it while another program has the file ``name`` open."""
+    left = [times]
+
+    def refusing(path, *args, **kwargs):
+        if path.name == name and left[0] != 0:
+            left[0] = left[0] and left[0] - 1
+            error = PermissionError(13, "in use", str(path))
+            error.winerror = 32
+            raise error
+        return unlink(path, *args, **kwargs)
+    return refusing
+
+
 @pytest.mark.parametrize("number", [errno.ENOSPC, errno.EACCES], ids=["full disk", "missing rights"])
 def test_a_disk_that_refuses_the_photo_of_a_part_is_an_error_as_before(line, monkeypatch, number):
     """Only a file another program holds is dealt with like a part that closed."""
@@ -820,21 +903,28 @@ def test_free_run_waits_for_settle_and_a_steady_stream(line):
 
 
 def test_the_status_says_how_long_a_part_has_to_stay_before_a_free_running_camera(line, tmp_path):
+    before = time.monotonic()
     source, collector = make(line, "free", settle=.05, status_file=tmp_path / "collector.json")
 
     def told():
         collector.write_status(force=True)
         return json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["photoAfterSeconds"]
 
+    # The machine may stand between two lines of this test: the bound is what this very connection shows.
+    opened = collector.connection.opened
+    assert before <= opened <= time.monotonic()
     run_for(collector, .02)
     assert told() is None                        # no frame yet: this connection shows nothing
     start = time.monotonic()
-    for i in range(80):                          # the stream begins 0.2 s after it was opened
+    for i in range(1000):                        # the stream begins 0.2 s after this, and lasts 10 s
         source.shot(start + .2 + i * .01, label=f"f{i}")
     run_for(collector, .4)
     after = told()
-    assert .25 <= after < .45
-    at = arm(line, 11, "run-1-11")
+    # The first frame can have been on its way since the connection was opened, and the settle time comes on top. Never
+    # less than that (the status has whole milliseconds), and 0.02 s more at the most.
+    needed = .05 + start + .2 - opened
+    assert needed >= .25 and round(needed, 3) <= after <= needed + .02, (needed, after)
+    at = arm(line, 11, "run-1-11", deadline=after + 1)
     run_for(collector, after + .1)
     index = int((line / "run-1-11.jpg").read_bytes().decode().split("-f")[1])
     assert at + .05 <= start + .2 + index * .01 <= at + after + .02

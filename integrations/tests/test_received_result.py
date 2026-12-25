@@ -1138,3 +1138,23 @@ def test_the_manual_and_the_program_name_the_same_words():
     text = MANUAL.read_text(encoding="utf-8")
     assert re.search(r"\| 7 \| 받은 결과 \|", text) and re.search(r"\| 8 \| 프로그램 번호 \|", text)
     assert "CmdReceived := Decided;" in text and "CmdReceived := Eject" not in text
+
+
+def test_the_thread_of_the_records_survives_an_error_outside_a_store(tmp_path, monkeypatch, caplog):
+    """The system had no thread left for the report: the error is named, and the next part is stored."""
+    monkeypatch.setattr(Receipts, "RETRY", .02)
+    store = Receipts(tmp_path)
+
+    def none_left():
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(store, "_report_due", none_left)
+    first, second = (gateway.Part(seq, f"t-{seq}", time.monotonic() + 5, (seq, 1, seq)) for seq in (1, 2))
+    for part in (first, second):
+        part.written = [3]
+    assert store.end(first, 1) == "as_pass"   # a difference, which is reported
+    wait(lambda: store.failed == "RuntimeError")
+    assert store.thread.is_alive() and any("goes on after an error (RuntimeError" in r.getMessage() for r in caplog.records)
+    store.end(second, 3)
+    wait(store.stored)
+    wait(lambda: store.failed is None)
+    assert [(row["part"], row["received"]) for row in table(tmp_path)] == [(1, 1), (2, 3)]

@@ -288,7 +288,27 @@ def private_file(path, reader=GATEWAY):
 def require(value, label, **options):
     """label: what the path is, for the person who reads the refusal. Every caller names it."""
     if not protected(value, **options):
-        raise PermissionError(f"{label} 및 상위 폴더의 존재 여부, 소유자와 접근 권한을 확인하십시오.")
+        raise PermissionError(f"{label} 및 상위 폴더의 존재 여부, 소유자와 접근 권한을 확인하십시오. {_refused(value, **options)}")
+
+
+def _refused(value, *, reader=None, **options):
+    """Which path the rule refuses and why, as far as it can be told: the path itself or a folder above it."""
+    try:
+        path = local_path(value)
+    except ValueError:
+        return f"로컬 절대 경로가 아닙니다: {value}"
+    places = [path, *path.parents]
+    missing = next((place for place in reversed(places) if not os.path.lexists(place)), None)
+    if missing:
+        return f"없는 경로: {missing}"
+    try:
+        chain = _powershell(_ACL, MODU_ACL_PATH=str(path)) if reader else _path_chain(path)
+        for place, item in zip(places, chain):
+            if not (_safe(item, ancestor=True) if place != path else _safe(item, reader=reader, **options)):
+                return f"소유자 또는 접근 권한이 맞지 않는 경로: {place}"
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
+        pass
+    return f"권한을 읽지 못한 경로: {path}"
 
 
 def require_python():

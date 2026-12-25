@@ -167,7 +167,8 @@ class Spool:
         except PermissionError as error:
             if not sharing_error(error):
                 raise
-            LOG.warning("%s not placed, another program holds it (%s)", temporary.name, _number(error))
+            LOG.warning("%s not placed, another program holds it%s (%s)", temporary.name,
+                        " or this account may not change it" if error.winerror == 5 else "", _number(error))
         finally:
             if not placed:
                 try:
@@ -213,10 +214,11 @@ class Spool:
     def ambiguous(self, armed):
         """Mark a second frame for the token. Nothing is marked once the token was withdrawn.
 
-        What the gateway needs for a pass is taken away first: that needs no space and no lock, so the
-        part cannot pass while the marker is being written or when it cannot be written. Another program that
-        holds that file (Windows) keeps it there: then the marker alone has to say it. Returns True when the
-        marker is in place or that file is gone."""
+        What the gateway needs for a pass is taken away first: that needs no space and no lock. A gateway that has
+        taken the first photo by then misses it, so the part cannot pass, marker or not. One that takes the photo
+        only afterwards does not know that it was there: then the marker alone has to say it, as it has to when
+        another program holds that file (Windows). A marker that cannot be written is counted and told in both cases.
+        Returns True when the marker is in place or that file is gone."""
         if not self._still_armed(armed):
             return False
         marker, code = f"{armed.token}.{'code' if self.code_only else ''}ambiguous", self.folder / f"{armed.token}.cameracode"
@@ -236,6 +238,8 @@ class Spool:
                     raise
                 return False
 
+        photo = self.folder / f"{armed.token}.jpg"
+        early = not self.code_only and photo.exists()   # asked before: the gateway looks for the file, then takes the photo
         gone, placed = take_away(), False
         if gone and self.code_only:
             return True
@@ -244,7 +248,8 @@ class Spool:
         finally:
             if gone is False:
                 gone = take_away()
-            if gone is False and not placed and not (self.folder / marker).exists():   # an earlier frame may have marked it
+            silent = gone is False or gone and early
+            if silent and not placed and not (self.folder / marker).exists():   # an earlier frame may have marked it
                 self.unmarked += 1
                 LOG.error("part=%d token=%s has two frames and nothing says so: it may be confirmed with one of them",
                           armed.part, armed.token)

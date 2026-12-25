@@ -18,6 +18,7 @@ A failing seed prints its plan and what happened. `MODU_LINE_SEQUENCES=3000` is 
 `MODU_LINE_SEED=17` one.
 """
 import asyncio
+import contextlib
 from contextlib import contextmanager
 import hashlib
 import json
@@ -26,6 +27,7 @@ import os
 from pathlib import Path
 import pickle
 import random
+import shutil
 import signal
 import socket
 import sqlite3
@@ -35,6 +37,7 @@ import sys
 import tempfile
 import time
 import traceback
+from types import SimpleNamespace
 
 import pytest
 
@@ -42,7 +45,7 @@ HERE = Path(__file__).resolve().parent
 PRODUCTION = "production"
 PASS, REJECT, RECHECK = "합격", "불합격", "재검"
 SEQUENCES, BATCHES, TOGETHER = int(os.environ.get("MODU_LINE_SEQUENCES", 320)), 8, 10
-DISK, SLOW, MARKER, WRITES = range(4)  # bytes of the control file: what is broken in the gateway's process now
+DISK, SLOW, MARKER, WRITES, COMMIT = range(5)  # bytes of the control file: what is broken in the gateway's process now
 DEADLINE = .6                          # seconds for a part
 ON_THE_WAY = .002                      # seconds a photo of the triggered camera takes to arrive
 MARKERS = (None, ".ambiguous", ".untimed", ".source", ".jpg")
@@ -165,6 +168,28 @@ def _process(door, generation, folder, run):
             return real(path, *args, **more)
         return call
 
+    class Standing(sqlite3.Connection):
+        """Stands in the middle of the commit of a reject, where a process can be killed as well: the journal is on disk
+        and pages of the database are written, which more changes than its cache holds make it do."""
+        rejects = False
+
+        def __exit__(self, *error):
+            if self.rejects:
+                self.execute("pragma cache_size=1")
+                self.execute("create table much(x)")
+                self.executemany("insert into much values(?)", [("x" * 4000,)] * 50)
+                time.sleep(30)
+            return super().__exit__(*error)
+
+    real_connect, record = sqlite3.connect, receipts.Receipts._record
+
+    def standing_record(self, results):
+        self._open().rejects = bool(control[COMMIT]) and any(REJECT in row for row in results)
+        return record(self, results)
+
+    receipts.sqlite3 = SimpleNamespace(**{**vars(sqlite3), "connect": lambda *args, **more: real_connect(
+        *args, **{"factory": Standing, **more})})
+    receipts.Receipts._record = standing_record
     for name in ("_store", "_record"):
         setattr(receipts.Receipts, name, refusing(getattr(receipts.Receipts, name), sqlite3.OperationalError))
     for name in ("write_text", "write_bytes"):
@@ -328,11 +353,22 @@ class Line:
                 os.kill(self.pid, signal.SIGKILL)
             except ProcessLookupError:
                 self.note("it had ended by itself")
-            self.pid = None
-            if self.unstored.get(self.occurrence) == self.generation and self.rows("spool/receipts.sqlite3", (
+            end = time.monotonic() + 5
+            while self.exists():        # the write it was in when it was killed still comes to its end
+                assert time.monotonic() < end, f"gateway {self.generation} did not end"
+                time.sleep(.001)
+            self.pid, self.control[COMMIT] = None, 0
+            if self.unstored.get(self.occurrence) == self.generation and self.left_on_file("spool/receipts.sqlite3", (
                     f"select * from results where occurrence={self.occurrence} and verdict='{REJECT}'")) == []:
                 self.forgotten[self.occurrence] = len(self.shown[self.occurrence])
                 self.note("nobody has a record of the reject it showed")
+
+    def exists(self):
+        try:
+            os.kill(self.pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
 
     async def keep(self):
         """The service manager: a gateway that ended by itself, as with a full disk at its start, starts again."""
@@ -487,6 +523,7 @@ class Line:
             await asyncio.sleep(part["delay"] + .2)
         self.shows = part["shows"]
         self.control[SLOW], self.control[MARKER], self.control[WRITES] = part["slow"], MARKERS.index(part["marker"]), part["writes"]
+        self.control[COMMIT] = part.get("commit", False)
         if part["camera"] == "again":
             self.camera.fault = True
         self.number, self.occurrence, self.phase = part["number"], self.occurrence + 1, 1
@@ -540,7 +577,23 @@ class Line:
             worker.step(wait=0)
             await asyncio.sleep(.004)
 
+    def left_on_file(self, file, query):
+        """The rows a process that has ended left, as the next one finds them. One that was killed in a commit leaves a
+        journal, and a database with one cannot be opened for reading only: a copy of both is opened as the gateway
+        opens it. What cannot be read then is an error, never "not stored"."""
+        try:
+            with tempfile.TemporaryDirectory(dir=self.folder) as copy:
+                for path in (self.folder / file, self.folder / f"{file}-journal"):
+                    if path.exists() or not path.name.endswith("-journal"):
+                        shutil.copy(path, copy)
+                with contextlib.closing(sqlite3.connect(Path(copy) / Path(file).name)) as db:
+                    db.row_factory = sqlite3.Row
+                    return [dict(row) for row in db.execute(query)]
+        except (OSError, sqlite3.Error) as error:
+            raise AssertionError(f"{file} cannot be read after gateway {self.generation} ended: {error!r}") from error
+
     def rows(self, file, query):
+        """While a gateway may write: None when it cannot be read just now."""
         try:
             db = sqlite3.connect(f"file:{self.folder / file}?mode=ro", uri=True, timeout=5)
             db.row_factory = sqlite3.Row
@@ -563,7 +616,7 @@ class Line:
 
     async def settle(self):
         self.part = {}
-        self.control[:4] = bytes(4)
+        self.control[:5] = bytes(5)
         calm = 0
         end = time.monotonic() + 25
         while calm < 8:
@@ -605,8 +658,8 @@ class Line:
     # -------------------------------- what must hold
 
     def check(self):
-        parts = self.rows("spool/receipts.sqlite3", "select * from parts")
-        results = {row["token"]: row for row in self.rows("spool/receipts.sqlite3", "select * from results")}
+        parts = self.left_on_file("spool/receipts.sqlite3", "select * from parts")
+        results = {row["token"]: row for row in self.left_on_file("spool/receipts.sqlite3", "select * from results")}
         ids = {}                                   # decision number -> the request it answered
         for key, record in self.records.items():
             ids.update(dict.fromkeys([record["id"], *record["earlier"]], key))
@@ -710,6 +763,30 @@ def test_whatever_the_order(tmp_path, nursery, batch):
     assert not failed, f"{len(failed)} of {len(seeds)} sequences\n" + "\n\n".join(failed[:3])
     # The faults must not have kept everything from happening.
     assert len(seeds) == 1 or min(total.values()) > 0 and total["starts"] > 1.2 * len(seeds) and total["shown"] >= len(seeds) / 8, total
+
+
+@pytest.mark.skipif(os.name == "nt", reason="forks the gateway's processes")
+def test_a_gateway_killed_in_the_commit_of_a_reject_left_no_record_of_it(tmp_path, nursery):
+    """The end of seed 41: the disk has not taken the reject by the deadline, it goes out all the same, and the process
+    is killed at once, while it writes the row. The next one asks again, and the PLC is shown a recheck in between."""
+    async def run():
+        with tempfile.TemporaryDirectory(prefix="line-", dir="/tmp") as doors:
+            line = Line(tmp_path, nursery, 41, f"{doors}/41")
+            part = dict(number=1, shows=REJECT, answer="at once", cut=None, kill="shown", run=PRODUCTION, disk=None, refused=0,
+                        marker=None, slow=False, camera=None, delay=0, stray=False, plc="takes", wait=0, writes=0, commit=True)
+            line.plan.update(trigger="hardware", run=PRODUCTION, parts=[part], last="held")
+            line.run, answer = PRODUCTION, line.on_photo
+
+            async def later(message):
+                await asyncio.sleep(.1 if line.generation == 2 else 0)   # the PLC sees what the new one says before that
+                return await answer(message)
+            line.on_photo = later
+            await line.play()
+            return line
+    line = asyncio.run(run())
+    told = "\n".join(line.log) + line.gateway_log()
+    assert any("nobody has a record of the reject it showed" in entry for entry in line.log), told
+    assert line.forgotten == {line.occurrence: 1} and [result for result, _ in line.shown[line.occurrence]] == [2, 3, 2], told
 
 
 if __name__ == "__main__":

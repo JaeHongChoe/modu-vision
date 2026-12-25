@@ -36,3 +36,7 @@ def pytest_terminal_summary(terminalreporter):
                               "whose packages a Windows line PC does not carry")
     again = [w for w in terminalreporter.stats.get("warnings", ()) if "attempt made again" in str(w.message)]
     terminalreporter.line(f"FAULT MATRIX ATTEMPTS MADE AGAIN: {len(again)} (each with its seconds in the warnings above)")
+    again = [str(w.message) for w in terminalreporter.stats.get("warnings", ()) if "commissioning made again: " in str(w.message)]
+    terminalreporter.line(f"COMMISSIONING RUNS MADE AGAIN: {len(again)}")
+    for text in again:
+        terminalreporter.line("  " + text.split("commissioning made again: ")[1].splitlines()[0])

@@ -253,23 +253,24 @@ class Part:
         self.judged = None      # the inspector's decision, before it is on disk
         self.outcome = None     # the result it was counted with
         self.photographed = False   # its photo was taken in: any further one under its name is another photo
-        self.stores = dict(record=0.0, result=0.0)   # seconds it waited for its record on disk: before its photo is
-        self.store = None                            # asked for, before its result goes out; the one it waits for now
+        # What it waited for on disk: its record before its photo is asked for, its result before that goes out.
+        self.stores = dict(record=[], result=[])
 
-    def store_begins(self, which):
-        self.store = which, time.monotonic()
-
-    def store_ends(self):
-        store, self.store = self.store, None
-        if store:
-            self.stores[store[0]] += time.monotonic() - store[1]
+    def waits_for(self, which, stored):
+        """``stored`` (receipts.Stored) is on its way to the disk."""
+        if not any(stored in stores for stores in self.stores.values()):
+            self.stores[which].append(stored)
 
     def waited(self):
-        """`stores` up to now."""
-        store, waited = self.store, dict(self.stores)
-        if store:
-            waited[store[0]] += time.monotonic() - store[1]
-        return {which: round(seconds, 3) for which, seconds in waited.items()}
+        """Seconds until the disk had them, or up to now. A cycle that stands before it looks does not make a store longer."""
+        waited = {}
+        for which, stores in self.stores.items():
+            seconds, end = 0.0, 0.0
+            for stored in list(stores):   # they are stored in this order, several in one go
+                begin, end = max(stored.asked, end), max(stored.at or time.monotonic(), end)
+                seconds += max(0.0, end - begin)
+            waited[which] = round(seconds, 3)
+        return waited
 
     def remaining(self):
         return self.deadline_at - time.monotonic()
@@ -1116,12 +1117,11 @@ class Inspector:
 
     def _keep(self, part, decision):
         """Whether the photo has done its duty. That of a reject which is not on disk by the deadline stays."""
-        part.store_begins("result")
-        try:
-            self.receipts.decide(part.record, decision)
-            return decision.verdict != REJECT or part.record.wait(max(RECORD, part.remaining()))
-        finally:
-            part.store_ends()
+        self.receipts.decide(part.record, decision)
+        if decision.verdict != REJECT:
+            return True
+        part.waits_for("result", part.record.stored)
+        return part.record.wait(max(RECORD, part.remaining()))
 
     def _inspect(self, part):
         spool = isinstance(self.frames, SpoolFrames)
@@ -1263,7 +1263,7 @@ class Health:
         self.data = {"mode": mode, "instance": secrets.token_hex(8), "parts": 0, "passes": 0, "rechecks": 0, "rejects": 0, "late": 0,
                      "receivedUnknown": 0, "rejectsAsRecheck": 0, "unattributedRejects": 0, "lastReceived": None,
                      "lastError": None, "lastPart": None, "lastOccurrence": None, "lastResult": None, "commissioning": commissioning,
-                     "spool": None, "stores": None}
+                     "spool": None, "stores": None, "cycle": None}
         self.written = 0
 
     def update(self, **values):
@@ -1377,6 +1377,8 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
     # and the file one of them could not change. These steps are file operations of the spool: while one waits, no
     # word is read or written.
     hold, refused = 0.0, None
+    # The longest time from one turn of this cycle to the next for the current part, whatever it stood for.
+    stood, turn = 0.0, clock()
 
     def timed(step, target):
         nonlocal hold, refused
@@ -1403,12 +1405,13 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
 
     def record_close(outcome, error, reason=None):
         nonlocal part, latest
-        elapsed, stores = clock() - part.raised_at, part.waited()
-        LOG.info("part=%d token=%s result=%d error=%d seconds=%.3f hold=%.3f stores=%.3f+%.3f", part.seq, part.token,
-                 outcome, error, elapsed, hold, stores["record"], stores["result"])
+        elapsed, stores, cycle = clock() - part.raised_at, part.waited(), max(stood, clock() - turn)
+        LOG.info("part=%d token=%s result=%d error=%d seconds=%.3f cycle=%.3f hold=%.3f stores=%.3f+%.3f", part.seq, part.token,
+                 outcome, error, elapsed, cycle, hold, stores["record"], stores["result"])
         health.update(lastPart=part.seq, lastOccurrence=part.key[2], lastResult=outcome, lastError=error, parts=health.data["parts"] + 1,
                       spool=dict(part=part.seq, hold=round(hold, 3), error=refused),
-                      stores=dict(stores, part=part.seq, seconds=round(elapsed, 3)))
+                      stores=dict(stores, part=part.seq, seconds=round(elapsed, 3)),
+                      cycle=dict(part=part.seq, seconds=round(cycle, 3)))
         health.data[COUNTERS[outcome]] += 1
         health.data["late"] += error == E_DEADLINE
         # The decision and the model of an earlier part never stand beside this one. The reasons are those on its record.
@@ -1614,14 +1617,11 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
     def judge(target):
         """On the inspection thread: the decision, and on disk before anything is made from it."""
         decision = inspect_one(target)
-        target.store_begins("result")
-        try:
-            receipts.identify(target.record, target.identity)
-            record = receipts.decide(target.record, decision)
-            target.judged = decision
-            record.wait(max(RECORD, target.remaining()))
-        finally:
-            target.store_ends()
+        receipts.identify(target.record, target.identity)
+        record = receipts.decide(target.record, decision)
+        target.judged = decision
+        target.waits_for("result", record.stored)
+        record.wait(max(RECORD, target.remaining()))
         return decision
 
     def rejected():
@@ -1637,7 +1637,6 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         """Asks for the photo of the part: its record is on disk, so whatever comes of the photo finds its part, in a
         later process too."""
         nonlocal pending
-        part.store_ends()
         part.armed_at = time.monotonic()   # a photo from before this moment is not its photo
         timed(arm_hook, part)
         pending = asyncio.create_task(asyncio.to_thread(judge, part))
@@ -1683,11 +1682,9 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     if shown is target:
                         target.decision, target.ready = decision, ready
                         target.written.append(RESULT[PASS])
-                        target.store_begins("result")
-                        try:
-                            await asyncio.wait_for(asyncio.wrap_future(receipts.show(target)), max(0, target.remaining()))
-                        finally:
-                            target.store_ends()
+                        stored = receipts.show(target)
+                        target.waits_for("result", stored)
+                        await asyncio.wait_for(asyncio.wrap_future(stored), max(0, target.remaining()))
                     # What the PLC holds now, not what it held when the inspection began.
                     command = await read_command(certain=True)
                     missing = missing_fact(target, decision, command, clock())
@@ -1752,6 +1749,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         while True:
             command = await read_command()
             now = clock()
+            stood, turn = max(stood, now - turn), now
             if seen != command.heartbeat:
                 live = seen is not None
                 seen, changed = command.heartbeat, now
@@ -1817,12 +1815,12 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                 fresh = command.occurrence and (command.session != used[0] or command.occurrence > used[1])
                 if armed and fresh:
                     counter += 1
-                    hold, refused = 0.0, None
+                    hold, refused, stood = 0.0, None, 0.0
                     part = armed_part = Part(command.seq, f"{run}-{counter}-{command.seq}", now + cutoff(config), command.key)
                     # Without part codes the trigger is the part number, known before any photo arrives.
                     part.identity = None if codes else str(part.seq)
-                    part.store_begins("record")
                     begin(part)
+                    part.waits_for("record", part.record.stored)
                     if await asyncio.to_thread(part.record.wait, config.poll):
                         ask()
                     else:

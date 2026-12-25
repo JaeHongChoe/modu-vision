@@ -440,6 +440,24 @@ def store_trouble(status, config):
             + "라인 PC의 디스크 상태와 스풀 폴더의 백신 검사 설정을 확인하십시오.")
 
 
+def cycle_trouble(status, config):
+    """A sentence when the gateway's PLC cycle stood during the last part, long enough to stop its heartbeat or to use up
+    the part's time. The disk with the records of the parts cannot do that: the cycle does not wait for it."""
+    cycle = status.get("cycle") or {}
+    if cycle.get("part") is None or cycle["part"] != status.get("lastPart"):
+        return None
+    seconds = cycle.get("seconds") or 0
+    if seconds < min(config.watchdog, config.deadline) / 2:
+        return None
+    return (f"마지막 부품에서 게이트웨이의 PLC 주기가 {seconds:.1f}초 동안 멈춰 있었습니다. 그동안 게이트웨이 하트비트와 부품 처리가 함께 "
+            "멈춥니다. 라인 PC의 부하와 절전 설정, PLC 통신 상태를 확인하십시오.")
+
+
+def time_trouble(status, config):
+    """What on the line PC took the time of the last part, as one text, or None."""
+    return " ".join(filter(None, (cycle_trouble(status, config), store_trouble(status, config)))) or None
+
+
 def received(config):
     """What the PLC says it took differs from what the gateway answered (receipts.py), as one text, or None."""
     _path(HERE)
@@ -471,7 +489,7 @@ def plc_check(ctx):
             return "fail", "게이트웨이가 시운전 모드로 실행 중입니다. 게이트웨이 서비스를 다시 시작하십시오."
         if not status.get("connected"):
             return "fail", f"게이트웨이가 PLC와 연결되지 않았습니다: {status.get('linkError') or '연결 끊김'}"
-        age, stood = status.get("heartbeatAge"), spool_trouble(status, config) or store_trouble(status, config)
+        age, stood = status.get("heartbeatAge"), spool_trouble(status, config) or time_trouble(status, config)
         if age is None or age >= config.watchdog:
             # While the gateway stands it does not read the PLC's heartbeat either: name its own stop first.
             return "fail", ((f"{stood} " if stood else "")

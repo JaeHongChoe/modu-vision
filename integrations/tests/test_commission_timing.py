@@ -6,10 +6,14 @@ The stations are those of test_commission.py: the real gateway process, the real
 """
 import asyncio
 import json
+import os
 import re
+import signal
 import sqlite3
 import threading
 import time
+
+import pytest
 
 import commission
 import test_commission
@@ -17,6 +21,80 @@ from test_commission import setup
 from test_mqtt_output import broker  # noqa: F401  (pytest fixture)
 
 FIRST_JUDGED = commission.CLOCK_TRIGGER + 5   # the fifth camera clock cycle: the last one before part 1
+
+
+on_posix = pytest.mark.skipif(os.name == "nt", reason="stops the gateway's process with a signal")
+
+
+@on_posix
+def test_a_gateway_that_stood_past_the_part_is_named_in_the_record(tmp_path, monkeypatch):
+    """As on a line PC that stands: the gateway gets no time from the photo of part 2 on until the tool has given the part
+    up. The part fails, as before, and the record names the stand and no other reason."""
+    started, stopped = [], []
+    start = test_commission.GatewayProcess.start
+
+    def noted(self, *args):
+        started.append(self)
+        return start(self, *args)
+    monkeypatch.setattr(test_commission.GatewayProcess, "start", noted)
+
+    def stop(camera, part):
+        if part == 2 and not stopped:
+            process = started[-1].process
+            stopped.append(process)
+            process.send_signal(signal.SIGSTOP)
+            threading.Timer(6.8, process.send_signal, (signal.SIGCONT,)).start()
+    before_photo(monkeypatch, stop)
+
+    async def run():
+        async with setup(tmp_path / "station", "modbus-client") as (station, _, _, _):
+            return await station.run(tmp_path / "report")
+    report = asyncio.run(run())
+    detail = report.parts[1].detail
+    log = (tmp_path / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace")
+    assert stopped and not report.passed and report.parts[1].status == "fail" and report.restore.status == "pass", (detail, log)
+    assert re.search(r"게이트웨이의 PLC 주기가 6\.\d초 동안 멈춰 있었습니다", detail) and "디스크" not in detail, (detail, log)
+
+
+def hold_records(folder):
+    """A disk that does not take the record of part 2 in time: the file is locked from the moment the end of part 1 is
+    stored until the gateway has closed part 2."""
+    def closed():
+        try:
+            return json.loads((folder.parent / "gateway.json").read_text(encoding="utf-8")).get("lastPart") == 2
+        except (OSError, ValueError):
+            return False
+
+    def hold():
+        db = sqlite3.connect(folder / "receipts.sqlite3", isolation_level=None, timeout=5)
+        try:
+            end = time.monotonic() + 20
+            while not db.execute("select 1 from parts where part=1 and received is not null").fetchone():
+                if time.monotonic() > end:
+                    return
+                time.sleep(.01)
+            db.execute("begin exclusive")
+            while not closed() and time.monotonic() < end:
+                time.sleep(.01)
+            db.execute("commit")
+        finally:
+            db.close()
+    threading.Thread(target=hold, daemon=True).start()
+
+
+def test_a_run_whose_part_the_disk_made_late_is_made_again_and_says_why(tmp_path, broker, monkeypatch):
+    done = []
+
+    def slow(camera, part):
+        if part == 1 and not done:
+            done.append(part)
+            hold_records(camera.spool)
+    before_photo(monkeypatch, slow)
+    with pytest.warns(UserWarning, match=r"^commissioning made again: WAITED FOR THE DISK 4\.\d\d s of the 4\.\d\d s of part 2$") as told:
+        test_commission.test_commission_with_broker(tmp_path, broker)
+    assert done and len([w for w in told if "made again" in str(w.message)]) == 1
+    text = (tmp_path / "report" / "commission.md").read_text(encoding="utf-8")
+    assert "기준 부품 2 · 불합격 | 실패 | 부품이 시간 안에 끝나지 못했습니다. 마지막 부품은 4." in text and "디스크 저장에" in text, text
 
 
 def armed_part(camera):

@@ -317,10 +317,12 @@ def test_a_disk_that_took_the_part_s_time_is_named_and_not_the_server(tmp_path, 
 @pytest.mark.parametrize("which, call", [("record", 1), ("result", 2)])
 def test_the_status_keeps_how_long_the_last_part_waited_for_its_record(tmp_path, monkeypatch, caplog, which, call):
     store, calls = receipts.Receipts._record, []
+    own = receipts.Receipts(None)   # the gateway of an earlier test in this process may still be storing
 
     def slow(self, rows):
-        calls.append(rows)
-        if len(calls) == call:
+        if self is own:
+            calls.append(rows)
+        if self is own and len(calls) == call:
             time.sleep(.6)
         return store(self, rows)
     monkeypatch.setattr(receipts.Receipts, "_record", slow)
@@ -331,7 +333,8 @@ def test_the_status_keeps_how_long_the_last_part_waited_for_its_record(tmp_path,
 
     async def run():
         link = PlcLink()
-        task = asyncio.create_task(gateway.serve(link, config, lambda part: verdict(part.seq), health=health))
+        task = asyncio.create_task(gateway.serve(link, config, lambda part: verdict(part.seq), health=health,
+                                                 memory=dict(receipts=own)))
         try:
             await answer(link, 1)
             await until(lambda: health.data["lastPart"] == 1)
@@ -345,6 +348,80 @@ def test_the_status_keeps_how_long_the_last_part_waited_for_its_record(tmp_path,
     assert stores["part"] == 1 and .55 <= stores[which] <= stores["seconds"] and stores[other] < .55, stores
     line = next(r.getMessage() for r in caplog.records if "part=1 " in r.getMessage() and " stores=" in r.getMessage())
     assert f"stores={stores['record']:.3f}+{stores['result']:.3f}" in line
+
+
+def standing_cycle(tmp_path, monkeypatch, store=.1, stand=1.2):
+    """One part whose record takes ``store`` seconds to get to the disk. The cycle stands from then on for ``stand``
+    seconds, in no file, before it looks again. What the gateway says of the part, and its log line."""
+    real, begun, stood = receipts.Receipts._record, threading.Event(), []
+    own = receipts.Receipts(None)   # the gateway of an earlier test in this process may still be storing
+
+    def slow(self, rows):
+        if self is own and not begun.is_set():
+            begun.set()
+            time.sleep(store)
+        return real(self, rows)
+    monkeypatch.setattr(receipts.Receipts, "_record", slow)
+    config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path / "spool"),
+                            poll=.01, watchdog=2, deadline=5)
+    health = gateway.Health(None, config.mode)
+
+    class Link(PlcLink):
+        async def read(self):
+            if begun.is_set() and not stood:
+                stood.append(True)
+                time.sleep(stand)
+            return await super().read()
+
+    async def run():
+        link = Link()
+        task = asyncio.create_task(gateway.serve(link, config, lambda part: verdict(part.seq), health=health,
+                                                 memory=dict(receipts=own)))
+        try:
+            await answer(link, 1)
+            await until(lambda: health.data["lastPart"] == 1)
+            return dict(health.data)
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+    info = asyncio.run(run())
+    assert stood
+    return info, config
+
+
+def test_a_cycle_that_stands_is_not_written_as_time_of_the_disk(tmp_path, monkeypatch, caplog):
+    """The records of this gateway are in memory: no slow disk of the machine can make them longer."""
+    caplog.set_level(logging.INFO, "modu.gateway")
+    info, config = standing_cycle(tmp_path, monkeypatch)
+    stores = info["stores"]
+    assert .1 <= stores["record"] < .6 and stores["result"] < .6 and stores["seconds"] >= 1.2, info
+    line = next(r.getMessage() for r in caplog.records if " stores=" in r.getMessage())
+    assert f"stores={stores['record']:.3f}+{stores['result']:.3f}" in line, line
+    # What it was is said as well, and by its own name.
+    assert info["cycle"]["seconds"] >= 1.2 and f" cycle={info['cycle']['seconds']:.3f} " in line, line
+    told = commission.Run.explain(SimpleNamespace(ctx=SimpleNamespace(config=config)), dict(info, lastReasons=["deadline"]))
+    assert told.startswith("부품이 시간 안에 끝나지 못했습니다. 마지막 부품에서 게이트웨이의 PLC 주기가 ") and "라인 PC의 부하" in told, told
+    assert "디스크" not in told and "검사 서버" not in told, told
+
+
+def test_a_short_turn_of_the_cycle_or_one_of_an_earlier_part_is_no_reason():
+    config = SimpleNamespace(watchdog=2, deadline=7)
+    assert doctor.time_trouble(dict(lastPart=4, cycle=dict(part=4, seconds=.9)), config) is None
+    assert doctor.time_trouble(dict(lastPart=5, cycle=dict(part=4, seconds=3)), config) is None
+    both = doctor.time_trouble(dict(lastPart=4, cycle=dict(part=4, seconds=1.5),
+                                    stores=dict(part=4, record=5, result=0, seconds=6.3)), config)
+    assert "PLC 주기가 1.5초" in both and "6.3초 가운데 5.0초를 라인 PC의 디스크 저장에" in both, both
+
+
+def test_the_tool_waits_a_moment_for_what_the_gateway_says_of_a_part_that_got_no_answer(monkeypatch):
+    run, begun = object.__new__(commission.Run), time.monotonic()
+    old = dict(lastPart=2, lastOccurrence=7, lastReasons=["capture_unproven"])
+    new = dict(old, lastOccurrence=8, lastReasons=["deadline"])
+    run.health = lambda: new if time.monotonic() - begun > .3 else old
+    assert asyncio.run(run.last_word(2, 7)) == new
+    monkeypatch.setattr(commission, "LAST_WORD", .2)
+    assert asyncio.run(run.last_word(2, 8)) is None and asyncio.run(run.last_word(3, 7)) is None
 
 
 @pytest.mark.parametrize("stores, excused", [("0.444+0.310", False), ("0.600+0.399", False), ("0.600+0.400", True)])
@@ -419,16 +496,21 @@ def test_the_stores_of_a_part_keep_their_order_while_a_status_write_stands(tmp_p
                             poll=.01, watchdog=2, deadline=5, status_file=str(status_file))
     health = gateway.Health(str(status_file), config.mode)
     record, show = receipts.Receipts._record, receipts.Receipts._store
+    # The gateway of an earlier test in this process may still be storing: only the records of this one count.
+    own = receipts.Receipts(None)
+    receipts.Receipts(None).photo("other", "other", 9, verdict(9))
 
     def results(self, rows):
         time.sleep(.05)
         record(self, rows)
-        order.extend("result stored" if row[8] else "record stored" for row in rows)
+        if self is own:
+            order.extend("result stored" if row[8] else "record stored" for row in rows)
 
     def shown(self, rows):
         time.sleep(.05)
         show(self, rows)
-        order.extend("pass stored" for row in rows if 1 in json.loads(row[6]) and row[7] is None)
+        if self is own:
+            order.extend("pass stored" for row in rows if 1 in json.loads(row[6]) and row[7] is None)
     monkeypatch.setattr(receipts.Receipts, "_record", results)
     monkeypatch.setattr(receipts.Receipts, "_store", shown)
     release = standing(monkeypatch, status_file, False)
@@ -448,7 +530,7 @@ def test_the_stores_of_a_part_keep_their_order_while_a_status_write_stands(tmp_p
 
     async def run():
         link = Link()
-        task = asyncio.create_task(gateway.serve(link, config, Frames(), health=health))
+        task = asyncio.create_task(gateway.serve(link, config, Frames(), health=health, memory=dict(receipts=own)))
         try:
             await answer(link, 1)
             return link.words[2]

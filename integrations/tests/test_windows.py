@@ -757,6 +757,30 @@ def test_a_refusal_of_the_path_rule_names_the_path(tmp_path, monkeypatch, refuse
     check()
 
 
+def test_a_refusal_says_which_folder_and_what_is_wrong_with_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(platform, "WINDOWS", True)
+    photos = tmp_path / "line" / "photos"
+    photos.mkdir(parents=True)
+    unsafe = [None]
+
+    def query(path):
+        chain = fake_acl(platform.GATEWAY, platform.COLLECTOR)(None, path)
+        for place, item in zip([path, *path.parents], range(len(chain))):
+            if place == unsafe[0]:
+                chain[item] = {**chain[item], "owner": "S-1-5-11"}
+        return chain
+    monkeypatch.setattr(platform, "_path_chain", query)
+    platform.require(photos, "사진 폴더")
+    for unsafe[0] in (photos, photos.parent):
+        with pytest.raises(PermissionError, match="^사진 폴더 및 상위 폴더의") as error:
+            platform.require(photos, "사진 폴더")
+        assert str(error.value).endswith(f"소유자 또는 접근 권한이 맞지 않는 경로: {unsafe[0]}")
+    with monkeypatch.context() as patch, pytest.raises(PermissionError) as error:
+        patch.setattr(platform, "protected", lambda *args, **kw: False)
+        platform.require(photos / "none" / "deeper", "사진 폴더")
+    assert str(error.value).endswith(f"없는 경로: {photos / 'none'}")
+
+
 def test_the_doctor_names_the_configuration_file_the_path_rule_refuses(tmp_path, monkeypatch):
     monkeypatch.setattr(platform, "WINDOWS", True)
     for name in ("require_cold_boot", "require_python", "require_system_path"):

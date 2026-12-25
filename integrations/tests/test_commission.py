@@ -4,9 +4,12 @@ from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import threading
 import time
+from types import SimpleNamespace
+import warnings
 
 import pytest
 
@@ -15,6 +18,7 @@ import commission
 import commission_io as io
 from commission_report import Report, summary
 from iec import Program
+from test_faults import ATTEMPTS
 from linesim import MODES, GatewayProcess, InferenceStub, SpoolCamera, free_port, plc_end, toml_value
 from test_collector import ScriptedSource
 from test_doctor import secret_permissions
@@ -153,7 +157,7 @@ async def setup(folder, mode, mqtt=None, corrupt=None):
     camera = Camera(folder).start()
     plc.camera = camera
     host, port = end.gateway_endpoint()
-    settings = dict(mode=mode, host=host, port=port, poll=.02, deadline=5, watchdog=2,
+    settings = dict(mode=mode, host=host, port=port, poll=.02, deadline=DEADLINE, watchdog=2,
                     inference_url=stub.url, certificate=stub.ca, part_code="photo", spool=folder / "spool",
                     status_file=folder / "gateway.json", **getattr(end, "gateway_settings", dict)())
     process = GatewayProcess(folder, settings)
@@ -207,13 +211,82 @@ trigger = "hardware"
         stub.stop()
 
 
+class NotPassed(AssertionError):
+    """The commissioning run itself failed. Any other failure of `exercise` is a plain AssertionError."""
+
+    def __init__(self, text, report, plc):
+        super().__init__(text)
+        self.report, self.results = report, plc.results
+
+
+class Ticks:
+    """The witness of the machine: a thread of this process, which is not the gateway's, that wants to look at the clock every
+    20 ms. ``gaps`` has the moments it could not, as (from, to) of the wall clock."""
+
+    def __enter__(self):
+        self.gaps, self.end = [], threading.Event()
+        self.thread = threading.Thread(target=self.look, daemon=True, name="ticks")
+        self.thread.start()
+        return self
+
+    def look(self):
+        last = time.monotonic()
+        while not self.end.wait(.02):
+            now = time.monotonic()
+            if now - last > .2:
+                self.gaps.append((time.time() - (now - last), time.time()))
+            last = now
+
+    def __exit__(self, *_):
+        self.end.set()
+        self.thread.join(5)
+
+    def longest(self, begin, end):
+        """The longest stand within these seconds."""
+        return max((min(end, to) - max(begin, since) for since, to in self.gaps), default=0)
+
+
+DEADLINE = 5
+IN_TIME = ("부품이 시간 안에 끝나지 못했습니다.", commission.REASONS["deadline"], commission.REASONS["no_photo"],
+           "검사 중 상태(준비 1)가 되지 않아")   # what the record says of a part that ran out of time
+
+
+def witness(error, log, gaps, verdicts=()):
+    """Why this run may be made again, by the rule of the fault matrix, or None. The one step that failed is a part that
+    ran out of time and got a recheck for that, and a witness explains it: its own record needed a third of the part's
+    time or more to get to the disk, or this process stood that long in the same seconds. Never when a pass was seen
+    anywhere or the PLC took another result than it was sent."""
+    report = error.report
+    failed = [step for step in report.steps if step.status == "fail"]
+    trials = {id(step): number for number, step in enumerate([*report.parts, report.loss, report.restart, report.code], 1)}
+    if (report.restore.status != "pass" or len(failed) != 1 or id(failed[0]) not in trials
+            or not any(text in failed[0].detail for text in IN_TIME)):
+        return None
+    if 1 in error.results or "합격" in verdicts or any(" result=1 " in line or " received=" in line for line in log):
+        return None
+    number = trials[id(failed[0])]
+    closed = [line for line in log if f" part={number} " in line and " result=" in line]
+    found = closed and re.match(r"(\S+ \S+),(\d+) .* result=3 error=3 seconds=([\d.]+) .* stores=([\d.]+)\+([\d.]+)$", closed[-1])
+    if not found:
+        return None
+    seconds, stores = float(found[3]), float(found[4]) + float(found[5])
+    if stores >= DEADLINE / 3:
+        return f"WAITED FOR THE DISK {stores:.2f} s of the {seconds:.2f} s of part {number}"
+    end = time.mktime(time.strptime(found[1], "%Y-%m-%d %H:%M:%S")) + int(found[2]) / 1000
+    stood = gaps.longest(end - seconds, end)
+    if stood >= DEADLINE / 3:
+        return f"THE TEST'S OWN PROCESS STOOD {stood:.2f} s in the {seconds:.2f} s of part {number}"
+    return None
+
+
 async def exercise(tmp_path, mode, mqtt=None, output=None):
     async with setup(tmp_path / "station", mode, mqtt) as (run, plc, stub, actions):
         folder = output or tmp_path / "report"
         report = await run.run(folder)
         md = (folder / "commission.md").read_text(encoding="utf-8")
         page = (folder / "commission.html").read_text(encoding="utf-8")
-        assert report.passed, md
+        if not report.passed:
+            raise NotPassed(md, report, plc)
         # Camera clock cycles: five after the collector started before the run, five after it started again
         # for the restart trial, and six after that trial, whose part got no photo: the first photo is not
         # taken for its own part and opens the camera again. They are not trials. A machine that hands a photo over unevenly needs more of
@@ -267,20 +340,62 @@ def test_commission_each_family(mode, tmp_path):
 
 
 def test_commission_with_broker(tmp_path, broker):
-    async def verify():
+    """At most three attempts, and another one only on what `witness` finds. Any other failure fails at once."""
+    async def verify(folder, output):
         async with broker.running():
-            path = os.environ.get("MODU_COMMISSION_SAMPLE")
-            await exercise(tmp_path, "modbus-client", broker.config, Path(path) if path else None)
-    try:
-        asyncio.run(verify())
-    except AssertionError as error:
-        # The report names no field of a notification: show what the broker got and why the gateway lost it.
-        log = (tmp_path / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace").splitlines()
-        error.add_note("\n".join([
-            *(f"broker {at} trigger={m['trigger']} sequence={m['sequence']} late={m['late']} waiting={rows}"
-              for at, m, (*_, rows) in zip(broker.arrived, broker.messages, broker.received)),
-            *(line for line in log if "MQTT" in line or " result=" in line or "commissioning mode" in line)]))
-        raise
+            await exercise(folder, "modbus-client", broker.config, output)
+    path = os.environ.get("MODU_COMMISSION_SAMPLE")
+    for attempt in range(1, ATTEMPTS + 1):
+        folder = tmp_path if attempt == 1 else tmp_path / f"again{attempt}"
+        folder.mkdir(exist_ok=True)
+        output = Path(path) if path else folder / "report"
+        with Ticks() as gaps:
+            try:
+                return asyncio.run(verify(folder, output))
+            except AssertionError as error:
+                # The report names no field of a notification: show what the broker got and why the gateway lost it.
+                log = (folder / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace").splitlines()
+                error.add_note("\n".join([
+                    *(f"broker {at} trigger={m['trigger']} sequence={m['sequence']} late={m['late']} waiting={rows}"
+                      for at, m, (*_, rows) in zip(broker.arrived, broker.messages, broker.received)),
+                    *(line for line in log if "MQTT" in line or " result=" in line or "commissioning mode" in line),
+                    f"this process stood: {[(round(since, 1), round(to - since, 2)) for since, to in gaps.gaps]}"]))
+                why = isinstance(error, NotPassed) and witness(error, log, gaps, [m["verdict"] for m in broker.messages])
+                if attempt == ATTEMPTS or not why:
+                    raise
+        warnings.warn(f"commissioning made again: {why}")
+        if path:
+            output.rename(output.with_name(f"{output.name}-attempt{attempt}"))
+        for seen in (broker.messages, broker.received, broker.arrived):
+            seen.clear()
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("disk", "WAITED FOR THE DISK 4.40 s of the 4.51 s of part 2"),
+    ("machine", "THE TEST'S OWN PROCESS STOOD 4.00 s in the 7.27 s of part 2"),
+    ("neither", None), ("elsewhere", None), ("pass shown", None), ("pass told", None), ("pass closed", None),
+    ("other result taken", None), ("wrong words", None), ("two steps", None), ("not restored", None), ("not late", None)])
+def test_commissioning_is_made_again_only_for_a_part_the_disk_or_the_machine_made_late(case, expected):
+    now = time.time()
+    report = Report(KNOWN)
+    for step in report.steps:
+        step.finish("", 1)
+    late = f"부품이 시간 안에 끝나지 못했습니다. {commission.REASONS['deadline']}"
+    report.parts[1].finish("PLC가 받은 결과·오류 워드가 게이트웨이 기록과 다릅니다." if case == "wrong words" else late, 1, "fail")
+    if case in ("two steps", "not restored"):
+        (report.parts[2] if case == "two steps" else report.restore).finish("", 1, "fail")
+    disk = case not in ("machine", "neither", "elsewhere")
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)) + f",{int(now % 1 * 1000):03d}"
+    log = [f"{stamp} INFO part=2 token=a-7-2 result=3 error={0 if case == 'not late' else 3} seconds={'4.510' if disk else '7.270'} "
+           f"cycle=0.021 hold=0.002 stores={'4.400' if disk else '0.050'}+0.000"]
+    if case == "pass closed":
+        log.insert(0, log[0].replace("part=2", "part=1").replace("result=3 error=3", "result=1 error=0"))
+    if case == "other result taken":
+        log.append(f"{stamp} ERROR part=2 session=1 occurrence=7 written=[3] received=2: x")
+    gaps = Ticks()
+    gaps.gaps = {"machine": [(now - 6, now - 2)], "elsewhere": [(now - 20, now - 10), (now - 1, now)]}.get(case, [])
+    error = NotPassed("", report, SimpleNamespace(results={0, 1, 3} if case == "pass shown" else {0, 3}))
+    assert witness(error, log, gaps, ["합격"] if case == "pass told" else ["재검"]) == expected
 
 
 @pytest.mark.parametrize("corrupt", ["tag", "pass", "reject-1", "reject-3", "recheck-1", "recheck-2"])

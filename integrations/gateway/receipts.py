@@ -47,6 +47,14 @@ create index if not exists untold on results(told) where told=0;
 REJECT = "불합격"
 
 
+class Stored(Future):
+    """Done when the disk has a row. It keeps both times itself: whoever waits for it may look much later."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked, self.at = time.monotonic(), None
+
+
 @dataclass(eq=False)
 class Result:
     """The record of one part, or of a photo without one (``key`` None)."""
@@ -66,7 +74,7 @@ class Result:
     final: bool = False               # a reject that may go out: stored, or given out without that (`give_out`)
     seen_by_line: bool = False        # `fresh` has returned it
     again: float | None = 0.0         # when its reject may be handed to the outbox; None while it is there
-    stored: Future = field(default_factory=Future)   # the last writing of this row
+    stored: Stored = field(default_factory=Stored)   # the last writing of this row
 
     @property
     def rejected(self):
@@ -107,7 +115,14 @@ def message(part, written, received, kind):
 def _stores(work):
     """The writer thread. It ends with the ``Receipts`` it writes for, which only work that is still to be done keeps alive."""
     while (receipts := work.get()) is not None:
-        receipts._write()
+        while True:
+            try:
+                receipts._write()
+                break
+            except Exception as error:   # outside a store, for instance no thread left for the report
+                receipts.failed = type(error).__name__   # the check command names it until the next store
+                LOG.error("the thread of the part records goes on after an error (%s: %s)", receipts.failed, error)
+                time.sleep(receipts.RETRY)
         del receipts
 
 
@@ -217,6 +232,7 @@ class Receipts:
         found = Result(row["token"], row["name"], row["part"], None if row["session"] is None else (
             row["part"], row["session"], row["occurrence"]), row["run"], row["identity"], row["seen"],
             Decision(**json.loads(row["decision"])) if row["decision"] else None, bool(row["photo"]), row["told"])
+        found.stored.at = found.stored.asked
         found.stored.set_result(None)
         found.final = found.rejected
         return found
@@ -324,7 +340,7 @@ class Receipts:
                record.seen, decision and decision.verdict, decision and json.dumps(dict(asdict(decision), regions=[])), record.run,
                int(record.photo), record.told, datetime.now(timezone.utc).isoformat())
         with self.lock:
-            record.stored = done = Future()
+            record.stored = done = Stored()
             self._add(None, row, record, done)
 
     # ------------------------------------------------------------------ the parts
@@ -361,7 +377,7 @@ class Receipts:
     def _put(self, part, received=None, unknown=None, found=None):
         row = (part.token, *part.key, part.program, getattr(part.decision, "decision_id", None), json.dumps(part.written or []),
                received, unknown, found, self.run, datetime.now(timezone.utc).isoformat())
-        done = Future()
+        done = Stored()
         with self.lock:
             self._add(row, None, None, done)
         return done
@@ -388,7 +404,9 @@ class Receipts:
                 LOG.error("receipt not stored, the next part has to wait (%s)", self.failed)
                 time.sleep(self.RETRY)
                 continue
-            self.failed = None
+            self.failed, now = None, time.monotonic()
+            for *_, done in batch:
+                done.at = now
             ended = [row for row, *_ in batch if row and (row[7] is not None or row[8] is not None)]
             for row in ended:
                 if row[7] is not None:

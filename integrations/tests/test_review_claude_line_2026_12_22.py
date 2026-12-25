@@ -54,7 +54,7 @@ def consume(camera, source):
 # ------------------------------------------------------------------ which exposure is this part's
 
 
-def test_late_exposure_after_a_line_pause(tmp_path, server):  # noqa: F811
+def test_late_exposure_after_a_line_pause(tmp_path, server, proven):  # noqa: F811
     """The line stood still for half an hour. The first photo afterwards is delayed past its part's
     deadline and arrives while the next part is held. The clock had been verified before the pause."""
     source = Camera()
@@ -115,7 +115,7 @@ def test_stream_that_stays_behind_is_never_taken_as_current(tmp_path):
     require(made is None or made >= armed_at, made and made - armed_at)
 
 
-def test_camera_that_stays_one_photo_behind(tmp_path, server):  # noqa: F811
+def test_camera_that_stays_one_photo_behind(tmp_path, server, proven):  # noqa: F811
     """After a start the camera path hands over each photo only when the next one is taken. At a steady
     pace every photo is late by the same time, which is all the clock check asks for."""
     source = Camera()
