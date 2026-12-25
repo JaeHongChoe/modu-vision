@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from backend.api.v2 import decision_records, inspection, routes, store
+from backend.api.v2 import decision_records, inspection, read_form, routes, store
 from backend.tests.test_api_v2 import png, wait as wait_job
 from backend.tests.test_api_v2_prelabel import submit as prelabel_submit
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
@@ -173,7 +173,10 @@ class Everything:
         if decided:
             client.post(f"{base}/inspections/{self.decided}/photos/1/decision", json=dict(
                 decision="NG", revision=0, policyRevision=self.undo_policy)).raise_for_status()
+        with read_form.reading():
+            default = routes.default_review_threshold(self.project, store.read_state(self.project))
         with store.transaction(self.project) as state:
+            state["review_threshold"] = default   # a reset changes what is stored and not what is in force
             state["jobs"][self.model]["resultSummary"] = dict(split="test", total=3, correct=2, mistakes=[])
 
     def policy_of(self, run):
@@ -238,7 +241,7 @@ class Everything:
             "inspect_folder": dict(folder=self.folder),
             "start_watch": dict(folder=self.folder, quietSeconds=300),
             "patch_photo": dict(label="crack"),
-            "patch_project": dict(reviewThreshold=1),   # a value that differs: an equal one has no card
+            "patch_project": dict(reviewThreshold=None),
             "preview_enhancement": dict(photoId=self.photos[0], recipe=dict(name="밝기", method="clahe")),
             "purge_excluded": dict(ids=[self.excluded]),
             "put_annotation": dict(revision=self.photo["revision"], reviewed=True, boxes=[]),
