@@ -739,7 +739,9 @@ export function ReviewMode({
         <div className="row">
           {!check && !more?.syncError && (remaining > 0 || (!sorting && !inFlight && !undoing)) && (
             <span className="review-remaining">
-              {remaining === 0 && rechecks > 0 ? RF.decidedRechecks(rechecks) : RF.remaining(remaining)}
+              {remaining === 0 && rechecks > 0
+                ? RF.decidedRechecks(rechecks)
+                : RF.remaining(remaining)}
             </span>
           )}
           {!check && inFlight > 0 && (

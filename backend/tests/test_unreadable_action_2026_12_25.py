@@ -414,7 +414,7 @@ def test_an_inspection_of_an_earlier_version_is_not_read_for_the_new_marks(revie
     assert started_again(case) == [run_id(case.run)] and started_again(case) == []
 
 
-def updated(case, _):
+def updated(case, folder, monkeypatch):
     """The first start of a version with another index."""
     with decision_records.connection(store.v2_dir(case.project)) as db:
         db.execute("update mes.carry_index set version=?", (carried.VERSION - 1,))
@@ -422,7 +422,7 @@ def updated(case, _):
     return case
 
 
-def restored(case, folder):
+def restored(case, folder, monkeypatch):
     """A backup of the damaged data, restored to a new folder and started there, with the commands of the product."""
     from fastapi.testclient import TestClient
 
@@ -434,7 +434,9 @@ def restored(case, folder):
     data = home.parents[1]
     backup(data, folder / "backup.tar.gz")
     restore(folder / "restored", folder / "backup.tar.gz")
-    carried._built.clear()
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(folder / "restored" / "state"))
+    for name in ("_dirty", "_built", "_checking", "_stale", "_open"):   # another process
+        getattr(carried, name).clear()
     there = copy.copy(case)
     there.api = TestClient(make_app(folder / "restored", data / "dist", ORIGIN), base_url=ORIGIN)
     there.api.headers.update(login(there.api, "admin"))
@@ -449,11 +451,13 @@ def restored(case, folder):
 def test_a_damaged_file_is_found_when_the_inspection_is_read_again_in_full(reviewers, monkeypatch, tmp_path_factory, body, read_again):
     """The limit that the manual names (``limits.md``): damage of the file moves no mark, so an ordinary start leaves the
     record as it is. An action nobody can read is a re-check in its inspection at once all the same."""
+    # Where an installation keeps its jobs: in the folder that is backed up.
+    monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(store.v2_dir(reviewers[3]).parents[2] / "state"))
     case = exits.Case(reviewers, monkeypatch).by_person()
     set_action(case.project, case.run, 1, 1, body)
     assert started_again(case) == [] and ledger(case.api, case.base)[case.id]["verdict"] == exits.PASS
     assert listed(case.api, case.run)[1]["decision"] == ("REVIEW" if body == "{" else "OK")
-    case = read_again(case, tmp_path_factory.mktemp("elsewhere"))
+    case = read_again(case, tmp_path_factory.mktemp("elsewhere"), monkeypatch)
     assert listed(case.api, case.run)[1]["decision"] is None and ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
 
 
