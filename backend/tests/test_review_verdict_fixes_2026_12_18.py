@@ -670,7 +670,7 @@ def test_a_move_that_runs_out_of_time_is_recorded_as_waiting_and_finished_by_the
     drop("a.png", 200)
     until(lambda: copies() == {"합격": ["a.png"]})
     stop(api, run)
-    opened, released = live_copies._output, threading.Event()
+    opened, released, limit = live_copies._output, threading.Event(), live_copies.MOVE_SECONDS
 
     @contextmanager
     def hung(project, folder):
@@ -694,6 +694,8 @@ def test_a_move_that_runs_out_of_time_is_recorded_as_waiting_and_finished_by_the
     released.set()  # the folder answers again; the move that was stuck in it now completes
     until(lambda: copies() == {"불합격": ["a.png"]})   # adjusted: a reject is in 불합격
     until(lambda: not any(move.is_alive() for move in live_copies._stuck.values()))  # it ends after the flush of the drive
+    # The short limit is for the folder that does not answer. A folder that answers may take longer on a busy machine.
+    monkeypatch.setattr(live_copies, "MOVE_SECONDS", limit)
     live_copies._retry_at.clear()
     live_copies.retry_waiting(project)
     assert returns(project) == [("a.png", "sorted", "moved", "decision_changed")]
