@@ -1239,6 +1239,7 @@ export type DesignationPreview = {
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
+  evaluationBeforeChange?: boolean | null;
 };
 
 export type Destination = {
@@ -2173,6 +2174,7 @@ export type HomeProject = {
   reviewCount: number;
   needsReviewCount: number;
   automaticPassHeld?: boolean | null;
+  automaticPassUnknown?: boolean;
   automaticRejectHeld?: boolean | null;
   passAuthority?: "verified" | "manager_release" | "unverified_pass" | null;
   passReason?: string | null;
