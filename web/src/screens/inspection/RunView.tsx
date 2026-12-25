@@ -288,7 +288,9 @@ function Run({
         <p className="small muted">{runSource(run)}</p>
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory projectId={project.id} run={run} />
-        <PageHeading>{M.runTitle[waits && headline === 'running' ? 'waiting' : headline]}</PageHeading>
+        <PageHeading>
+          {M.runTitle[waits && headline === 'running' ? 'waiting' : headline]}
+        </PageHeading>
         {waits ? (
           <WaitingNotice waits={waits} />
         ) : failedIntake ? (
@@ -343,12 +345,12 @@ function Run({
           {!receiving && (
             <ProgressBar value={run.total ? run.processed / run.total : 0} label={M.progressAria} />
           )}
-          {active && !receiving && run.pace && (
+          {active && !receiving && run.pace && !waits && (
             <p className="small muted" data-testid="inspection-pace">
               {paceLine(run.pace)}
             </p>
           )}
-          {watchedHere && !receiving && (active ? !run.pace : unprocessed > 0) && (
+          {watchedHere && !receiving && (active ? !run.pace || waits : unprocessed > 0) && (
             <p className="small" aria-hidden="true">
               &nbsp;
             </p>
@@ -376,13 +378,6 @@ function Run({
       {!failedIntake && !receiving && (
         <>
           <Summary run={run} unprocessed={unprocessed} />
-          {displaced.length > 0 && (
-            <DisplacedRejectNotice
-              projectId={project.id}
-              count={displaced.length}
-              items={displaced}
-            />
-          )}
           {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
           {pendingStart && (
             <StartBlock
@@ -427,6 +422,13 @@ function Run({
                 onStart={() => {}}
               />
             </div>
+          )}
+          {displaced.length > 0 && (
+            <DisplacedRejectNotice
+              projectId={project.id}
+              count={displaced.length}
+              items={displaced}
+            />
           )}
           {!run.watch && unprocessed > 0 && (
             <div className="row between">
