@@ -176,6 +176,7 @@ def station(request, team, monkeypatch):  # noqa: F811
     if request.param == "folder":
         send = folder_sender(api, base)
     else:
+        request.getfixturevalue("line_passes")   # the line gives no pass in this release: the gap is that of the pass path
         send = line_sender(api, base, app.state.core.state.project_dir)
     return request.param, project, send
 

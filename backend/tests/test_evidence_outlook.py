@@ -18,6 +18,7 @@ from backend.api.v2 import evidence_outlook as outlook
 from backend.api.v2 import (anomaly, classification_gate, decision_reasons, designation, display_names, drift_watch,
                             field_evidence, inspection_region, localization_gate, report_cover, report_tables, routes,
                             routing_forecast, sequential_gate, store)
+from backend.tests.test_field_evidence import say
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/rebuild/design-recheck-guidance-2026-12-22.md"
 ODDS = Path(__file__).resolve().parents[2] / "scripts/research/recheck_burden/odds.py"
@@ -217,9 +218,10 @@ def photo(db, cfg, name, day, truth="NG", *, scope="r", group=None, visual="0" *
     at = NOW - timedelta(days=30 - day)
     assignment = field_evidence.assign(db, dict(cfg, **({} if held else {"driftHeld": True})), photo_hash or name, group,
                                        scope, visual, excluded, would_pass, received_at=at.timestamp(), rejected=rejected)
-    ledger.save(db, dict(decisionId=name, time=at.isoformat(), modelId="m", reasons=[], photoHash=photo_hash or name,
-                         humanVerdict=truth, overrideHistory=[dict(at=at.isoformat(), decision=truth)] if truth else [],
-                         fieldAssignment=assignment, runId=scope, rowId=name, source=source))
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
+    item = dict(decisionId=name, time=at.isoformat(), modelId="m", reasons=[], photoHash=photo_hash or name,
+                humanVerdict=truth, overrideHistory=[], fieldAssignment=assignment, runId=scope, rowId=number, source=source)
+    ledger.save(db, say(item, truth, at.isoformat()) if truth else item)   # a good counts only by a whole entry
 
 
 NOW = datetime.now(timezone.utc)
@@ -365,6 +367,22 @@ def test_a_pass_that_waits_for_its_second_person_ends_the_record(tmp_path):
         assert seen(db, cfg) == before
         db.execute("update mes.field_checks set agreed_at=?", (NOW.isoformat(),))
         assert seen(db, cfg).parts == 151
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R238: settled counts a good its record does not support as "
+                   "finished, while the gate waits for that part. Nothing calls evidence_outlook.py today; its owner changes it "
+                   "before it is wired")
+def test_a_good_its_record_does_not_support_ends_the_record(tmp_path):
+    cfg = config()
+    with ledger.connection(tmp_path) as db:
+        inspected(db, cfg, 100, 10)
+        before = seen(db, cfg)
+        photo(db, cfg, "unsupported", 12, "OK", group="unsupported", visual=None, would_pass=True)
+        db.execute("update mes.decisions set body=json_remove(body,'$.overrideHistory[0].revision') where id='unsupported'")
+        photo(db, cfg, "later", 13, group="later", visual=None)
+        if (field_evidence.read(db, cfg["key"])["waitingForReview"] or {}).get("decisionId") != "unsupported":
+            raise RuntimeError("the gate does not wait for this part, so the case says nothing")
+        assert seen(db, cfg) == before
 
 
 def test_the_plan_after_a_miss_uses_the_defects_the_first_figure_names(tmp_path):
