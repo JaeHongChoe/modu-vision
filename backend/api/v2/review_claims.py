@@ -380,19 +380,35 @@ def _ledger(db):
     return decision_records.connection(directory)
 
 
-def _as_recorded(db, state, run_id, found):
+def _unnamed(db, photo_ids, named, exclude_actor):
+    """The passes of a person that stand in the inspection although its history names no row that a second person would
+    confirm (``named``: the photos ``_check_outcomes`` has an outcome for). Ordinarily there is none but a repeat or a
+    closed photo; the pass that ``exclude_actor`` gave is left out."""
+    from .inspection_counts import decided_columns
+
+    if not decided_columns(db) or not db.execute("select 1 from sqlite_master where name='status_items'").fetchone():
+        return []
+    return [pid for pid, reviewer in db.execute(f"""select p.id,p.reviewer from photos p join status_items s on s.id=p.id
+        where p.decision='OK' and s.processed=1 and s.blocked=0 and s.pending=0 and s.bucket=json_quote('OK')
+          {"" if photo_ids is None else "and p.id in (select value from json_each(?))"}""",
+        () if photo_ids is None else (json.dumps(list(photo_ids)),))
+        if pid not in named and (exclude_actor is None or reviewer != exclude_actor)]
+
+
+def _as_recorded(db, state, run_id, found, unnamed=()):
     """The outcomes as the decision records say them. The history of the inspection answers for most, without reading
     a record. Where the record of a photo cannot be matched (an entry nobody can read, an odd answer of the second
     person, ``decision_records.unmatched``), or still waits, that is the word of every list, count and file: the photo
-    is no pass on what the inspection says beside it."""
+    is no pass on what the inspection says beside it. The same for a pass of which the inspection's history says nothing
+    (``unnamed``)."""
     from . import decision_records
 
-    ledger = _ledger(db) if found else None
+    ledger = _ledger(db) if found or unnamed else None
     if ledger is None:
         return found
     stricter = {}
     with ledger as book:
-        ids = [pid for pid, outcome in found if outcome in ("agreed", "pending")]
+        ids = [pid for pid, outcome in found if outcome in ("agreed", "pending")] + list(unnamed)
         for at in range(0, len(ids), 500):
             for body, in book.execute("select body from mes.decisions where id in (select ?||'-'||value from json_each(?))",
                                       (run_id, json.dumps(ids[at:at + 500]))):
@@ -403,7 +419,7 @@ def _as_recorded(db, state, run_id, found):
                 if outcome in UNCONFIRMED:
                     stricter[record.get("rowId")] = outcome
     return [(pid, stricter.get(pid, outcome) if outcome != "pending" or stricter.get(pid) == "unmatched" else outcome)
-            for pid, outcome in found]
+            for pid, outcome in found] + [(pid, stricter[pid]) for pid in unnamed if pid in stricter]
 
 
 def unreadable_records(db, run_id, photo_ids=None):
@@ -427,8 +443,12 @@ def unreadable_records(db, run_id, photo_ids=None):
 
 def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
     """``_check_outcomes``, as the decision record says them (``_as_recorded``)."""
-    yield from _as_recorded(db, state, run_id, list(_check_outcomes(
-        db, state, run_id, photo_ids, ordered=ordered, exclude_actor=exclude_actor)))
+    if not checking(state) or photo_ids is not None and not photo_ids:
+        return
+    found = list(_check_outcomes(db, state, run_id, photo_ids, ordered=ordered, exclude_actor=exclude_actor))
+    named = found if exclude_actor is None else _check_outcomes(db, state, run_id, photo_ids)
+    said = _as_recorded(db, state, run_id, found, _unnamed(db, photo_ids, {pid for pid, _ in named}, exclude_actor))
+    yield from sorted(said) if ordered and len(said) > len(found) else said
 
 
 def _check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):

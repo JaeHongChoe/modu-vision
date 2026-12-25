@@ -614,11 +614,8 @@ def made_report(case):
     return report_tables.make_inspection(request, case.project, case.root, datetime.now(timezone.utc))
 
 
-@pytest.mark.parametrize("name", WRITTEN_OVER)
-def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypatch, name):
-    """The objection disappeared from the history with its action, and the photo was a pass in all fourteen places, at once
-    or after a comparison; whole, it is a re-check, and the last one a reject."""
-    before, row, then = WRITTEN_OVER[name]
+def three_people(reviewers, monkeypatch):
+    """A photo and what does one step on it (``A:OK``, ``B:undo``, ``M:settle``), the check on. Returns the answer of the step."""
     case = exits.Case(reviewers, monkeypatch)
     percent(case.api, case.base, 100)
     people = dict(A=exits._person(case, FIRST, "inspector"), B=case.other, M=case.api)
@@ -635,6 +632,15 @@ def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypat
             return people[who].post(case.run + "/photos/1/settlement", json=dict(now, decision="OK", reason="checked"))
         return decide(people[who], case.run, case.summary, 1, what, now["revision"], override=True, visibleMs=700)
 
+    return case, act
+
+
+@pytest.mark.parametrize("name", WRITTEN_OVER)
+def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypatch, name):
+    """The objection disappeared from the history with its action, and the photo was a pass in all fourteen places, at once
+    or after a comparison; whole, it is a re-check, and the last one a reject."""
+    before, row, then = WRITTEN_OVER[name]
+    case, act = three_people(reviewers, monkeypatch)
     for step in before.split():
         act(step).raise_for_status()
     set_action(case.project, case.run, 1, row, json.dumps(dict(kind="carried")))
@@ -647,6 +653,44 @@ def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypat
     exits.compared_again(case)
     said = in_every_place(case)
     assert len(said) == 14 and set(said.values()) <= {REVIEW, REJECT}, said
+
+
+@pytest.mark.parametrize("said", ["decide", "settle"])
+def test_the_count_and_the_filter_ask_the_record_of_a_pass_that_no_row_confirms(reviewers, monkeypatch, said):
+    """An objection, and over its action a valid good. After a comparison the photo holds a good that no row of its history
+    gives: nobody could be asked to confirm it, and the count and the filter said a pass while the record cannot be matched
+    and every other place said so."""
+    case, act = three_people(reviewers, monkeypatch)
+    for step in ("A:OK", "B:NG"):
+        act(step).raise_for_status()
+    set_action(case.project, case.run, 1, 2, json.dumps(dict(kind=said, verdict="OK", seq=3)))
+    for compared in (False, True):
+        if compared:
+            exits.compared_again(case)
+            row = listed(case.api, case.run)[1]
+            assert (row["secondCheck"], row["reasonCode"], row["recordedVerdict"]) == ("unmatched", UNMATCHED, "OK")
+        found = in_every_place(case)
+        assert len(found) == 14 and found == dict.fromkeys(found, REVIEW), compared
+        head = case.api.get(case.run).raise_for_status().json()
+        assert head["counts"] == {"REVIEW": 1} and head["reviewCount"] == 1
+    act("M:NG").raise_for_status()   # it ends with a new decision, like any other that cannot be matched
+    assert listed(case.api, case.run)[1]["decision"] == "NG" and case.api.get(case.run).json()["counts"] == {"NG": 1}
+
+
+@pytest.mark.parametrize("said", [dict(kind="return", reason="source_changed", seq=1), dict(kind="decide", verdict="OK", seq=1)],
+                         ids=["return", "decide"])
+def test_a_settled_pass_that_waits_is_none_when_its_settlement_says_something_else(reviewers, monkeypatch, said):
+    """The history names no settlement any more, so nobody was asked about the pass, and the inspection, its files and its
+    copies said a pass at once. The record knows that it waits for one more person."""
+    case, act = three_people(reviewers, monkeypatch)
+    for step in ("M:NG", "A:undo", "M:settle"):
+        act(step).raise_for_status()
+    assert set(in_every_place(case).values()) == {REVIEW}
+    set_action(case.project, case.run, 1, 3, json.dumps(said))
+    for _ in range(2):
+        found = in_every_place(case)
+        assert len(found) == 14 and found == dict.fromkeys(found, REVIEW)
+        exits.compared_again(case)
 
 
 # ------------------------------------------------------------------ the change mark of an inspection moves with its actions
