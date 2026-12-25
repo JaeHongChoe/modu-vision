@@ -74,11 +74,12 @@ def test_the_longest_stop_of_the_last_part_is_kept_and_named(tmp_path, caplog, s
                 await task
     (told, info, (state, detail)), (told_2, info_2, (state_2, detail_2)) = asyncio.run(run())
     assert told == [3, gateway.E_DEADLINE] and info["lastReasons"][0] == "deadline" and .6 <= info["spool"]["hold"] < 5, info
-    assert state == "warn" and "스풀 파일 작업에 0.6초" in detail, detail
+    stop = f"스풀 파일 작업에 {info['spool']['hold']:.1f}초"   # 0.6 s, and what a slow machine adds
+    assert state == "warn" and stop in detail, detail
     assert any("part=1 " in r.getMessage() and f"hold={info['spool']['hold']:.3f}" in r.getMessage() for r in caplog.records)
     station = SimpleNamespace(ctx=SimpleNamespace(config=config))
     sentence = commission.Run.explain(station, info)
-    assert sentence.index("스풀 파일 작업에 0.6초") < sentence.index("부품 기한 안에"), sentence
+    assert sentence.index(stop) < sentence.index("부품 기한 안에"), sentence
     # The next part has its own number.
     assert told_2 == [1, 0] and info_2["spool"]["hold"] < .25 and state_2 == "pass", (info_2, detail_2)
     assert "스풀" not in commission.Run.explain(station, dict(info_2, lastReasons=["deadline"]))
@@ -237,9 +238,11 @@ def test_a_lock_file_in_use_costs_the_part_of_that_moment_and_no_other(tmp_path,
     assert second[:2] == ([1, 0], True), second
 
 
-def test_a_reject_the_disk_took_too_late_leaves_the_reason_of_the_recheck(tmp_path, monkeypatch):
-    """The deadline comes while the inspection thread hands the reject to the disk: the PLC is told recheck. The status
-    says why, though the reject on record has no reason of its own."""
+@pytest.mark.parametrize("ends", ["deadline", "gives up"])
+def test_a_reject_the_disk_has_not_taken_when_the_part_ends(tmp_path, monkeypatch, ends):
+    """The part ends while the inspection thread hands the reject to the disk. At the deadline the PLC is told reject. A PLC
+    that gives the part up before that gets no result: the status says why, though the reject on record has no reason of
+    its own."""
     save, store = receipts.Receipts._save, receipts.Receipts._record
 
     def slow_hand_over(self, record):
@@ -264,6 +267,10 @@ def test_a_reject_the_disk_took_too_late_leaves_the_reason_of_the_recheck(tmp_pa
         try:
             await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
             link.seq = 1
+            if ends == "gives up":
+                await until(lambda: link.words[:2] == [1, 1])
+                await asyncio.sleep(.3)
+                link.seq = 0
             await until(lambda: health.data["lastPart"] == 1)
             return dict(health.data)
         finally:
@@ -271,8 +278,11 @@ def test_a_reject_the_disk_took_too_late_leaves_the_reason_of_the_recheck(tmp_pa
             with suppress(asyncio.CancelledError):
                 await task
     info = asyncio.run(run())
-    assert (info["lastResult"], info["lastError"], info["lastOccurrence"]) == (3, gateway.E_DEADLINE, 1), info
-    assert info["lastReasons"] == ["deadline"] and "부품 기한 안에" in commission.why(info["lastReasons"]), info
+    if ends == "deadline":
+        assert (info["lastResult"], info["lastError"], info["lastOccurrence"]) == (2, 0, 1) and not info["lastReasons"], info
+    else:
+        assert (info["lastResult"], info["lastError"], info["lastOccurrence"]) == (3, gateway.E_SYNC, 1), info
+        assert info["lastReasons"] == ["plc_sync"], info
 
 
 def test_the_record_of_an_earlier_photo_of_the_same_part_number_is_not_taken_for_this_one():

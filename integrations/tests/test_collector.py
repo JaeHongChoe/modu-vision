@@ -174,8 +174,19 @@ def disarm(spool_dir):
 
 
 def run_for(collector, seconds):
+    """For this long, and until every frame that came in this time is dealt with: a machine or a disk that stands makes
+    the collector late, and the frames wait in the camera's queue."""
     end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    while time.monotonic() < end or any(frame.arrived <= end for frame in collector.source.queue):
+        assert time.monotonic() < end + 10, f"{len(collector.source.queue)} frames still wait"
+        collector.step(wait=.002)
+    collector.step(wait=.002)   # the time may have passed before the first one
+
+
+def run_until(collector, ready, seconds=10):
+    end = time.monotonic() + seconds
+    while not ready():
+        assert time.monotonic() < end, "did not happen"
         collector.step(wait=.002)
 
 
@@ -505,10 +516,10 @@ def test_a_free_running_part_that_cannot_be_shown_a_photo_is_told_at_once(line):
     source.queue.clear()
     while source.opens < 2:
         collector.step(wait=.002)
-    stream(time.monotonic() + .01, .6)
+    stream(time.monotonic() + .01, 5)
     run_for(collector, .1)
-    arm(line, 2, "run-1-2", deadline=.4)
-    run_for(collector, .3)
+    arm(line, 2, "run-1-2", deadline=1)
+    run_until(collector, (line / "run-1-2.jpg").exists)
     assert (line / "run-1-2.jpg").exists() and source.opens == 2
 
 
@@ -857,7 +868,8 @@ def test_software_trigger_is_repeated_after_the_camera_reconnects_mid_part(line)
     assert len(source.triggers) == 1
     source.fail_next = CameraLost("cable pulled")
     source.fail_open = 2                          # two failed attempts while it reboots
-    run_for(collector, .3)
+    run_until(collector, lambda: len(source.triggers) == 2)
+    run_for(collector, .1)
     assert collector.counts["reconnects"] == 1 and source.opens == 2
     assert len(source.triggers) == 2
     source.add(source.triggers[-1] + .01, label="after-reconnect")
@@ -874,7 +886,7 @@ def test_software_trigger_is_repeated_after_the_camera_reconnects_mid_part(line)
 def test_software_trigger_fires_again_without_a_frame_and_extra_frames_stay_this_part(line):
     source, collector = make_software(line, retrigger=.05)
     arm(line, 15, "run-1-15")
-    run_for(collector, .13)
+    run_until(collector, lambda: len(source.triggers) >= 2)
     assert len(source.triggers) >= 2 and collector.counts["retriggers"] >= 1
     first = source.triggers[0]
     source.add(time.monotonic() + .005, label="late-first")
@@ -892,11 +904,11 @@ def test_software_trigger_fires_again_without_a_frame_and_extra_frames_stay_this
 def test_free_run_waits_for_settle_and_a_steady_stream(line):
     source, collector = make(line, "free", settle=.05, stall=.05)
     start = time.monotonic()
-    for i in range(30):                          # 100 frames per second, steady
+    for i in range(500):                         # 100 frames per second, steady
         source.shot(start + i * .01, label=f"f{i}")
     run_for(collector, .1)
     at = arm(line, 11, "run-1-11")
-    run_for(collector, .25)
+    run_until(collector, (line / "run-1-11.jpg").exists, .95)
     delivered = (line / "run-1-11.jpg").read_bytes().decode()
     index = int(delivered.split("-f")[1])
     assert start + index * .01 >= at + .05

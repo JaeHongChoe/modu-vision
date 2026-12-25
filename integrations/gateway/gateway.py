@@ -1015,7 +1015,9 @@ class Unattributed:
             self.undelivered.refused(key, CAPTURE)
         if decision.verdict == REJECT:
             if record:
-                self.receipts.decide(record, decision)
+                # The same answer again adds nothing. On record it may stand with what only the last check found.
+                if not (record.rejected and record.decision.decision_id == decision.decision_id):
+                    self.receipts.decide(record, decision)
             else:
                 trigger = re.fullmatch(r"(?:extra-)?[0-9a-f]{8}-[0-9]+-([0-9]+)(-[0-9]+)?", photo)   # a token of `serve`
                 record = self.receipts.photo(key, photo, int(trigger.group(1)) if trigger else 0, decision)
@@ -1619,7 +1621,9 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         """On the inspection thread: the decision, and on disk before anything is made from it."""
         decision = inspect_one(target)
         receipts.identify(target.record, target.identity)
-        record = receipts.decide(target.record, decision)
+        record = target.record
+        if not (target.released and record.rejected):   # else answered at the deadline: what the cycle put on record stands
+            receipts.decide(record, decision)
         target.judged = decision
         target.waits_for("result", record.stored)
         record.wait(max(RECORD, target.remaining()))
@@ -1836,7 +1840,8 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                     if part.record.stored.done():
                         ask()
                 # The PLC takes "ready" before "complete", so that a slow one misses neither.
-                elif pending is not None and (pending.done() or late and part.judged is not None) and (
+                # At the deadline a reject on record is answered, also while the inspection waits for the disk to take it.
+                elif pending is not None and (pending.done() or late and (part.judged is not None or part.record.rejected)) and (
                         late or command.phase == READY_TAKEN):
                     await finish()
                 elif late:

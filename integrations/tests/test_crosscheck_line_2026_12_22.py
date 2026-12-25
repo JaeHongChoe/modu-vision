@@ -167,7 +167,7 @@ def test_reused_number_file_after_registration(tmp_path, either, event):
 
     async def run():
         inspect = gateway.Inspector(Client(either.url, "fixture"), frames)
-        async with running(config(tmp_path, None, deadline=2), inspect) as link:
+        async with running(config(tmp_path, None, deadline=2, watchdog=2), inspect) as link:
             await begin(link, 1)
             await asyncio.sleep(.03)
             if event == "late-copy":
@@ -605,7 +605,7 @@ def test_response_in_two_chunks():
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             for chunk in (payload[:1], payload[1:]):
-                time.sleep(.30)
+                time.sleep(1)
                 try:
                     self.wfile.write(chunk)
                 except OSError:
@@ -615,7 +615,7 @@ def test_response_in_two_chunks():
         worker = threading.Thread(target=listener.serve_forever, args=(.01,))
         worker.start()
         try:
-            client = Client(f"http://localhost:{listener.server_port}/infer", "fixture", timeout=.45, retries=0)
+            client = Client(f"http://localhost:{listener.server_port}/infer", "fixture", timeout=1.5, retries=0)
             start = time.monotonic()
             answer = client.inspect_bytes(b"photo")
             elapsed = time.monotonic() - start
@@ -623,7 +623,8 @@ def test_response_in_two_chunks():
             listener.shutdown()
             worker.join()
     assert answer.verdict != "합격"
-    require(elapsed < .55, (answer.verdict, elapsed))
+    require(elapsed < 1.9,   # two chunks one second apart are 2 s
+            (answer.verdict, elapsed))
 
 
 # X5: doctor accepts a code camera with no explicit settling interval

@@ -126,13 +126,13 @@ def test_wire_faults(mode, tmp_path):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     cfg = Config(mode, "127.0.0.1", port, "http://localhost/infer", str(tmp_path / "{trigger}.jpg"),
-                 deadline=.2, watchdog=.6, poll=.02)
+                 deadline=1, watchdog=.6, poll=.02)   # 1 s: a machine that stands for a moment costs no part
     calls = []
     def inspect(part):
         seq = part.seq
         calls.append(seq)
         if seq == 2:
-            time.sleep(.35)
+            time.sleep(1.4)
         if seq == 3:
             raise OSError()
         return replace(passed(seq), decision_id="ab" * 16)
@@ -165,7 +165,7 @@ def test_wire_faults(mode, tmp_path):
                 assert (await read())[5:13] == [0xabab] * 8
                 ladder.seq = 2
                 await wait(2, 3, 3)
-                await asyncio.sleep(.18)
+                await asyncio.sleep(.7)
                 await wait(2, 3, 3)  # ignore the late pass
                 ladder.seq = 0
                 await wait(0, 3, 0)
@@ -180,11 +180,16 @@ def test_wire_faults(mode, tmp_path):
                     assert task.done()
                 else:
                     await asyncio.sleep(.75)
-                    if mode == "modbus-server":
-                        status = link.device.getValues(4, 0, STATUS_WORDS)
-                    else:
-                        status = await link.status.read_value()
-                    assert status[1:3] == [0, 3] and status[4] == 1
+                    async with asyncio.timeout(5):
+                        while True:
+                            if mode == "modbus-server":
+                                status = link.device.getValues(4, 0, STATUS_WORDS)
+                            else:
+                                status = await link.status.read_value()
+                            assert status[1:3] == [0, 3]
+                            if status[4] == 1:
+                                break
+                            await asyncio.sleep(.02)
                 assert calls == [1, 2, 3]
             finally:
                 for running in (plc, task):

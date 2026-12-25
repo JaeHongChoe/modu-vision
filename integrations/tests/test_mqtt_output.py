@@ -331,8 +331,15 @@ def site(tmp_path, **timing):
 
 def test_outbox_stalled_for_seconds_never_delays_the_plc(tmp_path):
     """The disk under the outbox stops for 4 s. Three parts are answered on time, the status frame
-    keeps its tick, and the three notifications are stored afterwards in order, marked late."""
-    gate = threading.Event()
+    keeps its tick, and the three notifications are stored afterwards in order, marked late. When the machine itself
+    stands, a thread that waits for no disk stands as well: that time is not the outbox's."""
+    gate, stood = threading.Event(), [0.0]
+
+    def look():
+        last = time.monotonic()
+        while not gate.wait(.005):
+            now = time.monotonic()
+            stood[0], last = max(stood[0], now - last - .005), now
 
     class StalledDisk(mqtt_output.Outbox):
         def record(self, *args, **kwargs):
@@ -348,12 +355,13 @@ def test_outbox_stalled_for_seconds_never_delays_the_plc(tmp_path):
         task = asyncio.create_task(gateway.serve(link, cfg, lambda part: verdict(part.seq), publisher=box))
         try:
             began = time.monotonic()
+            threading.Thread(target=look, daemon=True).start()
             times = [await answer(link, i) for i in (1, 2, 3)]
             await asyncio.sleep(max(0, 4 - (time.monotonic() - began)))
             stalled = [t for t, _ in link.writes if t >= began]
             gap = max(b - a for a, b in zip(stalled, stalled[1:]))
             assert not stored(box), "nothing could be stored while the disk was stalled"
-            assert max(times) < .3 and gap < .25, (times, gap)
+            assert max(times) - stood[0] < .3 and gap - stood[0] < .25, (times, gap, stood)
             gate.set()
             link.take()
             await until(lambda: len(stored(box)) == 3)

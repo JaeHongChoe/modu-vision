@@ -1,8 +1,10 @@
 """A photo that no part can claim is inspected apart, and the only copy of one is never deleted. A pass the server
 stored that never became one on the line is reported until the server confirms it. Simulated camera and server."""
 import asyncio
+from contextlib import closing
 from dataclasses import replace
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -19,6 +21,7 @@ from linesim import InferenceStub
 from modu_line import Client, Decision
 import mqtt_output
 from proven_gateway import proven  # noqa: F401 (stand-in for capture evidence)
+import receipts
 import refusals
 from test_collector import on_windows, Reader
 from test_crosscheck_line_2026_12_22 import camera_at
@@ -195,6 +198,157 @@ def test_a_photo_the_server_never_got_is_kept_and_inspected_later(tmp_path, serv
     wait(lambda: not kept.exists())
     # It is asked for again as the photo of that part, with the key of its first request (R9).
     assert [(r["key"], r["part"], r["capture"]) for r in server.records] == [("aaaaaaaa-1-4", "4", "unproven")]
+
+
+class SlowDisk:
+    """The disk takes no row with this verdict until `free` is set. The part's own row, before the photo is asked for,
+    has none yet."""
+
+    def __init__(self, monkeypatch, inspect, verdict):
+        self.free, record = threading.Event(), inspect.receipts._record
+
+        def held(rows):
+            if any(verdict in row for row in rows):
+                self.free.wait(20)
+            return record(rows)
+        monkeypatch.setattr(inspect.receipts, "_record", held)
+
+
+def at_the_deadline(tmp_path, server, inspect, disk, want, before, then=None):
+    """Part 1 of 3 s (2.7 s without the margin for the way to the PLC): the server answers ``before`` seconds before its
+    end. What the PLC is shown for it, the words it stands at, the status and the notifications, all after ``then``."""
+    server.mode = "slow"
+    spool, health, shown = collector.Spool(tmp_path), gateway.Health(None, "modbus-server"), {}
+    box = mqtt_output.Outbox(settings(tmp_path))
+
+    class Shown(Link):
+        async def write(self, words):
+            await super().write(words)
+            if self.phase != 3 and words[15] == 2 and words[16] == words[17]:     # not taken yet: a pass stands no longer
+                results = shown.setdefault(words[14], [])
+                if results[-1:] != [(words[2], words[4])]:
+                    results.append((words[2], words[4]))
+
+    async def run():
+        link = Shown()
+        task = asyncio.create_task(gateway.serve(link, config(tmp_path, None, deadline=3, watchdog=5), inspect, health=health,
+                                                 publisher=box))
+        try:
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+            link.seq = 1
+            await until(lambda: link.words[:2] == [1, 1])
+            armed = spool.armed()
+            server.delay = armed.deadline_at - before - time.monotonic()    # however long all this took until now
+            assert spool.deliver(armed, frame(1, want))
+            if then:
+                await then(link, spool, armed, health)
+            else:
+                await until(lambda: health.data["parts"] == 1)
+                await asyncio.sleep(2.5)     # the inspection thread waits for the disk twice, a second each
+                disk.free.set()
+                await asyncio.to_thread(inspect.receipts.newest.wait, 10)
+                await asyncio.sleep(.2)
+            return list(link.words), dict(health.data), [message for _, message in rows(box)]
+        finally:
+            disk.free.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    return shown, *asyncio.run(run())
+
+
+def late_waits(monkeypatch, seconds):
+    """The inspection thread goes on so much later after each wait for the record of a reject."""
+    wait_for = receipts.Result.wait
+
+    def late(self, limit):
+        try:
+            return wait_for(self, limit)
+        finally:
+            if self.rejected:
+                time.sleep(seconds)
+    monkeypatch.setattr(receipts.Result, "wait", late)
+
+
+def answers(server):
+    """Key and decision of each photo, in order. The photo of a reject the disk took too late is sent again."""
+    return list(dict.fromkeys((r["key"], r["decision"]) for r in server.records))
+
+
+def on_record(folder):
+    with closing(sqlite3.connect(folder / receipts.FILE)) as db:
+        return [(token, verdict, json.loads(decision)) for token, verdict, decision in
+                db.execute("select token, verdict, decision from results order by id")]
+
+
+@pytest.mark.parametrize("before", [.5, 1.25])
+def test_a_reject_the_disk_has_not_taken_by_the_deadline_is_a_reject_for_the_plc(tmp_path, server, inspector, monkeypatch, before):
+    """The server answered in time. The PLC never reads a recheck for this part, not even for a moment, and the reject is
+    told once. With 1.25 s the inspection thread gives up on the disk just at the deadline: here it is a little later than
+    the cycle, as it now and then is by chance."""
+    inspect = inspector()
+    disk = SlowDisk(monkeypatch, inspect, "불합격")
+    late_waits(monkeypatch, .1)
+    shown, words, info, told = at_the_deadline(tmp_path, server, inspect, disk, "reject", before)
+    [(key, answer)] = answers(server)
+    assert shown == {1: [(2, 0)]} and words[5:13] == gateway.decision_words(answer), (shown, words)
+    assert (info["lastResult"], info["lastError"], info["parts"], info["late"]) == (2, 0, 1, 0), info
+    assert [(m["partId"], m["verdict"], m["decisionId"]) for m in told] == [("1", "불합격", answer)], told
+    [(token, verdict, decision)] = on_record(tmp_path)
+    assert (token, verdict, decision["decision_id"]) == (key, "불합격", answer)
+
+
+@pytest.mark.parametrize("before", [.5, 1.25])
+def test_a_pass_the_disk_has_not_taken_by_the_deadline_is_a_recheck_for_the_plc(
+        tmp_path, server, inspector, proven, monkeypatch, before):
+    """The difference between the two verdicts: nobody can show later that this part passed, so the PLC never reads it."""
+    inspect = inspector()
+    disk = SlowDisk(monkeypatch, inspect, "합격")
+    shown, words, info, told = at_the_deadline(tmp_path, server, inspect, disk, "pass", before)
+    assert server.records[0]["verdict"] == "합격"
+    assert shown == {1: [(3, 3)]} and (words[2], words[4]) == (3, 3) and (info["lastResult"], info["late"]) == (3, 1), (shown, info)
+    assert [m["verdict"] for m in told] == ["재검"], told
+
+
+@pytest.mark.parametrize("second", [False, True], ids=["one photo", "a second one"])
+def test_the_inspection_that_still_waits_for_the_disk_changes_nothing_after_the_deadline(
+        tmp_path, server, inspector, proven, monkeypatch, second):
+    """Its part is finished and the next one is on: no second record, none of its words in the next part, and the disk
+    gets the reject as the PLC read it, with the second photo that only the last check found."""
+    inspect = inspector()
+    disk = SlowDisk(monkeypatch, inspect, "불합격")
+    late_waits(monkeypatch, .6)
+
+    async def then(link, spool, armed, health):
+        if second:
+            await until(lambda: inspect.receipts.newest.rejected)
+            spool.ambiguous(armed)
+        await until(lambda: health.data["parts"] == 1)
+        assert (link.words[2], link.words[4]) == (2, 0)
+        server.mode = "ok"
+        link.take()
+        link.seq = 0
+        await asyncio.sleep(.3)
+        assert link.words[15] == 2      # no "waiting", and so no next part, before the disk has the reject
+        disk.free.set()
+        await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
+        link.seq = 2
+        await until(lambda: link.words[:2] == [2, 1])
+        await asyncio.sleep(1.4)        # the thread of part 1 comes back in this time
+        assert not inspect.apart.working - {spool.armed().token}
+        assert spool.deliver(spool.armed(), frame(2, "pass"))
+        await until(lambda: health.data["parts"] == 2)
+        link.take()                     # a pass is told when the PLC has taken it
+        await until(lambda: health.data["lastReceived"] == 1)
+        await asyncio.sleep(.3)
+    shown, words, info, told = at_the_deadline(tmp_path, server, inspect, disk, "reject", .9, then)
+    first, next_one = answers(server)
+    assert shown == {1: [(2, 0)], 2: [(1, 0)]} and words[5:13] == gateway.decision_words(next_one[1]), shown
+    assert [(m["partId"], m["verdict"], m["decisionId"]) for m in told] == [
+        ("1", "불합격", first[1]), ("2", "합격", next_one[1])], told
+    kept = on_record(tmp_path)
+    assert [(token, verdict, decision["decision_id"]) for token, verdict, decision in kept] == [
+        (first[0], "불합격", first[1]), (next_one[0], "합격", next_one[1])], kept
+    assert ("second_frame" in kept[0][2]["reasons"]) == ("second_frame" in told[0]["reasons"]) == second, (kept, told)
 
 
 def test_the_photo_of_a_reject_that_is_not_on_disk_stays_until_a_process_can_record_it(tmp_path, server, inspector, monkeypatch):

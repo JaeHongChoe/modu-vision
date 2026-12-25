@@ -309,10 +309,10 @@ def test_free_run_with_a_constant_delay_longer_than_settle(tmp_path, server):  #
     inspect = gateway.Inspector(Client(server.url, "fixture"), gateway.SpoolFrames(tmp_path))
     part = gateway.Part(1, "run-1-1", time.monotonic() + 2)
     inspect.arm(part)
+    for i in range(30):
+        frame(part.armed_at + i * .03)      # the stream goes on, however late the collector looks at it
     while part.remaining() > 1 and not (tmp_path / "run-1-1.jpg").exists():
-        frame(time.monotonic())
-        camera.step(wait=0)
-        time.sleep(.03)
+        camera.step(wait=.002)
     made = float((tmp_path / "run-1-1.jpg").read_bytes().decode().split("-", 1)[1])
     assert made < part.armed_at      # the known limit: the frame is older than the part
     decision = inspect(part)
