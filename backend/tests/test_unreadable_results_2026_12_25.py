@@ -158,7 +158,7 @@ def test_the_own_file_of_a_detector_that_cannot_be_read_holds_it(tmp_path):
     project = dict(project_dir=str(tmp_path), models_dir=str(tmp_path), task="detection")
     (tmp_path / MODEL).mkdir()
     path = tmp_path / MODEL / missed_evidence.DETECTION_FILES[0]
-    for text, expected in ((json.dumps(dict(mistakes=[])), []), ("{", ["training"]), ("{}", [])):
+    for text, expected in ((json.dumps(dict(mistakes=[])), []), ("{", ["training"]), ("{}", ["training"])):
         path.write_text(text, encoding="utf-8")
         assert missed_evidence.unreadable(project, MODEL, dict(kind="training")) == expected
         facts = dict(defects=40, missed=0)

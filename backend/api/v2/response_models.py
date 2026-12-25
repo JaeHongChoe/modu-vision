@@ -811,6 +811,8 @@ class ModelResponse(BaseModel):
     # Recorded misses that had left the project when this model was trained. Its first result does not contain them;
     # comparisons and re-evaluations do. None: not counted at that time.
     recordedMissesLeftOut: int | None = None
+    # The kinds of stored result with a part that cannot be read, as in the results of the model.
+    unreadResults: list[Literal["training", "reevaluation", "comparison"]] | None = None
     metrics: dict[str, ModelMetric | None]
     speed: str | None
     createdAt: float

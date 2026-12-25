@@ -248,10 +248,10 @@ function AnomalySummary({
         {facts.failThreshold !== undefined && <p className="small muted">{M.assessmentLead}</p>}
         <ul className="facts">
           {t.defects > 0 ? (
-            <li className={t.missedDefects > 0 ? 'bad' : 'ok'}>
+            <li className={t.missedDefects > 0 ? 'bad' : partial ? undefined : 'ok'}>
               {t.missedDefects > 0
-                ? M.factMissed(t.defects, t.missedDefects)
-                : M.factMissedNone(t.defects)}
+                ? M.factMissed(t.defects, t.missedDefects, partial)
+                : M.factMissedNone(t.defects, partial)}
             </li>
           ) : (
             <li className="bad">
@@ -259,8 +259,10 @@ function AnomalySummary({
             </li>
           )}
           {t.good > 0 && (
-            <li className={t.flaggedGood > 0 ? 'bad' : 'ok'}>
-              {t.flaggedGood > 0 ? M.factFlagged(t.good, t.flaggedGood) : M.factFlaggedNone(t.good)}
+            <li className={t.flaggedGood > 0 ? 'bad' : partial ? undefined : 'ok'}>
+              {t.flaggedGood > 0
+                ? M.factFlagged(t.good, t.flaggedGood, partial)
+                : M.factFlaggedNone(t.good, partial)}
             </li>
           )}
           {t.processingFailures > 0 && <li>{M.factFailures(t.processingFailures)}</li>}

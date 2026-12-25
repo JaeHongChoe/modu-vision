@@ -1386,7 +1386,7 @@ export type EnhancementVerdictCounts = {
 export type EvaluationCharts = {
   modelId: string;
   preview: ThresholdPreview | null;
-  previewUnavailable: "unsupported_task" | "unsupported_model" | "no_normal_label" | "no_validation_scores" | null;
+  previewUnavailable: "unsupported_task" | "unsupported_model" | "no_normal_label" | "no_validation_scores" | "results_unreadable" | null;
   confusion: ConfusionPhotos | null;
   photos: {
     [key: string]: PhotoRef;
@@ -2811,6 +2811,7 @@ export type ModelResponse = {
   searchId: string | null;
   validationOnly: boolean;
   recordedMissesLeftOut?: number | null;
+  unreadResults?: Array<"training" | "reevaluation" | "comparison"> | null;
   metrics: {
     [key: string]: ModelMetric | null;
   };

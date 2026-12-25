@@ -143,7 +143,7 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
                 foundRegions=[region] if bad and not passed else [], missedRegions=[region] if passed else [], falseRegions=[],
                 defective=bad, score=.9 if bad and not passed else 0.) for pid, name, bad, passed in rows])
     with store.transaction(project) as state:
-        if task == "detection":
+        if task in ("detection", "segmentation"):
             entry["signature"] = detection.signature(state)
         store.add_job(state, model, "training", last_state="done", manifestDigest=model_manifests.freeze(project, state, {}), **entry)
 

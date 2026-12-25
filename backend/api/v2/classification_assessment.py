@@ -119,7 +119,7 @@ class Assessment:
 def read(project, state, model_id, entry, *, recorded_roles=None):
     """A shared read model for results, the model list, designation and reports."""
     from backend.engine.getitune_runtime import classifier
-    from . import routes
+    from . import routes, stored_results
 
     if project["task"] != "classification" or entry.get("inputFormatBlocked") or entry.get("deletedAt"):
         return None
@@ -134,6 +134,8 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
     normal = verdict.project_normal_classes(model.metadata["classes"], state)
     if not normal:
         return None
+    stored_results.require(project, model_id, "validation_scores.json")
+    entry = stored_results.row(project, model_id, entry)
     rows = model.validation_scores()
     if rows is None:
         return None

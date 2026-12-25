@@ -185,6 +185,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             )}
           </p>
           <PageHeading>
+            {R.detection && R.unreadResults?.includes('training') && M.readableOnly}
             {R.headline.before}
             {R.headline.highlight}
             {R.headline.after}
@@ -263,6 +264,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       <ThresholdPreviewCard
         project={project}
         testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
+        partial={R.unreadResults?.includes('training')}
       />
       <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 
@@ -273,6 +275,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           mistakes={R.detection.mistakes}
           currentLabels={Boolean(R.detection.currentLabels)}
           oriented={Boolean(R.detection.oriented)}
+          partial={R.unreadResults?.includes('training')}
         />
       )}
 
@@ -805,7 +808,7 @@ function decisionMissed(
   missed: number | undefined,
   note: string | null,
 ): MissedFigure | null {
-  if (R.dense?.next === 'boxLimit') return null;
+  if (R.dense?.next === 'boxLimit' || R.unreadResults?.includes('training')) return null;
   const object = R.dense?.object;
   if (R.dense && R.evaluationFacts) return denseMissedFigure(R.evaluationFacts, note);
   if (object && object.total > 0)

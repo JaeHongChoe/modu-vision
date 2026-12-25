@@ -5,7 +5,8 @@ what happened to the names since: ``[old, new]`` a rename, ``[name, None]`` a de
 a name that was in use before. A name that such a record knows for one label is never given to another, so a name says
 whose it was, and a rename alone changes no count, no miss and no verdict (R186). ``store.label_key`` says whether two
 names are the same; where two labels of an old project look the same, the exact spelling says which one is meant: a name
-known exactly for one label is that label's before any other spelling is compared (``theirs``)."""
+known exactly for one label is that label's before any other spelling is compared (``theirs``). That holds for a deleted
+label too, also after another label took the name it was deleted under (R305)."""
 import json
 import sqlite3
 from collections import Counter
@@ -22,33 +23,38 @@ MANY = ("labels", "classes", "maskClasses", "perClass", "defectPixels")
 
 
 def history(state):
-    """The earlier names of every label, the latest first, and the labels that were deleted under their last name."""
-    earlier, gone = {}, set()
+    """The earlier names of every label, the latest first; the labels that were deleted, under their last name; and, for
+    each deleted label whose last name another label has by now, the names that stay its own."""
+    earlier, gone, apart = {}, set(), []
 
     def take(label):
         names = _names(earlier, gone, label)
         earlier.pop(_logged(earlier, gone, label), None)
         return names
 
+    def leave(label):
+        """Another label is called this now. What the deleted one was called before stays with the deleted one."""
+        gone.discard(label)
+        if names := earlier.pop(label, None):
+            apart.append(names)
+
     for old, new in state.get("labelRenames") or ():
         if new is None:
             gone.add(old)
             continue
         if old is None:  # The deleted label is back, with its names.
-            deleted = store.named(gone, new)
-            names = [] if deleted is None else [deleted, *take(deleted)]
+            back = store.named(gone, new)
+            names = [] if back is None else [back, *take(back)]
         else:
-            deleted = new
             back = old if old in earlier else store.named(gone, old)
             names = [old, *take(old)]
-            earlier.pop(new, None)
-            gone.discard(back)
-        gone.discard(deleted)
-        for others in earlier.values():
+        gone.discard(back)
+        leave(new)
+        for others in (*earlier.values(), *apart):
             if new in others:
                 others.remove(new)
         earlier[new] = [name for name in dict.fromkeys(names) if name != new]
-    return earlier, gone
+    return earlier, gone, [names for names in apart if names]
 
 
 def _logged(earlier, gone, label):
@@ -64,7 +70,7 @@ def _names(earlier, gone, label):
 
 def earlier_names(state, label):
     """The earlier names of this label, the latest first."""
-    return _names(*history(state), label) if label else []
+    return _names(*history(state)[:2], label) if label else []
 
 
 def names_of(state, label):
@@ -82,8 +88,8 @@ def present(state, name, labels=None):
     good = store.normal_label(state)
     owners = [(label, label) for label in (*labels, good) if label]
     owners += [(alias, good) for alias in state.get("normal_aliases") or []]
-    earlier, gone = history(state)
-    owners += [(name, name) for name in gone]  # A deleted label stays apart from one that only looks like it.
+    earlier, gone, apart = history(state)
+    owners += [(name, name) for name in {*gone, *sum(apart, [])}]  # A deleted label stays apart from one that only looks like it.
     owners += [(old, label) for label, names in earlier.items() for old in names]
     return next((label for known, label in owners if known == name),
                 next((label for known, label in owners if store.same_label(known, name)), name))
@@ -157,8 +163,8 @@ def theirs(state, label=None, new=()):
     """Every name that the log, the list of today or the good label's own list knows for another label than ``label``. A
     deleted label is one too, but for a new label (None): that may be the deleted one, back under its last name. ``new``:
     names that the act in progress has listed already."""
-    earlier, gone = history(state)
-    good, found = store.normal_label(state), set()
+    earlier, gone, apart = history(state)
+    good, found = store.normal_label(state), set(sum(apart, []))
     for other in {*store.all_labels(state), *earlier, *gone, good} - {label, None, *new}:
         found.update(earlier.get(other, ()), (state.get("normal_aliases") or ()) if other == good else ())
         if label is not None or other not in gone:
@@ -180,7 +186,7 @@ def others(project, state, names, label=None, db=None):
     def keys(values):
         return {store.label_key(value) for value in values}
 
-    earlier, gone = history(state)
+    earlier, gone, _ = history(state)
     good, elsewhere = store.normal_label(state), theirs(state, label, names if label is None else ())
     if label is None:
         own, standing = gone, keys(set(store.all_labels(state)) - set(names))

@@ -171,7 +171,7 @@ def upgrade_normal_roles(project_dir):
 
 def seed_unread_results(project_dir, method="binary"):
     """One stored row is damaged: how many defects the model passed is unknown."""
-    pid = seed(project_dir, method)["zero" if method == "anomaly" else "missed"]
+    pid = seed(project_dir, method)["zero" if method in ("anomaly", "segmentation") else "missed"]
     folder, = Path(project_dir).glob(f"*-{pid}")
     project = _load_project_unfenced(folder)
     with store.edit_job(project, MODEL) as entry:
@@ -181,8 +181,35 @@ def seed_unread_results(project_dir, method="binary"):
             photos += [dict(photos[0], photoId="test-0", name="test-0.png", split="test"), None]
             result["independent"] = dict(result["independent"], defects=1)
             (Path(project["models_dir"]) / MODEL / "anomaly-results.json").write_text(json.dumps(photos), encoding="utf-8")
+        elif method == "segmentation":
+            entry["frozenResults"]["photos"].append(None)
         else:
             entry["frozenResults"]["mistakes"] = [None]
+    return pid
+
+
+def seed_unread_detector(project_dir, damage):
+    """A detector that found every defect. One part of its stored results is damaged after the first look at them."""
+    from backend.tests.stored_result_models import finish, pictures
+    from backend.tests.test_api_v2 import create
+
+    app = create_app(project_dir=project_dir)
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    pid = create(api, f"읽을 수 없는 평가 {damage} {uuid4().hex[:8]}", "detection")
+    folder, = Path(project_dir).glob(f"*-{pid}")
+    project = _load_project_unfenced(folder)
+    finish(project, "detection", MODEL, pictures(project, "detection"), 0, Path(project_dir).parent / "fixture-weights", None)
+    allow_saved_model()
+    api.get(f"/api/v2/projects/{pid}/models/{MODEL}/results").raise_for_status()
+    api.close()
+    with store.edit_job(project, MODEL) as entry:
+        if damage == "list":  # The file of the detector is whole, its frozen copy is not.
+            entry["frozenResults"]["mistakes"] = [None]
+        elif damage == "later":
+            entry["evaluations"] = [5]
+    if damage == "file":
+        path = Path(project["models_dir"]) / MODEL / "detection_evaluation.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), perClass=5)), encoding="utf-8")
     return pid
 
 
@@ -191,6 +218,8 @@ if __name__ == "__main__":
         print(json.dumps(upgrade_normal_roles(sys.argv[1])))
     elif sys.argv[2] == "prior-approval":
         print(seed_prior_approval(sys.argv[1]))
+    elif sys.argv[2] == "unread-detector":
+        print(seed_unread_detector(*sys.argv[1:2], *sys.argv[3:]))
     elif sys.argv[2] == "unread-results":
         print(seed_unread_results(sys.argv[1], *sys.argv[3:]))
     else:

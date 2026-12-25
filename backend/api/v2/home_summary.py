@@ -1,7 +1,6 @@
 """Home cards from catalog metadata and aggregate inspection results."""
 import json
 import sqlite3
-from pathlib import Path
 import time
 from typing import Literal
 
@@ -99,38 +98,27 @@ def should_retrain(project, model_id, *, approval_missing=False):
     if project.get("task") not in ("detection", "segmentation") or not project.get("models_dir"):
         return False
     from backend.engine.training_recipes import recorded_pretrained_status
+    from . import missed_evidence, stored_results
     from .localization_gate import segmentation_counts, sufficient_localization, validation_recall
 
-    def saved(name):
-        path = Path(project["models_dir"]) / model_id / name
-        if not path.is_file() or path.is_symlink():
-            return None
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-
-    status = recorded_pretrained_status(saved("model_meta.json") or {}) or {}
+    status = recorded_pretrained_status(missed_evidence.or_unknown(
+        project, model_id, lambda: stored_results.described(project, model_id, "model_meta.json"), {})) or {}
     if status.get("used") is not False and approval_missing:
         return True
     if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
         return True
-    if project["task"] == "detection":
-        result = saved("detection_evaluation.json")
-        counts = result.get("perClass") if isinstance(result, dict) else None
-    else:
-        # The engine saves the photo rows as a list; the result screen reads the same rows.
-        rows = saved("segmentation-results.json")
-        result = {"photos": rows} if isinstance(rows, list) and rows else None
-        counts = None
-    try:
-        if project["task"] == "segmentation" and result:
-            counts = segmentation_counts(rows)
-        if not isinstance(counts, dict) or not counts:
-            return False
-        recall = validation_recall(project["task"], result, counts)
-    except (KeyError, TypeError, AttributeError):
+    detection = project["task"] == "detection"
+    # A damaged result says neither yes nor no. The list of models names it.
+    result = missed_evidence.or_unknown(project, model_id, lambda: stored_results.file(
+        project, model_id, "detection_evaluation.json" if detection else "segmentation-results.json"))
+    if not result:
         return False
+    if not detection:
+        result = {"photos": result}  # The engine saves the photo rows as a list; the result screen reads the same rows.
+    counts = result.get("perClass") if detection else segmentation_counts(result["photos"])
+    if not counts:
+        return False
+    recall = validation_recall(project["task"], result, counts)
     if recall is None:
         return True
     located = recall["object"]

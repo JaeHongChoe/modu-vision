@@ -821,6 +821,15 @@ def retained_cover(project, model_id, entry, result, current, person, zone, gene
                  charts=[first, second], notes=notes)
 
 
+def evaluated_photos(result, rows):
+    """How many photos the evaluation had: the card and the table say the same. The rows that can still be read of a
+    damaged evaluation are not that number."""
+    total = result.get("total", result.get("totalPhotos"))
+    if total is None and "training" not in (result.get("unreadResults") or ()):
+        total = len(rows)
+    return total
+
+
 def model_cover(*, project, model_id, entry, result, rows, policy, policy_known, sources, generated, document,
                 person, zone, current, title):
     total = len(rows)
@@ -841,6 +850,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         known = False
         missed_value, missed_tone = "알 수 없음", "review"
         missed_note = "저장된 평가 결과에 읽을 수 없는 부분이 있습니다."
+        policy_known = policy_known and "training" not in result["unreadResults"]  # The rows are not all.
     elif facts.get("defects") == 0 or (not facts and known and not defects):
         missed_value = "미측정"
         missed_note = "불량 사진이 없어 놓친 불량을 확인할 수 없습니다."
@@ -860,6 +870,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     if entry.get("deletedAt"):
         return retained_cover(project, model_id, entry, result, current, person, zone, generated, document, title,
                               sources, missed_value, missed_note, limited)
+    if result.get("unreadResults"):
+        total = evaluated_photos(result, rows)
     overcall_value = f"{rejected:,}장" if known and goods else "미측정"
     overcall_note = "양품을 불합격으로 판정한 사진"
     if project.get("task") == "anomaly":
@@ -871,7 +883,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         Kpi("재검률", percent(review, total) if policy_known else "미측정",
             model_review_detail(review, total) if policy_known else "판정 근거 부족", "review"),
         Kpi("과검출", overcall_value, overcall_note, "muted"),
-        Kpi("평가 사진", f"{total:,}장", sources, "muted"),
+        Kpi("평가 사진", f"{total:,}장" if total is not None else "알 수 없음", sources, "muted"),
     ]
     kpis = classification_kpis(kpis, facts)
     facts, active = model_facts(project, model_id, entry, current, person, zone, generated, sources, total,

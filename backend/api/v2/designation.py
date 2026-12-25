@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, missed_evidence, store
+from . import inspection_region, missed_evidence, store, stored_results
 from .errors import ApiV2Error
 from .model_kind import active_model, project_model_kind
 
@@ -34,7 +34,7 @@ WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델�
 Origin = Literal["designation", "rollback", "migration", "reader"]
 Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
                   "results_unreadable"]
-UNREAD_RESULTS = "저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다."
+UNREAD_RESULTS = stored_results.UNREAD
 
 
 class ValidationFacts(BaseModel):
@@ -661,12 +661,12 @@ def _preview(request, project, model_id):
         facts = validation_facts(request, project, state, mid, photos)
         folder = trusted_job_dir(mid, project_models_dir=project["models_dir"])
         # Opening the first preview may have recorded the candidate's held-out results.
-        entry = store.job_entry(project, mid) if folder else state["jobs"].get(mid, {})
-        test = recorded_test_facts(project, folder, entry, state) if folder else None
-        problem = held_out_problem(project, folder, entry, state) if folder else None
-        if missed_evidence.unreadable(project, mid, entry):
+        entry = stored_results.row(project, mid, None if folder else state["jobs"].get(mid, {}))
+        if entry.damaged:
             photos.clear()
             return None, None, None, None, True
+        test = recorded_test_facts(project, folder, entry, state) if folder else None
+        problem = held_out_problem(project, folder, entry, state) if folder else None
         return facts, test, classification_training(project, state, mid, entry), problem, False
 
     candidate_photos, current_photos = [], []
@@ -902,7 +902,7 @@ def _segmentation_evaluation(saved, split_counts):
         return None
     recall = validation_recall("segmentation", saved, segmentation_counts(rows))
     recorded = saved.get("validationRecall") or {}
-    if recorded and any(recorded["photo"][key] != recall["photo"][key] for key in ("hit", "total")):
+    if recorded and any((recorded.get("photo") or {}).get(key) != recall["photo"][key] for key in ("hit", "total")):
         return None
     evidence = saved.get("passEvidence") or {}
     if not isinstance(evidence, dict):
@@ -929,6 +929,9 @@ def stored_pass_facts(project, state, model_id):
         # photos and their miss count follows the gated verdict. Neither establishes
         # a raw zero-miss comparison on the required number of defective photos.
         if entry.get("evaluations") or ("frozenResults" in entry and not entry["frozenResults"]):
+            return None
+        entry = stored_results.row(project, model_id, entry)
+        if entry.damaged:
             return None
         saved = _saved_results(project, folder, entry) if folder else None
         if not saved or entry.get("deletedAt"):
@@ -969,7 +972,7 @@ def stored_pass_facts(project, state, model_id):
         comparable = [item for item in (facts, test) if item]
         return keep_misses(project, state, model_id, entry,
                            max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None))
-    except (ApiV2Error, OSError, *missed_evidence.ODD):
+    except (ApiV2Error, OSError):
         return None
 
 

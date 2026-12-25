@@ -70,8 +70,10 @@ def evaluation_photos(project, digest, result):
 
 
 def results(project, model_id):
+    from . import stored_results
     from .training_options import split_digest
 
+    stored_results.require(project, model_id, "patch-results.json")
     root = Path(project["models_dir"]) / model_id
     with store.project_lock(project):
         state = model_manifests.model_state(project, model_id)

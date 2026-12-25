@@ -918,6 +918,11 @@ const unreadResults = {
 } as const;
 
 export const result = {
+  /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
+  readableOnly: '읽을 수 있는 사진 기준 · ',
+  /** 모델 목록의 펼친 행. 결과 화면은 아래의 긴 문장을 쓴다 */
+  unreadRow: (parts: readonly (keyof typeof unreadResults)[]) =>
+    `${parts.map((part) => unreadResults[part]).join(', ')}가 있으나 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.`,
   unreadResults: (parts: readonly (keyof typeof unreadResults)[]) =>
     `${parts.map((part) => unreadResults[part]).join(', ')}에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다. 아래의 목록과 수치에는 읽을 수 있는 사진만 있어 완전하지 않습니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.`,
   inputHold: {
@@ -2118,14 +2123,15 @@ export const anomaly = {
   /** 불량 시험이 0장. 양품 합격을 성적처럼 보이지 않고, 자동 합격 알약과 같은 말(불량 검증 없음)을 쓴다 */
   headlineUnverified: (good: number) => `불량 검증 없음 · 시험 양품 ${num(good)}장만 확인`,
   headlineNoTest: '시험 사진 없음',
-  factMissedNone: (defects: number) =>
-    `시험 불량 ${num(defects)}장의 이상 점수가 모두 기준 이상입니다.`,
-  factMissed: (defects: number, missed: number) =>
-    `시험 불량 ${num(defects)}장 중 ${num(missed)}장이 기준 미만입니다 (놓친 불량).`,
+  factMissedNone: (defects: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 불량 ${num(defects)}장의 이상 점수가 모두 기준 이상입니다.`,
+  factMissed: (defects: number, missed: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 불량 ${num(defects)}장 중 ${num(missed)}장이 기준 미만입니다 (놓친 불량).`,
   factNoDefects: '시험 사진에 불량이 없어 불량을 놓치는지 확인하지 못했습니다.',
-  factFlaggedNone: (good: number) => `시험 양품 ${num(good)}장의 이상 점수가 모두 기준 미만입니다.`,
-  factFlagged: (good: number, flagged: number) =>
-    `시험 양품 ${num(good)}장 중 ${num(flagged)}장이 기준 이상입니다 (과검출).`,
+  factFlaggedNone: (good: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 양품 ${num(good)}장의 이상 점수가 모두 기준 미만입니다.`,
+  factFlagged: (good: number, flagged: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 양품 ${num(good)}장 중 ${num(flagged)}장이 기준 이상입니다 (과검출).`,
   factFailures: (n: number) =>
     `점수를 계산하지 못한 ${num(n)}장은 위 집계에서 제외했습니다. 직접 확인하십시오.`,
   /** 시험 수로 말할 수 있는 것. 부품 단위 단측 95% 상한을 평이하게 */

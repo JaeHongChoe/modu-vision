@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, decision_records, inspection, inspection_region, missed_evidence, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, inspection, inspection_region, missed_evidence, pass_stops, report_cover, report_sorting, review_claims, routes, store, stored_results, verdict
 from .access import person_formatter
 from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
@@ -143,7 +143,7 @@ def class_counts(task, result, rows, *, limited=False):
     table = Table(title, ("종류","항목","값"))
     for cls, metrics in result.get("perClass", {}).items():
         table.rows.extend([cls,METRICS.get(k,k),v] for k,v in metrics.items())
-    if matrix := result.get("confusion"):
+    if (matrix := result.get("confusion")) and matrix.get("cells"):
         for cls, cells, i in zip(matrix["labels"],matrix["cells"],range(len(matrix["labels"])),strict=True):
             table.rows.extend(([cls,"정답 사진",sum(cells)],[cls,"맞게 분류",cells[i]],
                                [cls,"다르게 분류",sum(cells)-cells[i]]))
@@ -155,10 +155,10 @@ def class_counts(task, result, rows, *, limited=False):
 
 def detection_rows(project, model_id, result, *, suspended=False):
     from backend.engine.getitune_detection import Detector
-    detector = Detector(project,model_id)
-    evaluation = detector.saved_evaluation(result["validationPolicy"]["effectiveThreshold"])
+    evaluation = stored_results.detector(project, model_id, result["validationPolicy"]["effectiveThreshold"])
     raw = evaluation["validationScores"]
-    samples = [r for r in json.loads((detector.root/"getitune-input.json").read_text(encoding="utf-8"))["rows"]
+    recipe = Detector(project, model_id).root / "getitune-input.json"
+    samples = [r for r in json.loads(recipe.read_text(encoding="utf-8"))["rows"]
                if r[2] == "val"]
     if len(raw) != len(samples):
         return []
@@ -220,13 +220,15 @@ def rows_for_model(project, model_id, result, entry, state, policy):
                              falseObjects=len(row["falseRegions"]) if "falseRegions" in row else None))
         return rows, bool(rows) and all(r["verdict"] is not None for r in rows)
     if task == "detection":
+        if "training" in (result.get("unreadResults") or ()):
+            return [], False  # The verdict of a photo needs its scores and the list, which do not tell the same any more.
         rows = detection_rows(project, model_id, result, suspended=policy.get("automaticPassSuspended") is not False)
         return rows, len(rows) == result.get("totalPhotos")
     # Older evaluations only kept mistakes. Retain their held-out confusion table
     # and clearly distinguish missing serving-policy counts from zero errors.
     raw = (entry.get("evaluation") or {}).get("predictionRows")
     if raw is None:
-        return [dict(photoId=(r.get("photo") or {}).get("id"),name=r["name"],truth=r["truth"],
+        return [dict(photoId=(r.get("photo") or {}).get("id"),name=r.get("name"),truth=r["truth"],
                      prediction=r["prediction"],verdict=None) for r in result.get("mistakes",[])], False
     if policy.get("mode") == "sorting":
         return [dict(row, verdict=None) for row in raw], False
@@ -246,7 +248,7 @@ def rows_for_model(project, model_id, result, entry, state, policy):
         cutoff = policy["reviewThreshold"]
         if row["prediction"] not in normal and policy.get("defectThreshold") is not None:
             cutoff = policy["defectThreshold"]
-        decision = verdict.verdict(row["prediction"],row["confidence"],normal,cutoff)
+        decision = verdict.verdict(row["prediction"],row.get("confidence"),normal,cutoff)
         before_guard = decision
         decision = verdict.routed(decision, policy.get("automaticPassSuspended"),
                                   reject_held=policy.get("automaticRejectHeld"))
@@ -291,7 +293,7 @@ def model_rows(request, project, model_id):
     result = routes.model_results(project["id"],model_id,request)
     from . import model_manifests
     state = model_manifests.model_state(project, model_id)
-    entry = state["jobs"][model_id]
+    entry = stored_results.row(project, model_id, state["jobs"][model_id])
     if entry.get("deletedAt") or project["task"] in ("text_reading", "image_enhancement"):
         return result, state, entry, {}, [], False
     # The manifest supplies the evaluation cohort. Decisions must use the same
@@ -318,7 +320,10 @@ def model_rows(request, project, model_id):
     if (segmentation and result.get("threshold") is not None and policy.get("reviewThreshold") is not None
             and result["threshold"] != policy["reviewThreshold"]):
         policy["savedThreshold"] = result["threshold"]
-    if project["task"] == "detection" and "validationPolicy" in result:
+    unread = "training" in (result.get("unreadResults") or ())
+    if project["task"] == "detection" and unread:
+        policy["automaticPassSuspended"] = True
+    elif project["task"] == "detection" and "validationPolicy" in result:
         # Validation reuses these scores only under this cutoff. Never undo a later
         # regional or operating hold because the validation table alone would allow a pass.
         applied = result["validationPolicy"]
@@ -394,7 +399,8 @@ def _classification_validation_line(project, model_id, entry, current, facts, va
     from . import classification_assessment
     from .missed_evidence import keep_misses
     state = dict(current, jobs={model_id: entry}, photos={})
-    assessment = classification_assessment.read(project, state, model_id, entry)
+    assessment = missed_evidence.or_unknown(
+        project, model_id, lambda: classification_assessment.read(project, state, model_id, entry))
     raw = "미측정"
     if (assessment and assessment.policy["counts"] == validation
             and keep_misses(project, state, model_id, entry, assessment.facts("test"), assessment) == facts
@@ -428,13 +434,13 @@ def make_model(request, project, model_id, generated, job_id=None):
         split, total = report_cover.retained_scope(result)
     else:
         split = result.get("split") or ("test" if "independent" in result else None)
-        total = result.get("total", result.get("totalPhotos", len(rows)))
+        total = report_cover.evaluated_photos(result, rows)
     overlap = bool(result.get("usedForSelection") or split == "val")
     sources = ("모델 선택에도 사용한 검증 사진" if overlap else
                "학습·모델 선택과 분리된 시험 사진" if split == "test" else "보류 사진 근거 기록 없음")
     if deleted and not split:
         sources = "평가 사진 구분 미확인"
-    info.rows.extend([["집계 근거",sources],["평가 사진",total if total is not None else "미측정"],
+    info.rows.extend([["집계 근거",sources],["평가 사진",total if total is not None else "알 수 없음" if result.get("unreadResults") else "미측정"],
                       ["데이터 변경", data_change(project, model_id, entry, result)]])
     info.rows.extend([name+" 사진", (entry.get("splitCounts") or {}).get(key)] for key,name in SPLITS.items())
     if policy.get("regionNotice"):
@@ -487,6 +493,7 @@ def make_model(request, project, model_id, generated, job_id=None):
         info.rows.extend([["집계 제한", "저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다."],
                           ["놓친 불량", "알 수 없음"]])
         cutoff_known = False
+        policy_known = policy_known and "training" not in result["unreadResults"]  # As on the cover: the rows are not all.
     else:
         info.rows.append(["놓친 불량", "미측정"])
     if deleted:
@@ -497,8 +504,8 @@ def make_model(request, project, model_id, generated, job_id=None):
         tables = Tables([info, counts] if counts.rows else [info])
         tables.cover = report_cover.model_cover(**cover_facts, rows=[], policy={}, policy_known=False, sources=sources)
         return tables
-    has_defects = not limited and any(r.get("defective") is True for r in rows)
-    has_goods = not limited and any(r.get("defective") is False for r in rows)
+    has_defects = not limited and not result.get("unreadResults") and any(r.get("defective") is True for r in rows)
+    has_goods = not limited and not result.get("unreadResults") and any(r.get("defective") is False for r in rows)
     if is_anomaly:
         overcalls = report_cover.anomaly_overcalls(result, entry, rows)
         info.rows.append(["과검출 (시험 기준 이상인 양품)", overcalls if overcalls is not None else "미측정"])

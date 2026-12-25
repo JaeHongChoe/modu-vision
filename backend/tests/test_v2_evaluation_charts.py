@@ -12,7 +12,7 @@ import pytest
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import routes, store, verdict
-from backend.tests.stored_answers import classified
+from backend.tests.stored_answers import classified, lost_box
 from backend.tests.test_api_v2 import create, no_server_paths, server  # noqa: F401
 
 MODEL = "job_charts_fixture"
@@ -393,6 +393,8 @@ DETECTION_SCORES = [[True, .80, None], [True, .37, None], [False, .45, None], [F
 
 
 def seed_detector(project, scores=DETECTION_SCORES):
+    """A detector whose stored evaluation tells the same in its scores, its counts and its rows. One defect was not found."""
+    defects = sum(defective for defective, _, _ in scores)
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
     (root / "detector.onnx").touch()
@@ -402,9 +404,10 @@ def seed_detector(project, scores=DETECTION_SCORES):
             for i, (defective, _, _) in enumerate(scores)]
     (root / "getitune-input.json").write_text(json.dumps({"rows": [["/x/t.png", [box], "train", PIDS[7], "t.png"], *rows]}))
     (root / "detection_evaluation.json").write_text(json.dumps(dict(
-        split="val", usedForSelection=True, perClass={"scratch": dict(found=1, missed=1, false=0)}, mistakes=[],
-        boxLimit=100, truncatedPhotos=0, countsComplete=True, defectivePhotos=2, validationScores=scores,
-        photosWithMatchedDefect=1, totalPhotos=4, inclusiveCutoff=True, confidenceThreshold=.5, defaultThreshold=.5,
+        split="val", usedForSelection=True, perClass={"scratch": dict(found=defects - 1, missed=1, false=0)},
+        mistakes=[lost_box(next(row[3] for row in rows if row[1]))],
+        boxLimit=100, truncatedPhotos=0, countsComplete=True, defectivePhotos=defects, validationScores=scores,
+        photosWithMatchedDefect=defects - 1, totalPhotos=len(scores), inclusiveCutoff=True, confidenceThreshold=.5, defaultThreshold=.5,
         iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00")))
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import access, detection, label_quality, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, store
+from . import access, detection, label_quality, legacy_inputs, missed_evidence, model_manifests, photo_pages, review_claims, routes, store, stored_results
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset
 
@@ -859,14 +859,13 @@ def changes_between(project, job, trained, cohort_state, live, photos):
     result cannot be read, which does not stop the new one."""
     try:
         return _changes_between(project, job, trained, cohort_state, live, photos)
-    except (ApiV2Error, OSError, *missed_evidence.ODD):
+    except (ApiV2Error, OSError):
         missed_evidence.name_it(project, "the previous evaluation of a model")
         return None
 
 
 def _changes_between(project, job, trained, cohort_state, live, photos):
-    records = job.get("evaluations") or []
-    previous = records[-1] if records else None
+    previous = stored_results.latest(job)
     earlier = trained["photos"]
     if previous:
         earlier = model_manifests.read(project, previous["manifestDigest"])["state"]["photos"]

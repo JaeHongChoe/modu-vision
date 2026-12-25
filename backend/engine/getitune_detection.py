@@ -72,12 +72,16 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
+    def evaluation_file(self, override=None):
+        """Where the evaluation at this cut-off is kept."""
+        from backend.api.v2.verdict import detection_threshold
+        changed = detection_threshold(self.meta, override) != detection_threshold(self.meta)
+        return self.root / ("detection_evaluation_override.json" if changed else "detection_evaluation.json")
+
     def saved_evaluation(self, override=None):
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
-        path = self.root / "detection_evaluation.json"
-        if cutoff != detection_threshold(self.meta):
-            path = self.root / "detection_evaluation_override.json"
+        path = self.evaluation_file(override)
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
         if path.is_file():

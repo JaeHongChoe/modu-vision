@@ -90,9 +90,12 @@ export function PhotoSet({ opened, onClose }: { opened: Opened | null; onClose: 
 export function ThresholdPreviewCard({
   project,
   testFacts,
+  partial = false,
 }: {
   project: Project;
   testFacts?: ValidationFacts;
+  /** 저장된 평가의 일부를 읽을 수 없다: 놓친 불량이 없다고 표시하지 않는다 */
+  partial?: boolean;
 }) {
   const charts = useEvaluationCharts(project.id, project.activeModelId ?? project.latestModelId);
   if (charts.isPending && charts.fetchStatus === 'idle') return null; // 서버가 제공하지 않는다
@@ -148,6 +151,7 @@ export function ThresholdPreviewCard({
       charts={data}
       preview={data.preview}
       testFacts={testFacts}
+      incomplete={partial}
     />
   );
   return data.preview.previousRegion ? (
@@ -165,11 +169,13 @@ function PreviewBody({
   charts,
   preview: p,
   testFacts,
+  incomplete,
 }: {
   project: Project;
   charts: EvaluationCharts;
   preview: ThresholdPreview;
   testFacts?: ValidationFacts;
+  incomplete: boolean;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -256,8 +262,13 @@ function PreviewBody({
   const saved = measuredPreview(p, p.currentThreshold, base);
   const zeroLimited =
     p.zeroMissThreshold !== null && measuredPreview(p, p.zeroMissThreshold, base).limited > 0;
-  const photoCount = (n: number | null, limited: number) =>
-    n == null ? M.unmeasured : limited ? M.minimum(M.photoCount(n)) : M.photoCount(n);
+  /** limited: 판정하지 못한 사진 수. 놓친 불량과 과검출에만 넘긴다 */
+  const photoCount = (n: number | null, limited?: number) =>
+    n == null
+      ? M.unmeasured
+      : limited || (incomplete && limited !== undefined)
+        ? M.minimum(M.photoCount(n))
+        : M.photoCount(n);
   const index = sweepIndex(p.sweep, t);
   const truthLabel = (photo: PreviewPhoto) => M.caption.truth(photo.defective, photo.truth);
 
@@ -412,7 +423,7 @@ function PreviewBody({
         )}
         {tiles.map((tile) => {
           const partial = tile.key === 'missed' || tile.key === 'rejected';
-          const value = photoCount(tile.n, partial ? shown.limited : 0);
+          const value = photoCount(tile.n, partial ? shown.limited : undefined);
           const d =
             tile.n == null || tile.was == null || (partial && (shown.limited || saved.limited))
               ? null
@@ -429,6 +440,7 @@ function PreviewBody({
                 tile.key === 'missed' &&
                   tile.n === 0 &&
                   opened_.defects > 0 &&
+                  !incomplete &&
                   !p.previousRegion &&
                   !testMissed &&
                   !errors &&
@@ -486,7 +498,9 @@ function PreviewBody({
           !p.previousRegion &&
           !shown.limited &&
           !testMissed && (
-            <p className={errors || testErrors ? 'small warn-text' : 'tp-clear'}>{M.noMissed}</p>
+            <p className={errors || testErrors || incomplete ? 'small warn-text' : 'tp-clear'}>
+              {incomplete ? M.noMissedPartial : M.noMissed}
+            </p>
           )
         )}
 
@@ -588,7 +602,7 @@ function PreviewBody({
           <LinkButton onClick={() => setT(p.currentThreshold)}>
             {savedLabel(fmt(p.currentThreshold))}
           </LinkButton>
-          {p.zeroMissThreshold !== null ? (
+          {incomplete ? null : p.zeroMissThreshold !== null ? (
             <LinkButton onClick={() => setT(p.zeroMissThreshold as number)}>
               {zeroLimited ? M.control.jumpLimited : M.control.jumpZero} {fmt(p.zeroMissThreshold)}
             </LinkButton>
@@ -601,7 +615,7 @@ function PreviewBody({
             </LinkButton>
           )}
         </div>
-        {p.zeroMissThreshold !== null && !zeroLimited && (
+        {p.zeroMissThreshold !== null && !zeroLimited && !incomplete && (
           <p className="small muted">{M.control.boundary}</p>
         )}
       </div>

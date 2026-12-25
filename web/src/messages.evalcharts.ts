@@ -48,6 +48,8 @@ export const evalCharts = {
       '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다. 사진과 이름표 화면에서 양품 이름표를 정하면 점수 분포와 기준 미리 보기가 보입니다.',
     no_validation_scores:
       '이 모델에는 검증 사진의 점수 기록이 없어 점수 분포를 그릴 수 없습니다. 다시 학습하면 기록됩니다.',
+    results_unreadable:
+      '저장된 평가에 읽을 수 없는 부분이 있어 점수 분포와 판정 기준의 결과를 표시할 수 없습니다.',
     unsupported_model: '이 모델 형식은 점수 분포를 제공하지 않습니다.',
     unsupported_task: '점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.',
   } as Record<string, string>,
@@ -112,6 +114,8 @@ export const evalCharts = {
   missedCostTitle: (n: number) => `자동 합격을 허용하면 불량 ${num(n)}장이 합격 처리됩니다`,
   missedListTitle: '합격 처리되는 불량 사진',
   noMissed: '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',
+  noMissedPartial:
+    '저장된 평가의 일부를 읽을 수 없어 이 기준에서 놓치는 불량이 없는지 확인할 수 없습니다.',
   validationBasis: (total: number, defects: number) =>
     `검증 사진 ${num(total)}장 중 불량 ${num(defects)}장으로 확인합니다.`,
   testImpact: (counts: OutcomeCounts | null | undefined, previous?: OutcomeCounts | null) => {

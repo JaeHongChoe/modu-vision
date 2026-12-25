@@ -22,7 +22,7 @@ from collections import Counter
 import time
 import unicodedata
 import uuid
-from functools import lru_cache, wraps
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -38,7 +38,7 @@ from backend.api.v2 import anomaly, detection, durations, import_files, moves, p
 from backend.api.v2.errors import ApiV2Error, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
-from . import duplicate_labels, field_settings, label_names, missed_evidence
+from . import duplicate_labels, field_settings, label_names, missed_evidence, stored_results
 from . import training_history, training_curves, model_timing
 from . import inspection_region
 from . import approval_revision
@@ -275,7 +275,8 @@ def _latest_model(state, *, kind="inspection"):
 def _unread_policy(state):
     """The permission by an evaluation that cannot be read: automatic pass stays held, and no number is given."""
     threshold = store.review_threshold(state)
-    return dict(threshold=threshold, effectiveThreshold=threshold, reason="model_evidence_unavailable", reviewAllNormal=True,
+    return dict(threshold=threshold, effectiveThreshold=threshold, effectiveDefectThreshold=threshold,
+                reason="model_evidence_unavailable", reviewAllNormal=True,
                 missRateUpper95=None, missRateTarget=store.miss_rate_target(state), autoOkOverride=None)
 
 
@@ -2644,13 +2645,11 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     from backend.api.routes_evaluation import _matches_source_dataset, run_or_load_evaluation
     from backend.engine.getitune_runtime import classifier
     if project["task"] == "detection":
-        from backend.engine.getitune_detection import Detector
-        try:
-            return Detector(project, model_id).saved_evaluation(override)
-        except (OSError, ValueError, RuntimeError) as exc:
-            raise ApiV2Error(502, "engine_error", str(exc)) from None
+        return stored_results.detector(project, model_id, override)
     model = classifier(model_id, Path(project["models_dir"]))
-    entry = store.job_entry(project, model_id)
+    entry = stored_results.row(project, model_id)
+    if "evaluation" in (entry.damaged or ()):
+        raise stored_results.Unread()  # It is not made again: nobody could say what was damaged.
     search = store.job_entry(project, entry["searchId"]) if model and entry.get("validationOnly") and entry.get("searchId") else {}
     held_out = bool(model and search.get("automatic") and (search.get("selectedModelId") == model_id
                                                            or search.get("last_state") in search_jobs.TERMINAL))
@@ -2720,6 +2719,8 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
 
 def _field_policy(project, model_id, model, state):
     from . import field_evidence
+    if model is not None:
+        stored_results.require(project, model_id, "validation_scores.json")
     facts = _validation_policy(model, state)
     from .verdict import NO_VALID_CUTOFF
     if not facts or facts.get("reason") in NO_VALID_CUTOFF:
@@ -2762,42 +2763,21 @@ def _validation_policy(model, state, *, scores=None):
     return dict(facts, counts=opened, heldCounts=held)
 
 
-def _named_when_unread(read):
-    """A stored result of which nothing can be shown is an answer with a reason, not an error of the server."""
-    @wraps(read)
-    def answer(project_id, model_id, request, includeCurrentLabels=False):
-        try:
-            return read(project_id, model_id, request, includeCurrentLabels)
-        except (ApiV2Error, *missed_evidence.ODD) as exc:
-            if isinstance(exc, ApiV2Error) and exc.code != "engine_error":
-                raise
-            project = _project(request)
-            if not missed_evidence.unreadable(project, model_id, store.job_entry(project, model_id)):
-                raise
-            missed_evidence.name_it(project, f"the stored results of model {model_id}")
-            raise _unread_results() from exc
-    return answer
-
-
-def _unread_results():
-    from .designation import UNREAD_RESULTS
-    return ApiV2Error(409, "results_unreadable", UNREAD_RESULTS + " 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.")
-
-
 @router.get("/projects/{project_id}/models/{model_id}/results",
             responses=output.json_response(OCRModelResults | output.ModelResultsResponse),
             openapi_extra=policy('read'))
-@_named_when_unread
 def model_results(project_id: str, model_id: str, request: Request, includeCurrentLabels: bool = False):
     project = _project(request)
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
         _classification(project)
-    entry = require_model_kind(project, model_id, kind="managed")
+    entry = stored_results.row(project, model_id, require_model_kind(project, model_id, kind="managed"))
     from .display_names import display_zone, model_reference
     name = model_reference(project, model_id, entry=entry, zone=display_zone(request))
     if entry.get("deletedAt"):
         from .lifecycle import pending_model_cleanup
-        summary = entry["resultSummary"]
+        summary = entry.get("resultSummary")
+        if not summary:
+            raise stored_results.Unread()
         if "evaluationFacts" not in summary:
             from .designation import summarize
             state, _ = store.metadata(project)
@@ -2808,7 +2788,9 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
                 "manifestDigest":entry.get("manifestDigest"), "legacyModel":not bool(entry.get("manifestDigest"))}
     _model(request, project, model_id, kind="managed")
     project = _project(request)
-    entry = store.job_entry(project, model_id)
+    entry = stored_results.row(project, model_id)
+    if "frozenResults" in (entry.damaged or ()) and not entry["frozenResults"]:
+        raise stored_results.Unread()  # Nothing of it can be shown.
     if entry.get("inputFormatBlocked"):
         # Never run a new evaluation or derive a current operating policy from a held checkpoint.
         if "frozenResults" not in entry:
@@ -2817,25 +2799,24 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         recorded = entry["frozenResults"]
         trained = model_manifests.model_state(project, model_id)
         if unread := missed_evidence.unreadable(project, model_id, entry):
-            return dict(missed_evidence.readable_rows(project, recorded), modelDisplayName=name, inputFormatBlocked=True,
+            return dict(recorded, modelId=model_id, modelDisplayName=name, inputFormatBlocked=True,
                         unreadResults=unread, evaluationFacts=None, operatingEvidence=None)
-        return dict(recorded, modelDisplayName=name, inputFormatBlocked=True,
+        return dict(recorded, modelId=model_id, modelDisplayName=name, inputFormatBlocked=True,
                     evaluationFacts=summarize(project, trained, recorded), operatingEvidence=None)
     if "frozenResults" in entry:
-        result = {**entry["frozenResults"], "modelDisplayName": name}
+        result = {**entry["frozenResults"], "modelId": model_id, "modelDisplayName": name}
         if project["task"] in ("detection", "segmentation") and "pretrainedWeights" not in result:
-            meta = Path(project["models_dir"]) / model_id / "model_meta.json"
-            if meta.is_file() and not meta.is_symlink():
+            if meta := stored_results.described(project, model_id, "model_meta.json"):
                 from backend.engine.training_recipes import recorded_pretrained_status
-                result["pretrainedWeights"] = recorded_pretrained_status(json.loads(meta.read_text(encoding="utf-8")))
+                result["pretrainedWeights"] = recorded_pretrained_status(meta)
     else:
         result = _record_results(request, project, model_id, name, entry)
     if result.get("family") == "patch" and entry.get("manifestDigest") and result.get("photos"):
         from .patch_family import evaluation_photos
         result = evaluation_photos(project, entry["manifestDigest"], result)
-    unread = missed_evidence.unreadable(project, model_id, store.job_entry(project, model_id))
+    unread = missed_evidence.unreadable(project, model_id, None)
     if unread:
-        result = dict(missed_evidence.readable_rows(project, result), unreadResults=unread)
+        result = dict(result, unreadResults=unread)
     if project["task"] in ("detection", "segmentation") and not result.get("family") == "patch" and "perClass" in result:
         from .localization_gate import detection_counts, policy, segmentation_counts, validation_recall
         state = store.metadata(project)[0]
@@ -2867,11 +2848,12 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     assessment = None
     if project["task"] in ("classification", "anomaly"):
         live = store.read_state(project)
+        # The first results request may just have recorded the held-out predictions.
+        recorded = stored_results.row(project, model_id, live["jobs"][model_id])
         if project["task"] == "classification":
             from . import classification_assessment
-            # The first results request may just have recorded the held-out predictions.
             assessment = missed_evidence.or_unknown(
-                project, model_id, lambda: classification_assessment.read(project, live, model_id, live["jobs"][model_id]))
+                project, model_id, lambda: classification_assessment.read(project, live, model_id, recorded))
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
         result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live))
@@ -2896,11 +2878,11 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
-    replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
+    replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(recorded))
     evaluation = None if unread else (
         assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result))
     if evaluation and project["task"] == "classification":
-        evaluation = missed_evidence.keep_misses(project, facts_state, model_id, live["jobs"][model_id], evaluation,
+        evaluation = missed_evidence.keep_misses(project, facts_state, model_id, recorded, evaluation,
                                                  assessment if replayed else None)
     return dict(result, evaluationFacts=evaluation)
 
@@ -2967,7 +2949,7 @@ def _record_results(request, project, model_id, name, entry):
         result = _legacy_results(project, model_id, folder, entry)
     meta = folder / ("patchcore-input.json" if project["task"] == "anomaly" else "model_meta.json")
     if meta.is_file():
-        saved = json.loads(meta.read_text(encoding="utf-8"))
+        saved = stored_results.described(project, model_id, meta.name)
         result["trainingOptions"] = saved.get("trainingOptions", saved.get("advanced", {}))
         if project["task"] in ("detection", "segmentation"):
             from backend.engine.training_recipes import recorded_pretrained_status
@@ -3000,20 +2982,20 @@ def _record_results(request, project, model_id, name, entry):
 def _legacy_results(project, model_id, folder, entry):
     """Never initiate engine evaluation or infer historic policy from today's catalogue."""
     result = dict(modelId=model_id, task=project["task"])
-    if entry.get("resultSummary"):
-        return {**result, **entry["resultSummary"]}
-    if evaluation := entry.get("evaluation"):
+    if summary := stored_results.summary(entry):
+        return {**result, **summary}
+    if evaluation := stored_results.row(project, model_id, entry).get("evaluation"):
         return {**result, **{k: evaluation[k] for k in (
             "split", "usedForSelection", "correct", "total", "evaluatedAt", "confusion", "mistakes"
         ) if k in evaluation}}
     saved = folder / "detection_evaluation.json"
     if saved.is_file() and not saved.is_symlink():
-        return {**result, **{k: v for k, v in json.loads(saved.read_text(encoding="utf-8")).items()
+        return {**result, **{k: v for k, v in stored_results.file(project, model_id, saved.name).items()
                              if k != "validationScores"}}
     for name in ("patch-results.json", "segmentation-results.json", "anomaly-results.json", "validation-only.json"):
         saved = folder / name
         if saved.is_file() and not saved.is_symlink():
-            result["photos"] = json.loads(saved.read_text(encoding="utf-8"))
+            result["photos"] = stored_results.file(project, model_id, name)
             if name == "segmentation-results.json":
                 from .localization_gate import segmentation_counts, validation_recall
                 result["validationRecall"] = validation_recall("segmentation", result, segmentation_counts(result["photos"]))
@@ -3066,7 +3048,7 @@ def _model_results(request, project, model_id):
     try:
         evaluation = _evaluate(request, project, model_id, state.get("review_threshold"))
     except ApiV2Error as exc:
-        kept = store.job_entry(project,model_id).get("evaluation")
+        kept = stored_results.row(project, model_id).get("evaluation")
         if exc.status != 404 or kept is None:
             if exc.status == 404:  # the engine's "data changed since training", with no kept evaluation
                 raise ApiV2Error(409, "model_stale", exc.message) from None
@@ -3078,16 +3060,18 @@ def _model_results(request, project, model_id):
     duplicates = _duplicates(state)
     mistakes = [{"photo": (_photo_view(project, state, m["photoId"], duplicates)
                            if m.get("photoId") in state["photos"] else None),
-                 **{k: m[k] for k in ("name", "truth", "prediction", "confidence", "summary")}}
-                for m in evaluation["mistakes"]]
+                 **{k: m.get(k) for k in ("name", "truth", "prediction", "confidence", "summary")}}
+                for m in evaluation.get("mistakes") or []]
     from backend.engine.getitune_runtime import classifier
     from .explanations import result_photos
     model = classifier(model_id, Path(project["models_dir"]))
+    if model is not None:
+        stored_results.require(project, model_id, "validation_scores.json")
     policy = _validation_policy(model, state)
     explanation_photos = result_photos(project, model, model_id, state, evaluation=evaluation)
     return {"modelId": model_id, "stale": stale, "validationPolicy": policy,
             **({"explanationPhotos": explanation_photos} if explanation_photos is not None else {}),
-            **{k: evaluation[k] for k in ("split", "usedForSelection", "correct", "total", "evaluatedAt", "confusion")},
+            **{k: evaluation.get(k) for k in ("split", "usedForSelection", "correct", "total", "evaluatedAt", "confusion")},
             "mistakes": mistakes}
 
 
@@ -3202,9 +3186,9 @@ def _predict_model(request: Request, project: dict, model_id: str, data: bytes, 
             reason = "box_limit" if truncated else None
             if verdict == "OK":
                 from .localization_gate import detection_counts, policy
-                saved = detector.saved_evaluation(state.get("review_threshold"))
-                gate = policy(project, model_id, state, detection_counts(saved))
-                if gate["reviewAllNormal"]:
+                gate = missed_evidence.or_unknown(project, model_id, lambda: policy(project, model_id, state, detection_counts(
+                    stored_results.detector(project, model_id, state.get("review_threshold")))))
+                if not gate or gate["reviewAllNormal"]:
                     verdict, reason = "REVIEW", "unverified_empty_detection"
             extra = {}
             if getattr(detector, "meta", {}).get("family") == "oriented":
@@ -3236,7 +3220,8 @@ def _predict_model(request: Request, project: dict, model_id: str, data: bytes, 
     from backend.api.v2 import verdict as rule
     state = policy_state or store.read_state(project)
     normal = rule.project_normal_classes(classes, state, roles)
-    policy = _field_policy(project, model_id, model, state)
+    policy = missed_evidence.or_unknown(project, model_id, lambda: _field_policy(project, model_id, model, state),
+                                        _unread_policy(state))
     threshold = store.review_threshold(state)
     if policy:
         threshold = policy["effectiveThreshold" if prediction in normal else "effectiveDefectThreshold"]
@@ -3341,9 +3326,8 @@ def _anomaly_data(project, model_id, policy_state=None, *, operating=True):
     training_options.finish_evidence(project, root, "anomaly")
     if not root or not (root / "anomaly-results.json").is_file():
         raise not_found("이상 탐지 모델")
-    rows = json.loads((root / "anomaly-results.json").read_text(encoding="utf-8"))
-    recipe = root / "patchcore-input.json"
-    saved = json.loads(recipe.read_text(encoding="utf-8")) if recipe.is_file() else {}
+    rows = stored_results.file(project, model_id, "anomaly-results.json")
+    saved = stored_results.described(project, model_id, "patchcore-input.json")
     state = policy_state if policy_state is not None else store.read_state(project)
     facts = anomaly.assessment(rows, state, model_id, saved.get("targetReviewShare"),
                                require_release=saved.get("anomalyPolicyVersion") == 3, field_gate=operating)
@@ -3375,7 +3359,7 @@ def _anomaly_results(project, model_id):
             if row["score"] is not None
             else None
         )
-        for polygon in row["polygons"]:
+        for polygon in row.get("polygons") or []:
             polygon["overlaps"] = polygon["score"] >= facts["threshold"]
     return dict(modelId=model_id, photos=rows, **facts)
 
@@ -3781,6 +3765,8 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         training_options.invalid("복원 모델은 고정된 입력·목표 사진 쌍으로 평가합니다. 현재 이름표로 다시 평가할 수 없습니다.")
     if not job.get("manifestDigest"):
         raise ApiV2Error(409, "model_stale", "기존 모델에는 시험 사진 기록이 없습니다.")
+    if not isinstance(job.get("evaluations", []), list):
+        raise stored_results.Unread()  # There is no list to add the new one to, and the damaged one stays as it is.
     state = inspection_region.for_reevaluation(
         project, model_manifests.model_state(project, model_id), model_id)
     _check_evaluation_region(state, expected_region_revision)
@@ -3885,13 +3871,9 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
             openapi_extra=policy("read"))
 def model_evaluations(project_id: str, model_id: str, request: Request):
     project = _project(request)
-    entry = store.job_entry(project, model_id)
-    items = entry.get("evaluations") or []
-    # One that cannot be read is left out, and ``unreadResults`` of the model's results says that one is missing.
-    shown = [missed_evidence.evaluation_shown(project, item) for item in items] if isinstance(items, list) else []
-    if None in shown or not isinstance(items, list):
-        missed_evidence.name_it(project, f"a later evaluation of model {model_id}")
-    return [item for item in shown if item is not None]
+    # One that is damaged is left out, and ``unreadResults`` of the model's results says that one is missing.
+    entry = stored_results.row(project, model_id)
+    return [inspection_region.history_record(project, item) for item in entry.get("evaluations") or []]
 
 
 @router.get("/projects/{project_id}/models/{model_id}/evaluations/{evaluation_id}/missed",
@@ -3910,8 +3892,8 @@ def missed_evaluation_photos(project_id: str, model_id: str, evaluation_id: str,
 
 def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *, metric="missed"):
     from . import missed_evidence
-    entry = require_model_kind(project, model_id, kind="managed")
-    records = [e for e in entry.get("evaluations", []) if e.get("id") == evaluation_id]
+    entry = stored_results.row(project, model_id, require_model_kind(project, model_id, kind="managed"))
+    records = [e for e in entry.get("evaluations") or [] if e["id"] == evaluation_id]
     if entry.get("deletedAt") or not records:
         raise not_found("다시 평가한 기록")
     unavailable = ApiV2Error(409, "evaluation_photos_unavailable",
@@ -3961,7 +3943,7 @@ def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *
         items = []
         for row in selected[offset:offset + limit]:
             pid = row["photoId"]
-            photo, original = photos[pid], frozen[pid]
+            photo, original = photos[pid], frozen.get(pid) or {}
             if ((metric == "missed" and pid not in answers.defective)
                     or photo.get("split") != "test" or original.get("split") != "test"
                     or not photo.get("sha256") or original.get("sha256") != photo["sha256"]):
@@ -3970,5 +3952,5 @@ def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *
                               prediction=row.get("prediction"), modelVerdict=row.get("modelVerdict"),
                               verdict=row.get("verdict")))
         return dict(total=total, items=items)
-    except (KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
+    except OSError as exc:  # The input of the training or of the evaluation is gone.
         raise unavailable from exc

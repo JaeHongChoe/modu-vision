@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from backend.engine.job_state import ACTIVE
-from . import image_cache, inspection, routes, store, training_options
+from . import image_cache, inspection, missed_evidence, routes, store, training_options
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset, project_page
 
@@ -472,7 +472,8 @@ def deletion_summary(request, project, model_id):
     except ApiV2Error as exc:
         entry = store.job_entry(project,model_id)
         return {"modelId":model_id,"resultUnavailable":exc.code,
-                "metrics":training_options.recorded_metrics(project,model_path(project,model_id),entry),
+                "metrics":missed_evidence.or_unknown(project, model_id, lambda: training_options.recorded_metrics(
+                    project, model_path(project,model_id), entry), {"val": None, "test": None}),
                 "splitCounts":entry.get("splitCounts")}
 
 

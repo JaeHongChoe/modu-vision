@@ -443,16 +443,36 @@ def add_job(state: dict, job_id: str, kind: str, **extra) -> None:
     state["jobs"][job_id] = {"kind": kind, "created_at": time.time(), **extra}
 
 
+class JobRow(dict):
+    """The row of a job. ``mark`` says which state of the catalogue it was read from, and ``damaged`` which of its results
+    are, once they were checked (``stored_results``). A copy made with ``dict`` knows neither."""
+    mark = damaged = None
+
+
+def catalogue_mark(project: dict):
+    """What the catalogue is now. SQLite counts every commit in the header of the file."""
+    try:
+        with (v2_dir(project) / "catalog.sqlite").open("rb") as stream:
+            info, counter = os.fstat(stream.fileno()), stream.read(28)[24:]
+        return info.st_ino, info.st_size, info.st_mtime_ns, counter
+    except OSError:
+        return None
+
+
 def job_entry(project: dict, job_id: str) -> dict:
     """The job if it was started for this project through v2; any other id is 404."""
     if not isinstance(job_id, str) or len(job_id) > 128:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
+    from .approval_revision import previewing
     from .photo_pages import connection
+    mark = None if previewing.get() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
     with connection(project) as db:
         row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
     entry = json.loads(row[0]) if row else None
     if entry is None:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
+    entry = JobRow(entry)
+    entry.mark = mark
     return entry
 
 
@@ -476,7 +496,7 @@ def safe_relative_path(raw: object) -> PurePosixPath:
 def edit_job(project, jid):
     from . import photo_pages
     with project_lock(project), photo_pages.connection(project) as db:
-        entry = job_entry(project,jid)
+        entry = dict(job_entry(project,jid))
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
         photo_pages.insert_jobs(db,{jid:entry},project)

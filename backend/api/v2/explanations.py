@@ -26,7 +26,7 @@ from backend.engine.class_activation import Unavailable, bounded, check_deadline
 from backend.engine.getitune_runtime import classifier
 
 from backend.assistant.route_policy import EXCLUSIONS
-from . import image_cache, response_models as output, routes, store
+from . import image_cache, response_models as output, routes, store, stored_results
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 
@@ -237,7 +237,7 @@ def _result_source(project, model_id, photo_id):
     from . import inspection_region, model_manifests
     entry = _ready(project, model_id)
     model = _load(project, model_id)
-    member = _members(entry).get(photo_id)
+    member = _members(stored_results.row(project, model_id, entry)).get(photo_id)
     if not member or not member[1]:
         raise Unavailable("no_prediction")
     state = model_manifests.model_state(project, model_id)

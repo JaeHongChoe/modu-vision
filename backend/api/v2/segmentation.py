@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .response_models import LabelMeDocument, MaskChanged, json_response
 
 from backend.assistant.catalogue import policy
-from . import mask_strokes, store
+from . import mask_strokes, missed_evidence, store, stored_results
 from .errors import ApiV2Error, not_available, not_found
 
 router = APIRouter()
@@ -403,7 +403,7 @@ def results(project, model_id, policy_state=None):
     from .detection import signature
 
     root = model_root(project, model_id)
-    rows = json.loads((root / "segmentation-results.json").read_text(encoding="utf-8"))
+    rows = stored_results.file(project, model_id, "segmentation-results.json")
     from .image_cache import mask_path
 
     state = store.read_state(project) if policy_state is None else policy_state
@@ -415,7 +415,7 @@ def results(project, model_id, policy_state=None):
         )
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
-    meta = json.loads((root/"model_meta.json").read_text(encoding="utf-8"))
+    meta = stored_results.described(project, model_id, "model_meta.json")
     from .localization_gate import policy, segmentation_counts
     gate = policy(project, model_id, state, segmentation_counts(rows))
     return dict(
@@ -435,7 +435,9 @@ def predict(project, model_id, rgb, name, policy_state=None, runtime=None):
     runtime = runtime or Segmenter(root)
     mask, confidence = runtime.run(Image.fromarray(rgb))
     _, regions = components(mask, runtime.meta["classes"], confidence, fingerprint=True)
-    facts = results(project, model_id, policy_state)
+    held = dict(threshold=store.review_threshold(store.read_state(project) if policy_state is None else policy_state),
+                passEvidence=dict(allowAutomaticPass=False))
+    facts = missed_evidence.or_unknown(project, model_id, lambda: results(project, model_id, policy_state), held)
     raw, verdict = decision(
         max((r["confidence"] for r in regions), default=0.0),
         facts["threshold"],

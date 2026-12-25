@@ -92,11 +92,97 @@ for (const [width, height] of [
     await expect(page.getByText(/목록과 수치에는 읽을 수 있는 사진만 있어/)).toBeVisible();
     await expect(page.getByText('읽을 수 있는 시험 불량 1장 중 1장 검출').first()).toBeVisible();
     await expect(page.getByText('시험 불량 1장 중 1장 검출', { exact: true })).toHaveCount(0);
+    // 제목 아래의 문장도 읽은 사진만 센 수임을 밝히고 초록으로 표시하지 않는다.
+    const fact = page.getByText('읽을 수 있는 시험 불량 1장의 이상 점수가 모두 기준 이상입니다.');
+    await expect(fact).toBeVisible();
+    await expect(fact).not.toHaveClass(/ok/);
     await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
     if (process.env.MV_CAPTURE_DIR)
       await page.screenshot({
         path: join(process.env.MV_CAPTURE_DIR, `unread-anomaly-${width}.png`),
       });
+  });
+
+for (const [width, height] of [
+  [1366, 768],
+  [1920, 1080],
+] as const)
+  test(`검출의 읽을 수 없는 평가에는 초록 표시와 온전한 목록이 없다 (${width})`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const look = async (name: string) => {
+      if (process.env.MV_CAPTURE_DIR)
+        await page.screenshot({ path: join(process.env.MV_CAPTURE_DIR, `${name}-${width}.png`) });
+    };
+    await page.setViewportSize({ width, height });
+    const preview = page.getByTestId('threshold-preview');
+    const mistakes = page.getByTestId('detection-mistakes');
+    const clear = page.getByText('이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.');
+    const open = async (damage: string) => {
+      const id = (await fixture('evaluation_fixture', 'unread-detector', damage)).trim();
+      await page.goto(`/p/${id}/result`);
+      await expect(preview).toBeVisible();
+      await expect(mistakes).toBeVisible();
+      await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+      return id;
+    };
+
+    // 온전한 평가: 초록 표시와 장수가 있다. 아래의 확인이 다른 까닭으로 통과하지 않는다.
+    await open('nothing');
+    await expect(clear).toHaveClass('tp-clear');
+    await expect(preview.locator('.tp-tile.is-clear')).toContainText('0장');
+    await expect(mistakes.getByRole('heading')).toContainText('0장');
+
+    // 목록을 읽을 수 없다: 점수 기록은 읽을 수 있어 미리 보기가 있다.
+    await open('list');
+    await expect(
+      page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true }),
+    ).toBeVisible();
+    await expect(preview.locator('[data-tile="missed"]')).toContainText('최소 0장');
+    await expect(preview.locator('.is-clear, .tp-clear')).toHaveCount(0);
+    await expect(clear).toHaveCount(0);
+    await expect(preview).toContainText('놓치는 불량이 없는지 확인할 수 없습니다.');
+    await expect(mistakes).toContainText('오류가 없다는 뜻이 아닙니다.');
+    await expect(mistakes.getByRole('heading')).not.toContainText('0장');
+    const none = page.getByText('평가에서 놓친 불량 없음');
+    const title = page.getByRole('heading', { level: 1 });
+    await expect(title).toHaveText(/^읽을 수 있는 사진 기준 · 검증 불량 사진 30장 중 30장/);
+    await expect(none).toHaveCount(0);
+    await expect(preview).not.toContainText('경계');
+    await look('unread-detector-top');
+    await preview.evaluate((card) => card.scrollIntoView({ block: 'start' }));
+    await look('unread-detector-preview');
+    await mistakes.evaluate((card) => card.scrollIntoView({ block: 'center' }));
+    await look('unread-detector-list');
+
+    // 검출 평가 파일을 읽을 수 없다: 점수 분포를 그리지 않는다.
+    await open('file');
+    await expect(preview).toContainText('저장된 평가에 읽을 수 없는 부분이 있어 점수 분포와');
+    await expect(none).toHaveCount(0);
+    await expect(preview.locator('.is-clear, .tp-clear')).toHaveCount(0);
+    await preview.evaluate((card) => card.scrollIntoView({ block: 'center' }));
+    await look('unread-detector-file');
+
+    // 다시 평가한 결과만 읽을 수 없다: 모델 목록의 펼친 행이 그 평가가 있음을 알린다.
+    const id = await open('later');
+    await page.goto(`/p/${id}/operate/model`);
+    const row = page.getByText(
+      '현재 이름표로 다시 평가한 결과가 있으나 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
+    );
+    await expect(row).toHaveCount(0);
+    await page.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+    await expect(row).toBeVisible();
+    await row.evaluate((line) => line.scrollIntoView({ block: 'center' }));
+    await look('unread-later-row');
+
+    // 영역 분할의 제목도 읽은 사진만 센 수임을 밝힌다.
+    const masks = (await fixture('evaluation_fixture', 'unread-results', 'segmentation')).trim();
+    await page.goto(`/p/${masks}/result`);
+    await expect(title).toHaveText(/^읽을 수 있는 사진 기준 · /);
+    await expect(none).toHaveCount(0);
+    await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+    await look('unread-segmentation');
   });
 
 test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정하고 자동 기록은 이력에서 확인한다', async ({

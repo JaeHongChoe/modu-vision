@@ -189,6 +189,7 @@ function GenericResultScreen() {
       project={project.data}
       facts={data.segmentation}
       evidence={data.passEvidence}
+      partial={partial}
     />
   ) : data.anomaly ? (
     <AnomalyReview project={project.data} facts={data.anomaly} partial={partial} />

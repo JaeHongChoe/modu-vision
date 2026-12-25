@@ -165,27 +165,77 @@ def test_an_excluded_photo_of_a_deleted_twin_does_not_return_as_a_good_one(twins
     assert {state["photos"][photo]["label"] for photo in of_twin} == {TWIN} and store.normal_label(state) == GOOD
 
 
+def test_a_deleted_good_label_keeps_its_name_when_the_twin_takes_its_last_one(twins):
+    """The acts of the examiner's sequence 34, in their order. The deleted label is the approved one here."""
+    client, pid, base, project = twins
+
+    def typed(name):
+        photo = photos(client, pid)["items"][0]
+        relabel(client, pid, photo, name).raise_for_status()
+
+    def delivered(name, offset):
+        files, data = folder_drop(labels=(name,), per_label=1, offset=offset)
+        assert wait(client, pid, client.post(base + "/imports", files=files, data=data).raise_for_status().json()["id"])["state"] == "done"
+
+    refused(rename(client, base, GOOD, TWIN), "label_exists")
+    typed(unicodedata.normalize("NFD", "정상"))
+    rename(client, base, GOOD, "x").raise_for_status()
+    empty(client, pid, "x")
+    delete(client, base, "x").raise_for_status()
+    delivered("Fine", 700)
+    rename(client, base, TWIN, "x").raise_for_status()  # The twin has the last name of the deleted label now.
+    delivered("새것", 800)
+
+    refused(rename(client, base, "x", GOOD))
+
+    client.patch(base, json=dict(normalLabel="x", unsettledMisses=0)).raise_for_status()
+    state = store.read_state(project)
+    assert verdict.project_normal_classes([GOOD, TWIN, CRACK], state) == {TWIN}  # Approved now: its own name, not the other.
+
+
 @pytest.mark.parametrize("seed", range(24))
 def test_no_sequence_of_acts_changes_a_role_by_a_name_alone(twins, seed):
-    """Sixteen random acts. After each the good classes of the model are the names that the approved label itself had."""
+    """Sixteen random acts. After each the good classes of the model are the names that the approved label itself had. One of
+    the acts gives the last name of a deleted label to another label, which then asks for an earlier name of the deleted."""
     client, pid, base, project = twins
     rng = random.Random(seed)
     now, had, good, fresh, last = {0: GOOD, 1: TWIN, 2: CRACK}, {0: {GOOD}, 1: {TWIN}, 2: {CRACK}}, 0, itertools.count(3), {}
     pool = [GOOD, TWIN, "정상", unicodedata.normalize("NFD", "정상"), "x", "Fine", "fine"]
     done = []
+
+    def renamed(who, name):
+        reply = rename(client, base, now[who], name)
+        if reply.status_code == 200:
+            now[who] = name
+            had[who].add(name)
+            for other in [k for k in last if last[k] == name]:
+                last.pop(other)  # Another label is called this now, so a new label of this name is not the deleted one.
+        return reply
+
+    def emptied(who):
+        state = store.read_state(project)
+        if ids := [photo for photo, row in state["photos"].items() if row["label"] == now[who]]:
+            move_photos(client, pid, ids, now[2])
+
+    acts = ["rename"] * 5 + ["delete", "create", "good", "empty", "retire", "reuse", "reuse"]
     for _ in range(16):
-        act, who, name = rng.choice(["rename"] * 5 + ["delete", "create", "good", "empty"]), rng.choice(list(now)), rng.choice(pool)
+        act, who, name = rng.choice(acts), rng.choice(list(now)), rng.choice(pool)
         reply = None
         if act == "rename":
-            reply = rename(client, base, now[who], name)
-            if reply.status_code == 200:
-                now[who] = name
-                had[who].add(name)
+            reply = renamed(who, name)
+        elif act == "reuse":
+            if free := [k for k in last if last[k] not in now.values()]:
+                other = rng.choice(free)
+                reply = renamed(who, last[other])
+                if reply.status_code == 200:  # Five of the 24 seeds come here.
+                    for known in had[other] & {GOOD, TWIN}:  # The model knows these for the deleted label.
+                        assert rename(client, base, now[who], known).status_code == 409, done
         elif act == "empty" and who != 2:
-            state = store.read_state(project)
-            if ids := [photo for photo, row in state["photos"].items() if row["label"] == now[who]]:
-                move_photos(client, pid, ids, now[2])
-        elif act == "delete" and who != 2:
+            emptied(who)
+        elif act in ("delete", "retire") and who != 2:
+            if act == "retire":  # As a person does it: another name first, then its photos away.
+                renamed(who, name)
+                emptied(who)
             reply = delete(client, base, now[who])
             if reply.status_code == 200:
                 last[who] = now.pop(who)

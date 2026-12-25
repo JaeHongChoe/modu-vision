@@ -41,11 +41,14 @@ export function DetectionMistakeGrid({
   mistakes,
   currentLabels = false,
   oriented = false,
+  partial = false,
 }: {
   projectId: string;
   mistakes: readonly Mistake[];
   currentLabels?: boolean;
   oriented?: boolean;
+  /** 저장된 평가의 일부를 읽을 수 없다: 목록이 완전하지 않다고 표시한다 */
+  partial?: boolean;
 }) {
   const [visible, setVisible] = useState({ accent: !currentLabels, warn: true, bad: true });
   const [kind, setKind] = useState<MistakeKind>('all');
@@ -85,8 +88,12 @@ export function DetectionMistakeGrid({
   return (
     <Card pad className="dm" data-testid="detection-mistakes">
       <h2>
-        {M.title} <span className="count">{common.photoCount(mistakes.length)}</span>
+        {M.title}{' '}
+        {!(partial && !mistakes.length) && (
+          <span className="count">{common.photoCount(mistakes.length)}</span>
+        )}
       </h2>
+      {partial && <p className="small warn-text">{M.partial(mistakes.length)}</p>}
       {mistakes.length === 0 ? null : (
         <>
           <p className="small muted">{M.boxNote}</p>

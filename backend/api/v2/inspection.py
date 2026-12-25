@@ -1473,7 +1473,7 @@ def category(item, mode):
 def run_policy(project, model_id, state):
     try:
         return policy_view(project, model_id, state)
-    except (ApiV2Error, OSError, RuntimeError, *missed_evidence.ODD):
+    except (ApiV2Error, OSError, ValueError, KeyError, RuntimeError):
         logging.getLogger(__name__).warning("Inspection model policy is unavailable", exc_info=True)
         return None
 
