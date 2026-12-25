@@ -194,6 +194,13 @@ def with_photos(project, digest, result):
     return result
 
 
+def _missed_later(row):
+    """Whether a later evaluation says that the model missed this photo."""
+    if type(row["photoId"]) is not str or type(row.get("missed")) not in (bool, type(None)):
+        raise ValueError("row")
+    return row.get("missed")
+
+
 def _found(project, model_id, job, meta, odd, *, only_form=False):
     """Every photo a stored result counted as defective and the model would have passed. A row, or a whole result, that
     cannot be interpreted, or whose parts contradict each other, is named in ``odd``; the others are read. ``only_form``:
@@ -316,7 +323,7 @@ def _found(project, model_id, job, meta, odd, *, only_form=False):
         evaluations = []
     for index, item in enumerate(evaluations):
         def evaluated(row):
-            if row.get("missed") is True:
+            if _missed_later(row):
                 return dict(common, photo=row.get("photoId"), source=f"evaluation:{item.get('id') or index}",
                             manifest=item.get("manifestDigest") or trained, cutoff=None)
 
@@ -382,16 +389,28 @@ def _own_files(project, model_id, odd):
             odd.append(name)
 
 
-def evaluation_shown(project, item):
-    """A later evaluation of a model as the pages show it, or None if it cannot be read."""
+def evaluation_shown(project, item, *, rows=True):
+    """A later evaluation of a model as the pages show it, or None if it cannot be read. One whose misses can be counted
+    and whose photos cannot be shown is shown without them. ``rows=False`` leaves the photos to the caller: ``unreadable``
+    has asked each of them already, and a line asks that for every part."""
     from .inspection_region import history_record
     from .response_models import ManifestEvaluation
     try:
         shown = history_record(project, item)
-        ManifestEvaluation.model_validate(shown)
-        return shown
+        metrics = shown["metrics"]
+        alone = dict(shown, metrics=dict(metrics, photos=None)) if isinstance(metrics, dict) else shown
+        ManifestEvaluation.model_validate(alone)
+        if not rows or alone is shown:
+            return shown
+        for row in metrics.get("photos") or ():
+            _missed_later(row)
     except (OSError, *ODD):
         return None
+    try:
+        ManifestEvaluation.model_validate(shown)
+        return shown
+    except ODD:
+        return alone
 
 
 def unreadable(project, model_id, entry):
@@ -412,7 +431,7 @@ def unreadable(project, model_id, entry):
         odd.append("training")
     _own_files(project, model_id, odd)
     if "evaluations" not in odd:
-        odd.extend("evaluation" for item in entry.get("evaluations") or () if evaluation_shown(project, item) is None)
+        odd.extend("evaluation" for item in entry.get("evaluations") or () if evaluation_shown(project, item, rows=False) is None)
     kinds = {"reevaluation" if name.startswith("evaluation") else "comparison" if name == "comparisonScores" else "training"
              for name in odd}
     return [kind for kind in UNREAD_KINDS if kind in kinds]

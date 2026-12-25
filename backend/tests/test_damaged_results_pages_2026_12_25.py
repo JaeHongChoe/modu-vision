@@ -194,6 +194,17 @@ def test_the_page_of_later_evaluations_shows_those_that_can_be_read(two, task, d
         assert client.get(url).status_code == 200, url
 
 
+def test_a_later_evaluation_whose_misses_can_be_counted_keeps_its_line(two):  # noqa: F811
+    client, base, project = two("classification")
+    photos = [dict(photoId="p", missed=False, score="high")]
+    harm(project, lambda entry, root: entry.update(evaluations=[later(project, entry, photos)]))
+
+    item, = client.get(f"{base}/models/{HARMED}/evaluations").raise_for_status().json()
+
+    assert (item["id"], item["metrics"]["missed"], item["metrics"].get("photos")) == ("evaluation-1", 2, None)
+    assert "unreadResults" not in client.get(f"{base}/models/{HARMED}/results").raise_for_status().json()
+
+
 @pytest.mark.parametrize("damage", LATER)
 def test_deleting_another_model_ends_and_the_cleaning_runs(two, damage):  # noqa: F811
     client, base, project = two("classification")
