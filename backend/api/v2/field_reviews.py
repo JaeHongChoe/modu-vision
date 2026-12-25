@@ -24,7 +24,7 @@ def schema(db):
 
 def _version(state):
     if not review_claims.checking(state):
-        # With answers kept, a second person's reject is asked about with the check off as well: read once more after an update.
+        # With answers kept, what a second person said is asked about with the check off as well: read once more after an update.
         return "off, with answers" if state.get("reviewResults") else "off"
     generation = state.get("inspectionReviewRevision")
     if not generation:
@@ -44,8 +44,8 @@ def _check(item, state):
     if item.get("humanVerdict") not in ("OK", "NG") or not countable(assignment := assigned(item)):
         return
     outcome = decision_records.current_check(item, state)
-    if outcome is None and decision_records.reject_agreed(item, state):
-        return assignment["key"], None   # no evidence for a pass while a second person's reject counts, with the check off too
+    if outcome is None and decision_records.held_by_answer(item, state):
+        return assignment["key"], None   # no evidence for a pass that a second person's answer holds, with the check off too
     if outcome is None:
         return
     agreed = decision_records.agreed_at(item, state) if outcome == "agreed" else None
@@ -89,7 +89,8 @@ def _rebuild(db, state):
         # does, and gives it back in the strict form.
         for identifier, body in db.execute(f"""select id,json(body) from mes.decisions where {field_evidence._REQUIRES_REPLAY}
                 and json_extract(body,'$.humanVerdict') in ('OK','NG')
-                and json_extract(body,'$.source') is not 'api' and (? or {decision_records.REJECTED_BEFORE})""", (checking,)):
+                and json_extract(body,'$.source') is not 'api' and (? or {decision_records.ANSWERED})""",
+                                           (checking, json.dumps(review_claims.answered_photos(state)))):
             item = json.loads(body)
             if check := _check(item, state):
                 if previous.get(identifier) != check:

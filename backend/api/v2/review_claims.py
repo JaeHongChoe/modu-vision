@@ -151,6 +151,21 @@ def earlier_difference(check, trial):
                                      and _pressed(check))
 
 
+def earlier_trial_agreement(check, trial):
+    """Is this an agreement in the form that such a version had for a photo of a trial inspection, about one? It proves nothing
+    toward a pass (``consents``), and a trial hands none out: known, and no answer that nobody can read."""
+    return (bool(trial) and isinstance(check, dict) and check.keys() == EARLIER_TRIAL_ANSWER and check["trial"] is True
+            and check["action"] == "agree" and _pressed(check))
+
+
+def answered_photos(state):
+    """The identifiers of the inspected photos about which a second person's answer is kept, whatever it says."""
+    results = (state or {}).get("reviewResults")
+    prefix = "second/inspection/"
+    return sorted({key.removeprefix(prefix).rpartition("/")[0] for key in results if key.startswith(prefix)}
+                  if isinstance(results, dict) else ())
+
+
 def earlier_differences(state):
     """``{inspection: its photos}`` with an ``earlier_difference`` as far as the answer says it. Whoever opens the inspection
     or its record compares whether it is a trial one (``opinions.different``)."""
@@ -271,9 +286,9 @@ UNCONFIRMED = ("pending", "unmatched")
 
 def unconfirmed_passes(db, state, run_id, photo_ids=None):
     """The photos of a run whose pass waits for its second person, or, with the check off as well, whose record cannot be
-    read or whose second person rejected them (``agreed_rejects``)."""
+    read or whose pass a kept answer of a second person holds (``held_by_answers``)."""
     if not checking(state):
-        return unreadable_records(db, run_id, photo_ids) | agreed_rejects(db, state, run_id, photo_ids)
+        return unreadable_records(db, run_id, photo_ids) | set(held_by_answers(db, state, run_id, photo_ids))
     waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
         return set()
@@ -350,26 +365,28 @@ def unreadable_records(db, run_id, photo_ids=None):
             (run_id, json.dumps(list(photo_ids))))}
 
 
-def agreed_rejects(db, state, run_id, photo_ids=None):
-    """The photos of a run that a person passed while a second person's agreement with an earlier reject still counts
-    (``decision_records.reject_agreed``): no pass with the two-person check off as well."""
+def held_by_answers(db, state, run_id, photo_ids=None):
+    """``{photo: reason}`` of the photos of a run that a person passed and that a kept answer of a second person holds with
+    the two-person check off as well (``decision_records.held_by_answer``)."""
     from . import decision_records
 
-    if not state.get("reviewResults") or "decisions" not in {row[0] for row in db.execute(
+    results = state.get("reviewResults")
+    if not isinstance(results, dict) or not results or "decisions" not in {row[0] for row in db.execute(
             "select name from sqlite_master where type='table'")}:
-        return set()
-    pids = [row[0] for row in db.execute("""select distinct d.pid from decisions d join photos p on p.id=d.pid
-                                            where d.decision='NG' and p.decision='OK'""")]
-    if photo_ids is not None:
-        pids = sorted(set(pids) & set(photo_ids))
+        return {}
+    asked = None if photo_ids is None else set(photo_ids)
+    pids = sorted({pid for pid, revision in db.execute("""select d.pid, d.revision from decisions d join photos p on p.id=d.pid
+                                                          where p.decision='OK'""")
+                   if (asked is None or pid in asked) and f"second/inspection/{run_id}-{pid}/{revision}" in results})
     ledger = _ledger(db) if pids else None
     if ledger is None:
-        return set()
+        return {}
     with ledger as book:
         found = book.execute("select id,body from mes.decisions where id in (select ?||'-'||value from json_each(?))",
                              (run_id, json.dumps(pids))).fetchall()
     records = ((int(identifier.rpartition("-")[2]), decision_records.record_recovery.readable(body)) for identifier, body in found)
-    return {pid for pid, record in records if record is not None and decision_records.reject_agreed(record, state)}
+    return {pid: reason for pid, record in records
+            if record is not None and (reason := decision_records.held_by_answer(record, state))}
 
 
 def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):

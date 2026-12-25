@@ -318,7 +318,7 @@ def _ledger_agrees(stops, given):
     """The ledger follows the inspection and says pass of the photo as well. Both are written in one step: where they
     differ, one of them is an older copy or was damaged, and the pass is not the latest word that can be shown. The same
     for a record whose history or second check nobody can match (``decision_records.unmatched``). With the check off as well,
-    a second person's agreement with an earlier reject speaks against the pass while it counts (``reject_agreed``)."""
+    a kept answer of a second person can hold the pass (``held_by_answer``)."""
     if _inspection(stops, given.photo[0]) == record_recovery.BEHIND:
         return record_recovery.BEHIND
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
@@ -326,8 +326,8 @@ def _ledger_agrees(stops, given):
     from . import decision_records
     if record and decision_records.unmatched(record, stops.state):
         return record_recovery.UNMATCHED
-    if record and decision_records.reject_agreed(record, stops.state):
-        return verdicts.CONFLICT
+    if record and (reason := decision_records.held_by_answer(record, stops.state)):
+        return reason
     return None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND
 
 

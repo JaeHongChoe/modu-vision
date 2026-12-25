@@ -2378,15 +2378,15 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
     if not asked:
         return
     found = stopped_passes(db, project, jid, spec, [item["id"] for item in asked], ledger)
-    rejected = [item["id"] for item in asked
-                if item.get("decision") and found.get(item["id"], {}).get("code") == verdicts.CONFLICT]
-    rejected = review_claims.agreed_rejects(db, store.metadata(project)[0], jid, rejected) if rejected else ()
+    held = (verdicts.CONFLICT, pass_stops.SECOND_PERSON)
+    answered = [item["id"] for item in asked if item.get("decision") and found.get(item["id"], {}).get("code") in held]
+    answered = review_claims.held_by_answers(db, store.metadata(project)[0], jid, answered) if answered else ()
     for item in asked:
         if stop := found.get(item["id"]):
             pass_stops.put(item, stop, SAID).update(
                 {pass_stops.FIELD: stop}, reasonCode=stop["code"], reasonMessage=stop["message"],
                 **({"settledPassAsks": True} if item.get("decision") and (
-                    stop["code"] == pass_stops.UNMATCHED or item["id"] in rejected) else {}))
+                    stop["code"] == pass_stops.UNMATCHED or item["id"] in answered) else {}))
 
 
 def stopped_passes(db, project, jid, spec, pids, ledger=None):
@@ -2933,11 +2933,12 @@ def shown_photo(db, project, request, root, project_id, pid):
 
 def unmatched_pass(db, project, jid, spec, pid):
     """Is the person's pass on this photo a re-check because its record cannot be matched (``decision_records.unmatched``) or
-    its second person rejected it (``reject_agreed``)? ``db``: the run with the ledger attached."""
+    a second person's answer holds it (``held_by_answer``)? ``db``: the run with the ledger attached."""
     row = db.execute("select body from mes.decisions where id=?", (f"{jid}-{pid}",)).fetchone()
     record = decision_records.record_recovery.readable(row[0]) if row and spec.get("mode") != "sorting" else None
     state = store.metadata(project)[0]
-    return record is not None and (decision_records.unmatched(record, state) or decision_records.reject_agreed(record, state))
+    return record is not None and bool(
+        decision_records.unmatched(record, state) or decision_records.held_by_answer(record, state))
 
 
 @line_stops.announces(lambda given: given["decision"] != "OK")

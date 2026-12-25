@@ -742,7 +742,7 @@ class DecisionSummary(BaseModel):
     unreadable: list[str] = []
 
 
-def _daily_rows(directory, lower, upper):
+def _daily_rows(directory, lower, upper, answered):
     # Read one indexed range and one snapshot. Do not send images, regions, policies or
     # entire histories to the browser. Release the ledger before opening any legacy run.
     from . import verdicts
@@ -768,11 +768,11 @@ def _daily_rows(directory, lower, upper):
                     where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
                 -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
                 case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
-                -- A person's pass on a photo that was rejected before (``reject_agreed``).
-                case when """ + REJECTED_BEFORE + """ then json(body) end
+                -- A person's pass on a photo that a second person answered about (``held_by_answer``).
+                case when """ + ANSWERED + """ then json(body) end
             ) end
             from mes.decisions where at >= ? and at < ? order by at, id
-        """, (f"$.{verdicts.CAPTURE_FIELD}", lower, upper)).fetchall()
+        """, (f"$.{verdicts.CAPTURE_FIELD}", json.dumps(answered), lower, upper)).fetchall()
 
 
 def _summary_unavailable(identifier):
@@ -801,8 +801,8 @@ def decision_summary(project_id: str, request: Request,
     # A local day that includes the end of daylight saving time can be 25 hours long.
     if not timedelta(0) < upper - lower <= timedelta(hours=25):
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦고 25시간 이내여야 합니다.")
-    rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper))
     settings = store.metadata(project)[0]
+    rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
     checks = settings if review_claims.checking(settings) else None
     from . import verdicts
     counts = DecisionSummary(inspected=0, passed=0, failed=0, waiting=0, sorted=0,
@@ -812,7 +812,7 @@ def decision_summary(project_id: str, request: Request,
     for at, identifier, payload in rows:
         if not payload:
             raise _summary_unavailable(identifier)
-        fields, has_verdicts, history_valid, standing, settled, odd, rejected = json.loads(payload)
+        fields, has_verdicts, history_valid, standing, settled, odd, answered = json.loads(payload)
         (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
          prior, carried, stored_id, stamp, model_id, capture) = fields
         if isinstance(odd, dict) and stored_id == identifier:   # an older record does not say that it only sorts
@@ -869,7 +869,7 @@ def decision_summary(project_id: str, request: Request,
                                            standing if isinstance(standing, dict) else latest, human, checks))):
             counts.waiting += 1   # a pass that waits for its second person is no pass yet
             continue
-        if verdict in ("합격", "OK") and isinstance(rejected, dict) and reject_agreed(rejected, settings):
+        if verdict in ("합격", "OK") and isinstance(answered, dict) and held_by_answer(answered, settings):
             counts.waiting += 1
             continue
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
@@ -1036,13 +1036,21 @@ def unsupported(row, state):
     if not legible(row):
         uninterpreted(row)
         return True
-    return row.get("humanVerdict") == "OK" and current_check(row, state() if callable(state) else state) == "unmatched"
+    if row.get("humanVerdict") != "OK":
+        return False
+    state = state() if callable(state) else state
+    return current_check(row, state) == "unmatched" or unclear_answer(row, state) == record_recovery.UNMATCHED
 
 
-# A person's pass whose history holds a reject: the few that ``reject_agreed`` is asked about, for a query over ``mes.decisions``.
-REJECTED_BEFORE = """(json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.humanVerdict')='OK'
-    and exists (select 1 from json_each(body,'$.overrideHistory')
-                where case when type='object' then json_extract(value,'$.decision') end='NG'))"""
+# A person's pass on a photo about which a second person's answer is kept: the ones that ``held_by_answer`` is asked about, for
+# a query over ``mes.decisions``. Its one parameter: ``review_claims.answered_photos`` as JSON.
+ANSWERED = """(json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.humanVerdict')='OK'
+    and mes.decisions.id in (select value from json_each(?)))"""
+
+
+def _persons_pass(row):
+    return (row.get("source") in ("run", "watch") and not row.get("sorting") and row.get("humanVerdict") == "OK"
+            and row.get("verdict") not in ("재검", "REVIEW"))
 
 
 def reject_agreed(row, state):
@@ -1051,9 +1059,8 @@ def reject_agreed(row, state):
     own mind only. While the two-person check is on the pass waits for its second person anyway; switched off, nothing else
     asks. It ends as every defect opinion does: the second person says good, or two others have since.
     ``state``: the project's catalogue state, or a function that reads it."""
-    if (row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("humanVerdict") != "OK"
-            or row.get("verdict") in ("재검", "REVIEW")
-            or not any(isinstance(entry, dict) and entry.get("decision") == "NG" for entry in row.get("overrideHistory") or [])):
+    if not _persons_pass(row) or not any(
+            isinstance(entry, dict) and entry.get("decision") == "NG" for entry in row.get("overrideHistory") or []):
         return False
     from . import opinions
 
@@ -1062,6 +1069,35 @@ def reject_agreed(row, state):
     except ODD:
         uninterpreted(row)
         return True
+
+
+def unclear_answer(row, state):
+    """R239. Is there a kept answer to a decision of this photo that nobody can read or match with it, with the two-person
+    check off? The reading is then the one with the check on, and so is the reason: the setting that is switched off makes no
+    pass of a word that may have been against it. It ends as with the check on, once two people said good after it
+    (``opinions.good_since_unclear``). None: no such answer, or the check is on and asks itself.
+    ``state``: the project's catalogue state, or a function that reads it."""
+    from . import opinions, pass_stops
+
+    if not _persons_pass(row) or review_claims.checking(state := (state() if callable(state) else state) or {}):
+        return None
+    try:
+        since = opinions.good_since_unclear(_whole(row), state)
+        if since is None or len(since) >= 2:
+            return None
+        outcome = current_check(row, dict(state, secondCheckPercent=review_claims.ON))
+    except ODD:
+        uninterpreted(row)
+        return record_recovery.UNMATCHED
+    return {"pending": pass_stops.SECOND_PERSON, "unmatched": record_recovery.UNMATCHED}.get(outcome)
+
+
+def held_by_answer(row, state):
+    """What a second person answered, and the catalogue alone keeps, holds this person's pass: the reason, or None. Asked with
+    the two-person check on or off (``reject_agreed``, ``unclear_answer``)."""
+    from . import verdicts
+
+    return verdicts.CONFLICT if reject_agreed(row, state) else unclear_answer(row, state)
 
 
 def agreed_at(row, state):
@@ -1180,10 +1216,8 @@ def _waits_for_second_person(row, state):
         return [SECOND_CHECK_PENDING]
 
 
-def _second_person_rejects(row, state):
-    from . import verdicts
-
-    return [verdicts.CONFLICT] if reject_agreed(row, state) else None
+def _answer_holds(row, state):
+    return [reason] if (reason := held_by_answer(row, state)) else None
 
 
 def _line_says_otherwise(row, state):
@@ -1200,8 +1234,7 @@ def _line_says_otherwise(row, state):
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``.
-PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _second_person_rejects,
-                   _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _answer_holds, _line_says_otherwise)
 
 
 def pass_held(row, state):
@@ -1262,9 +1295,9 @@ def _stands_now(row, state):
 
 def needs_second_check(row, state):
     """A run's direct verdict is still provisional until the required second reviewer agrees (``awaits_second``), or until
-    a person decides again (``unmatched``), or while the second person's reject counts (``reject_agreed``). A caller that
+    a person decides again (``unmatched``), or while a second person's answer holds the pass (``held_by_answer``). A caller that
     says which of them it is, or names the photo, asks ``awaits_second`` and ``sample_unreadable``."""
-    return unmatched(row, state) or awaits_second(row, state) or reject_agreed(row, state)
+    return unmatched(row, state) or awaits_second(row, state) or bool(held_by_answer(row, state))
 
 
 def awaits_second(row, state):

@@ -310,19 +310,57 @@ def _decided(event):
     return (event.get("verdict") if event["kind"] in (DECIDE, CARRIED) else None), bool(event.get("sorting"))
 
 
-def _answers(events, run, pid, results):
-    """The second person's answers that are about a decision of this photo: ``(its index, the action it is about, the
-    answer)``. That action has the kind, the verdict and the class of ``_decided``."""
+def _kept(events, run, pid, results):
+    """What the catalogue keeps as a second person's answer to a decision of this photo, readable or not: ``(its index, the
+    action it is about, the answer, its key, that decision as ``review_claims.second_check_matches`` compares it)``. The
+    action has the kind, the verdict and the class of ``_decided``."""
     for index, event in enumerate(events):
         said, named = _decided(event)
         if not said or not event.get("at"):
             continue
         key = f"second/inspection/{run}-{pid}/{event['rev']}"
-        if (check := results.get(key)) is None:
-            continue
-        row = dict(event="decision", decision=said, actor=event["actor"], at=event["at"], pid=pid)
+        if key in results:
+            yield (index, dict(event, verdict=said, sorting=named), results[key], key,
+                   dict(event="decision", decision=said, actor=event["actor"], at=event["at"], pid=pid))
+
+
+def _answers(events, run, pid, results):
+    """The second person's answers that are about a decision of this photo: ``(its index, the action it is about, the
+    answer)`` (``_kept``)."""
+    for index, event, check, key, row in _kept(events, run, pid, results):
         if review_claims.second_check_matches(check, key, run, row):
-            yield index, dict(event, verdict=said, sorting=named), check
+            yield index, event, check
+
+
+def _unclear(events, run, pid, state, trial):
+    """The places of the decisions with a kept answer that says nothing here (R239): it cannot be matched with its decision,
+    or it differs from it in a form that no version wrote, and the history holds no word of its author since."""
+    for index, event, check, key, row in _kept(events, run, pid, state["reviewResults"]):
+        if not review_claims.second_check_matches(check, key, run, row):
+            if not (review_claims.earlier_trial_agreement(check, trial) and review_claims.second_check_matches(
+                    dict(check, verdict=check["decision"]), key, run, row)):
+                yield index
+        elif (check["action"] == "disagree" and not review_claims.earlier_difference(check, trial)
+              and not _spoke_since(events, index, check["who"])):
+            yield index
+
+
+def _spoke_since(events, index, person):
+    return any(later["kind"] != REGION and _name(later.get("actor")) == _name(person) for later in events[index + 1:])
+
+
+def good_since_unclear(record, state):
+    """The people whose own stated good came after the last decision of this photo with an answer that nobody can read
+    (``_unclear``), or None where there is no such answer. Two of them end what it holds, as with the two-person check on: a
+    new decision and a second person who agrees with it."""
+    if not isinstance(state.get("reviewResults"), dict):
+        return None
+    events, run, pid = _photo_events(record), record.get("runId"), record.get("rowId")
+    places = [_last_stood(events, index) for index in _unclear(events, run, pid, state, record.get("trial"))]
+    if not places:
+        return None
+    said, last = reading(record, state), events[max(places)]["rev"]
+    return {o.person for o in said.opinions if o.person in goods(said) and type(o.revision) is int and o.revision > last}
 
 
 def different(events, run, pid, state, trial):
@@ -338,8 +376,7 @@ def different(events, run, pid, state, trial):
     return [(index, dict(rev=f"answer@{event['rev']}", kind=DISAGREE, actor=check["who"], at=check["at"], target=event["rev"],
                          verdict=event["verdict"], sorting=event.get("sorting"), via="second"))
             for index, event, check in _answers(events, run, pid, results)
-            if review_claims.earlier_difference(check, trial) and not any(
-                later["kind"] != REGION and _name(later.get("actor")) == _name(check["who"]) for later in events[index + 1:])]
+            if review_claims.earlier_difference(check, trial) and not _spoke_since(events, index, check["who"])]
 
 
 def not_entered(record, state):

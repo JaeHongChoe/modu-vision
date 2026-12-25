@@ -546,7 +546,7 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
     (``line_words``), weighs the same wherever the picture is inspected or sent again; its ``row`` names no
     inspection (``run`` None).
     """
-    checking = state is not None and review_claims.checking(state)
+    checking = state is not None and (review_claims.checking(state) or bool(state.get("reviewResults")))
 
     def waits(item):
         return checking and unconfirmed(db, state, item["run"], item["pid"])
@@ -632,13 +632,18 @@ def _counts(db, item, state):
 
 
 def unconfirmed(db, state, run, pid):
-    """Does the person's pass on this inspected photo still wait for its second person?"""
+    """Does the person's pass on this inspected photo still wait for its second person, or does a kept answer of one hold it
+    (with the check off as well, ``decision_records.held_by_answer``)?"""
     row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
     try:
         record = json.loads(row[0]) if row else None
     except ValueError:
         return True
-    return isinstance(record, dict) and decision_records.current_check(record, state) in ("pending", "unmatched")
+    if not isinstance(record, dict):
+        return False
+    if review_claims.checking(state):
+        return decision_records.current_check(record, state) in ("pending", "unmatched")
+    return decision_records.held_by_answer(record, state) is not None
 
 
 def _catalogue(project):
