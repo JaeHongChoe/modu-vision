@@ -233,6 +233,9 @@ def evaluate(request, project, model_id, data, name):
     files = spec.pop("modelFiles", None)
     state = spec["policyState"]
     facts = spec["policy"]
+    # Before the model judges: nothing stands between its reject and the write of it, and the reject is kept with its
+    # picture (``keep_reject``). The comparison below uses the same reading.
+    pixels = _pixels(data)
     with model_files.using(files):
         result = routes._predict(request, project, model_id, data, name, policy_state=state, runtime=runtime)
     verdict = result.get("verdict")
@@ -257,9 +260,7 @@ def evaluate(request, project, model_id, data, name):
                 score=result.get("confidence", result.get("score")), **{k: result[k] for k in ("alignment", "upright") if k in result},
                 modelVersion=facts["modelCreatedAt"], policy=facts, policyVersion=inspection.carry.digest(facts),
                 regions=result.get("boxes") or result.get("regions") or result.get("candidates") or [])
-    pixels = None
     if result.get("verdict") == "NG" and (keep := _rejected.get()) is not None:
-        pixels = _pixels(data)   # kept with the reject (``keep_reject``), and used again by the comparison below
         keep(dict(said, verdict=inspection.LABEL["NG"], reasons=["NG"], linePixels=pixels, photoPixels=pixels))
     if stamp is None or inspection.carry.runtime_stamp(root) != stamp:
         # The model files or the accelerated runtime changed while this photo was judged. No identity is recorded,

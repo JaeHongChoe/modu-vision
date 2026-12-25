@@ -213,12 +213,12 @@ def replaced(monkeypatch):
     from backend.api.v2 import inspection
     evidence, notes = inspection.carry.evidence, SimpleNamespace(judged=[], recorded=[], after=None)
 
-    def observed(data, spec, result, identity):
+    def observed(data, spec, result, identity, **known):
         notes.recorded.append(identity)
         if notes.after:
             notes.after, swap = None, notes.after
             swap()
-        return evidence(data, spec, result, identity)
+        return evidence(data, spec, result, identity, **known)
 
     monkeypatch.setattr(inspection.carry, "evidence", observed)
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
