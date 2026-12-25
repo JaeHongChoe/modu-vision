@@ -167,11 +167,12 @@ test('isolated CUDA team installation', async ({ page, browser }) => {
       metadata.gpu_name,
     );
 
-    writeFileSync(join(root, 'incoming', 'generated.png'), partImage(901, true));
-    writeFileSync(join(root, 'incoming', 'unreadable.png'), 'generated invalid PNG');
+    const input = root + '-incoming';
+    writeFileSync(join(input, 'generated.png'), partImage(901, true));
+    writeFileSync(join(input, 'unreadable.png'), 'generated invalid PNG');
     await (await resultInspection(page)).click();
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
-    await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('시험 입력');
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('시험 입력');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await expect(page).toHaveURL(/\/inspect\/[^/]+$/);
