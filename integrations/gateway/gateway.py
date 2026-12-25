@@ -1015,9 +1015,7 @@ class Unattributed:
             self.undelivered.refused(key, CAPTURE)
         if decision.verdict == REJECT:
             if record:
-                # The same answer again adds nothing. On record it may stand with what only the last check found.
-                if not (record.rejected and record.decision.decision_id == decision.decision_id):
-                    self.receipts.decide(record, decision)
+                self.receipts.decide(record, decision)
             else:
                 trigger = re.fullmatch(r"(?:extra-)?[0-9a-f]{8}-[0-9]+-([0-9]+)(-[0-9]+)?", photo)   # a token of `serve`
                 record = self.receipts.photo(key, photo, int(trigger.group(1)) if trigger else 0, decision)
@@ -1457,7 +1455,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
                 return
             target.notified = True
             cycle = target.record.name
-            receipts.decide(target.record, decision or Decision(verdict, [reason], [], None))
+            receipts.decide(target.record, decision or Decision(verdict, [reason], [], None), line=True)
         if publisher is None:
             return
         # Every notification names the part by the gateway's own identity, never by the server's echo:
@@ -1622,8 +1620,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         decision = inspect_one(target)
         receipts.identify(target.record, target.identity)
         record = target.record
-        if not (target.released and record.rejected):   # else answered at the deadline: what the cycle put on record stands
-            receipts.decide(record, decision)
+        receipts.decide(record, decision)
         target.judged = decision
         target.waits_for("result", record.stored)
         record.wait(max(RECORD, target.remaining()))
@@ -1747,7 +1744,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
         health.update(lastPart=command.seq, lastOccurrence=command.occurrence, lastResult=3, lastError=E_UNARMED,
                       lastDecisionId=None, lastReasons=["not_armed"], lastModel=None, lastFacts=None, lastReceived=None)
         latest = shown
-        receipts.decide(shown.record, Decision(RECHECK, ["not_armed"], [], None))
+        receipts.decide(shown.record, Decision(RECHECK, ["not_armed"], [], None), line=True)
         note(command.seq, RECHECK, "not_armed", cycle=shown.record.name)
 
     try:

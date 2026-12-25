@@ -213,7 +213,7 @@ def test_camera_restart_mid_part_never_attaches_an_old_frame(camera, tmp_path):
 
 def test_whole_line_with_the_real_collector(camera, tmp_path):
     """Gateway process, MC 3E simulator, collector process with the fake camera, inference stub."""
-    from linesim import GatewayProcess, InferenceStub, Ladder, decision_of, plc_end
+    from linesim import GatewayProcess, InferenceStub, Ladder, decision_of, plc_end, read_status
 
     async def body():
         stub = InferenceStub().start()
@@ -237,11 +237,8 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
                 assert await ladder.idle(20)
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
-                    try:
-                        if json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["camera"] == "up":
-                            break
-                    except (OSError, ValueError, KeyError):
-                        pass
+                    if read_status(tmp_path / "collector.json", wait=0).get("camera") == "up":
+                        break
                     await asyncio.sleep(.1)
                 outputs = [await ladder.cycle(n) for n in range(1, 21)]
         finally:

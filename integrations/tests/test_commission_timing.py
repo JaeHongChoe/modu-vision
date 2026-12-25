@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 
 import commission
+from commission_report import Report
+from linesim import read_status
 import test_commission
 from test_commission import setup
 from test_mqtt_output import broker  # noqa: F401  (pytest fixture)
@@ -129,20 +131,17 @@ def test_the_time_limit_of_the_tool_never_cuts_a_read_short():
     assert set(ended) == {"answered"} and time.monotonic() - begun >= .12
 
 
-def hold_records(folder):
-    """A disk that does not take the record of part 2 in time: the file is locked from the moment the end of part 1 is
-    stored until the gateway has closed part 2."""
+def hold_records(folder, part=2):
+    """A disk that does not take the record of this part in time: the file is locked from the moment the end of the one
+    before is stored until the gateway has closed this one."""
     def closed():
-        try:
-            return json.loads((folder.parent / "gateway.json").read_text(encoding="utf-8")).get("lastPart") == 2
-        except (OSError, ValueError):
-            return False
+        return read_status(folder.parent / "gateway.json", wait=0).get("lastPart") == part
 
     def hold():
         db = sqlite3.connect(folder / "receipts.sqlite3", isolation_level=None, timeout=5)
         try:
             end = time.monotonic() + 20
-            while not db.execute("select 1 from parts where part=1 and received is not null").fetchone():
+            while not db.execute("select 1 from parts where part=? and received is not null", (part - 1,)).fetchone():
                 if time.monotonic() > end:
                     return
                 time.sleep(.01)
@@ -170,6 +169,50 @@ def test_a_run_whose_part_the_disk_made_late_is_made_again_and_says_why(tmp_path
     assert "기준 부품 2 · 불합격 | 실패 | 부품이 시간 안에 끝나지 못했습니다. 마지막 부품은 4." in text and "디스크 저장에" in text, text
 
 
+def test_a_heartbeat_step_the_disk_kept_from_beginning_is_made_again(tmp_path, monkeypatch):
+    """The failure on Windows by chance: the record of part 4 was on its way to the disk for the whole watchdog time. For the
+    product the step has failed, and the record says why."""
+    done = []
+
+    def slow(camera, part):
+        if part == 3 and not done:
+            done.append(part)
+            hold_records(camera.spool, 4)
+    before_photo(monkeypatch, slow)
+    with pytest.warns(UserWarning, match=r"^commissioning made again: WAITED FOR THE DISK \d\.\d\d s of the \d\.\d\d s of part 4$") as told:
+        test_commission.test_commission_each_family("modbus-client", tmp_path)
+    assert done and len([w for w in told if "made again" in str(w.message)]) == 1
+    text = (tmp_path / "report" / "commission.md").read_text(encoding="utf-8")
+    assert re.search(r"PLC 하트비트 중단 \| 실패 \| 검사 중 상태\(준비 1\)가 되지 않아 이 항목을 시험하지 못했습니다\. 마지막 부품은 \d\.\d초 가운데 "
+                     r"\d\.\d초를 라인 PC의 디스크 저장에 썼습니다", text), text
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("spool, sentence", [
+    (dict(hold=2.4, error=None), "스풀 파일 작업에 2.4초 동안 멈춰 있었습니다."),
+    (dict(hold=.1, error="armed.json WinError 5"), "스풀 파일을 바꾸지 못했습니다(armed.json WinError 5).")])
+def test_a_step_that_did_not_begin_names_the_spool_file_before_the_cycle(spool, sentence, restart):
+    """The gateway's cycle stood in the file, so its time is long too: the file is the cause."""
+    run = object.__new__(commission.Run)
+    run.report, run.ctx = Report(["합격"]), SimpleNamespace(
+        config=SimpleNamespace(watchdog=2, deadline=7), camera=dict(camera=dict(kind="genicam", trigger="hardware")))
+    status = dict(instance="i", lastPart=4, lastOccurrence=8, lastReasons=["plc_sync"], spool=dict(spool, part=4),
+                  cycle=dict(part=4, seconds=2.5), stores=dict(part=4, record=.02, result=0, seconds=2.5))
+
+    async def nothing(*_):
+        return 0.0
+
+    async def never(*_):
+        raise TimeoutError
+    run.idle, run.trigger, run.wait = nothing, nothing, never
+    states = iter([dict(status, lastOccurrence=7)] * 2)   # before the trigger
+    run.health = lambda: next(states, status)
+    with pytest.raises(commission.CheckFailed) as failed:
+        asyncio.run(run.interrupt(4, restart))
+    assert str(failed.value).startswith("검사 중 상태(준비 1)가 되지 않아 이 항목을 시험하지 못했습니다. 마지막 부품에서 게이트웨이가 " + sentence)
+    assert "PLC 주기" not in str(failed.value) and "PLC 통신" not in str(failed.value)
+
+
 def armed_part(camera):
     try:
         return json.loads((camera.spool / "armed.json").read_text(encoding="utf-8")).get("part")
@@ -187,15 +230,22 @@ def before_photo(monkeypatch, action):
     monkeypatch.setattr(test_commission.Camera, "shoot", fired)
 
 
-def hold_outbox(path, seconds):
-    """What a disk that takes this long to write does: nothing is stored in the outbox meanwhile."""
+def hold_outbox(path, seconds, camera):
+    """What a disk that takes this long to write does: nothing is stored in the outbox from now until so long after the
+    part that is on has closed, however long its own record takes to get to the disk."""
     held = threading.Event()
 
+    def closed():
+        return read_status(camera.spool.parent / "gateway.json", wait=0).get("parts")
+
     def hold():
+        before, end = closed(), time.monotonic() + test_commission.DEADLINE + 1
         db = sqlite3.connect(path, isolation_level=None, timeout=5)
         try:
             db.execute("BEGIN EXCLUSIVE")
             held.set()
+            while closed() in (before, None) and time.monotonic() < end:
+                time.sleep(.01)
             time.sleep(seconds)
             db.execute("COMMIT")
         finally:
@@ -228,13 +278,13 @@ def test_a_notification_held_up_before_part_1_does_not_fail_the_run(tmp_path, br
     def slow(camera, part):
         if part == FIRST_JUDGED and not done:
             done.append(part)
-            hold_outbox(broker.config["outbox"], 1.6)
+            hold_outbox(broker.config["outbox"], 1.6, camera)
     before_photo(monkeypatch, slow)
     report, text, seen = commissioned(tmp_path, broker)
     assert done and report.passed, text
     late = {m["trigger"]: m["late"] for m in broker.messages}
     assert late[FIRST_JUDGED] is True and late[1] is False, text
-    assert seen.count(1) == 1 and "다시 촬영" not in text, text
+    assert seen.count(1) == 1 and "다시 촬영" not in report.parts[0].detail, text   # another part may have met a slow disk of its own
 
 
 def test_a_late_notification_of_a_part_is_never_counted_and_the_part_is_photographed_again(
@@ -244,7 +294,7 @@ def test_a_late_notification_of_a_part_is_never_counted_and_the_part_is_photogra
     def slow(camera, part):
         if part == 1 and not done:
             done.append(part)
-            hold_outbox(broker.config["outbox"], 1.6)
+            hold_outbox(broker.config["outbox"], 1.6, camera)
     before_photo(monkeypatch, slow)
     report, text, seen = commissioned(tmp_path, broker)
     assert done and report.passed, text
@@ -252,10 +302,11 @@ def test_a_late_notification_of_a_part_is_never_counted_and_the_part_is_photogra
     assert seen.count(1) == 2, text
     # Never in silence: how late it was, and that the outbox's store was slow.
     assert re.search(r"지연 알림\(발행까지 [1-9]\.\d\d초 · 대기열 저장 [1-9]\.\d\d초\)으로 다시 촬영", report.parts[0].detail), text
+    assert re.search(r"^\| 종합 \| 통과.* · 다시 촬영 [1-9]회 \|$", text, re.M), text
 
 
 def test_notifications_that_stay_late_fail_the_run_with_their_reason(tmp_path, broker, monkeypatch):
-    before_photo(monkeypatch, lambda camera, part: part == 1 and hold_outbox(broker.config["outbox"], 1.6))
+    before_photo(monkeypatch, lambda camera, part: part == 1 and hold_outbox(broker.config["outbox"], 1.6, camera))
     report, text, seen = commissioned(tmp_path, broker)
     assert not report.passed and report.mqtt.status == "fail" and report.restore.status == "pass", text
     assert re.search(r"PLC 결과와 같지만 늦게 발행되어 지연 알림\(late=true\)이 되었습니다\(발행까지 [1-9]\.\d\d초 · 대기열 저장 "

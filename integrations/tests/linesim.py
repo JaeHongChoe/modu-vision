@@ -996,10 +996,10 @@ def toml_value(value):
 WINDOWS_HOST = """
 import asyncio, os, pathlib, sys, threading
 import gateway, holdwatch
-if sys.argv[2:]:   # the stand-in for capture evidence, as proven_gateway.py puts it in (PROVEN)
+if sys.argv[2:]:   # what proven_gateway.py does (PROVEN)
     sys.path.append(sys.argv[2])
     import proven_gateway
-    gateway.Inspector.evidence = proven_gateway.evidence
+    proven_gateway.stand_in()
 stop = threading.Event()
 threading.Thread(target=lambda: (sys.stdin.buffer.read(), stop.set()), daemon=True).start()
 sys.stderr.reconfigure(encoding="utf-8")
@@ -1007,6 +1007,19 @@ gateway.configure_logging()
 holdwatch.watch()
 asyncio.run(gateway.run(gateway.load(pathlib.Path(sys.argv[1])), stop, os.environ.get(gateway.COMMISSIONING_ENV)))
 """
+
+
+def read_status(path, wait=5, now=time.time):
+    """The status file of a service as the product reads it (doctor). That reader has nothing in the moment in which Windows
+    replaces the file, nor for one that is no longer fresh: look again for ``wait`` seconds. With 0 then {}."""
+    from doctor import _status_file
+    end = time.monotonic() + wait
+    while (found := _status_file(path, now)) is None:
+        if not wait:
+            return {}
+        assert time.monotonic() < end, f"no fresh status in {Path(path).name}"
+        time.sleep(.02)
+    return found
 
 
 class GatewayProcess:
@@ -1270,6 +1283,7 @@ class Line:
         self.poll, self.watchdog, self.deadline = poll, watchdog, deadline
         self.clock_file = clock_file
         self.status_file = status_file
+        self.blamed = ()
 
     async def __aenter__(self):
         self.stub = InferenceStub(tls_dir=self.workdir / "tls" if os.name == "nt" else None).start()
@@ -1295,19 +1309,25 @@ class Line:
         await self.end.stop()
         self.stub.stop()
 
-    def stood(self):
-        """Evidence that this attempt's disk, not its gateway, was slow: what the witness in the gateway process wrote
-        (Windows only, see holdwatch), and the gateway's own word on a part whose record took a third of the part's time
-        or longer to get to the disk. Less than that cannot make a part late."""
-        found = [line for line in self.gateway.lines() if "STOOD IN A FILE OPERATION" in line]
+    def stood(self, *entries):
+        """Evidence that the disk, not the gateway, was slow with one of these parts: what the witness in the gateway
+        process wrote while the part was on (Windows only, see holdwatch), and the gateway's own word that the part's record
+        took a third of its time or longer to get to the disk. Less than that cannot make a part late."""
+        found = []
         for line in self.gateway.lines():
+            stood = re.search(r"STOOD IN A FILE OPERATION .* from ([\d.]+) to ([\d.]+):", line)
+            if stood and any(float(stood[1]) < entry["finished"] and float(stood[2]) > entry["raised"] for entry in entries):
+                found.append(line)
             stores = re.search(r"part=(\d+) .* stores=([\d.]+)\+([\d.]+)", line)
-            if stores and float(stores[2]) + float(stores[3]) >= self.deadline / 3:
+            if (stores and int(stores[1]) in [entry["seq"] for entry in entries]
+                    and float(stores[2]) + float(stores[3]) >= self.deadline / 3):
                 found.append(f"WAITED FOR THE DISK {float(stores[2]) + float(stores[3]):.2f} s with the record of part {stores[1]}")
         return found
 
     def story(self, *entries):
-        """What an assertion about an entry prints. One text: pytest shortens the parts of any other value."""
+        """What an assertion about an entry prints. One text: pytest shortens the parts of any other value. It is asked for
+        only when the assertion failed: ``blamed`` then has the parts it was about."""
+        self.blamed = entries
         return "\n".join(["", *(f"entry {entry!r}" for entry in entries),
                           f"PLC side: {self.ladder.comm_errors} failed exchanges, now {time.monotonic():.3f}",
                           "gateway:", *self.gateway.lines()[-60:]])

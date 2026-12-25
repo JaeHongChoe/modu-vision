@@ -272,11 +272,19 @@ class Receipts:
         if before != (record.identity, record.seen, record.photo):
             self._save(record)
 
-    def decide(self, record, decision):
-        """The result of this part from now on, unless a reject stands. The PLC words, the notification and the state
-        file are made from ``record.decision``."""
+    def decide(self, record, decision, line=False):
+        """The result of this part from now on. The PLC words, the notification and the state file are made from
+        ``record.decision``.
+
+        A reject stands, and the same one again changes nothing unless it brings more reasons: what only the last check
+        found stays on record. After its part was closed only a reject changes a record, whatever an inspection says that
+        ends later. ``line``: this is what the line itself is told or took, which the record follows at any time."""
         with self.lock:
-            if decision == record.decision or record.rejected and decision.verdict != REJECT:
+            stands, closed = record.decision, record.part is not None and record.part.released
+            if decision == stands or decision.verdict != REJECT and (record.rejected or closed and not line):
+                return record
+            if (record.rejected and decision.decision_id == stands.decision_id
+                    and not set(decision.reasons) > set(stands.reasons)):
                 return record
             first = not record.rejected and decision.verdict == REJECT
             known = {name: value for name, value in asdict(decision).items() if name in Decision.__dataclass_fields__}

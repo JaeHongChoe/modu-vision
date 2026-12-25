@@ -1,6 +1,6 @@
 """Exercise the installed commissioning sequence, including independent PLC-side readback."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -19,7 +19,7 @@ import commission_io as io
 from commission_report import Report, summary
 from iec import Program
 from test_faults import ATTEMPTS
-from linesim import MODES, GatewayProcess, InferenceStub, SpoolCamera, free_port, plc_end, toml_value
+from linesim import MODES, GatewayProcess, InferenceStub, SpoolCamera, free_port, plc_end, read_status, toml_value
 from test_collector import ScriptedSource
 from test_doctor import secret_permissions
 from test_mqtt_output import broker
@@ -198,7 +198,7 @@ trigger = "hardware"
     try:
         async with asyncio.timeout(35):
             while True:
-                info = commission.doctor._status_file(folder / "gateway.json", time.time) or {}
+                info = read_status(folder / "gateway.json", wait=0)
                 if info.get("live"):
                     break
                 await asyncio.sleep(.05)
@@ -247,15 +247,17 @@ class Ticks:
 
 
 DEADLINE = 5
+NOT_BEGUN = "검사 중 상태(준비 1)가 되지 않아"   # the heartbeat and the restart step only
 IN_TIME = ("부품이 시간 안에 끝나지 못했습니다.", commission.REASONS["deadline"], commission.REASONS["no_photo"],
-           "검사 중 상태(준비 1)가 되지 않아")   # what the record says of a part that ran out of time
+           NOT_BEGUN)   # what the record says of a part that ran out of time
 
 
 def witness(error, log, gaps, verdicts=()):
     """Why this run may be made again, by the rule of the fault matrix, or None. The one step that failed is a part that
     ran out of time and got a recheck for that, and a witness explains it: its own record needed a third of the part's
-    time or more to get to the disk, or this process stood that long in the same seconds. Never when a pass was seen
-    anywhere or the PLC took another result than it was sent."""
+    time or more to get to the disk, or this process stood that long in the same seconds. The heartbeat step stops the PLC's
+    heartbeat, so the gateway ends a part that has not begun with error 1 when the watchdog is over: there only the disk is a
+    witness. Never when a pass was seen anywhere or the PLC took another result than it was sent."""
     report = error.report
     failed = [step for step in report.steps if step.status == "fail"]
     trials = {id(step): number for number, step in enumerate([*report.parts, report.loss, report.restart, report.code], 1)}
@@ -266,12 +268,15 @@ def witness(error, log, gaps, verdicts=()):
         return None
     number = trials[id(failed[0])]
     closed = [line for line in log if f" part={number} " in line and " result=" in line]
-    found = closed and re.match(r"(\S+ \S+),(\d+) .* result=3 error=3 seconds=([\d.]+) .* stores=([\d.]+)\+([\d.]+)$", closed[-1])
-    if not found:
+    found = closed and re.match(r"(\S+ \S+),(\d+) .* result=3 error=([13]) seconds=([\d.]+) .* stores=([\d.]+)\+([\d.]+)$", closed[-1])
+    unbegun = NOT_BEGUN in failed[0].detail
+    if not found or found[3] == "1" and not unbegun:
         return None
-    seconds, stores = float(found[3]), float(found[4]) + float(found[5])
+    seconds, stores = float(found[4]), float(found[5]) + float(found[6])
     if stores >= DEADLINE / 3:
         return f"WAITED FOR THE DISK {stores:.2f} s of the {seconds:.2f} s of part {number}"
+    if found[3] == "1":
+        return None
     end = time.mktime(time.strptime(found[1], "%Y-%m-%d %H:%M:%S")) + int(found[2]) / 1000
     stood = gaps.longest(end - seconds, end)
     if stood >= DEADLINE / 3:
@@ -303,6 +308,9 @@ async def exercise(tmp_path, mode, mqtt=None, output=None):
         again = {seq: step.detail.count("다시 촬영") for seq, step in enumerate([*report.parts, None, None, report.code], 1)
                  if step}
         assert all(raised.count((seq, 4 if seq == 6 else 1)) == 1 + n for seq, n in again.items()), (plc.seen, md)
+        total = sum(again.values())   # the first thing anybody reads says that there were repeats
+        [overall] = [row for row in md.splitlines() if row.startswith("| 종합 | 통과")]
+        assert report.repeats == total and (f" · 다시 촬영 {total}회 |" in overall if total else "다시" not in overall), md
         assert report.clock_cycles == len(clock) and f"| 카메라 시각 확인 | {len(clock)}회 |" in md
         # Into commissioning mode, the heartbeat trial without a camera, the restart trial with the camera
         # running, back to production.
@@ -313,7 +321,7 @@ async def exercise(tmp_path, mode, mqtt=None, output=None):
         # Every trial was a commissioning request inside the open window, which is closed again.
         assert {r["commissioning"] for r in stub.records} == {run.run_id} and stub.window is None
         assert stub.windows[0] == (run.run_id, 120) and stub.windows[-1] == (run.run_id, 0)
-        status = commission.doctor._status_file(tmp_path / "station" / "gateway.json", time.time) or {}
+        status = read_status(tmp_path / "station" / "gateway.json")
         assert status.get("commissioning") is None
         assert records[-1]["model"] == "합격" and report.code.status == "pass"
         # The good part reached the PLC as a recheck, and nothing was passed anywhere.
@@ -336,15 +344,19 @@ async def exercise(tmp_path, mode, mqtt=None, output=None):
 
 @pytest.mark.parametrize("mode", MODES)
 def test_commission_each_family(mode, tmp_path):
-    asyncio.run(exercise(tmp_path, mode))
+    commissioned(tmp_path, mode)
 
 
 def test_commission_with_broker(tmp_path, broker):
+    commissioned(tmp_path, "modbus-client", broker, os.environ.get("MODU_COMMISSION_SAMPLE"))
+
+
+def commissioned(tmp_path, mode, broker=None, path=None):
     """At most three attempts, and another one only on what `witness` finds. Any other failure fails at once."""
     async def verify(folder, output):
-        async with broker.running():
-            await exercise(folder, "modbus-client", broker.config, output)
-    path = os.environ.get("MODU_COMMISSION_SAMPLE")
+        async with broker.running() if broker else nullcontext():
+            await exercise(folder, mode, broker and broker.config, output)
+    messages, received, arrived = (broker.messages, broker.received, broker.arrived) if broker else ([], [], [])
     for attempt in range(1, ATTEMPTS + 1):
         folder = tmp_path if attempt == 1 else tmp_path / f"again{attempt}"
         folder.mkdir(exist_ok=True)
@@ -357,16 +369,16 @@ def test_commission_with_broker(tmp_path, broker):
                 log = (folder / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace").splitlines()
                 error.add_note("\n".join([
                     *(f"broker {at} trigger={m['trigger']} sequence={m['sequence']} late={m['late']} waiting={rows}"
-                      for at, m, (*_, rows) in zip(broker.arrived, broker.messages, broker.received)),
+                      for at, m, (*_, rows) in zip(arrived, messages, received)),
                     *(line for line in log if "MQTT" in line or " result=" in line or "commissioning mode" in line),
                     f"this process stood: {[(round(since, 1), round(to - since, 2)) for since, to in gaps.gaps]}"]))
-                why = isinstance(error, NotPassed) and witness(error, log, gaps, [m["verdict"] for m in broker.messages])
+                why = isinstance(error, NotPassed) and witness(error, log, gaps, [m["verdict"] for m in messages])
                 if attempt == ATTEMPTS or not why:
                     raise
         warnings.warn(f"commissioning made again: {why}")
         if path:
             output.rename(output.with_name(f"{output.name}-attempt{attempt}"))
-        for seen in (broker.messages, broker.received, broker.arrived):
+        for seen in (messages, received, arrived):
             seen.clear()
 
 
@@ -374,7 +386,9 @@ def test_commission_with_broker(tmp_path, broker):
     ("disk", "WAITED FOR THE DISK 4.40 s of the 4.51 s of part 2"),
     ("machine", "THE TEST'S OWN PROCESS STOOD 4.00 s in the 7.27 s of part 2"),
     ("neither", None), ("elsewhere", None), ("pass shown", None), ("pass told", None), ("pass closed", None),
-    ("other result taken", None), ("wrong words", None), ("two steps", None), ("not restored", None), ("not late", None)])
+    ("other result taken", None), ("wrong words", None), ("two steps", None), ("not restored", None), ("not late", None),
+    ("not begun", "WAITED FOR THE DISK 1.98 s of the 2.01 s of part 4"), ("not begun, quick disk", None),
+    ("not begun, machine", None), ("not begun, pass shown", None), ("error 1 of a part", None)])
 def test_commissioning_is_made_again_only_for_a_part_the_disk_or_the_machine_made_late(case, expected):
     now = time.time()
     report = Report(KNOWN)
@@ -385,16 +399,24 @@ def test_commissioning_is_made_again_only_for_a_part_the_disk_or_the_machine_mad
     if case in ("two steps", "not restored"):
         (report.parts[2] if case == "two steps" else report.restore).finish("", 1, "fail")
     disk = case not in ("machine", "neither", "elsewhere")
+    if case.startswith("not begun"):
+        report.parts[1].finish("", 1)
+        report.loss.finish(f"{NOT_BEGUN} 이 항목을 시험하지 못했습니다.", 1, "fail")
     stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)) + f",{int(now % 1 * 1000):03d}"
     log = [f"{stamp} INFO part=2 token=a-7-2 result=3 error={0 if case == 'not late' else 3} seconds={'4.510' if disk else '7.270'} "
            f"cycle=0.021 hold=0.002 stores={'4.400' if disk else '0.050'}+0.000"]
+    if case.startswith("not begun"):
+        log = [f"{stamp} INFO part=4 token=a-9-4 result=3 error=1 seconds=2.010 cycle=0.021 hold=0.002 "
+               f"stores={'1.980' if case in ('not begun', 'not begun, pass shown') else '0.030'}+0.000"]
+    if case == "error 1 of a part":
+        log[0] = log[0].replace("error=3", "error=1")
     if case == "pass closed":
         log.insert(0, log[0].replace("part=2", "part=1").replace("result=3 error=3", "result=1 error=0"))
     if case == "other result taken":
         log.append(f"{stamp} ERROR part=2 session=1 occurrence=7 written=[3] received=2: x")
     gaps = Ticks()
-    gaps.gaps = {"machine": [(now - 6, now - 2)], "elsewhere": [(now - 20, now - 10), (now - 1, now)]}.get(case, [])
-    error = NotPassed("", report, SimpleNamespace(results={0, 1, 3} if case == "pass shown" else {0, 3}))
+    gaps.gaps = {"machine": [(now - 6, now - 2)], "not begun, machine": [(now - 2, now)], "elsewhere": [(now - 20, now - 10), (now - 1, now)]}.get(case, [])
+    error = NotPassed("", report, SimpleNamespace(results={0, 1, 3} if case.endswith("pass shown") else {0, 3}))
     assert witness(error, log, gaps, ["합격"] if case == "pass told" else ["재검"]) == expected
 
 

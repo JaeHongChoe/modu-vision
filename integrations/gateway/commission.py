@@ -414,6 +414,7 @@ class Run:
                              f"지연 알림({reason.cause})으로")
                 if attempt == ATTEMPTS:
                     raise
+                report.repeats += 1
                 await self.idle()
 
     async def trial(self, seq, step, expected, unreadable, again):
@@ -520,7 +521,8 @@ class Run:
             busy = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 1],
                                    self.ctx.config.deadline)
         except TimeoutError:
-            took = doctor.time_trouble(await self.last_word(seq, earlier) or {}, self.ctx.config)
+            info = await self.last_word(seq, earlier) or {}
+            took = doctor.spool_trouble(info, self.ctx.config) or doctor.time_trouble(info, self.ctx.config)
             if not took and not restart and (await self.plc.read()).words[4] == E_SYNC:
                 # The gateway may not even have begun the part: then its status says nothing of it.
                 took = (f"게이트웨이가 PLC 하트비트 감시 시간({self.ctx.config.watchdog:g}초) 안에 이 상태를 알리지 못했습니다. 이 항목은 "

@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 INTEGRATIONS = HERE.parent
 sys.path[:0] = [str(HERE), str(INTEGRATIONS / "gateway"), str(INTEGRATIONS / "collector")]
 
-from linesim import InferenceStub, Ladder, MemoryPlc  # noqa: E402
+from linesim import InferenceStub, Ladder, MemoryPlc, read_status  # noqa: E402
 from test_rtsp import Publisher, RtspServer  # noqa: E402
 
 SUFFIX = str(os.getpid())
@@ -126,10 +126,7 @@ def wait(predicate, seconds, what):
 
 
 def fresh_status(path, **expect):
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    data = read_status(path, wait=0)
     if time.time() - data.get("updatedAt", 0) > 3:
         return None
     return data if all(data.get(k) == v for k, v in expect.items()) else None
