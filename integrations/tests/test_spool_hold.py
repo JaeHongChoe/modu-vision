@@ -486,7 +486,8 @@ def test_a_stand_in_a_file_excuses_only_the_part_it_met(tmp_path, monkeypatch):
     asyncio.run(cycle())
     ended = time.monotonic()
     assert line.stood(dict(seq=1, raised=begun + .2, finished=ended)) == said != []
-    assert line.stood(dict(seq=1, raised=begun - 2, finished=begun)) == line.stood(dict(seq=2, raised=ended, finished=ended + 1)) == []
+    before, after = dict(seq=1, raised=begun - 2, finished=begun - .01), dict(seq=2, raised=ended + .01, finished=ended + 1)
+    assert line.stood(before) == line.stood(after) == []   # the witness writes whole milliseconds
 
 
 def standing(monkeypatch, status_file, native):

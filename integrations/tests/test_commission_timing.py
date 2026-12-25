@@ -230,15 +230,22 @@ def before_photo(monkeypatch, action):
     monkeypatch.setattr(test_commission.Camera, "shoot", fired)
 
 
-def hold_outbox(path, seconds):
-    """What a disk that takes this long to write does: nothing is stored in the outbox meanwhile."""
+def hold_outbox(path, seconds, camera):
+    """What a disk that takes this long to write does: nothing is stored in the outbox from now until so long after the
+    part that is on has closed, however long its own record takes to get to the disk."""
     held = threading.Event()
 
+    def closed():
+        return read_status(camera.spool.parent / "gateway.json", wait=0).get("parts")
+
     def hold():
+        before, end = closed(), time.monotonic() + test_commission.DEADLINE + 1
         db = sqlite3.connect(path, isolation_level=None, timeout=5)
         try:
             db.execute("BEGIN EXCLUSIVE")
             held.set()
+            while closed() in (before, None) and time.monotonic() < end:
+                time.sleep(.01)
             time.sleep(seconds)
             db.execute("COMMIT")
         finally:
@@ -271,13 +278,13 @@ def test_a_notification_held_up_before_part_1_does_not_fail_the_run(tmp_path, br
     def slow(camera, part):
         if part == FIRST_JUDGED and not done:
             done.append(part)
-            hold_outbox(broker.config["outbox"], 1.6)
+            hold_outbox(broker.config["outbox"], 1.6, camera)
     before_photo(monkeypatch, slow)
     report, text, seen = commissioned(tmp_path, broker)
     assert done and report.passed, text
     late = {m["trigger"]: m["late"] for m in broker.messages}
     assert late[FIRST_JUDGED] is True and late[1] is False, text
-    assert seen.count(1) == 1 and "다시 촬영" not in text, text
+    assert seen.count(1) == 1 and "다시 촬영" not in report.parts[0].detail, text   # another part may have met a slow disk of its own
 
 
 def test_a_late_notification_of_a_part_is_never_counted_and_the_part_is_photographed_again(
@@ -287,7 +294,7 @@ def test_a_late_notification_of_a_part_is_never_counted_and_the_part_is_photogra
     def slow(camera, part):
         if part == 1 and not done:
             done.append(part)
-            hold_outbox(broker.config["outbox"], 1.6)
+            hold_outbox(broker.config["outbox"], 1.6, camera)
     before_photo(monkeypatch, slow)
     report, text, seen = commissioned(tmp_path, broker)
     assert done and report.passed, text
@@ -299,7 +306,7 @@ def test_a_late_notification_of_a_part_is_never_counted_and_the_part_is_photogra
 
 
 def test_notifications_that_stay_late_fail_the_run_with_their_reason(tmp_path, broker, monkeypatch):
-    before_photo(monkeypatch, lambda camera, part: part == 1 and hold_outbox(broker.config["outbox"], 1.6))
+    before_photo(monkeypatch, lambda camera, part: part == 1 and hold_outbox(broker.config["outbox"], 1.6, camera))
     report, text, seen = commissioned(tmp_path, broker)
     assert not report.passed and report.mqtt.status == "fail" and report.restore.status == "pass", text
     assert re.search(r"PLC 결과와 같지만 늦게 발행되어 지연 알림\(late=true\)이 되었습니다\(발행까지 [1-9]\.\d\d초 · 대기열 저장 "
