@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { writeFolder } from './images';
+import { confirmScratchStart } from './site-helpers';
 
 /**
  * 진짜 백엔드에서 학습 프로세스가 도중에 죽으면 (서비스 준비 감사 B3) 학습 화면과 오늘 화면이 실패를 숨기지 않는다.
@@ -73,6 +74,7 @@ test('학습 프로세스가 죽으면 학습 화면과 오늘 화면이 실패 
   await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량']));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: /다음: 학습/ }).click();
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
 

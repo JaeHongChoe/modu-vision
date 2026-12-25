@@ -28,7 +28,9 @@ async function drag(page: Page, from: [number, number], to: [number, number]) {
   await page.mouse.up();
 }
 
-test('검사 영역: 검사 영역, 재검 제외 영역, 가린 제외 영역과 보류 상태', async ({ page }) => {
+test('검사 영역: 검사 영역, 재검 제외 영역, 가린 제외 영역과 자동 합격이 없다는 안내', async ({
+  page,
+}) => {
   await page.goto('/p/sample-detection/settings/region?fake=fast&record=dense-moderate');
   await expect(page.getByRole('heading', { level: 1, name: '검사 영역' })).toBeVisible();
   await page.getByRole('button', { name: '검사 영역 □' }).click();
@@ -45,7 +47,7 @@ test('검사 영역: 검사 영역, 재검 제외 영역, 가린 제외 영역�
   await page.getByLabel('변경 메모 (선택)').fill('지그 교체');
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '가린 채로 저장' }).click();
-  await expect(page.getByText('자동 합격 보류 중 · 운영 모델을 다시 평가하십시오')).toBeVisible();
+  await expect(page.getByText('자동 합격 없음 · 가린 곳이 있습니다')).toBeVisible();
   await page.waitForTimeout(3600);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({
