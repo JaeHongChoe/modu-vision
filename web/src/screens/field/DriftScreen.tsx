@@ -30,7 +30,7 @@ import {
   type MetricSummary,
   type WindowSummary,
 } from '../../domain/drift';
-import { formatDateTime, formatTimeOfDay } from '../../domain/format';
+import { formatTimeOfDay } from '../../domain/format';
 import { drift as M } from '../../messages.field';
 import { trends as TR } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
@@ -72,6 +72,7 @@ export function DriftScreen({ id }: { id: string }) {
           {TR.overview.open}
         </Link>
       </p>
+      {q.data && !denied && <p className="small muted">{TR.zone(q.data.timeZone || 'UTC')}</p>}
       {q.data && q.error && !denied && (
         <p className="form-error" role="alert">
           {M.settings.stale}
@@ -151,7 +152,7 @@ export function DriftScreen({ id }: { id: string }) {
           />
         </div>
       </div>
-      <Overview s={s} period={Number(period)} />
+      <Overview s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
       <Alerts s={s} period={Number(period)} />
       {limits}
     </section>
@@ -191,9 +192,9 @@ function StateBadge({ m }: { m: MetricSummary }) {
   return <span className="pill quiet">{M.state.unknown}</span>;
 }
 
-function Overview({ s, period }: { s: WindowSummary; period: number }) {
+function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone: string }) {
   const labels = s.days.map((d) => dayLabel(d.day));
-  const start = formatDateTime(s.days[0]!.day + 'T00:00:00Z');
+  const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
   const totals = { ...s.mix, category: s.classified };
   const series = SERIES.filter(({ key }) => {
@@ -236,7 +237,7 @@ function Overview({ s, period }: { s: WindowSummary; period: number }) {
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
-          {start && <p className="small muted">{M.volume.start(start)}</p>}
+          {start && <p className="small muted">{M.volume.start(start, zone)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>

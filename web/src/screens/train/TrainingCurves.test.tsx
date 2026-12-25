@@ -44,6 +44,13 @@ describe('학습 곡선과 실제 회차 기록', () => {
     expect(exact).toContain('정확도 100%');
     expect(exact).toContain('F1 0%');
   });
+  it('재현율은 찾은 비율이므로 내려 쓰고 다른 점수는 그대로 쓴다', () => {
+    const one = draw({ points: [{ epoch: 1, precision: 0.99986, recall: 0.99986 }] });
+    expect(one).toContain('정밀도 99.99%');
+    expect(one).toContain('재현율 99.9%');
+    expect(one).not.toContain('재현율 99.99%');
+    expect(draw({ points: [{ epoch: 1, recall: 1 }] })).toContain('재현율 100%');
+  });
   it('학습 중에는 최대 회차까지, 완료 뒤에는 저장된 범위까지만 그린다', () => {
     const waiting = draw({ points: [] });
     expect(waiting).toContain('회차별 기록을 기다리는 중');

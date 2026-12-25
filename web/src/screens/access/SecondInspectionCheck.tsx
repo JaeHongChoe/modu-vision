@@ -12,12 +12,18 @@ import { claim as C } from '../../messages.access';
 import { secondCheck as M } from '../../messages.inspect';
 import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
+import { confirmButtonHandlers, useConfirmGuard } from '../inspection/useConfirmGate';
+import type { ConfirmToken } from '../inspection/confirmGate';
+import { shownFor } from '../../api/inspection';
+
+/** 동의·다른 의견, 또는 앞선 판정을 보지 않는 확인에서 직접 고른 합격·불합격 */
+type Choice = 'agree' | 'disagree' | 'OK' | 'NG';
 
 /** 검사 사진의 두 사람 확인인가 (사진·이름표의 두 사람 확인은 다른 화면이다) */
 export const isInspectionCheck = (item: QueueItem | undefined): item is QueueItem =>
   item?.kind === 'second' && item.source === 'inspection';
 
-/** 실제·시험 검사를 함께 세고, 이전 서버의 묶지 않은 응답도 지원합니다. */
+/** 실제·비운영 검사를 함께 세고, 이전 서버의 묶지 않은 응답도 지원합니다. */
 export const checkCount = (items: readonly QueueItem[]) =>
   items.reduce((sum, item) => sum + (isInspectionCheck(item) ? (item.group?.total ?? 1) : 0), 0);
 
@@ -42,10 +48,20 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
   const [note, setNote] = useState('');
   /** 이번에 이어서 확인한 장수 (다음 사진으로 넘어갈 때 화면 상태로 넘긴다) */
   const checked = (useLocation().state as { checked?: number } | null)?.checked ?? 0;
-  const key = ['review-queue', projectId, 'second'];
-  const loadChecks = () =>
-    access!.queue(projectId, { kind: 'second', source: 'inspection', summary: true });
+  // 오늘의 '불합격 두 번째 확인'에서 시작했으면 그 목록만 이어 간다.
+  const rejects = item.confirmsReject === true;
+  const key = ['review-queue', projectId, rejects ? 'rejects' : 'second'];
+  const loadChecks = async (): Promise<{ items: QueueItem[] }> => {
+    if (!rejects)
+      return access!.queue(projectId, { kind: 'second', source: 'inspection', summary: true });
+    const list = (await access!.today([projectId])).groups[projectId];
+    if (!list) throw new Error(M.stale);
+    return { items: list.filter((one) => one.confirmsReject) };
+  };
   const sending = useRef(false);
+  // 한 장씩 확인 화면의 확정 보호를 함께 쓴다: 사진이 다 그려져 0.4초 보인 뒤, 키를 뗀 뒤의 누름만 받는다.
+  const guard = useConfirmGuard();
+  const photo = guard?.photo ?? null;
   const queue = useQuery({
     queryKey: key,
     queryFn: loadChecks,
@@ -96,9 +112,16 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       }
     },
   });
+  // 앞선 판정을 보지 않는 확인: 서버가 첫 판정을 보내지 않고, 두 번째 사람이 고른 판정과 비교해 기록한다.
+  const blind = item.blind === true;
   const save = useMutation({
-    mutationFn: (action: 'agree' | 'disagree') =>
-      access!.act(projectId, { item: item.id, action, note }),
+    mutationFn: ({ choice, visibleMs }: { choice: Choice; visibleMs?: number }) =>
+      access!.act(
+        projectId,
+        choice === 'OK' || choice === 'NG'
+          ? { item: item.id, action: 'decide', verdict: choice, note, visibleMs }
+          : { item: item.id, action: choice, note, visibleMs },
+      ),
     onSuccess: () => {
       if (item.run) settleDecision(cache, projectId, item.run, undefined);
     },
@@ -114,17 +137,20 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
     },
   });
   const act = useCallback(
-    (action: 'agree' | 'disagree') => {
-      if (!item.decision || sending.current || release.isPending) return;
+    (choice: Choice, token: ConfirmToken) => {
+      if ((!blind && !item.decision) || sending.current || release.isPending) return;
       sending.current = true;
-      save.mutate(action, {
-        onSuccess: () => advance.mutate(),
-        onError: () => {
-          sending.current = false;
+      save.mutate(
+        { choice, visibleMs: shownFor(token.visibleMs) },
+        {
+          onSuccess: () => advance.mutate(),
+          onError: () => {
+            sending.current = false;
+          },
         },
-      });
+      );
     },
-    [item.decision, save, release.isPending, advance],
+    [blind, item.decision, save, release.isPending, advance],
   );
   useEffect(() => {
     if (save.isSuccess) return;
@@ -136,23 +162,30 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         t instanceof HTMLSelectElement ||
         e.altKey ||
         e.ctrlKey ||
-        e.metaKey ||
-        e.repeat
+        e.metaKey
       )
         return;
       if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
       const key = e.key.toLowerCase();
-      if (key === 'a') {
-        e.preventDefault();
-        act('agree');
-      } else if (key === 'd') {
-        e.preventDefault();
-        act('disagree');
-      }
+      const choice: Choice | null = blind
+        ? key === 'p'
+          ? 'OK'
+          : key === 'f'
+            ? 'NG'
+            : null
+        : key === 'a'
+          ? 'agree'
+          : key === 'd'
+            ? 'disagree'
+            : null;
+      if (choice === null) return;
+      e.preventDefault();
+      const token = guard && photo !== null ? guard.press(e, photo) : null;
+      if (token) act(choice, token);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [act, save.isSuccess]);
+  }, [act, blind, save.isSuccess, guard, photo]);
   if (!access) return null;
   if (save.isSuccess)
     return (
@@ -160,7 +193,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         <strong>{M.heading}</strong>
         {advance.isError ? (
           <>
-            <p role="alert">{M.nextFailed(save.variables)}</p>
+            <p role="alert">{M.nextFailed(save.variables.choice)}</p>
             <Button variant="primary" onClick={() => advance.mutate()}>
               {M.retryNext}
             </Button>
@@ -170,7 +203,16 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         )}
       </div>
     );
-  const decision = firstDecision(item);
+  const decision = blind ? '' : firstDecision(item);
+  const choices: readonly { choice: Choice; label: string; key: string; primary: boolean }[] = blind
+    ? [
+        { choice: 'OK', label: M.blind.pass, key: M.blind.passKey, primary: false },
+        { choice: 'NG', label: M.blind.reject, key: M.blind.rejectKey, primary: false },
+      ]
+    : [
+        { choice: 'agree', label: M.agree, key: M.agreeKey, primary: true },
+        { choice: 'disagree', label: M.disagree, key: M.disagreeKey, primary: false },
+      ];
   return (
     <div className="stack">
       <p className="row between">
@@ -182,9 +224,13 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         )}
       </p>
       {item.firstReviewer && (
-        <p className="small">{M.first(person(item.firstReviewer), decision)}</p>
+        <p className="small">
+          {blind
+            ? M.blind.first(person(item.firstReviewer))
+            : M.first(person(item.firstReviewer), decision)}
+        </p>
       )}
-      <p>{M.question}</p>
+      <p>{blind ? M.blind.question : M.question}</p>
       <div className="field">
         <label className="flabel" htmlFor={noteId}>
           {C.note}
@@ -202,24 +248,26 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
         </span>
       </div>
       <div className="row decide-buttons">
-        <Button
-          variant="primary"
-          disabled={save.isPending || release.isPending}
-          aria-keyshortcuts={M.agreeKey}
-          onClick={() => act('agree')}
-        >
-          {M.agree} <kbd aria-hidden="true">{M.agreeKey}</kbd>
-        </Button>
-        <Button
-          disabled={save.isPending || release.isPending}
-          aria-keyshortcuts={M.disagreeKey}
-          onClick={() => act('disagree')}
-        >
-          {M.disagree} <kbd aria-hidden="true">{M.disagreeKey}</kbd>
-        </Button>
+        {choices.map(({ choice, label, key, primary }) => (
+          <Button
+            key={choice}
+            variant={primary ? 'primary' : undefined}
+            disabled={save.isPending || release.isPending || !guard?.open}
+            aria-keyshortcuts={key}
+            {...confirmButtonHandlers(guard, photo, (token) => act(choice, token))}
+          >
+            {label} <kbd aria-hidden="true">{key}</kbd>
+          </Button>
+        ))}
       </div>
       <p className="small muted" role="status">
-        {save.isPending ? M.saving : M.disagreeNote}
+        {save.isPending
+          ? M.saving
+          : guard?.early
+            ? M.tooEarly
+            : blind
+              ? M.blind.note
+              : M.disagreeNote}
       </p>
       <div>
         <LinkButton disabled={save.isPending || release.isPending} onClick={() => release.mutate()}>
