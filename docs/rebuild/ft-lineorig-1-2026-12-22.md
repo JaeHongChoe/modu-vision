@@ -803,3 +803,66 @@ read-only. Nothing is written except by ``mark_image_writes``, and every stateme
 `9fd006926` 뒤의 커밋은 `test_line_photo_parts.py`와 이 문서만 바꿉니다.
 
 돌리지 않은 것은 백엔드 전체, `web/e2e`, Windows, GPU를 쓰는 시험입니다. 이전 버전이 만든 실제 설치에서 올리는 것도 확인하지 못했습니다. 이전 버전의 기록은 시험에서 필드를 비워 흉내 냈습니다.
+
+## 19. 묶음 브랜치와 두 번째로 합친 것 · 2026년 12월 25일
+
+`JaeHongChoe/int-20261222-b2`의 `f40b00bf7`을 합쳤습니다. 합친 커밋은 `55fae48d0`이고 부모는 `33257ae64`와 `f40b00bf7`입니다. 뒤의 `cd4f1cc87`은 시험의 계산 하나만 바꿉니다. 합친 뒤에 제품의 동작을 바꾼 커밋은 없습니다.
+
+### 충돌한 파일
+
+| 파일 | 남긴 것 | 이 브랜치에서 옮긴 것 |
+|---|---|---|
+| `backend/api/v2/carried.py` | 3d의 글 전부 (`line_word`의 `disputed`, `_order_kept`, `keep_line_word(…, acted)`, `verdicts.line_history`, `enter_differences`) | 다섯 자리. `kept_line_photos`의 가져오기, `keep_line_word`의 `kept_picture`, `keep_line_photo`의 `keep_for_review`, `_mark_return`의 `is_kept_soon`, `waiting`의 `which_kept` |
+| `backend/api/v2/__init__.py` | 묶음의 `line_response` 라우터 | 그다음 줄에 `line_originals` 라우터 |
+| `web/src/api/types.ts`, `web/src/api/http/index.ts`, `web/src/api/fake/index.ts` | 묶음의 `lineResponse` | 그다음에 `lineOriginals` |
+| `src/renderer/services/generated/apiTypes.ts`, `web/src/api/generated.ts`, `docs/rebuild/assistant-coverage.md` | 생성기가 만든 것 | 손으로 고치지 않았습니다. 적용 범위 표는 296개 중 도구 179개입니다 |
+
+`carried.py`에서 글이 겹친 곳은 가져오기 한 줄이고, 나머지 네 자리는 git이 합친 결과를 읽어 확인했습니다. 충돌 없이 합쳐진 파일 가운데 양쪽이 바꾼 `access.py`, `line_inference.py`, `operation_trends.py`, `routes.py`, `route_policy.py`, `team_restore.py`, `manual.ts`, `OperationOverview.tsx`, `administrator.md`도 읽었습니다.
+
+### `carried.VERSION`
+
+묶음의 9를 그대로 둡니다. 색인에 담는 내용이 묶음과 다르지 않기 때문입니다. `kept_picture`는 원장에 보관한 사진에서 묶음과 같은 `pixel_identity`를 냅니다. 다른 경우는 둘입니다. 저장된 내용이 기록의 해시와 맞지 않거나 사진이 너무 커서 풀 수 없으면 `kept_picture`는 아무것도 적지 않습니다. 이런 사진에는 번호를 올려도 달라지는 것이 없습니다. 한 번 적은 줄은 다시 비교할 때 지우지 않습니다(`line_pixels`는 `insert or ignore`).
+
+### 보관한 사진에 대한 첫 번째 합치기의 결정
+
+그대로입니다. 묶음의 새 코드에는 `field_images`, `fieldImageAvailable`, `kept_line_photos`, `keep_line_photo`를 새로 쓰는 곳이 없습니다. `record_line`에 붙은 `line_timing.settles`는 사유만 읽습니다. 사진은 전과 같이 결정을 커밋한 뒤에 넘깁니다.
+
+### 바꾼 시험
+
+기대값은 바꾸지 않았습니다. `test_one_verdict_at_every_exit.py`에서 이 브랜치가 더한 계산 `removal_count` 하나를 고쳤습니다. 3d가 더한 세 상태는 검사 사진과 함께 재검인 라인 기록도 만듭니다. 프로젝트를 삭제할 때의 건수는 둘을 모두 세어 2이며, 이것이 맞습니다. 묶음은 `day_count`에서 그 기록을 `line_waits`로 뺐고 `removal_count`도 이제 같은 값을 뺍니다. 전에는 남은 재검이 둘이면 `합격`으로 읽는 계산이기도 했습니다. 지금은 하나보다 많으면 시험이 실패합니다.
+
+`count-marks.py`로 센 표시는 합치기 전후가 같습니다. 이 브랜치가 바꾼 시험 파일에 호출 2개, 건너뜀 1개, 예상한 실패 5개이며 묶음과 비교해 더하거나 뺀 것이 없습니다. 출구 시험의 예상한 실패가 29개에서 31개가 된 것은 묶음이 더한 상태 때문입니다.
+
+두 번 정의된 이름은 `lifecycle.py`의 `ADMISSION_PATHS`와 `test_review_verdict_fixes_2026_12_18.py`의 가져오기 둘뿐이며, 두 부모에 모두 있던 것입니다. 묶음, 합친 것의 순서로 `MESSAGES` 91·91, `WAYS_OUT` 31·34, `NOT_ASKED` 19·19, `CONDITIONS` 19·19, `STATES` 43·43입니다.
+
+### 화면
+
+라인 검토 화면은 이번 합치기로 바뀌지 않습니다. 운영 현황에는 이 브랜치의 사진 보관 알림과 묶음의 `라인 응답 시간 보기`가 처음으로 함께 나옵니다. 운영 현황(알림이 있을 때와 없을 때)과 라인 응답 시간 화면을 가짜 서버로 1366×768과 1920×1080에서 밝은 화면과 어두운 화면으로 찍었습니다. 가로로 넘치는 곳은 없습니다. 이 가운데 네 장을 눈으로 확인했습니다. 화면은 저장소 밖의 `shots/ft-lineorig-1/turn10b/`에 있습니다.
+
+### 확인할 사람이 먼저 읽을 곳
+
+1. `carried.keep_line_word`와 `_mark_return`: 3d의 글 안에 놓인 이 브랜치의 줄.
+2. `test_one_verdict_at_every_exit.py`의 `removal_count`.
+3. 18절의 `확인할 사람이 먼저 읽을 곳`은 그대로 유효합니다.
+
+### 돌린 시험
+
+서버의 결과는 개발 서버의 `/tmp/ft-lineorig-1/`에 있습니다. 모두 CPU입니다.
+
+| 곳 | 커밋 | 무엇 | 결과 |
+|---|---|---|---|
+| 개발 서버 | `55fae48d0` | `test_one_verdict_at_every_exit.py` 전부. `t11-exits.txt` | 353개 통과, 3개 실패, 예상한 실패 31개. 실패는 위의 `removal_count`입니다 |
+| 개발 서버 | `cd4f1cc87` | 같은 파일의 프로젝트 삭제와 출구 목록 시험. `t11-exits-again.txt` | 45개 통과. 앞에서 실패한 3개를 포함합니다 |
+| 개발 서버 | `55fae48d0` | 이 브랜치의 시험 파일 6개. `t11-own.txt` | 245개 통과 |
+| 개발 서버 | `55fae48d0` | `test_carried_decisions.py`. `t11-carried.txt` | 9개 통과 |
+| 개발 서버 | `55fae48d0` | `test_earlier_records`, `test_earlier_forms`, `test_field_tally`. `t11-earlier.txt` | 339개 통과 |
+| 개발 서버 | `55fae48d0` | 라인 응답 시간의 시험 파일 4개. `t11-timing.txt` | 149개 통과 |
+| 개발 서버 | `55fae48d0` | hosted에서 돌리지 않는 시험 파일 5개. `t11-held.txt` | 17개 통과, 예상한 실패 2개 |
+| 개발 서버 | `55fae48d0` | `integrations/tests`. `t11-line.txt` | 돌지 못했습니다. 서버의 환경에 `pymodbus`, `asyncua`, `zxingcpp`가 없어 파일 11개를 읽는 중에 멈췄습니다. 아래의 hosted로 대신합니다 |
+| 개발 서버 | `55fae48d0` | 생성기 셋 | 합친 커밋의 파일을 만들었습니다 |
+| hosted 백엔드 51668994078 | `55fae48d0` | 이 변경이 닿는 시험. 파일 81개(출구 시험은 서버에서만) | 2,756개 통과, 실패 없음, 예상한 실패 23개, 건너뜀 10개 |
+| hosted 라인 51682144574 | `cd4f1cc87` | Linux의 `integrations/tests` | 570개 통과, 실패 없음, 건너뜀 47개 |
+| hosted web 51685055348 | `cd4f1cc87` | 형식 검사, lint, 단위 시험, 빌드 | 성공 |
+| hosted http 51686523418 | `cd4f1cc87` | 라인과 운영 화면의 파일 8개 | 35개 통과, 실패 없음 |
+
+돌리지 않은 것은 백엔드 전체, `web/e2e`, `web/e2e-team`, `web/e2e-assistant`, Windows의 라인 시험, GPU를 쓰는 시험입니다. Windows에서 한 번 실패한 `test_two_frames_for_one_part_is_recheck[opcua-server]`는 Linux 실행에서 실패하지 않았습니다.
