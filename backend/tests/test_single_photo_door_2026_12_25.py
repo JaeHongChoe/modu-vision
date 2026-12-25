@@ -94,7 +94,9 @@ def test_a_model_that_is_not_in_operation(site, other):  # noqa: F811
     change(place.project, {"activeModelId": other, designation.HISTORY: []})
 
     answers = place.answers()
+    one = place.api.post(f"{place.base}/models/{MODEL}/predict", files=dict(file=("part.png", place.picture(), "image/png"))).json()
 
+    assert one["heldModelGood"] is True
     trial = ("REVIEW", "trial_run")
     assert {door: answers.pop(door) for door in ("upload", "folder", "single")} == dict(upload=trial, folder=trial, single=trial)
     assert answers["live"] == answers["line by number"] == ("refused", "model_not_designated")
@@ -193,7 +195,7 @@ def test_the_other_kinds_out_of_operation(doors, task):
     answers, one = doors(task)[1](HARMED)
 
     assert answers["single"] == answers["upload"] and answers["single"][0] == "REVIEW"
-    assert one["heldModelGood"] is (task != "anomaly")  # The score is above the pass cut-off of this one.
+    assert one["heldModelGood"] is True
 
 
 @pytest.mark.parametrize("operating", [True, False])

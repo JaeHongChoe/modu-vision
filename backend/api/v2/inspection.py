@@ -706,7 +706,10 @@ def judge_single(project, model_id, result, received_at):
     if config and field_evidence.score_valid(result, recipe):
         assignment = field_evidence.undrawn(project, config, state, field_evidence.would_pass(result, recipe), drift_held)
         result.update(field_evidence.route(result["verdict"], assignment) or {}, fieldAssignment=assignment)
+    good = result["verdict"] == "OK"
     hold_pass(result, project, recipe, state, config)
+    if good:
+        result["heldModelGood"] = True  # The row of a trial leaves this out. Here the page explains the hold with it.
     if state.get("normalLabelRequired"):
         result.update(verdict="REVIEW", reason="normal_label_required", heldModelGood=False)
     if drift_held:
