@@ -63,6 +63,24 @@ function otelOverlay(py: string, tmp: string): string | undefined {
   return target;
 }
 
+/**
+ * 파일 없이 처음부터 학습한 검출 모델은 시험이 쓸 수 있는 시간 안에 아무것도 배우지 못하고, 제품은 그런 모델을 남기지 않는다
+ * (backend/engine/finished_model.py). 모델이 있어야 시작하는 시험은 학습 뒤의 화면을 보므로 이 서버의 학습 프로세스는
+ * 검출 모델만 그 점검에서 뺀다. 분류의 점검은 그대로 돌고, 검출의 점검은 backend/tests/test_finished_model.py가 본다.
+ */
+const KEEP_UNLEARNED_DETECTORS = `
+import os
+if os.environ.get("MODU_VISION_LOCAL_WORKER_TOKEN"):
+    try:
+        import backend.engine.finished_model as finished
+    except ImportError:
+        pass  # the separate interpreter of the engine
+    else:
+        check = finished.require_learned
+        finished.require_learned = lambda root, task, *args, **kwargs: (
+            None if task == "detection" else check(root, task, *args, **kwargs))
+`;
+
 let backend: ChildProcess | undefined;
 let web: PreviewServer | undefined;
 let tmp = '';
@@ -168,7 +186,10 @@ print(json.dumps({"Cookie":"__Host-mv-session=" + auth["token"],"X-CSRF-Token":a
     process.env.MV_E2E_FOLDER_PASSWORD = password;
     delete env.VISION_RESOURCE_LEASE_DB;
     delete env.MODU_V2_TRAINING_PROFILE; // smoke 프리셋이 아니라 제품 기본(GetiTune)으로 학습한다
-    if (overlay) env.PYTHONPATH = [overlay, process.env.PYTHONPATH].filter(Boolean).join(':');
+    const site = join(tmp, 'site');
+    mkdirSync(site);
+    writeFileSync(join(site, 'sitecustomize.py'), KEEP_UNLEARNED_DETECTORS);
+    env.PYTHONPATH = [site, REPO, overlay, process.env.PYTHONPATH].filter(Boolean).join(':');
 
     const args = [
       '-m',

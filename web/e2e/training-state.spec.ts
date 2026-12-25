@@ -153,7 +153,9 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
     '불량 사진 800장으로 학습한 모델도 시험 불량 사진 120장 중 12~23장',
   );
   await expect(notice).toContainText('합격으로 본 사진은 모두 사람이 확인');
-  await expect(notice).toContainText('800장을 이름표 하나로 학습했을 때는 시험 불량 사진 120장 중 3~6장');
+  await expect(notice).toContainText(
+    '800장을 이름표 하나로 학습했을 때는 시험 불량 사진 120장 중 3~6장',
+  );
   // 만들기 전에 승인된 파일이 없다고 경고하고 등록 화면으로 가는 길을 준다
   const warning = main.getByTestId('pretrained-create-warning');
   await expect(warning).toContainText('승인된 사전 학습 파일이 없습니다');

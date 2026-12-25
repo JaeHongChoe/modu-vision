@@ -139,10 +139,10 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   });
   await upload(
     id,
-    Array.from({ length: 320 }, (_, i) => ({
+    Array.from({ length: 64 }, (_, i) => ({
       name: `${i}.png`,
-      path: (i < 160 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: colourImage(400 + i, i >= 160),
+      path: (i < 32 ? '양품' : '불량') + '/' + i + '.png',
+      buffer: colourImage(400 + i, i >= 32),
     })),
   );
   const base = '/projects/' + id;

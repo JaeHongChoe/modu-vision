@@ -64,14 +64,18 @@ async function train(id: string, advanced: object) {
   const ended = await untilWhileMoving(
     '학습',
     () =>
-      api<{ state: string; stage?: string | null; epoch?: number | null; step?: number | null }>(
-        `/projects/${id}/jobs/${job.id}`,
-      ),
+      api<{
+        state: string;
+        stage?: string | null;
+        epoch?: number | null;
+        step?: number | null;
+        error?: string | null;
+      }>(`/projects/${id}/jobs/${job.id}`),
     (j) => ['done', 'failed', 'stopped'].includes(j.state),
     (j) => [j.state, j.stage, j.epoch, j.step].join('|'),
     600_000,
   );
-  return { id: job.id, state: ended.state };
+  return { id: job.id, state: ended.state, error: ended.error ?? null };
 }
 
 test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 오늘 화면이 까닭과 할 일을 말한다', async ({
@@ -135,6 +139,7 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
   const learned = { batchSize: 4, learningRate: 0.01, epochs: 30, patience: 30 };
   const first = await train(id, learned);
   const second = await train(id, { ...learned, seed: 8 });
+  expect([first.error, second.error]).toEqual([null, null]);
   expect([first.state, second.state]).toEqual(['done', 'done']);
 
   // 이제 학습은 이런 모델을 남기지 않는다. 진짜 비교 응답에서 답만 바꾼다: 첫 모델은 모두 불량(불량 사진은

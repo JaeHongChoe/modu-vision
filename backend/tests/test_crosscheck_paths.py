@@ -28,7 +28,7 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_verdict import (
     DESIGNATED, allow_exception, decide, disagree, goodbad, held_pass, model_pass, passed, project_of, rows, stand_in,
     terminal, upload)
-from backend.tests.test_getitune_journey import daemon, trained  # noqa: F401  (fixture)
+from backend.tests.test_getitune_journey import daemon, trained, unlearned_is_kept  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
@@ -1010,7 +1010,8 @@ def good_only(api, pid, base):
 
 
 @pytest.mark.parametrize("task,prepare", [("detection", boxes), ("segmentation", masks), ("anomaly", good_only)])
-def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(daemon, task, prepare):  # noqa: F811
+def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(
+        unlearned_is_kept, daemon, task, prepare):  # noqa: F811
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
         pytest.skip("MODU_GETITUNE_PYTHON is not configured with the isolated engine interpreter")
     if task == "anomaly" and not (Path(os.environ.get("MODU_ANOMALY_PYTHON", "")).is_file()

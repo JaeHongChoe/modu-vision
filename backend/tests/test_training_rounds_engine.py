@@ -93,7 +93,7 @@ def test_a_training_that_only_gives_one_answer_ends_as_failed_with_the_reason(tm
         imported(api, project, per_label=16)
         base = f"/api/v2/projects/{project}"
         job = api.post(base + "/training", json={"speed": "fast", "advanced": {
-            "model": "efficientnet_b0", "inputSize": 128, "pretrained": False}}).json()["id"]
+            "model": "efficientnet_b0", "inputSize": 128, "pretrained": False, "epochs": 5}}).json()["id"]
         ended = wait(api, project, job, timeout=600, while_moving=True)
         assert ended["state"] == "failed", ended
         assert ended["failure"] == {"code": "nothing_learned", "detail": sentence}

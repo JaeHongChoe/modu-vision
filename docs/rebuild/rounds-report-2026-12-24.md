@@ -2,7 +2,7 @@
 
 A "round" is one pass over the training photos (회차). After some rounds the engine judges the validation photos, and the training keeps the model of one of those rounds. "Missed" is a defect taken for a good part. "Rejected" is a good part taken for a defect. The "feature model" is the ready-made network behind the default fast classifier (빠른 분류). In every pair below the first number is missed defects and the second is rejected good photos.
 
-**Two rounds of work.** Sections 1 to 9 describe the first round. The second round changed the rule, the sentence, the sample and the step list; section 10 describes it, and section 11 lists everything that has to be done when this branch is merged. Where a statement of the first round no longer holds, it says so in its place.
+**Three rounds of work.** Sections 1 to 9 describe the first round. The second round changed the rule, the sentence, the sample and the step list; section 10 describes it. Section 11 lists what was open after it, with what has been done since. Section 12 describes the third round, which followed the measurements; where it differs from an earlier section, section 12 holds.
 
 ## 1. The short version
 
@@ -213,7 +213,7 @@ The engine now ends with one of two exit codes, so the record itself says how th
 
 **Where an administrator finds the state.** The page 관리 → 사전 학습 파일 lists only the files for defect positions and defect areas, so the sentence does not send anybody there. The model list in 고급 학습 says it for classification: under "빠른 분류" it reads that the server has no training environment or no pretrained file, and under "분류 경량형" that the fast classifier is not installed. That page had no entry before a project had its first model, which is exactly the case here. `web/src/screens/train/ImproveEntry.tsx` (held by nobody) now shows a small entry "사전 학습 파일 설치 상태" below a training that failed with this sentence. The test that walks this is the first one of `training-rounds.spec.ts`.
 
-Two gaps remain. `docs/deploy.md` says that classification trains without pretrained weights and does not name the file that EfficientNet-B0 would use, so an administrator can install the fast classifier by the guide (`MV_ENABLE_ANOMALY=1`), but not that file. And in the narrow column of 학습 기록 the sentence takes fourteen lines; the other failures there are shorter.
+Both gaps named here were closed in the third round (section 12). `docs/deploy.md` says that classification trains without pretrained weights and does not name the file that EfficientNet-B0 would use, so an administrator can install the fast classifier by the guide (`MV_ENABLE_ANOMALY=1`), but not that file. And in the narrow column of 학습 기록 the sentence takes fourteen lines; the other failures there are shorter.
 
 ### Point 4: the tests in files other branches hold
 
@@ -287,6 +287,8 @@ Pictures at 1366x768 and 1920x1080, from `training-rounds.spec.ts` against a rea
 - **Step list after a failed last candidate** (`steps-last-failed`). The first three steps are done and "검증" is the current one. The moment is short, so the test holds the last real answer of the server while the picture is taken.
 
 ## 11. At the merge
+
+**State after the third round:** points 1 to 4 and point 7 are done (section 12). Points 5 and 6 are as they were.
 
 1. **The merge is not complete without the second half of S151.** It is built when this branch is merged, once `backend/api/v2/search_jobs.py` is free of `ds-simple-1` and `ft-regionalign-1`:
    - `search_jobs.py:332`: an automatic search must go on when its **first** candidate learns nothing. Today it ends there.
