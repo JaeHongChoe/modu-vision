@@ -4,7 +4,7 @@ import { useApi, type InspectionRow, type InspectionRun } from '../../api';
 import { Button } from '../../components/Button';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { VerdictBadge } from '../../components/VerdictBadge';
-import { rowVerdict, secondCheckText } from '../../domain/inspection';
+import { decisionStatus, rowVerdict, secondCheckText } from '../../domain/inspection';
 import { common, inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { limited } from '../../messages.access';
@@ -48,7 +48,7 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
         current.decisionSourceRun
       )
         return null;
-      return { outcome: current.secondCheck };
+      return { outcome: current.secondCheck, basis: current.secondOpinionBasis };
     },
   });
   if (q.isPending) return RF.checkingSecond;
@@ -66,7 +66,7 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
   if (!check) return RF.savedNote;
   return (
     <>
-      <strong>{secondCheckText(check)}</strong>
+      <strong>{secondCheckText(check, q.data.basis)}</strong>
       {check === 'pending' && <> · {RF.savedTeam}</>}
       {check === 'agreed' && <> · {RF.agreedTeam}</>}
       {(check === 'disagreed' || check === 'unmatched') && <> · {M.secondCheckAsk}</>}
@@ -170,13 +170,24 @@ function PendingPhotos({ projectId, run }: Props) {
             </thead>
             <tbody>
               {rows.map((row) => {
-                const verdict = rowVerdict(row, run.mode === 'sorting');
+                // 이 열은 첫 확인자의 판정이다. 사진의 판정은 재검이므로 배지로는 재검을 보여 준다.
+                const sorting = run.mode === 'sorting';
+                const verdict = rowVerdict(row, sorting);
                 return (
                   <tr key={row.id}>
                     <td className="mono">{M.rowNo(row.id)}</td>
                     <th scope="row">{row.name}</th>
                     <td>
-                      <VerdictBadge tone={verdict.tone}>{verdict.text}</VerdictBadge>
+                      {row.decision == null ? (
+                        RF.answerFirst
+                      ) : (
+                        <>
+                          <VerdictBadge tone={verdict.tone}>{verdict.text}</VerdictBadge>
+                          {verdict.waiting && (
+                            <span className="small"> {decisionStatus(row, null, sorting)}</span>
+                          )}
+                        </>
+                      )}
                     </td>
                     <td>{person(row.reviewer)}</td>
                   </tr>

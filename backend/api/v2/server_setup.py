@@ -1,7 +1,9 @@
 """Administrator setup: approved pretrained files, the administration summary and backup records."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -214,7 +216,7 @@ class RestoreRecord(BaseModel):
     decisions: int = Field(ge=0, strict=True)
     modelFiles: int | None = Field(default=None, ge=0, strict=True)
     # Missing on old archives. These are categories excluded at backup time, never live setup status or paths.
-    resetItems: list[Literal["assistant", "service", "tls", "webhook"]] | None = None
+    resetItems: list[Literal["assistant", "service", "subscription", "tls", "webhook"]] | None = None
 
     @model_validator(mode="after")
     def validate_verification(self):
@@ -268,6 +270,9 @@ class UsersOverview(BaseModel):
     approvalPending: int = 0
     enabledApprovalPending: int = 0
     withoutLogin: int = 0
+    # Behind a reverse proxy: a request arrived without X-Forwarded-For in the last day, so sign-in limits could not
+    # tell people apart (security review RV-3).
+    proxyClientAddressMissing: bool = False
 
 
 class StorageOverview(BaseModel):
@@ -287,9 +292,17 @@ class AlertsOverview(BaseModel):
     failedAlerts: int = 0
     retryingAlerts: int = 0
     heldAlerts: int = 0
+    # Decision notices held back because their project cannot be read, those of folders that cannot be listed included.
+    heldNotices: int = 0
     suspendedRejectProjects: int = 0
     blockedMailProjects: int = 0
     stoppedInputs: int = 0
+    # The notices of the operation page about copies, and about a project or an inspection that cannot be read.
+    copyFolders: list[str] = Field(default_factory=list, description="output folders into which nothing new is put until an "
+                                   "administrator has confirmed them or registered them again")
+    copyNotices: int = Field(0, description="copies that wait for a person or are not where they belong, and places that "
+                             "could not be compared")
+    stoppedProjects: int = Field(0, description="projects that could not be started, or with an inspection that cannot be read")
     projectsWithIssues: int = 0
     projectsChecked: int = 0
     affectedProjects: list[AlertProject] = Field(default_factory=list)
@@ -388,6 +401,8 @@ def server_backups(request: Request) -> BackupOverview:
 
 @router.get("/server/admin-summary", openapi_extra=policy("direct", role="admin"))
 def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le=2**31 - 1)) -> AdminSummary:
+    from backend.credential_admission import proxy_warning
+
     from . import operations_status
     from .lifecycle import capacity
     from .paging import project_page
@@ -410,6 +425,8 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             enabledApprovalPending=sum(bool(u.get("sso_pending")) and not u["disabled"] for u in rows),
             withoutLogin=sum(not u["disabled"] and not u.get("sso_linked") and u.get("password_login") is False
                              for u in rows),
+            proxyClientAddressMissing=bool(getattr(request.app.state, "team_behind_proxy", False)
+                                           and proxy_warning(root) is not None),
         )
     total, free, minimum = capacity(project_dir)
     alerts = AlertsOverview(storageIssues=operations_status.storage_issues(root, time.time()))
@@ -433,7 +450,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             current = operations_status.status(project)
             issues = _project_alerts(project, current.get("activeModelId"))
             stopped = len(operations_status.stopped_inputs(current))
-        except (OSError, ValueError, KeyError, sqlite3.Error):
+        except (OSError, ValueError, KeyError, sqlite3.Error, ApiV2Error):
             alerts.incomplete = True
             alerts.unavailableProjects.append(AlertProject(id=project["id"], name=project["name"]))
             continue
@@ -443,8 +460,12 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
         alerts.failedAlerts += issues.failed
         alerts.retryingAlerts += issues.retrying
         alerts.heldAlerts += issues.held
+        alerts.heldNotices += issues.held_notices
         alerts.blockedMailProjects += int(issues.blocked_mail)
-        if stopped or any(issues) or "designation_removed" in current["storageIssues"]:
+        alerts.copyFolders = sorted({*alerts.copyFolders, *issues.copy_folders})
+        alerts.copyNotices += issues.copy_notices
+        alerts.stoppedProjects += int(issues.stopped)
+        if stopped or any(issues) or {"designation_removed", "model_files_changed"} & set(current["storageIssues"]):
             alerts.affectedProjects.append(AlertProject(id=project["id"], name=project["name"]))
     if alerts.nextOffset is None:
         # Admin-only. A broken manifest can be skipped before it has an ID or
@@ -462,21 +483,23 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             except PermissionError:
                 pass
             discoverable += 1
+            alerts.heldNotices += _unlisted_notices(folder)
         listed = alertOffset + alerts.projectsChecked + len(alerts.unavailableProjects)
         alerts.unreadableFolders = max(0, discoverable - listed)
         if alerts.unreadableFolders:
             alerts.incomplete = True
     alerts.projectsWithIssues = len(alerts.affectedProjects)
     files = registry.status()
+    needed = [item for item in files["items"] if item["required"]]  # an optional file asks nothing of anybody
     return AdminSummary(
         users=users,
         storage=StorageOverview(totalBytes=total, freeBytes=free, minimumFreeBytes=minimum, lowSpace=free < minimum),
         backup=backup_overview(root, accounts is not None),
         alerts=alerts,
         pretrained=PretrainedOverview(
-            enabled=files["enabled"], total=len(files["items"]),
-            approved=sum(item["state"] == "approved" for item in files["items"]),
-            states={item["task"]: item["state"] for item in files["items"]},
+            enabled=files["enabled"], total=len(needed),
+            approved=sum(item["state"] == "approved" for item in needed),
+            states={item["task"]: item["state"] for item in needed},
         ),
     )
 
@@ -487,14 +510,53 @@ class _ProjectAlerts(NamedTuple):
     blocked_mail: bool = False
     held: int = 0
     reject_stopped: bool = False
+    held_notices: int = 0
+    copy_folders: tuple[str, ...] = ()
+    copy_notices: int = 0
+    stopped: bool = False
+
+
+def _copy_notices(found):
+    """What the notice about copies on the operation page (``PassCopyIssues``) asks for: the folders that only an
+    administrator can confirm or register again, and how much else is open there."""
+    if not found:
+        return (), 0
+    asked = found.get("notCompared") or dict(folders=[], inspections=0)
+    folders = tuple(item["folder"] for item in asked["folders"] if item["reason"] != "no_answer")
+    copies = sum(found.get(state, 0) for state in ("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere",
+                                                   "foreign", "replaced", "unlisted"))
+    return folders, (copies + len(asked["folders"]) - len(folders) + asked["inspections"]
+                     + bool(found.get("settingsUnreadSince")))
+
+
+def _unlisted_notices(folder):
+    """The held notices of a folder whose project file or settings are gone or broken: no list of projects has it."""
+    from . import decision_records, store
+
+    try:
+        if store.is_v2_project(folder) and json.loads((folder / "project.json").read_text(encoding="utf-8")).get("id"):
+            return 0
+    except (OSError, ValueError, AttributeError):
+        pass
+    ledger = folder / "v2" / decision_records.FILE
+    try:
+        if ledger.is_symlink() or not ledger.is_file():
+            return 0
+        with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return db.execute("select count(*) from outbox where held>0").fetchone()[0]
+    except (OSError, sqlite3.Error):
+        return 0   # the folder itself is reported as unreadable
 
 
 def _project_alerts(project, active_model: str | None) -> _ProjectAlerts:
-    from . import alert_mail, alert_retries, decision_records, operations_status, store
+    from . import alert_mail, alert_retries, decision_records, live_copies, operations_status, store, unstarted
 
     directory = store.v2_dir(project)
-    if not (directory / decision_records.FILE).is_file():
-        return _ProjectAlerts()
+    stopped = bool(unstarted.held(directory.parent) or unstarted.unreadable_inspections(project))
+    lost = unstarted.ledger_lost(project)
+    folders, copies = _copy_notices(live_copies.left_by_receipts(project) if lost else live_copies.issues(project))
+    if lost or not (directory / decision_records.FILE).is_file():
+        return _ProjectAlerts(copy_folders=folders, copy_notices=copies, stopped=stopped)
     with decision_records.connection(directory) as db:
         # An hourly or manual retry moves an alert between tables in one transaction.
         # Read both channels in one snapshot to avoid missing it or counting it twice.
@@ -508,5 +570,7 @@ def _project_alerts(project, active_model: str | None) -> _ProjectAlerts:
             retrying=alert_retries.count(db, mail=True) + (alert_retries.count(db, mail=False) if enabled else 0),
             blocked_mail=alert_mail.relay_blocked(db),
             held=0 if enabled else alert_retries.held_count(db),
+            held_notices=decision_records.held_notices(db),
             reject_stopped=operations_status.active_reject_stop(db, active_model) is not None,
+            copy_folders=folders, copy_notices=copies, stopped=stopped,
         )

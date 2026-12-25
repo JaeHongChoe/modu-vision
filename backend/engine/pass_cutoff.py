@@ -1,36 +1,26 @@
 """Select a supervised pass cutoff from cross-fitted training predictions."""
-import math
-
-from scipy.stats import beta
 
 
 def training_cutoff(scores, normal, groups, review_share, miss_target):
+    """The pass line lies above every training defect group, however many there are, or there is no line.
+
+    One defect group at the top score therefore leaves no line, even when its label is wrong. The remedy is to check
+    the original and its label, record the correction and train again; never drop that score or reuse an earlier line.
+
+    ``cutoffMethod`` tells the rule from the stored record alone. This rule writes "above_every_training_defect".
+    Before 2026-12-22 the values were "zero_observed" and "half_target"; those lines may have admitted
+    ``allowedTrainingMisses`` groups, within ``trainingMissBudget``, a field this rule no longer writes.
+    ``miss_target`` does not move the line; it is only recorded."""
     good = sorted(float(s) for s, is_good in zip(scores, normal, strict=True) if is_good)
     defect_scores = {}
     for score, is_good, group in zip(scores, normal, groups, strict=True):
         if not is_good:
             defect_scores[group] = max(float(score), defect_scores.get(group, 0.))
-    worst = sorted(defect_scores.values(), reverse=True)
-    n = len(worst)
-    budget = miss_target / 2
-    # Only the independent release set provides a bound on deployment risk.
-    # Here the bound is a fixed design rule for allowable training misses.
-    supported = n > 0 and -math.expm1(math.log(.05)/n) <= budget
-    allowed = 0
-    if supported:
-        high = n
-        while high - allowed > 1:
-            mid = (allowed + high) // 2
-            if beta.ppf(.95, mid + 1, n - mid) <= budget:
-                allowed = mid
-            else:
-                high = mid
     cutoff = None
-    if good and worst and review_share < 1:
+    if good and defect_scores and review_share < 1:
         good_cut = good[int(len(good) * review_share)]
-        candidate = max(.60, good_cut, round(worst[allowed] + .0001, 4))
+        candidate = max(.60, good_cut, round(max(defect_scores.values()) + .0001, 4))
         if candidate <= 1:
             cutoff = candidate
-    return dict(cutoff=cutoff, trainingDefectGroups=n, allowedTrainingMisses=allowed,
-                trainingMissBudget=budget, trainingMissTarget=miss_target,
-                cutoffMethod="half_target" if supported else "zero_observed")
+    return dict(cutoff=cutoff, trainingDefectGroups=len(defect_scores), allowedTrainingMisses=0,
+                trainingMissTarget=miss_target, cutoffMethod="above_every_training_defect")

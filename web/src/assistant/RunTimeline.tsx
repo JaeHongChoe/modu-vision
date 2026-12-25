@@ -1,5 +1,8 @@
+import { confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
+import { shownFor } from '../api/inspection';
+import { reviewFlow as RF } from '../messages.review';
 import { usePersonName } from '../screens/TeamSession';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FilesRequest } from './FilesRequest';
 import { DownloadAction } from './DownloadAction';
 import { stepFile } from './downloads';
@@ -23,9 +26,9 @@ import { replyText, type ReplyText } from './reply';
 import { serverScope, stepScope } from './settingsSummary';
 import { removalNeedsAttention } from './removal';
 import { copyNeedsAttention } from './operationApproval';
-import { approvalPreview } from './approvalPreview';
+import { approvalPreview, type WriteValue } from './approvalPreview';
 import { DecisionCheck } from './DecisionCheck';
-import { ApprovalTargets } from './ApprovalTargets';
+import { ApprovalTargets, ExcludedTargets } from './ApprovalTargets';
 import { isRevisionError, screenName, screenPath } from './sync';
 import {
   answerFor,
@@ -52,7 +55,11 @@ interface Props {
   unavailable: boolean;
   checkingRemoval?: boolean;
   onAnswer: (requestId: string, text: string) => Promise<ActionProblem | null>;
-  onDecide: (requestId: string, approve: boolean) => Promise<ActionProblem | null>;
+  onDecide: (
+    requestId: string,
+    approve: boolean,
+    visibleMs?: number,
+  ) => Promise<ActionProblem | null>;
   /** 도우미가 요청한 사진을 올려 실행에 붙인다 */
   onAttach: (requestId: string, handles: string[]) => Promise<boolean>;
   /** 지금 중지할 수 있는 학습 작업 ID (도우미를 멈추는 것과 별개) */
@@ -594,6 +601,72 @@ function Question({
   );
 }
 
+function WriteValues({
+  rows,
+  expanded,
+  files = false,
+}: {
+  rows: WriteValue[];
+  expanded: boolean;
+  files?: boolean;
+}) {
+  const [start, setStart] = useState(0);
+  const details = useRef<HTMLDetailsElement>(null);
+  const size = 30;
+  const end = Math.min(start + size, rows.length);
+  const page = (next: number) => {
+    setStart(next);
+    const summary = details.current?.querySelector('summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: 'start' });
+  };
+  const changed = rows.filter(
+    (row) => row.defaultValue !== undefined && row.defaultValue !== row.value,
+  );
+  return (
+    <details
+      ref={details}
+      className="tl-label-options tl-write-values"
+      open={expanded}
+      data-approval-values={files ? undefined : true}
+      data-approval-files={files || undefined}
+    >
+      <summary>
+        {files
+          ? L.writeChange.files(rows.length)
+          : L.writeChange.values(rows.length, changed.length)}
+      </summary>
+      <dl>
+        {rows.slice(start, end).map(({ path, label, value, defaultValue }) => (
+          <div key={path}>
+            <dt>{label}</dt>
+            <dd>
+              <bdi>{value}</bdi>
+              {defaultValue !== undefined &&
+                (defaultValue === value ? (
+                  <span className="small muted">{L.writeChange.same}</span>
+                ) : (
+                  <strong className="small">{L.writeChange.different(defaultValue)}</strong>
+                ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {rows.length > size && (
+        <div className="tl-acts">
+          <Button size="sm" disabled={!start} onClick={() => page(start - size)}>
+            {L.writeChange.previous}
+          </Button>
+          <span role="status">{L.writeChange.range(start + 1, end, rows.length)}</span>
+          <Button size="sm" disabled={end === rows.length} onClick={() => page(end)}>
+            {L.writeChange.next}
+          </Button>
+        </div>
+      )}
+    </details>
+  );
+}
+
 function Approval({
   item,
   props,
@@ -607,21 +680,24 @@ function Approval({
   const [failed, setFailed] = useState<ActionProblem | null>(null);
   const person = usePersonName();
   const [checked, setChecked] = useState(false);
-  const { warning, lines, lists, photos, verification } = approvalPreview(
-    item,
-    props.project,
-    person,
-  );
+  const { warning, lines, lists, photos, verification, values, attachments, transcript, outline } =
+    approvalPreview(item, props.project, person);
   const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
+  const summary = warning ? [] : (lines ?? describeApproval(item, props.timeline, person));
+  const Targets = item.tool === 'purge_excluded' ? ExcludedTargets : ApprovalTargets;
   const projectEdit = item.tool === 'patch_project';
   const prompt = item.tool === 'cancel_job' ? L.jobApproval.ask : item.text;
   const projectName = item.target.projectName ?? props.projectName;
   const server = item.tool === 'set_gpu_settings';
-  const canApprove = !props.unavailable && !warning && (!verification || checked);
-  const decide = async (approve: boolean) => {
+  const [loaded, setLoaded] = useState(false);
+  const picture = pending && verification?.url ? item.requestId + verification.url : null;
+  const guard = useConfirmGate(loaded ? picture : null);
+  const canApprove =
+    !props.unavailable && !warning && (!verification || checked) && (!picture || guard.open);
+  const decide = async (approve: boolean, visibleMs?: number) => {
     if (!pending || busy || checking || (approve && !canApprove)) return;
     setBusy(true);
-    setFailed(await props.onDecide(item.requestId, approve));
+    setFailed(await props.onDecide(item.requestId, approve, visibleMs));
     setBusy(false);
   };
   const request = (
@@ -638,13 +714,25 @@ function Approval({
             <p>{pending && projectEdit ? L.project.approve : prompt}</p>
           )}
           {props.project && photos && (
-            <ApprovalTargets projectId={props.project} photos={photos} pending={pending} />
+            <Targets
+              projectId={props.project}
+              photos={photos}
+              pending={pending}
+              transcript={pending ? transcript : undefined}
+              outline={pending ? outline : undefined}
+            />
           )}
-          <ul className="tl-lines affected">
-            {(lines ?? describeApproval(item, props.timeline, person)).map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ul>
+          {summary.length > 0 && (
+            <ul className="tl-lines affected">
+              {summary.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          )}
+          {pending && attachments && (
+            <WriteValues rows={attachments} expanded={attachments.length <= 4} files />
+          )}
+          {values && <WriteValues rows={values} expanded={!summary.length && !transcript} />}
         </>
       )}
       {lists?.map((list) => (
@@ -690,6 +778,8 @@ function Approval({
           {verification && (
             <DecisionCheck
               verification={verification}
+              viewport={guard.viewport}
+              onLoaded={setLoaded}
               disabled={busy || props.unavailable}
               checked={checked}
               onCheck={setChecked}
@@ -701,6 +791,7 @@ function Approval({
             !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
               <p className="tl-note">{M.approval.lead}</p>
             )}
+          {picture && guard.covered && <p className="tl-note">{RF.notInView}</p>}
           <div className="tl-acts">
             <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
               {M.approval.reject}
@@ -709,7 +800,13 @@ function Approval({
               size="sm"
               variant="danger"
               disabled={busy || !canApprove}
-              onClick={() => void decide(true)}
+              {...(picture
+                ? confirmButtonHandlers(
+                    { ...guard, photo: picture },
+                    picture,
+                    (token) => void decide(true, shownFor(token.visibleMs)),
+                  )
+                : { onClick: () => void decide(true) })}
             >
               {M.approval.approve}
             </Button>
@@ -837,9 +934,32 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'gpu_settings_changed') key = 'gpuChanged';
     else if (last?.code === 'gpu_cpu_only') key = 'gpuCpuOnly';
     else if (last?.code === 'gpu_unavailable') key = 'gpuUnavailable';
+    else if (last?.code === 'assistant_validation_only') key = 'validationOnly';
+    else if (last?.code === 'assistant_not_comparable') key = 'notComparable';
+    else if (last?.code === 'assistant_reading_task') key = 'readingTask';
+    else if (last?.code === 'assistant_smart_task') key = 'smartTask';
+    else if (last?.code === 'assistant_smart_engine') key = 'smartEngine';
+    else if (last?.code === 'assistant_embedding_inactive') key = 'embeddingInactive';
+    else if (last?.code === 'assistant_embedding_unknown') key = 'embeddingUnknown';
+    else if (last?.code === 'assistant_reading_draft_changed') key = 'readingDraftChanged';
+    else if (last?.code === 'assistant_reading_engine') key = 'readingEngine';
+    else if (last?.code === 'assistant_reading_training') key = 'readingTraining';
+    else if (last?.code === 'assistant_restoration_task') key = 'restorationTask';
+    else if (last?.code === 'assistant_restoration_engine') key = 'restorationEngine';
+    else if (last?.code === 'assistant_recipe_task') key = 'recipeTask';
+    else if (last?.code === 'assistant_recipe_size') key = 'recipeSize';
     else if (last?.code === 'assistant_normal_label_missing') key = 'normalLabelMissing';
+    else if (last?.code === 'assistant_label_in_use') key = 'labelInUse';
+    else if (last?.code === 'assistant_label_unavailable') key = 'labelUnavailable';
+    else if (last?.code === 'assistant_option_not_requested')
+      key = last.tool === 'patch_project' ? 'directionNotRequested' : 'roleNotRequested';
+    else if (last?.code === 'assistant_files_changed') key = 'attachmentChanged';
+    else if (last?.code === 'assistant_transcript_changed') key = 'transcriptChanged';
+    else if (last?.code === 'assistant_transcript_unavailable') key = 'transcriptUnavailable';
+    else if (last?.code === 'assistant_prelabel_unavailable') key = 'prelabelUnavailable';
     else if (last?.code === 'assistant_destination_changed') key = 'destinationChanged';
     else if (last?.code === 'assistant_setting_unavailable') key = 'settingUnavailable';
+    else if (last?.code === 'assistant_read_only_request') key = 'readOnly';
     else if (last?.code === 'assistant_deletion_unavailable') key = 'deletionUnavailable';
     else if (last?.code === 'assistant_reply_format') key = 'replyFormat';
     else if (last?.code === 'assistant_unconfirmed_action') key = 'unconfirmedAction';
@@ -853,13 +973,18 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
       ? prior
       : undefined;
   const settingsError = key === 'settingsChanged' || key === 'settingsIncomplete';
+  const roleScreen =
+    last?.tool === 'set_access' ? 'settings#project-access' : 'settings#project-members';
   const stop =
     key === 'jobChanged' || key === 'jobUnknown' ? reviewedStop(timeline, project) : null;
   const screen = stop
     ? stop.screen
     : settingsError
       ? settingScreen(last?.tool)
-      : key === 'operationWatchModel' || key === 'inspectionModelMissing'
+      : key === 'operationWatchModel' ||
+          key === 'inspectionModelMissing' ||
+          key === 'validationOnly' ||
+          key === 'notComparable'
         ? 'operate/model'
         : key.startsWith('operation') && !(key === 'operationFolder' && isAdmin)
           ? 'operate/inspect'
@@ -927,10 +1052,14 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>
+        {last?.status === 412 && last.text && <p>{last.text}</p>}
         <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
         {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
         <div className="tl-acts">
-          {key === 'removalUnknown' && (
+          {(key === 'removalUnknown' ||
+            key === 'readingTask' ||
+            key === 'restorationTask' ||
+            key === 'recipeTask') && (
             <Link className="link" to="/">
               {L.removal.projects}
             </Link>
@@ -993,11 +1122,21 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
                 {M.endings.gpuChanged.link}
               </Link>
             )}
-          {(key === 'normalLabelMissing' || key === 'deletionUnavailable') && project && (
-            <Link className="link" to={screenPath(project, 'data')}>
-              {screenName('data')}
+          {key === 'roleNotRequested' && project && (
+            <Link className="link" to={screenPath(project, roleScreen)}>
+              {screenName(roleScreen)}
             </Link>
           )}
+          {(key === 'directionNotRequested' ||
+            key === 'normalLabelMissing' ||
+            key === 'deletionUnavailable' ||
+            key === 'labelInUse' ||
+            key === 'labelUnavailable') &&
+            project && (
+              <Link className="link" to={screenPath(project, 'data')}>
+                {screenName('data')}
+              </Link>
+            )}
           {(key === 'labelFolderUnavailable' ||
             key === 'ambiguousFolder' ||
             key === 'operationFolder' ||
