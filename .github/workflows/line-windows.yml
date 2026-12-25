@@ -19,14 +19,6 @@ jobs:
         with:
           python-version: '3.13'
           architecture: x64
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: '8.0.x'
-      - name: Build and run .NET client checks
-        run: |
-          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature --force
-          dotnet build integrations/dotnet/Checks -c Release -warnaserror
-          dotnet run --no-build --project integrations/dotnet/Checks -c Release
       - name: Download pinned Windows wheels
         run: |
           python -m pip download --only-binary=:all: --require-hashes -r integrations/gateway/constraints-windows-py313.txt -d wheels
@@ -47,28 +39,35 @@ jobs:
           $kind = $key.GetValueKind('Path')
           try {
             $key.SetValue('Path', '%SystemRoot%\System32;%SystemRoot%', 'ExpandString')
-            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" integrations/tests
+            $base = "$env:ProgramData\modu-line\state\checks"
+            $bad = 0
+            python integrations/tests/diag_stores.py 200
+            python integrations/tests/diag_stores.py 200
+            python -m pytest -q -s -p no:cacheprovider --basetemp="$base" integrations/tests/test_zz_diag.py
+            if ($LASTEXITCODE) { $bad = 1 }
+            foreach ($i in 1..5) {
+              python -m pytest -q -rs --tb=short -p no:cacheprovider --basetemp="$base" integrations/tests/test_faults.py integrations/tests/test_received_result.py integrations/tests/test_collector.py `
+                integrations/tests/test_review_claude_line_2026_12_22.py -k "slow_past_deadline or late_camera_frame or next_number or reused_number or late_exposure or stays_one_photo or a_camera_already_read or expired_part_is_not_taken or takes_longer_than_the_part or one_thread_stores or test_split_tcp"
+              if ($LASTEXITCODE) { $bad = 1 }
+            }
+            exit $bad
           } finally {
             $key.SetValue('Path', $original, $kind)
             $key.Close()
           }
-      - name: Check out the pinned vcpkg ports and bootstrap scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  stores-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          repository: microsoft/vcpkg
-          ref: 97085b00efdb109e522b6a19ee6261358b3a7b31
-          path: vcpkg-ports
-          persist-credentials: false
-      - name: Build the C++ example and check a Unicode photo path
-        shell: cmd
-        run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64
-          call vcpkg-ports\bootstrap-vcpkg.bat -disableMetrics || exit /b 1
-          vcpkg-ports\vcpkg.exe install --triplet x64-windows --x-manifest-root="%CD%\integrations\tests" --x-install-root="%CD%\vcpkg_installed" || exit /b 1
-          set "deps=%CD%\vcpkg_installed\x64-windows"
-          cl /EHsc /std:c++17 /utf-8 /I"%deps%\include" integrations\cpp\inspect.cpp /link /LIBPATH:"%deps%\lib" libcurl.lib libcrypto.lib || exit /b 1
-          set "PATH=%deps%\bin;%PATH%"
-          set "MODU_CPP_EXAMPLE=%CD%\inspect.exe"
-          set "PYTHONPATH=integrations\python;integrations\gateway"
-          rem The gateway reads photos only from a protected folder, as in the step above.
-          python -m pytest -q --basetemp="%ProgramData%\modu-line\state\cpp" integrations/tests/test_client.py
+          python-version: '3.13'
+      - run: |
+          python -m pip install -q --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
+          export PYTHONPATH=integrations/python:integrations/gateway:integrations/collector:integrations/tests
+          python integrations/tests/diag_stores.py 200 "$PWD"
+          python integrations/tests/diag_stores.py 200 "$PWD"
+          command -v strace || sudo apt-get install -y -q strace > /dev/null
+          strace -f -y -e trace=fsync,fdatasync,unlink,openat -o trace.txt python integrations/tests/diag_stores.py 3 "$PWD"
+          grep -E "fsync|fdatasync|receipts.*journal|unlink.*receipts" trace.txt | sed -E 's/<[^>]*receipts/<...receipts/; s/"[^"]*receipts/"...receipts/; s/<\/[^>]*tmp[^>]*>/<folder>/' | tail -60

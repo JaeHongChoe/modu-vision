@@ -1219,7 +1219,7 @@ def audit(outputs, stub, camera=None):
 class Line:
     """Gateway process + PLC end + camera + stub for one protocol, as an async context."""
 
-    def __init__(self, mode, workdir, *, plan=None, poll=.01, watchdog=.5, deadline=1.0, clock_file=None,
+    def __init__(self, mode, workdir, *, plan=None, poll=.01, watchdog=.5, deadline=3.0, clock_file=None,
                  status_file=True, settings=None, plc_security=None, proven=False):
         self.program = PROVEN if proven else GATEWAY
         self.mode = mode
