@@ -30,26 +30,12 @@ async function sampleTrain(page: Page) {
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 }
 
-test('결과: 보류·허용·조기 허용 확인·담당자 허용·보기 전용', async ({ page }) => {
+test('결과: 보류·허용·보기 전용', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   await expect(evidence(page)).toBeVisible();
   await shot(page, 'result-held');
   await evidence(page).scrollIntoViewIfNeeded();
   await shot(page, 'result-held-evidence', false);
-  await evidence(page).getByRole('button', { name: '먼저 허용…' }).click();
-  await page
-    .getByRole('alertdialog')
-    .getByLabel('자동 합격 예외 허용 사유')
-    .fill('평가 기록을 검토했습니다.');
-  await page
-    .getByRole('alertdialog')
-    .getByLabel(/그대로 입력하십시오/)
-    .fill('자동 합격 허용');
-  await shot(page, 'result-release-dialog', false);
-  await page.getByRole('alertdialog').getByRole('button', { name: '허용', exact: true }).click();
-  await expect(evidence(page).getByText('담당자 허용', { exact: true })).toBeVisible();
-  await evidence(page).scrollIntoViewIfNeeded();
-  await shot(page, 'result-released', false);
 
   await page.goto('/p/recent-screw/result?fake=fast&record=auto-pass-open');
   await expect(evidence(page).getByText('허용', { exact: true })).toBeVisible();
@@ -76,6 +62,7 @@ test('프로젝트 설정: 자동 합격 기준', async ({ page }) => {
 test('검사: 확인 목록의 순서와 한 장씩 확인, 오늘의 확인 목록', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',

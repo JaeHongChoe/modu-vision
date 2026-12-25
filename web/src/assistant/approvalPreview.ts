@@ -7,6 +7,7 @@ import { accessChanges } from './accessChanges';
 import { inspectionChanges, missingInspection } from './inspectionApproval';
 import { operationChanges } from './operationApproval';
 import { labelChanges, missingPreview } from './labelPreview';
+import { classChangeLines } from './classChange';
 import { removalPreview } from './removal';
 import { projectChanges } from './projectChanges';
 import { keyChange, webhookChange } from './deliveryApproval';
@@ -14,13 +15,112 @@ import { settingsChange } from './settingsApproval';
 import { gpuChange, incompleteSettings } from './settingsSummary';
 import type { ApprovalItem } from './timeline';
 
+export type WriteValue = { path: string; label: string; value: string; defaultValue?: string };
+
+const readable = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  !!value.trim() &&
+  !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(value.replace(/[\n\r\t]/g, ''));
+
+/** 이전 기록에는 값 목록이 없다. 새 목록이 불완전하면 일부 값만 보고 승인할 수 없다. */
+function checkedValues(tool: string, raw: unknown): WriteValue[] | null {
+  if (raw === undefined) return [];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { tool: operation, count, rows } = raw as Record<string, unknown>;
+  if (operation !== tool || !Array.isArray(rows) || !rows.length || count !== rows.length)
+    return null;
+  const paths = new Set<string>();
+  for (const row of rows) {
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      Array.isArray(row) ||
+      !readable(row.path) ||
+      paths.has(row.path) ||
+      !readable(row.label) ||
+      !readable(row.value) ||
+      (row.defaultValue !== undefined && !readable(row.defaultValue))
+    )
+      return null;
+    paths.add(row.path);
+  }
+  return rows;
+}
+
+export type ProposalOutline = { width: number; height: number; points: [number, number][] };
+
+function validOutline(value: unknown): value is ProposalOutline {
+  if (!value || typeof value !== 'object') return false;
+  const { width, height, points } = value as ProposalOutline;
+  return (
+    Number.isSafeInteger(width) &&
+    width > 0 &&
+    Number.isSafeInteger(height) &&
+    height > 0 &&
+    Array.isArray(points) &&
+    points.length === 4 &&
+    points.every(
+      (point) =>
+        Array.isArray(point) &&
+        point.length === 2 &&
+        point.every((n, i) => Number.isFinite(n) && n >= 0 && n <= (i ? height : width)),
+    )
+  );
+}
+
 type Preview = {
   warning?: string;
+  values?: WriteValue[];
+  attachments?: WriteValue[];
+  transcript?: NonNullable<ApprovalItem['pendingTranscript']>;
   verification?: Verification;
   lines?: string[];
   lists?: { title: string; users: string[] }[];
   photos?: { id: string; name: string }[];
+  outline?: ProposalOutline;
 };
+
+/**
+ * 카드가 따로 없던 쓰기(사진 제외·되돌리기, 정보·태그, 맡기기, 이름표·프로젝트 만들기, 스냅샷 만들기·지우기, 모델 설명, 전처리,
+ * 보고서, 자동 제안, 합성 미리 보기, 문자 영역 초안, 가져오기). 서버가 무엇을 쓰는지 센 줄을 그대로 보인다 (보안 검토 RV-8).
+ */
+export const WRITE_TOOLS = [
+  'exclude_photos',
+  'restore_photos',
+  'purge_excluded',
+  'apply_photo_info',
+  'assign_photos',
+  'create_label',
+  'rename_label',
+  'delete_label',
+  'create_project',
+  'create_snapshot',
+  'delete_snapshot',
+  'describe_model',
+  'set_recipe',
+  'create_inspection_report',
+  'create_model_report',
+  'create_smart_proposal',
+  'propagate_smart_prompt',
+  'generate_synthetic_preview',
+  'reserve_import',
+  'import_photos',
+] as const;
+
+function writeChange(target: ApprovalItem['target'], minimumLines = 1): Preview {
+  const change = target.writeChange;
+  const lines =
+    change && typeof change === 'object' && !Array.isArray(change)
+      ? (change as { lines?: unknown }).lines
+      : undefined;
+  if (
+    !Array.isArray(lines) ||
+    lines.length < minimumLines ||
+    !lines.every((line) => typeof line === 'string' && line.trim() && !/[\p{Cc}]/u.test(line))
+  )
+    return { warning: L.writeChange.missing };
+  return { lines: lines as string[] };
+}
 
 /** 승인 카드와 음성 안내가 같은 프로젝트와 변경 내역을 확인한다. */
 export function approvalPreview(
@@ -28,15 +128,136 @@ export function approvalPreview(
   project: string | null,
   person: (name: string) => string = (name) => name,
 ): Preview {
+  const values = checkedValues(item.tool, item.writeValues);
+  if (!values) return { warning: L.writeChange.missing };
+  const preview = specificPreview(item, project, person);
+  if (!preview.warning && item.tool === 'accept' && item.decision === null) {
+    const draft = item.pendingTranscript;
+    const target = item.target;
+    const textsMatch = (texts: unknown): texts is string[] =>
+      Array.isArray(texts) &&
+      texts.length >= 1 &&
+      texts.length <= 64 &&
+      texts.length === target.transcriptRegions &&
+      texts.every(
+        (text) =>
+          typeof text === 'string' &&
+          text.trim() &&
+          [...text].length <= 256 &&
+          !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text),
+      );
+    const field = (path: string) => values.find((row) => row.path === path)?.value;
+    if (
+      !draft ||
+      !item.requestId ||
+      draft.requestId !== item.requestId ||
+      draft.projectId !== project ||
+      !target.model_id ||
+      !/^[\w-]+$/.test(target.model_id) ||
+      draft.modelId !== target.model_id ||
+      !target.photo_id ||
+      !/^[\w-]+$/.test(target.photo_id) ||
+      draft.photoId !== target.photo_id ||
+      !Number.isSafeInteger(draft.revision) ||
+      draft.revision <= 0 ||
+      draft.revision !== target.revision ||
+      field('project_id') !== project ||
+      field('model_id') !== draft.modelId ||
+      field('photo_id') !== draft.photoId ||
+      !textsMatch(draft.texts) ||
+      (draft.accepted !== null && !textsMatch(draft.accepted)) ||
+      (draft.accepted !== null) !== target.replacesTranscript
+    )
+      return { ...preview, warning: L.transcript.missing };
+    return { ...preview, values, transcript: draft };
+  }
+  if (preview.warning || !values.length) return preview;
+  if (item.pendingFiles !== undefined) {
+    const files = item.pendingFiles;
+    if (!files) return { warning: L.writeChange.otherWindow };
+    if (
+      !item.requestId ||
+      files.requestId !== item.requestId ||
+      files.tool !== item.tool ||
+      !Array.isArray(files.names) ||
+      !files.names.length ||
+      files.names.length !== files.count ||
+      (item.tool === 'inspect_uploaded' && item.target.inspectionPhotoCount !== files.count) ||
+      !files.names.every((name) => readable(name) && !/[\r\n\t]/.test(name))
+    )
+      return { warning: L.writeChange.filesMissing };
+    const attachments = files.names.map((value, i) => ({
+      path: String(i),
+      label: L.writeChange.file(i + 1),
+      value,
+    }));
+    const bundle = values.find((row) => row.path === 'bundleId')?.value;
+    if (bundle) preview.lines = [...(preview.lines ?? []), L.writeChange.bundle(bundle)];
+    return { ...preview, values, attachments };
+  }
+  const photoPath: Record<string, string> = {
+    flag_expert: 'body.photoId',
+    generate_synthetic_preview: 'body.photoId',
+    create_smart_proposal: 'photo_id',
+    propagate_smart_prompt: 'body.target',
+    patch_photo: 'photo_id',
+    put_annotation: 'photo_id',
+  };
+  if (!preview.photos && Object.hasOwn(photoPath, item.tool)) {
+    const photo = values.find((row) => row.path === photoPath[item.tool])?.value;
+    if (!photo || !/^[\w-]+$/.test(photo)) return { warning: L.writeChange.missing };
+    return { ...preview, values, photos: [{ id: photo, name: '' }] };
+  }
+  return { ...preview, values };
+}
+
+function specificPreview(
+  item: ApprovalItem,
+  project: string | null,
+  person: (name: string) => string,
+): Preview {
   const { tool, target } = item;
   if (tool === 'set_gpu_settings') {
     const lines = gpuChange(target);
     return lines ? { lines } : { warning: incompleteSettings };
   }
+  if (tool === 'create_project') return writeChange(target);
   if (!project || target.project_id !== project) {
     return { warning: tool === 'patch_project' ? L.project.missing : L.approvalProjectMissing };
   }
   switch (tool) {
+    case 'review_prelabel': {
+      const action = target.action;
+      const id = target.photo_id;
+      if (!id || !/^[\w-]+$/.test(id)) return { warning: L.prelabelMissing };
+      const photos = [{ id, name: '' }];
+      const { lines } = writeChange(target, 2);
+      const outline = (target.writeChange as { outline?: unknown } | undefined)?.outline;
+      if (target.job_id && lines && action) {
+        if (['shown', 'confirm'].includes(action) && outline === undefined)
+          return { photos, lines };
+        if (
+          ['accept', 'edit_accept', 'reject', 'add', 'certainty'].includes(action) &&
+          validOutline(outline)
+        )
+          return { photos, lines, outline };
+      }
+      return { photos, warning: L.prelabelMissing };
+    }
+    case 'compare_models':
+      return target.comparisonSplit === 'test' || target.comparisonSplit === 'val'
+        ? writeChange(target, 3)
+        : { warning: L.writeChange.missing };
+    case 'create_reader':
+    case 'start_embeddings':
+    case 'cancel_embeddings':
+    case 'delete_region_draft':
+      return writeChange(target, 2);
+    case 'put_region_draft':
+      return writeChange(target, 3);
+    case 'rename_label':
+    case 'delete_label':
+      return writeChange(target, 2);
     case 'cancel_job': {
       const preview = jobApproval(item);
       return preview ? { lines: preview.lines } : { warning: L.jobApproval.missing };
@@ -70,17 +291,19 @@ export function approvalPreview(
         ],
       };
     }
+    case 'purge_excluded':
     case 'delete_photo':
     case 'delete_photos': {
+      const excluded = tool === 'purge_excluded';
       const ids = tool === 'delete_photo' ? [target.photo_id] : target.ids;
       const names = target.photoNames;
       const missing = { warning: L.deletionMissing };
       if (
         item.recoverable !== false ||
-        !Number.isSafeInteger(item.photoCount) ||
+        (!excluded && !Number.isSafeInteger(item.photoCount)) ||
         !Array.isArray(ids) ||
         !ids.length ||
-        ids.length > (item.photoCount ?? 0) ||
+        (!excluded && ids.length > (item.photoCount ?? 0)) ||
         new Set(ids).size !== ids.length ||
         (tool === 'delete_photo' ? target.ids !== undefined : target.photo_id !== undefined) ||
         !names ||
@@ -100,6 +323,10 @@ export function approvalPreview(
         )
           return missing;
         photos.push({ id, name: names[id]! });
+      }
+      if (excluded) {
+        const change = writeChange(target);
+        return change.warning ? change : { photos, ...change };
       }
       return { photos };
     }
@@ -145,7 +372,14 @@ export function approvalPreview(
       const lines = labelChanges(item);
       return lines ? { lines } : { warning: missingPreview };
     }
+    case 'patch_photo':
+    case 'bulk_move':
+    case 'put_annotation': {
+      const lines = classChangeLines(item);
+      return lines ? { lines } : { warning: L.classChange.missing };
+    }
     default: {
+      if ((WRITE_TOOLS as readonly string[]).includes(tool)) return writeChange(target);
       const ids = target.photo_id ? [target.photo_id] : target.ids;
       if (
         !Array.isArray(ids) ||
