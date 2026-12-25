@@ -10,6 +10,7 @@ import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
+import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedRegion } from './InspectionRegionNotice';
@@ -54,7 +55,6 @@ import {
   policyLines,
   policyThreshold,
   runHeadline,
-  reviewReason,
   runReviewLead,
   unsupportedPhoto,
   reviewListLabel,
@@ -87,10 +87,15 @@ import { inspection as M, training as T } from '../../messages';
 import { exportFileName } from '../../domain/download';
 import { usePageTitle } from '../../usePageTitle';
 import { ReviewClaim } from './ReviewClaim';
+import { RowReason, RowThumb } from './RowParts';
 import { CarryMarker } from './CarryPanel';
 import { carry as C, line as L } from '../../messages.line';
 import { reviewFlow as RF, runStart as RS } from '../../messages.review';
 import { WatchHistory } from './WatchHistory';
+import { RunReadError, RunReadNotice } from './RunReadError';
+import { keepsPage } from './keepRead';
+import { progressCard } from '../../messages.sfRun';
+import './run-progress.css';
 import { modelTitle } from '../../domain/modelNames';
 import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
@@ -108,31 +113,35 @@ export function RunView({ project, runId }: { project: Project; runId: string })
   if (deleted) return <DeletedRun project={project} archive={deleted} />;
   if (checking) return <LoadingBlock />;
 
-  if (query.isError)
-    return (
-      <section className="screen">
-        <LinkButton onClick={back}>{M.backToRuns}</LinkButton>
-        <ErrorBlock
-          message={
-            query.error instanceof ApiError && query.error.code === 'not_found'
-              ? M.runNotFound
-              : (storageWarning(query.error) ?? M.runLoadFailed)
-          }
-          onRetry={() => void query.refetch()}
-        />
-      </section>
-    );
-  if (!query.data) return <LoadingBlock />;
-  return <Run key={runId} project={project} run={query.data} onBack={back} />;
+  const { data, error } = query;
+  const retry = () => void query.refetch();
+  if (error && !(data && keepsPage(error)))
+    return <RunReadError projectId={project.id} error={error} onRetry={retry} />;
+  if (!data) return <LoadingBlock />;
+  return (
+    <>
+      {error && <RunReadNotice error={error} onRetry={retry} />}
+      <Run
+        key={runId}
+        project={project}
+        run={data}
+        read={query.isFetchedAfterMount}
+        onBack={back}
+      />
+    </>
+  );
 }
 
 function Run({
   project,
   run,
+  read,
   onBack,
 }: {
   project: Project;
   run: InspectionRun;
+  /** 이 화면을 연 뒤에 검사를 읽었다 (아니면 앞서 읽어 둔 내용이다) */
+  read: boolean;
   onBack: () => void;
 }) {
   const cancel = useCancelInspection(project.id);
@@ -141,6 +150,9 @@ function Run({
   const [machine, setMachine] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const active = isOpenRun(run);
+  // 진행을 지켜보던 화면에서는 검사가 끝나도 진행 카드의 자리를 남긴다. 누르려던 ‘확인 시작’이 움직이지 않는다.
+  const [watchedHere] = useState(active && !run.watch);
+  const finishedHere = watchedHere && !active && run.total > 0;
   const interrupted = isInterruptedWatch(run);
   const manage = !project.access || project.access.actions.includes('manage');
   const frames = run.duplicateFrames;
@@ -179,7 +191,8 @@ function Run({
   const open = openReviewCount(run);
   const pendingStart = open > 0;
   const first = list.firstPending;
-  useReviewEntry(list.rows, first, setReview);
+  const startWait = useStartWait(run, list);
+  useReviewEntry(list.rows, entryReady(read, startWait, list) ? first : undefined, setReview);
   const openRow = useReviewReturn(review, setReview);
   const [page, setPage] = useState(0);
   const [carriedView, setCarriedView] = useState<CarriedView>('with');
@@ -265,7 +278,7 @@ function Run({
         </p>
         <p className="small muted">{runSource(run)}</p>
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
-        <WatchHistory run={run} />
+        <WatchHistory projectId={project.id} run={run} />
         <PageHeading>{M.runTitle[headline]}</PageHeading>
         {failedIntake ? (
           <div className="stack">
@@ -287,11 +300,10 @@ function Run({
             {run.mode === 'sorting' ? SR.failedSorting : lead}
           </p>
         ) : (
-          <p className="lead" role="status">
+          <p className={watchedHere ? 'lead run-lead-kept' : 'lead'} role="status">
             {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
           </p>
         )}
-        <SecondCheckNotice projectId={project.id} run={run} />
         {run.watch && !active && (
           <p className="small" role="note">
             {SR.watchStopped(markerWait(run))}
@@ -377,8 +389,8 @@ function Run({
         </p>
       )}
 
-      {!run.watch && (active || run.processed < run.total) && (
-        <Card pad className="stack">
+      {!run.watch && (active || run.processed < run.total || finishedHere) && (
+        <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
           <div className="run-head">
             <span aria-live="polite">
               {receiving ? M.folderReading : M.progressText(run.processed, run.total)}
@@ -401,6 +413,14 @@ function Run({
             <p className="small muted" data-testid="inspection-pace">
               {paceLine(run.pace)}
             </p>
+          )}
+          {watchedHere && active && !receiving && !run.pace && (
+            <p className="small" aria-hidden="true">
+              &nbsp;
+            </p>
+          )}
+          {finishedHere && run.processed >= run.total && (
+            <p className="small muted">{progressCard.finished}</p>
           )}
           {unprocessed > 0 && (
             <div className="row between">
@@ -430,20 +450,7 @@ function Run({
       {!failedIntake && !receiving && (
         <>
           <Summary run={run} unprocessed={unprocessed} />
-          {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
-          {run.mode !== 'sorting' &&
-            switches === 0 &&
-            !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
-              <HeldNote
-                project={project}
-                held={run.automaticPassHeld ?? isHeld(project)}
-                count={run.heldGoodReviewCount ?? null}
-              />
-            )}
-          {run.mode !== 'sorting' && switches > 0 && !!run.heldGoodReviewCount && (
-            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
-          )}
-          <RunRejectNotice run={run} />
+          {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
           {pendingStart && (
             <StartBlock
               sorting={run.mode === 'sorting'}
@@ -451,8 +458,8 @@ function Run({
               total={run.reviewCount}
               allClaimed={list.allClaimed}
               hasProcessingFailure={list.hasProcessingFailure}
-              disabled={!first || !!list.pendingError}
-              loading={!first && !list.pendingError && list.pendingLoading}
+              disabled={!first || startWait || !!list.pendingError}
+              loading={startWait || (!first && !list.pendingError && list.pendingLoading)}
               onStart={() => {
                 if (!first) return;
                 if (carriedView === 'only') {
@@ -474,6 +481,21 @@ function Run({
               onRetry={() => void list.retryPending()}
             />
           )}
+          <SecondCheckNotice projectId={project.id} run={run} />
+          {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
+          {run.mode !== 'sorting' &&
+            switches === 0 &&
+            !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
+              <HeldNote
+                project={project}
+                held={run.automaticPassHeld ?? isHeld(project)}
+                count={run.heldGoodReviewCount ?? null}
+              />
+            )}
+          {run.mode !== 'sorting' && switches > 0 && !!run.heldGoodReviewCount && (
+            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
+          )}
+          <RunRejectNotice run={run} />
           <Results
             run={run}
             machine={machine}
@@ -964,29 +986,6 @@ function Results({
   );
 }
 
-/** 서버가 줄인 사진. 열 수 없는 사진은 깨진 그림 대신 이유를 말한다. */
-function RowThumb({ row }: { row: InspectionRow }) {
-  const [failed, setFailed] = useState(false);
-  if (!row.thumbnailUrl || failed || row.processingError)
-    return (
-      <span className="run-thumb run-thumb-empty" role="img" aria-label={M.rowFailed}>
-        –
-      </span>
-    );
-  return (
-    <img
-      className="run-thumb"
-      src={row.thumbnailUrl}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      width={64}
-      height={64}
-      onError={() => setFailed(true)}
-    />
-  );
-}
-
 function Row({
   claim,
   sorting,
@@ -1074,18 +1073,7 @@ function Row({
               {row.reason === 'legacy_model_inputs' ? M.withdrawnVerdict : RF.machine(machineWord)}
             </span>
           ) : null}
-          {pendingRow && !isAuditSample(row) && row.reason ? (
-            row.needsReview ? (
-              <span className="note-line">
-                {row.reason !== 'legacy_model_inputs' && <>{RF.firstReasonTitle} · </>}
-                {reviewReason(row)}
-              </span>
-            ) : (
-              ` · ${reviewReason(row)}`
-            )
-          ) : (
-            ''
-          )}
+          <RowReason row={row} />
         </span>
         <RecordedVerdict row={row} />
         {decided === 'NG' && row.closureReason && (

@@ -24,7 +24,8 @@ def schema(db):
 
 def _version(state):
     if not review_claims.checking(state):
-        return "off"
+        # With answers kept, a second person's reject is asked about with the check off as well: read once more after an update.
+        return "off, with answers" if state.get("reviewResults") else "off"
     generation = state.get("inspectionReviewRevision")
     if not generation:
         # A legacy project gets a permanent marker on its next inspection review.
@@ -43,6 +44,8 @@ def _check(item, state):
     if item.get("humanVerdict") not in ("OK", "NG") or not countable(assignment := assigned(item)):
         return
     outcome = decision_records.current_check(item, state)
+    if outcome is None and decision_records.reject_agreed(item, state):
+        return assignment["key"], None   # no evidence for a pass while a second person's reject counts, with the check off too
     if outcome is None:
         return
     agreed = decision_records.agreed_at(item, state) if outcome == "agreed" else None
@@ -77,16 +80,16 @@ def update(db, item, state):
 
 
 def _rebuild(db, state):
-    from . import field_evidence
+    from . import decision_records, field_evidence
 
     previous = {i: (rule, at) for i, rule, at in db.execute("select check_id,rule,agreed_at from mes.field_checks")}
     checks = {}
-    if review_claims.checking(state):
+    if (checking := review_claims.checking(state)) or state.get("reviewResults"):
         # Use the partial index, not a scan of every unreviewed arrival. ``json``: SQLite reads what no strict reader
         # does, and gives it back in the strict form.
         for identifier, body in db.execute(f"""select id,json(body) from mes.decisions where {field_evidence._REQUIRES_REPLAY}
                 and json_extract(body,'$.humanVerdict') in ('OK','NG')
-                and json_extract(body,'$.source') is not 'api'"""):
+                and json_extract(body,'$.source') is not 'api' and (? or {decision_records.REJECTED_BEFORE})""", (checking,)):
             item = json.loads(body)
             if check := _check(item, state):
                 if previous.get(identifier) != check:

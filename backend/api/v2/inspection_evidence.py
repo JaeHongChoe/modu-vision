@@ -74,7 +74,8 @@ def evidence(data, spec, result, runtime):
     context = [pixels, spec["modelId"], runtime, spec["policyState"], spec["policy"], spec["mode"], spec["classes"]]
     regions = result.get("candidates", result.get("regions", result.get("boxes", [])))
     keys = [digest([context, region]) for region in regions]
-    fields = {k: v for k, v in result.items() if k not in {"name", "processingMs", "heatmapOverlay"}
+    # What the model answered is said by its score and regions already; earlier versions did not keep it beside them.
+    fields = {k: v for k, v in result.items() if k not in {"name", "processingMs", "heatmapOverlay", "modelWouldPass"}
               and not k.endswith("Url")}
     return dict(trial=bool(spec.get("trial")), pixels=pixels, fingerprint=digest([context, fields]) if runtime else None,
                 regions=[dict(evidenceHash=k, decision=None, sourceRun=None) for k in keys],

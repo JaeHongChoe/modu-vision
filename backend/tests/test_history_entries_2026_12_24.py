@@ -392,7 +392,7 @@ def test_every_value_in_every_entry_reads_the_same_everywhere(plant, story, inde
 
 FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", "stream", "excluded", "wouldPass", "suspended",
          "percent")   # what the first version wrote (2026-12-03) and every one since
-SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "newBundle", "passAuthority",
+SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "filesUnproven", "newBundle", "passAuthority",
          "passWithheld", "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
 SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
 # The rest of the settings, which no case here changes: ``complete`` asks only whether the settings are there.
@@ -417,7 +417,7 @@ SAMPLE = {
     "receivedAt": {ABSENT: LATER, **NUMBERS},
     "auditDeadline": {ABSENT: LATER, "null": "a photo that is no audit sample", **NUMBERS},
     "photoScore": {ABSENT: LATER, "null": "a photo without a score, or one whose input was taken back", **NUMBERS},
-    **{name: EITHER for name in ("approximate", "automaticPass", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
+    **{name: EITHER for name in ("approximate", "automaticPass", "filesUnproven", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
                                  *SETTINGS)},
     **{name: {ABSENT: LATER, "null": "nothing to say", **dict.fromkeys(TEXTS, "a word that is shown")} for name in ("reason", "passAuthority")},
     "reentryEvidence": {ABSENT: LATER, "null": "no model came back", "{}": "it is shown, and asked for only at the draw"},
@@ -426,10 +426,10 @@ SAMPLE = {
 
 
 def is_evidence(assignment):
-    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model, and
-    not of a dense model without its score."""
+    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model,
+    not of a dense model without its score, and not of files that nothing proves to be the ones that judged."""
     settings = assignment["config"]
-    return not (assignment["excluded"] or settings.get("driftHeld") or settings.get("dense") and assignment.get("photoScore") is None)
+    return not (assignment["excluded"] or settings.get("driftHeld") or assignment.get("filesUnproven") or settings.get("dense") and assignment.get("photoScore") is None)
 
 
 def every_sample(plant, setting):
@@ -613,8 +613,8 @@ NOT_WALKED = {
 
 
 def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
-    """A photo that passes and one that is a reject while the pass is held, by the function that draws both, an input that is
-    taken back, and a pass that a line was not given."""
+    """A photo that passes, one that is a reject while the pass is held and one whose model files changed meanwhile, by the
+    function that draws them, an input that is taken back, and a pass that a line was not given."""
     from backend.api.v2 import decision_records, line_answers
 
     counts_as_evidence(plant)
@@ -622,8 +622,9 @@ def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
     written = keys_of(record)
     config = record["fieldAssignment"]["config"]
     with book(plant.project) as db:
-        for index, rejected in enumerate((False, True)):
-            found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9, rejected=rejected)
+        for index, (rejected, unproven) in enumerate(((False, True), (False, False), (True, False))):
+            found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9,
+                                          rejected=rejected, unproven=unproven)
             assert field_evidence.complete(found), found
             written |= {("sample", name) for name in sample_keys(found)}
     taken_back = decision_records._withdrawn_assignment(record, dict(inputIssue="unreadable"))

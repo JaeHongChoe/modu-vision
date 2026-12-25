@@ -228,7 +228,8 @@ class Stops:
             judged, pixels = self._kept(*photo)
         return Pass(
             PHOTO, by, record.get("modelId"), judged, field_evidence.assigned(record).get("config"),
-            waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels)
+            waiting=by == PERSON and (decision_records.unmatched(record, self.state)
+                                      or decision_records.awaits_second(record, self.state)), photo=photo, pixels=pixels)
 
     def photo(self, recipe, item, details, run, *, waiting):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
@@ -316,7 +317,8 @@ def _inspection(stops, run):
 def _ledger_agrees(stops, given):
     """The ledger follows the inspection and says pass of the photo as well. Both are written in one step: where they
     differ, one of them is an older copy or was damaged, and the pass is not the latest word that can be shown. The same
-    for a record whose history or second check nobody can match (``decision_records.unmatched``)."""
+    for a record whose history or second check nobody can match (``decision_records.unmatched``). With the check off as well,
+    a second person's agreement with an earlier reject speaks against the pass while it counts (``reject_agreed``)."""
     if _inspection(stops, given.photo[0]) == record_recovery.BEHIND:
         return record_recovery.BEHIND
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
@@ -324,6 +326,8 @@ def _ledger_agrees(stops, given):
     from . import decision_records
     if record and decision_records.unmatched(record, stops.state):
         return record_recovery.UNMATCHED
+    if record and decision_records.reject_agreed(record, stops.state):
+        return verdicts.CONFLICT
     return None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND
 
 

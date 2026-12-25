@@ -72,6 +72,8 @@ The rules (a defective part is never passed; more review is acceptable):
     hold it on the original (``repeat_ended``). The photo is a re-check then, never the model's answer again. (Versions
     until 2026-12-17 went on showing the reject.)
 12. Nothing is a pass while a defect opinion counts (``opinions.defect_opinion_stands``): the last question of ``fold``.
+    A second person's agreement with a reject is one, and stands in the catalogue alone: whoever reads a stored pass
+    asks for it, with the two-person check on or off (``decision_records.reject_agreed``).
 13. A region a person confirms as a defect is their defect opinion on the photo (``opinions``): the photo is no pass,
     also not the automatic one. Taking such a region back is an undo (rule 6): no pass stands again by it, not a
     person's and not the automatic one (rule 4), and what that person had said for the photo before they confirmed the

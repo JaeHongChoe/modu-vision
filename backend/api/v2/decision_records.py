@@ -503,8 +503,10 @@ def derive(db, root, project_id, spec, pid, data=None):
     suspicion = runs.defect_score(item, spec)
     model_verdict = item.get("verdict")
     initial = "재검" if details.get("needsReview") or model_verdict not in ("OK", "NG") else runs.LABEL[model_verdict]
-    would_pass = bool(model_verdict == "OK" or runs.held_model_good(item, spec)
-                      or field_evidence.assigned(item).get("wouldPass") is True)
+    would_pass = item.get(field_evidence.ANSWER)
+    if type(would_pass) is not bool:   # an earlier version did not keep the answer: what its verdict and sample still say
+        would_pass = bool(model_verdict == "OK" or runs.held_model_good(item, spec)
+                          or field_evidence.assigned(item).get("wouldPass") is True)
     record = dict(fieldAssignment=item.get("fieldAssignment"), runId=root.name, rowId=pid, defectScore=suspicion, modelVerdict=item.get("verdict"), humanVerdict=item.get("decision"),
                   initialVerdict=initial, modelWouldPass=would_pass and not runs.failed(item),
                   **({"prediction": item["prediction"]} if isinstance(item.get("prediction"), str) else {}),
@@ -765,7 +767,9 @@ def _daily_rows(directory, lower, upper):
                     select 1 from json_each(body, '$.overrideHistory')
                     where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
                 -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
-                case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end
+                case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
+                -- A person's pass on a photo that was rejected before (``reject_agreed``).
+                case when """ + REJECTED_BEFORE + """ then json(body) end
             ) end
             from mes.decisions where at >= ? and at < ? order by at, id
         """, (f"$.{verdicts.CAPTURE_FIELD}", lower, upper)).fetchall()
@@ -798,8 +802,8 @@ def decision_summary(project_id: str, request: Request,
     if not timedelta(0) < upper - lower <= timedelta(hours=25):
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦고 25시간 이내여야 합니다.")
     rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper))
-    checks = store.metadata(project)[0]
-    checks = checks if review_claims.checking(checks) else None
+    settings = store.metadata(project)[0]
+    checks = settings if review_claims.checking(settings) else None
     from . import verdicts
     counts = DecisionSummary(inspected=0, passed=0, failed=0, waiting=0, sorted=0,
                              confirmed=0, trial=0, lineLast=None, lastByWatch={})
@@ -808,7 +812,7 @@ def decision_summary(project_id: str, request: Request,
     for at, identifier, payload in rows:
         if not payload:
             raise _summary_unavailable(identifier)
-        fields, has_verdicts, history_valid, standing, settled, odd = json.loads(payload)
+        fields, has_verdicts, history_valid, standing, settled, odd, rejected = json.loads(payload)
         (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
          prior, carried, stored_id, stamp, model_id, capture) = fields
         if isinstance(odd, dict) and stored_id == identifier:   # an older record does not say that it only sorts
@@ -864,6 +868,9 @@ def decision_summary(project_id: str, request: Request,
                      else unconfirmed_pass(source, run, identifier, prior, carried,
                                            standing if isinstance(standing, dict) else latest, human, checks))):
             counts.waiting += 1   # a pass that waits for its second person is no pass yet
+            continue
+        if verdict in ("합격", "OK") and isinstance(rejected, dict) and reject_agreed(rejected, settings):
+            counts.waiting += 1
             continue
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
             counts.waiting += 1
@@ -1032,6 +1039,31 @@ def unsupported(row, state):
     return row.get("humanVerdict") == "OK" and current_check(row, state() if callable(state) else state) == "unmatched"
 
 
+# A person's pass whose history holds a reject: the few that ``reject_agreed`` is asked about, for a query over ``mes.decisions``.
+REJECTED_BEFORE = """(json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.humanVerdict')='OK'
+    and exists (select 1 from json_each(body,'$.overrideHistory')
+                where case when type='object' then json_extract(value,'$.decision') end='NG'))"""
+
+
+def reject_agreed(row, state):
+    """R220. Is this a person's pass on an inspected photo that somebody rejected before, where a second person had agreed
+    with that reject and their defect opinion still counts (``verdicts`` rule 12)? The one who rejected first changed their
+    own mind only. While the two-person check is on the pass waits for its second person anyway; switched off, nothing else
+    asks. It ends as every defect opinion does: the second person says good, or two others have since.
+    ``state``: the project's catalogue state, or a function that reads it."""
+    if (row.get("source") not in ("run", "watch") or row.get("sorting") or row.get("humanVerdict") != "OK"
+            or row.get("verdict") in ("재검", "REVIEW")
+            or not any(isinstance(entry, dict) and entry.get("decision") == "NG" for entry in row.get("overrideHistory") or [])):
+        return False
+    from . import opinions
+
+    try:
+        return opinions.agreed_reject_counts(_whole(row), (state() if callable(state) else state) or {})
+    except ODD:
+        uninterpreted(row)
+        return True
+
+
 def agreed_at(row, state):
     """When the second person agreed (``current_check``: agreed), as far as anybody noted it. Of a settled pass the moment
     the second of the two people stated their own good; otherwise the time of the stored agreement."""
@@ -1148,6 +1180,12 @@ def _waits_for_second_person(row, state):
         return [SECOND_CHECK_PENDING]
 
 
+def _second_person_rejects(row, state):
+    from . import verdicts
+
+    return [verdicts.CONFLICT] if reject_agreed(row, state) else None
+
+
 def _line_says_otherwise(row, state):
     """A stored line pass is derived again by ``verdicts.line``, the derivation a resend is answered by
     (``line_inference.current_answer`` stores what it gives). The counts read the stored result of it."""
@@ -1162,7 +1200,8 @@ def _line_says_otherwise(row, state):
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``.
-PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _second_person_rejects,
+                   _line_says_otherwise)
 
 
 def pass_held(row, state):
@@ -1223,9 +1262,9 @@ def _stands_now(row, state):
 
 def needs_second_check(row, state):
     """A run's direct verdict is still provisional until the required second reviewer agrees (``awaits_second``), or until
-    a person decides again (``unmatched``). A caller that says which of the two it is, or names the photo, asks
-    ``awaits_second`` and ``sample_unreadable``."""
-    return unmatched(row, state) or awaits_second(row, state)
+    a person decides again (``unmatched``), or while the second person's reject counts (``reject_agreed``). A caller that
+    says which of them it is, or names the photo, asks ``awaits_second`` and ``sample_unreadable``."""
+    return unmatched(row, state) or awaits_second(row, state) or reject_agreed(row, state)
 
 
 def awaits_second(row, state):

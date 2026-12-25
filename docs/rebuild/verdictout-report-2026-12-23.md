@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `63c95293f`**, the merge of the batch head `d70dc04fe` (section 26); the commits after it change tests, two phrases of the manual and this report. Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `6435485c3`** (section 27), on the batch head `51d846fe4`. The merge of the batch head `d70dc04fe` is `63c95293f` (section 26). Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -1936,3 +1936,248 @@ Medians of 20 confirmations each. **The gate is met:** at 58 times the records a
 **Not in this merge, as you ruled:** R184, R190 and the other late additions.
 
 **Clean-up.** At the end no process of mine ran on the development server; I looked by their working folder and by name. The six copies of the tree and the measuring folder are deleted. The outputs of the runs are kept in the project's temporary folder there, those of the measurement under `gate26`. On the Mac ran only git, small scripts and the two run tools.
+
+
+## 27. The count asks what the model answered (R208); a second person's reject holds a pass (R220, R228)
+
+### What was wrong
+
+The model calls a photo good, and its files are written while it judges. The verdict then becomes a re-check, which is right. The sample assignment asked for the answer of the model only after that, and for classification and anomaly it read the changed verdict: "would not pass". When a person rejected the part, the count said one caught defect instead of one missed defect. A caught defect is evidence that opens the automatic pass. No pass left by it: the photo itself always went to a person.
+
+The examiner showed two such places. Going through every place that changes a good of the model, I found three more of the same kind (a withdrawn permission, a suspected capture fault, a learned enhancement). I found a second kind as well: where automatic pass is open, a pass that a hold took back was counted neither as a miss nor as a catch.
+
+### The rule in the code
+
+- **The answer is taken once.** `field_evidence.model_answer` is asked directly after the model answered, in `inspection.work` and in `line_inference.evaluate`. The result keeps it as `modelWouldPass`. The sample assignment, the record, the trend and the comparison with later photos read that value. A record of an earlier version has no such value; for it alone the old derivation from its verdict and its assignment stays.
+- **Two holds sit inside the prediction itself** (`suspected_capture_fault`, `learned_enhancement_requires_review`). They note a good of the model before they take it back (`field_evidence.keep_answer`).
+- **Credit needs proven files.** Where the files changed around the judging and their digest before and after is not the same, the assignment says `filesUnproven`. Such a photo gives no confirmed good and no caught defect, in any stream. A missed defect counts all the same (`field_evidence.word`).
+- **A pass that a hold took back is noted** as `passWithheld`, as the line already did for a pass that was not handed over. A later reject says what the reject of a pass that went out says: `observedPassMiss`, which closes the automatic pass.
+- **The photo keeps its reason.** A good that was taken back before the draw keeps the reason it was taken back for, and is no pass candidate (`heldModelGood` false), as before.
+- `modelWouldPass` is not in the answers of the photo list or of the single prediction, and not in the fingerprint of the evidence. A photo judged again is the same evidence as before the update.
+
+### Every place that changes a good of the model
+
+"Held" means that automatic pass is not open yet, "open" that it is. Each entry is what one **reject** by a person adds, then what one **good** by a person adds.
+
+| Place | Before | Now | What a person's good gives, and why | Test (`test_answer_of_the_model_2026_12_25.py`) |
+| --- | --- | --- | --- | --- |
+| Folder and live: files written while judging, the same bytes (`changed_evidence`) | held: caught 1. Open: nothing | held: missed 1. Open: `observedPassMiss` | one confirmed good: the digest before and after is the same, so these files judged it | `…judged_while_the_files_changed_is_a_miss`, `…only_for_files_that_are_proven`, `…the_files_took_back…`, `…in_a_live_inspection` |
+| Folder and live: other bytes (`model_files_changed`) | held: caught 1. Open: nothing | held: missed 1. Open: `observedPassMiss` and missed 1 | nothing: the digests differ, so nobody can say which files judged it. Before: one confirmed good | the same |
+| Folder and live: a stop recorded after the judging and before the result is stored | the same as the row above | the same as the row above | nothing: the comparison after the judging was made by whoever recorded the stop, and it found other files | the same; live: by the same function, not by a run |
+| Folder and live: a **reject** of the model, files not proven | caught 1 when a person confirms it | nothing | not a good of the model. It is here because a catch is credit too. With the same bytes it stays caught 1 | `…a_confirmed_reject_of_the_model…` |
+| The permission for automatic pass was withdrawn meanwhile (`automatic_pass_override_revoked`) | caught 1 | missed 1 | one confirmed good: the files did not change | `…permission_that_was_withdrawn…` |
+| Anomaly: the picture looks like a capture fault | caught 1 | missed 1 | one confirmed good: the files did not change | `…capture_fault…` (good, and good held) |
+| A model behind a learned enhancement | caught 1 | missed 1 | one confirmed good: the files did not change | `…learned_enhancement…` |
+| A place of the picture is hidden from the model, before the draw (`inspection_region._hold`) | missed 1 | unchanged | one confirmed good | it was right: the hold says itself that it holds a good |
+| Folder and live, after the draw, automatic pass open: hidden region, changed region, held criterion, an earlier word of a person on the picture | nothing | `observedPassMiss` | one confirmed good | `…a_hold_after_the_draw…` (hidden region) |
+| Folder and live without an assignment: another operating model, another good label, another pass rule | nothing | nothing | nothing: no sample, no evidence. The record and the trend now say that the model had passed it; before they said it had not | `…no_reader_derives_the_answer…` |
+| The files had changed before the judging (`model_binding.Changed`) | nothing | nothing | nothing: the model said nothing | unchanged |
+| Line: files written while judging | open: nothing. Held: missed 1 | open: `observedPassMiss`, and missed 1 where the files are not proven. Held: missed 1 | the same bytes: one confirmed good. Otherwise nothing; before: one confirmed good | `…the_same_on_the_line` |
+| Line: a stop recorded before the record is stored | the same | the same | nothing | the same |
+| Line, after the draw, automatic pass open: hidden or changed region, held criterion, another model, rule or label, a reject of the same picture | nothing | `observedPassMiss` | one confirmed good | by the same two lines as the row before last; not each by a run |
+| Line: not delivered, not released, late, capture not proven | `observedPassMiss` | unchanged | as before | the existing tests of the line |
+| A photo judged again (another inspection, a resend under a new key) | as its own judging says | as its own judging says | it joins the unit of the same picture. If one photo of a unit has unproven files, the unit gives no credit | `…only_takes_away` for one photo |
+| A decision carried from another inspection | nothing | nothing | nothing: a repeated decision is never evidence. The answer of the model stays with the record | unchanged |
+| Comparison of models and evaluation of a candidate (`training_options`, `field_learning`) | not read by the count | unchanged | not read by the count | see "Left as it is" |
+
+The column "Before" is about classification and anomaly for the first four rows. For detection and segmentation the miss was counted before too, because their answer was read from the regions; there the photo showed `pass_candidate_held` in place of the changed files, and shows the changed files now. "Before" is shown by a run on the batch head for the changed files, the stop, the confirmed reject, the withdrawn permission, the hold after the draw, the live inspection and the line. For the capture fault and the learned enhancement it is by reading.
+
+### One place for the answer of the model, and how the held pass candidate comes onto it
+
+- **What the model answered** is asked in one place, `field_evidence.model_answer`, and the count gets it as `wouldPass` of the assignment. **What became of it** is on the assignment as well: `automaticPass` (it went out as a pass), `passWithheld` (a hold took it back; `withheld()` writes it for folder and live, `line_answers` and `record_line` for the line) and `filesUnproven`. `word()` turns the four into what the count reads, and nothing after it asks for a verdict. `field_tally` keeps the parts of `word()` and `summarize` adds them up, so a rule in `word()` holds for both.
+- **`_held_candidate`, `heldMiss` and `heldPending`** of rc-line-1 (`8161885e4`, read, neither copied nor merged) belong there too. They stand in `summarize` today, where the kept parts would not see them. They say one thing: a good of the model that did not go out waits for a person like any held candidate, although its draw said "unsampled". In `word()` that is one line: a photo with `stream` "unsampled", `wouldPass` and not `_model_passed(a)` is given the stream "held". Its reject is then in `missed` (`heldMiss`), its waiting in `firstPending` and before every later catch (`heldPending`), with no new field in the kept parts.
+- **The number that is ruled.** The second photo of `test_a_reject_of_a_pass_the_line_was_not_given_is_a_miss_of_that_pass[unsampled]` becomes `missed` 1 by that line, and the withheld one stays at `missed` 0 and `observedPassMiss` 1. Tried on a copy on the server with `test_field_tally`, `test_field_evidence` and the new cases: 219 passed, and that one expectation (`missed` 0) is the only one that fails. My commit does not change the number.
+- **For its author.** The condition has to be `_model_passed`, not `automaticPass` alone, or the withheld pass is in `missed` too. A confirmed good of such a photo would count in a re-entry period (`complete_good`), which `8161885e4` does not allow. And a test should show that a start makes the parts of an earlier version again.
+
+**Which readers read which number**
+
+| Reader | `missed` | `observedPassMiss` |
+| --- | --- | --- |
+| the bound that opens automatic pass (`permission`: defects = `caught` + `missed`) | yes: one more miss raises the bound and the number of defects still needed | no |
+| the stop (`stop_reason`) | only once `observedPassMiss` is set, for the bound within its own sample | yes: without it a miss stops nothing by itself. `unmeasuredPassMiss` with it: more reviews do not clear the stop |
+| the return of a model (`reentry_pending`, `reentry_facts`) | yes | no |
+| the rules of the same model (`_announce`, the stops of other rules) | no | yes |
+| the notice of a missed defect (`_announce`) | neither: it reads `wouldPass` and `_model_passed` of the photo; whether it is the first one, `observedPassMiss` | |
+| screens, reports and the forecast | yes, as `independentMisses` | the evidence page receives it |
+
+So a reject of a held candidate raises the bound that opens the automatic pass. A reject of a pass that a hold took back closes it at once.
+
+- **The order.** The batch head is `7fe50fea4` now, and rc-line-1 goes into the batch first. This round stands on `51d846fe4` and I have not merged rc-line-1. In the coordinator's trial merge `field_evidence.py` is the one file with a conflict. The ruling for that merge: nothing adds `missed` and `observedPassMiss`. Outside the sample a record sets one of the two only; a photo drawn for the audit, a defect under a drift hold and a defect on an unproven photo set both.
+
+### R220: is an earlier record a pass while a defect opinion counts?
+
+Asked by the author of the return: rule 12 of `verdicts.py` says this cannot be. I asked the whole corpus (87,374 photo records and 18,107 line records, counted with their number; the records marked as damaged say nothing and are left out) on `cf73b7300`, with the two-person check as the record has it, forced on and forced off. The opinions were read twice: from the row of the ledger as that version left it, and from the inspection of the photo.
+
+| Two-person check | Shown as a pass, and the **ledger row** says a defect opinion counts | Shown as a pass, and the **inspection** says so |
+| --- | --- | --- |
+| as the record has it | **50** photos, all `2026-12-22-settlement`, check off | 0 |
+| forced on | 0 | 0 |
+| forced off | 202: 118 of `2026-12-22-settlement` (the 50 are among them) and the 84 of the next column | **84** photos: 14 forms, 6 each |
+
+No line record is among them. So there are two different things behind the question.
+
+**First: 50 passes that are right, and rows that cannot show it.** That one version left out of its ledger rows what its inspections hold: how a statement was made and what it says of the part (`via`, `opinion`), and what an undo took back. Read alone, such a row has no second good in it.
+
+| History (check off) | Records | Ledger row | Inspection | Rule that decides |
+| --- | --- | --- | --- | --- |
+| first NG; second OK; manager settles | 15 | a defect opinion counts | none counts | 2: second and the manager said good after the reject |
+| the same, the manager undoes and settles again | 9 | counts | none | 2: the same two people |
+| first OK; second NG; first OK; manager settles | 9 | counts | none | 2: first and the manager, both after the reject |
+| first NG; second disagrees without a verdict; third OK; manager settles | 9 | counts | none | 2: third and the manager |
+| repeats another; second OK; the first person takes the original back; second OK | 8 | counts | none | 5: see below |
+
+- By the written rules all 50 are passes, and `opinions.defect_opinion_stands` is right about what it is given. What is wrong is the row. **I did not change the rows and did not make their reading milder.** With the check on, all 50 are a re-check by what the row says; completed rows would make passes of those that two people stand behind. The task was that nothing becomes more favourable to a pass, so that is the coordinator's decision. A start of this version does not write them again (`carried._records` compares the number of entries and not what they say).
+- **The last history.** The undo in it is no undo of a person on this photo. The server took back the repeated decision after its original was taken back (rule 5), and wrote that as a `return`. Nobody rejected this photo, and second's own good was stated after it. The row does not say what the entry was, and it is read as a possible reject for that. A return that gives "a defect opinion" as its reason would say something untrue about these 8 photos, and about the other 42 as well.
+- **For the return:** ask the inspection and not the row (`photo_history.History.actions()` with `opinions.with_agreements`), or ask `decision_records.reject_agreed`. Both say no for the 50.
+
+**Second: 84 passes that rule 12 forbids.** First rejects. Second agrees with that reject in the two-person check. First then changes their mind and says good. The agreement stands in the catalogue only, and the verdict of the photo is derived from its history, which does not hold it. While the check is on, the photo waits for its second person. **When the check is switched off it was a pass at every exit, on one good against one reject.** This is not about old records alone: the same three steps through the routes of this version gave the same pass.
+
+**The repair, `6435485c3`.** One question, `decision_records.reject_agreed`: is this a person's pass on a photo that was rejected before, where a second person agreed with that reject and their opinion still counts? It is asked with the check on or off by:
+
+- the conditions of a stored pass (lists, search, export, files, notices, trends, the change watch) and the conditions of the photo (`pass_stops`: rows, results file, report, copies);
+- the totals of the inspection, of the day and of the trends, and the filters;
+- the work list: the photo is there for whoever can end it, not for the person whose good it is already, and it can be decided again without a correction;
+- the evidence for automatic passes: such a good is no confirmed good. The recount runs once after the update for a project that has second answers.
+
+It ends as every defect opinion does: second says good, or two other people have said good since. The reason shown is `conflicting_decisions`. The page of the evidence counts such a photo among those that wait for a second person, with the check off too. The rows of the 50 are not held by it.
+
+**The verdict of no record changes with its own check setting**: with the check on these 84 were a re-check before and are one now. No entry of the list of differences (`LISTED`) changed.
+
+**The tests** (`backend/tests/test_second_reject_holds_2026_12_25.py`, 57 cases). `test_no_photo_of_the_corpus_is_a_pass_while_a_defect_opinion_counts` asks it of the whole corpus, for every version and all three settings; it is the one to keep where the corpus arrives. The 84 real records and the 50 rows are each a case with their numbers, and one record is made through the routes and asked at every exit, count and filter.
+
+| Part of the repair taken out | Cases that fail |
+| --- | --- |
+| the condition of the ledger's stored pass | 18: the corpus with the check off (14 forms), the 84 records, the exits, the trends and the filter of the search |
+| the condition of the photo | 2: the exits, a new decision on the photo |
+| the totals and the filters of the inspection | 2: the totals, the filter |
+| the totals of the day | 1 |
+| the trends | 1 |
+| the work list | 2: the photo is in the list, and for whom |
+| the evidence: no receipt; no recount with the check off; no recount after an update; not "waiting for a person" | 1 each: no evidence for automatic passes |
+| the photo can be decided again; the photo offers it | 1 each: it ends when the second person says good |
+
+The case of the 50 rows fails with none of them: it holds the other side, that right passes stay.
+
+### R228: an agreement with a reject that carries no verdict of its own
+
+**It does not show on this head, and nothing is changed for it.** `review_claims.consents` has accepted such an agreement since R115 when it has exactly the form that the versions until 2026-12-19 wrote (`earlier_answer`). `opinions._answers` therefore yields it, and it is that person's defect opinion, placed as late as it can have come.
+
+| Form | Agreements with a reject, without a verdict of their own (check on) | Not yielded | Read as 불합격 now | Read as 재검 now (of them shown as a pass then) | Read as 합격 now |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-03, 12-05, 12-09, 12-11 | 64 each | 0 | 47 each | 17 each (15) | 0 |
+| 2026-12-13 | 67 | 0 | 50 | 17 (15) | 0 |
+| 2026-12-17 (published) | 72 | 0 | 52 | 20 (18) | 0 |
+| 2026-12-18 | 72 | 0 | 52 | 20 (17) | 0 |
+| 2026-12-19 | 72 | 0 | 48 | 24 (12) | 0 |
+| together | 539 | 0 | 390 | 149 (122) | 0 |
+
+- With the check forced off the readings are the same since the repair of R220. Before it, the 48 records "first NG; second agrees; first OK" among them were passes with the check off.
+- The six records of the examiner are "first NG; second agrees; the first undoes", three of 2026-12-17 and three of 2026-12-18. They were shown as a pass by their version. Here they are a re-check with the check on and off, with the reason `legacy_history`: what an earlier version's undo left standing is never a pass (`verdicts`, kind `legacy`). The second person's defect opinion counts on them as well.
+- **The tests that hold it:** `test_earlier_records_2026_12_24.py::test_the_verdict_is_the_one_that_was_shown_or_its_difference_is_listed` for the verdict, and `test_second_reject_holds_2026_12_25.py::test_the_history_that_was_a_pass_with_the_check_off` for the opinion (48 of its 84 records carry such an agreement).
+
+**What becomes of a kept answer against a pass that `second_check_matches` does not accept.** The corpus has 2,398 answers against passing on photos: 1,034 agreements with a reject and 1,364 disagreements with a pass. All of them are accepted, and all are counted while nobody ended them. **No row below has a record in the corpus.** So I changed one thing at a time in real records and read them with the same function.
+
+| Condition that fails | Records in the corpus | A disagreement with a pass, kept beside the history alone (before `8c7e74bda`): check on / off | An agreement with a reject, and the first person then says good: check on / off |
+| --- | --- | --- | --- |
+| second's name missing or empty | 0 | held as unclear / **dropped, 합격** | dropped, waits for its second person / **dropped, 합격** |
+| the two names are equal after trimming | 0 | the same | the same |
+| no verdict, in a form no version wrote | 0 | re-check as unanswered / **dropped, 합격** | the same |
+| no verdict, in the form of a trial inspection (the inspection itself is none) | 0 | re-check as unanswered / **dropped, 합격** | the same |
+| the action is neither of the two | 0 | held as unclear / **dropped, 합격** | the same |
+| `kind`, `source`, `id`, `item`, `run`, photo, decision or first reviewer is another one | 0 each | held as unclear / **dropped, 합격** | the same |
+| answered before the decision, or a time without zone or that cannot be read | 0 | held as unclear / **dropped, 합격** | the same |
+| the answer is no object | 0 | held as unclear by `inspection_check_outcome` (by reading) / **dropped, 합격** | the same |
+
+- Every version since `8c7e74bda` (2026-12-18) writes a disagreement into the history of the photo too. There every row counts it as a word against the pass, whatever became of the kept answer.
+- When the first person takes the reject back by an undo, the photo is a re-check in every row, because an undo brings no pass back.
+- 138 more answers belong to an entry whose meaning an earlier version did not keep (`legacy`): 98 agreements and 40 disagreements. These photos read 재검 (79) or 불합격 (59), none 합격.
+- **For the coordinator's ruling:** every row with the check **off** drops a word against passing and shows 합격, with 0 records in the corpus. In normal use no version wrote such an answer; it would come from a damaged or changed catalogue. An agreement with a reject on a photo of a real trial inspection, in the form until 2026-12-19, is dropped as well (`earlier_answer` leaves that form out); the corpus has none, and a trial hands out no pass. I repaired none of these rows.
+
+### Left as it is
+
+- **Comparison of models and evaluation of a candidate** (`training_options.model_verdict`, `pass_candidate` and `answer`, `field_learning._at_threshold`). A defect behind a suspected capture fault is not counted as missed there. The count of the field evidence does not read these functions. A change would alter stored evaluations, so it is for the coordinator to decide.
+- **The line's reason.** While automatic pass is held, a photo whose files changed shows `pass_candidate_held` instead of the changed files. It did so before; the count is right in both cases.
+- **Reasons that go before all others** (`unverifiable_inputs`, for one) still replace the reason of the changed files on the photo.
+- **Assignments written before this repair** keep the value they were written with. The answer of the model was not kept then, so nobody can correct them.
+
+### The new tests, and what each one fails on
+
+`backend/tests/test_answer_of_the_model_2026_12_25.py`, 48 cases. I took the repair apart on a copy on the development server: one part out at a time, the cases that can see it run again.
+
+| Part of the repair taken out | Cases that fail |
+| --- | --- |
+| the sample asks the answer that was taken once (it asks the verdict again) | 15: the reject of a good judged while the files changed (9), in a live inspection (2), the withdrawn permission, the capture fault (2), and with automatic pass open and the same bytes the pass that was taken back |
+| files that are not proven give no credit | 18 of 27: a person's good (2), a confirmed reject of the model (2), a pass taken back (2), the line (4), the rule by itself (8) |
+| a stop recorded after the judging counts as "not proven" | 3: a person's good, a confirmed reject of the model, a pass taken back |
+| a pass taken back is noted, folder and live | 4: taken back by the files (3), a hold after the draw |
+| a pass taken back is noted, line | 4 of 6: the same bytes and other bytes, a person's reject and a person's good |
+| the line says that the files are not proven | 4 of 6: other bytes, and a stop recorded later |
+| the two holds of the prediction note the good first | 3 of 5: the capture fault (2), the learned enhancement on a good |
+| the photo keeps the reason it was taken back for | 12: the reject of a good judged while the files changed (9), the withdrawn permission, the capture fault (2) |
+| the record keeps the answer | 1: no reader derives it again |
+| the answer is not part of the evidence's fingerprint | 1: the fingerprint is the same with and without the answer |
+| the photo list does not show the answer | 3: the reject of a good judged while the files changed, classification |
+
+39 of the 48 cases fail with at least one part taken out. The other 9 pass with each of them out, because they hold the other side: an unchanged model counts as before; a photo whose files were written again with the same bytes gives a person's good and a confirmed reject of the model as before; a miss counts for unproven files too; a learned enhancement turns no reject and no re-check of the model into a good.
+
+With the whole repair taken out (the product of the batch head `51d846fe4`), 41 of the 48 cases fail and 7 pass. Five of the 41 (capture fault, learned enhancement) fail there only because the function they ask does not exist; for them the single parts above are the proof.
+
+**No existing expectation changed.** Two lists of the keys of an assignment name the new key `filesUnproven` (`test_history_entries_2026_12_24.py`, `test_field_tally_2026_12_24.py`), so that their checks of every value cover it as well. The test that compares the first list with what is written draws one more photo for it. The tests of the model files needed nothing.
+
+### Open, with strict marks: R211
+
+`backend/tests/test_waiting_passes_have_a_place_2026_12_25.py`, a commit of its own, tests only. A photo whose row says re-check is still counted or listed by the stored word in these places. 18 cases, each a strict expected failure; I read what each one gives today.
+
+| What is asserted | a person's pass given after a reject of the same picture | a person's pass, a reject nobody can link to its photo | a model's pass held by the drift watch |
+| --- | --- | --- | --- |
+| today's inspections on the overview count it as waiting | mark | mark | mark |
+| the number to do on the overview counts it | mark | mark | mark |
+| the page of today has it | mark | mark | mark |
+| it is in the work list of the manager, with its reason | mark | mark | mark |
+| it is in the work list of somebody who can end the state | mark | mark | mark |
+| the totals that the assistant receives | mark | mark | mark |
+
+All 18 fail for the reason they name: the count says one pass and nothing waiting, or the list is empty.
+
+**Can the work lists be built now, without the condition kept with the records?** In part. This is by reading; nothing is built.
+
+- **A person's pass against a reject of the same picture: yes, about 60 lines in `review_queue.py` and its tests.** The ledger has an index of the decisions by picture (`photo_decisions`, `line_words`, `deleted_words`), so the few passes concerned can be selected, asked with `pass_stops.Stops.reason` and listed with their reason, as a record with an unreadable history is today.
+- **It is not "the list only, no count".** The page of today makes its numbers from the same rows (`review_queue.entries`), so they would follow at once. The number to do on the overview, today's inspections and the totals of the inspection would still say nothing waits, until point (d).
+- **A reject nobody can link: no.** It holds every pass of the project. Each read of the list would have to judge every pass and would list them all. Until point (d) the one entry that helps is the reject itself, which the operation status names already.
+- **A model's pass held by a watch: no.** Every pass would have to be asked at each read; that is what point (d) keeps with the records.
+
+### Runs
+
+"First form" is the product before its last correction: the hosted run found that a hand-made assignment without `automaticPass` stopped `record_line` and the folder inspection with a `KeyError`. `955129414` reads it with a default; for every assignment that `assign` writes the two are the same.
+
+| Run | Head | What | Result |
+| --- | --- | --- | --- |
+| server | first form | the 48 new cases, in two parts | 15 passed and 33 passed |
+| server | first form, one part of the repair out at a time | the new cases that see it, 11 rounds | the table above |
+| server | first form, with the product of `51d846fe4` | the 48 new cases | 41 failed, 7 passed |
+| server | first form | the five files `test_review_security_third*` that the hosted lane leaves out | 17 passed, 2 expected failures |
+| server | first form | the marks of R211 | 13 strict expected failures; then without the marks 13 and 6 failures, each read (the later version of the file has 18 cases) |
+| server | before the first form | 13 files of the count and the model files | stopped by me after 390 passed, none failed: the hosted lane ran the same files |
+| server | first form | the contract files `test_crosscheck_join_3c`, `test_line_dispute`; the model files (`test_model_binding`, `test_model_files_at_a_start`, `test_model_fingerprint`); `test_field_evidence`, `test_records_keep_what_judged`; the marks of R211 | 95 passed, 20 expected failures (18 of them the marks) |
+| server | first form | `test_field_tally`, `test_crosscheck_perf_round2` and `round3` | 209 passed, 2 expected failures |
+| server | first form | the third contract file, `test_one_verdict_at_every_exit.py`, in three parts | 228 passed, 31 expected failures, as in section 26 |
+| hosted 51662957783 | first form | 55 files: the count, copies, drift, regions, earlier records, re-checks 2 to 6 | 1,987 passed, 36 expected failures, 17 skipped, **3 failed**: two by the `KeyError` above, one because the list of written keys had to draw a photo with the new key. All three repaired in `955129414` |
+| server | `cf73b7300` | the three repaired cases with the cases of the line and of a pass taken back | 14 passed |
+| hosted 51672092687 | `cf73b7300` | 14 files: the count, the model files, the three contract files, `test_crosscheck_mutation`, the new cases, the marks of R211 | 611 passed, 51 expected failures (18 of them the marks), none failed |
+| server | `cf73b7300` | 7 files: line capture, commissioning, inference, passes not released, pass stop; settled agreement; missed count | 129 passed |
+| hosted 51676069561 | `cf73b7300` | 31 files: line answers, prerequisites, joins, notices, operating model, regions, reviews, trends | 1,440 passed, 3 skipped, none failed |
+| server | `cf73b7300` with the one line above, on a copy | `test_field_tally`, `test_field_evidence`, the new cases | 219 passed, 1 failed: the number that is ruled |
+| server | `cf73b7300` | the corpus for R220 | the first table of R220 |
+| server | R220 before its last correction (two lines that ask an agreed pass once more, taken out as nothing can reach them) | `test_one_verdict_at_every_exit` and the 57 new cases of R220 | 285 passed, 31 expected failures, as before |
+| server | the same | 11 files: the corpus of earlier records, opinions, second opinions, joins, settled agreement, one file that the hosted lane leaves out | 469 passed |
+| server | the same | 10 files: the marks of R211, the 48 cases of R208, merges, re-checks, label quality | 126 passed, 20 expected failures (18 of them the marks) |
+| server | `6435485c3` | the 57 new cases of R220, one part of the repair out at a time, 12 rounds | the table of R220 |
+| server | `6435485c3` | the new cases, `test_review_claims`, `test_second_check_draw`; `test_settled_agreement`, `test_second_opinion_in_review` | 75 passed and 27 passed |
+| server | `6435485c3` | the corpus for R228 | the tables of R228 |
+| hosted 51682802620 | `6435485c3` | 60 files: verdicts, counts, trends, copies, notices, reports, lines, the enumeration of verdicts, re-checks | 3,697 passed, 34 expected failures, 18 skipped, none failed |
+| hosted 51690247794 | `6435485c3` | the exits table, the corpus of earlier records, opinions, joins, the 48 cases of R208, the marks of R211 | 567 passed, 49 expected failures (18 of them the marks), none failed |
+| server | before the first form | the new tests, first attempt | 35 failed by mistakes of the tests themselves (unknown inputs, a missing folder). It also showed that a photo with a reason that goes before all others was named a pass candidate; that is repaired |
+
+**What did not run.** The whole backend suite; the 55 files of the first hosted run once more on `cf73b7300` (of them the count's files and the three repaired cases ran again); the web and browser lanes (no file of `web/` changed and the list of fields of the API is the same); a real model on a graphics card. How often files of a model are written during judging in practice is not measured.
+
+**Clean-up.** No process of mine is left on the development server, and my copies of the tree there are deleted. The outputs of the runs are kept in the project's temporary folder. On the Mac ran only git, small scripts that read files, and the two run tools.

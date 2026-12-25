@@ -113,11 +113,13 @@ async function openFolds(page: Page) {
 async function runTwice(page: Page) {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
   const first = /\/inspect\/([^/?]+)/.exec(page.url())?.[1] as string;
   await page.getByRole('button', { name: '← 검사 목록' }).click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page
     .getByRole('heading', { level: 1, name: '자동 검사 후 다시 판정할 사진이 있습니다' })
@@ -184,6 +186,7 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   // 재검토가 필요한 사진이 있으면 복사할 수 없다
   await expect(page.getByText(/재검토가 필요한 사진 4장을 다시 판정하기 전에는/)).toBeVisible();
   await expect(page.getByText(/확정 전이어서 재검 폴더로 복사됩니다/)).toHaveCount(0);
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await expect(page.getByRole('button', { name: '복사', exact: true })).toBeDisabled();
   // 이어받은 판정은 조용한 한 줄로 누가·언제를 말하고, 이전 검사의 번호는 title에 있다
   await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
