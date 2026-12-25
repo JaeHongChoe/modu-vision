@@ -188,6 +188,8 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
         assert inspection.freeze_policy(project, "model", defer=True)["mode"] == expected
 
     assert inspection.classification_mode(project, "model", state) is None
+    # An earlier format has no record of its classes: that alone takes no pass from a model.
+    assert not inspection.lacks_one_good_class(project, dict(state, normal_label=names[0], labels=names), model_id="model")
     path.write_text(json.dumps({"classes": names}))
     check("sorting")
     state.update(normal_label="원판", normal_aliases=["원형"])

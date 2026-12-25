@@ -1256,9 +1256,10 @@ def _classification_roles(project, model_id, state, *, meta=None, labels=()):
 
 def lacks_one_good_class(project, state, *, meta=None, model_id=None):
     """The project has a good label, and the model knows neither it nor a standing earlier name of it, or more than one of
-    them. Such a model is no sorter and no judge: at every door its photos go to a person (``normal_label_changed``)."""
+    them. Such a model is no sorter and no judge: at every door its photos go to a person (``normal_label_changed``). A model of
+    an earlier format has no record of its classes: the labels of the project stand for them, as for its mode."""
     return project["task"] == "classification" and not one_good_class(
-        state, _classification_roles(project, model_id, state, meta=meta)[1])
+        state, _classification_roles(project, model_id, state, meta=meta, labels=state.get("labels", []))[1])
 
 
 def _classification_plan(project, model_id, state, *, meta=None, labels=()):
