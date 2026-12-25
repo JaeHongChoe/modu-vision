@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
+import { train } from '../src/messages';
 import { png } from './images';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
@@ -251,6 +252,11 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
 export async function pickStrength(page: Page, name: '빠르게' | '보통' | '꼼꼼하게') {
   await expect(page.locator('.recap')).toBeVisible();
   if (await page.getByTestId('scratch-note').isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  // 다른 후보만 처음부터 시작하게 되는 서버에서도 모델은 하나다 (R283). 여기서는 문장 하나가 까닭을 말한다.
+  if (await page.getByText(train.onlyDefault.strength).isVisible()) {
     await expect(page.getByText('학습 방식')).toHaveCount(0);
     return false;
   }

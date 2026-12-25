@@ -459,6 +459,9 @@ export interface DuplicateConflicts {
   reviewPath: string;
 }
 
+/** from_nothing: 처음부터 시작하는 학습은 설정이 하나다. others_from_nothing: 다른 후보만 처음부터 시작하게 되어 뺀다. */
+export type SingleReason = 'from_nothing' | 'others_from_nothing';
+
 export interface TrainingFromNothing {
   reason: 'file_missing' | 'environment_missing' | 'disabled' | 'server_disabled';
   /** 파일이 있으면 학습이 달라지는 모델 */
@@ -477,6 +480,8 @@ export interface TrainingPlan {
   designationBlocker?: DesignationBlocker;
   /** 분류 학습이 사전 학습 파일 없이 처음부터 시작할 때만: 까닭과 서버가 정한 길이 */
   fromNothing?: TrainingFromNothing;
+  /** 자동 학습이 어느 강도에서도 모델 하나만 학습하는 까닭 (분류) */
+  singleReason?: SingleReason;
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
   labelChecks?: TrainingLabelChecks;

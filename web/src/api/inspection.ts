@@ -240,6 +240,9 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 현재 판정에 대한 서버 설명. 사람이 확정한 뒤에는 처음 재검으로 온 이유와 다를 수 있다. */
   reasonCode?: string | null;
   reasonMessage?: string | null;
+  /** 모델이 양품으로 본 사진을 재검으로 보낸 까닭이 모델에 있을 때: 합격 기준을 정하지 못하는 모델이라 근거가 쌓여도 열리지 않는다 */
+  passHoldReason?:
+    'trained_from_nothing' | 'model_without_pass_cutoff' | 'more_than_two_labels' | null;
   /**
    * 서버가 매긴 불량 가능성 (분류: 양품 예측이면 1 − 확신도, 불량 예측이면 확신도, 이상 영역: 점수).
    * null은 점수가 없어 사람이 꼭 봐야 하는 사진(처리 오류 등), 없음(undefined)은 이전 서버다.

@@ -1885,18 +1885,19 @@ def _large_photos(project, state, options=None):
     return training_cost.estimate(state, options)
 
 
-def _scratch_facts(request, project, state, speed):
-    """What the page says before a one-click classification training that starts from nothing; None for all others."""
+def _scratch_facts(request, project, state, speed, advanced=None):
+    """What the page says before a one-click classification training that starts from nothing; None for all others.
+    With ``advanced`` the same question about a further candidate of the automatic training."""
     if project["task"] != "classification":
         return None
     state = {**state, "photos": {pid: dict(p) for pid, p in state["photos"].items()}}
     try:
         _prepare_split(project, state, None)
         config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))}, speed,
-                                   input_state=state)
+                                   input_state=state, advanced=advanced, model="recipe" if advanced else None)
     except ApiV2Error:  # no engine or no usable GPU: the page says that instead
         return None
-    chosen = sample_recipe.settings(project, state, config, None, False)
+    chosen = sample_recipe.settings(project, state, config, advanced, advanced is not None)
     return scratch_recipe.facts(state, config.config_overrides or {}, chosen and chosen.model_dump(exclude_none=True))
 
 
@@ -1926,12 +1927,14 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     from . import review_queue, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
     device = training_device.problem(request) if project["task"] in ("classification", "detection", "segmentation", "anomaly") else None
+    from . import automatic_training
     checks = review_queue.training_label_checks(state, request) if project["task"] in (
         "classification", "anomaly", "detection", "segmentation") else {}
     from . import duplicate_labels
     init = initialization(project["task"])
     return dict(durations.estimate(request, project_id, basis), **init,
-                trainingDevice=device, fromNothing=scratch, **checks, designationBlocker=_designation_blocker(init, project["task"]),
+                trainingDevice=device, fromNothing=scratch,
+                singleReason=automatic_training.single_reason(request, project, state), **checks, designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 
@@ -2465,6 +2468,10 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
         view.update(state=entry["last_state"], stage=entry["last_state"],
                     error=entry.get("error"), failureCause=entry.get("failureCause"),
                     code=entry.get("code"), cancel=entry.get("cancel"))
+    if entry.get("learnedNothing"):
+        # The engine finished, and the comparison found that the model tells nothing apart (search_jobs.drop_unlearned).
+        view.update(state="failed", stage="failed", error=entry.get("error"))
+        view.pop("modelId", None)
     view.update({k:entry[k] for k in ("initialization", "weightFile", "weightsSha256", "initializationWarning") if k in entry})
     view["createdBy"] = entry.get("created_by")
     view["manifestDigest"] = entry.get("manifestDigest")
@@ -2872,7 +2879,7 @@ def _evidence_view(model_id, facts, target):
     return dict(modelId=model_id, status=status, passCriterion=facts.get("passCriterion"), registeredUnits=facts.get("registeredUnits"),
                 verifiedOpenedUnits=facts.get("verifiedOpenedUnits"), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, caught=n-misses,
-                **{key: facts.get(key) for key in ("reason", "missRateUpper95", "additionalZeroMissDefectsNeeded",
+                **{key: facts.get(key) for key in ("reason", "remedy", "missRateUpper95", "additionalZeroMissDefectsNeeded",
                    "autoOkOverride", "onlyGoodCalibration", "targetReviewShare", "validationReviewRanking",
                    "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason")},
                 validationDefects=(facts.get("fieldConfig") or {}).get("validationDefects", n),

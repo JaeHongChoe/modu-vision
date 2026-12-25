@@ -87,6 +87,31 @@ def test_a_training_with_its_file_keeps_its_strengths_and_candidates(server_of, 
     assert len(automatic_training.candidates(request, PROJECT, 4)) == 4
 
 
+@pytest.mark.parametrize("budget", [2, 4], ids=["usual", "thorough"])
+@pytest.mark.parametrize("labels", [("양품", "불량"), ("양품", "긁힘", "찍힘")], ids=["two labels", "three labels"])
+@pytest.mark.parametrize("fast, other, reason", [
+    (True, False, "others_from_nothing"),
+    (True, True, None),
+    (False, True, None),
+    (False, False, "from_nothing"),
+], ids=["fast file only", "both files", "the other file only", "no file"])
+def test_no_candidate_from_nothing_beside_one_that_has_its_file(server_of, monkeypatch, budget, labels, fast, other, reason):
+    """R283: the question is asked for every candidate, not for the default alone."""
+    request = server_of("cuda:0", file=other)
+    monkeypatch.setattr(training_options, "frozen_available", lambda: fast)
+    monkeypatch.setattr(training_options, "available", lambda model: fast and model == "resnet18.a1_in1k")
+    monkeypatch.setattr(store, "read_state", lambda project: photos(24, labels))
+    monkeypatch.setattr(routes, "_prepare_split", lambda *args: None)
+    plans = [p.model_dump(exclude_none=True) for p in automatic_training.candidates(request, PROJECT, budget)]
+    assert plans == [{}, *([] if reason else automatic_training.FURTHER_CLASSIFICATION)][:budget]
+    assert len({str(plan) for plan in plans}) == len(plans)  # none is trained twice
+    assert automatic_training.single_reason(request, PROJECT, photos(24, labels)) == reason
+    # The trainings that result: beside a file nothing starts without one.
+    trained = [sent(request, photos(24, labels), "fast", Advanced(**plan) if plan else None)[1] for plan in plans]
+    assert [t["pretrained"] for t in trained] == [fast or other] * len(plans)
+    assert trained[0].get("frozen_backbone") == ("resnet18" if fast else None)
+
+
 def test_a_value_somebody_typed_stays_and_an_empty_one_follows_the_rule(server_of):
     request, state = server_of("cuda:0", file=True), photos(24)
 

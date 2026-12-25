@@ -867,6 +867,13 @@ export const train = {
   retrain: '다시 학습',
   retrainPlan: (speed: string, maxRuns: number) =>
     `다시 학습 · ${speed} — ${maxRuns === 1 ? '기본 모델 1개를 학습합니다.' : `후보를 최대 ${maxRuns}개 학습해 검증 결과로 고릅니다.`} 이전 고급 학습 조건을 자동으로 불러오지 않습니다.`,
+  /** 다른 후보만 처음부터 시작하게 되는 서버: 어느 강도에서도 기본 모델 하나다 */
+  onlyDefault: {
+    again:
+      '다시 학습 · 기본 모델 1개를 학습합니다. 이전 고급 학습 조건을 자동으로 불러오지 않습니다.',
+    strength:
+      '이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 모델 1개만 학습합니다. 학습 강도는 고르지 않습니다.',
+  },
   checkSearch: '후보 시험 설정 확인',
   checkAdvanced: '고급 학습 설정 확인',
   newTraining: (speed: string) => `새 학습 시작 (${speed})`,
@@ -3844,7 +3851,13 @@ export const training = {
   automaticSelection: (classification: boolean, located: boolean) =>
     `기본 설정과 같은 검증 사진에서 ${classification ? '불량을 양품으로 오분류한 사진이나' : '놓친 불량이나'} 재검·불합격으로 보낸 양품이 늘어난 후보를 제외합니다.${classification ? ' 오분류가 늘어난 후보도 제외합니다.' : ''}${located ? ' 찾은 불량 위치가 줄어든 후보도 제외합니다.' : ''}`,
   selectedSorting: '오분류가 가장 적은 후보를 고릅니다. 같으면 재검이 적은 후보를 고릅니다.',
-  singleBaseline: '후보를 비교할 조건이 갖춰지지 않아 기본 설정으로 한 번 학습했습니다.',
+  singleBaseline: {
+    from_nothing:
+      '사전 학습 파일 없이 처음부터 학습할 때는 설정이 하나여서 비교 없이 한 번 학습했습니다.',
+    others_from_nothing:
+      '이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 설정으로 한 번 학습했습니다.',
+    other: '후보를 비교할 조건이 갖춰지지 않아 기본 설정으로 한 번 학습했습니다.',
+  },
   selectedNote: (classification: boolean) =>
     `${classification ? '불량을 양품으로 오분류한 사진이' : '놓친 불량이'} 가장 적은 후보를 고릅니다. 같으면 재검과 과검출을 합한 수가 적은 후보를 고릅니다. 시험 사진은 순위에 쓰지 않았습니다.`,
   selectedNone: '고를 수 있는 후보가 없습니다.',

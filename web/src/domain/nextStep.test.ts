@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PassEvidence } from '../api/passEvidence';
+import { passEvidenceFromOperating, type PassEvidence } from '../api/passEvidence';
 import type { RoutingForecast } from '../api/routingForecast';
 import type { NextStep } from './denseReading';
 import {
@@ -14,7 +14,7 @@ import {
   passLineProjects,
 } from './nextStep';
 import { anomaly, inspection } from '../messages';
-import { evidence as E } from '../messages.evidence';
+import { evidence as E, holdAdvice } from '../messages.evidence';
 import { applyBar } from '../messages.review';
 import { weak } from '../messages.weak';
 
@@ -116,6 +116,29 @@ describe('보류의 주 행동은 원인을 따른다', () => {
       expect(inspection.reasons[r]).toBeTruthy();
     }
   });
+});
+
+it('합격 기준을 정하지 못하는 모델의 답은 하나이고, 파일은 자동 합격을 열 수 있을 때만 권한다 (S478)', () => {
+  for (const r of ['trained_from_nothing', 'model_without_pass_cutoff', 'more_than_two_labels']) {
+    expect(E.reason[r]).toBeUndefined();
+    expect(E.summary.held[r]).toBeTruthy();
+    expect(inspection.reasons[r]).toBeTruthy();
+    expect(holdAdvice(r, 'fast_classifier')).toContain('사전 학습 파일');
+    expect(holdAdvice(r)).toBe(E.opens.none);
+    expect(holdAdvice(r, null)).not.toContain('파일');
+  }
+  expect(holdAdvice('miss_bound_exceeded')).toBe(E.reason.miss_bound_exceeded);
+  expect(holdAdvice('something_new')).toBe(E.reason.other);
+  const operating = {
+    modelId: 'm',
+    status: 'held',
+    reason: 'trained_from_nothing',
+    missRateUpper95: null,
+  };
+  expect(passEvidenceFromOperating({ ...operating, remedy: 'fast_classifier' })?.remedy).toBe(
+    'fast_classifier',
+  );
+  expect(passEvidenceFromOperating({ ...operating, remedy: null })?.remedy).toBeUndefined();
 });
 
 describe('불량 검증 없음은 한 낱말이다', () => {

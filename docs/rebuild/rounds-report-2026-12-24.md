@@ -384,7 +384,7 @@ Each is named with its reason in the commit that changed it. In short: the short
 
 ### Runs of the third round
 
-"Server" is the development server, "hosted" the hosted lane. Every test below ran at least once on the code as it is now, or on code that differs from it only in tests, in the row of the detection start, or in this report.
+"Server" is the development server, "hosted" the hosted lane. Every test below ran at least once on the code as it is now, or on code that differs from it only in tests, in the layout of the start page described below, or in this report.
 
 | What | Lane | Result |
 | --- | --- | --- |
@@ -400,25 +400,78 @@ Each is named with its reason in the commit that changed it. In short: the short
 | `training-rounds`, `training-curves`, `training`, `operation`, `patch`, `lifecycle` | hosted, 51725844632 | 14 passed, 1 failed: `training-rounds.spec.ts` 자동 학습의 마지막 후보가 실패해도 …, described below. The case that failed in the run before passed |
 | `training-rounds`, `training-facts` with the feature model, after the last repair | server | 10 passed |
 | Browser cases against a team server, nine files that train or review | hosted, 51707721296 | 37 passed |
-| Browser cases with the stand-in backend: `training-state`, `train`, `sf-train`, `admin-setup` | server | 29 passed |
+| Browser cases with the stand-in backend: `training-state`, `train`, `sf-train`, `today` | server | 31 passed |
 | Types, lint, unit tests, build | hosted, 51732422866 | passed |
-| `training-state`, `train`, `sf-train`, `admin-setup`, `today`, `training-failure-wording` with the stand-in backend | hosted, HRUN | HRES |
+| `training-state`, `train`, `sf-train`, `admin-setup`, `today`, `training-failure-wording` with the stand-in backend | hosted, 51734247615 | 39 passed. The run before it, 51733079494, had 38 passed and 1 failed: the start button, described below |
 
 Things these runs showed:
 
-- **A fault of mine, repaired.** The longer text before a detection start pushed the start button out of the window at 1366x768. `training-state.spec.ts` failed for it on the hosted lane and then on the server. The same case had failed on the hosted lane in rounds one and two with less text, and passed on the server. The registration button and the confirmation now share one row.
+- **A fault of mine, repaired.** The longer text before a detection start pushed the start button out of the window at 1366x768. `training-state.spec.ts` failed for it on the hosted lane and then on the server. The registration button and the confirmation now share one row, and in a window up to 840 pixels high the number of photos and its caption stand on one line, on every start page. The same case had failed on the hosted lane in rounds one and two, where the fonts are wider and hid 8 of the 48 pixels of the button. It passes there now for the first time.
 - **A small training from nothing does not always learn, also with more than 100 steps.** In `training-rounds.spec.ts` a training of 48 small photos with 30 rounds ended twice without a model, once on the server and once on the hosted lane, with different seeds. The reason of the first was not recorded; the second had exit code 23, which means nothing learned. The case needs two finished models, so it now tries further seeds. This is a processor with 4 photos a step and photos of 64 pixels, not the measured setting, but it is a reminder that the rule of 100 steps is measured on a GPU only.
 - **The case of the last candidate that fails** (자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 칸에 머문다) counted on a training that learns nothing. With at least 100 steps such a training sometimes does learn on its photos, whose shade follows the label a little. The case already holds the server's real answer for a moment; it now marks the last candidate as failed in that held answer. What it checks on the page is unchanged. That both candidates end with an expected state is no longer asserted, only that the search ends well with two candidates.
 - **A test of the trunk with a race, not changed.** `test_model_identity_after_a_move_2026_12_24.py` archives a server folder while the server may still write `.v2-training-times.sqlite`. In run 51710131766 the archive met the temporary journal of that file, and 12 cases ended as errors in their shared preparation. The file passed before and after. Its owner may want to retry the archive.
 
-The pictures of the changed pages at 1366x768 and 1920x1080 are on the server under `captures/fx-rounds-1-round-three`. I looked at the start notes, the detection note with its details, the result pages, the model cards, the failed training, the history with its advice open, and the first page. Nothing was cut off after the repair.
+The pictures of the changed pages at 1366x768 and 1920x1080 are on the server under `captures/fx-rounds-1-round-three`. I looked at the start notes, the detection note with its details, the result pages, the model cards, the failed training, the history with its advice open, and the first page. Nothing was cut off after the repair. The pictures of the start pages at 1366x768 that were taken before the last change show the taller boxes; the newest ones are in the folder `detection-start`.
+
+No process of mine is left on the server or on the Mac.
 
 ### What I did not do
 
-- **Trainings on a processor are not measured.** The rule is the same there, with 8 photos a step, so the same number of steps is reached in fewer rounds.
+- Trainings on a processor were not measured in this round. They are now: with the product's own length 0 of 12 on a processor with 8 threads ended without a model (100 steps at 20 photos a label, 225 at 50; median 118 s, 66 to 215 s), and 0 of 24 on a GPU (100, 125 and 225 steps at 20, 50 and 100 photos; median 47 s, 27 to 237 s). `small-project-without-pretrained-2026-12-24.md`, section 23.
 - No training on the GPU. The measurement on the final head is the GPU worker's.
 - The sentence for a segmentation start without the file is unchanged, because nobody measured it.
 - The advice about one label is a sentence only. No training joins labels, and no default changed.
 - No pass line for three labels.
 - The stand-in backend of the browser tests still shows EfficientNet for projects with several kinds, because the tests of the training curves need a model with rounds.
 - The whole backend suite did not run, as told.
+
+## 13. Fourth round (2026-12-25)
+
+The examiner accepted `b94aea1f9` and asked for a small round. The GPU worker's measurement on that head arrived during it. Each point is one commit.
+
+### What changed
+
+- **R283: no candidate from nothing beside one that has its file.** With only the fast classifier's file installed, automatic training planned one fast candidate and one to three from nothing. Now one function, `automatic_training.from_nothing`, asks for each candidate whether it would start from nothing, and such a candidate is left out while the default has its file. The fast classifier supports no training option, so further candidates on its file would be the default again. They are left out too, and the plan has one candidate. With both files the plan is as before; with none it has one candidate, as before. The page then offers no strength, says why, and counts the candidates that are planned.
+- **R284: a dropped candidate is no model at any door.** When the comparison finds that a candidate learned nothing, the training behind it is marked as failed as well (`search_jobs.drop_unlearned`). The list, a judgement of a photo and the designation refuse it, also after a restart.
+- **S478: one answer to "why can this pass not open, and what would open it".** `classification_gate.missing_cutoff_reason` gives the reason and `cutoff_remedy` the way out. The result page, the designation dialog, the settings, the report and the reason in 재검 read these two. The labels come first for every kind of model. Retraining is advised only in a project with exactly two labels, and it names the model that derives a cutoff, 빠른 분류, because the file of EfficientNet opens nothing.
+- **S479: the true reason for one candidate.** The mechanism and the sentence came with R283, because the plan had to know the reason. The commit named S479 holds the browser check of the sentence.
+- **S484: the advice about a missing file fits the reader.** The start notice and the advice after a training that learned nothing now share one source, `askForFile` in `messages.rounds.ts`. The server sends the sentence for a member; the page says it to an administrator in the administrator's words.
+- **S485: "can end" instead of "mostly ends"** for a short training from nothing.
+- **Measured numbers** replace "unmeasured" in `scratch_recipe.py` and in section 12. The floor of 100 steps stays.
+- **The last candidate that fails:** the browser case asserts again how both candidates ended. The rule itself is held by `backend/tests/test_search_after_a_failed_candidate.py`.
+
+### Something the tests of S478 showed
+
+A model without a cutoff has a threshold of 100%. A photo it calls good with a confidence of 0.9999 is therefore recorded as `low_confidence`, and only a rounded 1.0 as `pass_candidate_held`. The page said of the first that the confidence was below the threshold, although no confidence would have helped. Both now give the reason of the model. A photo the model called a defect without being sure keeps the old sentence. The recorded codes did not change, because other rules read them.
+
+### Every sentence that changed
+
+| Where | Before | Now |
+| --- | --- | --- |
+| 학습, one candidate because the others have no file (R283) | the choice of 학습 강도 | "이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 모델 1개만 학습합니다. 학습 강도는 고르지 않습니다." |
+| 다시 학습, same case | the choice | "다시 학습 · 기본 모델 1개를 학습합니다. 이전 고급 학습 조건을 자동으로 불러오지 않습니다." |
+| 후보 시험, after one candidate from nothing (**S479, a proposal**) | "후보를 비교할 조건이 갖춰지지 않아 기본 설정으로 한 번 학습했습니다." | "사전 학습 파일 없이 처음부터 학습할 때는 설정이 하나여서 비교 없이 한 번 학습했습니다." |
+| 후보 시험, after one candidate with its file | the same old sentence | "이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 설정으로 한 번 학습했습니다." |
+| 재검, a photo called good by a model without a cutoff | "모델은 합격으로 보았습니다. 자동 합격 근거가 갖추어질 때까지 합격 후보는 사람이 확정합니다." or "모델의 확신도가 판정 기준에 못 미쳐 사람이 판정합니다." | "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.", "사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다." or "합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다." Also in the decision record, the notice and the table |
+| 근거 보기, 운영 모델 지정, 설정: two labels | "다시 학습할 때 사전 학습 파일을 사용하십시오. …" for a model from nothing | "고급 학습에서 ‘빠른 분류’ 모델로 다시 학습하십시오. 합격 기준은 이 모델만 학습하면서 정합니다. 서버에 이 모델의 사전 학습 파일이 없으면 관리자가 먼저 설치해야 합니다." |
+| the same places: three or more labels | the same advice for a model from nothing | "합격 기준은 양품과 불량, 이름표가 2개인 분류에서만 정합니다. 불량 사진이 모자라서 보류한 것이 아닙니다." |
+| 모델 결과 보고서, first page | "기준: 최소 30장", the line 현장 확인 and the figure 자동 합격 근거의 충족 정도 | none of the three. 보류 사유 is the reason, followed by "자동 합격을 열려면 ‘빠른 분류’ 모델로 다시 학습하십시오." or "사진을 늘려도 자동 합격은 열리지 않습니다." |
+| 현장 검사 보고서, first page | the number needed, no reason | the same reason and way out |
+| 학습, before a start from nothing with three or more labels | "이렇게 만든 모델은 사진을 늘려도 자동 합격이 열리지 않으며, …" | "이름표가 3개 이상인 모델은 사전 학습 파일이 있어도 자동 합격이 열리지 않으며, 모델이 양품으로 본 사진은 모두 사람이 확인해야 합니다." |
+| the same notice, when the missing file is not that of 빠른 분류 | the same | "이 모델은 사전 학습 파일이 있어도 자동 합격이 열리지 않으며, …" |
+| 학습 실패, 할 일 보기 and 오늘, for an administrator (S484) | "먼저 관리자에게 파일 설치를 요청하십시오. 관리자는 ‘고급 학습’의 모델 목록에서 …" | "먼저 배포 안내서에 따라 이 파일을 설치하십시오. ‘고급 학습’의 모델 목록에서 설치 상태를 확인할 수 있습니다." |
+| the same, for a member | "먼저 관리자에게 파일 설치를 요청하십시오." | "먼저 관리자에게 이 파일의 설치를 요청하십시오." |
+| 고급 학습, a short length typed (S485) | "… 회차만 학습하면 대개 모델 없이 끝납니다." | "사전 학습 파일 없이 n회차만 학습하면 모델 없이 끝날 수 있습니다. 최대 회차를 m 이상으로 정하거나 비워 두십시오." |
+
+`limits.md` says in point 7 of its first section that earlier models are not judged by the new check. For the update notes I propose: "학습이 끝날 때 모델이 양품과 불량을 가려내는지 확인합니다. 업데이트 전에 학습한 모델은 이 확인을 거치지 않았으며, 다시 평가해도 확인하지 않습니다."
+
+### Limits of this round
+
+- An inspection that ran before this version keeps the general sentence in 재검, because its record does not hold the reason of the model.
+- Before a start from nothing with three labels the page still asks for the file. It helps the training there, and the sentence beside it says that it does not open the pass.
+- The assistant and the interface for programs give every reader the member's sentence of S484.
+- **A correction to section 12:** the fixture `unlearned_is_kept` leaves the check out for every kind of training in those tests, not for detectors only. In the browser cases it is left out for detection only, as written there.
+
+### Runs of the fourth round
+
+The table is filled in when the runs are read.

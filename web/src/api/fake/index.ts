@@ -49,6 +49,7 @@ import {
   server as serverMessages,
 } from '../../messages';
 import { trainingState } from '../../messages.trainingState';
+import { rounds } from '../../messages.rounds';
 import { friendlyMessage } from '../errors';
 import { createFakePrelabel } from './prelabel';
 import { createFakeSite } from './site';
@@ -167,6 +168,8 @@ export interface FakeOptions {
   trainFail?: boolean;
   /** 학습 엔진이 오류로 끝난다 (작업자의 원문이 내부 문장이다: 예외 이름, 내부 파일 이름) */
   trainFailRaw?: boolean;
+  /** 파일 없이 끝까지 돌았지만 배운 것이 없는 학습 */
+  trainFailNothing?: boolean;
   /** 서버가 설정된 GPU를 쓸 수 없다 */
   gpuOff?: boolean;
   /** 검출·영역 분할의 사전 학습 파일이 서버에 없다 */
@@ -232,6 +235,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     gpuUnavailable: flags.has('gpu-unavailable'),
     trainFail: flags.has('train-fail'),
     trainFailRaw: flags.has('train-fail-raw'),
+    trainFailNothing: flags.has('train-fail-nothing'),
     gpuOff: flags.has('gpu-off'),
     noPretrained: flags.has('no-pretrained'),
     gpuHidden: flags.has('gpu-hidden'),
@@ -261,6 +265,14 @@ const ESTIMATE: Record<Speed, number> = { 빠르게: 2, 보통: 4, 꼼꼼하게:
 
 /** 작업자가 결과를 남기지 않고 끝났을 때 서버가 남기는 원문 (train-fail 장면) */
 const KILLED = 'Owned worker exited before terminal publication (exit -9)';
+/** 서버의 문장 (backend/engine/training_rounds.py의 NOTHING_LEARNED). 관리자가 아닌 사람에게 하는 말이다 */
+const NOTHING_LEARNED = [
+  rounds.failure.reason,
+  rounds.failure.fromNothing.member,
+  '그다음',
+  rounds.failure.next,
+].join(' ');
+
 /** 학습 엔진이 오류로 끝났을 때의 원문 (train-fail-raw 장면, 서버 getitune_adapter의 문장과 같은 꼴) */
 const ENGINE_FAILED =
   'RuntimeError: getitune 학습 엔진이 오류로 끝났습니다 (종료 코드 1). 자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.';
@@ -1052,7 +1064,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     const integrity = scene.has('integrity') && stage >= 1;
     // 학습 실패 장면: 모델 학습 칸에 들어서면 작업자가 결과 없이 끝난다.
     const killed =
-      Boolean(opts.trainFail || opts.trainFailRaw) &&
+      Boolean(opts.trainFail || opts.trainFailRaw || opts.trainFailNothing) &&
       stage >= 2 &&
       j.stopAt === undefined &&
       !j.cancelled;
@@ -1089,10 +1101,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         deviceNote: F.deviceNote,
         elapsedSeconds: elapsed * SIMULATED_FACTOR,
         timeLeft: { seconds: null, basis: 'done' },
-        error: opts.trainFailRaw ? ENGINE_FAILED : KILLED,
-        failureCause: opts.trainFailRaw
-          ? { code: 'unknown', detail: ENGINE_FAILED }
-          : { code: 'worker_stopped', detail: KILLED },
+        error: opts.trainFailNothing ? NOTHING_LEARNED : opts.trainFailRaw ? ENGINE_FAILED : KILLED,
+        failureCause: opts.trainFailNothing
+          ? { code: 'nothing_learned', detail: NOTHING_LEARNED }
+          : opts.trainFailRaw
+            ? { code: 'unknown', detail: ENGINE_FAILED }
+            : { code: 'worker_stopped', detail: KILLED },
       };
     if (integrity)
       return {

@@ -2029,6 +2029,7 @@ export type InspectionPhoto = {
   reason?: string | null;
   reasonCode?: string | null;
   reasonMessage?: string | null;
+  passHoldReason?: "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
   processingError?: string | null;
   closureReason?: string | null;
   handled?: HandledRecord | null;
@@ -3009,6 +3010,7 @@ export type OperatingEvidence = {
   modelId: string;
   status: "no_evidence" | "held" | "open" | "manager_release" | "unverified_pass";
   reason: string | null;
+  remedy?: "fast_classifier" | null;
   missRateTarget: number;
   independentDefects?: number | null;
   independentMisses?: number | null;
@@ -4503,6 +4505,7 @@ export type RoutingForecast = {
   modelId: string;
   held: boolean;
   holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
+  remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
   regionMismatch?: "held" | "evaluated" | null;
@@ -4919,6 +4922,7 @@ export type TrainingEstimateResponse = {
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
   trainingDevice?: TrainingDeviceState | null;
   fromNothing?: TrainingFromNothing | null;
+  singleReason?: "from_nothing" | "others_from_nothing" | null;
   estimatedSeconds: number | null;
   basis: { [key: string]: unknown } | null;
   measuredTimes?: {

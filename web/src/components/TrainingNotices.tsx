@@ -106,7 +106,7 @@ export function FailureReason({
   const admin = useCanAdminister();
   const cause = S.causes[failure?.code ?? 'unknown'];
   const own = failure?.code === 'unknown' ? serverSentence(failure.detail) : null;
-  const learned = learnedNothingNext(failure);
+  const learned = learnedNothingNext(failure, admin);
   const next = learned
     ? learned
     : own

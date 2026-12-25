@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ModelComparison, SearchJob } from '../src/api/training';
+import { training } from '../src/messages';
 import { progress } from '../src/messages.progress';
 import { rounds } from '../src/messages.rounds';
 import { trainingState } from '../src/messages.trainingState';
@@ -94,7 +95,10 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
   ).items[0]!;
   expect(run.failure.code).toBe('nothing_learned');
   expect(run.failure.detail.startsWith(reason)).toBe(true);
-  const next = run.failure.detail.slice(reason.length).trim();
+  // 서버는 관리자가 아닌 사람의 문장을 보낸다. 로그인이 없는 이 서버의 화면은 관리자에게 하는 말을 보인다 (S484).
+  const { member, admin } = rounds.failure.fromNothing;
+  expect(run.failure.detail).toContain(member);
+  const next = run.failure.detail.slice(reason.length).trim().replace(member, admin);
   expect(next).toMatch(/십시오\.$/);
 
   await page.setViewportSize(SIZES[0]!);
@@ -130,6 +134,7 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
   await expect(page.locator('#main section[aria-labelledby="home-training"]')).toContainText(
     reason,
   );
+  await expect(page.locator('#main section[aria-labelledby="home-training"]')).toContainText(next);
   await capture(page, 'failed-home');
 });
 
@@ -221,7 +226,7 @@ test('양품을 모두 불량으로 본 모델은 비교표의 맨 아래에 붉
 
 test('자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 칸에 머문다', async ({ page }) => {
   test.setTimeout(900_000);
-  const id = await project('마지막 후보의 실패', true);
+  const id = await project('마지막 후보의 실패 (여러 후보)', true);
   const { default: first } = await api<{ default: string }>(`/projects/${id}/training/catalogue`);
   test.skip(first !== 'frozen_resnet18', '첫 후보가 끝까지 학습하려면 빠른 분류의 파일이 필요하다');
   // 마지막 후보가 실패하고 자동 학습 전체가 끝나기까지는 잠깐이다. 그 사이의 진짜 응답을 볼 때까지 붙든다.
@@ -262,7 +267,17 @@ test('자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 
     600_000,
   );
   expect(ended.state).toBe('done');
-  expect(ended.candidates).toHaveLength(2);
+  // 첫 후보는 끝까지 학습했고 고른 모델이다. 마지막 후보가 정말 실패했으면 배운 것이 없다는 까닭으로만이다.
+  // 실패한 후보를 고르지 않는 규칙은 backend/tests/test_search_after_a_failed_candidate.py가 정해진 답으로 본다.
+  const [one, two, ...more] = ended.candidates;
+  expect(more).toEqual([]);
+  expect(one!.state).toBe('done');
+  expect(['done', 'failed']).toContain(two!.state);
+  if (two!.state === 'failed') {
+    expect(two!.failure!.code).toBe('nothing_learned');
+    expect(ended.selectedModelId).toBe(one!.jobId);
+  }
+  expect([one!.jobId, two!.jobId]).toContain(ended.selectedModelId);
   const now = page.locator('ol.steps > li.now');
   await expect(now).toContainText(progress.selecting);
   // 붙든 동안 여러 번 다시 읽어도 앞 칸으로 돌아가지 않는다.
@@ -275,9 +290,7 @@ test('자동 학습의 마지막 후보가 실패해도 단계 목록은 검증 
   await expect(page).toHaveURL(/\/result$/, { timeout: 60_000 });
 });
 
-test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 모든 후보가 모델로 끝난다', async ({
-  page,
-}) => {
+test('샘플은 사전 학습 파일이 있든 없든 자동 학습이 모델로 끝난다', async ({ page }) => {
   test.setTimeout(900_000);
   // 샘플은 사용자마다 하나다. 다른 검사가 이미 학습해 두었으면 지우고 첫 학습부터 걷는다.
   const left = await api<{ id: string }>('/sample-project', {});
@@ -299,8 +312,19 @@ test('샘플은 사전 학습 파일이 있든 없든 자동 학습의 모든 �
   await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
   const { latestSearchId } = await api<{ latestSearchId: string }>(`/projects/${id}`);
   const search = await api<SearchJob>(`/projects/${id}/jobs/${latestSearchId}`);
-  expect(search.candidates.map((c) => c.state)).toEqual(fromNothing ? ['done'] : ['done', 'done']);
+  // 이 서버에는 빠른 분류의 파일만 있다. 다른 후보는 처음부터 시작하게 되어 계획에 없다 (R283).
+  expect(search.candidates.map((c) => c.state)).toEqual(['done']);
+  expect(search.singleReason).toBe(fromNothing ? 'from_nothing' : 'others_from_nothing');
   test.info().annotations.push({ type: 'sample', description: `${search.elapsedSeconds}s` });
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
   await capture(page, 'sample-result');
+  // 학습 뒤의 고급 학습 화면이 모델이 하나인 진짜 까닭을 말한다 (S479).
+  await page.goto(`/p/${id}/train/advanced/search`);
+  const why = page.getByText(
+    training.singleBaseline[fromNothing ? 'from_nothing' : 'others_from_nothing'],
+  );
+  await expect(why).toBeVisible({ timeout: 60_000 });
+  await why.scrollIntoViewIfNeeded();
+  await capture(page, 'sample-single');
+  await expect(page.getByText(training.singleBaseline.other)).toHaveCount(0);
 });

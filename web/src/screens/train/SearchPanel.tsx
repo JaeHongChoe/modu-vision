@@ -4,6 +4,7 @@ import {
   ApiError,
   isActiveSearch,
   waitingCandidate,
+  useCanAdminister,
   useCancelSearch,
   useCandidateEstimates,
   useSearch,
@@ -437,6 +438,7 @@ export function SearchProgress({
     job.candidates.flatMap((c) => (c.validation ? [c.validation] : [])),
   );
   const { completed, ratio } = searchProgress(job);
+  const admin = useCanAdminister();
   const soleResult = onlySelectedCandidate(job);
   const classification = task === 'kinds' || task === 'goodbad';
   const selectedNote =
@@ -476,7 +478,7 @@ export function SearchProgress({
       )}
       <p className="small">
         {active
-          ? M.searchRuns(job.runs, job.maxRuns)
+          ? M.searchRuns(job.runs, job.candidates.length)
           : M.searchCompleted(completed, job.candidates.length)}
       </p>
       {/* 전체 지난 시간·남은 시간: 서버가 끝난 후보의 실제 시간과 지금 후보의 진행으로 잰다 */}
@@ -494,7 +496,7 @@ export function SearchProgress({
           <WarningBox
             tone="warn"
             title={M.candidateFailedReason}
-            body={failureSentence(job.failure ?? { code: 'unknown', detail: job.error })}
+            body={failureSentence(job.failure ?? { code: 'unknown', detail: job.error }, admin)}
           />
           <FailureDetail detail={job.failure?.detail ?? job.error} />
         </div>
@@ -528,7 +530,7 @@ export function SearchProgress({
       {job.state === 'done' && (
         <p className="small muted">
           {job.automatic && !job.usedForSelection ? (
-            M.singleBaseline
+            M.singleBaseline[job.singleReason ?? 'other']
           ) : soleResult ? (
             M.noComparison
           ) : (

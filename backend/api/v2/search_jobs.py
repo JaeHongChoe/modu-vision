@@ -69,6 +69,7 @@ def view(project, jid, entry, history_seconds=None):
         split="val",
         usedForSelection=len(entry["candidates"]) > 1,
         automatic=entry.get("automatic", False),
+        singleReason=entry.get("singleReason"),
         splitDigest=entry.get("splitDigest"),
         models=[c["validation"] for c in shown if "validation" in c],
         elapsedSeconds=estimate["elapsedSeconds"],
@@ -138,7 +139,11 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
         if automatic:
             from . import automatic_training, training_options
             routes._finalize_imports(request, project)
-            candidates = automatic_training.candidates(request, project, budget) or [training_options.Advanced()]
+            candidates = automatic_training.candidates(request, project, budget)
+            # Only a plan that could be compared at all is short for this reason.
+            single = (automatic_training.single_reason(request, project, store.read_state(project))
+                      if len(candidates) == 1 else None)
+            candidates = candidates or [training_options.Advanced()]
         routes._refuse_while_busy(request, project, "후보 탐색")
         from backend.member_allowances import thread_slot
         with thread_slot() as wrap:
@@ -158,6 +163,8 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                     for c in candidates
                 ],
             )
+            if automatic and single:
+                entry["singleReason"] = single
             with photo_pages.connection(project) as db:
                 meta, _ = photo_pages.metadata(db)
             entry["policy"] = {
@@ -283,6 +290,15 @@ def _learned_nothing_text(project, row):
     return nothing_learned_text(recipe)
 
 
+def drop_unlearned(project, row):
+    """A compared candidate that told nothing apart fails, and so does its own training: the model list, a judgement
+    and the designation ask the training and not the search. Both are settled again after a restart in between."""
+    text = _learned_nothing_text(project, row)
+    row.update(state="failed", error=text)
+    with store.edit_job(project, row["jobId"]) as child:
+        child.update(learnedNothing=True, last_state="failed", error=text)
+
+
 def select(entry, project=None):
     """Choose among the candidates that told good photos and defects apart. One that did not is no choice, however few
     defects it missed: a model that rejects every photo misses none."""
@@ -290,9 +306,10 @@ def select(entry, project=None):
 
     useless = None
     for row in entry["candidates"]:
-        if row["state"] == "done" and row.get("validation") and learned_nothing(row["validation"]):
-            row.update(state="failed", error=_learned_nothing_text(project, row))
-            useless = useless or row["error"]
+        if row.get("validation") and learned_nothing(row["validation"]):
+            if row["state"] == "done":
+                drop_unlearned(project, row)
+            useless = useless or row.get("error")
     rows = [c for c in entry["candidates"]
             if c["state"] == "done" and c.get("validation") and not c["validation"].get("failed")]
     if not rows:
@@ -403,6 +420,8 @@ def run(request, project, jid, index=0):
                     row = entry["candidates"][index]
                     if evaluation_error is None:
                         row.update(state="done", validation=metrics, progress=progress)
+                        if learned_nothing(metrics):  # at once: the search may be stopped before it chooses
+                            drop_unlearned(project, row)
                     else:
                         row.update(state="failed", error=evaluation_error, progress=progress)
                     index += 1
@@ -546,7 +565,7 @@ def recover_project(directory, *, resume=False):
                         finish(entry, "stopped")
                     else:
                         try:
-                            select(entry, dict(models_dir=str(directory / "models")))
+                            select(entry, dict(project, models_dir=str(directory / "models")))
                         except (KeyError, ValueError):
                             finish(entry, "failed", RESTARTED)
                 elif stopping and entry["candidates"][index]["state"] == "queued":

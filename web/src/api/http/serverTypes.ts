@@ -19,6 +19,7 @@ import type {
   DesignationBlocker,
   DuplicateConflicts,
   LargePhotoEstimate,
+  SingleReason,
   TrainingFromNothing,
 } from '../types';
 import type { AlignmentVerdict, OrientedMetrics } from '../oriented';
@@ -122,6 +123,7 @@ export interface ServerEstimate {
   conflictingDuplicates?: DuplicateConflicts | null;
   designationBlocker?: DesignationBlocker | null;
   fromNothing?: TrainingFromNothing | null;
+  singleReason?: SingleReason | null;
   largePhotos?: LargePhotoEstimate | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;

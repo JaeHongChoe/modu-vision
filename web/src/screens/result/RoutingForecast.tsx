@@ -6,7 +6,7 @@ import { useRoutingForecast, type RoutingForecast } from '../../api/routingForec
 import { result2 } from '../../messages.result2';
 import { common } from '../../messages';
 import { classReview, routing as M } from '../../messages.routing';
-import { evidence as E, routingHold } from '../../messages.evidence';
+import { evidence as E, holdAdvice, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
 import { ForecastBasis } from '../operation/ForecastBasis';
 import { calibration as C } from '../../messages.calibration';
@@ -300,6 +300,10 @@ export function ForecastView({
       {holdNotice && (
         <p className="small">
           <strong>{holdNotice}</strong>
+          {/* 결과 확인에서는 근거 보기가 이 문장을 말한다 */}
+          {compact && f.holdReason && neverOpens(f.holdReason) && (
+            <> {holdAdvice(f.holdReason, f.remedy)}</>
+          )}
         </p>
       )}
       {unavailable && variant === 'dialog' && <p className="small">{E.field.deletedReview}</p>}

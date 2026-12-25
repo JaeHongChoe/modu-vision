@@ -2,13 +2,14 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { RoutingForecast } from '../src/api/routingForecast';
-import { evidence } from '../src/messages.evidence';
+import { inspection as inspectionText, train as trainText } from '../src/messages';
+import { evidence, holdAdvice } from '../src/messages.evidence';
 import { result2 } from '../src/messages.result2';
 import { rounds } from '../src/messages.rounds';
 import { trainingState } from '../src/messages.trainingState';
 import { weak } from '../src/messages.weak';
 import { png } from './images';
-import { api, seedDetection, untilWhileMoving, upload } from './site-helpers';
+import { api, call, seedDetection, untilWhileMoving, upload } from './site-helpers';
 
 /**
  * 사전 학습 파일이 없을 때와 사진이 적을 때 화면이 사실을 말하는지 진짜 백엔드로 두 화면 크기에서 본다 (R161·R198·R224·S360).
@@ -113,7 +114,10 @@ for (const labels of [
     const few = page.locator('.warn', { hasText: weak.fewPhotos.title });
     if (facts) {
       await expect(scratch).toContainText(rounds.scratch.cause[facts.reason]('빠른 분류'));
-      await expect(scratch).toContainText(rounds.scratch.result);
+      // 파일이 자동 합격까지 여는 것은 이름표 2개뿐이다 (S478).
+      await expect(scratch).toContainText(
+        labels.length > 2 ? rounds.scratch.resultAnyway.labels : rounds.scratch.result,
+      );
       await expect(scratch).toContainText(rounds.scratch.strength(facts.rounds));
       await expect(few).toHaveCount(0);
       await expect(page.getByText('학습 방식')).toHaveCount(0);
@@ -123,7 +127,9 @@ for (const labels of [
       const said = await few.textContent();
       expect(labels.filter((l) => said?.includes(weak.fewPhotos.body(l, 24)))).toHaveLength(1);
       await expect(scratch).toHaveCount(0);
-      await expect(page.getByText('학습 방식')).toHaveCount(1);
+      // 이 서버에는 다른 후보의 파일이 없어 모델은 하나다. 강도 대신 까닭을 말한다 (R283).
+      await expect(page.getByText('학습 방식')).toHaveCount(0);
+      await expect(page.getByText(trainText.onlyDefault.strength)).toBeVisible();
       await atBothSizes(page, `start-${labels.length}-few`, few);
     }
     await expect(start).toBeEnabled();
@@ -206,6 +212,74 @@ async function heldBy(page: Page, id: string, model: string, reason: string) {
   await expect(main.getByRole('button', { name: '불량 사진 추가' })).toHaveCount(0);
   const said = main.getByText(evidence.summary.held[reason]!).first();
   if (await said.isVisible()) await atBothSizes(page, `held-${reason}-why`, said);
+  const advice = holdAdvice(reason, forecast.remedy);
+  await page.getByRole('button', { name: evidence.details }).first().click();
+  await atBothSizes(page, `held-${reason}-advice`, main.getByText(advice).first());
+  await sameAnswerElsewhere(page, id, model, reason, advice);
+}
+
+/** 재검의 이유, 운영 모델 지정 창, 보고서 첫 쪽이 결과 화면과 같은 답을 한다 (S478). */
+async function sameAnswerElsewhere(
+  page: Page,
+  id: string,
+  model: string,
+  reason: string,
+  advice: string,
+) {
+  await page.goto(`/p/${id}/operate/model`);
+  await page.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText(evidence.summary.held[reason]!, { timeout: 60_000 });
+  await atBothSizes(page, `designate-${reason}`, dialog);
+  await dialog.getByText(result2.designate.details, { exact: true }).click();
+  await atBothSizes(page, `designate-${reason}-advice`, dialog.getByText(advice).first());
+  await expect(dialog).not.toContainText('30장');
+
+  await api(`/projects/${id}/models/${model}/active`, { reason: '보류 이유 확인' }, 'PUT');
+  const form = new FormData();
+  const [r, g, b] = COLOURS['양품']!;
+  for (const i of [1, 2, 3])
+    form.append(
+      'files',
+      new Blob([new Uint8Array(png(64, (x) => [r + i, g, b + (x === i ? 9 : 0)]))]),
+      `입고-${i}.png`,
+    );
+  const run = await call<{ id: string }>(`/projects/${id}/models/${model}/inspections/upload`, {
+    method: 'POST',
+    body: form,
+  });
+  const inspection = `/projects/${id}/inspections/${run.body.id}`;
+  await expect
+    .poll(async () => (await api<{ state: string }>(inspection)).state, { timeout: 180_000 })
+    .toMatch(/completed|needs_review/);
+  const { items } = await api<{ items: { name: string; passHoldReason: string | null }[] }>(
+    `${inspection}/photos`,
+  );
+  // 모델이 양품으로 본 사진만 이 이유를 가진다. 짧은 학습은 모두 불량으로 볼 수도 있다.
+  const held = items.find((p) => p.passHoldReason === reason);
+  test.info().annotations.push({ type: 'held-photo', description: String(held?.name) });
+  if (held) {
+    await page.goto(`/p/${id}/operate/inspect/${run.body.id}`);
+    await page.getByText(held.name, { exact: true }).first().click();
+    const why = page.getByText(inspectionText.reasons[reason]!).first();
+    await atBothSizes(page, `photo-${reason}`, why);
+    await expect(page.getByText(inspectionText.reasons.pass_candidate_held!)).toHaveCount(0);
+  }
+
+  const made = await call<{ id: string }>(`/projects/${id}/models/${model}/reports`, {
+    method: 'POST',
+  });
+  const report = `/projects/${id}/report-jobs/${made.body.id}`;
+  await expect
+    .poll(async () => (await api<{ state: string }>(report)).state, { timeout: 120_000 })
+    .toBe('completed');
+  await page.setContent(String((await call<string>(`${report}/html`)).body));
+  const cover = page.locator('section.cover');
+  await expect(cover).toContainText('보류 사유');
+  await expect(cover).not.toContainText('30장');
+  await expect(cover).not.toContainText('충족 정도');
+  await expect(cover.locator('figure')).toHaveCount(1);
+  await atBothSizes(page, `report-${reason}`, cover.getByText('보류 사유'));
 }
 
 test('이름표가 셋인 모델의 결과 화면은 보류의 까닭으로 이름표 수를 말한다', async ({ page }) => {

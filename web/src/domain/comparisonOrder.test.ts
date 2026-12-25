@@ -154,8 +154,16 @@ describe('남길 회차가 없는 학습', () => {
     const next = `${before && constant(before)}${photos}`;
     const failure = { code: 'nothing_learned' as const, detail: `${reason} ${next}` };
     expect(failureReason(failure)).toBe(reason);
-    expect(learnedNothingNext(failure)).toBe(next);
-    expect(failureSentence(failure)).toBe(failure.detail);
+    expect(learnedNothingNext(failure, false)).toBe(next);
+    expect(failureSentence(failure, false)).toBe(failure.detail);
+    // 관리자에게는 요청하라고 하지 않는다. 시작 전 안내와 같은 말로 설치하라고 한다 (S484).
+    const forAdmin = learnedNothingNext(failure, true)!;
+    expect(forAdmin).not.toContain('관리자');
+    expect(forAdmin.includes(rounds.scratch.ask.file_missing.admin)).toBe(
+      before === 'ASK_FOR_FILE',
+    );
+    expect(next.includes(rounds.scratch.ask.file_missing.member)).toBe(before === 'ASK_FOR_FILE');
+    if (before !== 'ASK_FOR_FILE') expect(forAdmin).toBe(next);
     // 할 일이 고급 학습을 가리키면 첫 모델이 없어도 그 입구가 보인다.
     expect(next.includes(rounds.failure.place)).toBe(place);
     // 파일 없이 시작하면 강도가 하나뿐이다 (R161).
@@ -163,8 +171,8 @@ describe('남길 회차가 없는 학습', () => {
   });
 
   it('할 일이 오지 않으면 기본 할 일을 보이고, 다른 실패에는 붙이지 않는다', () => {
-    expect(learnedNothingNext({ code: 'nothing_learned', detail: null })).toBe(photos);
-    expect(learnedNothingNext({ code: 'disk_full', detail: null })).toBeNull();
+    expect(learnedNothingNext({ code: 'nothing_learned', detail: null }, false)).toBe(photos);
+    expect(learnedNothingNext({ code: 'disk_full', detail: null }, false)).toBeNull();
     // 파일이 있는데 사람이 껐으면 관리자에게 보내지 않는다 (S360).
     expect(constant('SWITCH_ON')).not.toContain('관리자');
   });

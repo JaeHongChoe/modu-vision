@@ -1,6 +1,7 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
 import type { ModelTiming, TrainingFailure } from './generated';
+import type { SingleReason } from './types';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
 
@@ -297,6 +298,8 @@ export interface SearchJob {
   failure?: TrainingFailure | null;
   /** 순위는 항상 검증 사진으로만 정한다 */
   usedForSelection: boolean;
+  /** 자동 학습의 후보가 하나뿐인 까닭 (분류). 이전 기록과 다른 까닭에는 없다. */
+  singleReason?: SingleReason | null;
   /** 시작부터 지금(끝났으면 끝날 때)까지 */
   elapsedSeconds?: number | null;
   timeEstimate?: SearchTimeEstimate | null;

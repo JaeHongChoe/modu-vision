@@ -52,7 +52,7 @@ from . import folder_facts
 from .verdict import project_normal_classes
 from . import display_names
 from . import inspection_region, line_stops
-from .decision_reasons import reason_message
+from .decision_reasons import never_opens, reason_message
 
 router = APIRouter(prefix="/projects/{project_id}")
 _guard = threading.RLock()
@@ -1851,6 +1851,10 @@ def policy_view(project, model_id, state):
     criterion = designation.pass_criterion(current_state, model_id, designation.stored_pass_facts(project, state, model_id))
     if "fieldConfig" in field_policy:
         field_policy["fieldConfig"]["storedPassFacts"] = criterion["facts"]
+    from .verdict import NO_CUTOFF_FAMILY
+    if (facts or {}).get("reason") in NO_CUTOFF_FAMILY:
+        # What a held pass candidate of this run is told (decision_reasons), and the first page of its report.
+        field_policy.update(noCutoffReason=facts["reason"], cutoffRemedy=facts.get("remedy"))
     if state.get("normalLabelRequired"):
         suspended = True
         field_policy.pop("fieldConfig", None)
@@ -2328,13 +2332,14 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
     ``asked_for``: the list of what waits for a second person was asked for; its photos keep that sign.
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
     hidden = {item["id"] for item in items if item.pop("opinionHidden", False)}
+    hidden_policy = json.loads(db.execute("select spec from run").fetchone()[0]).get("policy") if hidden else None
     for item in items:
         if item["id"] not in hidden:
             continue
         if item["decision"] == "OK":
             code = item.get("reason") or item.get("processingError")   # the model's, as ``inspection_reason`` gives it
             item.update(decision=None, verdict="REVIEW", undoRecords=None, reasonCode=code,
-                        reasonMessage=reason_message(code, item.get("fieldAssignment")) if code else None)
+                        reasonMessage=reason_message(code, item.get("fieldAssignment"), dict(item, policy=hidden_policy)) if code else None)
             item.pop("settledPassAsks", None)   # an ordinary re-check, whose buttons they have
         if not asked_for:
             item.pop("secondCheck")
@@ -2618,8 +2623,9 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
     returned = details.get("returnedFor") if details.get("needsReview") and code == "changed_evidence" else None
     if returned and details.get("saidPass"):
         item["saidPass"] = True   # for ``current_verdicts``, which takes it out again
-    return dict(item, reasonCode=code, returnedFor=returned,
-                reasonMessage=reason_message(returned or code, item.get("fieldAssignment")) if code else None, needsReview=details.get("needsReview", False), decisionSourceRun=details.get("sourceRun"),
+    judged = dict(item, policy=spec.get("policy"))
+    return dict(item, reasonCode=code, returnedFor=returned, passHoldReason=never_opens(item.get("reason"), judged),
+                reasonMessage=reason_message(returned or code, item.get("fieldAssignment"), judged) if code else None, needsReview=details.get("needsReview", False), decisionSourceRun=details.get("sourceRun"),
                 decisionSourcePhotoId=details.get("sourcePhotoId") if details.get("sourceRun") else None,
                 previousDecision=details.get("previousDecision") if details.get("needsReview") else None,
                 disputedDecision=details.get("disputedDecision") if details.get("needsReview") else None,
@@ -3320,7 +3326,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                 if row["model_issue"] and not blocked and item.get("decision"):
                     item["reason"] = reason_message("legacy_model_reviewed")
                 elif item.get("reason"):
-                    item["reason"] = reason_message(item["reason"], item.get("fieldAssignment"))
+                    item["reason"] = reason_message(item["reason"], item.get("fieldAssignment"),
+                                                    dict(item, policy=spec.get("policy")))
                 item["reviewedAt"] = local_timestamp(item.get("reviewedAt"), zone)
                 cells = [item.get(k) for k in columns] + [current, hold_reason]
                 if not sorting:

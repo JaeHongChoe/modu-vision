@@ -51,6 +51,13 @@ def run(server, monkeypatch, *ends, automatic=True):  # noqa: F811
     monkeypatch.setattr("backend.api.v2.training_options.compare", compare)
     search_jobs.run(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())), project, jid)
     entry = store.job_entry(project, jid)
+    for row in entry["candidates"]:
+        # A dropped candidate has failed as a training as well: every door asks the training, not the search (R284).
+        child = store.job_entry(project, row["jobId"]) if row["jobId"] else {}
+        dropped = bool(row.get("validation") and row["state"] == "failed")
+        assert child.get("learnedNothing", False) is dropped
+        if dropped:
+            assert (child["last_state"], child["error"]) == ("failed", row["error"])
     chosen = entry.get("selectedModelId")
     return entry, started, started.index(chosen) if chosen else None
 
@@ -74,6 +81,21 @@ def test_an_automatic_search_chooses_among_the_candidates_that_learned(server, m
     for row in entry["candidates"]:
         if row["state"] == "failed" and row.get("validation"):
             assert row["error"] == SENTENCE
+
+
+def test_a_candidate_is_dropped_before_the_search_chooses(server, monkeypatch):  # noqa: F811
+    """A person may stop the search between two candidates: the one that learned nothing is no model then either."""
+    kept, seen = search_jobs.save, []
+
+    def save(project, jid, entry):
+        kept(project, jid, entry)
+        first = entry["candidates"][0]
+        if first.get("validation"):
+            seen.append((entry["last_state"], first["state"], store.job_entry(project, first["jobId"])["last_state"]))
+
+    monkeypatch.setattr(search_jobs, "save", save)
+    run(server, monkeypatch, metrics(0, 18), metrics(2, 3))
+    assert seen[0] == ("running", "failed", "failed")
 
 
 @pytest.mark.parametrize("ends", [(NOTHING, NOTHING), (metrics(0, 18), metrics(9, 2)), (NOTHING, metrics(0, 18))])
@@ -117,3 +139,41 @@ def test_the_winner_without_its_baseline_misses_the_fewest_defects():
     assert winner(rows) is rows[0]                    # with the first candidate as baseline, no trade-off
     assert winner(rows, baseline=False) is rows[2]
     assert winner(rows[:1], baseline=False) is rows[0]
+
+
+def test_a_threshold_of_the_project_can_drop_what_the_training_kept(monkeypatch, tmp_path):
+    """The check at the end of a training uses the model's own threshold, the comparison the one set for the project."""
+    from PIL import Image
+
+    from backend.api.v2 import model_manifests, model_timing, routes, training_options
+    from backend.engine import patch_runtime
+    from backend.engine.training_rounds import tells_nothing
+
+    boxes = [dict(cls="pit", x=1, y=1, w=9, h=9)]
+    photos = {pid: dict(name=pid, split="val", sha256=pid, label=None, boxes=found)
+              for pid, found in dict(a=boxes, b=boxes, c=[], d=[]).items()}
+    image = tmp_path / "a.png"
+    Image.new("RGB", (64, 64)).save(image)
+    monkeypatch.setattr(model_manifests, "object_path", lambda *_: image)
+    monkeypatch.setattr(model_timing, "record_comparison", lambda *args: {"medianMs": 1})
+    monkeypatch.setattr(patch_runtime, "load", lambda *_: object())
+    names = iter([])
+
+    def predict(request, project, model, content, name, *args, policy_state, **kwargs):
+        threshold = policy_state.get("review_threshold") or .5
+        found = [dict(box, confidence=.7) for box in photos[next(names)]["boxes"] if threshold <= .7]
+        return dict(verdict="NG" if found else "OK", boxes=found, threshold=threshold)
+
+    monkeypatch.setattr(routes, "_predict", predict)
+    project = dict(task="detection", project_dir=tmp_path, models_dir=tmp_path)
+
+    def compared(threshold):
+        nonlocal names
+        names = iter(photos)
+        state = dict(photos=photos, jobs={"m": {}}, review_threshold=threshold)
+        return training_options._score(None, project, ["m"], "val", state, ranking_candidates=True)["models"][0]
+
+    # What finished_model.counts sees of this model: both defects found, both good photos clean.
+    assert not tells_nothing(dict(defects=2, goods=2, missed=0, rejected=0, placed=True))
+    assert not search_jobs.learned_nothing(compared(None))
+    assert search_jobs.learned_nothing(compared(.95))

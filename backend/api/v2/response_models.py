@@ -398,6 +398,8 @@ class TrainingEstimateResponse(Extensible):
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     trainingDevice: TrainingDeviceState | None = None
     fromNothing: TrainingFromNothing | None = None
+    singleReason: Literal["from_nothing", "others_from_nothing"] | None = None
+    """Why an automatic training of this classification trains one model at every strength."""
     estimatedSeconds: float | None
     basis: dict | None
     measuredTimes: dict[str, ModelTiming] | None = None
@@ -579,6 +581,8 @@ class OperatingEvidence(BaseModel):
     modelId: str
     status: Literal["no_evidence", "held", "open", "manager_release", "unverified_pass"]
     reason: str | None
+    remedy: Literal["fast_classifier"] | None = None
+    """What would open the pass of a model that never derives a cutoff; null where no other training would."""
     missRateTarget: float
     independentDefects: int | None = None
     independentMisses: int | None = None

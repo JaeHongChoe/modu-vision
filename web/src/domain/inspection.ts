@@ -305,12 +305,15 @@ export function reviewReason({
   fieldAssignment,
   decision,
   needsReview,
+  passHoldReason,
 }: InspectionRow) {
   if (fieldAssignment?.percent === 100) {
     if (reason === 'reject_sample') return evidence.audit.rejectAll;
     if (reason === 'audit_sample') return evidence.audit.all;
   }
   if (reason === 'legacy_model_inputs' && decision && !needsReview) return M.withdrawnReviewed;
+  // 합격 기준을 정하지 못하는 모델이 양품으로 본 사진: 근거나 확신도가 모자란다고 말하지 않는다 (S478).
+  if (passHoldReason) return M.reasons[passHoldReason];
   if (reason && Object.hasOwn(M.reasons, reason)) return M.reasons[reason];
   if (reason && reasonCode === reason && reasonMessage?.trim()) return reasonMessage;
   return M.reasonUnknown;

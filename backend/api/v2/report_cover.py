@@ -38,6 +38,11 @@ HELD_REASONS = {
     "drift_hold": "최근 사진이 평가 사진과 달라져 변화 감지가 자동 합격을 보류했습니다.",
     "model_not_designated": "운영 모델이 아닙니다.",
 }
+# A model that never derives a pass cutoff: what would open the pass, by ``classification_gate.cutoff_remedy``.
+CUTOFF_REMEDY = {
+    "fast_classifier": "자동 합격을 열려면 ‘빠른 분류’ 모델로 다시 학습하십시오.",
+    None: "사진을 늘려도 자동 합격은 열리지 않습니다.",
+}
 MODEL_CHART = "정답별 운영 판정 구성 · 표본 확인 전"
 MODEL_DECISION = "운영 판정 (표본 확인 전)"
 MODEL_SCOPE = "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다."
@@ -479,9 +484,17 @@ def thresholds(policy, task=None):
     return " · ".join(parts) or "기록 없음"
 
 
-def stored_line(criterion):
+def never_opens(reason, remedy):
+    """The held reason with what would open the pass, or None for every reason that evidence can clear."""
+    from .verdict import NO_CUTOFF_FAMILY
+    return f"{HELD_REASONS[reason]} {CUTOFF_REMEDY[remedy]}" if reason in NO_CUTOFF_FAMILY else None
+
+
+def stored_line(criterion, *, counted=True):
+    """``counted``: the needed number of defects stands beside the measured one. No number opens the pass of a model
+    without a cutoff."""
     facts = (criterion or {}).get("facts")
-    minimum = (criterion or {}).get("minimumDefects")
+    minimum = (criterion or {}).get("minimumDefects") if counted else None
     if not facts:
         return "자동 합격 기준에 쓸 평가 기록이 없습니다."
     need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""
@@ -910,14 +923,15 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     evidence = result.get("operatingEvidence") or {}
     criterion = policy.get("passCriterion") or evidence.get("passCriterion")
     status, reason = model_status(policy, evidence, active)
+    closed = never_opens(evidence.get("reason") or policy.get("fieldReason"), evidence.get("remedy"))
     basis = []
     if criterion and active:
         basis.append(["적용 규칙", RULE_LABELS.get(criterion.get("rule"), "기록 없음")])
     reevaluated = bool(entry.get("evaluations") or policy.get("regionEvaluation")) and not (criterion or {}).get("facts")
     stored = ("다시 평가한 결과만으로는 현재 영역의 자동 합격 기준을 충족할 수 없습니다."
-              if reevaluated else stored_line(criterion))
+              if reevaluated else stored_line(criterion, counted=not closed))
     basis.append(["저장 평가", stored])
-    if evidence.get("independentDefects") is not None:
+    if evidence.get("independentDefects") is not None and not closed:
         target = evidence.get("missRateTarget")
         if evidence["independentDefects"] == 0:
             line = "확인한 불량 부품 0개 · 놓친 불량 미측정"
@@ -934,9 +948,10 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
             line += f" · 놓칠 수 있는 비율의 상한(95% 신뢰수준) {upper:.1f}%"
         basis.append(["현장 확인", line])
     if status == "held":
-        why = reason or held_reason(evidence.get("reason") or policy.get("fieldReason"),
-                                    evidence.get("reentryEvidence") or policy.get("reentryEvidence")) or (
-            "저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다.")
+        why = (" ".join(filter(None, (reason, closed)))
+               or held_reason(evidence.get("reason") or policy.get("fieldReason"),
+                              evidence.get("reentryEvidence") or policy.get("reentryEvidence"))
+               or ("저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다."))
         basis.append(["보류 사유", why])
     basis.extend(exception_rows(policy, criterion if active else None, person))
     bars = [verdict_bar("양품 사진", [r["verdict"] for r in goods], False),
@@ -973,7 +988,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     status_line = "비운영 검사 · 현장 판정 아님 — 운영 모델로 지정할 수 없습니다." if trial else status_text(status)
     return Cover(title=title, document=document, generated=generated, kpis=scoped_kpis(kpis, policy),
                  facts=facts, trial=trial, basis_status=status_line, basis=basis,
-                 charts=[first, evidence_chart(criterion, evidence, reevaluated=reevaluated)],
+                 charts=[first] if closed else [first, evidence_chart(criterion, evidence, reevaluated=reevaluated)],
                  notes=notes, tone=basis_tone(status))
 
 
@@ -1060,8 +1075,11 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     basis = [["적용 시점", when + " 자동 합격과 표본 확인에는 각 사진을 판정할 당시의 설정을 적용합니다."]]
     if criterion:
         basis.append(["적용 규칙", RULE_LABELS.get(criterion.get("rule"), "기록 없음")])
-    basis.append(["저장 평가", stored_line(criterion)])
-    if policy.get("verified") is not None or policy.get("fieldReason"):
+    closed = never_opens(policy.get("noCutoffReason"), policy.get("cutoffRemedy"))
+    basis.append(["저장 평가", stored_line(criterion, counted=not closed)])
+    if closed:
+        basis.append(["보류 사유", closed])
+    elif policy.get("verified") is not None or policy.get("fieldReason"):
         basis.append(["현장 확인", "불량을 놓치는 비율 목표 충족" if policy.get("verified") else
                       (held_reason(policy.get("fieldReason"), policy.get("reentryEvidence")) or "불량을 놓치는 비율 목표 미충족")])
     if policy.get("missRateTarget") is not None:

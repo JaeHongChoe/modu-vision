@@ -108,7 +108,30 @@ SAMPLE_UNREADABLE = ("판정 기록에서 이 사진의 현장 확인 대상 구
                      "다른 사람의 확인으로는 풀리지 않으므로 사진을 다시 판정해야 합니다.")
 
 
-def reason_message(code, assignment=None):
+# A photo the model called good, by a model that never derives a pass cutoff (verdict.NO_CUTOFF_FAMILY). The code of the
+# record stays: every rule about held passes reads it. Only the sentence must not promise a pass that never comes, nor
+# blame the confidence: such a model has no cutoff, so its threshold is 100% and only a rounded 1.0 reaches it.
+NEVER_OPENS = {
+    "trained_from_nothing": "사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.",
+    "model_without_pass_cutoff": "합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.",
+    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.",
+}
+
+
+def never_opens(code, judged):
+    """The reason of the model behind a photo it called good, or None. ``judged`` has the ``policy`` the photo was judged
+    under and the ``prediction``."""
+    policy = (judged or {}).get("policy") or {}
+    good = policy.get("normalLabel")
+    if code != "pass_candidate_held" and not (code == "low_confidence" and good and judged.get("prediction") == good):
+        return None
+    reason = policy.get("noCutoffReason")
+    return reason if reason in NEVER_OPENS else None
+
+
+def reason_message(code, assignment=None, judged=None):
+    if reason := never_opens(code, judged):
+        return NEVER_OPENS[reason]
     # Use the draw recorded for this photo, even if today's settings differ.
     if isinstance(assignment, dict) and assignment.get("percent") == 100:
         if code == "reject_sample":
@@ -118,7 +141,7 @@ def reason_message(code, assignment=None):
     return MESSAGES.get(code, "서버가 알려 준 이유 코드입니다.")
 
 
-def reason_details(codes, assignment=None):
+def reason_details(codes, assignment=None, judged=None):
     """``changed_evidence`` says that the record waits again; the code beside it says why, and is the one shown."""
     codes = [code for code in codes if code != "changed_evidence"] or codes
-    return [dict(code=code, message=reason_message(code, assignment)) for code in codes]
+    return [dict(code=code, message=reason_message(code, assignment, judged)) for code in codes]

@@ -133,7 +133,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
 }) => {
   test.setTimeout(1_500_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '보정 방법 대조',
+    name: '보정 방법 대조 (여러 후보)',
     task: 'classification',
     variant: 'goodbad',
   });

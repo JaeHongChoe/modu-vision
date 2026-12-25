@@ -247,7 +247,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
             db, record.get("fieldAssignment"), record.get("modelId"))}
         rules |= {rule for rule, in db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],))}
         db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
-    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
+    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"), item)
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
                          (item["decisionId"],)).fetchone()
@@ -1321,7 +1321,7 @@ def _held_now(row, stop):
     if stop:
         pass_stops.put(row, stop)
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
-    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
+    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"), row)
     return row
 
 

@@ -113,6 +113,7 @@ def test_the_sample_recipe_fills_in_only_what_nobody_chose(tmp_path, monkeypatch
 @pytest.mark.parametrize("feature_model", [True, False], ids=["with the feature model", "without the feature model"])
 @pytest.mark.parametrize("budget", [1, 2], ids=["one training", "automatic"])
 def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, record_property, feature_model, budget):
+    from backend.api.v2 import automatic_training
     from backend.api.v2.training_options import frozen_available
 
     if not feature_model:
@@ -120,6 +121,10 @@ def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, 
         assert not frozen_available()
     elif not frozen_available():
         pytest.skip("The feature model's file is not on this machine")
+    # The plan of a server that has the file of the other candidates as well (R283 leaves them out without it).
+    ask = automatic_training.from_nothing
+    monkeypatch.setattr(automatic_training, "from_nothing", lambda request, project, state, plan=None:
+                        plan is None and ask(request, project, state))
     app, client = team
     app.state.core.state.v2_training_profile = "product"
     app.state.core.state.device_preference = "cpu"

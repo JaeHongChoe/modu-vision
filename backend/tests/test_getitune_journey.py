@@ -58,6 +58,15 @@ def live_daemon(tmp_path, *, setup=None):
                 child.wait(timeout=60)
 
 
+# ``setup`` of live_daemon for journeys that need several candidates: the plan of a server that also has the file of the
+# EfficientNet model. This one does not, so those candidates start from nothing and train their one length.
+EVERY_CANDIDATE = """
+from backend.api.v2 import automatic_training as _plan
+_ask = _plan.from_nothing
+_plan.from_nothing = lambda request, project, state, plan=None: plan is None and _ask(request, project, state)
+"""
+
+
 # Loaded by the training child only, as in test_acceptance_gpu_loss.py.
 KEEP_UNLEARNED = """
 import os

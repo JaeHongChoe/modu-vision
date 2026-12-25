@@ -115,14 +115,21 @@ export function LargePhotoNote({ estimate }: { estimate: LargePhotoEstimate }) {
  * 사전 학습 파일 없이 처음부터 시작하는 분류 학습: 없는 파일과 결과의 한계, 할 일, 학습 강도를 고르지 않는 까닭.
  * 시작 단추 바로 위에 놓인다.
  */
-export function ScratchNote({ facts }: { facts: TrainingFromNothing }) {
+export function ScratchNote({ facts, labels }: { facts: TrainingFromNothing; labels: number }) {
   const admin = useCanAdminister();
   const S = R.scratch;
+  // 파일 설치가 자동 합격까지 열 수 있는 것은 이름표 2개의 빠른 분류뿐이다.
+  const result =
+    labels > 2
+      ? S.resultAnyway.labels
+      : facts.model === 'frozen_resnet18'
+        ? S.result
+        : S.resultAnyway.model;
   return (
     <div className="warn" role="status" data-testid="scratch-note">
       <b>{S.title}</b>
       <p>
-        {S.cause[facts.reason](modelName(facts.model).primary)} {S.result}{' '}
+        {S.cause[facts.reason](modelName(facts.model).primary)} {result}{' '}
         {S.ask[facts.reason][admin ? 'admin' : 'member']}
       </p>
       <p className="small">{S.strength(facts.rounds)}</p>

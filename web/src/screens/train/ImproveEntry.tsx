@@ -15,7 +15,7 @@ export function ImproveEntry({ project }: { project: Project }) {
   const navigate = useNavigate();
   const trained = hasTrainedModel(project);
   const installFirst = Boolean(
-    learnedNothingNext(project.lastTraining?.failure)?.includes(rounds.failure.place),
+    learnedNothingNext(project.lastTraining?.failure, false)?.includes(rounds.failure.place),
   );
   if (!trained && !installFirst) return null;
   return (

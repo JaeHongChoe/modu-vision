@@ -28,6 +28,7 @@ import { Fold } from '../../components/Fold';
 import { region } from '../../messages.region';
 import { evidence, routingHold } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
+import { neverOpens } from '../../domain/nextStep';
 import { result2 } from '../../messages.result2';
 import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
@@ -731,8 +732,12 @@ function Body({
               {holdNotice
                 ? M.dialog.passStopped
                 : overview.passCriterion[preview.passCriterion.rule]}
-              <br />
-              {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+              {!neverOpens(holdReason) && (
+                <>
+                  <br />
+                  {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+                </>
+              )}
               {preview.passCriterion.reason &&
                 ` ${overview.passCriterion.reason}: ${preview.passCriterion.reason}`}
             </p>

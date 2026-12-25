@@ -5,7 +5,9 @@ training page gave 5 and 25 rounds; on 20 to 32 photos of each kind 25 rounds ar
 such trainings ended without a model. With at least 100 steps none of 48 did
 (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 11). So a training from nothing has one length,
 whatever strength arrives. A model being left does not make it a usable model: 5 of those 48 met the measure.
-Measured on a GPU with 16 photos a step. On a processor (8 photos a step) the same number of steps holds unmeasured.
+Those were trainings on a GPU with 16 photos a step. With the length this file gives, 0 of 24 trainings on a GPU and
+0 of 12 on a processor (8 photos a step) ended without a model (section 23). Do not lower the 100: none of those 36
+had a usable round by 50 steps, 19 had none by 75, and in the 14 of exactly 100 steps the first came at 60 to 90.
 """
 from math import ceil
 import os

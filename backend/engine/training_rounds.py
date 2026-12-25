@@ -20,8 +20,9 @@ REASON = "학습하지 못했습니다. 검증 사진에서 양품과 불량을 
 PHOTOS = "이름표를 확인하고 양품과 불량의 차이가 분명한 사진을 늘려 다시 학습하십시오."
 # Detection and segmentation learn from places drawn by a person, not from the label of a photo.
 PLACES = "불량 위치가 정확히 표시되어 있는지 확인하고 불량이 잘 보이는 사진을 늘려 다시 학습하십시오."
+# For a reader who is no administrator. The page says it to an administrator in the words of its start notice.
 ASK_FOR_FILE = (
-    "이 학습은 사전 학습 파일 없이 진행했습니다. 먼저 관리자에게 파일 설치를 요청하십시오. "
+    "이 학습은 사전 학습 파일 없이 진행했습니다. 먼저 관리자에게 이 파일의 설치를 요청하십시오. "
     "관리자는 ‘고급 학습’의 모델 목록에서 설치 상태를 확인할 수 있습니다. 그다음 ")
 SWITCH_ON = (
     "사전 학습 가중치를 쓰지 않도록 선택한 학습입니다. 고급 학습에서 사전 학습 가중치를 켜고 다시 학습하십시오. "

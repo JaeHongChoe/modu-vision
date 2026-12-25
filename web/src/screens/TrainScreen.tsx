@@ -236,7 +236,9 @@ function GenericTrainScreen() {
   // 다시 학습 안내와 실제 요청이 같은 후보 수를 사용한다.
   // 사전 학습 파일 없이 시작하는 분류 학습은 길이가 하나뿐이다. 강도를 고르지 않고, 서버가 후보 하나로 접수한다.
   const scratch = plan.data?.fromNothing;
-  const maxRuns = scratch ? 2 : speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
+  // 다른 후보만 처음부터 시작하게 되는 서버에서도 후보는 기본 모델 하나다.
+  const onlyDefault = !scratch && Boolean(plan.data?.singleReason);
+  const maxRuns = scratch || onlyDefault ? 2 : speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
   // 운영에 지정할 수 없는 모델이 되는 시작은 확인한 뒤에만 보낸다 (서버도 확인이 없으면 거절한다).
   const blocker = plan.data?.designationBlocker;
   const confirmations = blocker && confirmed ? { confirmations: [blocker.code] } : {};
@@ -350,7 +352,7 @@ function GenericTrainScreen() {
         </div>
       )}
       {smallStudy}
-      {scratch && <ScratchNote facts={scratch} />}
+      {scratch && <ScratchNote facts={scratch} labels={plan.data!.classCount} />}
       {/* 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다 */}
       {plan.data && !scratch && fewest && (
         <WarningBox
@@ -402,10 +404,14 @@ function GenericTrainScreen() {
       {settings === 'search' ? M.checkSearch : M.checkAdvanced}
     </Button>
   );
-  const newTraining = scratch ? RO.scratch.start : M.newTraining(speed);
+  const newTraining = scratch || onlyDefault ? RO.scratch.start : M.newTraining(speed);
   const retrainPlan = (
     <p id="retrain-plan" className="small">
-      {scratch ? RO.scratch.again(scratch.rounds) : M.retrainPlan(speed, maxRuns)}
+      {scratch
+        ? RO.scratch.again(scratch.rounds)
+        : onlyDefault
+          ? M.onlyDefault.again
+          : M.retrainPlan(speed, maxRuns)}
     </p>
   );
   const retryActions = (integrity = false) => (
@@ -480,15 +486,19 @@ function GenericTrainScreen() {
             <span>{A.testGood}</span>
           </div>
         )}
-        {(scratch || speed === '빠르게') && caps.trainingEstimate && estimatedSeconds != null && (
-          <div>
-            <b>{M.recapEstimateValue(estimatedSeconds)}</b>
-            <span>{anomaly || scratch ? M.recapEstimatePlain : M.recapEstimate(speed)}</span>
-            {plan.data.estimateRuns ? (
-              <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
-            ) : null}
-          </div>
-        )}
+        {(scratch || onlyDefault || speed === '빠르게') &&
+          caps.trainingEstimate &&
+          estimatedSeconds != null && (
+            <div>
+              <b>{M.recapEstimateValue(estimatedSeconds)}</b>
+              <span>
+                {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
+              </span>
+              {plan.data.estimateRuns ? (
+                <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
+              ) : null}
+            </div>
+          )}
       </div>
       <PendingLabelChecks counts={plan.data.labelChecks} onRefresh={() => void plan.refetch()} />
       {anomaly && split && (
@@ -525,7 +535,7 @@ function GenericTrainScreen() {
           <WarningBox
             tone="info"
             title={T.searchRunning}
-            body={T.searchBanner(searchJob.runs, searchJob.maxRuns)}
+            body={T.searchBanner(searchJob.runs, searchJob.candidates.length)}
           >
             <Button size="sm" onClick={() => navigate(`/p/${projectId}/train/advanced/search`)}>
               {T.searchBannerOpen}
@@ -905,8 +915,11 @@ function GenericTrainScreen() {
           {warning}
         </p>
       ))}
-      {scratch ? (
-        <p className="small muted">{hasModel ? M.moreSettings : M.firstSettings}</p>
+      {scratch || onlyDefault ? (
+        <p className="small muted">
+          {onlyDefault && `${M.onlyDefault.strength} `}
+          {hasModel ? M.moreSettings : M.firstSettings}
+        </p>
       ) : (
         <details className="adv">
           <summary>
