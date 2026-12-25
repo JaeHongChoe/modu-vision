@@ -721,7 +721,8 @@ def test_region_zero_for_another_normal_label_cannot_clear_approval(tmp_path, mo
     monkeypatch.setattr(inspection_region, "_manifest_region", lambda path, digest:
                         (geometry.WHOLE_PHOTO, 0, answers if digest == test["manifestDigest"] else None))
     assert inspection_region.assessment(project, state, entry)[1] is None
-    assert inspection_region.assessment(project, dict(state, normal_label="은빛", normal_aliases=["은색"]), entry)[1] is None
+    renamed = dict(state, normal_label="은빛", normal_aliases=["은색"], labels=["은빛", "구리색"])
+    assert inspection_region.assessment(project, renamed, entry)[1] is None
     answers = answers._replace(normal_revision=3)
     assert inspection_region.assessment(project, dict(state, normalRevision=3), entry)[1] is None
     assert inspection_region.assessment(project, dict(state, normalRevision=5), entry)[1] == "inspection_region_normal_changed"
