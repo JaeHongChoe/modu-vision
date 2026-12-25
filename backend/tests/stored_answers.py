@@ -24,6 +24,13 @@ def found_or_lost(defective, lost):
                 perClass=dict(scratch=dict(found=int(defective and not lost), missed=int(defective and lost), false=0)))
 
 
+def reevaluated(metrics, **fields):
+    """A later evaluation as the server keeps it."""
+    total = metrics.get("total") or 0
+    return dict(dict(label="현재 이름표로 다시 평가", evaluatedAt=1., evaluatedBy="admin", originalTotal=total, evaluated=total, excluded=0,
+                     exclusions={}, coverage=1., partial=False, rankingAllowed=True), **fields, metrics=metrics)
+
+
 def classified(labels, cells, split="test"):
     """A stored classification result that tells the same in its table, its counts and its rows."""
     return dict(split=split, total=sum(map(sum, cells)), correct=sum(row[i] for i, row in enumerate(cells)),

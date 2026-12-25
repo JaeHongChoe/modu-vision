@@ -503,12 +503,12 @@ def described(project, model_id, name):
     return file(project, model_id, name) or {}
 
 
-def detector(project, model_id, override):
-    """The evaluation of a detector at this cut-off. The engine makes it if the stored one is for another. A damaged one is
-    not replaced."""
+def detector(project, model_id, override, model=None):
+    """The evaluation of a detector at this cut-off, by ``model`` if it is loaded already. The engine makes it if the stored
+    one is for another. A damaged one is not replaced."""
     from backend.engine.getitune_detection import Detector
     try:
-        model = Detector(project, model_id)
+        model = model or Detector(project, model_id)
         for name in DETECTION_FILES:
             try:
                 require(project, model_id, name)

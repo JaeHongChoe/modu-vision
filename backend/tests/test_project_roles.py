@@ -187,6 +187,7 @@ def assigned_session(request, tmp_path_factory):
         from backend.api.routes_project import _load_project_unfenced
         from backend.api.v2 import image_cache, store
         from backend.engine.job_store import ledger
+        from backend.tests.stored_answers import reevaluated
         from backend.tests.test_api_v2 import png
         from PIL import Image
         shared = client.post(projects, headers=admin, json={"name":"Shared","task":"classification","teamDefaultRole":"team"}).json()["id"]
@@ -203,8 +204,8 @@ def assigned_session(request, tmp_path_factory):
             digest = model_manifests.freeze(project, snapshot, {})
             revised = model_manifests.freeze(project, snapshot, {"evaluationOf": digest})
             call = dict(photoId=photo, prediction="양품", missed=True, modelVerdict="OK", verdict="REVIEW")
-            evaluation = dict(id=evaluation_id, modelId=model, trainingManifestDigest=digest, manifestDigest=revised,
-                              metrics=dict(modelId=model, total=1, missed=1, photos=[call]))
+            evaluation = reevaluated(id=evaluation_id, modelId=model, trainingManifestDigest=digest, manifestDigest=revised,
+                                     metrics=dict(modelId=model, total=1, missed=1, photos=[call]))
             store.add_job(state, model, "training", last_state="done", manifestDigest=digest, evaluations=[evaluation])
         misses = client.get(base+f"/models/{model}/evaluations/{evaluation_id}/missed")
         assert misses.is_success and misses.json()["items"][0]["id"] == photo

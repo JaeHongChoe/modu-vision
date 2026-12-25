@@ -148,8 +148,8 @@ def test_renamed_good_class_preserves_correctness_and_pre_threshold_misses(tmp_p
     inputs = [("a", "흠", "원형", .99), ("b", "원판", "원형", .99),
               ("c", "흠", "흠", .98), ("d", "흠", "원형", .47)]
     evaluation = dict(split="test", confusion=dict(labels=["원형", "흠"]),
-                      predictionRows=[dict(photoId=pid, prediction=pred, confidence=conf)
-                                      for pid, _, pred, conf in inputs])
+                      predictionRows=[dict(photoId=pid, truth=truth, prediction=pred, confidence=conf)
+                                      for pid, truth, pred, conf in inputs])
     state = dict(normal_label="원판", normal_aliases=["원형"], labels=["원판", "흠"],
                  jobs={"m": dict(evaluation=evaluation)},
                  photos={pid: dict(label=truth, split="test", name=pid, sha256=pid)

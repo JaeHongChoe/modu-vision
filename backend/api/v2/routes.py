@@ -3187,7 +3187,7 @@ def _predict_model(request: Request, project: dict, model_id: str, data: bytes, 
             if verdict == "OK":
                 from .localization_gate import detection_counts, policy
                 gate = missed_evidence.or_unknown(project, model_id, lambda: policy(project, model_id, state, detection_counts(
-                    stored_results.detector(project, model_id, state.get("review_threshold")))))
+                    stored_results.detector(project, model_id, state.get("review_threshold"), detector))))
                 if not gate or gate["reviewAllNormal"]:
                     verdict, reason = "REVIEW", "unverified_empty_detection"
             extra = {}

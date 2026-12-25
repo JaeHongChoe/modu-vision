@@ -2,7 +2,7 @@ import pytest
 
 from backend.api.v2 import model_manifests as manifests
 from backend.api.v2 import store
-from backend.tests.stored_answers import classified
+from backend.tests.stored_answers import classified, reevaluated
 
 
 def test_input_changes_separate_repartitioned_photos_from_changed_labels(tmp_path):
@@ -185,7 +185,7 @@ def test_separate_scores_for_same_test_photos_with_different_labels(tmp_path, mo
     monkeypatch.setattr(routes, "_model", lambda *args: None)
     def score(request, project, models, split, state, **kwargs):
         label = state["photos"]["sample"]["label"]
-        return dict(split=split, models=[dict(modelId=models[0], correct=int(label == "OK"))])
+        return dict(split=split, splitDigest="d", models=[dict(modelId=models[0], correct=int(label == "OK"))])
     monkeypatch.setattr(training_options, "_score", score)
     first = training_options.compare(None, project, ["one", "two"])
     assert first["comparability"] == "same_photos"
@@ -491,8 +491,8 @@ def test_comparison_separates_good_predictions_from_passes_in_saved_calls(tmp_pa
                  for pid, prediction in (("d", "불량"), ("c", "양품"), ("b", "예전 양품"), ("a", "양품"))]
         if models == ["two"]:
             calls[-1].update(missed=True, modelVerdict="OK")
-        return dict(split="test", models=[dict(modelId=models[0], photos=calls, total=4,
-                                                missed=int(models == ["two"]), wrong=3)])
+        return dict(split="test", splitDigest="d", models=[dict(modelId=models[0], photos=calls, total=4,
+                                                                   missed=int(models == ["two"]), wrong=3)])
 
     monkeypatch.setattr(training_options, "_score", scores)
     first = training_options.compare(None, project, ["one", "two"])
@@ -585,8 +585,8 @@ def test_reassessment_misses_are_paged_by_recorded_id_and_answer(tmp_path):
                                {"evaluationOf": original})
     calls = [dict(photoId=pid, prediction="원형", missed=pid != "b", modelVerdict="OK", verdict="REVIEW")
              for pid in ("c", "b", "a")]
-    report = dict(id="old", modelId="m", trainingManifestDigest=original, manifestDigest=revised,
-                  metrics=dict(modelId="m", total=3, missed=2, photos=calls))
+    report = reevaluated(id="old", modelId="m", trainingManifestDigest=original, manifestDigest=revised,
+                         metrics=dict(modelId="m", total=3, missed=2, photos=calls))
     current = dict(report, id="new", metrics=dict(modelId="m", total=3, missed=0, photos=[]))
     with store.transaction(project) as state:
         store.add_job(state, "m", "training", manifestDigest=original, evaluations=[report, current])
@@ -628,7 +628,7 @@ def test_wrong_category_uses_the_labels_and_predictions_of_that_reassessment(tmp
     later = manifests.freeze(project, dict(base, photos=corrected), {"evaluationOf": original})
     calls = [dict(photoId=pid, prediction="합격", missed=None) for pid in ("three", "two", "one")]
     metrics = dict(modelId="m", total=3, wrong=2, missed=None, photos=calls)
-    record = dict(id="snapshot", modelId="m", trainingManifestDigest=original, manifestDigest=later, metrics=metrics)
+    record = reevaluated(id="snapshot", modelId="m", trainingManifestDigest=original, manifestDigest=later, metrics=metrics)
     with store.transaction(project) as state:
         store.add_job(state, "m", "training", manifestDigest=original, evaluations=[record])
         store.set_normal_label(state, "합격")

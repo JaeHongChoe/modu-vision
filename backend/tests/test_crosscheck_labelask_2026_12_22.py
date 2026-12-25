@@ -184,6 +184,7 @@ def test_second_cutoff_does_not_erase_the_first_miss(team):
     root = Path(project["models_dir"]) / "model"
     root.mkdir(parents=True, exist_ok=True)
     detector = SimpleNamespace(root=root, meta=dict(confidence=.5))
+    detector.evaluation_file = lambda cutoff: Detector.evaluation_file(detector, cutoff)
     detector.evaluate = lambda cutoff: dict(
         confidenceThreshold=cutoff, inclusiveCutoff=True,
         mistakes=[dict(photoId=pid, missed=[dict(x=10, y=10, w=40, h=20)])] if cutoff > .8 else [])
