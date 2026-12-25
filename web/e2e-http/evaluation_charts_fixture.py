@@ -127,6 +127,8 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
 
 
 def detection(api, project_dir, limited=False):
+    from backend.tests.stored_answers import lost_box
+
     scores = list(DETECTION)
     if limited:
         scores[0] = (True, .82, .70)
@@ -139,19 +141,20 @@ def detection(api, project_dir, limited=False):
     (root / "detector.onnx").touch()
     (root / "model_meta.json").write_text(json.dumps({"classes": ["scratch"], "confidence": .5}))
     box = [1, 1, 5, 5, 0]
-    rows = [[f"plate-{i}.png", [box] if defective else [], "val", "", f"plate-{i}.png"]
+    rows = [[f"plate-{i}.png", [box] if defective else [], "val", f"plate-{i}", f"plate-{i}.png"]
             for i, (defective, _, _) in enumerate(DETECTION)]
     (root / "getitune-input.json").write_text(json.dumps({"rows": rows}))
     defects = sum(1 for d, _, _ in DETECTION if d)
     found = sum(1 for d, s, _ in DETECTION if d and s is not None and s >= .5)
     per_class = {"scratch": dict(found=found, missed=defects - found, false=0)}
+    mistakes = [lost_box(f"plate-{i}") for i, (d, s, _) in enumerate(DETECTION) if d and (s is None or s < .5)]
     (root / "detection_evaluation.json").write_text(json.dumps(dict(
-        split="val", usedForSelection=True, perClass=per_class, mistakes=[], boxLimit=1 if limited else 100,
+        split="val", usedForSelection=True, perClass=per_class, mistakes=mistakes, boxLimit=1 if limited else 100,
         truncatedPhotos=int(limited), countsComplete=not limited,
         defectivePhotos=defects, validationScores=[list(r) for r in scores],
         photosWithMatchedDefect=found, totalPhotos=len(DETECTION), inclusiveCutoff=True, confidenceThreshold=.5,
         defaultThreshold=.5, iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00")))
-    result = dict(modelId=MODEL, split="val", total=len(DETECTION), correct=len(DETECTION), mistakes=[],
+    result = dict(modelId=MODEL, split="val", total=len(DETECTION), correct=len(DETECTION), mistakes=mistakes,
                   usedForSelection=True, totalPhotos=len(DETECTION), defectivePhotos=defects,
                   photosWithMatchedDefect=found, perClass=per_class)
     with store.transaction(project) as current:
