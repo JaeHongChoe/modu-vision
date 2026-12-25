@@ -251,8 +251,9 @@ def last_answers(row):
 def legible(row):
     """Can everything be believed that the verdict of this record rests on: the whole history, and the entry of the good
     that stands (``signed``)? A record without any entry names nobody. One that repeats another record is asked about
-    there, and a category can be called OK."""
-    if not whole(row):
+    there, and a category can be called OK. A record whose name is no text, or whose regions nobody can read, was not
+    written by any version (R296): it is as unknown."""
+    if not whole(row) or not last_answers(row) or not isinstance(row.get("name"), str | None):
         return False
     if (row.get("humanVerdict") != "OK" or row.get("sorting") or row.get("decisionSourceRun") or row.get("carriedDecision")):
         return True
@@ -286,7 +287,7 @@ def checked_entry(history):
 # ------------------------------------------------------------------ the same for a query over ``mes.decisions``
 
 _READ = ("overrideHistory", "regionHistory", "rowId", "verdict", "humanVerdict", "sorting", "decisionSourceRun",
-         "carriedDecision")
+         "carriedDecision", "regionDecisions", "name")
 FUNCTION = "history_unread"
 # Asked only of a record on which somebody said something: the many that rest on the model alone have no entry to read.
 UNREAD = f"""case when coalesce(json_extract(body,'$.overrideHistory'),'[]')<>'[]'

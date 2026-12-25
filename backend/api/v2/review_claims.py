@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -158,12 +158,55 @@ def earlier_trial_agreement(check, trial):
             and check["action"] == "agree" and _pressed(check))
 
 
+PREFIX = "second/inspection/"
+_index = OrderedDict()   # of the last few stores of answers, by what tells them apart: ``{inspection: {photo: the keys}}``
+
+
+def _by_photo(state):
+    """The kept answers of second persons about inspected photos, by their photos, whatever they say. Asked for every record
+    of a list, so a store is sorted once. No answer is ever deleted and a new one is added at the end: the number of the
+    saved settings, its length and its first and last key tell one store from another."""
+    from .photo_pages import REVISION
+
+    results = (state or {}).get("reviewResults")
+    if not isinstance(results, dict) or not results:
+        return {}
+    name = state.get(REVISION), len(results), next(iter(results)), next(reversed(results))
+    if (found := _index.get(name)) is None:
+        found = {}
+        for key in results:
+            if isinstance(key, str) and key.startswith(PREFIX):
+                run, _, pid = key[len(PREFIX):].rpartition("/")[0].rpartition("-")
+                found.setdefault(run, {}).setdefault(pid, []).append(key)
+        _index[name] = found
+        while len(_index) > 8:
+            _index.popitem(last=False)
+    return found
+
+
+def answers_about(state, run, pid):
+    """The keys of the kept answers about one inspected photo, whatever they say and whichever decision they name."""
+    return _by_photo(state).get(run, {}).get(str(pid), ())
+
+
 def answered_photos(state):
     """The identifiers of the inspected photos about which a second person's answer is kept, whatever it says."""
-    results = (state or {}).get("reviewResults")
-    prefix = "second/inspection/"
-    return sorted({key.removeprefix(prefix).rpartition("/")[0] for key in results if key.startswith(prefix)}
-                  if isinstance(results, dict) else ())
+    return sorted(f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos)
+
+
+def answered_against(state, run, pid):
+    """Does the catalogue keep an answer about this inspected photo that is anything but a second person's agreement with a
+    pass? Asked where the record of the photo cannot say what became of the answer (``carried.second_rejects``)."""
+    for key in answers_about(state, run, pid):
+        check = state["reviewResults"][key]
+        if not isinstance(check, dict) or check.get("action") != "agree":
+            return True
+        if earlier_trial_agreement(check, trial=True):
+            check = dict(check, verdict=check.get("decision"))
+        if not second_check_matches(check, key, run, dict(event="decision", decision="OK", actor=check.get("firstReviewer"),
+                                                          at=check.get("at"), pid=pid)):
+            return True
+    return False
 
 
 def earlier_differences(state):
@@ -375,9 +418,9 @@ def held_by_answers(db, state, run_id, photo_ids=None):
             "select name from sqlite_master where type='table'")}:
         return {}
     asked = None if photo_ids is None else set(photo_ids)
-    pids = sorted({pid for pid, revision in db.execute("""select d.pid, d.revision from decisions d join photos p on p.id=d.pid
-                                                          where p.decision='OK'""")
-                   if (asked is None or pid in asked) and f"second/inspection/{run_id}-{pid}/{revision}" in results})
+    answered = [int(pid) for pid in _by_photo(state).get(run_id, ()) if pid.isascii() and pid.isdecimal() and len(pid) < 19]
+    pids = [pid for pid, in db.execute("""select id from photos where decision='OK' and id in (select value from json_each(?))
+                                          order by id""", (json.dumps(answered),)) if asked is None or pid in asked]
     ledger = _ledger(db) if pids else None
     if ledger is None:
         return {}

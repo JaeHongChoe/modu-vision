@@ -306,6 +306,11 @@ def _run_photo(identifier):
     return run, photo
 
 
+def _text(name):
+    """The name of a photo for the list. A damaged record can hold anything there, and the list goes on without it (R296)."""
+    return name if isinstance(name, str) else None
+
+
 def training_label_checks(state, request):
     """Current project totals, including labels the person starting training cannot review themselves."""
     percent = review_claims.percent(state)
@@ -399,7 +404,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if first is not None and first == actor:
                     # Their own pass waits for a different person: it is not theirs to confirm again.
                     continue
-                fields = dict(photoName=name, revision=revision, at=at, **({"partId": part} if part else {}))
+                fields = dict(photoName=_text(name), revision=revision, at=at, **({"partId": part} if part else {}))
                 if disputed in ("OK", "NG"):
                     # The record waits on a disagreement: both decisions, for the manager who settles it, and what the
                     # last settlement answered already.
@@ -454,7 +459,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 spec = spec or {}
                 if run not in run_names:
                     run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
-                fields = dict(run=run, runDisplayName=run_names[run], photoId=pid, photoName=d.get("name"),
+                fields = dict(run=run, runDisplayName=run_names[run], photoId=pid, photoName=_text(d.get("name")),
                               defectScore=score)
                 if d.get("trial") or spec.get("trial"):
                     fields["trial"] = True
@@ -845,7 +850,7 @@ def open_differences(project, state, deleted, listed):
             first = next((o for o in stated if o.person != later.person
                           and (said.disputes or o.opinion != later.opinion)), None)
             found.append(dict(kind="difference", source="inspection" if photo else "line", item=identifier,
-                              photoName=record.get("name"), firstReviewer=first and first.person, who=later.person,
+                              photoName=_text(record.get("name")), firstReviewer=first and first.person, who=later.person,
                               note="", at=later.at, **(dict(run=run, photoId=pid) if photo else {})))
     return found, answered
 

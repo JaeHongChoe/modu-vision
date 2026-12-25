@@ -1053,6 +1053,11 @@ def _persons_pass(row):
             and row.get("verdict") not in ("재검", "REVIEW"))
 
 
+def tells_a_pass(row):
+    """Is this a person's pass whose whole history can be read? What it says about the photo is then all there is."""
+    return _persons_pass(row) and legible(row)
+
+
 def reject_agreed(row, state):
     """R220. Is this a person's pass on an inspected photo that somebody rejected before, where a second person had agreed
     with that reject and their defect opinion still counts (``verdicts`` rule 12)? The one who rejected first changed their

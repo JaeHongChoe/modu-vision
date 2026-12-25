@@ -44,6 +44,7 @@ settle a disagreement. Nobody else reads opinions out of a history: ``reading`` 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from . import history_entries, review_claims, verdicts
 from .verdicts import AGREE, CARRIED, DECIDE, DISAGREE, LEGACY, REGION, RETURN, SETTLE, UNDO
@@ -352,15 +353,27 @@ def _spoke_since(events, index, person):
 def good_since_unclear(record, state):
     """The people whose own stated good came after the last decision of this photo with an answer that nobody can read
     (``_unclear``), or None where there is no such answer. Two of them end what it holds, as with the two-person check on: a
-    new decision and a second person who agrees with it."""
+    new decision and a second person who agrees with it. An answer about a decision that the history does not have (R297)
+    was given at its time, for want of a place (``_known_before``)."""
     if not isinstance(state.get("reviewResults"), dict):
         return None
     events, run, pid = _photo_events(record), record.get("runId"), record.get("rowId")
-    places = [_last_stood(events, index) for index in _unclear(events, run, pid, state, record.get("trial"))]
+    places = [events[_last_stood(events, index)]["rev"] for index in _unclear(events, run, pid, state, record.get("trial"))]
+    known = {key for *_, key, _ in _kept(events, run, pid, state["reviewResults"])}
+    places += [_known_before(events, state["reviewResults"][key]) for key in review_claims.answers_about(state, run, pid)
+               if key not in known]
     if not places:
         return None
-    said, last = reading(record, state), events[max(places)]["rev"]
+    said, last = reading(record, state), max(places)
     return {o.person for o in said.opinions if o.person in goods(said) and type(o.revision) is int and o.revision > last}
+
+
+def _known_before(events, check):
+    """The last entry of the history that is not certainly later than this answer: all of them where its time cannot be read."""
+    at = check.get("at") if isinstance(check, dict) else None
+    later = (lambda entry: history_entries.timed(entry.get("at")) and datetime.fromisoformat(entry["at"]) > datetime.fromisoformat(at)
+             ) if history_entries.timed(at) else lambda entry: False
+    return max((entry["rev"] for entry in events if not later(entry)), default=0)
 
 
 def different(events, run, pid, state, trial):
@@ -373,18 +386,53 @@ def different(events, run, pid, state, trial):
     results = state.get("reviewResults")
     if not isinstance(results, dict):
         return []
-    return [(index, dict(rev=f"answer@{event['rev']}", kind=DISAGREE, actor=check["who"], at=check["at"], target=event["rev"],
-                         verdict=event["verdict"], sorting=event.get("sorting"), via="second"))
-            for index, event, check in _answers(events, run, pid, results)
+    return [(index, _objection(event, check)) for index, event, check in _answers(events, run, pid, results)
             if review_claims.earlier_difference(check, trial) and not _spoke_since(events, index, check["who"])]
 
 
+def _objection(event, check):
+    """The entry for the different opinion ``check`` about the decision ``event``."""
+    return dict(rev=f"answer@{event['rev']}", kind=DISAGREE, actor=check["who"], at=check["at"], target=event["rev"],
+                verdict=event["verdict"], sorting=event.get("sorting"), via="second")
+
+
+def _as_an_undo(events, run, pid, state, trial):
+    """R295. The different opinions that the first versions (until 8c7e74bda) wrote into the history themselves, as an undo
+    that does not say what it is (``LEGACY``): the photo is a re-check for it, but as that version left it, and nothing names
+    the decision that is disputed, which is what holds the same picture. In the form of ``different``, one for each of
+    their authors, as long as its author said nothing else since and the defect opinion in it counts: their own about a
+    pass, the first person's about a reject."""
+    results = state.get("reviewResults")
+    if not isinstance(results, dict):
+        return []
+    found = {}
+    for index, event, check in _answers(events, run, pid, results):
+        if review_claims.earlier_difference(check, trial):
+            since = [later for later in events[index + 1:] if later["kind"] != REGION and _name(later.get("actor")) == _name(check["who"])]
+            if len(since) == 1 and since[0]["kind"] == LEGACY and since[0].get("plain") is None:
+                found[_name(check["who"])] = index, _objection(event, check)
+    if not found:
+        return []
+    against = {_name(opinion.person) for opinion in read(with_agreements(events, run, pid, state, trial)).counting}
+    decided = {event["rev"]: event["actor"] for event in events}
+    return [(index, said) for index, said in found.values()
+            if _name(said["actor"] if said["verdict"] == GOOD else decided[said["target"]]) in against]
+
+
+def to_enter(events, run, pid, state, trial, *, rejected):
+    """The different opinions of a second person that a start enters into the photo's history (``carried.enter_differences``):
+    those it does not hold at all, and those that it holds as an undo. Not one of these on a photo that is a reject now
+    (``rejected``, R299): the undo is in its verdict already, which an entry would make a re-check. The index holds the same
+    picture for it all the same (``carried.index_rows``)."""
+    return different(events, run, pid, state, trial) + ([] if rejected else _as_an_undo(events, run, pid, state, trial))
+
+
 def not_entered(record, state):
-    """Is there a different opinion on this record of an inspected photo that its history does not hold (``different``)? The
-    start enters it there (``carried.enter_differences``)."""
+    """Is there a different opinion on this record of an inspected photo that a start still has to enter (``to_enter``)?"""
     if record.get("source") not in ("run", "watch") or not (record.get("overrideHistory") and (state or {}).get("reviewResults")):
         return False
-    return bool(different(_photo_events(record), record.get("runId"), record.get("rowId"), state, record.get("trial")))
+    return bool(to_enter(_photo_events(record), record.get("runId"), record.get("rowId"), state, record.get("trial"),
+                         rejected=record.get("verdict") in ("불합격", "NG")))
 
 
 def with_agreements(events, run, pid, state, trial):

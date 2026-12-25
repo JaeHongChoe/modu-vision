@@ -517,20 +517,21 @@ def deleted_reject(db, pixels, deleted, state):
 
 
 def standing(db, pixels, name, *, trial, sorting, fingerprint=None, own=None, deleted=(), exclude=None, state=None,
-             line=None, catalogue=None):
+             line=None, catalogue=None, known=None):
     """What the people who decided this photo currently say (``_standing``). Where nothing of it stands against a pass, a
     reject of the same picture in a deleted inspection does (``deleted_reject``): its ``row`` names no inspection, and
     nothing is repeated from it. ``catalogue``: the settings for that question, and for whether a second person's reject still
-    counts on a photo of this picture (``second_rejects``), where ``state`` is not given."""
+    counts on a photo of this picture (``second_rejects``), where ``state`` is not given. ``known``: what this question has
+    read about the other photos already, for whoever asks it many times at one moment (``pass_stops.Stops``)."""
     word = _standing(db, pixels, name, trial=trial, sorting=sorting, fingerprint=fingerprint, own=own, deleted=deleted,
-                     exclude=exclude, state=state, line=line, catalogue=state or catalogue)
+                     exclude=exclude, state=state, line=line, catalogue=state or catalogue, known={} if known is None else known)
     if not sorting and not verdicts.against_pass(word) and deleted_reject(db, pixels, deleted, state or catalogue):
         return dict(kind="reject", row=dict(run=None, pid=None, decision="NG", sorting=0, seq=0, reject=True, disputed=False),
                     decision="NG", reason=DELETED_REJECT)
     return word
 
 
-def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, exclude, state, line, catalogue):
+def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, exclude, state, line, catalogue, known):
     """What the people who decided this photo currently say, in the inspections that are there.
 
     ``kind`` is ``carry`` (everyone agrees and ``row`` decided the same evidence), ``reject`` (a reject
@@ -550,8 +551,18 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
     """
     checking = state is not None and (review_claims.checking(state) or bool(state.get("reviewResults")))
 
+    def once(question, item, answer):
+        """One record for each photo of the picture, however many of its photos are asked about."""
+        photo = question, item["run"], item["pid"]
+        if photo not in known:
+            known[photo] = answer()
+        return known[photo]
+
     def waits(item):
-        return checking and unconfirmed(db, state, item["run"], item["pid"])
+        return checking and once("waits", item, lambda: unconfirmed(db, state, item["run"], item["pid"]))
+
+    def rejected(item):
+        return once("rejected", item, lambda: second_rejects(db, item, catalogue))
 
     def usable(rows):
         return (item for item in map(_row, rows) if item["run"] != own and item["run"] not in deleted
@@ -574,7 +585,7 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
         # it no longer waits for its second person.
         if not item["disputed"] and waits(item):
             item.update(waiting=True, disputed=True, weighs=item["weighs"] or not item["sorting"])
-        elif not item["disputed"] and second_rejects(db, item, catalogue):
+        elif not item["disputed"] and rejected(item):
             item.update(disputed=True, weighs=True)
     relevant = [r for r in same if r["weighs"] or peer(r)]
     said = {(r["decision"], r["reject"]) for r in relevant}
@@ -612,7 +623,11 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
                         break
                 if item["seq"] != top:
                     break
-                if item["weighs"] and (not pixels or item["pixels"] != pixels):
+                if pixels and item["pixels"] == pixels:
+                    continue
+                if not item["weighs"] and rejected(item):   # R281: the question of the picture, above
+                    item.update(disputed=True, weighs=True)
+                if item["weighs"]:
                     if item["reject"] and not item["disputed"] and waits(item):
                         item.update(waiting=True, disputed=True)
                         return dict(kind="conflict", row=item, decision=item["decision"], waiting=True)
@@ -638,12 +653,16 @@ def _counts(db, item, state):
 def second_rejects(db, item, state):
     """Does the reject of a second person still count on this photo, which the first person passes since
     (``decision_records.reject_agreed``, the question that its own verdict asks)? The ledger's row of the photo (``_row``) says
-    the pass alone: the catalogue keeps the answer. No other photo of the picture is a pass then either, whoever gave it."""
-    if item["decision"] != "OK" or item["trial"] or item["sorting"] or not (state or {}).get("reviewResults"):
-        return False
+    the pass alone: the catalogue keeps the answer. No other photo of the picture is a pass then either, whoever gave it.
+    Where the record cannot say it (it is lost, or nobody can read it or its history), the catalogue answers alone (R294):
+    an answer about the photo that is no agreement with a pass may be that reject."""
+    if item["decision"] != "OK" or item["sorting"] or not (state or {}).get("reviewResults"):
+        return False   # (a trial inspection is asked like any other: a reject given there holds the picture everywhere)
     row = db.execute("select body from mes.decisions where id=?", (f"{item['run']}-{item['pid']}",)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
-    return record is not None and decision_records.reject_agreed(record, state)
+    if record is None or not decision_records.tells_a_pass(record):
+        return review_claims.answered_against(state, item["run"], item["pid"])
+    return decision_records.reject_agreed(record, state)
 
 
 def unconfirmed(db, state, run, pid):
@@ -786,7 +805,8 @@ def index_rows(run, pid, name, details, out, trial):
     or an upgrade. A decision in dispute keeps its weight (marked); a decision that is held for a person
     is no decision that stands, except a re-check an undo left (a person's decision taken back, none confirmed
     since) or one whose latest word cannot be shown (``record_recovery.BEHIND``): it weighs on the same picture as a
-    dispute (``HELD_WORD``) until a person decides the photo again;
+    dispute (``HELD_WORD``) until a person decides the photo again. So does a photo that stands as an earlier version left it
+    with a defect opinion that counts (R300: a dispute of the first versions, which named no decision);
     a repeat is indexed as a copy of its original."""
     details = details or {}
     pixels, fingerprint = details.get("pixels"), details.get("fingerprint")
@@ -797,7 +817,8 @@ def index_rows(run, pid, name, details, out, trial):
                   int(bool(out.get("disputedSorting"))), fingerprint)], [(run, pid)], [])
     region = (([(run, pid, pixels, name, "NG", seq, int(bool(trial)), 0, fingerprint)], [(run, pid)])
               if out.get("regionDefect") else ([], []))
-    if out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND) and not out.get("regionDefect"):
+    earlier = out.get("earlierDefect") and (out.get("decision") is None or out.get("needsReview"))
+    if (out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND) or earlier) and not out.get("regionDefect"):
         return ([(run, pid, pixels, name, HELD_WORD, seq, int(bool(trial)), int(bool(out.get("sorting"))),
                   fingerprint)], [(run, pid)], [])
     if out.get("decision") is None or out.get("needsReview"):
@@ -2409,7 +2430,9 @@ def enter_differences(db, run, state, pids):
     decision went on as if nobody had answered. Here it gets the entry that every version since 8c7e74bda (2026-12-18)
     writes for it, with its author and its time: the photo is a re-check, with the two-person check on or off, a manager is
     asked to settle, and nobody else's good ends it. It is entered after everything that was said since: that is the
-    latest it can have been said, and what its author said since counts in its place (``opinions.different``)."""
+    latest it can have been said, and what its author said since counts in its place (``opinions.different``).
+    R295. The versions that did enter it, as an undo that says nothing more, get the same entry (``opinions.to_enter``): what
+    is disputed has a row in the index from then on, which holds the same picture."""
     if not pids or "id" not in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
         return False
     spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
@@ -2417,14 +2440,16 @@ def enter_differences(db, run, state, pids):
     for pid in sorted(pids):
         if not photo_history.has_history(db, pid):
             continue
-        from .inspection import photo_recipe
+        from .inspection import checked_result, photo_recipe
 
-        history = photo_history.History(db, pid, photo_history.row_of(db, pid), inspection_evidence.read(db, pid),
-                                        photo_recipe(db, spec, pid))
-        for _, said in opinions.different(history.events, run, pid, state, spec.get("trial")):
+        row, details = photo_history.row_of(db, pid), inspection_evidence.read(db, pid)
+        history = photo_history.History(db, pid, row, details, photo_recipe(db, spec, pid))
+        out = history.derive()
+        rejected = not out["needsReview"] and (out["decision"] or checked_result(row, details or {}).get("verdict")) == "NG"
+        for _, said in opinions.to_enter(history.events, run, pid, state, spec.get("trial"), rejected=rejected):
             history.keep_frozen()
             previous = db.execute("select decision from main.photos where id=?", (pid,)).fetchone()[0]
-            history.append(history.rows[-1][0] + 1, "decision", previous, None, said["actor"], said["at"],
+            history.append(history.rows[-1][0] + 1, "decision", previous or said["verdict"], None, said["actor"], said["at"],
                            dict(kind=verdicts.DISAGREE, target=said["target"], verdict=said["verdict"], via=said["via"],
                                 sorting=bool(said["sorting"]), seq=_next(db)))
             entered = True

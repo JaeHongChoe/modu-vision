@@ -412,6 +412,7 @@ def photo(base, events, facts):
     evidence (``DETAIL_FIELDS``); ``disputedDecision`` is the decision that keeps its weight in a dispute,
     with ``disputedSorting``; ``sorting`` says whether the standing decision is a sorting class; ``regionDefect``:
     a region confirmed as a defect counts, whatever else stands (the index holds the same picture for it);
+    ``earlierDefect``: the same of any defect opinion on a photo that stands as an earlier version left it;
     ``saidPass``: what waits for a person now had been a pass, which was taken back or which an undo does not bring back
     (``pass_stops.ended``)."""
     standing = fold(events)
@@ -421,7 +422,8 @@ def photo(base, events, facts):
                disputedDecision=None, disputedOpinion=None, disputedSorting=False, sourceRun=None, sourcePhotoId=None,
                sourceSorting=None, decisionSeq=standing["seq"] if standing["seq"] is not None else facts.get("seq"),
                legacyHeld=False, sorting=False, confirms=None, saidPass=False,
-               regionDefect=any(event["rev"] in standing["defects"] for event in events if event["kind"] == REGION))
+               regionDefect=any(event["rev"] in standing["defects"] for event in events if event["kind"] == REGION),
+               earlierDefect=kind == "legacy" and bool(standing["defects"]))
     regions_only = out["regionDefect"] and all(event["kind"] == REGION for event in _said_at(events, standing["defects"]))
     # Rule 13 on the photo's automatic or repeated pass, which the events themselves do not hold.
     automatic = not base.get("needsReview") and (

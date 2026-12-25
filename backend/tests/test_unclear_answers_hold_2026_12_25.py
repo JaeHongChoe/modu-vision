@@ -19,12 +19,12 @@ from backend.tests import test_history_entries_2026_12_24 as stories
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
-from backend.tests.test_earlier_records_2026_12_24 import FILES, PASS, REVIEW, corpus, inspected, is_line, state_of
+from backend.tests.test_earlier_records_2026_12_24 import FILES, PASS, REVIEW, corpus, inspected, is_line, photo_now, state_of
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_record_recovery_2026_12_23 import damage_live, key as key_of, stored
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
-from backend.tests.test_settled_agreement_2026_12_23 import everything_answers, plant  # noqa: F401  (fixture)
+from backend.tests.test_settled_agreement_2026_12_23 import everything_answers, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent, second_person
 
 OFF, ON = 0, 100
@@ -376,3 +376,108 @@ def test_a_history_that_is_a_number_stops_no_reading(plant):  # noqa: F811
     assert not decision_records.reject_agreed(row, state) and decision_records.show_verdict(dict(row), state)["verdict"] == REVIEW
     answers_and_holds(plant, run, good)
     assert in_the_work_list(plant, run) and not in_the_work_list(plant, good)
+
+
+# ------------------------------------------------------------------ one damaged value takes the work list from nobody (R296)
+
+ODD_VALUES = [dict(regionDecisions=7), dict(regionDecisions="text"), dict(name=7), dict(name=["part.png"]), dict(name={}, regionDecisions=7)]
+ONE_STORY = {
+    "an agreed reject, passed again": (("first", "NG"), ("second", "NG")),
+    "two people passed it": (("first", "OK"), ("second", "OK")),
+    "nobody has said anything": (),
+}
+
+
+@pytest.mark.parametrize("story", ONE_STORY)
+def test_one_odd_value_takes_the_work_list_from_nobody(plant, story):  # noqa: F811
+    percent(plant.manager, plant.base, ON)
+    run, good = stories.inspected(plant, *ONE_STORY[story]), stories.inspected(plant, ("first", "OK"), ("second", "OK"))
+    if "again" in story:
+        says(plant.first, run, "OK", override=True).raise_for_status()
+    whole = stored(plant.project, key_of(run))
+    for odd in ODD_VALUES:
+        write(plant.project, run, dict(whole, **odd))
+        for check in (OFF, ON):
+            percent(plant.manager, plant.base, check)
+            for person in (plant.manager, plant.first, plant.second):
+                for path in ("/review", "/review?summary=true"):
+                    answer = person.get(plant.base + path)
+                    assert answer.status_code == 200, (odd, check, path, answer.text)
+            row, = in_the_work_list(plant, run)
+            assert row.get("photoName") == (None if "name" in odd else whole["name"]), (odd, check, row)
+            said = [plant.manager.get(one + "/photos").raise_for_status().json()["items"][0] for one in (run, good)]
+            assert [one["decision"] or one["verdict"] for one in said] == ["REVIEW", "OK"], (odd, check)
+            if ONE_STORY[story]:
+                assert row["reason"] == said[0]["reasonCode"] == UNMATCHED, (odd, check, row)
+            assert not in_the_work_list(plant, good)
+
+
+# ------------------------------------------------------------------ an answer about a decision that the history does not have (R297)
+
+def elsewhere(record, key, number=90):
+    """The same answer under a number that the history of its photo does not have."""
+    state = deepcopy(state_of(record))
+    moved = f"{key.rpartition('/')[0]}/{number}"
+    state["reviewResults"][moved] = dict(state["reviewResults"].pop(key), id=moved, item=moved)
+    return state
+
+
+def test_an_answer_about_a_decision_that_is_not_there_holds_as_with_the_check_on():
+    """Whatever it says, also an agreement with a pass, and whether its time can be read or not."""
+    found = Counter()
+    for action, said in (("disagree", "OK"), ("agree", "NG"), ("agree", "OK")):
+        for name, record, key in passes(action, said):
+            for how in (lambda answer: answer, DAMAGE["no time"], DAMAGE["no object"], DAMAGE["a time without its zone"]):
+                state = elsewhere(record, key)
+                state["reviewResults"] = {one: how(answer) if one.endswith("/90") else answer for one, answer in state["reviewResults"].items()}
+                off, on = (reading(record, with_check(state, check)) for check in (OFF, ON))
+                assert off == on, (name, record["told"], off, on)
+            found[action, said, off[0]] += 1
+    assert found["disagree", "OK", REVIEW] and found["agree", "NG", REVIEW] and found["agree", "OK", REVIEW], found
+
+
+def test_the_photos_of_the_corpus_with_such_an_answer():
+    """142 of them, and none is a pass, with the check off or on: nothing changes for a record that a version wrote."""
+    counted = 0
+    for name in FILES:
+        for record in corpus(name):
+            row, state = record["ledger"], state_of(record)
+            run, _, pid = row["decisionId"].rpartition("-")
+            if is_line(record) or not (keys := review_claims.answers_about(state, run, pid)):
+                continue
+            known = {key for *_, key, _ in opinions._kept(opinions._photo_events(row), run, pid, state["reviewResults"])}
+            if set(keys) - known:
+                counted += record["count"]
+                assert all(photo_now(dict(record, check=check))[0] != PASS for check in (OFF, ON)), (name, record["told"])
+    assert counted == 142
+
+
+@pytest.mark.parametrize("answer", ("agree", "disagree"))
+def test_such_an_answer_holds_everywhere_and_ends_with_two_goods(plant, answer):  # noqa: F811
+    percent(plant.manager, plant.base, ON)
+    run, good = two_answered(plant)
+    with store.transaction(plant.project) as state:
+        key, = (one for one in state["reviewResults"] if key_of(run) in one)
+        moved = f"{key.rpartition('/')[0]}/90"
+        state["reviewResults"][moved] = dict(state["reviewResults"].pop(key), id=moved, item=moved, action=answer)
+    answers_and_holds(plant, run, good)
+    percent(plant.manager, plant.base, OFF)
+    row, = plant.manager.get(run + "/photos").raise_for_status().json()["items"]
+    assert row["reasonCode"] == PENDING and in_the_work_list(plant, run) and not in_the_work_list(plant, good)
+    assert plant.manager.get(run).raise_for_status().json()["counts"].get("OK", 0) == 0
+    says(plant.second, run, "OK").raise_for_status()
+    row, = plant.manager.get(run + "/photos").raise_for_status().json()["items"]
+    assert row["decision"] == "REVIEW"   # one good after it, as with every answer that nobody can match
+    says(plant.first, run, "OK").raise_for_status()
+    row, = plant.manager.get(run + "/photos").raise_for_status().json()["items"]
+    assert row["decision"] == "OK" and not in_the_work_list(plant, run)
+
+
+def test_a_store_of_answers_is_sorted_by_photo_once_and_again_when_it_grows():
+    state = dict(reviewResults={"second/inspection/a-b-1/1": {}, "second/photo/1/1": {}, "second/inspection/a-b-12/2": 7})
+    assert review_claims.answers_about(state, "a-b", 1) == ["second/inspection/a-b-1/1"]
+    assert review_claims.answered_photos(state) == ["a-b-1", "a-b-12"] and review_claims.answers_about(state, "a", 1) == ()
+    state["reviewResults"]["second/inspection/a-b-1/3"] = None
+    assert review_claims.answers_about(state, "a-b", 1) == ["second/inspection/a-b-1/1", "second/inspection/a-b-1/3"]
+    for odd in ({}, None, dict(reviewResults=None), dict(reviewResults=[1]), dict(reviewResults={})):
+        assert review_claims.answered_photos(odd) == [] and review_claims.answers_about(odd, "a-b", 1) == ()

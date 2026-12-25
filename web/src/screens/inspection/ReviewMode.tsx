@@ -83,7 +83,13 @@ import { scorePercentText } from '../../domain/thresholdText';
 import { formatStampSeconds, formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
 import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
-import { currentLast, latestRow, remainingReview, useDecisions } from './useDecisions';
+import {
+  currentLast,
+  latestRow,
+  remainingReview,
+  settlementSides,
+  useDecisions,
+} from './useDecisions';
 import { photoKey, type ConfirmToken } from './confirmGate';
 import {
   ConfirmGuardContext,
@@ -1155,8 +1161,7 @@ export function ReviewMode({
               {manager && !sorting && row.settlement?.toSettle && (
                 <SettlePanel
                   key={`${row.id}-${row.decisionRevision}`}
-                  standing={row.disputedDecision ?? row.decision ?? 'NG'}
-                  opinion={row.disputedDecision ? row.disputedOpinion : 'OK'}
+                  {...settlementSides(row)}
                   busy={settling.isPending}
                   error={settling.variables?.rowId === row.id ? settling.error : null}
                   onSettle={(decision, reason) =>
