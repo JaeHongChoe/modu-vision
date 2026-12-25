@@ -292,7 +292,9 @@ function Run({
           {M.runTitle[waits && headline === 'running' ? 'waiting' : headline]}
         </PageHeading>
         {waits ? (
-          <WaitingNotice waits={waits} />
+          <div className="field-hint">
+            <WaitingNotice waits={waits} />
+          </div>
         ) : failedIntake ? (
           <div className="stack">
             <p className="warn field-hint" role="alert">
