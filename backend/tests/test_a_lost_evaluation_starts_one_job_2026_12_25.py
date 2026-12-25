@@ -30,11 +30,13 @@ def stand_in(monkeypatch, task, root):
     (root / GRAPH[task]).write_bytes(b"the trained numbers")
     (root / "model_meta.json").write_text(json.dumps(dict(
         classes=CLASSES.get(task, ["pit"]), confidence=.5, task=task)), encoding="utf-8")
-    monkeypatch.setattr(Detector, "predict", lambda *_: [])
+    monkeypatch.setattr(Detector, "predict", lambda *_, **__: [])
+    monkeypatch.setattr(Detector, "overflow_score", None)
     monkeypatch.setattr(Classifier, "predict", lambda *_: ("OK", .9))
     monkeypatch.setattr("backend.api.routes_evaluation._matches_source_dataset", lambda *_: True)
-    monkeypatch.setattr(segmentation_runtime, "Segmenter", lambda _: SimpleNamespace(run=lambda image: (
-        np.zeros((96, 96), np.uint8), np.ones((96, 96), np.float32))))
+    monkeypatch.setattr(segmentation_runtime, "Segmenter", lambda _: SimpleNamespace(
+        meta=dict(classes=CLASSES["segmentation"], confidence=.5),
+        run=lambda image: (np.zeros((96, 96), np.uint8), np.ones((96, 96), np.float32))))
     monkeypatch.setattr(patchcore_runtime, "evaluate", lambda root, picture, shapes: (np.ones((8, 8)), []))
     if task in ("anomaly", "segmentation"):   # the winner of a search: only its validation photos were evaluated
         (root / "validation-only.json").write_text("[]", encoding="utf-8")

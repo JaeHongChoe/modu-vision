@@ -5,10 +5,10 @@ import threading
 
 import pytest
 
-from backend.api.v2 import evaluation_jobs, model_manifests, store
-from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (
-    contents, ended, on_the_pages, read_through)
-from backend.tests.test_api_v2 import png
+from backend.api.v2 import evaluation_jobs, inspection, model_manifests, model_timing, store
+from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (  # noqa: F401  (started is a fixture)
+    contents, ended, on_the_pages, read_through, started)
+from backend.tests.test_api_v2 import png, wait_for_model_timings
 from backend.tests.test_evaluation_by_the_frozen_photos_2026_12_25 import replaced
 from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import (  # noqa: F401  (trainings is a fixture)
     EVALUATIONS, evaluated, left_as_it_was, trainings)
@@ -22,7 +22,8 @@ READERS = {
     "designation": "{base}/models/{model}/designation-preview", "package": "{base}/models/{model}/package"}
 STATES = {   # they start the job and show their page without the answer
     "classification": {"progress"}, "detection": {"project", "projects", "home", "models", "progress"},
-    "anomaly": {"project", "projects", "home"}, "segmentation": {"project", "projects", "home", "models"}}
+    "anomaly": {"project", "projects", "home", "progress"},
+    "segmentation": {"project", "projects", "home", "models", "progress"}}
 ANSWERS = {   # the job as the answer. The readers of a task that are in neither read only what is stored
     "classification": {"results", "forecast", "designation"},
     "detection": {"results", "charts", "forecast", "designation"},
@@ -83,6 +84,7 @@ def test_no_page_compares_photos_itself(trainings, monkeypatch, compared, task):
                     entry["last_state"] = "running"
             compared.clear()
             answer = there.api.get(address)
+            wait_for_model_timings()   # a training that ended is timed behind its page
             ended()
             assert answer.status_code < 500 or answer.status_code == 501, (path, answer.text)   # 501: another task
             assert set(compared) <= {("model-evaluation", False)}, path
@@ -96,8 +98,13 @@ def test_no_page_compares_photos_itself(trainings, monkeypatch, compared, task):
 @pytest.mark.parametrize("task", TASKS)
 def test_what_is_not_known_yet_never_reads_as_good(trainings, monkeypatch, compared, task):  # noqa: F811
     go, compare = threading.Event(), model_manifests.frozen_difference
-    monkeypatch.setattr(model_manifests, "frozen_difference", lambda *args, **more: (
-        go.wait(30) and compare(*args, **more)))
+
+    def held(*args, **more):
+        if not go.wait(30):
+            go.set()   # a request compares itself and would wait for its own end: go on, and fail below
+        return compare(*args, **more)
+
+    monkeypatch.setattr(model_manifests, "frozen_difference", held)
     with on_the_pages(trainings, monkeypatch, task) as there:
         def look():
             return {name: there.api.get(address.format(base=there.base, model=there.model))
@@ -143,3 +150,32 @@ def test_a_model_is_not_designated_on_a_photo_that_is_another_one(trainings, mon
             assert not store.metadata(there.project)[0].get("activeModelId")
         accepted = there.api.put(address, json=dict(reason="평가 결과를 확인했습니다."))
         assert accepted.status_code == 200, accepted.text
+
+
+@pytest.mark.parametrize("task", TASKS)
+def test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page(trainings, monkeypatch, compared, started,  # noqa: F811
+                                                                         task):
+    """The first look at a training that ended starts the measurement behind the page. It needs the evaluation, too."""
+    with on_the_pages(trainings, monkeypatch, task) as there:
+        with store.edit_job(there.project, there.model) as entry:
+            entry["last_state"] = "running"
+        assert there.api.get(f"{there.base}/jobs/{there.model}").status_code == 200
+        wait_for_model_timings()
+        assert model_timing.read(there.project, there.model)
+        ended()
+        assert len(started[0]) <= 1 and set(compared) <= {("model-evaluation", False)}
+
+
+def test_an_inspection_that_a_page_starts_again_is_no_page(monkeypatch, tmp_path):
+    """The list of inspections starts one that the last stop left unfinished. It gets every verdict it asks for."""
+    seen, done = [], threading.Event()
+    monkeypatch.setattr(inspection, "registered_job", lambda *_: dict(state="accepted"))
+    monkeypatch.setattr(inspection, "work", lambda *_: (seen.append(evaluation_jobs._page.get()), done.set()))
+    asked = evaluation_jobs._page.set(evaluation_jobs._Page())
+    try:
+        inspection.launch(None, dict(id="project"), tmp_path)
+        assert done.wait(30) and evaluation_jobs._page.get() is not None
+    finally:
+        evaluation_jobs._page.reset(asked)
+        inspection._workers.discard(tmp_path)
+    assert seen == [None]

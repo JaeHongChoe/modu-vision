@@ -93,7 +93,7 @@ class Detector:
         written once, before the model is designated, and never again while the model is the operating one. For
         another threshold setting the counts that decide are kept in the project record (``model_binding``).
 
-        An operating model that lost this file is not the one that was designated, and every reader is told so. One
+        An operating model that lost this file is not the one that was designated, and every page says so. One
         whose identity was recorded without it keeps the evaluation outside its folder (``evaluation_jobs.keep``)."""
         from backend.api.v2 import evaluation_jobs, model_binding, store
         from backend.api.v2.verdict import detection_threshold
@@ -116,7 +116,7 @@ class Detector:
                     countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept
-        if not finish and not stored.is_file():
+        if not finish and not stored.is_file() and evaluation_jobs.for_a_page():
             model_binding.require_evidence(self.project, self.root.name, OWN_EVALUATION, False)
 
         def beside():

@@ -8,7 +8,9 @@ once. What a reader does with ``NotKnownYet``:
 - It only shows a state (``only_looking``): it says nothing of the model, as for a model without an evaluation.
 - A person waits for the answer (``answered``): five seconds, then the receipt of the job.
 - Every other page: the receipt of the job, from the handler of ``errors``.
+- A thread behind a page is no page (``behind_the_page``) or waits for the job (``after_its_job``).
 """
+from concurrent import futures
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from contextlib import closing, contextmanager
 import contextvars
@@ -197,6 +199,32 @@ def only_looking():
         _page.reset(token)
         if asked:
             asked.photos = page.photos
+
+
+def for_a_page():
+    return _page.get() is not None
+
+
+def behind_the_page():
+    """The context for a thread that a request starts and does not wait for. It is no page: an inspection that a look
+    at its page starts again makes the evaluation it needs."""
+    context = contextvars.copy_context()
+    context.run(_page.set, None)
+    return context
+
+
+def after_its_job(read):
+    """What ``read`` returns, for work behind a page that must not evaluate beside the job of the pages: it starts or
+    joins that job and waits for its end."""
+    token = _page.set(_Page())
+    try:
+        try:
+            return read()
+        except NotKnownYet as pending:
+            futures.wait([pending.work.future])
+            return read()
+    finally:
+        _page.reset(token)
 
 
 RESULTS_WAIT_SECONDS = 5

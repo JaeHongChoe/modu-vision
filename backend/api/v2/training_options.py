@@ -18,7 +18,7 @@ from backend.engine.dense_backbones import BACKBONES
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
 from backend.engine.training_recipes import SOURCES
 from backend.assistant.catalogue import policy
-from backend.api.v2.errors import ApiV2Error, NotKnownYet
+from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
 from . import designation
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
@@ -1739,7 +1739,7 @@ def recorded_summary(request, project, folder, entry, state):
         with evaluation_jobs.only_looking():
             try:
                 return designation.validation_facts(request, project, state, folder.name)
-            except NotKnownYet:
+            except ApiV2Error:   # not known yet, or a photo of its evaluation is another one
                 return None
     try:
         saved = _saved_results(project, folder, entry)

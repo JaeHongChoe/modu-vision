@@ -559,9 +559,12 @@ def _preview_photo_counts(project, state, model_id, result):
     return counts
 
 
-def validation_facts(request, project, state, model_id, photo_counts=None, *, designating=False) -> dict | None:
-    """``designating``: a manager is about to designate this model. A photo of its evaluation that is not the one of
-    the training refuses that by name: nothing measured the model, and a reason does not replace it."""
+def _photo_changed(exc):
+    return isinstance(exc.details, dict) and bool(exc.details.get("evaluationPhoto"))
+
+
+def validation_facts(request, project, state, model_id, photo_counts=None) -> dict | None:
+    """None when there are no counts. A photo of the evaluation that is not the one of the training is told by name."""
     from . import routes
     import logging
     try:
@@ -578,7 +581,7 @@ def validation_facts(request, project, state, model_id, photo_counts=None, *, de
     except NotKnownYet:
         raise   # not the same as a model without an evaluation: a manager decides on these counts
     except ApiV2Error as exc:
-        if designating and isinstance(exc.details, dict) and exc.details.get("evaluationPhoto"):
+        if _photo_changed(exc):
             raise
         return None
     except Exception:
@@ -674,7 +677,14 @@ def _preview(request, project, model_id):
     from .training_options import held_out_problem, recorded_test_facts
 
     def facts_for(mid, photos):
-        facts = validation_facts(request, project, state, mid, photos, designating=mid == model_id)
+        try:
+            facts = validation_facts(request, project, state, mid, photos)
+        except ApiV2Error as exc:
+            # Nothing measured the model that is about to be designated, and a reason does not replace that. What the
+            # model before it was measured on holds no other model back.
+            if mid == model_id or not _photo_changed(exc):
+                raise
+            facts = None
         folder = trusted_job_dir(mid, project_models_dir=project["models_dir"])
         # Opening the first preview may have recorded the candidate's held-out results.
         entry = store.job_entry(project, mid) if folder else state["jobs"].get(mid, {})

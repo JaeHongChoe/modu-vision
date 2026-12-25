@@ -39,6 +39,7 @@ from . import carried, copy_verdict, inspection_counts, inspection_evidence as c
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
+from . import evaluation_jobs
 from .errors import ApiV2Error, NotKnownYet, not_found
 from .inspection_contract import (
     InspectionCopy, InspectionFolders, InspectionList, InspectionPage, InspectionPhoto,
@@ -254,7 +255,7 @@ def launch(request, project, root):
             return
         _workers.add(root)
         threading.Thread(
-            target=contextvars.copy_context().run,
+            target=evaluation_jobs.behind_the_page().run,
             args=(work, request, project, root),
             daemon=True,
         ).start()
