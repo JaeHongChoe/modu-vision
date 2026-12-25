@@ -15,7 +15,7 @@ from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
 from backend.tests.test_crosscheck_verdict import stand_in, stored_evaluation_pass  # noqa: F401  (fixture)
-from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers, undo  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_earlier_records_2026_12_24 import FILES, PASS, REJECT, REVIEW, corpus, inspected, is_line, photo_now, state_of
 from backend.tests.test_join_fixes_2026_12_23 import third_manager
@@ -498,6 +498,65 @@ def test_a_dispute_of_the_first_versions_without_its_answer_holds_the_picture(pe
     assert [every_exit(people, run)[0] for run in (x, y, by_model)] == [PASS] * 3
 
 
+@pytest.mark.parametrize("check", (0, 100))
+def test_an_agreed_reject_that_the_first_person_took_back_holds_the_picture(people, check):
+    """R301: nobody passed X. The first person took their reject back, the photo is at its model's re-check, and the reject of
+    the one who agreed still counts."""
+    model_passes(people)
+    by_model = picture(people)
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    stand_in(people.monkeypatch, exits.held_pass)
+    x = taken_back(people, NG)
+    stand._STORED_EVALUATION_PASSES["on"] = True
+    percent(people.first, people.base, check)
+    y = picture(people)
+    says(people, "first", y, OK)
+    if check:   # its second person agrees with the pass, and it waits all the same
+        assert every_exit(people, y) == (REVIEW, "second_check_pending")
+        second_person(people.second, people.base, y, OK)
+    before = shows(people, x)
+    assert (before["decision"], before["verdict"], before["needsReview"]) == (None, "REVIEW", False)
+    for _ in range(2):
+        assert [every_exit(people, run) for run in (y, by_model)] == [(REVIEW, verdicts.CONFLICT)] * 2
+        _restart(people.project, upgrade=True, service=True)
+        assert shows(people, x) == before
+    says(people, "first", x, OK)
+    assert every_exit(people, y)[0] == REVIEW   # their own mind only (R220)
+    says(people, "second", x, OK)
+    if check == 0:
+        assert [every_exit(people, run)[0] for run in (x, y, by_model)] == [PASS] * 3
+
+
+def test_a_reject_taken_back_with_which_the_second_person_disagreed_gets_nothing_new(people, monkeypatch):
+    """The other side of R301. That disagreement is a dispute in the history, which holds the picture as before; the agreement
+    with a reject that R301 asks for is not there."""
+    percent(people.first, people.base, 100)
+    said, asked = [], carried.agreed_left
+    monkeypatch.setattr(carried, "agreed_left", lambda *args: said.append(asked(*args)) or said[-1])
+    x = taken_back(people, NG, answer=OK)
+    with decision_records.connection(store.v2_dir(people.project)) as db:
+        rows = db.execute("select decision from mes.photo_decisions where run=?", (run_id(x),)).fetchall()
+        assert [tuple(row) for row in rows] == [(NG,)] and db.execute("select count(*) from mes.photo_disputes").fetchone()[0] == 1
+    percent(people.first, people.base, 0)
+    y = picture(people)
+    says(people, "first", y, OK)
+    for _ in range(2):
+        assert shows(people, x)["disputedDecision"] == NG and every_exit(people, y) == (REVIEW, verdicts.CONFLICT)
+        _restart(people.project, upgrade=True, service=True)
+    assert not any(said)
+
+
+def taken_back(people, word, answer=None):
+    """The first person decides X, the second answers (agrees, unless ``answer`` says otherwise), the first undoes their own."""
+    percent(people.first, people.base, 100)
+    x = picture(people)
+    says(people, "first", x, word)
+    second_person(people.second, people.base, x, answer or word)
+    undo(people.first, x, people.first.get(x).raise_for_status().json(), shows(people, x)["decisionRevision"]).raise_for_status()
+    assert carried.idle(30)
+    return x
+
+
 def after_a_start(record):
     """The photo of an earlier version with what a start enters (``carried.enter_differences``): the record then, whether
     something was entered, and its rows in the index."""
@@ -574,13 +633,14 @@ def test_what_a_start_enters_for_the_corpus():
 
 
 def test_the_rows_a_rebuild_adds_for_the_corpus(tmp_path):
-    """R300: the photos of the earlier versions that wait with a defect opinion of the history that counts. Each had no row, gets
-    the one of a held photo, and a pass of the same picture is held for it. No other photo's rows change."""
+    """R300, R301: the photos of the earlier versions that wait with a defect opinion that counts, of the history or of a second
+    person's agreement with a reject. Each had no row, gets the one of a held photo, and a pass of the same picture is held for
+    it. No other photo's rows change."""
     from contextlib import closing
 
     from backend.api.v2 import inspection_evidence, photo_history
 
-    added, beside = Counter(), Counter()
+    added, beside, agreed = Counter(), Counter(), Counter()
     with decision_records.preview_connection(tmp_path) as index:
         def held(own, disputes, state):
             index.execute("delete from mes.photo_decisions")
@@ -594,23 +654,23 @@ def test_the_rows_a_rebuild_adds_for_the_corpus(tmp_path):
                 if is_line(record):
                     continue
                 record, _, _, _ = after_a_start(record)
-                spec = record["inspection"]["run"]
+                spec, run, state = record["inspection"]["run"], record["ledger"]["decisionId"].rpartition("-")[0], state_of(record)
                 with closing(inspected(record)) as db:
                     db.execute("create table main.run(spec)")
                     db.execute("insert into main.run values(?)", (json.dumps(spec),))
                     details = inspection_evidence.read(db, 1) or {}
                     history = photo_history.History(db, 1, photo_history.row_of(db, 1), details, spec)
                     out = history.derive()
-                    now = [list(rows) for rows in carried._scan(db, "run")[:3]]
-                before = [list(rows) for rows in carried.index_rows("run", 1, history.row["name"], details, dict(out, earlierDefect=False),
+                    now = [list(rows) for rows in carried._scan(db, run, state)[:3]]
+                before = [list(rows) for rows in carried.index_rows(run, 1, history.row["name"], details, dict(out, earlierDefect=False),
                                                                     bool(spec.get("trial")))]
                 if now == before:
                     continue
                 (row,), disputes, copies = now
-                assert before == [[], [], []] and (row[4], disputes, copies) == (carried.HELD_WORD, [("run", 1)], []), (name, record["told"])
+                assert before == [[], [], []] and (row[4], disputes, copies) == (carried.HELD_WORD, [(run, 1)], []), (name, record["told"])
                 word = photo_now(record)[0]
                 assert word != PASS and out["decision"] is None, (name, record["told"])
-                added[word] += record["count"]
-                beside[held(*before[:2], state_of(record)), held(*now[:2], state_of(record)), row[6]] += record["count"]
-    assert added == {REVIEW: 2428, REJECT: 637}
-    assert beside == {(False, True, 0): 3065}
+                (added if out["earlierDefect"] else agreed)[word] += record["count"]
+                beside[held(*before[:2], state), held(*now[:2], state), row[6]] += record["count"]
+    assert added == {REVIEW: 2428, REJECT: 637} and agreed == {REVIEW: 21, REJECT: 4}
+    assert beside == {(False, True, 0): 3090}

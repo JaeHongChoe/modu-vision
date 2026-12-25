@@ -3030,7 +3030,8 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         details = photo_history.write(db, pid, out, details)
         # The same transaction tells the project which decisions stand, in the order they were made,
         # and queues every inspection that repeated the previous one for another look.
-        carried.reindex(project, db, jid, pid, row["name"], out, details, trial=trial, actor=user, deleted=deleted)
+        carried.reindex(project, db, jid, pid, row["name"], out, details, trial=trial, actor=user, deleted=deleted,
+                        agreed=lambda: carried.agreed_left(history, jid, pid, lambda: store.metadata(project)[0], trial))
         if details:
             db.execute("create table if not exists decision_evidence(pid integer, revision integer, fingerprint text, primary key(pid,revision))")
             db.execute("insert into decision_evidence values(?,?,?)", (pid, current + 1, details["fingerprint"]))
@@ -3096,7 +3097,8 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         out = return_unsupported(db, project, jid, pid, history, out, details, trial, decision_revision(db, item) + 1, at)
         details = photo_history.write(db, pid, out, details)
         carried.reindex(project, db, jid, pid, item["name"], out, details, trial=trial, actor=user,
-                        deleted=lambda: deleted_run_ids(store.metadata(project)[0]))
+                        deleted=lambda: deleted_run_ids(store.metadata(project)[0]),
+                        agreed=lambda: carried.agreed_left(history, jid, pid, lambda: store.metadata(project)[0], trial))
         decision_records.run_record(db, root, project_id, recipe, pid,
                                     field_state=store.metadata(project)[0] if item.get("fieldAssignment") else None)
         # A region a person confirms as a defect ends the photo's pass like any other change.

@@ -317,7 +317,9 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         await page.setViewportSize({ width, height });
         await page.goto(`/p/${id}/operate/inspect/${both.next.split('/').at(-1)}`);
         await page.locator('[data-inspection-row="1"]').getByRole('button').first().click();
-        const said = page.getByText('효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.');
+        const said = page.getByText(
+          '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.',
+        );
         await said.scrollIntoViewIfNeeded();
         await expect(said).toBeVisible();
       }

@@ -89,8 +89,7 @@ export function storedAs(
 export function settlementSides(
   row: Pick<InspectionRow, 'decision' | 'disputedDecision' | 'disputedOpinion'>,
 ): { standing: string; opinion?: string | null } {
-  if (row.disputedDecision)
-    return { standing: row.disputedDecision, opinion: row.disputedOpinion };
+  if (row.disputedDecision) return { standing: row.disputedDecision, opinion: row.disputedOpinion };
   const passed = row.decision === 'OK' || row.decision === 'REVIEW';
   return passed ? { standing: 'OK', opinion: 'NG' } : { standing: 'NG', opinion: 'OK' };
 }

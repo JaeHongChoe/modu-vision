@@ -33,6 +33,7 @@ import asyncio
 from collections import deque
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+import functools
 import hashlib
 import json
 import logging
@@ -796,7 +797,7 @@ def keep_line_word(db, item, out, acted):
     return before[0] if word is not None else None
 
 
-def index_rows(run, pid, name, details, out, trial):
+def index_rows(run, pid, name, details, out, trial, agreed=None):
     """The index entries of one photo, from what stands on it (``verdicts.photo``): ``(own, disputes,
     copies)`` rows of ``photo_decisions``, ``photo_disputes`` and ``photo_copies``. A region confirmed as a defect
     that counts is listed as a reject in dispute also when no decision says it (``verdicts`` rule 13).
@@ -806,7 +807,8 @@ def index_rows(run, pid, name, details, out, trial):
     is no decision that stands, except a re-check an undo left (a person's decision taken back, none confirmed
     since) or one whose latest word cannot be shown (``record_recovery.BEHIND``): it weighs on the same picture as a
     dispute (``HELD_WORD``) until a person decides the photo again. So does a photo that stands as an earlier version left it
-    with a defect opinion that counts (R300: a dispute of the first versions, which named no decision);
+    with a defect opinion that counts (R300: a dispute of the first versions, which named no decision), and one that waits
+    although a second person's agreement with a reject still counts (``agreed``: R301, ``agreed_left``, asked only then);
     a repeat is indexed as a copy of its original."""
     details = details or {}
     pixels, fingerprint = details.get("pixels"), details.get("fingerprint")
@@ -817,11 +819,12 @@ def index_rows(run, pid, name, details, out, trial):
                   int(bool(out.get("disputedSorting"))), fingerprint)], [(run, pid)], [])
     region = (([(run, pid, pixels, name, "NG", seq, int(bool(trial)), 0, fingerprint)], [(run, pid)])
               if out.get("regionDefect") else ([], []))
-    earlier = out.get("earlierDefect") and (out.get("decision") is None or out.get("needsReview"))
-    if (out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND) or earlier) and not out.get("regionDefect"):
+    waits = out.get("decision") is None or out.get("needsReview")
+    if not out.get("regionDefect") and (out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND)
+                                        or waits and (out.get("earlierDefect") or agreed and agreed())):
         return ([(run, pid, pixels, name, HELD_WORD, seq, int(bool(trial)), int(bool(out.get("sorting"))),
                   fingerprint)], [(run, pid)], [])
-    if out.get("decision") is None or out.get("needsReview"):
+    if waits:
         return *region, []
     if out.get("sourceRun"):
         return *region, [(run, pid, out["sourceRun"], out.get("sourcePhotoId"), pixels, out["decision"],
@@ -834,6 +837,21 @@ def index_rows(run, pid, name, details, out, trial):
               fingerprint)], [], copies)
 
 
+def agreed_left(history, run, pid, state, trial):
+    """R301. Does the defect opinion of a second person who agreed with a reject of this photo still count
+    (``opinions.agreed_reject_counts_in``)? The one who rejected first can have taken their own word back: the photo is at
+    its model's re-check then, and the catalogue alone keeps the other person's. ``state``: the settings, or a function."""
+    if not any(event.get("verdict") == "NG" for event in history.events):
+        return False
+    state = state() if callable(state) else state
+    if not review_claims.answers_about(state, run, pid):
+        return False
+    try:
+        return opinions.agreed_reject_counts_in(history.actions(), run, pid, state, trial)
+    except decision_records.ODD:
+        return True   # as in ``decision_records.reject_agreed``
+
+
 def copy_reason(db, run, pid, out, details, trial, deleted, state=None):
     """None while the repeat that stands on this photo (``out``) is still supported, else why not. ``deleted``
     and ``state`` may be given as functions: they are then read only when the photo is a repeat."""
@@ -844,21 +862,21 @@ def copy_reason(db, run, pid, out, details, trial, deleted, state=None):
                      state=state() if callable(state) else state)
 
 
-def reindex(project, db, run, pid, name, out, details, *, trial, actor=None, deleted=()):
+def reindex(project, db, run, pid, name, out, details, *, trial, actor=None, deleted=(), agreed=None):
     """Inside the transaction of a person's action on one photo: its index entries are written again from
-    what now stands (``index_rows``), and every repeat of it that no longer may stand is queued."""
+    what now stands (``index_rows``, with ``agreed``), and every repeat of it that no longer may stand is queued."""
     require_not_queued(db, run, pid)
     if record_recovery.is_behind(db, run, pid):
         # Somebody put an older inspection file in place since the last comparison: nothing is decided on it.
         forget(project)
         raise ApiV2Error(503, "records_differ", "검사 파일이 결정 기록보다 오래되어 다시 대조합니다. 잠시 뒤 최신 판정을 "
                          "확인하고 다시 판정하십시오.")
-    root = store.v2_dir(project) / "inspections" / run
-    details, unlinked = _identified(db, root, pid, details, index_rows(run, pid, name, details, out, trial))
+    root, agreed = store.v2_dir(project) / "inspections" / run, agreed and functools.cache(agreed)   # it reads the settings
+    details, unlinked = _identified(db, root, pid, details, index_rows(run, pid, name, details, out, trial, agreed))
     record_recovery.note_unlinked(db, run, {pid: (name, "picture")} if unlinked else {}, only=pid)
     pixels = (details or {}).get("pixels")
     db.execute("insert or ignore into mes.carry_runs(run) values(?)", (run,))
-    own, disputes, copies = index_rows(run, pid, name, details, out, trial)
+    own, disputes, copies = index_rows(run, pid, name, details, out, trial, agreed)
     for table, rows in (("photo_decisions", own), ("photo_disputes", disputes), ("photo_copies", copies)):
         db.execute(f"delete from mes.{table} where run=? and pid=?", (run, pid))
         if rows:
@@ -2267,13 +2285,14 @@ def index_gaps(db, deleted=()):
     return found - set(deleted)
 
 
-def _scan(db, name, *, write=False, root=None, unlinked=None):
+def _scan(db, name, state=None, *, write=False, root=None, unlinked=None):
     """Read one stored inspection (``db`` is its file): what stands on each photo, derived from its whole
     history by the one derivation (``verdicts.photo`` through ``photo_history``), and the index entries
     that follow from it (``index_rows``): the decisions people made themselves, the ones in dispute and the
     repeats. ``write`` (the caller holds the write transaction): a photo whose stored state is not what its
     history gives is written from it. ``root`` (with ``write``): the inspection's folder, to read the identity of a
-    picture again that the evidence lost; ``unlinked`` gets the photos whose reject cannot be linked. Returns
+    picture again that the evidence lost; ``unlinked`` gets the photos whose reject cannot be linked. ``state``: the
+    project's settings, which keep the second person's agreements (``agreed_left``). Returns
     ``(own, disputes, copies, written, held)``; ``held`` are the photos an earlier version's history leaves waiting for
     a person that did not before."""
     from . import inspection
@@ -2311,14 +2330,15 @@ def _scan(db, name, *, write=False, root=None, unlinked=None):
                 held.append(pid)
             details = photo_history.write(db, pid, out, details)
             written += 1
-        rows = index_rows(name, pid, row["name"], details, out, trial)
+        agreed = functools.partial(agreed_left, history, name, pid, state, trial)
+        rows = index_rows(name, pid, row["name"], details, out, trial, agreed)
         if write and root is not None and any(rows) and not (details or {}).get("pixels"):
             details, lost = _identified(db, root, pid, details, rows)
             if lost:
                 unlinked[pid] = (row["name"], "picture")
             elif (details or {}).get("pixels"):
                 written += 1
-                rows = index_rows(name, pid, row["name"], details, out, trial)
+                rows = index_rows(name, pid, row["name"], details, out, trial, agreed)
         own += rows[0]
         disputes += rows[1]
         copies += rows[2]
@@ -2484,7 +2504,7 @@ def _reread(project, root, state, differ=()):
         caught, again = record_recovery.catch_up(db, root, in_step=in_step, next_seq=_next)
         changed = enter_differences(db, root.name, state, differ) or changed
         unlinked = {}
-        own, disputes, copies, written, held = _scan(db, root.name, write=True, root=root, unlinked=unlinked)
+        own, disputes, copies, written, held = _scan(db, root.name, state, write=True, root=root, unlinked=unlinked)
         changed = changed or caught or bool(written or again)
         if "id" in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
             here = {row[0] for row in db.execute("select id from main.photos where result is not null or decision is not null")}

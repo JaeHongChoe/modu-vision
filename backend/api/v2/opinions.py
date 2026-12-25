@@ -195,7 +195,16 @@ def defect_opinion_stands(record, state):
 def agreed_reject_counts(record, state):
     """Does the defect opinion of a second person who agreed with a reject still count? The catalogue alone keeps it, so
     the history of the photo, from which the verdict is derived, does not say it (``decision_records.reject_agreed``)."""
-    return any(opinion.act == AGREE for opinion in reading(record, state).counting)
+    return _agreed_reject(reading(record, state))
+
+
+def agreed_reject_counts_in(events, run, pid, state, trial):
+    """``agreed_reject_counts`` of the photo's history in its inspection (``photo_history.History.actions``)."""
+    return _agreed_reject(read(with_agreements(from_fold(events), run, pid, state, trial)))
+
+
+def _agreed_reject(said):
+    return any(opinion.act == AGREE for opinion in said.counting)
 
 
 def undisputed_defect_stands(record, state):
