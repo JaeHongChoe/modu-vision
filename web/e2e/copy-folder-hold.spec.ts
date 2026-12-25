@@ -8,7 +8,9 @@ test('관리 요약은 확인을 기다리는 복사 폴더와 사본 알림을 
   page,
 }) => {
   await page.goto(`/admin?${SCENE}`);
-  const alerts = page.getByRole('listitem').and(page.getByLabel('알림', { exact: true }));
+  const alerts = page.locator('.summary-tile').filter({
+    has: page.getByRole('heading', { name: '알림', exact: true }),
+  });
   await expect(alerts).toHaveAttribute('data-tone', 'warn');
   await expect(alerts).toContainText('확인이 필요한 합격 사본 3건');
   await expect(alerts).not.toContainText('조치할 알림이 없습니다');
