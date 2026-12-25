@@ -126,7 +126,9 @@ it('현장 설정을 함께 승인하면 생략한 기한을 유지하고 다른
   expect(
     projectChanges({
       ...scope,
-      previousProject: { fieldSettings: { ...expected, goodOnlyStartingMode: 'pass_while_unverified' } },
+      previousProject: {
+        fieldSettings: { ...expected, goodOnlyStartingMode: 'pass_while_unverified' },
+      },
       fieldSettings: {
         ...target.fieldSettings,
         expected: { ...expected, goodOnlyStartingMode: 'pass_while_unverified' },
@@ -137,6 +139,10 @@ it('현장 설정을 함께 승인하면 생략한 기한을 유지하고 다른
 
 it('이전 버전이 저장한 느슨한 목표는 저장된 값에서 바뀐다고 적는다', () => {
   expect(
-    projectChanges({ ...scope, missRateTarget: 0.05, previousProject: { missRateTarget: 0.2 } })![0],
+    projectChanges({
+      ...scope,
+      missRateTarget: 0.05,
+      previousProject: { missRateTarget: 0.2 },
+    })![0],
   ).toBe('목표 미검률 · 20% → 5%');
 });

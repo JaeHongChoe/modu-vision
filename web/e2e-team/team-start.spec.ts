@@ -468,7 +468,10 @@ test('소유권 이전 대화상자를 연 뒤 권한이 바뀌면 이전을 중
 test('개별 역할이 있는 프로젝트 소유자의 권한을 표시하고 관리자 확인 후에만 담당자로 되돌린다', async ({
   page,
 }) => {
-  test.skip(!process.env.MV_TEAM_DATA, 'Writes what an earlier version stored; needs the server data.');
+  test.skip(
+    !process.env.MV_TEAM_DATA,
+    'Writes what an earlier version stored; needs the server data.',
+  );
   const { url, base, name, username, userId, memberRole, leaveRole } = await accessFixture(page);
   expect((await send(page, base + '/owner', 'PUT', { userId })).status).toBe(200);
   const refused = await send(page, base + '/assignment', 'PUT', { userId, role: 'inspector' });
