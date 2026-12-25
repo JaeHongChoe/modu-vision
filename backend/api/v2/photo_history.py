@@ -56,8 +56,10 @@ _decode = json.JSONDecoder(object_pairs_hook=_once, parse_constant=_no_number).d
 
 # What the index calculates with, where an action says it (``null`` says nothing): of any other type it held the index of the
 # whole inspection back.
-_TYPES = dict(seq=lambda said: type(said) is int and 0 <= said < 2**63, target=lambda said: type(said) is int,
-              verdict=lambda said: isinstance(said, str), state=lambda said: isinstance(said, dict))
+_TYPES = dict(
+    seq=lambda said: type(said) is int and 0 <= said < 2**63,
+    target=lambda said: type(said) in (int, str),   # a revision, or ``region@<number>``
+    verdict=lambda said: isinstance(said, str), state=lambda said: isinstance(said, dict))
 
 
 def _typed(found):

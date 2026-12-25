@@ -304,7 +304,7 @@ def test_an_order_number_that_is_none_cannot_be_read(seq):
 
 
 @pytest.mark.parametrize("name, wrong, right", [
-    ("target", ([], [1], {"a": 1}, 1.5, "1", True), (1, 0, None)),
+    ("target", ([], [1], {"a": 1}, 1.5, True), (1, 0, None, "region@12")),   # a disagreement with a rejected region names it
     ("verdict", ([], ["OK"], {"a": 1}, 5, 2 ** 70, True), ("OK", "scratch", None)),
     ("state", ([], [1], 5, 1.5, True, "x"), ({}, {"decision": "OK"}, None)),
 ])
@@ -489,6 +489,18 @@ def test_an_ordinary_history_has_no_action_that_cannot_be_read(reviewers, monkey
         read = {revision: said["kind"] for _, revision, said in photo_history.read_actions(db)}
         assert photo_history.unreadable(db) == set()
     assert (read[0], set(read.values())) == ("base", {"base", "decide", "undo"}), read
+
+
+def test_a_disagreement_with_a_rejected_region_can_be_read(reviewers, monkeypatch):
+    """What it disagrees with is a region and no revision: its target is a text (``region@<number>``)."""
+    case = exits.Case(reviewers, monkeypatch).by_person_with_region()
+    exits.answer_region(case, case.other, "confirm")
+    revision = listed(case.api, case.run)[1]["decisionRevision"]
+    decide(case.api, case.run, case.summary, 1, "OK", revision, override=True, visibleMs=600).raise_for_status()
+    with inspection.connection(case.root) as db:
+        targets = [said.get("target") for _, _, said in photo_history.read_actions(db)]
+        assert photo_history.unreadable(db) == set() and any(str(target).startswith("region@") for target in targets), targets
+    assert not listed(case.api, case.run)[1].get("rejectOnly")
 
 
 # ------------------------------------------------------------------ what the page and the assistant offer
