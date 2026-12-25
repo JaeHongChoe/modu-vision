@@ -168,8 +168,28 @@ def register_search(db):
 
 
 def label_key(name: str) -> str:
-    """Compare canonical equivalents. Keep the original text in file names, classes and model records."""
+    """The one answer to "the same name": names with equal keys are one name, whatever their Unicode form or case. Every
+    comparison of label names uses it, but for ``role_key``. File names, classes and model records keep the original
+    text."""
     return search_text(name).casefold()
+
+
+def role_key(name: str) -> str:
+    """Which spellings have the good role: the recorded ones, without regard to case. Narrower than ``label_key``: two
+    labels of an old project can differ in their Unicode form only, and an update must never give the good role to the
+    one that the operator did not approve. A label that comes back in another form keeps the old one among its earlier
+    names, so its models are read as before."""
+    return name.casefold()
+
+
+def same_label(one: str, other: str) -> bool:
+    return label_key(one) == label_key(other)
+
+
+def named(names, name: str) -> Optional[str]:
+    """The one of ``names`` that is ``name``. Two labels of an old project can look the same: the one with exactly this
+    spelling goes first."""
+    return name if name in names else next((other for other in names if same_label(other, name)), None)
 
 
 def distinct_labels(names):
@@ -188,7 +208,7 @@ def find_label(state: dict, label: str) -> Optional[str]:
     if label in names:
         return label
     key = label_key(label)
-    matches = [name for name in names if label_key(name) == key]
+    matches = [name for name in names if same_label(name, label)]
     return distinct_labels(matches).get(key)
 
 
@@ -201,9 +221,7 @@ def normal_label(state: dict) -> Optional[str]:
     recorded = state.get("normal_label")
     if not recorded:
         return None
-    # Saved models use the approval's original case-insensitive comparison. Folder normalization must
-    # never give an old model class a normal role that the operator did not approve.
-    return next((name for name in all_labels(state) if name.casefold() == recorded.casefold()), recorded)
+    return next((name for name in all_labels(state) if role_key(name) == role_key(recorded)), recorded)
 
 
 def explicit_roles(state: dict) -> bool:
@@ -251,7 +269,7 @@ def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> No
     if label:
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
-    state["normal_aliases"] = label_names.history(state)[0].get(label, [])
+    state["normal_aliases"] = label_names.earlier_names(state, label)
 
 
 DEFAULT_MISS_RATE_TARGET = .05
@@ -288,7 +306,7 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     was_normal = normal_label(state) == old
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
     if was_normal:
-        aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
+        aliases = [a for a in [old, *state.get("normal_aliases", [])] if role_key(a) != role_key(new)]
         state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
     apply(project, state, selected, new, keep_old_labels=False)
 

@@ -836,6 +836,10 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         known = False
         missed_value, missed_tone = "미측정", "review"
         missed_note = "박스 수 한도를 넘은 사진이 있어 평가를 완료하지 못했습니다."
+    elif result.get("unreadResults"):
+        known = False
+        missed_value, missed_tone = "알 수 없음", "review"
+        missed_note = "저장된 평가 결과에 읽을 수 없는 부분이 있습니다."
     elif facts.get("defects") == 0 or (not facts and known and not defects):
         missed_value = "미측정"
         missed_note = "불량 사진이 없어 놓친 불량을 확인할 수 없습니다."

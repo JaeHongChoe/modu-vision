@@ -313,7 +313,7 @@ def model_rows(request, project, model_id):
         policy["patch"] = True
     elif project["task"] == "classification" and policy.get("normalLabel"):
         original = store.normal_names(state)
-        if original != [] and policy["normalLabel"] not in (original or []):
+        if original != [] and store.named(original or [], policy["normalLabel"]) is None:
             policy["savedNormalLabel"] = store.normal_label(state)
     if (segmentation and result.get("threshold") is not None and policy.get("reviewThreshold") is not None
             and result["threshold"] != policy["reviewThreshold"]):
@@ -480,6 +480,10 @@ def make_model(request, project, model_id, generated, job_id=None):
         if facts.get("missedLocations") is not None:
             # A separate figure, never under the missed-defect name: the photo may still have been rejected.
             info.rows.append(["위치를 찾지 못한 불량 사진", facts["missedLocations"]])
+    elif result.get("unreadResults"):
+        info.rows.extend([["집계 제한", "저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다."],
+                          ["놓친 불량", "알 수 없음"]])
+        cutoff_known = False
     else:
         info.rows.append(["놓친 불량", "미측정"])
     if deleted:

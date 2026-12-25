@@ -148,6 +148,11 @@ export const operation = {
     /** 서버의 지정 거절 문장(designation.held_out_sentence)과 같은 문장 */
     heldOutNotRecomputed: (rows: number, unmatched: number) =>
       `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
+    unreadTitle: '저장된 평가 결과를 읽을 수 없습니다',
+    /** 서버의 문장(designation.UNREAD_RESULTS)과 같은 문장 */
+    unreadBody: '저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
+    unreadAsk:
+      '운영 모델로 쓰기 전에 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오. 확인할 때까지 이 모델은 합격 후보를 자동으로 합격시키지 않습니다.',
     passCutoff: (percent: string) => `판정 기준 ${percent} · 자동 합격 보류 전`,
     warnMissedBody: (n: number) =>
       `평가 사진의 불량 중 ${num(n)}장이 합격 후보입니다. 불량은 합격시키면 안 됩니다.`,

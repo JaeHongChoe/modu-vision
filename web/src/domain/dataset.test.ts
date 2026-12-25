@@ -190,6 +190,7 @@ describe('양품 이름표', () => {
     expect(labelTone(null, '양품', [])).toBeUndefined();
     expect(labelTone('양품', '양품')).toBe('ok');
     expect(labelTone('OK', 'ok')).toBe('ok');
+    expect(labelTone('양품'.normalize('NFD'), '양품')).toBe('ok');
     expect(labelTone('양품', '불량')).toBe('bad');
   });
 });

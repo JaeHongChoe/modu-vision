@@ -171,10 +171,21 @@ def upgrade_normal_roles(project_dir):
     return dict(pending=ids["legacy"], recorded=ids["zero"])
 
 
+def seed_unread_results(project_dir):
+    """The stored rows of the wrong answers are damaged: how many defects the model passed is unknown."""
+    pid = seed(project_dir, "binary")["missed"]
+    folder, = Path(project_dir).glob(f"*-{pid}")
+    with store.edit_job(_load_project_unfenced(folder), MODEL) as entry:
+        entry["frozenResults"]["mistakes"] = [None]
+    return pid
+
+
 if __name__ == "__main__":
     if sys.argv[2] == "normal-roles":
         print(json.dumps(upgrade_normal_roles(sys.argv[1])))
     elif sys.argv[2] == "prior-approval":
         print(seed_prior_approval(sys.argv[1]))
+    elif sys.argv[2] == "unread-results":
+        print(seed_unread_results(sys.argv[1]))
     else:
         print(json.dumps(seed(sys.argv[1], sys.argv[2], "--second" in sys.argv)))

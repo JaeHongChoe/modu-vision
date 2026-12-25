@@ -1,6 +1,6 @@
 # The second person for labels, and the request to change a label (2026-12-24)
 
-Branch `JaeHongChoe/fx-secondlabel-1`, on top of `JaeHongChoe/ft-labelask-1` at 665c57706. First half (sections 1 to 5, at 8b383f74c): rows S283, S284, S286, S287, S288, S297 and S298. After the examiner's entry: section 6. Second half (sections 7 to 11): rows S193, S289, S295, S296, S299 and the expert's answer of S297. After the examination of the second half: section 12, with rows S355 and S356. After the acceptance: section 13, with rows R143 to R145 and R148. The record of misses and the good label: section 14, with row R169, and section 15. The names of labels, the good label with unread results, and the answer for a result that cannot be read: sections 16 to 19, with rows R186 and R192. Where a later section differs from an earlier one, the later one counts. Nothing was merged or pushed to `main`.
+Branch `JaeHongChoe/fx-secondlabel-1`, on top of `JaeHongChoe/ft-labelask-1` at 665c57706. First half (sections 1 to 5, at 8b383f74c): rows S283, S284, S286, S287, S288, S297 and S298. After the examiner's entry: section 6. Second half (sections 7 to 11): rows S193, S289, S295, S296, S299 and the expert's answer of S297. After the examination of the second half: section 12, with rows S355 and S356. After the acceptance: section 13, with rows R143 to R145 and R148. The record of misses and the good label: section 14, with row R169, and section 15. The names of labels, the good label with unread results, and the answer for a result that cannot be read: sections 16 to 19, with rows R186 and R192. After the examination of 5e1b5f6a5: section 20, with row R222. Where a later section differs from an earlier one, the later one counts. Nothing was merged or pushed to `main`.
 
 Two people look at a label in two places. In the *second check* (`두 사람 확인`) the second person marks the photo without seeing the first person's label, and then agrees or rejects. In a *label change request* (`이름표 변경 확인`) one person asks for a label to be changed and a different person settles it. Before this branch both could end with a defect that nobody had looked at closely, or with a found defect that disappeared without a word.
 
@@ -956,5 +956,140 @@ Two more hosted `mvg http` runs were stopped by me before their end, because the
 - In `_patch_project` the four calls of `require_read` stay, the first two before the project's name is written. So do the two calls of `require_all_read`.
 - `@missed_evidence.reads_first` stays on `_patch_project` and `_rename_label`, and is now also on `_delete_label`. Without it `require_read` does nothing, the reading goes back under the lock, and the good label could not be taken away while any result is unread.
 - `delete_label` is now only the door; its body is `_delete_label`. A branch that changed the body has to put its change there.
+
+**Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.
+
+## 20. After the examination of 5e1b5f6a5: seven points
+
+One commit for each point, on 5e1b5f6a5. Point 6 is left, with its reason below. Nothing was merged.
+
+### Point 1. One answer to "the same name"
+
+`store.label_key` says whether two names are the same: neither the Unicode form nor the case matters. `store.same_label(a, b)` compares two names with it. `store.named(names, name)` finds a name in a list; the exact spelling goes first, because two labels of an old project can look the same.
+
+| Place | Before | Now |
+| --- | --- | --- |
+| `label_names.history`, `earlier_names`, `names_of` | exact spelling | the same name. A label that comes back in another spelling keeps its earlier names, and the old spelling is one of them |
+| `label_names.present` | exact spelling | exact spelling first, then the same name, over today's labels, the good label's own list and the history |
+| `label_names.add`, `others`, `keep_aliases` | mixed | the same name |
+| `store.set_normal_label` | exact spelling | asks `label_names.earlier_names` |
+| `store.find_label`, `rename_label` (route), new label, import | the same name; an import of a detector or a segmentation by case only | the same name for every task |
+| `routes._photo_reindex` | exact spelling | the folder belongs to the label that is there, whatever its spelling, and two folders of one run make one label |
+| `missed_evidence` (`Record.good`, `shows_defect`, `still_missed`, `keep_misses`) | case only | the same name |
+| `designation._upgrade_normal_label`, `label_requests.refuse_good_class`, `inspection_region` (3 places), `routing_forecast.field_gate`, `training_options.classification_comparison`, `report_tables` (saved good label), the label name in the assistant's `runtime.py` | case only, or exact | the same name |
+| Page: `sameLabel` of `domain/searchText.ts`, used in `wrong.ts`, `dataset.ts`, `inspection.ts`, `reviewOpinion.ts`, `CandidateReview.tsx`; `exchange.ts` | exact, or case only | the same name |
+
+*One exception, on purpose, with a name of its own:* `store.role_key` (case only) says which classes of a model have the **good role**: in `store.normal_label`, the earlier names in `store.rename_label`, `verdict.project_normal_classes`, the mark of a reading (`missed_evidence._good_names`) and the first good label of an import. The existing test `test_api_v2.py::test_folder_spelling_does_not_expand_the_approved_model_role` holds it: an old project can have two labels that differ in their Unicode form only, and an update must not give the automatic pass to the one that nobody approved. I first used the one key there too. That widened the approval, so I took it back. The examiner's case does not need it: the old spelling is among the earlier names.
+
+*No label names, left alone:* the roles good and defect of an anomaly project; `label_exchange.comparable_label`, a wider net that only points out look-alikes and merges nothing; and `==` where a label comes from the project's own list.
+
+**Tests.** `backend/tests/test_same_name_2026_12_25.py`, 12 cases: deleted and back in the other Unicode form, `Fine` → `fine` and `fine` → `FINE` (2 of 800 stays), the folders read again in both forms and after a rename of case, a detector, and a label that came back before that was logged. On 5e1b5f6a5 11 of 12 fail; the one that passes there holds the exception above. Now all pass.
+
+### Point 2. A result nobody can read is "unknown" (R222)
+
+`missed_evidence.unreadable(project, model_id, entry)` reads the stored results themselves and says which of them have a part that cannot be read: the evaluation of the training, a later evaluation, a comparison. It does not use the marks of the last reading, so it does not matter who damaged the result, or when. `keep_misses`, where every figure passes through, then answers "not known".
+
+The same model for every line: it passed two of four NG photos, and the record had not read its result before the damage. For the choice OK is the good label, for the criterion NG, as in the examiner's case. Run on both heads.
+
+| Damaged | Choice, 5e1b5f6a5 | Choice, now | Criterion, 5e1b5f6a5 | Criterion, now | `GET …/results`, 5e1b5f6a5 → now |
+| --- | --- | --- | --- | --- | --- |
+| nothing | 2 of 4, reason asked | the same | held, 2 of 402 | the same | 200, 2 of 4 → the same |
+| a row of the evaluation | no figures from the choice, 2 of 4 from the test photos | unknown, reason asked | **met, 0 of 400** | held, unknown | unhandled error → 200, `training` named |
+| a row without `truth` | 2 of 4 | unknown, reason asked | **met, 0 of 400** | held, unknown | nothing said → 200, `training` named |
+| a row without `prediction` | 2 of 4 | unknown, reason asked | **met, 0 of 400** | held, unknown | nothing said → 200, `training` named |
+| the whole list of rows | the request fails | unknown, reason asked | held, no figures and no reason | held, unknown, with the reason | unhandled error → 200, `training` named |
+| a later evaluation | 2 of 4, nothing said | unknown, reason asked | held, no figures and no reason | held, unknown, with the reason | nothing said → 200, `reevaluation` named |
+| a stored comparison | 2 of 4, nothing said | unknown, reason asked | held, 2 of 402 | held, unknown, with the reason | nothing said → 200, `comparison` named |
+
+The examiner's table has a model without a known miss; there the old choice said 0 missed without a reason. My tests hold that case too (`test_the_choice_of_the_operating_model_asks_why`).
+
+- **A row without `truth` or `prediction`** counts as not read, in `mistakes` and in `predictionRows`. The same holds for a photo of an anomaly project without `label`, and of a segmentation without `defective`.
+- **The choice of the operating model:** every figure of the model is `알 수 없음`, the warning is `results_unreadable`, and a reason is asked. The sentence: `저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.` This warning goes before all others. It also shows for the current model of the comparison.
+- **The result page** (S4) shows the rows that can be read, and above them which result has a part that cannot. `unreadResults` in the answer names it. The report of a model says `알 수 없음` too.
+- **Cost.** The criterion is asked for every part of a line. To check one model with 4,000 rows and five later evaluations takes 2.7 ms on the development server (100 repetitions).
+
+- **Two figures stay as they were:** the list of models says `놓친 불량 미측정` for such a model, not `알 수 없음`. And the preview of the criterion on the result page counts from its own file of scores, which was not damaged here. Its figures decide nothing.
+
+**Tests.** `backend/tests/test_unreadable_results_2026_12_25.py`, 34 cases: every kind of damage at the criterion, at the choice and on the result page, each beside the case with nothing damaged; the other rows of a damaged list; each task; and the files of a detector. On 5e1b5f6a5 32 fail (12 of them only because `unreadable` is not there); now all pass. On the page: two cases in `web/e2e-http/evaluation-figures.spec.ts`, with a really damaged result.
+
+**Not in this point:** a later evaluation or a comparison that can be read and holds a miss is still not shown at the choice (R223, the author of R193). **My lines in `designation.py`:** the import, `Warning` and `UNREAD_RESULTS` (23–37); `candidateUnread` and `currentUnread` (172–174); `facts_for` and its two calls, and the warning in `_preview` (667–703, 723); one line of the messages in `designate` (768); `_unread` and three lines in `operating_criterion` (984–997). From point 1: one line in `_upgrade_normal_label` (278).
+
+### Point 3. The notice of a refused import
+
+The refusal has a code of its own where nobody typed the name: `label_source_name_used` (409), with `details.names` = the names and today's label of each, if the history knows it. The page shows it under `이름을 바꿔야 가져올 수 있습니다`, without `다시 시도`, because the same folder gives the same answer.
+
+| Case | Sentence |
+| --- | --- |
+| Import of a folder | `폴더 ‘균열’의 이름을 ‘금’으로 바꾼 뒤 다시 가져오십시오. ‘균열’은 이름표 ‘금’의 이전 이름입니다.` |
+| Reading the folders again | `사진 폴더 ‘균열’의 이름을 ‘금’으로 바꾼 뒤 재색인을 다시 선택하십시오. ‘균열’은 이름표 ‘금’의 이전 이름입니다.` |
+| No history says whose name it was | `폴더 ‘균열’의 이름을 다른 이름으로 바꾼 뒤 다시 가져오십시오. 이 프로젝트의 다른 이름표가 전에 쓰던 이름이라 새 이름표로 만들 수 없습니다.` |
+| Several folders | All are named, up to five, each with its new name: `‘균열’ → ‘금’` |
+
+A name that a person types, also for photos of one import, keeps the sentence of the field.
+
+**Tests.** Five cases in `test_label_names_2026_12_25.py` (four new, one changed, see below) and the page at both sizes in `web/e2e-http/label-names.spec.ts`, for the import and for reading the folders again. On 5e1b5f6a5 four of the five fail, the changed one among them; the fifth holds the sentence for a typed name.
+
+### Points 4 and 7. The manual
+
+- `docs/manual/limits.md`, section 3, items 4 and 5: a name that an earlier version already gave to a second label cannot be repaired; and the time of a rename with the examiner's numbers, for a line with a shorter limit.
+- `docs/manual/administrator.md`, section 7, item 7: what to check when the refusal stays: the line in the service log, the files (`v2/catalog.sqlite`, `v2/manifests`, the two evaluation files of a detector), the data disk, and the administrator of the installation.
+
+### Point 5. A proposal is a known name
+
+`label_names.known` now also has the labels that photos wait to be confirmed with (`pendingLabel`), from an inspection and from an import. The examiner's case: 오염 proposed, 오염 → 얼룩, then 양품 → 오염 is refused with 409, and so is a new label 오염. 얼룩 may take its own name back. The pass or reject of an inspection (OK, NG, REVIEW) is no label and reserves no name, unless its record says that the inspection sorted into labels.
+
+**Tests.** Three cases in the same file: the examiner's, the same with an imported label, and a rejected part that reserves no name. On 5e1b5f6a5 the first two fail; the third holds what must not change.
+
+### Point 6. Left: it needs more than `defect_book.py`
+
+The code would stay inside that file: read an entry under today's name of its label, and move it at the next edit. But two other places say today's behaviour is meant to be so: `test_label_quality.py::test_defect_book` (`A renamed class leaves its definition as an orphan until a manager removes it.`), and `docs/manual/labelling-guide.md`, which tells the manager to copy the text to the new name and delete the old entry. Both would have to change with it.
+
+### Looked at
+
+At full size at 1366x768 and 1920x1080: the refused import, the refusal when the folders are read again, the result page, the list of models and the choice of the operating model with a damaged result, its details also at 1366x768. All sentences are whole and nothing covers them. On the result page the new notice first touched the heading below it; there is a distance now. Not looked at: the notice with several folders, and the report of a model with a damaged result.
+
+### Changed expectations of existing tests
+
+| Test | Before | Now | Why |
+| --- | --- | --- | --- |
+| `test_label_names_2026_12_25.py::test_no_label_takes_the_known_name_of_another`, the import step | `label_name_used` with the sentence of the field | `label_source_name_used` with the folder and today's name | point 3 |
+| `web/e2e-http/label-names.spec.ts` | the project is made inside the test | the same steps in a function that both tests use | no expectation changed |
+
+Nothing else changed in an existing test. `dataset.test.ts` has one more line, `manualPhrases.test.ts` one more entry for the sentence that the manual quotes.
+
+### Runs
+
+On the final code head 7c2d2d870. The commit of this report changes only this file.
+
+| Run | What | Failed | Passed |
+| --- | --- | --- | --- |
+| hosted 51682479207, `mvg web` | types, lint, unit tests, build | none | all steps |
+| hosted 51687764730, `mvg pytest` | 129 files: those of the last round, the new ones, and those that a text search found around stored results, the choice of the operating model, reading the folders again and comparisons of names | none | 4,086, and 52 skipped |
+| hosted 51682976704, `mvg http` | 24 files: the 20 of the last round, `storage-admin`, `designate-field-comparison`, `model-selection`, `photo-import-checks` | none | 167 |
+| hosted 51694139726, `mvg browser` | the 8 of the last round | none | 51 |
+| hosted 51700132016, `mvg team` | `good-label`, `label-confirmation` | none | 2 |
+| hosted 51692251090, `mvg assistant` | all five files | 1: `access.spec.ts:3`, the known chance fault of that test | 42 |
+| hosted 51701661747, `mvg assistant` | the same again | none | 43 |
+| development server | the withheld file | none | 4 |
+| development server | the two security test files that are in no hosted run | none | 6, and 1 expected failure |
+
+*Before that, on the way:*
+
+| Run on the development server | Result |
+| --- | --- |
+| the new files on 5e1b5f6a5 | point 1: 11 of 12 failed. Point 2: 32 of 34. Points 3 and 5: 6 of the 22 of `test_label_names`, the changed one among them |
+| the first run of points 2, 3 and 5 | 79 passed, 3 failed. Two showed a fault of mine: an import had listed the new name already, so the notice did not name today's label. The third was my own test, whose model had been read before the damage |
+| the first unit run of the page | 2,071 passed, 1 failed: the manual quotes a sentence of the server that was not in the list of `manualPhrases.test.ts` |
+
+*Not run:* the whole backend suite on this head (yours), and the page files that are not named above. *Not tried:* a line or an inspection beside a rename (the numbers in the manual are the examiner's); `GET …/evaluations` with a damaged later evaluation; and the damage of a detector, an anomaly or a segmentation on the page, which the tests hold only at `unreadable` and `keep_misses`.
+
+### At the merge
+
+- `designation.py`: my lines are named under point 2. R223 changes the same function `_preview`; `facts_for` now gives five values, the last one says that the figures are unknown.
+- A branch that compares label names uses `store.same_label` or `store.named`, never `casefold()`.
+- A branch that makes labels from names nobody typed calls `label_names.add(..., source="folder" | "file" | "stored")`.
+- `missed_evidence.keep_misses` can now answer None for every task where it had figures.
+- `docs/manual/limits.md` and `administrator.md`: each addition is a new item at the end of a numbered list. Another branch may have the same numbers.
+- The points of sections 16 and 19 stand.
 
 **Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.

@@ -3,61 +3,91 @@
 Stored evaluations, models and kept records name classes as the labels were called at that time. ``labelRenames`` logs
 what happened to the names since: ``[old, new]`` a rename, ``[name, None]`` a deletion, ``[None, name]`` a new label with
 a name that was in use before. A name that such a record knows for one label is never given to another, so a name says
-whose it was, and a rename alone changes no count, no miss and no verdict (R186)."""
+whose it was, and a rename alone changes no count, no miss and no verdict (R186). ``store.label_key`` says whether two
+names are the same; where two labels of an old project look the same, the exact spelling says which one is meant."""
 import json
 import sqlite3
 from pathlib import Path
 
+from backend.contracts.josa import josa, particle
 from . import store
 from .errors import ApiV2Error
 
 RESULTS = ("frozenResults", "evaluation", "evaluations", "comparisonScores", "resultSummary")
 ONE = ("truth", "prediction", "label", "cls")
+VERDICTS = ("OK", "NG", "REVIEW")
 MANY = ("labels", "classes", "maskClasses", "perClass", "defectPixels")
 
 
 def history(state):
     """The earlier names of every label, the latest first, and the labels that were deleted under their last name."""
     earlier, gone = {}, set()
+
+    def take(label):
+        names = _names(earlier, gone, label)
+        earlier.pop(_logged(earlier, gone, label), None)
+        return names
+
     for old, new in state.get("labelRenames") or ():
         if new is None:
             gone.add(old)
             continue
-        if old is None:
-            names = earlier.pop(new, []) if new in gone else []  # The deleted label is back, with its names.
+        deleted = store.named(gone, new)
+        if old is None:  # The deleted label is back, with its names.
+            names = [] if deleted is None else [deleted, *take(deleted)]
         else:
-            names = [old, *earlier.pop(old, [])]
+            names = [old, *take(old)]
             earlier.pop(new, None)
-            gone.discard(old)
-        gone.discard(new)
+            gone.discard(store.named(gone, old))
+        gone.discard(deleted)
         for others in earlier.values():
             if new in others:
                 others.remove(new)
-        earlier[new] = [name for name in names if name != new]
+        earlier[new] = [name for name in dict.fromkeys(names) if name != new]
     return earlier, gone
+
+
+def _logged(earlier, gone, label):
+    """The spelling under which the log has this label. Another spelling is this label only if it was deleted: earlier
+    versions did not log that it came back. A label that is still there under that spelling is another one."""
+    return label if label in earlier else store.named([name for name in earlier if name in gone], label)
+
+
+def _names(earlier, gone, label):
+    logged = _logged(earlier, gone, label)
+    return [*([] if logged in (None, label) else [logged]), *earlier.get(logged, [])]
+
+
+def earlier_names(state, label):
+    """The earlier names of this label, the latest first."""
+    return _names(*history(state), label) if label else []
 
 
 def names_of(state, label):
     """The label with every earlier name of its own."""
     good = store.normal_label(state)
     aliases = state.get("normal_aliases") or [] if good and good == label else []
-    return list(dict.fromkeys([label, *history(state)[0].get(label, []), *aliases]))
+    return list(dict.fromkeys([label, *earlier_names(state, label), *aliases]))
 
 
 def present(state, name, labels=None):
     """A recorded class under its present name. Renames made before they were logged leave the old name."""
-    if name in (store.all_labels(state) if labels is None else labels):
+    labels = store.all_labels(state) if labels is None else labels
+    if not name or name in labels:
         return name
-    if name in (state.get("normal_aliases") or []):
-        return store.normal_label(state)
-    return next((label for label, names in history(state)[0].items() if name in names), name)
+    good = store.normal_label(state)
+    owners = [(label, label) for label in (*labels, good) if label]
+    owners += [(alias, good) for alias in state.get("normal_aliases") or []]
+    owners += [(earlier, label) for label, names in history(state)[0].items() for earlier in names]
+    return next((label for known, label in owners if known == name),
+                next((label for known, label in owners if store.same_label(known, name)), name))
 
 
 def keep_aliases(state):
     """The good label is about to change: what only its own list says about its earlier names goes into the log."""
     good = store.normal_label(state)
-    logged = history(state)[0].get(good, [])
-    missing = [name for name in state.get("normal_aliases") or [] if name not in logged and name != good]
+    logged = earlier_names(state, good)
+    missing = [name for name in state.get("normal_aliases") or [] if name not in (good, *logged)]
     if good and missing:
         chain = [*reversed(missing), (logged or [good])[-1]]
         state["labelRenames"] = [*map(list, zip(chain, chain[1:])), *(state.get("labelRenames") or [])]
@@ -79,7 +109,7 @@ def _named(value, found):
 
 
 def known(project, state, db=None):
-    """Every name that a stored evaluation, a model or a kept record of the project uses for a class."""
+    """Every name that a stored evaluation, a model, a kept record or a proposal of the project uses for a class."""
     from . import photo_pages
     if db is None:
         with photo_pages.connection(project) as opened:
@@ -102,30 +132,76 @@ def known(project, state, db=None):
             except (TypeError, ValueError):
                 pass  # Its own reader names a record that cannot be interpreted.
     found.update((state.get("defectBook") or {}).get("classes") or ())
-    return found
+    return found | proposed(project, state, db)
 
 
-def refuse_other(project, state, names, label=None, db=None):
-    """No label takes a name that was another's: ``label`` is the one being renamed, None is a new one. A label may take
-    back its own earlier name. Where no history says whose a known name was, it was another's."""
+def proposed(project, state, db):
+    """The labels that photos wait to be confirmed with. The pass or reject of an inspection is no label, unless its
+    record says that the inspection sorted into labels."""
+    from . import field_learning
+    rows = db.execute("SELECT id, digest, json_extract(body,'$.labelSource'), json_extract(body,'$.pendingLabel') "
+                      "FROM photos WHERE json_extract(body,'$.pendingLabel') IS NOT NULL").fetchall()
+    found = {name for _, _, source, name in rows if source != "field" or name not in VERDICTS}
+    verdicts = [dict(id=pid, labelSource=source, pendingLabel=name) for pid, _, source, name in rows if name not in found]
+    field_learning.annotate_pending(project, state, verdicts, {pid: dict(sha256=digest) for pid, digest, _, _ in rows})
+    return found | {item["pendingLabel"] for item in verdicts if item.get("pendingSorting")}
+
+
+def others(project, state, names, label=None, db=None):
+    """Those of the names that were another label's: ``label`` is the one being renamed, None is a new one. A label may
+    take back its own earlier name. Where no history says whose a known name was, it was another's."""
     def keys(values):
         return {store.label_key(value) for value in values}
 
     own = keys(history(state)[1] if label is None else names_of(state, label))
     names = [name for name in names if store.label_key(name) not in own]
-    if not names:
+    taken = keys([*(state.get("normal_aliases") or []), *known(project, state, db)]) if names else ()
+    return [name for name in names if store.label_key(name) in taken]
+
+
+def refuse_other(project, state, names, label=None, db=None):
+    """No label takes a name that was another's. For an act with a field for the name."""
+    if found := others(project, state, names, label, db):
+        raise ApiV2Error(409, "label_name_used", f"이 프로젝트에서 다른 이름표가 쓰던 이름입니다: {found[0]}. 다른 이름을 입력하십시오.",
+                         details={"label": found[0]})
+
+
+SOURCES = dict(folder=("폴더", "다시 가져오십시오"), file=("이름표 파일의 종류", "다시 가져오십시오"),
+               stored=("사진 폴더", "재색인을 다시 선택하십시오"))
+
+
+def refuse_source(project, state, names, source, db=None):
+    """The same rule for names that come with the photos (``SOURCES``). There is no field for a name: the folder, or the
+    name in the label file, has to be changed, to today's name of its label where the history knows it."""
+    found = others(project, state, names, db=db)
+    if not found:
         return
-    taken = keys([*(state.get("normal_aliases") or []), *known(project, state, db)])
-    if name := next((name for name in names if store.label_key(name) in taken), None):
-        raise ApiV2Error(409, "label_name_used", f"이 프로젝트에서 다른 이름표가 쓰던 이름입니다: {name}. 다른 이름을 입력하십시오.",
-                         details={"label": name})
+    what, again = SOURCES[source]
+    labels = [label for label in store.all_labels(state) if label not in names]  # An import has listed the new ones.
+    today = {name: label for name in found if (label := present(state, name, labels)) != name}
+    if len(found) > 1:
+        shown = [f"‘{name}’ → " + (f"‘{today[name]}’" if name in today else "다른 이름") for name in found[:5]]
+        more = f" 외 {len(found) - 5}개" if len(found) > 5 else ""
+        text = (f"{josa(what, '은/는')} 이름을 바꿔야 가져올 수 있습니다: {', '.join(shown)}{more}. 이 프로젝트의 이름표가 전에 쓰던 "
+                f"이름이라 새 이름표로 만들 수 없습니다. 이름을 바꾼 뒤 {again}.")
+    elif name := next(iter(today), None):
+        text = (f"{what} ‘{name}’의 이름을 ‘{today[name]}’{particle(today[name], '으로/로')} 바꾼 뒤 {again}. ‘{name}’"
+                f"{particle(name, '은/는')} 이름표 ‘{today[name]}’의 이전 이름입니다.")
+    else:
+        text = (f"{what} ‘{found[0]}’의 이름을 다른 이름으로 바꾼 뒤 {again}. 이 프로젝트의 다른 이름표가 전에 쓰던 이름이라 새 "
+                "이름표로 만들 수 없습니다.")
+    raise ApiV2Error(409, "label_source_name_used", text,
+                     details={"names": [dict(name=name, label=today.get(name)) for name in found]})
 
 
-def add(project, state, names, db=None):
-    """New labels with these names. The caller lists them."""
+def add(project, state, names, db=None, source=None):
+    """New labels with these names. The caller lists them. ``source``: where the names come from, if nobody typed them."""
     names = [name for name in dict.fromkeys(names) if name]
     if names:
-        refuse_other(project, state, names, db=db)
-        used = {name for entry in state.get("labelRenames") or () for name in entry}
-        if again := [[None, name] for name in names if name in used]:
+        if source:
+            refuse_source(project, state, names, source, db)
+        else:
+            refuse_other(project, state, names, db=db)
+        used = {store.label_key(name) for entry in state.get("labelRenames") or () for name in entry if name}
+        if again := [[None, name] for name in names if store.label_key(name) in used]:
             state.setdefault("labelRenames", []).extend(again)

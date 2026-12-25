@@ -1062,7 +1062,7 @@ export type DesignationEntry = {
   previousModelDisplayName?: string | null;
   reason?: string | null;
   validation?: ValidationFacts | null;
-  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | null;
+  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "results_unreadable" | null;
   inspectionRegion?: RegionStamp | null;
 };
 
@@ -1103,7 +1103,9 @@ export type DesignationPreview = {
   candidateTest?: ValidationFacts | null;
   currentTest?: ValidationFacts | null;
   candidateHeldOut?: HeldOutReplay | null;
-  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | null;
+  candidateUnread?: boolean;
+  currentUnread?: boolean;
+  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "results_unreadable" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
@@ -2829,6 +2831,7 @@ export type ModelResultsResponse = {
     [key: string]: CorrectionTarget | null;
   } | null;
   evaluationFacts?: ValidationFacts | null;
+  unreadResults?: Array<"training" | "reevaluation" | "comparison"> | null;
   recallFirstSorting?: RecallFirstSorting | null;
   validationRecall?: ValidationRecall | null;
   pretrainedWeights?: PretrainedWeights | null;

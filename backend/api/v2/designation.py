@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, store
+from . import inspection_region, missed_evidence, store
 from .errors import ApiV2Error
 from .model_kind import active_model, project_model_kind
 
@@ -32,7 +32,9 @@ router = APIRouter(prefix="/projects/{project_id}")
 HISTORY = "designationHistory"
 WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델의 모델 목록에서 운영 모델을 지정한 뒤 다시 시작하십시오."
 Origin = Literal["designation", "rollback", "migration", "reader"]
-Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed"]
+Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
+                  "results_unreadable"]
+UNREAD_RESULTS = "저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다."
 
 
 class ValidationFacts(BaseModel):
@@ -167,6 +169,9 @@ class DesignationPreview(BaseModel):
     candidateTest: ValidationFacts | None = None
     currentTest: ValidationFacts | None = None
     candidateHeldOut: HeldOutReplay | None = None
+    candidateUnread: bool = False
+    currentUnread: bool = False
+    """A stored result of the model has a part that cannot be read: its figures are not known."""
     warning: Warning | None
     reasonRequired: bool
     fieldComparisonRequired: bool
@@ -270,7 +275,7 @@ def _upgrade_normal_label(project, meta, counts):
                 project, model, dict(meta, explicit_roles=False), labels=names)
         except (OSError, ValueError, TypeError, AttributeError, HTTPException):
             previous = set()
-        if len(previous) != 1 or next(iter(previous)).casefold() != label.casefold():
+        if len(previous) != 1 or not store.same_label(next(iter(previous)), label):
             label = None
     meta.update(explicit_roles=True, normal_label=label, normal_aliases=[])
     if label:
@@ -659,12 +664,15 @@ def _preview(request, project, model_id):
         entry = store.job_entry(project, mid) if folder else state["jobs"].get(mid, {})
         test = recorded_test_facts(project, folder, entry, state) if folder else None
         problem = held_out_problem(project, folder, entry, state) if folder else None
-        return facts, test, classification_training(project, state, mid, entry), problem
+        if missed_evidence.unreadable(project, mid, entry):
+            photos.clear()
+            return None, None, None, None, True
+        return facts, test, classification_training(project, state, mid, entry), problem, False
 
     candidate_photos, current_photos = [], []
-    candidate, candidate_test, training, held_out = facts_for(model_id, candidate_photos)
-    current_facts, current_test, current_training, _ = (
-        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None))
+    candidate, candidate_test, training, held_out, unread = facts_for(model_id, candidate_photos)
+    current_facts, current_test, current_training, _, current_unread = (
+        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None, False))
     entry = state["jobs"].get(model_id, {})
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
@@ -691,6 +699,8 @@ def _preview(request, project, model_id):
     if warning is None and held_out:
         # The stored figures stand, but nobody could check them against the photos: ask why.
         warning = "held_out_not_recomputed"
+    if unread:
+        warning = "results_unreadable"
     mode = classification_mode(project, model_id, state)
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
@@ -710,6 +720,7 @@ def _preview(request, project, model_id):
         candidate=candidate, candidateField=candidate_field, candidateTraining=training, currentTraining=current_training,
         candidatePhotos=candidate_photos or None, currentPhotos=current_photos or None,
         current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
+        candidateUnread=unread, currentUnread=current_unread,
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
         pretrainedRequired=needs_pretrained_file(project, model_id))
 
@@ -754,6 +765,7 @@ def designate(request, project, model_id, body: Designation | None):
     reason = (body.reason or "").strip() or None
     if preview["reasonRequired"] and not reason:
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
+                   "results_unreadable": UNREAD_RESULTS + " 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오."}.get(
             preview["warning"], "비교할 검증 불량이 없는 모델입니다. 지정 사유를 적으십시오.")
@@ -969,10 +981,19 @@ def projected_criterion(project, state, model_id):
     return operating_criterion(project, projected, model_id)
 
 
+def _unread(project, model_id):
+    try:
+        return missed_evidence.unreadable(project, model_id, store.job_entry(project, model_id))
+    except ApiV2Error:
+        return []  # The model is gone.
+
+
 def operating_criterion(project, state, model_id):
     from .routes import _approval_revision
 
     criterion = pass_criterion(state, model_id, stored_pass_facts(project, state, model_id))
+    if model_id and criterion["rule"] == "held" and not criterion["reason"] and _unread(project, model_id):
+        criterion["reason"] = UNREAD_RESULTS
     criterion.update(inspection_region.pass_context(project, model_id, state))
     from . import exception_policy
     criterion.update(exception_policy.describe(project, state, model_id, criterion))

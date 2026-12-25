@@ -1,9 +1,8 @@
 import type { WrongPhoto } from '../api/types';
+import { sameLabel as same } from './searchText';
 
 /** 오판정의 종류. missed: 불량을 양품으로 판정 (라인에서 가장 비용이 큰 오류), falseAlarm: 양품을 불량으로 판정 */
 export type WrongKind = 'missed' | 'falseAlarm' | 'other';
-
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export function wrongKind(w: WrongPhoto, normalLabel: string | null): WrongKind {
   if (w.kind) return w.kind;

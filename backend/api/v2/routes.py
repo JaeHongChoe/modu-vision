@@ -999,8 +999,8 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         frequencies = Counter(display_names)
         known = [*state.get("labels", []), *counts.get("labels", {})]
         labels_seen = (store.distinct_labels(known) if project["task"] == "classification"
-                       else {label.casefold(): label for label in known})
-        label_key = store.label_key if project["task"] == "classification" else str.casefold
+                       else {store.label_key(label): label for label in known})
+        label_key = store.label_key
         batch_files = import_files.BatchFiles(project, jid)
         existing_labels = set(labels_seen)
         first_normal = (state.get("normal_label") if project["task"] == "classification"
@@ -1053,9 +1053,9 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                         label = None
                 if label is not None:
                     # A project may declare the normal name before its first import. Keep the folder's
-                    # spelling when it already matches that role under the model's case comparison.
+                    # spelling when it already matches that role under ``store.normal_label``.
                     if (first_normal and label_key(label) == label_key(first_normal)
-                            and label.casefold() != first_normal.casefold()):
+                            and store.role_key(label) != store.role_key(first_normal)):
                         label = first_normal
                     label = labels_seen.setdefault(label_key(label), label)
                 folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
@@ -1169,7 +1169,9 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             if project["task"] != "anomaly" and any(label_key(label) not in existing_labels for label in imported_classes):
                 _refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
                 label_names.add(project, state, sorted(
-                    label for label in imported_classes - returned if label_key(label) not in existing_labels), db)
+                    label for label in imported_classes - returned if label_key(label) not in existing_labels), db,
+                                source=None if exchange is not None or forced_label is not None else
+                                "folder" if project["task"] == "classification" else "file")
             receiving.advance(project, jid, "committing", "indexing")
             job_id = jid
             _link_source(request, project)
@@ -2791,6 +2793,9 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if result.get("family") == "patch" and entry.get("manifestDigest") and result.get("photos"):
         from .patch_family import evaluation_photos
         result = evaluation_photos(project, entry["manifestDigest"], result)
+    unread = missed_evidence.unreadable(project, model_id, store.job_entry(project, model_id))
+    if unread:
+        result = dict(missed_evidence.readable_rows(project, result), unreadResults=unread)
     if project["task"] in ("detection", "segmentation") and not result.get("family") == "patch" and "perClass" in result:
         from .localization_gate import detection_counts, policy, segmentation_counts, validation_recall
         state = store.metadata(project)[0]
@@ -2845,7 +2850,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
-    evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
+    evaluation = None if unread else (
+        assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result))
     if evaluation and project["task"] == "classification":
         evaluation = missed_evidence.keep_misses(project, facts_state, model_id, live["jobs"][model_id], evaluation,
                                                  assessment if replayed else None)
@@ -3638,6 +3644,7 @@ def _photo_reindex(request, *, preview):
             reindex_changed()
         existing_labels = set(store.all_labels(state))
         by_folder = {store.class_folder(label): label for label in existing_labels}
+        new_labels = {}
         rebuilt = {}
         for path, digest in files.items():
             if path in old and digest == old[path][1]["sha256"]:
@@ -3647,11 +3654,17 @@ def _photo_reindex(request, *, preview):
                 if path.parent not in (store.unlabeled_dir(project), store.photos_dir(project)):
                     if path.parent.parent != store.photos_dir(project) or project["task"] in ("detection","segmentation"):
                         raise ApiV2Error(422, "invalid_layout", "사진 폴더 구조를 확인하십시오.")
-                    label = by_folder.get(path.parent.name) or store.clean_label(path.parent.name)
+                    label = by_folder.get(path.parent.name)
+                    if label is None:
+                        # A folder of a label that is there already, or of one from this run, whatever its spelling.
+                        label = store.canonical_label(state, store.clean_label(path.parent.name))
+                        label = new_labels.get(store.label_key(label), label)
+                        by_folder[path.parent.name] = label
                     if project["task"] == "classification" and label not in existing_labels:
                         _refuse_while_busy(request, project, "이름표를 추가")
-                        label_names.add(project, state, [label])
+                        label_names.add(project, state, [label], source="stored")
                         existing_labels.add(label)
+                        new_labels[store.label_key(label)] = label
                 elif path.parent != (store.photos_dir(project) if project["task"] in ("detection","segmentation") else store.unlabeled_dir(project)):
                     raise ApiV2Error(422, "invalid_layout", "사진 폴더 구조를 확인하십시오.")
                 try:
@@ -3666,7 +3679,7 @@ def _photo_reindex(request, *, preview):
                     state.setdefault("replacedPhotos", {})[old[path][0]] = pid
                 photo = dict(label=label, file=path.name, name=path.name, split=None, sha256=digest,
                              added_at=time.time(), width=width, height=height, pixelSha256=pixels)
-                if label and path.parent.name in by_folder:
+                if label and path.parent.name != label:
                     photo["storageFolder"] = path.parent.name
                 if project["task"] in ("detection","segmentation"):
                     photo.update(reviewed=False, boxes=[], revision=0)

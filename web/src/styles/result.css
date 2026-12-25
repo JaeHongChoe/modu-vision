@@ -1050,8 +1050,11 @@ button.ph-zoom:focus-visible {
 .result-context:has(.result-region) {
   row-gap: var(--s-2);
 }
-.result-context:has(.result-region) + .screen {
+.result-context:has(.result-region) ~ .screen {
   gap: var(--s-4);
+}
+.result-context + .warn {
+  margin-bottom: var(--s-5);
 }
 
 /* ===== 판단 요약: 쓸 수 있는가 · 무엇을 놓치는가 · 사람이 얼마나 확인하는가 ===== */

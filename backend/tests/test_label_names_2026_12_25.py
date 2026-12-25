@@ -6,9 +6,11 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from backend.api.v2 import designation, missed_evidence, moves, store, training_options
+from backend.api.v2 import (
+    decision_records, designation, inspection, missed_evidence, moves, store, training_options,
+)
 from backend.assistant.write_preview import LABEL_UNAVAILABLE, preview as write_preview
-from backend.tests.test_api_v2 import folder_drop, move_photos, photos, relabel, server, wait  # noqa: F401
+from backend.tests.test_api_v2 import folder_drop, move_photos, photos, png, relabel, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_verdict import (
     DESIGNATED, decide, goodbad, held_pass, project_of, stand_in, terminal, upload,
 )
@@ -29,6 +31,20 @@ def create(client, base, name):
 def refused(reply, name):
     assert reply.status_code == 409 and reply.json()["code"] == "label_name_used", reply.text
     assert reply.json()["message"] == f"이 프로젝트에서 다른 이름표가 쓰던 이름입니다: {name}. 다른 이름을 입력하십시오."
+
+
+def folder_import(client, base, *labels):
+    files, data = folder_drop(labels=labels, per_label=1, offset=900)
+    return client.post(base + "/imports", files=files, data=data)
+
+
+RENAME_FOLDER = "폴더 ‘균열’의 이름을 ‘금’으로 바꾼 뒤 다시 가져오십시오. ‘균열’은 이름표 ‘금’의 이전 이름입니다."
+
+
+def renamed_first(reply, message):
+    """The name came with the photos, so there is no field for another one: the notice names what to rename, and to what."""
+    assert (reply.status_code, reply.json()["code"], reply.json()["message"]) == (409, "label_source_name_used", message)
+    return reply.json()["details"]["names"]
 
 
 @pytest.fixture
@@ -83,13 +99,7 @@ def test_no_label_takes_the_known_name_of_another(measured):
     listed = photos(client, pid)["items"]
     refused(relabel(client, pid, listed[0], "균열"), "균열")
     refused(move_photos(client, pid, [listed[0]["id"]], "균열"), "균열")
-    files, data = folder_drop(labels=("균열",), per_label=1, offset=900)
-    reply = client.post(base + "/imports", files=files, data=data)
-    if reply.status_code == 202:
-        job = wait(client, pid, reply.json()["id"])
-        assert job["state"] == "failed", job
-    else:
-        refused(reply, "균열")
+    renamed_first(folder_import(client, base, "균열"), RENAME_FOLDER)
     state = store.read_state(project)
     assert store.all_labels(state) == ["금", "오염", "정상"] and len(state["photos"]) == 6
     assert facts(project) == (2, 60)
@@ -255,3 +265,96 @@ def test_a_photo_sent_from_an_inspection_is_proposed_under_the_present_name(serv
     sent = client.post(base + "/field/candidates", json=dict(
         decisionId=run.rsplit("/", 1)[1] + "-1", decisionRevision=1))
     assert sent.status_code < 300 and sent.json()["proposedLabel"] == "긁힘", sent.text
+
+
+def test_a_refused_delivery_says_which_folder_to_rename_and_to_what(measured):
+    _, client, pid, base, project = measured
+    rename(client, base, "균열", "금").raise_for_status()
+    rename(client, base, "오염", "얼룩").raise_for_status()
+    before = store.read_state(project)["photos"].keys()
+    assert renamed_first(folder_import(client, base, "균열", "얼룩"), RENAME_FOLDER) == [dict(name="균열", label="금")]
+    both = renamed_first(folder_import(client, base, "균열", "오염"),
+                         "폴더는 이름을 바꿔야 가져올 수 있습니다: ‘균열’ → ‘금’, ‘오염’ → ‘얼룩’. 이 프로젝트의 이름표가 전에 쓰던 "
+                         "이름이라 새 이름표로 만들 수 없습니다. 이름을 바꾼 뒤 다시 가져오십시오.")
+    assert both == [dict(name="균열", label="금"), dict(name="오염", label="얼룩")]
+    with store.transaction(project) as state:
+        state["labelRenames"] = [["오염", "얼룩"]]  # Renamed before renames were logged.
+    assert renamed_first(folder_import(client, base, "균열"),
+                         "폴더 ‘균열’의 이름을 다른 이름으로 바꾼 뒤 다시 가져오십시오. 이 프로젝트의 다른 이름표가 전에 쓰던 이름이라 "
+                         "새 이름표로 만들 수 없습니다.") == [dict(name="균열", label=None)]
+    assert store.read_state(project)["photos"].keys() == before
+    # Under the name of today the same delivery arrives.
+    job = folder_import(client, base, "금").raise_for_status().json()
+    assert wait(client, pid, job["id"])["state"] == "done"
+
+
+@pytest.mark.parametrize("path", ["/photos/reindex-preview", "/photos/reindex"])
+def test_reading_the_folders_again_says_the_same(measured, path):
+    _, client, _, base, project = measured
+    rename(client, base, "균열", "금").raise_for_status()
+    place = store.photos_dir(project) / "균열"
+    place.mkdir()
+    (place / "new.png").write_bytes(png(dot=900))
+    assert renamed_first(client.post(base + path),
+                         "사진 폴더 ‘균열’의 이름을 ‘금’으로 바꾼 뒤 재색인을 다시 선택하십시오. ‘균열’은 이름표 ‘금’의 이전 "
+                         "이름입니다.") == [dict(name="균열", label="금")]
+    place.rename(store.photos_dir(project) / "금")
+    assert client.post(base + path).status_code == 200
+
+
+def test_a_name_typed_for_the_photos_keeps_the_sentence_of_the_field(measured):
+    _, client, _, base, _ = measured
+    rename(client, base, "균열", "금").raise_for_status()
+    files, data = folder_drop(labels=("사진",), per_label=1, offset=900)
+    refused(client.post(base + "/imports", files=files, data=dict(data, label="균열")), "균열")
+
+
+def propose(app, client, name, decision, sorting):
+    """A photo of an inspection goes to the photos of the project, with the decision of a person as its proposal."""
+    pid = client.post("/api/v2/projects", json=dict(name=name)).json()["id"]
+    base = f"/api/v2/projects/{pid}"
+    project = project_of(app, pid)
+    for label in LABELS:
+        create(client, base, label).raise_for_status()
+    client.patch(base, json=dict(normalLabel="양품")).raise_for_status()
+    root = inspection.home(project) / ("d" * 32)
+    root.mkdir(parents=True)
+    (root / "1").write_bytes(png())
+    did = root.name + "-1"
+    with inspection.connection(root) as db:
+        db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
+        db.execute("insert into photos values(1,'part.png',?,?,'operator','2026-01-02')",
+                   (json.dumps(dict(prediction="양품", verdict=None if sorting else "NG")), decision))
+    with decision_records.connection(store.v2_dir(project)) as db:
+        decision_records.save(db, dict(decisionId=did, time="2026-01-01", source="run", name="part.png",
+                                       photoHash=store.sha256_file(root / "1"), sorting=sorting, prediction="양품"))
+    client.post(base + "/field/candidates", json=dict(decisionId=did, flagged=True)).raise_for_status()
+    return base, project
+
+
+def test_a_photo_proposed_as_a_defect_is_never_offered_with_the_good_label(server):  # noqa: F811
+    app, client = server
+    base, project = propose(app, client, "제안한 이름표", "오염", True)
+    rename(client, base, "오염", "얼룩").raise_for_status()
+    refused(rename(client, base, "양품", "오염"), "오염")
+    refused(create(client, base, "오염"), "오염")
+    waiting, = client.get(base + "/photos?fieldPending=true").json()["items"]
+    assert (waiting["pendingLabel"], waiting["pendingSorting"]) == ("오염", True)
+    assert store.normal_label(store.read_state(project)) == "양품"
+    rename(client, base, "얼룩", "오염").raise_for_status()  # The label takes its own name back.
+
+
+def test_a_rejected_part_waiting_for_its_label_reserves_no_name(server):  # noqa: F811
+    """NG as the decision of an inspection is no label: the page fills nothing in for it."""
+    app, client = server
+    base, _ = propose(app, client, "판정과 이름표", "NG", False)
+    create(client, base, "NG").raise_for_status()
+    rename(client, base, "오염", "OK").raise_for_status()
+
+
+def test_an_imported_label_waiting_for_a_person_keeps_its_name(bare):
+    _, client, _, base, project = bare
+    with store.transaction(project) as state:
+        next(iter(state["photos"].values())).update(pendingLabel="오염", labelSource="import", reviewed=False)
+    rename(client, base, "오염", "얼룩").raise_for_status()
+    refused(rename(client, base, "양품", "오염"), "오염")
