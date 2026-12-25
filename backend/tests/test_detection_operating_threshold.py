@@ -18,7 +18,7 @@ def test_saved_localization_uses_serving_boundary_and_refreshes_override(tmp_pat
     photo = root / "example.png"
     Image.new("RGB", (4, 4)).save(photo)
     detector = object.__new__(Detector)
-    detector.project = {"project_dir": tmp_path}
+    detector.project = {"project_dir": tmp_path, "task": "detection"}
     detector.root = root
     detector.meta = {"classes": ["defect"], "confidence": .25}
     truth = [[0, 0, 3, 3, 0]]

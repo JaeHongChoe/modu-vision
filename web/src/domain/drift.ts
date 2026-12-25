@@ -200,16 +200,18 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   };
 }
 
-/**
- * 서버의 날짜 칸("2026-12-02")은 세계 표준시 0시에 시작한다. 사용자에게는 그 칸이 시작하는
- * 이 컴퓨터 시간대의 날짜로 보인다 ("12월 2일"). 시간대 이름은 보이지 않는다.
- */
+/** 이미 서버에서 나눈 날짜다. 브라우저 시간대에 따라 전날로 밀리지 않게 한다. */
 export function dayLabel(day: string, style: 'long' | 'short' = 'long'): string {
   const d = new Date(day + 'T00:00:00Z');
   if (Number.isNaN(d.getTime())) return day;
   return style === 'short'
-    ? d.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })
-    : d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+    ? d.toLocaleDateString('ko-KR', { timeZone: 'UTC', month: 'numeric', day: 'numeric' })
+    : d.toLocaleDateString('ko-KR', {
+        timeZone: 'UTC',
+        month: 'long',
+        day: 'numeric',
+        weekday: 'short',
+      });
 }
 
 function roundedPercent(value: number) {

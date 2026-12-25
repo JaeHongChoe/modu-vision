@@ -80,12 +80,14 @@ def test_real_model(daemon, tmp_path):
     from backend.tests.inspection_checks import verify_inspection_package
     verify_inspection_package(api,base,done["modelId"], tmp_path, result,files[0][1][1])
     assert api.get(result["heatmapUrl"]).content.startswith(b"\x89PNG")
-    api.put(
+    refused = api.put(
         model + "/auto-ok",
         headers={"If-Match": api.get(base).json()["validationPolicy"]["releaseRevision"]},
         json={"enabled": True, "writtenReason": "평가 기록을 검토했습니다.", "reason": facts["reason"], "threshold": 1},
-    ).raise_for_status()
-    assert judge(files[0][1])["verdict"] == "OK"
+    )
+    # The manager exception does not exist for anomaly detection: a person decides every pass candidate.
+    assert refused.status_code == 409 and refused.json()["code"] == "exception_unavailable", refused.text
+    assert judge(files[0][1])["verdict"] == "REVIEW"
     assert judge(("broken.png", b"bad"))["verdict"] == "REVIEW"
     second = api.post(base + "/training", json={"speed": "fast"}).json()["id"]
     api.post(base + "/jobs/" + second + "/cancel").raise_for_status()
@@ -119,12 +121,12 @@ def test_broken_model_evidence_sends_photo_to_review(monkeypatch):
     assert result["reason"] == "model_evidence_unavailable"
 
 
-def test_first_allow_checks_selected_candidate_and_current_threshold(server, monkeypatch):
+def _refusal_project(server, monkeypatch, name):
     from backend.api.routes_project import _load_project_unfenced
     from backend.api.v2 import routes, store
 
     app, api = server
-    pid = create(api, "후보 비교", "anomaly")
+    pid = create(api, name, "anomaly")
     directory, = Path(app.state.project_dir).glob(f"*-{pid}")
     project = _load_project_unfenced(directory)
     with store.transaction(project) as state:
@@ -132,80 +134,46 @@ def test_first_allow_checks_selected_candidate_and_current_threshold(server, mon
         store.add_job(state, "second", "training", searchId="search", last_state="done", created_at=2)
         store.add_job(state, "search", "search", automatic=True, selectedModelId="first",
                       last_state="done", candidates=[{"jobId": "first"}, {"jobId": "second"}])
-
-    # Give both candidates identical evidence to isolate model selection from inference.
     facts = dict(reason="miss_bound_exceeded", threshold=.5, missRateTarget=.05,
-                 missRateUpper95=None, independentMisses=0, independentDefects=0)
-    monkeypatch.setattr(routes, "_job_view", lambda *args: {"state": "done"})
-    monkeypatch.setattr(routes, "_anomaly_data", lambda *args: (None, [], facts))
-
-    def release(model, threshold):
-        revision = api.get(f"/api/v2/projects/{pid}").json()["validationPolicy"]["releaseRevision"]
-        return api.put(f"/api/v2/projects/{pid}/models/{model}/auto-ok", headers={"If-Match": revision},
-                       json={"enabled": True, "writtenReason": "평가 기록을 검토했습니다.", "reason": facts["reason"], "threshold": threshold})
-
-    with store.transaction(project) as state:
-        store.add_job(state, "pending", "training", last_state="running", created_at=4)
-    assert release("first", .5).status_code == 409
-    with store.transaction(project) as state:
-        del state["jobs"]["pending"]
-    assert release("second", .5).status_code == 409
-    assert release("first", .4).status_code == 409
-    assert store.read_state(project).get("autoOkOverride") is None
-    assert release("first", .5).status_code == 200
-    assert store.read_state(project)["autoOkOverride"]["modelId"] == "first"
-    with store.transaction(project) as state:
-        state["activeModelId"] = "second"
-    assert release("first", .5).status_code == 409
-    assert release("second", .5).status_code == 200
-    assert store.read_state(project)["autoOkOverride"]["modelId"] == "second"
-
-
-def test_release_checks_the_decision_and_field_counts_that_were_shown(server, monkeypatch):
-    from backend.api.routes_project import _load_project_unfenced
-    from backend.api.v2 import routes, store
-
-    app, api = server
-    pid = create(api, "예외의 근거 변경", "anomaly")
-    path = f"/api/v2/projects/{pid}"
-    directory, = Path(app.state.project_dir).glob(f"*-{pid}")
-    project = _load_project_unfenced(directory)
-    with store.transaction(project) as state:
-        store.add_job(state, "first", "training", last_state="done", created_at=1)
-    facts = dict(reason="miss_bound_exceeded", threshold=.5, missRateTarget=.05,
-                 missRateUpper95=None, independentMisses=0, independentDefects=0)
+                 missRateUpper95=.99, independentMisses=0, independentDefects=9)
     monkeypatch.setattr(routes, "_job_view", lambda *args: {"state": "done"})
     monkeypatch.setattr(routes, "_anomaly_data", lambda *args: (None, [], dict(facts)))
+    return api, project, pid, facts
 
-    def read():
-        response = api.get(path)
-        response.raise_for_status()
-        return response.json()["validationPolicy"]["releaseRevision"]
 
-    def change(enabled, revision):
-        return api.put(f"{path}/models/first/auto-ok", headers={"If-Match": revision},
-                       json={"enabled": enabled, "writtenReason": "평가 근거를 확인했습니다.",
-                             "reason": facts["reason"], "threshold": facts["threshold"]})
+def test_anomaly_exception_is_refused_for_every_candidate_and_threshold(server, monkeypatch):
+    from backend.api.v2 import store
 
-    before = read()
-    missing = api.put(f"{path}/models/first/auto-ok",
-                      json={"enabled": True, "writtenReason": "이전 화면에서 확인했습니다.",
-                            "reason": facts["reason"], "threshold": facts["threshold"]})
-    assert missing.status_code == 409 and missing.json()["code"] == "limitation_changed"
-    facts.update(independentDefects=1, missRateUpper95=.99)
-    assert change(True, before).status_code == 409
-    first = read()
-    assert first != before
-    assert change(True, first).status_code == 200
-    stale = change(True, first)
-    assert stale.status_code == 409 and stale.json()["code"] == "limitation_changed"
-    accepted = read()
-    assert accepted != first
-    assert change(False, accepted).status_code == 200
-    # Even after revocation restores the same counts, a previously opened form is stale.
-    assert change(True, first).status_code == 409
-    assert change(False, accepted).status_code == 409
+    api, project, pid, facts = _refusal_project(server, monkeypatch, "후보 비교")
+
+    def release(model, threshold, headers=None):
+        revision = api.get(f"/api/v2/projects/{pid}").json()["validationPolicy"]["releaseRevision"]
+        return api.put(f"/api/v2/projects/{pid}/models/{model}/auto-ok", headers=headers or {"If-Match": revision},
+                       json={"enabled": True, "writtenReason": "평가 기록을 검토했습니다.",
+                             "reason": facts["reason"], "threshold": threshold})
+
+    for model, threshold in (("first", .5), ("second", .5), ("first", .4)):
+        answer = release(model, threshold)
+        assert answer.status_code == 409 and answer.json()["code"] == "exception_unavailable", answer.text
     state = store.read_state(project)
-    assert state["autoOkOverride"] is None
-    assert [row["enabled"] for row in state["autoOkHistory"]] == [True, False]
-    assert change(True, read()).status_code == 200
+    assert not state.get("autoOkOverride") and not state.get("autoOkHistory")
+
+
+def test_anomaly_exception_refusal_does_not_depend_on_what_the_form_showed(server, monkeypatch):
+    from backend.api.v2 import store
+
+    api, project, pid, facts = _refusal_project(server, monkeypatch, "예외의 근거 변경")
+    path = f"/api/v2/projects/{pid}"
+    for headers in ({}, {"If-Match": "stale"}):
+        answer = api.put(f"{path}/models/first/auto-ok", headers=headers,
+                         json={"enabled": True, "writtenReason": "이전 화면에서 확인했습니다.",
+                               "reason": facts["reason"], "threshold": facts["threshold"]})
+        assert answer.status_code == 409 and answer.json()["code"] in ("exception_unavailable", "limitation_changed")
+    # Even a good-only model with independent defect evidence cannot open the exception.
+    facts.update(independentDefects=500, missRateUpper95=.001)
+    revision = api.get(path).json()["validationPolicy"]["releaseRevision"]
+    answer = api.put(f"{path}/models/first/auto-ok", headers={"If-Match": revision},
+                     json={"enabled": True, "writtenReason": "근거가 충분합니다.",
+                           "reason": facts["reason"], "threshold": facts["threshold"]})
+    assert answer.status_code == 409 and answer.json()["code"] == "exception_unavailable", answer.text
+    assert not store.read_state(project).get("autoOkOverride")

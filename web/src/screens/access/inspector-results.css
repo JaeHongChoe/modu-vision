@@ -1,0 +1,7 @@
+/* 작은 사진과 이유가 들어와도 파일 이름은 가능한 한 한 줄에 둔다. 넘치는 표는 가로로 넘긴다. */
+.inspector-results th[scope='row'] {
+  min-width: 176px;
+}
+.inspector-results thead th {
+  white-space: nowrap;
+}

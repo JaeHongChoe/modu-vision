@@ -85,7 +85,7 @@ def verify_inspection_package(api, base, job, tmp, judged, image=None):
     }
     if expected.get("verdict") == "OK":
         expected["verdict"] = "REVIEW"
-    notice = "시험 검사 · 현장 판정 아님"
+    notice = "비운영 검사 · 현장 판정 아님"
     assert bool(meta.get("trial")) == summary["trial"]
     if summary["trial"]:
         assert meta["trialNotice"] == notice and notice in readme
