@@ -22,7 +22,8 @@ import json
 import logging
 from pathlib import Path
 
-from . import history_entries, verdicts
+from . import verdicts
+from .verdicts import CARRIED, DECIDE, DISAGREE, LEGACY, RETURN, SETTLE, UNDO
 
 ACTIONS = """create table if not exists decision_actions(
     pid integer not null, revision integer not null, body text not null, primary key(pid, revision))"""
@@ -38,7 +39,34 @@ def kept(alias, path):
 
 
 BASE = "base"   # row 0: the photo before anybody acted on it
-KINDS = frozenset(kind for kinds in history_entries.KINDS.values() for kind in kinds)
+
+# THE forms of an action: what can stand beside a row of ``decisions`` with this event, by whether a word stood before the
+# row and whether one stands after it. A closed list of what the versions of this program write; an action of any other form
+# was written over another one, and nobody can read it (``_belongs`` adds what its verdict has to be, and where ``legacy``
+# stands).
+# Who adds a kind, an event, or a rule of ``verdicts.photo`` by which a word stands where none stood adds the line here in the
+# same change (and ``history_entries.KINDS`` for the ledger's entry). A form that is missing makes every photo that has it a
+# re-check on which only a reject is stored. A line that a version wrote is never taken out: its rows stay in the files.
+_SECOND, _UNDONE, _GOOD = ((DISAGREE, via) for via in ("second", "undo", "decide"))
+FORMS = {
+    # event, before, after
+    ("decision", False, False): (DECIDE,),            # a pass on a photo whose region is a confirmed defect
+    ("decision", False, True): (DECIDE, CARRIED),
+    ("decision", True, False): (_SECOND, DECIDE),     # the same region, and the person changes their own reject
+    ("decision", True, True): (DECIDE,),
+    ("disagreement", False, False): (_GOOD, _UNDONE),
+    ("disagreement", False, True): (_GOOD,),          # the good that a settlement still waited for
+    ("disagreement", True, False): (_UNDONE, _GOOD),
+    ("settlement", False, False): (SETTLE,),
+    ("settlement", False, True): (SETTLE,),
+    ("settlement", True, False): (SETTLE,),
+    ("settlement", True, True): (SETTLE,),
+    ("undo", False, False): (UNDO, RETURN, _UNDONE),   # versions up to 2026-12-21 called that disagreement an undo
+    ("undo", False, True): (UNDO,),
+    ("undo", True, False): (UNDO, RETURN, _UNDONE),
+    ("undo", True, True): (UNDO,),
+}
+KINDS = frozenset(form if isinstance(form, str) else form[0] for forms in FORMS.values() for form in forms) | {LEGACY}
 
 
 def _once(pairs):
@@ -83,30 +111,45 @@ def _typed(found, types=_TYPES):
     return True
 
 
-# Of a row that holds a decision these say that it took one back, returned it, disputed or settled it: no version ever wrote
-# one there, and read as what it says it would take the decision from its second person.
-_NO_DECISION = (verdicts.UNDO, verdicts.RETURN, verdicts.DISAGREE, verdicts.SETTLE)
-
-
-def _belongs(found, revision, decided, base, followed):
-    """Can this action stand beside its row? ``carried`` is the first row of a photo that repeats another one, and no later
-    one: there it would hide the objection or the undo that it was written over. It says no verdict of its own, and it was
-    written beside a row 0 that names what is repeated (``base_of``, ``source``), or, by a start that brought the history
-    back from the ledger, before the action that came after it. The pass that a person gave last has neither."""
-    if found["kind"] == verdicts.CARRIED:
+def _belongs(found, revision, row, base, followed):
+    """Can this action stand beside its row (``FORMS``), and does it say what the row says? A decision or a settlement gives
+    the word that stands after it. A decision that left none was held, by a defect that counts: it changed the word that
+    stood, or confirms a repeat (``confirms``). A disagreement names the word that stood before; the good given over somebody
+    else's word against passing names that word instead, and is the word that stands if one does.
+    ``legacy`` is what an earlier version left (``state``): beside any row of a photo without a row 0, since that version acted
+    on it first (``keep_frozen``). Beside a row 0 a start took it from the ledger, with the word of its row and the model's
+    (``record_recovery``), and never as a decision, which is read as one without an action of its own.
+    ``carried`` is the first row of a photo that repeats another one. It says no verdict of its own, and it was written beside
+    a row 0 that names what is repeated (``base_of``, ``source``), or, by a start that brought the history back from the
+    ledger, before the action that came after it. The pass that a person gave last has neither."""
+    kind, verdict = found["kind"], found.get("verdict")
+    event, before, after = row
+    if kind == LEGACY:
+        left = found.get("state")
+        return bool(left) and (base is None or event != "decision" and (left.get("decision"), left.get("verdict")) == (
+            after, base.get("verdict")))
+    form = (kind, found.get("via")) if kind == DISAGREE else kind
+    if form not in FORMS.get((event, before is not None, after is not None), ()):
+        return False
+    if kind == CARRIED:
         source = (base or {}).get("source")
         named = isinstance(source, dict) and bool(source.get("sourceRun"))
-        return revision == 1 and found.get("verdict") is None and (named or followed)
-    return not (decided and found["kind"] in _NO_DECISION)
+        return revision == 1 and verdict is None and (named or followed)
+    if kind in (DECIDE, SETTLE):
+        return verdict == after if after is not None else verdict is not None and (
+            kind == SETTLE or verdict != before or bool(found.get("confirms")))
+    if form == _GOOD:
+        return after is None or found.get("opinion") == after
+    return kind != DISAGREE or before is None or verdict == before
 
 
-def action(body, revision, decided=False, base=None, followed=False, alone=False):
+def action(body, revision, row=None, base=None, followed=False):
     """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
     where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
-    beside row 0, one of ``history_entries.KINDS`` beside any other. What the index calculates with has its type
-    (``_TYPES``), and the kind can stand beside its row (``_belongs``). ``body``: the bytes of the text; ``decided``: the row
-    is a ``decision`` that holds one; ``base``: the action beside row 0 of the photo; ``followed``: another one comes after it;
-    ``alone``: the history has no such row, so nothing says what was done there; row 0 never has one (``read_actions``).
+    beside row 0, one of ``KINDS`` beside any other. What the index calculates with has its type (``_TYPES``), and it has a
+    form that its row can have (``_belongs``). ``body``: the bytes of the text; ``row``: the event of the row, the word that
+    stood before it and the one after it, or None: the history has no such row, so nothing says what was done there (row 0
+    never has one); ``base``: the action beside row 0 of the photo; ``followed``: another one comes after it.
     A query has no twin of this that could say something else (as ``history_entries.register``)."""
     try:
         found = _decode(body.decode())
@@ -114,22 +157,22 @@ def action(body, revision, decided=False, base=None, followed=False, alone=False
         return None
     kind = found.get("kind") if isinstance(found, dict) else None
     known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
-    beside = revision == 0 or not alone and known and _belongs(found, revision, decided, base, followed)
-    return found if known and _typed(found) and beside else None
+    read = known and _typed(found) and (revision == 0 or row is not None and _belongs(found, revision, row, base, followed))
+    return found if read else None
 
 
 def read_actions(db, pids=None):
     """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table."""
     rows = db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone()
     sql = f"""select a.pid,a.revision,case when typeof(a.body)='text' then cast(a.body as blob) end,
-                     {"d.event='decision' and d.decision is not null,d.pid is null" if rows else "0,1"}
+                     {"d.pid is not null,d.event,d.previous,d.decision" if rows else "0,null,null,null"}
               from main.decision_actions a {"left join main.decisions d on d.pid=a.pid and d.revision=a.revision" if rows else ""}"""
     if pids is not None:
         sql += " where a.pid in (select value from json_each(?))"
     rows = db.execute(sql + " order by a.pid,a.revision", () if pids is None else (json.dumps(list(pids)),))
     base = None
-    for (pid, revision, body, decided, alone), after in pairwise(chain(rows, [(None,)])):
-        found = action(body, revision, bool(decided), base, after[0] == pid, bool(alone))
+    for (pid, revision, body, there, *row), after in pairwise(chain(rows, [(None,)])):
+        found = action(body, revision, row if there else None, base, after[0] == pid)
         yield pid, revision, found
         base = None if after[0] != pid else found if revision == 0 else base   # never the row 0 of another photo
 

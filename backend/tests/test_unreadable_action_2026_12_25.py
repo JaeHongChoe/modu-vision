@@ -8,11 +8,15 @@ import copy
 import csv
 import io
 import json
+import sqlite3
 
 import pytest
 
-from backend.api.v2 import calibration, carried, decision_records, field_evidence, history_entries, inspection, photo_history, store, verdicts
+from backend.api.v2 import (
+    calibration, carried, decision_records, field_evidence, history_entries, inspection, inspection_evidence, photo_history, store, verdicts,
+)
 from backend.api.v2.decision_reasons import reason_message
+from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.photo_shown import look
 from backend.tests.test_carried_decisions import ledger, run_id
@@ -285,44 +289,102 @@ def test_text_that_is_no_text_cannot_be_read(reviewers, monkeypatch):
     assert listed(case.api, case.run)[1]["decision"] == "REVIEW"
 
 
+PASSED = ("decision", None, "OK")   # the row of a first decision
+LEFT = dict(verdict="REVIEW")      # what an earlier version left
+
+
+def acted(said, row=PASSED, revision=1, **beside):
+    """Is this action read beside that row?"""
+    found = photo_history.action(json.dumps(said).encode(), revision, row, **beside)
+    assert found in (None, said)
+    return found is not None
+
+
 def test_one_definition_says_what_can_be_read():
     kinds = {kind for kinds in history_entries.KINDS.values() for kind in kinds}
     assert photo_history.KINDS == kinds and photo_history.BASE not in kinds
-    for kind in kinds - {"carried"}:
-        body = json.dumps(dict(kind=kind, note="그대로")).encode()
-        assert photo_history.action(body, 1) == dict(kind=kind, note="그대로")
-        assert photo_history.action(body, 0) is None
-    base = json.dumps(dict(kind="base", known=True)).encode()
-    assert photo_history.action(base, 0) == dict(kind="base", known=True) and photo_history.action(base, 1) is None
-    assert [name for name, body in BODIES.items() if name != "bytes" and photo_history.action(body.encode(), 1) is not None] == []
-    assert photo_history.action(None, 1) is None
-    undo = json.dumps(dict(kind="undo", target=1)).encode()
-    assert photo_history.action(undo, 2) and photo_history.action(undo, 2, alone=True) is None   # the history has no such row
-    assert photo_history.action(base, 0, alone=True)   # nor ever one of row 0
+    beside = dict(decide=(dict(verdict="OK"), PASSED), disagree=(dict(verdict="OK", via="second"), ("decision", "OK", None)),
+                  settle=(dict(verdict="OK"), ("settlement", None, "OK")), undo=({}, ("undo", "OK", None)),
+                  legacy=(dict(state=LEFT), ("undo", None, None)), **{"return": ({}, ("undo", "OK", None))})
+    assert beside.keys() == kinds - {"carried"}
+    for kind, (says, row) in beside.items():
+        body = dict(kind=kind, note="그대로", **says)
+        assert acted(body, row) and not acted(body, row, 0) and not acted(body, None)   # None: the history has no such row
+    base = dict(kind="base", known=True)
+    assert acted(base, None, 0) and not acted(base)
+    assert [name for name, body in BODIES.items() if name != "bytes" and photo_history.action(body.encode(), 1, PASSED) is not None] == []
+    assert photo_history.action(None, 1, PASSED) is None
 
 
 def test_what_an_action_says_can_stand_beside_its_row():
-    """An undo, a return, a disagreement and a settlement hold no decision of their own row. The row of a repeat stands beside
-    a row 0 that names what is repeated, or before the action it was written for, and it is the first one."""
-    said = lambda kind: json.dumps(dict(kind=kind, verdict="OK")).encode()  # noqa: E731
-    beside = {kind for kind in photo_history.KINDS if photo_history.action(said(kind), 1, True) is not None}
-    assert beside == {"decide", "legacy"}
-    repeat = json.dumps(dict(kind="carried")).encode()
-    source = dict(kind="base", source=dict(sourceRun="a" * 32, sourcePhotoId=1))
+    """The row of a repeat stands beside a row 0 that names what is repeated, or before the action it was written for, and it
+    is the first one."""
+    repeat, source = dict(kind="carried"), dict(kind="base", source=dict(sourceRun="a" * 32, sourcePhotoId=1))
     for base, revision, followed, read in ((source, 1, False, True), (source, 2, False, False), (source, 2, True, False),
                                            (dict(kind="base", source=None), 1, False, False), (None, 1, False, False),
                                            (None, 1, True, True), (None, 2, True, False)):
-        assert (photo_history.action(repeat, revision, True, base, followed) is not None) == read
-        assert photo_history.action(said("carried"), revision, True, base, followed) is None   # it says no verdict of its own
+        assert acted(repeat, PASSED, revision, base=base, followed=followed) == read
+        assert not acted(dict(repeat, verdict="OK"), PASSED, revision, base=base, followed=followed)   # it says no verdict of its own
+
+
+SECOND, UNDONE, GOOD = ("disagree", "second"), ("disagree", "undo"), ("disagree", "decide")
+EVERY_TEXT = [dict(kind=kind, verdict=verdict) for kind in ("decide", "settle") for verdict in ("OK", "NG", None)] + [
+    dict(kind=kind) for kind in ("undo", "return", "carried", "legacy")] + [dict(kind="legacy", state={})] + [
+    dict(kind=kind, via=via, verdict=verdict, opinion=opinion) for kind, via in (SECOND, UNDONE, GOOD, ("disagree", None))
+    for verdict in ("OK", "NG") for opinion in ("OK", "NG", None)]
+
+
+def word_of(said):
+    return (said["kind"], said.get("via")) if said["kind"] == "disagree" else said["kind"]
+
+
+@pytest.mark.parametrize("event, before, after, kinds", [
+    ("decision", None, None, {"decide"}), ("decision", None, "OK", {"decide"}), ("decision", None, "NG", {"decide"}),
+    ("decision", "OK", None, {"decide", SECOND}), ("decision", "NG", None, {"decide", SECOND}),
+    ("decision", "OK", "NG", {"decide"}), ("decision", "OK", "OK", {"decide"}),
+    ("disagreement", None, None, {GOOD, UNDONE}), ("disagreement", None, "OK", {GOOD}), ("disagreement", "OK", None, {GOOD, UNDONE}),
+    ("disagreement", "OK", "OK", set()),
+    ("settlement", None, None, {"settle"}), ("settlement", None, "OK", {"settle"}), ("settlement", "NG", None, {"settle"}),
+    ("settlement", "NG", "NG", {"settle"}),
+    ("undo", None, None, {"undo", "return", UNDONE}), ("undo", "OK", None, {"undo", "return", UNDONE}),
+    ("undo", None, "NG", {"undo"}), ("undo", "NG", "NG", {"undo"}),
+    ("another event", None, "OK", set()), (None, None, "OK", set())])
+def test_an_action_has_a_form_that_its_own_row_can_have(event, before, after, kinds):
+    """And it says what the row says: the word that stands, or the one that stood."""
+    read = [said for said in EVERY_TEXT if acted(said, (event, before, after), 2)]
+    assert {word_of(said) for said in read} == kinds
+    for said in read:
+        verdict, word = said.get("verdict"), word_of(said)
+        if word in ("decide", "settle"):
+            assert verdict == after if after else verdict
+        if word == "decide" and not after:
+            assert verdict != before
+        if word in (SECOND, UNDONE) and before:
+            assert verdict == before
+        if word == GOOD and after:
+            assert said["opinion"] == after
+    # What an earlier version left: beside any row of a photo it acted on first, which has no row 0; with one, a start took it
+    # from the ledger, and never as a decision.
+    left = dict(kind="legacy", state=dict(LEFT, decision=after))
+    assert acted(left, (event, before, after), 2)
+    for model in ("REVIEW", "OK"):
+        assert acted(left, (event, before, after), 2, base=dict(kind="base", verdict=model)) == (event != "decision" and model == "REVIEW")
+    assert not acted(dict(kind="legacy", state=dict(LEFT, decision="scratch")), (event, before, after), 2, base=dict(kind="base", verdict="REVIEW"))
+
+
+def test_a_confirmed_repeat_that_a_region_holds_is_read():
+    """It repeats the word that stood, which no other decision does that left none, and says what it confirms."""
+    row, said = ("decision", "OK", None), dict(kind="decide", verdict="OK")
+    assert acted(dict(said, confirms=dict(sourceRun="a" * 32, sourcePhotoId=1)), row, 2) and not acted(said, row, 2)
 
 
 @pytest.mark.parametrize("seq", ["x", 1.5, True, None, -1, 2 ** 63, [1], {}])
 def test_an_order_number_that_is_none_cannot_be_read(seq):
     said = dict(kind="decide", verdict="OK")
-    assert photo_history.action(json.dumps(dict(said, seq=seq)).encode(), 1) is None
+    assert not acted(dict(said, seq=seq))
     for number in (0, 7, 2 ** 63 - 1):
-        assert photo_history.action(json.dumps(dict(said, seq=number)).encode(), 1) == dict(said, seq=number)
-    assert photo_history.action(json.dumps(said).encode(), 1) == said   # an earlier version wrote none
+        assert acted(dict(said, seq=number))
+    assert acted(said)   # an earlier version wrote none
 
 
 @pytest.mark.parametrize("name, wrong, right", [
@@ -331,11 +393,17 @@ def test_an_order_number_that_is_none_cannot_be_read(seq):
     ("state", ([], [1], 5, 1.5, True, "x"), ({}, {"decision": "OK"}, None)),
 ])
 def test_what_the_index_calculates_with_has_its_type(name, wrong, right):
-    for kind, revision in (("base", 0), ("decide", 1), ("undo", 2), ("legacy", 1)):
+    whole = [(dict(kind="base"), None, 0), (dict(kind="undo"), ("undo", "OK", None), 2), (dict(kind="legacy", state=LEFT), PASSED, 1),
+             (dict(kind="decide", verdict="OK"), PASSED, 1)]
+    for said, row, revision in whole:
         for value in wrong:
-            assert photo_history.action(json.dumps({"kind": kind, name: value}).encode(), revision) is None, value
+            assert not acted(dict(said, **{name: value}), row, revision), value
         for value in right:
-            assert photo_history.action(json.dumps({"kind": kind, name: value}).encode(), revision) == {"kind": kind, name: value}
+            if name == "verdict" and said["kind"] == "decide":
+                row = ("decision", None, value)
+                assert acted(dict(said, verdict=value), row) == (value is not None)   # a decision without a word says nothing
+            elif not (name == "state" and said["kind"] == "legacy" and not value):   # as ``legacy`` without its state
+                assert acted(dict(said, **{name: value}), row, revision), value
 
 
 WORD = dict(decision="NG", disputedDecision="NG", reviewer="admin", reviewedAt="2026-01-01T00:00:00+00:00", returnedFor="decision_undone",
@@ -348,9 +416,9 @@ def test_the_word_that_an_action_names_has_its_types(where, name):
     """Beside row 0, in what an earlier version left, and in what a repeat or its confirmation names."""
     def read(value):
         said = {**WORD, name: value}
-        kind, revision = dict([("source", ("base", 0)), ("state", ("legacy", 1)), ("confirms", ("decide", 1))]).get(where, ("base", 0))
-        body = dict(kind=kind, **(said if where == "row 0" else {where: said}))
-        return photo_history.action(json.dumps(body).encode(), revision) == body
+        whole = dict(state=dict(kind="legacy"), confirms=dict(kind="decide", verdict="OK")).get(where, dict(kind="base"))
+        body = dict(whole, **(said if where == "row 0" else {where: said}))
+        return acted(body, revision=0 if whole["kind"] == "base" else 1)
     assert read(WORD[name]) and read(None)
     for wrong in ([], [1], {}, {"a": 1}, 1.5, 2 ** 70, True, *(("x", -1) if name == "sourcePhotoId" else (5,))):
         assert not read(wrong), wrong
@@ -359,13 +427,14 @@ def test_the_word_that_an_action_names_has_its_types(where, name):
 @pytest.mark.parametrize("where", ["source", "confirms", "state"])
 def test_what_names_a_word_is_an_object(where):
     for wrong in ([], [1], 5, 1.5, True, "x"):
-        assert photo_history.action(json.dumps({"kind": "base", where: wrong}).encode(), 0) is None
+        assert not acted({"kind": "base", where: wrong}, None, 0)
 
 
 # What a row can hold that says something else than the row: those of ``AT_ONCE`` cannot be read.
 AT_ONCE = ("decide, the verdict no word", "the order number no number", "undo with a target that is a list", "legacy with a state that is a text",
            "undo on the row of a decision", "return on the row of a decision", "settle on the row of a decision",
-           "disagree on the row of a decision", "carried without a source")
+           "disagree on the row of a decision", "carried without a source", "decide without a verdict", "decide with another verdict",
+           "legacy without a state")
 CONTENT = {
     "decide without a verdict": dict(kind="decide", seq=1),
     "decide with another verdict": dict(kind="decide", verdict="NG", seq=1),
@@ -421,13 +490,11 @@ def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewe
         assert db.execute("select run from mes.unread_runs").fetchall() == []
     rows, records = listed(api, run), ledger(api, base)
     words = {pid: row["decision"] or row["verdict"] for pid, row in rows.items()}
-    said_so = "decide with another verdict"   # the action says a reject: the safe side
-    rejected = [*contents].index(said_so) + 1 if said_so in contents else 0
-    expected = {pid: "OK" if pid == whole else "NG" if pid == rejected else "REVIEW" for pid in rows}
+    expected = {pid: "OK" if pid == whole else "REVIEW" for pid in rows}
     assert words == expected, words
     assert {pid: records[f"{run_id(run)}-{pid}"]["verdict"] for pid in rows} == {pid: exits.WORDS[word] for pid, word in expected.items()}
     counts = api.get(run).raise_for_status().json()["counts"]
-    assert (counts.get("OK"), counts.get("NG"), counts.get("REVIEW")) == (1, 1 if rejected else None, whole - (2 if rejected else 1)), counts
+    assert (counts.get("OK"), counts.get("NG"), counts.get("REVIEW")) == (1, None, whole - 1), counts
     passes = lambda url, **query: api.get(url, params=query).raise_for_status().json()["items"]  # noqa: E731
     assert [row["id"] for row in passes(run + "/photos", verdict="OK", current=True)] == [whole]
     assert [row["decisionId"] for row in passes(base + "/decision-search", verdict="합격")] == [f"{run_id(run)}-{whole}"]
@@ -614,10 +681,14 @@ def made_report(case):
     return report_tables.make_inspection(request, case.project, case.root, datetime.now(timezone.utc))
 
 
-def three_people(reviewers, monkeypatch):
-    """A photo and what does one step on it (``A:OK``, ``B:undo``, ``M:settle``), the check on. Returns the answer of the step."""
+def three_people(reviewers, monkeypatch, model=None, check=100):
+    """A photo and what does one step on it (``A:OK``, ``B:undo``, ``M:settle``, ``A:confirm`` its region). Returns the answer
+    of the step."""
+    if model is not None:
+        exits.stand._STORED_EVALUATION_PASSES["on"] = model is model_pass
+        stand_in(monkeypatch, model)
     case = exits.Case(reviewers, monkeypatch)
-    percent(case.api, case.base, 100)
+    percent(case.api, case.base, check)
     people = dict(A=exits._person(case, FIRST, "inspector"), B=case.other, M=case.api)
     case.run = upload(case.api, case.base, ["part.png"])
     case.summary = terminal(case.api, case.run)
@@ -628,6 +699,8 @@ def three_people(reviewers, monkeypatch):
         now = dict(revision=listed(case.api, case.run)[1]["decisionRevision"], policyRevision=case.summary["policyRevision"])
         if what == "undo":
             return people[who].delete(case.run + "/photos/1/decision", params=now)
+        if what == "confirm":
+            return exits.answer_region(case, people[who], "confirm")
         if what == "settle":
             return people[who].post(case.run + "/photos/1/settlement", json=dict(now, decision="OK", reason="checked"))
         return decide(people[who], case.run, case.summary, 1, what, now["revision"], override=True, visibleMs=700)
@@ -655,8 +728,17 @@ def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypat
     assert len(said) == 14 and set(said.values()) <= {REVIEW, REJECT}, said
 
 
+@pytest.fixture(params=[True, False], ids=["", "any form"])
+def by_form(request, monkeypatch):
+    """These two cases ask what the count says beside a text that is read. Every text that led there has a form that its row
+    cannot have, so they run a second time with the forms unknown: whoever finds another one finds the record asked."""
+    if not request.param:
+        monkeypatch.setattr(photo_history, "_belongs", lambda *a: True)
+    return request.param
+
+
 @pytest.mark.parametrize("said", ["decide", "settle"])
-def test_the_count_and_the_filter_ask_the_record_of_a_pass_that_no_row_confirms(reviewers, monkeypatch, said):
+def test_the_count_and_the_filter_ask_the_record_of_a_pass_that_no_row_confirms(reviewers, monkeypatch, said, by_form):
     """An objection, and over its action a valid good. After a comparison the photo holds a good that no row of its history
     gives: nobody could be asked to confirm it, and the count and the filter said a pass while the record cannot be matched
     and every other place said so."""
@@ -668,7 +750,8 @@ def test_the_count_and_the_filter_ask_the_record_of_a_pass_that_no_row_confirms(
         if compared:
             exits.compared_again(case)
             row = listed(case.api, case.run)[1]
-            assert (row["secondCheck"], row["reasonCode"], row["recordedVerdict"]) == ("unmatched", UNMATCHED, "OK")
+            assert (row.get("secondCheck"), row["returnedFor" if by_form else "reasonCode"]) == (None if by_form else "unmatched", UNMATCHED)
+            assert row.get("recordedVerdict") == (None if by_form else "OK") and bool(row.get("rejectOnly")) == by_form
         found = in_every_place(case)
         assert len(found) == 14 and found == dict.fromkeys(found, REVIEW), compared
         head = case.api.get(case.run).raise_for_status().json()
@@ -679,7 +762,7 @@ def test_the_count_and_the_filter_ask_the_record_of_a_pass_that_no_row_confirms(
 
 @pytest.mark.parametrize("said", [dict(kind="return", reason="source_changed", seq=1), dict(kind="decide", verdict="OK", seq=1)],
                          ids=["return", "decide"])
-def test_a_settled_pass_that_waits_is_none_when_its_settlement_says_something_else(reviewers, monkeypatch, said):
+def test_a_settled_pass_that_waits_is_none_when_its_settlement_says_something_else(reviewers, monkeypatch, said, by_form):
     """The history names no settlement any more, so nobody was asked about the pass, and the inspection, its files and its
     copies said a pass at once. The record knows that it waits for one more person."""
     case, act = three_people(reviewers, monkeypatch)
@@ -691,6 +774,148 @@ def test_a_settled_pass_that_waits_is_none_when_its_settlement_says_something_el
         found = in_every_place(case)
         assert len(found) == 14 and found == dict.fromkeys(found, REVIEW)
         exits.compared_again(case)
+
+
+# ------------------------------------------------------------------ the form of an action
+
+LEFT_NOTHING, GOOD_AGAIN = dict(kind="legacy", state=None), dict(kind="decide", verdict="OK")
+# Every class of histories in which one text over an action made the photo a pass: what people do, the row, the text, the
+# model's word and the check. Whole, none of them is a pass.
+CLASSES = {
+    "a decision": ("B:NG", 1, LEFT_NOTHING, model_pass, 100),
+    "a decision that was taken back": ("B:NG B:undo", 1, LEFT_NOTHING, model_pass, 100),
+    "a reject before a pass that was taken back": ("B:NG A:OK A:undo", 1, LEFT_NOTHING, model_pass, 100),
+    "an objection that was taken back": ("B:NG A:OK A:undo", 2, LEFT_NOTHING, model_pass, 100),
+    "the first of two rejects, one taken back": ("A:NG M:NG M:undo", 1, LEFT_NOTHING, model_pass, 100),
+    "a reject over another that was taken back": ("A:NG M:NG M:undo", 2, LEFT_NOTHING, model_pass, 100),
+    "an objection that a manager settled": ("A:OK B:NG M:settle", 2, GOOD_AGAIN, None, 100),
+    "a disputed reject that a manager settled, no check": ("B:NG A:undo M:settle", 1, LEFT_NOTHING, None, 0),
+    # The model's own pass, which only the record held: the count and the filter follow no such stop.
+    "an objection beside the model's pass": ("B:NG A:OK", 2, LEFT_NOTHING, model_pass, 100),
+    "an undo beside the model's pass": ("B:NG B:undo", 2, LEFT_NOTHING, model_pass, 100),
+}
+
+
+@pytest.mark.parametrize("numbered", [True, False], ids=["with the row's order number", "without it"])
+@pytest.mark.parametrize("name", CLASSES)
+def test_no_text_over_an_action_makes_a_pass(reviewers, monkeypatch, name, numbered):
+    steps, row, text, model, check = CLASSES[name]
+    case, act = three_people(reviewers, monkeypatch, model, check)
+    for step in steps.split():
+        act(step).raise_for_status()
+    assert exits.PASS not in in_every_place(case).values()
+    own = json.loads(kept_actions(case.project, case.run, 1)[row])["seq"]
+    set_action(case.project, case.run, 1, row, json.dumps(dict(text, seq=own) if numbered else text))
+    for compared in (False, True):
+        if compared:
+            exits.compared_again(case)
+        found = in_every_place(case)
+        assert len(found) == 14 and set(found.values()) <= {REVIEW, REJECT}, (compared, found)
+        assert found["photos"] == found["count"] == found["filter"], (compared, found)
+
+
+@pytest.mark.parametrize("steps, word, form", [
+    ("A:OK B:NG M:settle A:OK", "OK", ("disagreement", None, "OK", "OK")),   # the good that the settlement still waited for
+    ("A:OK B:NG A:NG A:OK", None, ("disagreement", "NG", None, "OK")),       # given over B's word against the first pass
+    ("A:NG A:confirm A:OK", None, ("decision", "NG", None, "OK")),           # the region that A confirmed holds it
+    ("A:confirm A:OK", None, ("decision", None, None, "OK")),
+])
+def test_an_action_of_a_rarer_form_is_read(reviewers, monkeypatch, steps, word, form):
+    """This version writes them. Refused, the photo would lose its pass, or take nothing but a reject."""
+    region = lambda name: dict(held_pass(name), boxes=[dict(x=0, y=0, w=2, h=3, confidence=.4)])  # noqa: E731
+    case, act = three_people(reviewers, monkeypatch, region if "confirm" in steps else None)
+    for step in steps.split():
+        answer = act(step)
+        assert isinstance(answer, dict) or answer.status_code == 200, answer.text
+    for compared in (False, True):
+        if compared:
+            exits.compared_again(case)
+        with inspection.connection(case.root) as db:
+            row, = db.execute("select event,previous,decision from decisions order by revision desc limit 1")
+            last = [said for _, _, said in photo_history.read_actions(db)][-1]
+            assert (*row, last["verdict"]) == form and photo_history.unreadable(db) == set()
+        found = in_every_place(case)
+        assert found == dict.fromkeys(found, exits.WORDS[word or "REVIEW"]), found
+        assert not listed(case.api, case.run)[1].get("rejectOnly")
+
+
+PEOPLE = ("A", "B", "M")
+STEPS = [(who, what) for who in PEOPLE for what in ("OK", "NG", "undo", "not OK", "not NG", "confirm", "dismiss")] + [
+    ("M", "settle OK"), ("M", "settle NG"), ("server", "return")]
+GOOD_ROW = ("disagree", "decide")
+# Longer beginnings, and a rarer form that comes of each: the event, whether a word stood before and after, and the action.
+BEGUN = {(): ("decision", 0, 0, "decide"),
+         (("A", "OK"), ("B", "not OK"), ("M", "settle OK")): ("disagreement", 0, 1, GOOD_ROW),
+         (("A", "OK"), ("B", "not OK"), ("A", "NG")): ("disagreement", 1, 0, GOOD_ROW),
+         (("A", "OK"), ("A", "confirm"), ("B", "OK")): ("decision", 1, 0, "decide")}
+
+
+def one_more(db, spec, who, what, place):
+    """The next action on photo 1, by the functions the routes use. False: it is refused, or there is nothing to do."""
+    at = f"2026-01-01T00:00:{place:02}+00:00"
+    history = lambda: photo_history.History(db, 1, photo_history.row_of(db, 1), inspection_evidence.read(db, 1), spec)  # noqa: E731
+    stood, by = db.execute("select decision,reviewer from photos where id=1").fetchone()
+    top = db.execute("select coalesce(max(revision),0) from decisions where pid=1").fetchone()[0]
+    known = history()
+    if what in ("confirm", "dismiss", "return"):
+        known.keep_base()
+        if what == "return":
+            known.append(top + 1, "undo", known.derive()["decision"], None, who, at, dict(kind="return", reason="source_changed", seq=place))
+        else:
+            inspection_evidence.region_schema(db)
+            db.execute("insert into region_decisions(pid,evidenceHash,decision,actor,at,place) values(1,'e',?,?,?,?)",
+                       (what, who, at, json.dumps(dict(after=top, seq=place))))
+        out = history().derive()
+    else:
+        word = what.split()[-1] if what != "undo" else None
+        told = dict(settlement="checked") if what.startswith("settle") else dict(
+            disagreement=True, opinion="NG" if word == "OK" else "OK") if what.startswith("not") else {}
+        if told.get("disagreement") and (stood != word or by == who):
+            return False
+        try:
+            known, _, meta, out = inspection.photo_action(db, {}, "r", 1, spec, False, who, decision=None if "opinion" in told else word,
+                                                          revision=top + 1, previous=stood, at=at, seq=place, **told)
+        except ApiV2Error:
+            return False
+        event = ("settlement" if "settlement" in told else "decision" if "opinion" in told
+                 else "disagreement" if meta["kind"] == verdicts.DISAGREE else "undo" if word is None else "decision")
+        known.keep_base()
+        known.append(top + 1, event, stood, out["decision"], who, at, meta)
+    photo_history.write(db, 1, out, inspection_evidence.read(db, 1))
+    return True
+
+
+@pytest.mark.parametrize("begun", BEGUN, ids=len)
+@pytest.mark.parametrize("model", [held_pass, model_pass], ids=["re-check", "good"])
+def test_whatever_people_do_can_be_read(reviewers, monkeypatch, model, begun):
+    """Every order of three actions of three people and the server, with a region and a settlement, and of two after a longer
+    beginning: no action that this version writes is refused."""
+    case, _ = three_people(reviewers, monkeypatch, model)
+    monkeypatch.setattr(carried, "repeat_withdrawn", lambda *a: False)
+    monkeypatch.setattr(store, "metadata", lambda project, state=store.metadata(case.project)[0]: (state, 0))
+    with sqlite3.connect(":memory:", isolation_level=None) as db, inspection.connection(case.root) as file:
+        file.backup(db)
+        db.row_factory = sqlite3.Row
+        photo_history.schema(db)
+        spec, seen = json.loads(db.execute("select spec from run").fetchone()[0]), set()
+
+        def walk(done, more):
+            for step in STEPS if more else ():
+                db.execute("savepoint step")
+                if one_more(db, spec, *step, len(done) + 1):
+                    assert photo_history.unreadable(db) == set(), [*done, step]
+                    seen.update((*row, (kind, via) if kind == "disagree" else kind) for *row, kind, via in db.execute(
+                        """select d.event,d.previous is not null,d.decision is not null,json_extract(a.body,'$.kind'),json_extract(a.body,'$.via')
+                           from decisions d join decision_actions a using(pid,revision)"""))
+                    walk([*done, step], more - 1)
+                db.execute("rollback to step")
+                db.execute("release step")
+
+        db.execute("begin")
+        for place, step in enumerate(begun, 1):
+            assert one_more(db, spec, *step, place), step
+        walk([*begun], 2 if begun else 3)
+    assert BEGUN[begun] in seen
 
 
 # ------------------------------------------------------------------ the change mark of an inspection moves with its actions
@@ -800,7 +1025,7 @@ def restored(case, folder, monkeypatch):
 
 
 @pytest.mark.parametrize("read_again", [updated, restored])
-@pytest.mark.parametrize("body", ["{", json.dumps(CONTENT["decide without a verdict"])], ids=["unreadable", "readable"])
+@pytest.mark.parametrize("body", ["{", json.dumps(CONTENT["decide without a verdict"])], ids=["no JSON", "no form"])
 def test_a_damaged_file_is_found_when_the_inspection_is_read_again_in_full(reviewers, monkeypatch, tmp_path_factory, body, read_again):
     """The limit that the manual names (``limits.md``): damage of the file moves no mark, so an ordinary start leaves the
     record as it is. An action nobody can read is a re-check in its inspection at once all the same."""
@@ -809,7 +1034,7 @@ def test_a_damaged_file_is_found_when_the_inspection_is_read_again_in_full(revie
     case = exits.Case(reviewers, monkeypatch).by_person()
     set_action(case.project, case.run, 1, 1, body)
     assert started_again(case) == [] and ledger(case.api, case.base)[case.id]["verdict"] == exits.PASS
-    assert listed(case.api, case.run)[1]["decision"] == ("REVIEW" if body == "{" else "OK")
+    assert listed(case.api, case.run)[1]["decision"] == "REVIEW"
     case = read_again(case, tmp_path_factory.mktemp("elsewhere"), monkeypatch)
     assert listed(case.api, case.run)[1]["decision"] is None and ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
 
