@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `eaf434a54`** (section 28), on the batch head `51d846fe4`. Section 27 ended at `6435485c3`. The merge of the batch head `d70dc04fe` is `63c95293f` (section 26). Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `b62beb3d3`** (section 29), on the batch head `51d846fe4`. Section 28 ended at `eaf434a54`. Section 27 ended at `6435485c3`. The merge of the batch head `d70dc04fe` is `63c95293f` (section 26). Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -2373,3 +2373,129 @@ The 18 strict marks of R211 stand. The comparison of models is as it was (R240 a
 The dev server was used for what the hosted lane cannot run, for the rounds with a part taken out, and for the look. Nothing ran on the Mac. Every process I started on the server has ended, and my copies there are removed; the output of the tests is kept in the project's place for it. Not run: the whole suite, and the frontend's own tests, since no file of the frontend changed.
 
 Which 56 files had finished follows from the order in which that lane runs the files and from their number of tests; a cancelled run keeps no result files. Of the 103 files of the run on `d429610c4`, those that name none of the changed functions were not run again on `eaf434a54`.
+
+## 29. A defect opinion that counts on X holds the same picture, wherever and however X stands (R293 to R301, R281); the panel of a disagreement (S476)
+
+X is a photo that people decided, Y another photo of the same picture. The rule of section 28 stays: **while a defect opinion counts on X, no photo of that picture is a pass.** Each point below is a state of X in which nobody asked.
+
+| Point | Commit | X |
+| --- | --- | --- |
+| R293 | `89e2b594c` | in a trial inspection |
+| R294 | `56035790d` | its ledger record is lost or nobody can read it |
+| R281 | `ebabc54b5` | has another picture and the same file name (the rule by name, for a pass of the model) |
+| R295 | `62984abcc` | an earlier version wrote the second person's different opinion as an undo; the catalogue still keeps the answer |
+| R299 | `1b88bcbf5` | the correction to R295: an entry at a start makes no reject a re-check |
+| R300 | `89ce1ccfa` | as R295, and the catalogue keeps no answer |
+| R301 | `55279823f`, `b62beb3d3` | nobody passed it: the first person took their reject back, the second person's agreement with it still counts; also where only the ledger speaks for X |
+| R296 | `ec26ed47a` | (the work list) a name that is no text, or regions nobody can read |
+| R297 (a) | `ed77a6cfd` | a kept answer names a decision that the history does not have |
+| S476 | `0c46da29f`, `1e5145d9f`, `f2afd4449` | (the panel `이견 정리`) |
+| P7 | `dfd738a7a` | (the cost of a page) |
+
+The texts are in `0130bc781`, `1df5ac26b`, `a9531709d`, `5d00f2474` and the commit of this section.
+
+### What each one does
+
+- **R293.** `second_rejects` no longer leaves a trial out: an agreed reject there holds the picture in the field like any other reject. X itself, in its trial, is 재검 at the photo, in the results file and in both folders. Before, the photo and the files said 합격 and only the record said 재검. A pass in a trial whose second person is missing is a re-check there too.
+- **R294.** Where the record of X is lost, damaged, or its history cannot be read, the catalogue is asked alone (`review_claims.answered_against`): any kept answer other than an agreement with a pass holds Y. All damages of the examiner's table, the lost row included, before and after the next start, for a person's pass and for the model's.
+- **R281.** The rule by file name asks `second_rejects` as the rule by picture does, and ends as the rule by name ends: with a later word about the name.
+- **R295, R299.** At a start `carried.enter_differences` enters such an opinion as the dispute it was, with its author and its time. X then has a row in the index. It is not entered on a photo that is 불합격 now.
+- **R300.** Without an answer nothing can be entered. `verdicts.photo` says whether a defect opinion of the history counts on a photo that stands as an earlier version left it (`earlierDefect`, from the same `fold` that decides everything else), and `index_rows` gives such a photo the row of a held one.
+- **R301.** The question of R220 (`opinions.agreed_reject_counts`) is asked at three more places, by one line of code that all share: when a person acts on X (`reindex`), at a rebuild (`_scan`), and for a photo that its file does not hold (`record_recovery.without_photo`). X gets the row of a held photo. X's own verdict does not change.
+- **R296.** One damaged value takes the work list from nobody any more. The photo itself is held as unknown.
+- **R297 (a).** Such an answer holds the pass of X with the check off as it did with the check on. It has no place in the history, so it is placed by its time. Two people who say good after it end it.
+- **S476.** The panel names the standing decision first and the other person's opinion second: "효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다." I looked at it at 1366x768 and 1920x1080 on a real team server. At 1366x768 the card scrolls and the second line of the sentence starts below its fold. A photo without a standing decision still shows 불합격 and 합격 in that order.
+
+### How X ends
+
+As a held photo ends today. After R300: a person decides X, and where another person's defect opinion counts, that person says good or two others do. After R301: the first person's 합격 alone does not end it (R220); the second person's 합격 does. Where X was a dispute about a reject, Y had been taken back and its person passes it again, as after any reject with which somebody disagreed.
+
+### The corpus
+
+Photos counted with their number. **No photo becomes a pass by any of the points.**
+
+| Point | Photos | X changes | Another photo of the picture, passed by a person |
+| --- | --- | --- | --- |
+| R295 with R299, entered at a start | 241 disputes of a pass, 159 of a reject | 0 | held by the row of the dispute |
+| the other 149 of that form (불합격 now) | not entered | 0, they stay 불합격 | held by R300 |
+| the older form (R116, the answer kept beside the history), as accepted earlier | 375 | **134 from 불합격 to 재검** (19 passed and 115 rejected by the first person) | held by the row of the dispute |
+| R300, after a rebuild | 3,065 rows (2,428 재검, 637 불합격 by the model) | 0 | 3,065 of 3,065 from 합격 to 재검 |
+| R301, after a rebuild | 25 rows (21 재검, 4 불합격 by the model) | 0 | 25 of 25 from 합격 to 재검 |
+| R301, every inspection and the index lost | 136 rows (84 that the first person passed again, 52 that nobody passed) | 0 | not asked again |
+| R297 (a) | 142 with such an answer | 0, none is a pass | see the limit below |
+
+The corpus holds no two photos of one picture. The last column is a photo I put beside each of them.
+
+R299 stands for the undo form only: there the different opinion is read out of an undo. In the older form the record states it by name, and by R116 it is a dispute that a manager settles. The sentence for the update notes is in `administrator.md`: after the update, photos on which two people of an earlier version disagreed wait for a settlement as a re-check, also when the first decision was a reject.
+
+**Installations that already started on this version.** The index version stays 9. They get the entries of R295 at their next start. **The rows of R300 and R301 they get only when the index version changes, at the end (R270)**, or for a photo as soon as a person acts on it.
+
+A correction: I first told the coordinator 3,079 photos for R300, and that 7 of the 25 of R301 were disagreements. Both were wrong. 3,065 is what the history says. The kept answers of all 25 say "agree" with a 불합격; I had read the name of the step in the corpus.
+
+### Cost
+
+- **R294:** the kept answers are sorted by photo once for each state of the settings: 513 ms for 100,000 answers, then 1.0 µs a question. In verdicts: Y is also held where the record of X is damaged and the different opinion had been settled since.
+- **P7:** a list, the ledger's list and the results file, one inspection with that many photos of one picture:
+
+| Rows | Before (ms) | After (ms) |
+| --- | --- | --- |
+| 100 | 262 / 252 / 255 | 45 / 55 / 42 |
+| 500 | 5,931 / 5,997 / 5,905 | 620 / 684 / 612 |
+
+- **R301 at a rebuild:** the 5,252 inspected records of the corpus, median of 7: 522 ms before, 517 ms after. No difference that can be measured.
+- **R301 at an undo** (median of 5; only a photo with a 불합격 in its history that goes back to 재검 pays it, for reading the settings):
+
+| Kept answers | `reindex` before → after (ms) | the whole request (ms) |
+| --- | --- | --- |
+| a handful | 0.2 → 0.5 | 189 → 196 |
+| 10,000 | 0.2 → 34 | 350 → 467 |
+| 100,000 | 0.3 → 489 | 2,691 → 3,058 |
+
+### Limits, and what is not built
+
+- **R297 (b), the whole store of answers cannot be read** (item 14 of `limits.md`). With the check on every person's pass is 재검, the photo is not offered to a second person, and **no answer of a second person is taken**. With the check off everything answers as if there were no answers, and the passes stay 합격. If the store is only missing, a second person answers normally. It needs more than one condition and a new sentence in the operation status.
+- **An answer that nobody can read, or that belongs to no decision, does not hold the same picture** (item 15; the stronger rule is R304). A pass on X is a re-check itself; Y is 합격. I ran it with a damaged answer to a 불합격, a damaged answer to a 합격, and an answer under another number, with the check off and on, on an X that nobody passed: 합격 in all six. In the corpus 138 such photos that nobody passed have no row. All have one form: the second person answered after the first had taken their decision back, so the answer names the undo and says no verdict. No answer is damaged in another way.
+
+| Of the 138 | after a 불합격 was taken back | after a 합격 was taken back |
+| --- | --- | --- |
+| "agree", 98 | 50 | 48 |
+| "disagree", 40 | 20 | 20 |
+
+- **267 photos** of the corpus (first 합격, second person agrees, first person takes it back) read as a defect opinion of the first person only when the kept agreement is read with the old undo. For the same steps this version counts none. They get no row.
+- **A real disagreement with a reject that is then taken back** was a dispute before R301 already, and held the picture. R301 adds nothing there; a case holds that.
+
+### One part of each repair taken out
+
+On copies on the development server. The number is the cases that fail, of those that were chosen for the part.
+
+| Part taken out | Fail | Of |
+| --- | --- | --- |
+| R293, the exits of X in its trial | 3 | 7 |
+| R293, the trial holds the field | 3 | 7 |
+| R294, the catalogue alone | 6 | 13 |
+| R294, only for a lost row, not for a damaged one | 4 | 13 |
+| R294, an agreement with a pass is no such answer (the other side) | 7 | 13 |
+| R281 | 3 | 5 |
+| R295, the entry | 1, the corpus | 7. The six stories pass, because R300 holds the picture there too |
+| R295, only an opinion that counts | 1, the corpus | 7 |
+| R299 | 1, the corpus | 1 |
+| R300, the condition | 3 | 9 |
+| R301, whole | 3 | 4 |
+| R301, when a person acts | 2 | 4 |
+| R301, at a rebuild | 3 | 4 |
+| R301, where only the ledger speaks | 3 | 5 |
+| R301, there also for a photo somebody passed | 1, the corpus | 5 |
+| R296, the name | 2 | 3 |
+| R296, the regions | 2 | 3 |
+| R296, the name in the list | 3 | 3 |
+| R297, the answer without its decision | 3 | 8 |
+| R297, its time | 3 | 8 |
+| P7 | 1 | 1 |
+
+S476 was not taken out. Its unit cases name both orders.
+
+### Expectations
+
+No assertion of a reviewer's test was changed. `web/src/manualPhrases.test.ts` got one entry: the sentence about the held picture comes from the server (`pass_stops.py`). It had been missing since `b8ff16001`, where I had not run the frontend's tests.
+
+@@RUNS@@
