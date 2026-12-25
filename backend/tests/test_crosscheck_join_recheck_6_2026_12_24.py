@@ -7,7 +7,7 @@ import pytest
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, history_entries
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as lines
-from backend.tests.photo_shown import look_line
+from backend.tests.photo_shown import look_line_of
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, trends
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
@@ -62,7 +62,7 @@ def test_the_number_of_lines_waiting_before_the_next_start(plant, line):
 
 def answer(person, url, index, word):
     if word == "OK":
-        look_line(person, *url.split("/line-decisions/"))
+        look_line_of(person, url)
     said = dict(verdict=word, revision=index)
     answer = person.put(url, json=dict(said, **(dict(partChecked=True, note="checked") if word == "OK" else {})))
     if answer.status_code == 422 and answer.json()["code"] == "part_check_not_available":

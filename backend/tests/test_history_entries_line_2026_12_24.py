@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from backend.api.v2 import carried, decision_records, history_entries, store
-from backend.tests.photo_shown import keep_line_photo, look_line
+from backend.tests.photo_shown import keep_line_photo, look_line_of
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
@@ -64,7 +64,7 @@ def with_photo(project):
 
 def act_on(person, url, index, verdict):
     if verdict == "OK":
-        look_line(person, *url.split("/line-decisions/"))
+        look_line_of(person, url)
 
     def answered(**stated):
         return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated))

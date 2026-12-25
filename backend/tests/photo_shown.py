@@ -49,6 +49,12 @@ def look_line(api, base, decision_id):
     waited(api, base.rsplit("/", 1)[1], shown.line(decision_id))
 
 
+def look_line_of(api, url):
+    """``url`` is the path of the answer to a line record: ``…/line-decisions/<id>/confirmation``."""
+    base, rest = url.split("/line-decisions/")
+    look_line(api, base, rest.split("/")[0])
+
+
 def keep_line_photo(project, decision_id, data):
     """The line record as the server stores one whose photo it keeps for a person."""
     import json
