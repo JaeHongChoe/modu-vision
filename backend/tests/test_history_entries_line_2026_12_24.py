@@ -64,7 +64,7 @@ def with_photo(project):
 
 def act_on(person, url, index, verdict):
     if verdict == "OK":
-        look_line(person, url.split("/line-decisions/")[0], LINE)
+        look_line(person, *url.split("/line-decisions/"))
 
     def answered(**stated):
         return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated))

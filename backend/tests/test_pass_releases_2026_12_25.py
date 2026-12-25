@@ -26,6 +26,7 @@ from backend.tests.test_crosscheck_verdict import (  # noqa: F401
 )
 from backend.tests.test_team_assistant import session, wait  # noqa: F401
 from backend.tests.test_team_server import login
+from backend.tests.test_verdict_enumeration import _copy, _put_back
 
 pytest_plugins = ["backend.tests.test_team_server"]
 PASS, REVIEW = ("OK", "합격"), ("REVIEW", "재검")
@@ -254,6 +255,27 @@ def test_the_same_inspection_and_every_kind_of_record_is_counted(session, monkey
         project_id=pid, jid=run_id(first), pid=1, revision=1, policyRevision=summary["policyRevision"])),
         screen="photo", run=run_id(first), photo=1)
     assert "다른 검사 1건의 사진 1장, 같은 검사의 사진 2장이 합격이 됩니다" in sentence
+
+
+def test_the_passes_that_a_damaged_file_holds_are_asked_when_its_inspection_is_deleted(session, monkeypatch):  # noqa: F811
+    """The file of an inspection was put back from an older copy, so none of its passes is one (``record_behind``). After the
+    deletion nobody asks that file any more, and the records would say pass again."""
+    app, client = session
+    pid, base, project = goodbad(app.state.core, client, "손상된 검사 파일")
+    stand_in(monkeypatch, held_pass)
+    path = upload(client, base, ["part.png"], "model")
+    summary, file = terminal(client, path), inspection.home(project) / run_id(path) / "run.sqlite"
+    older = _copy(file)
+    decide(client, path, summary, 1, "OK", 0, visibleMs=900).raise_for_status()
+    assert ledger(client, base)[run_id(path) + "-1"]["verdict"] == "합격"
+    client.post(path + "/archive", json={}).raise_for_status()
+    # An inspection in good order releases nothing: what passed goes on passing.
+    assert lifecycle.deletion_releases(project, run_id(path), store.metadata(project)[0])["total"] == 0
+    _put_back(older, file)
+    assert ledger(client, base)[run_id(path) + "-1"]["verdict"] == "재검"
+    sentence = no_card(session, pid, "보관한 검사를 삭제하십시오.", ("delete_inspection", dict(
+        project_id=pid, jid=run_id(path))), screen="operate/inspect")
+    assert "같은 검사의 사진 1장이 합격이 됩니다" in sentence
 
 
 @pytest.mark.parametrize("missed_now", [0, 1])

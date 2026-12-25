@@ -4,6 +4,8 @@ import { describeApproval } from './describe';
 import { emptyTimeline, foldEvents, openApproval } from './timeline';
 
 const scope = { project_id: 'p', projectName: '검사 준비' };
+/** 판정 기준을 바꾸는 저장은 화면에서도 카드에서도 조기 허용을 끝낸다 */
+const release = '담당자의 조기 허용을 해제합니다.';
 
 it('프로젝트 설정 승인 전후의 이름, 초기화와 0을 구분한다', () => {
   const timeline = foldEvents(emptyTimeline(), [
@@ -51,9 +53,10 @@ it('판정 기준을 되돌리는 카드는 저장된 값과 적용될 값을 �
   const target = { ...scope, reviewThreshold: null, previousProject: { reviewThreshold: 0.9 } };
   expect(projectChanges({ ...target, defaultReviewThreshold: 0.8 })).toEqual([
     '재검 기준값 · 0.9 → 기본값(0.8)',
+    release,
   ]);
   // 값을 함께 저장하지 않은 이전 기록
-  expect(projectChanges(target)).toEqual(['재검 기준값 · 0.9 → 기본값']);
+  expect(projectChanges(target)).toEqual(['재검 기준값 · 0.9 → 기본값', release]);
 });
 
 it('바뀌지 않는 값은 현재 설정과 같다고만 말한다', () => {
@@ -73,6 +76,7 @@ it('바뀌지 않는 값은 현재 설정과 같다고만 말한다', () => {
     '양품 이름표 · ‘양품’ · ' + same,
     '확인으로 보낼 양품 비율 · 10% → 20%',
     '확인으로 보낼 양품 비율은 다음 학습부터 적용됩니다.',
+    release,
   ]);
 });
 
@@ -111,4 +115,28 @@ it('현장 설정을 함께 승인하면 생략한 기한을 유지하고 다른
       fieldSettings: { ...target.fieldSettings, expected: { ...expected, fieldPendingHours: 24 } },
     }),
   ).toBeNull();
+  // 목표가 지금 값과 같으면 서버가 요청에서 뺀다. 카드에는 현장 설정만 남는다.
+  const alone = projectChanges({
+    ...scope,
+    previousProject: { fieldSettings: expected },
+    fieldSettings: target.fieldSettings,
+  });
+  expect(alone).toContain('표본 확인 비율 · 5% → 10%');
+  expect(alone).not.toContain(release);
+  expect(
+    projectChanges({
+      ...scope,
+      previousProject: { fieldSettings: { ...expected, goodOnlyStartingMode: 'pass_while_unverified' } },
+      fieldSettings: {
+        ...target.fieldSettings,
+        expected: { ...expected, goodOnlyStartingMode: 'pass_while_unverified' },
+      },
+    }),
+  ).toContain(release);
+});
+
+it('이전 버전이 저장한 느슨한 목표는 저장된 값에서 바뀐다고 적는다', () => {
+  expect(
+    projectChanges({ ...scope, missRateTarget: 0.05, previousProject: { missRateTarget: 0.2 } })![0],
+  ).toBe('목표 미검률 · 20% → 5%');
 });

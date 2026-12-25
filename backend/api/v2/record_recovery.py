@@ -486,7 +486,7 @@ def _add_answers(history, answers):
     inspection_evidence.region_schema(db)
     details = inspection_evidence.read(db, pid)
     for answer in missing:
-        place = {name: answer[name] for name in ("after", "seq", "held") if answer.get(name) is not None}
+        place = {name: answer[name] for name in ("after", "seq", "held", "viaAssistant") if answer.get(name) is not None}
         db.execute("""insert into main.region_decisions(pid,evidenceHash,previous,decision,actor,at,place)
                       values(?,?,null,?,?,?,?)""",
                    (pid, answer["evidenceHash"], answer.get("decision"), answer.get("actor"), answer.get("at"),
@@ -494,8 +494,10 @@ def _add_answers(history, answers):
         for region in (details or {}).get("regions") or []:
             if region.get("evidenceHash") == answer["evidenceHash"]:
                 region.pop("sourcePhotoId", None)
+                region.pop("viaAssistant", None)
                 region.update(decision=answer.get("decision"), sourceRun=None, reviewer=answer.get("actor"),
-                              reviewedAt=answer.get("at"))
+                              reviewedAt=answer.get("at"),
+                              **({"viaAssistant": True} if answer.get("viaAssistant") is True else {}))
     if details:
         db.execute("update main.evidence set details=? where pid=?", (json.dumps(details), pid))
         history.details = details

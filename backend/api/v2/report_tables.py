@@ -825,7 +825,8 @@ def make_inspection(request, project, root, generated, job_id=None):
             for index, region in enumerate(details.get("regions",[]),1):
                 if region.get("decision"):
                     regions.rows.append([pid,index,region["evidenceHash"],label(region["decision"]),
-                                         person(region.get("reviewer")),timestamp(region.get("reviewedAt")),region.get("sourceRun")])
+                                         decision_records.with_assistant(person(region.get("reviewer")), region.get("viaAssistant")),
+                                         timestamp(region.get("reviewedAt")),region.get("sourceRun")])
                     if region.get("reviewer"):
                         reviewers.add(person(region["reviewer"]))
             model_value = inspection_prediction(value, task, processed=raw["result"] is not None)

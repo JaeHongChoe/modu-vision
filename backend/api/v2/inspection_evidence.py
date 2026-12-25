@@ -382,5 +382,6 @@ def write(db, pid, details, *, seq=None):
             db.execute("""insert into region_decisions(pid,evidenceHash,previous,decision,actor,at,place)
                           values(?,?,?,?,?,?,?)""",
                        (pid,region["evidenceHash"],old.get("decision"),region["decision"],region.get("reviewer"),
-                        region["reviewedAt"],json.dumps(dict(after=after or 0, seq=seq))))
+                        region["reviewedAt"],json.dumps(dict(after=after or 0, seq=seq, **(
+                            {"viaAssistant": True} if region.get("viaAssistant") else {})))))
     db.execute("insert or replace into evidence values(?,?)", (pid, json.dumps(details)))

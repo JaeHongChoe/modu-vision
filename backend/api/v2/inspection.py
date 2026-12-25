@@ -3216,8 +3216,9 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         history.keep_frozen()
         history.carried_row()
         history.keep_base()
-        region.pop("sourcePhotoId", None)
-        region.update(decision=body.decision, sourceRun=None, reviewer=user, reviewedAt=at)
+        for key in ("sourcePhotoId", "viaAssistant"):   # of the answer before this one
+            region.pop(key, None)
+        region.update(decision=body.decision, sourceRun=None, reviewer=user, reviewedAt=at, **shown.by_assistant(request))
         carry.write(db, pid, details, seq=carried.next_seq(db))
         history = read()
         # Taking the last confirmed defect back brings no pass back either (``verdicts`` rule 6).

@@ -35,7 +35,8 @@ def line_record(project, pid, ident, verdict, dot):
         decision_records.save(db, dict(
             decisionId=ident, source="api", project=pid, time="2026-12-10T00:00:00+00:00", modelId="model",
             modelVersion=None, policyVersion=None, name="part.png", photoHash=digest, overrideHistory=[], policy={},
-            regions=[], reasons=[], verdict=verdict, fieldImageAvailable=True))
+            regions=[], reasons=[], verdict=verdict, fieldImageAvailable=True,
+            modelVerdict={"합격": "OK", "불합격": "NG"}.get(verdict, "REVIEW")))
 
 
 @pytest.mark.parametrize("percent", [0, 100])

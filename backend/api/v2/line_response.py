@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from backend import line_timing
 from backend.assistant.catalogue import policy
-from . import line_keys, routes
+from . import line_keys, read_form, routes
 from .decision_reasons import MESSAGES
 from .display_names import zone_label
 from .errors import ApiV2Error
@@ -107,7 +107,7 @@ def line_response(project_id: str, request: Request, hours: int = Query(24, ge=1
     end = min(time.time(), line_timing.settled(line_timing.store_path(folder)))
     since = end - hours * 3600
     try:
-        kept = line_timing.read(folder, project_id, since, end)
+        kept = line_timing.read(folder, project_id, since, end, quiet=read_form.active())
     except (sqlite3.Error, OSError) as exc:
         raise ApiV2Error(503, "line_response_unavailable",
                          "라인 응답 기록을 읽을 수 없습니다. 라인 판정에는 영향이 없습니다. 관리자에게 알리십시오.") from exc

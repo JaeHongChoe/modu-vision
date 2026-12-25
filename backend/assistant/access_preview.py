@@ -47,6 +47,9 @@ async def access_preview(run, url, tool, target):
         owner = is_owner({"projectOwner": snapshot["owner"]}, user)
         if owner and target["role"] is not None:
             raise own_page.owner_role()
+        # A role that an earlier version gave an owner: the server administrator takes it away, on a card or on the page.
+        if owner and not run.get("admin") and (user["role"] != "manager" or user["roleAfterTransfer"] == "manager"):
+            raise own_page.owner_role_kept()
         if user["role"] == "admin":
             role = "admin"
         elif target["role"] is not None:

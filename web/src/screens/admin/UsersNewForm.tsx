@@ -164,6 +164,8 @@ export function NewUserForm({
         )
           text = N.roleFormat;
         else if (code === 'roles_not_saved') text = N.rolesNotSaved;
+        else if (code === 'owner_role' && err instanceof SessionError)
+          text = N.ownerRole(String(err.details.project));
         else if (code === 'unknown_project') {
           await cache.invalidateQueries({ queryKey: ['projects'] });
           text = N.unknownProject;

@@ -7,6 +7,7 @@ import pytest
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, history_entries
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as lines
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, trends
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
@@ -60,8 +61,13 @@ def test_the_number_of_lines_waiting_before_the_next_start(plant, line):
 
 
 def answer(person, url, index, word):
-    more = dict(partChecked=True, note="checked") if word == "OK" else {}
-    return person.put(url, json=dict(verdict=word, revision=index, **more)).status_code
+    if word == "OK":
+        look_line(person, *url.split("/line-decisions/"))
+    said = dict(verdict=word, revision=index)
+    answer = person.put(url, json=dict(said, **(dict(partChecked=True, note="checked") if word == "OK" else {})))
+    if answer.status_code == 422 and answer.json()["code"] == "part_check_not_available":
+        answer = person.put(url, json=said)   # there is a photo to decide on: no statement about the part is taken
+    return answer.status_code
 
 
 @finding("J6-3 재검으로 표시한 라인에서 새 합격과 철회를 모두 거절합니다")

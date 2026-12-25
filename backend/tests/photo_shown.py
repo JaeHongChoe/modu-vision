@@ -13,7 +13,7 @@ from backend.api.v2 import shown
 
 def store_of(api, project_id):
     app = api._transport.app
-    core = getattr(app.state, "core", app)
+    core = getattr(app, "core", None) or getattr(app.state, "core", app)   # ``TeamAccess`` around the server, or the server
     found, = Path(core.state.project_dir).glob(f"*-{project_id}/v2")
     return found / shown.FILE
 

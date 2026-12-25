@@ -941,6 +941,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_photo_check_failed') key = 'photoCheckFailed';
     else if (last?.code === 'assistant_reindex_busy') key = 'reindexBusy';
     else if (last?.code === 'assistant_settings_changed') key = 'settingsChanged';
+    else if (last?.code === 'assistant_same_settings') key = 'sameSettings';
     else if (last?.code === 'assistant_settings_incomplete') key = 'settingsIncomplete';
     else if (last?.code === 'assistant_key_changed') key = 'keyChanged';
     else if (last?.code === 'assistant_key_unavailable') key = 'keyUnavailable';
@@ -1072,7 +1073,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   return (
     <li className={`tl-item ending ${key}`}>
       <div
-        className={`tl-card ending ${key === 'cancelled' || onPage ? '' : 'warn'}`}
+        className={`tl-card ending ${key === 'cancelled' || key === 'sameSettings' || onPage ? '' : 'warn'}`}
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>

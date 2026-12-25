@@ -2401,6 +2401,24 @@ function roleChange(tool: string, target: ServerEvent['target']) {
   );
 }
 
+it('바꿀 값이 없는 요청은 카드 없이 현재 설정과 같다고 끝난다', () => {
+  const html = render(
+    [
+      {
+        type: 'error',
+        text: '현재 설정과 같습니다. 바꿀 값이 없어 저장하지 않았습니다.',
+        reason: 'assistant_same_settings',
+        tool: 'patch_project',
+        status: 409,
+      },
+    ],
+    'failed',
+  );
+  expect(html).toContain('현재 설정과 같습니다');
+  expect(html).toContain('바꿀 값이 없어 저장하지 않았습니다.');
+  expect(html).not.toContain('tl-card ending warn');
+});
+
 it('아무것도 바뀌지 않는 카드는 되돌리기 어렵다고 말하지 않는다', () => {
   const card = (missRateTarget: number) =>
     roleChange('patch_project', {

@@ -136,6 +136,12 @@ def owner_role():
     return OwnPage(OWNER_ROLE, screen=MEMBERS)
 
 
+def owner_role_kept():
+    from backend.api.v2.access import OWNER_ROLE_KEPT
+
+    return OwnPage(OWNER_ROLE_KEPT, screen=MEMBERS)
+
+
 def refused_rule(message):
     """The server's own refusal of a looser rule, before anybody is asked to approve it."""
     return OwnPage(message, screen=RESULT)

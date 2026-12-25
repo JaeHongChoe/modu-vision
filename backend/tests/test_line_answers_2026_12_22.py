@@ -10,6 +10,7 @@ import json
 import pytest
 
 from backend.api.v2 import decision_records, line_answers, line_inference, store
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
 from backend.tests.test_line_prerequisites_2026_12_22 import check, line_key, must, own_pass, recorded  # noqa: F401
@@ -23,6 +24,8 @@ def vote(client, base, answer, verdict, revision=0):
     def put(**body):
         return client.put(f"{base}/line-decisions/{answer['decisionId']}/confirmation",
                           json=dict(body, revision=revision, verdict=verdict))
+    if verdict == "OK":
+        look_line(client, base, answer["decisionId"])   # a pass rests on the photo that was sent, where there is one
     said = put(visibleMs=STATED["visibleMs"])
     return put(**STATED) if said.status_code == 422 and said.json()["code"] == "part_check_required" else said
 

@@ -670,6 +670,11 @@ def first_answer_unknown(item):
                                                    and item.get("overrideHistory")))
 
 
+# The same question of a line record (``source`` 'api') in SQL, its JSON in ``body``.
+FIRST_ANSWER_UNKNOWN_SQL = """(coalesce(json_extract(body,'$.firstAnswerUnknown'),0)
+    OR json_type(body,'$.initialVerdict') IS NULL AND coalesce(json_array_length(body,'$.overrideHistory'),0)>0)"""
+
+
 def rejected_first(item):
     """Rule 9: was this line record's first answer a reject?"""
     return item.get("source") == "api" and line_base(item)["verdict"] == LABEL["NG"]

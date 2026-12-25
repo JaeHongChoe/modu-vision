@@ -646,7 +646,7 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
                         return account_error(422, "invalid_account", "프로젝트 목록과 개별 역할을 다시 확인하십시오.",
                                              field="projectRoleIndices")
                     roles[reviewed[i]] = role
-        identifier, release = reserve_roles(core, actor, roles)
+        identifier, release = reserve_roles(core, actor, roles, body.username)
         try:
             with core.state.team_access_lock:
                 check_new_user_projects(core, actor, body.projectReview)

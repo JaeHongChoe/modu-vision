@@ -196,7 +196,7 @@ class Everything:
             decision_records.save(db, dict(
                 decisionId=ident, source="api", project=self.pid, time="2026-12-10T00:00:00+00:00", modelId=self.model,
                 modelVersion=None, policyVersion=None, name="part.png", photoHash=digest, overrideHistory=[], policy={},
-                regions=[], reasons=[], verdict="재검", fieldImageAvailable=kept, **more))
+                regions=[], reasons=[], verdict="재검", modelVerdict="REVIEW", fieldImageAvailable=kept, **more))
         return ident
 
     @property

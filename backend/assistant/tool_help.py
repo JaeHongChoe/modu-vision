@@ -12,7 +12,8 @@ AREAS = {
                           "A rename alone never enables direction display. A value that makes a pass easier "
                           "is never saved here (a looser reviewThreshold, a higher missRateTarget, a lower targetReviewShare "
                           "or fieldAuditPercent, a longer fieldPendingHours, another normalLabel once one is set or a model "
-                          "is trained): a person sets it on its own page, and calling this ends the run with a link."),
+                          "is trained): a person sets it on its own page, and calling this ends the run with a link. Values that are stored "
+                          "already are left out of the change; when none is left, the run ends and nothing is saved."),
         "delete_project": "Delete this project and its contents after approval by a user with project management permission.",
         "home_summary": "List accessible projects with their next action and pending review counts.",
     },

@@ -214,7 +214,7 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
     json_extract(body,'$.photoHash') AS digest,
     CASE WHEN json_type(body,'$.lineKey.id')='text' THEN json_extract(body,'$.lineKey.id') END AS sender,
     CASE WHEN json_type(body,'$.lineKey.name')='text' THEN json_extract(body,'$.lineKey.name') END AS sender_name,
-    CASE WHEN json_type(body,'$.sourceDecisionChanged')='object' THEN '합격'
+    CASE WHEN {verdicts.FIRST_ANSWER_UNKNOWN_SQL} THEN NULL WHEN json_type(body,'$.sourceDecisionChanged')='object' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='OK' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
     CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'

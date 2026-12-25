@@ -1377,7 +1377,7 @@ def hide_pending_prediction(row):
 def unanswered_regions(regions, reader):
     """The marked areas without the answers of anybody but ``reader``. The areas themselves are the model's."""
     return [region if region.get("reviewer") == reader else
-            {**{key: value for key, value in region.items() if key != "sourcePhotoId"},
+            {**{key: value for key, value in region.items() if key not in ("sourcePhotoId", "viaAssistant")},
              "decision": None, "sourceRun": None, "reviewer": None, "reviewedAt": None,
              **{key: False for key in ("defectStands", "ownDefect") if key in region}} for region in regions or []]
 

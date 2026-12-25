@@ -150,6 +150,25 @@ def test_j4_an_older_file_brings_the_reject_back_whole_and_its_author_can_change
     is_pass(api, base, run)
 
 
+def test_j4_what_was_given_on_a_card_of_the_assistant_says_so_after_the_recovery(reviewers, monkeypatch):
+    """The decision and the answer to a region."""
+    case = Case(reviewers, monkeypatch).by_person_with_region()
+    backup = _copy(receipt(case.project, case.run))
+    with monkeypatch.context() as card:
+        card.setattr(inspection.shown, "by_assistant", lambda request: {"viaAssistant": True})
+        region_confirmed(case)
+        answer(case.api, case.run, "NG").raise_for_status()
+    before = stored(case.project, case.id)
+    assert before["overrideHistory"][-1]["viaAssistant"] and before["regionHistory"][-1]["viaAssistant"]
+    _put_back(backup, receipt(case.project, case.run))
+    _restart(case.project)
+    after = stored(case.project, case.id)
+    for history in ("overrideHistory", "regionHistory"):
+        assert [entry.get("viaAssistant") for entry in after[history]] == [entry.get("viaAssistant") for entry in before[history]]
+    assert after["regionDecisions"][0]["viaAssistant"] is True
+    assert photo(case.api, case.run)["viaAssistant"] is True
+
+
 def test_j4_a_pass_the_older_file_does_not_know_waits_for_a_person(reviewers):
     api, _, base, project = reviewers
     run = upload(api, base, ["part.png"])

@@ -615,6 +615,19 @@ def install(app, core, data, origin):
                 if pass_stops.line_passes_return(project, state, dict(state, review_threshold=changes["reviewThreshold"])):
                     raise own_page.returning_passes()
 
+        def changed_settings(project_id, body):
+            """The values of a project change that differ from the stored ones, and the stored value where the page shows
+            another (``store.miss_rate_target``)."""
+            from backend.api.v2 import read_form, routes, store
+
+            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+            project = core.state.context_registry.local_project(project_id, scoped)
+            with read_form.collecting():
+                state = store.read_state(project)
+                stored = state.get("missRateTarget")
+                return (routes.changed_settings(project, state, body),
+                        {} if stored in (None, store.miss_rate_target(state)) else {"missRateTarget": stored})
+
         def model_name(project_id, model_id):
             """The model as the page names it, or None: the project has no such model now."""
             from backend.api.v2 import display_names, store
@@ -686,6 +699,7 @@ def install(app, core, data, origin):
             check_waiting=check_waiting,
             check_prelabel=check_prelabel,
             check_pass_rule=check_pass_rule,
+            changed_settings=changed_settings,
             model_ids=model_ids,
             model_name=model_name,
             check_model=check_model,

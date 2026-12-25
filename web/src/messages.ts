@@ -1748,6 +1748,10 @@ export const assistant = {
       title: '확인한 프로젝트나 설정이 바뀌었습니다',
       body: '해당 설정을 저장하지 않았습니다. 현재 값을 확인한 뒤 다시 요청하십시오.',
     },
+    sameSettings: {
+      title: '현재 설정과 같습니다',
+      body: '바꿀 값이 없어 저장하지 않았습니다.',
+    },
     settingsIncomplete: {
       title: '적용할 설정을 확인할 수 없습니다',
       body: '이 설정은 변경하지 않았습니다. 항목과 값을 확인한 뒤 다시 요청하십시오.',

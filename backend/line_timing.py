@@ -275,6 +275,10 @@ class Recorder:
         return [(60 * minute, 60 * minute + 60, reason) for where, whose, minute, reason in marks | self._pending.copy()
                 if where == path and whose == project]
 
+    def opened(self, path):
+        """Whether this server has written to the file: before that, a stop without an end is not noted in it."""
+        return path in self._opened
+
     def _start(self):
         if self._thread is None or not self._thread.is_alive():
             try:
@@ -505,19 +509,20 @@ def stop(projects_dir):
 COLUMNS = ("project", "key", "at", "ms", "deadline", "outcome", "reason", "commissioning", "slotMs")
 
 
-def read(projects_dir, project, since, until=None):
+def read(projects_dir, project, since, until=None, *, quiet=False):
     """The kept notes of one project from ``since`` to ``until`` (unix seconds, both included; by default the last
     settled moment) in arrival order.
 
     ``incomplete``: the intervals of the period in which requests may be missing, as ``start``, ``end`` and a reason
     of ``GAPS``. Empty is the only case in which the rows are all requests of the period. ``known``: the project has
     a note at all, in the period or outside it. A note that cannot be used is left out and its minute named as one in
-    which a request is missing; the others are given."""
+    which a request is missing; the others are given. ``quiet``: for a reader that may leave no trace. What was handed over
+    is written as always, by the server's own thread; a file with nothing to write is not opened for writing."""
     path = store_path(projects_dir)
     # In this order: what is over by ``ready`` is in the queue, the marks or the file; what leaves the marks is in the file.
     ready = settled(path)
     until = ready if until is None else until
-    done = RECORDER.flush(look=[path])
+    done = RECORDER.flush(look=() if quiet else [path])
     gaps = RECORDER.missing(path, project)
     rows, known = [], False
     if path.is_file():
@@ -540,6 +545,10 @@ def read(projects_dir, project, since, until=None):
             if db.execute("select 1 from requests where project=? and (typeof(at)!='real' or at>=1e12) limit 1",
                           (project,)).fetchone():
                 gaps.append((since, until, "unwritten"))
+            if quiet and not RECORDER.opened(path):   # what the first look of this server would note
+                through, running = db.execute("select through,running from state").fetchone()
+                if running:
+                    gaps.append((min(through, time.time()), time.time(), "stopped"))
             for gap in db.execute("select start,end,reason from gaps where project in ('',?)", (project,)):
                 gaps.append(gap if _number(gap[0]) and _number(gap[1]) and gap[2] in GAPS else (since, until, "unwritten"))
     else:

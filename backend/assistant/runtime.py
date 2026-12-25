@@ -42,6 +42,7 @@ from .tool_help import AREAS, HELP, PROVIDER_NAMES, ROUTE_NAMES, TOOL_AREA, prov
 
 NORMAL_LABEL_MISSING = "양품 이름표를 찾을 수 없습니다. 사진과 이름표에서 등록된 이름표를 확인한 뒤 다시 요청하십시오."
 DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
+SAME_SETTINGS = "현재 설정과 같습니다. 바꿀 값이 없어 저장하지 않았습니다."
 SETTING_UNAVAILABLE = "현재 프로젝트에서 확인할 수 없는 설정입니다. 프로젝트와 변경할 항목을 확인하십시오."
 STORAGE_WARNING = "서버의 저장 공간이 부족합니다. 관리자에게 공간 확보를 요청하십시오. 이미 접수된 작업은 작업 화면에서 확인하십시오."
 
@@ -1595,7 +1596,6 @@ class Runtime:
             if "fieldSettings" in target:
                 settings = target["fieldSettings"]
                 if (not settings or not settings.get("expected") or
-                        not {"missRateTarget", "targetReviewShare"}.intersection(target) or
                         args["body"].keys() - {"fieldSettings", "missRateTarget", "targetReviewShare"}):
                     reject(422, SETTING_UNAVAILABLE)
                 actual = await settings_preview.current(run=r, base=base, name="field_settings")
@@ -1623,6 +1623,8 @@ class Runtime:
             previous = {key: value for key, value in r["project_settings"].items() if key in target}
             settings_preview.refuse_easier({**previous, **previous.get("fieldSettings", {})},
                                            {**target, **(target.get("fieldSettings") or {})})
+            # A looser target of an earlier version is stored as it was and shown as the default: the card names the stored one.
+            previous.update((key, value) for key, value in r.get("stored_settings", {}).items() if key in target)
             preview = {"previousProject": previous}
             if "reviewThreshold" in target and target["reviewThreshold"] is None:
                 preview["defaultReviewThreshold"] = known["body.reviewThreshold"]   # the card names it (AD-13)
@@ -1807,6 +1809,13 @@ class Runtime:
                 resolved = dict(resolved, body=checked_labels(r["history"], name, args.get("photo_id"),
                                                               resolved.get("body")))
             target = approval_target(name, resolved)
+            if name == "patch_project":
+                # The page sends only what differs from the stored settings, so the card does as well.
+                body, r["stored_settings"] = await asyncio.to_thread(r["changed_settings"], r["project"], resolved["body"])
+                if not body:
+                    reject(409, SAME_SETTINGS)
+                resolved = dict(resolved, body=body)
+                target = approval_target(name, resolved)
             if name in approval_delivery.ATTACHMENTS:
                 r["reviewed_upload"] = await approval_delivery.Attachment.prepare(
                     name, *await asyncio.to_thread(self.upload_row, r, name, resolved.get("handle")))
@@ -2096,6 +2105,8 @@ class Runtime:
                 extra.update(reason="assistant_prelabel_unavailable", tool="review_prelabel")
             elif status == 422 and detail == NORMAL_LABEL_MISSING:
                 extra["reason"] = "assistant_normal_label_missing"
+            elif status == 409 and detail == SAME_SETTINGS:
+                extra.update(reason="assistant_same_settings", tool=r.get("active_tool"))
             elif status == 422 and detail == SETTING_UNAVAILABLE:
                 extra["reason"] = "assistant_setting_unavailable"
             elif isinstance(detail, str) and detail in comparison_preview.ERRORS:

@@ -581,6 +581,39 @@ def check_pass_rule(project, state, changes, *, detector_counts=None):
         raise ApiV2Error(422, "looser_pass_rule", LOOSER_RESET if changes["reviewThreshold"] is None else LOOSER_RULE)
 
 
+def changed_settings(project, state, body):
+    """``body`` without the values that equal the stored ones, as the settings page sends a change: only what differs.
+    Compared with what is stored, not with what is shown: a looser target of an earlier version is shown as the default."""
+    from backend.api import routes_project as projects
+
+    def same(key, value):
+        if key == "name":
+            return (value or "").strip() == projects._load_project(Path(project["project_dir"]))["name"]
+        if key in ("missRateTarget", "targetReviewShare"):
+            default = {"missRateTarget": .05, "targetReviewShare": .10}[key]
+            return state.get(key, default) == (default if value is None else value)
+        if key == "directionEnabled":
+            return value is not None and value == state.get("directionEnabled", False)
+        if key == "reviewThreshold":
+            return value == state.get("review_threshold")
+        if key == "normalLabel":
+            now = state.get("normal_label")
+            if not store.explicit_roles(state):
+                return False
+            if value is None:   # the page also notes that the label was taken away
+                return now is None and bool(state.get("normalRevision") or state.get("normalLabelCleared"))
+            try:
+                return now is not None and store.find_label(state, store.clean_label(value)) == now
+            except ApiV2Error:
+                return False   # the change itself says what is wrong with the label
+        if key == "fieldSettings" and value:
+            # The page sends the three together when one of them differs, so they stay or go together.
+            now = field_settings.snapshot(state).model_dump()
+            return all(now[field] == value[field] for field in value.keys() - {"expected"})
+        return False
+    return {key: value for key, value in body.items() if not same(key, value)}
+
+
 def _existing_label(state, label):
     store.distinct_labels(store.all_labels(state))
     found = store.find_label(state, store.clean_label(label))
@@ -643,12 +676,11 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
             store.require_target_within_default(body.missRateTarget)
         if "fieldSettings" in fields:
             # Never commit a separate name change before a combined criteria edit is checked.
-            targets = {"missRateTarget", "targetReviewShare"}
-            if body.fieldSettings is None or not fields & targets or fields - targets - {"fieldSettings"}:
-                raise ApiV2Error(422, "invalid_request", "표본 설정은 자동 합격 목표와 함께 저장하십시오.")
+            if body.fieldSettings is None or fields - {"missRateTarget", "targetReviewShare", "fieldSettings"}:
+                raise ApiV2Error(422, "invalid_request", "표본 설정은 자동 합격 목표와만 함께 저장할 수 있습니다.")
             if not request.headers.get("if-match") or body.fieldSettings.expected is None:
                 raise ApiV2Error(409, "revision_required", "현재 자동 합격 기준을 다시 불러온 뒤 저장하십시오.")
-        if fields & {"normalLabel", "reviewThreshold", "targetReviewShare", "missRateTarget"}:
+        if fields & {"normalLabel", "reviewThreshold", "targetReviewShare", "missRateTarget", "fieldSettings"}:
             expected = request.headers.get("if-match")
             if expected and expected != _policy_revision(store.preview_state(project)):
                 raise ApiV2Error(409, "policy_changed", "프로젝트 설정이 변경되었습니다. 다시 확인하십시오.")
@@ -683,7 +715,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 projects._write_json(Path(validated["project_dir"]) / "project.json", validated)
             project.update(validated)
             request.state.scoped_project = project
-        if fields & {"variant", "normalLabel", "reviewThreshold", "directionEnabled", "targetReviewShare", "missRateTarget"}:
+        if fields - {"name"}:
             with store.transaction(project) as state:
                 if body.fieldSettings is not None:
                     field_settings.apply(state, request, body.fieldSettings, project=project)
@@ -728,9 +760,9 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                     from .designation import _actor
                     store.invalidate_pass_exceptions(
                         state, _actor(request), "판정 기준 또는 자동 합격 목표가 바뀌어 자동 합격 예외를 해제했습니다.")
-                elif "missRateTarget" in fields and reviewed is None:
-                    # An explicit target save has always cleared the model's early release, even if unchanged. An approved
-                    # card (``reviewed``) that names the value in force has said that nothing changes.
+                elif "missRateTarget" in fields:
+                    # An explicit target save clears the model's early release, even if unchanged. An approved card sends
+                    # no value that is stored already (``changed_settings``).
                     state.pop("autoOkOverride", None)
         if previous_target is not None:
             from . import field_evidence
