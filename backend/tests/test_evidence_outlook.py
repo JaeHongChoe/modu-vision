@@ -271,9 +271,9 @@ def test_the_same_picture_decided_in_two_inspections_is_two_photos_and_one_part(
     assert (*sizes(group), group.field) == (2, 1, 2, 1)
 
 
-def test_an_unconfirmed_reject_joins_no_parts(tmp_path):
-    """The gate drops such a reject before it links photos into parts. Grouping has to do the same, or it shows one part
-    where the gate counts two."""
+def test_an_unconfirmed_reject_joins_the_parts_the_gate_joins(tmp_path):
+    """The gate counts nothing for such a reject, and links photos into parts by it. Grouping has to do the same, or it
+    shows two parts where the gate counts one."""
     cfg = config()
     with ledger.connection(tmp_path) as db:
         photo(db, cfg, "a", 1, group="1", visual=None)
@@ -282,7 +282,7 @@ def test_an_unconfirmed_reject_joins_no_parts(tmp_path):
         rows = list(field_evidence.assignments(db, cfg["key"]))
         assert len(set(field_evidence.unified_bundles(rows).values())) == 1
         group = counted(db, cfg)
-        assert group.parts == group.field == field_evidence.read(db, cfg["key"])["caught"] == 2
+        assert group.parts == group.field == field_evidence.read(db, cfg["key"])["caught"] == 1
 
 
 def inspected(db, cfg, total, every, *, first=1., last=11., scope="done", **options):
