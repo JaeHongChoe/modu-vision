@@ -1153,7 +1153,8 @@ def test_the_thread_of_the_records_survives_an_error_outside_a_store(tmp_path, m
         part.written = [3]
     assert store.end(first, 1) == "as_pass"   # a difference, which is reported
     wait(lambda: store.failed == "RuntimeError")
-    assert store.thread.is_alive() and any("goes on after an error (RuntimeError" in r.getMessage() for r in caplog.records)
+    wait(lambda: any("goes on after an error (RuntimeError" in r.getMessage() for r in caplog.records))   # written after that
+    assert store.thread.is_alive()
     store.end(second, 3)
     wait(store.stored)
     wait(lambda: store.failed is None)
