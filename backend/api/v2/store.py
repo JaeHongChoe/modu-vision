@@ -150,6 +150,11 @@ def photo_folder(photo):
     return photo.get("storageFolder") or photo["label"]
 
 
+def without_photos(settings: dict, counts: dict) -> dict:
+    """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
+    return dict(settings, photos={}, labels=[*dict.fromkeys([*settings.get("labels", []), *(counts.get("labels") or {})])])
+
+
 def all_labels(state: dict) -> List[str]:
     """Labels with photos plus labels created empty (state["labels"]); an empty label has no folder, so the engine
     never sees a class without photos."""
@@ -259,6 +264,17 @@ def invalidate_pass_exceptions(state: dict, actor: str, reason: str, *, changed_
         state.setdefault("passCriterionHistory", []).append(dict(
             at=at or datetime.now(timezone.utc).isoformat(), actor=actor, modelId=state.get("activeModelId"),
             reason=reason, allowException=False, **({"origin": origin} if origin else {})))
+
+
+def label_taken(state: dict, name: str) -> None:
+    """Another label has this name, or had it: it is no earlier name of the good label any more, in no capitals."""
+    from .label_names import end
+    aliases = state.get("normal_aliases") or []
+    ended = [alias for alias in aliases if role_key(alias) == role_key(name)]
+    if ended:
+        end(state, ended)
+        state["normal_aliases"] = [alias for alias in aliases if alias not in ended]
+        invalidate_normal_role(state, "server")
 
 
 def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> None:

@@ -177,6 +177,10 @@ for (const [width, height] of [
     // 놓친 불량이 있다: 비용을 알리는 상자도 위의 수처럼 최솟값이라고 말한다.
     await open('missed');
     await expect(preview.locator('[data-tile="missed"]')).toContainText('최소 2장');
+    // 최솟값 아래에는 비율을 적지 않는다.
+    await expect(preview.locator('[data-tile="missed"] .tp-sub')).toHaveText('검증 불량 30장');
+    await preview.evaluate((card) => card.scrollIntoView({ block: 'start' }));
+    await look('unread-detector-tiles');
     const cost = preview.locator('.tp-cost').first();
     await expect(cost.getByRole('heading')).toHaveText(
       '자동 합격을 허용하면 불량 최소 2장이 합격 처리됩니다',

@@ -158,12 +158,12 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 ],
             )
             with photo_pages.connection(project) as db:
-                meta, _ = photo_pages.metadata(db)
+                meta, counts = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
                 for k in ("normal_label", "review_threshold", "autoOkOverride")
             }
-            entry["policy"]["normal_aliases"] = label_names.good_aliases(meta)
+            entry["policy"]["normal_aliases"] = label_names.good_aliases(store.without_photos(meta, counts))
             save(project, jid, entry)
             thread = threading.Thread(
                 target=copy_context().run,

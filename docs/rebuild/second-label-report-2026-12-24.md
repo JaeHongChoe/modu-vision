@@ -1321,7 +1321,7 @@ The catch lists of the readers are gone, and the wrapper `_named_when_unread` to
 
 The survey takes 8 damages for each kind of task and each state of operation in the ordinary run (`RESULT_SURVEY` sets another number). On this code I ran it with 100 for each of the eight combinations: no answer of 500 or above.
 
-**The files that describe a model** (`model_meta.json`, `patchcore-input.json`) are no results. But a damaged one of an anomaly model gave everybody a 500 on the start page and on the list of models as well, so the readers that feed these pages take them from the same place now, and they are part of the survey. For anomaly and segmentation a cut file, `[]`, `{}` and `5` give no failure on any GET route. **For a classifier and a detector it is open, see below.**
+**The files that describe a model** (`model_meta.json`, `patchcore-input.json`) are no results. But a damaged one of an anomaly model gave everybody a 500 on the start page and on the list of models as well, so the readers that feed these pages take them from the same place now, and they are part of the survey. For anomaly and segmentation a cut file, `[]`, `{}` and `5` give no failure on any GET route. *(Corrected in section 24, point 8: other damages of these two files still give 500, so R325 is not covered for them either.)* **For a classifier and a detector it is open, see below.**
 
 **Left as they are, on purpose:** `_detection_threshold_previews` (its guard compares numbers, not forms), `designation.validation_facts` (it logs and answers "unknown"), `model_manifests._evaluation_inputs`, `inspection_region.assessment` and `evaluated`, and `inspection.run_policy`, which holds automatic pass for any error of the policy.
 
@@ -1528,5 +1528,135 @@ The two tests changed after the hosted pytest run need the real engine, so the s
 - Small hunks in files that others hold as well: `routes.py`, `inspection.py`, `field_evidence.py`, `mapping.ts`, `detectionMapping.ts`, `serverTypes.ts`, `AnomalyReview.tsx`, `SegmentationReview.tsx`, `ReadingResult.tsx`, `limits.md` (one item).
 
 **Open:** the checked loading of a model for the API (R325), after the merge; the 9 to 11 readings per line request (R306 (b)), with the line contract.
+
+**Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.
+
+## 24. After the examination of 88d2144a5: R349, R344, R346, R354, R355 and the small points
+
+Ten commits on 88d2144a5 and this report. The head of the code is 1b576cb30, and that of the tests ec804df8b. Nothing was merged.
+
+| Commit | Point |
+| --- | --- |
+| 0975a0a2e | R349, an earlier name of the good label |
+| 28ca4620e | R344, the kept answer |
+| 5eb48ff83 | R346, the state read for every segmented photo |
+| 1ca21de09 | R354, a result file that is a link |
+| d4dea3d0f | R355, `limits.md` section 3, item 7 |
+| 22a01e95c | the single photo reads the record once |
+| 6dd6cdaaa | s1 and s4 on the page |
+| a3dabb8e3 | R349, the state of one older test, see "Tests" |
+| 1b576cb30 | a slip of 22a01e95c, see point 6 |
+| ec804df8b | R349, three names in the list of `test_good_label_readers_2026_12_24.py` |
+
+### 1. An earlier name of the good label (R349)
+
+A name that a label of today carries in any capitals is no earlier name of the good label any more. `label_names.good_aliases` says so for all: the choice of the good label, a rename, the count of the evaluation, the frozen policy of an inspection and the search.
+
+- **A project that an earlier version left** in this state is right without a new choice, because the stored list is filtered when it is read.
+- **An old evaluation can hold the name of another label.** Which label it was is in the log of renames. `label_names.of_others` gives such names, and they do not count as good through their capitals. The frozen policy of an inspection keeps them in a new field `namesOfOthers`, written only if there are any.
+- **One more reading.** A good label that loses an earlier name can make a miss out of a good answer. Its results are therefore read again; before, only a wider good label asked for that (`missed_evidence._covers`).
+
+Cases: `test_earlier_name_of_the_good_label_2026_12_26.py`, 12. They hold a new label and a renamed one, the control with the good label chosen first (409 `label_name_used`), each with no miss and with two, and a project left by an earlier version. In the examiner's `test_ez_case.py` all six doors say 불합격 to "Fine" now, and the two misses hold the pass.
+
+**What s5 is (seed 101).** The good label 양품 was renamed to 정상, then to x, and then deleted. Later a new label got the middle name 정상. Only the name under which a label was deleted (x) brings it back, so this 정상 is a new label, and answers of 양품 do not count as good for it. That is by design and on the strict side: 재검 or 불합격, never a pass. A case holds it.
+
+### 2. The kept answer (R344)
+
+- The mark of a file holds name, device, inode, modification time, change time and size.
+- A kept answer is asked again when it is 60 seconds old. Its age counts from before the reading, and being asked does not make it younger.
+- **Cost** with 100 kept comparisons of 4,000 photos, development server, median of 7: asking again takes 106 to 117 ms, by kind of task. A kept answer takes 0.15 to 0.17 ms. That is once a minute for each model that is asked, and nothing for the others. Two requests at the same moment can both pay it.
+
+In the examiner's `test_ez_kept.py` the kept and the fresh answer are the same in every way and kind.
+
+### 3. The state of the project for every photo (R346)
+
+`segmentation.predict` asks `or_unknown` without a default and builds the held answer only if nothing came back. The test is unchanged and passes.
+
+### 4. A result file that is a link (R354)
+
+`stored_results.there` is the one guard, for `_files`, `require`, `file` and the files of a detector in `missed_evidence`. The mark of a link holds its own identity and that of its target, so a link pointed elsewhere is read again.
+
+**The detector is the exception, as before.** Its engine has always refused a linked `detection-evaluation.json`: results, charts, forecast and the single photo answer 502, the start page and the lists 200. 148fd4f4f does the same (run on both). I did not change the engine.
+
+### 5. The limits (R355)
+
+Item 7 of section 3 says what the single photo does not do: it draws no sample, keeps a reject while automatic rejects are stopped, does not know what a person said of the same picture or of a photo with the same file name, and leaves no record. It says expressly that 합격 can appear for a photo that a person rejected.
+
+### 6. The record is read once for a single photo
+
+`store.one_reading` keeps the row of the model for the length of one request, as long as nothing is committed to the catalogue. Only `routes.predict` uses it. The policy of the photo comes from the settings and this row, so `read_state` is not called any more.
+
+Median ms of a request at the door, development server, 8 requests each:
+
+| Kept comparisons | classification 88d2144a5 | now | detection 88d2144a5 | now |
+| --- | --- | --- | --- | --- |
+| none | 23.0 | 18.3 | 18.3 | 11.5 |
+| 100 of 200 photos | 165.3 | 23.2 | 154.9 | 33.4 |
+| 10 of 4,000 | 213.7 | 28.3 | 228.4 | 29.4 |
+| 100 of 4,000 | 2,191 | 232.2 | 3,176 | 237.0 |
+
+The two heads were measured at different times under a different load of a shared machine, so read the size of the step, not the last digit. What is left at the bottom is the one reading. The measures were taken before 1b576cb30, which does not change this way.
+
+**A slip, repaired.** 22a01e95c also read the settings of the project when a caller handed over an empty policy. The hosted run found it in `test_crosscheck_mutation_2026_12_17.py` (`KeyError: 'project_dir'`), the same sort of fault as R346. Since 1b576cb30 only a call without a policy reads them.
+
+### 7. The page (s1 and s4)
+
+- **s1:** a detector whose `perClass` is no table shows its page with the notice `저장된 평가 결과를 읽을 수 없습니다`. The field is optional in `serverTypes.ts` now.
+- **s4:** the panel says `자동 합격을 허용하면 불량 최소 2장이 합격 처리됩니다`, and its sentence `검증 불량 30장 중 최소 2장이 사람의 확인 없이 …`. It gives no percentage then, because the number is only a lower bound.
+
+**Looked at** at full size at 1366x768 and 1920x1080: the result page of both damaged detectors. Nothing is cut or covered, and nothing green stands beside the damage except the zone of the chart. The pictures are outside the repository.
+
+### 8. Two sentences that were missing
+
+- **R325 is not covered for the files that describe an anomaly or a segmentation model** (the examiner's s2). `patchcore-input.json` with `targetReviewShare` as a text or an empty object, and `model_meta.json` of a segmentation with many opening brackets, both give 500. Both fail on 148fd4f4f too. Section 22 said that these files are covered; that was wrong and is corrected there. The repair is R325's round, after the merge.
+- **A change of behaviour (s3).** With a cut result file of its own, a photo that the engine rejects is 불합격 in an inspection, where it was 재검 before. The rejection comes from the engine and not from the damaged file, so it is right.
+
+### Tests
+
+- **Changed expectations of existing tests: none. One changed state:** `test_inspection_region.py::test_region_zero_for_another_normal_label_cannot_clear_approval` renames the good label 은색 to 은빛 and expects no hold.
+
+  | | labels of the project after the rename |
+  | --- | --- |
+  | before | 은색, 구리색 |
+  | now | 은빛, 구리색 |
+
+  With the old list 은색 is a label of today, so by your rule it is not good any more, and the test failed on 6dd6cdaaa. A rename through the API changes the list as well.
+- `test_good_label_readers_2026_12_24.py` lists every place that asks for the good label. Three are new: `good_aliases`, `of_others` and `_good_names`. They stand under "reads or keeps the name of the good label, no photo".
+- `evaluation-figures.spec.ts` got two more looks and 180 seconds instead of 90. `journey.spec.ts` got one `!` for the type.
+- New: 12 cases for the names, 14 in `test_one_checked_reading_2026_12_25.py`, one unit test in `detectionMapping.test.ts`.
+- **Marks** (skip and expected failure): 186 lines in `backend/tests` and 50 in `web` on both heads. None moved. The three files of the doors have 27 expected failures on both heads, counted from the marks; the examiner's report says 32, and I could not find the other five.
+
+### Runs
+
+| Run | Head | What | Failed | Passed |
+| --- | --- | --- | --- | --- |
+| hosted 51831162971, `mvg pytest` | 6dd6cdaaa | 296 files: the 208 of section 23 and all others that read the files I touched, without the withheld ones | 5, see below | 7,870, with 37 expected failures and 86 skipped |
+| hosted 51843220469, `mvg pytest` | ec804df8b | 58 files: those of the five failures, of the single photo, the line, the names and the misses | none | 1,350, with 1 expected failure and 35 skipped |
+| hosted 51842431501, `mvg web` | a3dabb8e3 | types, lint, unit tests, build | none | all steps |
+| development server | 6dd6cdaaa, and again ec804df8b | `test_one_verdict_at_every_exit.py`, in five parts | none | 179, and 27 expected failures |
+| development server | 6dd6cdaaa | single photo, timing session, names of deleted labels, twins | none | 91 |
+| development server | 6dd6cdaaa | `test_one_checked_reading`, and the four files of the damaged results, their agreement and the misses | none | 160 and 235 |
+| development server | 6dd6cdaaa | the new file of the names | none | 12 |
+| development server | 6dd6cdaaa | the three withheld files | none | 10, and 1 expected failure |
+| development server | 6dd6cdaaa | the 13 files that use the single photo and need the real engine | 1, the region test, see "Tests" | 209, 6 skipped |
+| development server | 6dd6cdaaa | the examiner's `test_ez_case`, `test_ez_kept` and my probe of the links | none | 28 |
+| development server | 6dd6cdaaa | the examiner's random sequences, `test_ez_twins` and `test_ex_fuzz` | 1, `test_fixed[import]` | 26 |
+| development server | a3dabb8e3, and again ec804df8b | `evaluation-figures.spec.ts` and `evaluation-charts.spec.ts` | none | 25 |
+| development server | ec804df8b | single photo, `test_one_checked_reading`, region, timing session, list of readers, names, the withheld files | none | 261, and 1 expected failure |
+| development server | ec804df8b | six of the 13 files with the real engine: patch, reading of text, detection, segmentation, `test_api_v2_patchcore`, rotated boxes | none | 76, 5 skipped |
+
+- **The five failures of the first hosted run.** Two were mine (the empty policy and the list of readers) and one was the state of the region test; all three are repaired. `TestInstall::test_tls_and_supplied_pair` is the known failure of that machine (section 11). `test_local_host_linked_sources.py::test_snapshot_directory_handles_are_bounded_for_many_classes` ended there with "Too many open files", in one process with many other files. On the development server both pass (9 and 31 passed with their class and file).
+- **`test_fixed[import]`** of the examiner fails on 88d2144a5 as well: the import is refused with 409 `label_source_name_used`, as wanted, and the probe then looks for the number of the import.
+- `test_one_verdict_at_every_exit.py` ran into my own limit of 25 minutes at first, in one part beside seven others. Nothing was counted from that run.
+
+*Not run:* the whole backend suite (yours). The first hosted list of 296 files was not repeated in full after the last repair, which changes one condition in `_predict`; its 58 files that touch this were. Nor were the other seven files with the real engine and `mvg web` (no file of `web` changed after a3dabb8e3). No merged tree was tried.
+
+### At the merge
+
+- Small hunks in files that others hold as well: `store.py`, `routes.py`, `inspection.py`, `segmentation.py`, `missed_evidence.py`, `search_jobs.py`, `limits.md` (one item), `messages.evalcharts.ts`, `detectionMapping.ts`, `serverTypes.ts`, `ThresholdPreview.tsx`, `evaluation_fixture.py`, `journey.spec.ts` (one line).
+- `routes.predict` is indented by one level inside `with store.one_reading():`. A step that the batch adds to `predict` belongs inside it. Whoever is given the row there does not write into its parts.
+- Code that reads `normal_aliases` directly must ask `label_names.good_aliases` instead, or hand on the labels with the list as the new test of a model does.
+
+**Open:** R325, after the merge; the readings per line request (R306 (b)), with the line contract; the rows of the examiner's table for `judge_single`, in the merge round.
 
 **Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.

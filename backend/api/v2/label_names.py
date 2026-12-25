@@ -32,6 +32,13 @@ def history(state):
         earlier.pop(_logged(earlier, gone, label), None)
         return names
 
+    def had(label):
+        """A label was called this until now. Earlier versions let a photo bring one, without an entry, that has an earlier
+        name of another label."""
+        for others in earlier.values():
+            if label in others:
+                others.remove(label)
+
     def leave(label):
         """Another label is called this now. What the deleted one was called before stays with the deleted one."""
         gone.discard(label)
@@ -40,12 +47,14 @@ def history(state):
 
     for old, new in state.get("labelRenames") or ():
         if new is None:
+            had(old)
             gone.add(old)
             continue
         if old is None:  # The deleted label is back, with its names.
             back = store.named(gone, new)
             names = [] if back is None else [back, *take(back)]
         else:
+            had(old)
             back = old if old in earlier else store.named(gone, old)
             names = [old, *take(old)]
         gone.discard(back)
@@ -76,8 +85,8 @@ def earlier_names(state, label):
 def names_of(state, label):
     """The label with every earlier name of its own."""
     good = store.normal_label(state)
-    aliases = state.get("normal_aliases") or [] if good and good == label else []
-    return list(dict.fromkeys([label, *earlier_names(state, label), *aliases]))
+    names = [*earlier_names(state, label), *(state.get("normal_aliases") or [] if good and good == label else [])]
+    return list(dict.fromkeys([label, *(unshared(state, names) if good == label else names)]))
 
 
 def present(state, name, labels=None):
@@ -87,7 +96,7 @@ def present(state, name, labels=None):
         return name
     good = store.normal_label(state)
     owners = [(label, label) for label in (*labels, good) if label]
-    owners += [(alias, good) for alias in state.get("normal_aliases") or []]
+    owners += [(alias, good) for alias in good_aliases(dict(state, photos={}, labels=labels))]
     earlier, gone, apart = history(state)
     owners += [(name, name) for name in {*gone, *sum(apart, [])}]  # A deleted label stays apart from one that only looks like it.
     owners += [(old, label) for label, names in earlier.items() for old in names]
@@ -95,15 +104,33 @@ def present(state, name, labels=None):
                 next((label for known, label in owners if store.same_label(known, name)), name))
 
 
-def good_aliases(state):
-    """The earlier names of the good label that still mean it. One that a label of today has, whatever its capitals, is that
-    label's (R349)."""
-    aliases = state.get("normal_aliases") or []
-    if not aliases:
-        return []
+def unshared(state, names):
+    """Those of the names of the good label that no other label has, or had by the log, whatever the capitals (R349). A name
+    that another label had once never means the good label again, also after that label was renamed or deleted."""
     good = store.normal_label(state)
-    taken = {store.role_key(label) for label in store.all_labels(state) if label != good}
-    return [name for name in aliases if store.role_key(name) not in taken]
+    if not names or not good:
+        return []
+    earlier, gone, _ = history(state)
+    own = state.get("normal_label"), _logged(earlier, gone, good)  # Its own name, as it was recorded and as the log has it.
+    taken = {store.role_key(name) for name in theirs(state, good, own)}
+    return [name for name in names if store.role_key(name) not in taken]
+
+
+def good_aliases(state):
+    """The earlier names of the good label that still mean it."""
+    return unshared(state, state.get("normal_aliases") or [])
+
+
+def end(state, names):
+    """These earlier names of the good label are another label's from now on. The log says so for each that it does not know as
+    another label's yet, so that a later choice of the good label does not bring it back. Reads no photo."""
+    earlier, gone, apart = history(state)
+    known, good = {*gone, *sum(apart, [])}, store.role_key(state["normal_label"])
+    for label, older in earlier.items():
+        if store.role_key(label) != good:
+            known.update((label, *older))
+    if new := [[None, name] for name in names if name not in known]:
+        state["labelRenames"] = [*(state.get("labelRenames") or []), *new]
 
 
 def of_others(state, names=None):
@@ -119,7 +146,7 @@ def keep_aliases(state):
     """The good label is about to change: what only its own list says about its earlier names goes into the log."""
     good = store.normal_label(state)
     logged = earlier_names(state, good)
-    missing = [name for name in state.get("normal_aliases") or [] if name not in (good, *logged)]
+    missing = [name for name in good_aliases(state) if name not in (good, *logged)]
     if good and missing:
         chain = [*reversed(missing), (logged or [good])[-1]]
         state["labelRenames"] = [*map(list, zip(chain, chain[1:])), *(state.get("labelRenames") or [])]
@@ -212,8 +239,7 @@ def others(project, state, names, label=None, db=None):
         own, standing = gone, keys(set(store.all_labels(state)) - set(names))
         shared = {key for key, n in Counter(map(store.label_key, gone)).items() if n > 1} | keys(elsewhere)
     else:
-        own, standing = {label, *earlier.get(label, ())}, set()
-        own.update((state.get("normal_aliases") or ()) if label == good else ())
+        own, standing = {*names_of(state, label)} if label == good else {label, *earlier.get(label, ())}, set()
         shared = keys(elsewhere)
     mine, found, open_ = keys(own), [], []
     for name in names:

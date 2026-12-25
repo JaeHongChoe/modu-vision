@@ -269,8 +269,8 @@ function PreviewBody({
       : limited || (incomplete && limited !== undefined)
         ? M.minimum(M.photoCount(n))
         : M.photoCount(n);
-  // 위의 놓친 불량이 ‘최소’이면 합격 처리되는 불량의 장수도 최솟값이다.
-  const missedAtLeast = shown.limited > 0 || incomplete;
+  // 놓친 불량과 과검출이 ‘최소’이면 비율은 말하지 않고, 합격 처리되는 불량의 장수도 최솟값이라고 적는다.
+  const atLeast = shown.limited > 0 || incomplete;
   const index = sweepIndex(p.sweep, t);
   const truthLabel = (photo: PreviewPhoto) => M.caption.truth(photo.defective, photo.truth);
 
@@ -329,7 +329,7 @@ function PreviewBody({
         ? M.noDefectPhotos
         : shown.limited
           ? M.limit
-          : M.tileOf(opened_.missed, opened_.defects, '검증 불량'),
+          : M.tileOf(opened_.missed, opened_.defects, '검증 불량', atLeast),
       photos: cells.defect.pass,
       worseWhenUp: true,
     },
@@ -342,7 +342,7 @@ function PreviewBody({
         ? M.noGood
         : shown.limited
           ? M.limit
-          : M.tileOf(opened_.rejected, opened_.good, '검증 양품'),
+          : M.tileOf(opened_.rejected, opened_.good, '검증 양품', atLeast),
       photos: cells.good.fail,
       worseWhenUp: false,
     },
@@ -470,10 +470,10 @@ function PreviewBody({
           <section
             className="tp-cost"
             role="alert"
-            aria-label={M.missedCostTitle(opened_.missed, missedAtLeast)}
+            aria-label={M.missedCostTitle(opened_.missed, atLeast)}
           >
-            <h3>{M.missedCostTitle(opened_.missed, missedAtLeast)}</h3>
-            <p>{M.missedCost(opened_.missed, opened_.defects, missedAtLeast)}</p>
+            <h3>{M.missedCostTitle(opened_.missed, atLeast)}</h3>
+            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast)}</p>
             <ul className="tp-cost-photos" aria-label={M.missedListTitle}>
               {cells.defect.pass.map((row, i) => {
                 const ref = row.photoId ? charts.photos[row.photoId] : undefined;

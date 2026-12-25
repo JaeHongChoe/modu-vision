@@ -1070,14 +1070,14 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         secondCheckPercent=review_claims.percent(state),
         photos={},
         labels=sorted(set(state.get("labels", [])) | set(counts.get("labels", {})),key=str.casefold),
-        normal_aliases=label_names.good_aliases(dict(state, photos={}, labels=[*state.get("labels", []), *counts.get("labels", {})])),
+        normal_aliases=label_names.good_aliases(store.without_photos(state, counts)),
         normalRevision=state.get("normalRevision", 0),
         passRuleRevision=state.get("passRuleRevision", 0),
         explicit_roles=store.explicit_roles(state),
     )
     if state.get("normalLabelRequired"):
         frozen["normalLabelRequired"] = True
-    if others := label_names.of_others(dict(state, photos={})):  # Only there if there are any: evidence is bound to this policy.
+    if others := label_names.of_others(store.without_photos(state, counts)):  # Only there if there are any: evidence is bound to this policy.
         frozen["namesOfOthers"] = sorted(others)
     frozen[inspection_region.KEY] = state.get(inspection_region.KEY)
     classes = frozen["labels"]

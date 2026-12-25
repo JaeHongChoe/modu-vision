@@ -3120,7 +3120,7 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
 def _photo_state(project, model_id, entry):
     """The settings of now that judge one photo. No photo and no other model is read for it."""
     state, counts = store.metadata(project)
-    return dict(state, photos={}, labels=sorted({*state.get("labels", []), *counts.get("labels", {})}), jobs={model_id: entry})
+    return dict(store.without_photos(state, counts), jobs={model_id: entry})
 
 
 def _predict(request: Request, project: dict, model_id: str, data: bytes, name: str, *, policy_state=None, runtime=None, audit=False) -> dict:

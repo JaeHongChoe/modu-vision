@@ -100,7 +100,9 @@ export const evalCharts = {
     review: '재검',
     passed: '자동 합격 양품',
   },
-  tileOf: (n: number, of: number, what: string) => `${what} ${num(of)}장 중 ${pct(n, of)}`,
+  /** partial: 장수가 최솟값이면 비율은 말하지 않는다 */
+  tileOf: (n: number, of: number, what: string, partial = false) =>
+    partial ? `${what} ${num(of)}장` : `${what} ${num(of)}장 중 ${pct(n, of)}`,
   tileReviewSplit: (good: number, defect: number) => `양품 ${num(good)}장 · 불량 ${num(defect)}장`,
   delta: (d: number) =>
     d === 0

@@ -293,6 +293,24 @@ def _upgrade_normal_label(project, meta, counts):
     return True
 
 
+def _end_taken_names(project, meta, counts):
+    """An earlier version let a photo bring a label with an earlier name of the good label, and it counted as good."""
+    if project["task"] != "classification" or not meta.get("normal_label") or not meta.get("normal_aliases"):
+        return False
+    from . import label_names
+    state = store.without_photos(meta, counts)
+    kept = label_names.good_aliases(state)
+    ended = [name for name in meta["normal_aliases"] if name not in kept]
+    for name in ended:
+        store.label_taken(meta, name)
+    if ended:
+        meta.setdefault("passCriterionHistory", []).append(dict(
+            at=datetime.now(timezone.utc).isoformat(), actor="server", modelId=meta.get("activeModelId"),
+            origin="upgrade", normalLabel=store.normal_label(state),
+            reason=f"양품 이름표의 이전 이름(‘{'’, ‘'.join(ended)}’)을 다른 이름표가 사용하고 있어 더 이상 양품으로 판정하지 않습니다."))
+    return bool(ended)
+
+
 def migrate(project) -> bool:
     """Record earlier designations and retire a known unsafe model without choosing a substitute."""
     from . import photo_pages, routes
@@ -309,6 +327,8 @@ def migrate(project) -> bool:
                 meta[HISTORY].append(_entry(project, model_id=effective, actor="server", origin="migration", previous=None))
                 meta["activeModelId"] = effective
         if _upgrade_normal_label(project, meta, counts):
+            changed = True
+        if _end_taken_names(project, meta, counts):
             changed = True
         model = meta.get("activeModelId")
         if model and db.execute("""SELECT 1 FROM jobs INDEXED BY model_input_issues
