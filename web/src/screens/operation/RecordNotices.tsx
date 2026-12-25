@@ -58,7 +58,12 @@ export function DisplacedRejectNotice({
       <ul aria-label={D.listLabel}>
         {items.map((item) => (
           <li key={`${item.run ?? ''}-${item.photoId}-${item.name ?? ''}-${item.at}`}>
-            {D.item(item.name ?? null, item.run ?? null, item.photoId, formatDateTime(item.at))}{' '}
+            {D.item(
+              item.name ?? null,
+              item.run ?? null,
+              item.photoId,
+              formatDateTime(item.at) || item.at,
+            )}{' '}
             {item.run && (
               <Link
                 className="link"
