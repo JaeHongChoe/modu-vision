@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 
 from backend.api.v2 import watch
+from backend.tests.photo_shown import look
 
 MODES = ["rename", "marker"]
 
@@ -753,6 +754,7 @@ def test_a_photo_that_waited_at_the_stop_can_be_judged_by_a_person(tmp_path, tmp
         assert {row["verdict"] for row in api.get(base + "/decisions").json()["items"]} == {"재검"}
         for row, decision in zip(rows, ("OK", "NG"), strict=True):
             assert api.get(run + f"/photos/{row['id']}/image").status_code == 200
+            look(api, run, row["id"])
             decided = api.post(run + f"/photos/{row['id']}/decision", json=dict(
                 decision=decision, revision=row["decisionRevision"], policyRevision=view["policyRevision"]))
             assert decided.status_code == 200, decided.text

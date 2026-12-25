@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import decision_records, line_inference, line_stops, model_binding, pass_releases, pass_stops, read_form, store
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
 from backend.tests.test_line_answers_2026_12_22 import receiver, sender  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import own_pass, recorded  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)

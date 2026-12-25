@@ -673,8 +673,10 @@ def test_pace_during_assignment(copy, role):
     require(response(before) == response(after), (before.json(), after.json()))
 
 
-@pytest.mark.parametrize("kept", [True, False])
-@known("X10 (G6), closes with the trunk's switch of the part statement. The same part statement discloses that another person passed this line record")
+# A record that keeps its photo answers alike since the pass of a second person rests on the photo the server sent.
+@pytest.mark.parametrize("kept", [True, pytest.param(False, marks=known(
+    "X10 (G6), closes with the trunk's switch of the part statement. The same part statement discloses that another person "
+    "passed this line record"))])
 def test_line_statement(line_records, kept):  # noqa: F811
     _, client, by, put, first_pass, confirm = line_records
     replies = []

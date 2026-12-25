@@ -16,6 +16,7 @@ from backend.tests.test_assistant_operation_preview import pair  # noqa: F401
 from backend.tests.test_api_v2_prelabel import prelabel_project  # noqa: F401
 from backend.tests.test_assistant_product_journeys import API, respond, start_journey
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
+from backend.tests.test_operating_model import stand_in_weights
 from backend.tests.test_review_claude_astra_fix_2026_12_22 import (
     designation_facts, finish, interleaved, propose, second_check, values,
 )
@@ -93,6 +94,7 @@ def test_designation_round_trip_invalidates_decision(session, inspection_project
     with store.transaction(project) as state:
         for model in models:
             store.add_job(state, model, "training", last_state="done")
+            stand_in_weights(project, model)
     designation_facts(monkeypatch, dict(defects=20, missed=0))
     with second_window(client) as peer:
         def activate(model):
