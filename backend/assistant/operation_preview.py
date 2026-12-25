@@ -76,7 +76,7 @@ def request_operation(name, target, body):
 
 
 def _directories(request, name, target):
-    """Hold the registry only while reading the two approved directories. Never emit paths."""
+    """Read the two approved directories, then their registrations. Never emit paths."""
     from backend.api.v2 import inspection_folders as folders
     from backend.api.v2.folder_labels import FolderLabels
     from backend.api.v2.errors import ApiV2Error
@@ -85,13 +85,21 @@ def _directories(request, name, target):
     outputs = target.get("copyTo") if inputs else target["folder"]
     info, paths = {}, {}
     try:
-        with folders.registry(request) as db, ExitStack() as stack:
+        with ExitStack() as stack:
+            opened = []
+            wanted = [(kind, folder) for kind, folder in (("input", inputs), ("output", outputs)) if folder]
+            for at, (kind, folder) in enumerate(wanted):
+                # Held from before the folder is opened: a release waits for this look, or was there first.
+                paths[kind], fd = stack.enter_context(folders.registered(
+                    request, kind, folder, reserve=wanted[at + 1:],
+                    use=dict(project=None, watch=False, checking=True, limit=folders.LOOK_LIMIT)))
+                opened.append((kind, folder, fd))
+            # A registration that changed since then no longer matches the opened directory at the approval.
+            db = stack.enter_context(folders.registry(request))
             labels = FolderLabels(db)
-            for kind, folder in (("input", inputs), ("output", outputs)):
-                if not folder:
-                    continue
-                paths[kind], fd = stack.enter_context(folders.registered(request, kind, folder, db=db))
+            for kind, folder, fd in opened:
                 row = db.execute("select * from folders where name=?", (folder,)).fetchone()
+                _require(row is not None, FOLDER)
                 issues = labels.issues(row)
                 _require("name" not in issues and (kind == "input" or "outputName" not in issues), AMBIGUOUS_FOLDER)
                 info[kind + "Revision"] = folders.directory_revision(row, kind, fd)
@@ -125,7 +133,7 @@ def _run(project, user, name, target, state):
     archive = state.get("archivedInspections", {}).get(jid)
     _require(not (archive and archive.get("deletedAt")))
     root = inspection.receipt(project, jid)
-    status = inspection.status(root)
+    status = inspection.status(root, check_state=state)
     watch = status.get("watch")
     running = ledger().get(jid).state in ("accepted", "running")
     if name == "watch_control":
@@ -172,6 +180,8 @@ def operation_preview(core, user, name, target):
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
     project = core.state.context_registry.local_project(target["project_id"], request)
     try:
+        from backend.api.v2 import carried
+        carried.require_ready(project)  # as every route of the project: not during the check after an upgrade
         state = store.metadata(project)[0]
         access.require_action(access.role(state, user), access.ROUTES[name])
         if name == "revoke_inference_key":
@@ -198,12 +208,12 @@ def guard_retirement(name, target, revision):
     if name not in RETIRE:
         yield
         return
-    from backend.api.v2 import routes, store
+    from backend.api.v2 import approval_revision, store
     from backend.api.v2.errors import ApiV2Error
 
     def check(project, state):
         try:
-            if (project.get("id") == target["project_id"] and routes._approval_revision(state) == revision
+            if (project.get("id") == target["project_id"] and approval_revision.revision(state) == revision
                     and _run(project, None, name, target, state) == target["inspection"]):
                 return
         except HTTPException:
@@ -219,11 +229,13 @@ def guard_retirement(name, target, revision):
 
 @contextmanager
 def guard_folders(name, target):
-    if name not in FOLDERS:
+    if name not in FOLDERS and name != "import_labels_folder":
         yield
         return
     from backend.api.v2.inspection_folders import approved_folders
 
+    if not target or (name == "import_labels_folder" and not target.get("inputRevision")):
+        raise HTTPException(412, CHANGED)
     revisions = {kind: target[kind + "Revision"] for kind in ("input", "output") if kind + "Revision" in target}
     token = approved_folders.set(revisions)
     try:

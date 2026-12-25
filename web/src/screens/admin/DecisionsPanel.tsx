@@ -5,6 +5,7 @@ import { useApi } from '../../api/context';
 import type { DecisionSearchQuery } from '../../api/trends';
 import { useDecisionSearch } from '../../api/trendsHooks';
 import { search as S } from '../../messages.trends';
+import { records as T } from '../../messages.sfAdmin';
 import {
   ApiError,
   useDecisions,
@@ -16,29 +17,22 @@ import {
 import { Drawer } from '../../components/Dialogs';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { LoadingBlock } from '../../components/StateMessage';
+import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
 import { saveBlob } from '../../domain/download';
+import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { secondCheckText } from '../../domain/inspection';
-import { formatStamp, formatStampSeconds, parseDay } from '../../domain/format';
+import { operationBound, operationStamp } from '../../domain/operationTime';
+import { useOperationDay } from '../../api/operationDay';
+import { overview } from '../../messages.operation';
 import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { LinePhotoView } from './LinePhotoView';
+import { VERDICTS, searchFrom, withConditions, type VerdictChoice } from './recordsAddress';
 
 const PAGE = 50;
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-/**
- * "yyyy-mm-dd"(브라우저 시간대)를 UTC ISO로. 서버는 시작 이상·끝 미만이므로 종료일은 다음 날 0시로 보낸다.
- * 비어 있거나 읽을 수 없으면 undefined.
- */
-const dayToUtc = (text: string, end: boolean): string | undefined => {
-  const d = parseDay(text);
-  if (!d) return undefined;
-  if (end) d.setDate(d.getDate() + 1);
-  return d.toISOString();
-};
 
 export function DecisionsPanel() {
   const { projects, loaded, projectId, setProjectId } = useProjectPick();
@@ -59,32 +53,48 @@ export function DecisionsPanel() {
   );
 }
 
-/** 주소의 검색 조건 (운영 추이에서 날짜·불량 종류·보류 판단을 눌러 올 때) */
-function searchFrom(params: URLSearchParams): DecisionSearchQuery | null {
-  const q: DecisionSearchQuery = {};
-  const text = params.get('q');
-  if (text) q.q = text;
-  if (params.has('type')) q.defectType = params.get('type') ?? '';
-  const verdict = params.get('verdict');
-  if (verdict === '합격' || verdict === '불합격' || verdict === '재검') q.verdict = verdict;
-  if (params.get('held') === '1') q.held = true;
-  return Object.keys(q).length ? q : null;
-}
+/**
+ * 프로젝트의 기록 화면은 주소가 바뀌면 새로 그려진다. 조회를 누른 사람이 제목으로 밀려나지 않도록,
+ * 누른 때의 자리를 적어 두었다가 새 화면이 같은 칸에 초점을 돌려준다.
+ */
+const leaving = { control: '', top: 0 };
 
 export function DecisionRecords({ projectId }: { projectId: string }) {
+  const day = useOperationDay(projectId);
+  if (day.isError)
+    return <RetryNotice message={L.decisions.dayFailed} onRetry={() => void day.refetch()} />;
+  if (!day.data) return <LoadingBlock />;
+  const { timeZone, legacy } = day.data;
+  return (
+    <RecordListing
+      key={timeZone}
+      projectId={projectId}
+      timeZone={timeZone}
+      zoneLabel={overview.today.zone(timeZone, legacy)}
+    />
+  );
+}
+
+type RecordClock = { timeZone: string; zoneLabel: string };
+
+function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { projectId: string }) {
   const toast = useToast();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const canSearch = Boolean(useApi().trends);
-  const [newestFirst, setNewestFirst] = useState(() => params.get('newest') === '1');
+  const [newestFirst, setNewestFirst] = useState(() => params.get('newest') !== '0');
   const [startIn, setStartIn] = useState(() => params.get('from') ?? '');
   const [endIn, setEndIn] = useState(() => params.get('to') ?? '');
-  const start = dayToUtc(startIn, false);
-  const end = dayToUtc(endIn, true);
+  const start = operationBound(startIn, false, timeZone);
+  const end = operationBound(endIn, true, timeZone);
   const [range, setRange] = useState({ start, end });
   const [search, setSearch] = useState<DecisionSearchQuery | null>(() =>
     canSearch ? searchFrom(params) : null,
   );
-  const [draft, setDraft] = useState({ text: search?.q ?? '', field: search?.field ?? 'any' });
+  const [draft, setDraft] = useState<SearchInput>({
+    text: search?.q ?? '',
+    field: search?.field ?? 'any',
+    verdict: search?.verdict ?? '',
+  });
   const q = draft.text.trim();
   const invalid = (startIn.trim() !== '' && !start) || (endIn.trim() !== '' && !end);
   const reversed = Boolean(start && end && start >= end);
@@ -92,11 +102,13 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
     start !== range.start ||
     end !== range.end ||
     q !== (search?.q ?? '') ||
+    draft.verdict !== (search?.verdict ?? '') ||
     (q !== '' && draft.field !== (search?.field ?? 'any'));
   const ready = !invalid && !reversed && !changed;
   /** 쪽마다 시작 위치(이전 쪽의 nextCursor). 첫 쪽은 빈 값 */
   const [cursors, setCursors] = useState<string[]>(['']);
   const query: DecisionQuery = {
+    timeZone,
     ...(range.start ? { start: range.start } : {}),
     ...(range.end ? { end: range.end } : {}),
     ...(cursors.at(-1) ? { after: cursors.at(-1) as string } : {}),
@@ -107,6 +119,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
   const found = useDecisionSearch(projectId, ready && search ? { ...search, ...query } : null);
   const page = search ? found : listed;
   const exporter = useExportDecisions(projectId);
+  const blocked = invalid || reversed || exporter.isPending;
   const [saved, setSaved] = useState<{
     format: DecisionExportFormat;
     after: string | null;
@@ -117,7 +130,14 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
   const listStart = useRef<HTMLParagraphElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   // 오늘 검사에서 넘어온 경우, 검색 양식 아래에 가려진 첫 판정으로 바로 이동한다.
-  const moved = useRef(newestFirst && Boolean(startIn) && startIn === endIn);
+  const moved = useRef(!leaving.control && newestFirst && Boolean(startIn) && startIn === endIn);
+  useEffect(() => {
+    const { control, top } = leaving;
+    if (!control) return;
+    leaving.control = '';
+    window.scrollTo({ top });
+    document.getElementById(control)?.focus({ preventScroll: true });
+  }, [params]);
   const offset = (cursors.length - 1) * PAGE;
   const changePage = (next: string[]) => {
     moved.current = true;
@@ -130,17 +150,33 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
     const next: DecisionSearchQuery = clear ? {} : { ...search };
     delete next.q;
     delete next.field;
-    if (clear) setDraft({ text: '', field: 'any' });
-    else if (q) {
-      next.q = q;
-      next.field = draft.field;
+    if (clear) setDraft({ text: '', field: 'any', verdict: '' });
+    else {
+      if (q) {
+        next.q = q;
+        next.field = draft.field;
+      }
+      if (draft.verdict) next.verdict = draft.verdict;
+      else delete next.verdict;
     }
-    setSearch(Object.keys(next).length ? next : null);
+    const applied = Object.keys(next).length ? next : null;
+    setSearch(applied);
     setRange({ start, end });
     setCursors(['']);
     setSaved(null);
     exporter.reset();
-    if (ready && !clear && cursors.length === 1) void page.refetch();
+    const address = withConditions(params, {
+      from: startIn,
+      to: endIn,
+      newestFirst,
+      search: applied,
+    });
+    if (address.toString() !== params.toString()) {
+      const active = document.activeElement?.id ?? '';
+      leaving.control = clear ? 'records-q' : active.startsWith('records-') ? active : 'records-go';
+      leaving.top = window.scrollY;
+      setParams(address, { replace: true });
+    } else if (ready && !clear && cursors.length === 1) void page.refetch();
   };
   const limit = search ? 200 : 1000;
   const data = ready && !page.isPlaceholderData && !page.isError ? page.data : undefined;
@@ -156,6 +192,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
     exporter.mutate(
       {
         query: {
+          timeZone,
           ...(range.start ? { start: range.start } : {}),
           ...(range.end ? { end: range.end } : {}),
           ...(search ? { search } : newestFirst ? { newestFirst: true } : {}),
@@ -168,7 +205,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
         onSuccess: ({ blob, filename, nextCursor, count }) => {
           const name = part === 1 ? filename : filename.replace(/(\.[^.]+)$/, `-${part}$1`);
           saveBlob(blob, name);
-          toast(L.decisions.exported(name));
+          toast(T.exportToast(name, count));
           setSaved({ format, after: nextCursor, part, count, name });
         },
       },
@@ -178,43 +215,56 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
   return (
     <>
       <Card pad className="stack">
-        <h2 className="h3">{L.decisions.range}</h2>
+        <h2 className="h3">{canSearch ? T.title : L.decisions.range}</h2>
         <form
-          className="row decision-fields"
+          className="decision-fields"
+          role={canSearch ? 'search' : undefined}
           onSubmit={(e) => {
             e.preventDefault();
             apply();
           }}
         >
-          <label className="row">
-            <span className="small">{L.decisions.start}</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              className="input day-input"
-              placeholder={L.decisions.dayPlaceholder}
-              aria-invalid={startIn.trim() !== '' && !parseDay(startIn)}
-              value={startIn}
-              onChange={(e) => setStartIn(e.target.value)}
+          <div className="decision-group">
+            <label>
+              <span className="small">{L.decisions.start}</span>
+              <input
+                id="records-from"
+                type="text"
+                inputMode="numeric"
+                className="input day-input"
+                placeholder={L.decisions.dayPlaceholder}
+                aria-invalid={startIn.trim() !== '' && !start}
+                value={startIn}
+                onChange={(e) => setStartIn(e.target.value)}
+              />
+            </label>
+            <label>
+              <span className="small">{L.decisions.end}</span>
+              <input
+                id="records-to"
+                type="text"
+                inputMode="numeric"
+                className="input day-input"
+                placeholder={L.decisions.dayPlaceholder}
+                aria-invalid={endIn.trim() !== '' && !end}
+                value={endIn}
+                onChange={(e) => setEndIn(e.target.value)}
+              />
+            </label>
+            <Button id="records-period" type="submit" size="sm" disabled={blocked}>
+              {L.decisions.query}
+            </Button>
+          </div>
+          {canSearch && (
+            <SearchFields
+              search={search}
+              draft={draft}
+              setDraft={setDraft}
+              disabled={blocked}
+              onClear={() => apply(true)}
             />
-          </label>
-          <label className="row">
-            <span className="small">{L.decisions.end}</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              className="input day-input"
-              placeholder={L.decisions.dayPlaceholder}
-              aria-invalid={endIn.trim() !== '' && !parseDay(endIn)}
-              value={endIn}
-              onChange={(e) => setEndIn(e.target.value)}
-            />
-          </label>
-          <Button type="submit" size="sm" disabled={invalid || reversed || exporter.isPending}>
-            {L.decisions.query}
-          </Button>
+          )}
         </form>
-        <p className="small muted">{L.decisions.rangeNote(zone())}</p>
         {invalid && (
           <p role="alert" className="form-error">
             {L.decisions.dayInvalid}
@@ -225,18 +275,24 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
             {L.decisions.rangeReversed}
           </p>
         )}
-        {!startIn.trim() && !endIn.trim() && <p className="small muted">{L.decisions.all}</p>}
+        <SearchChips search={search} />
+        <div className="decision-notes small muted">
+          <p>
+            {!startIn.trim() && !endIn.trim() && (
+              <>
+                <b>{L.decisions.all}</b> ·{' '}
+              </>
+            )}
+            <span>{L.decisions.rangeNote(zoneLabel)}</span>
+          </p>
+          {canSearch && (
+            <details>
+              <summary>{T.searchHelp}</summary>
+              <p>{S.note}</p>
+            </details>
+          )}
+        </div>
       </Card>
-
-      {canSearch && (
-        <SearchCard
-          search={search}
-          draft={draft}
-          setDraft={setDraft}
-          disabled={invalid || reversed || exporter.isPending}
-          onSearch={apply}
-        />
-      )}
 
       <Card pad className="stack">
         {!ready && (
@@ -323,7 +379,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
               </thead>
               <tbody>
                 {data.items.map((d) => (
-                  <DecisionRow key={d.decisionId} d={d} />
+                  <DecisionRow key={d.decisionId} d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
                 ))}
               </tbody>
             </table>
@@ -376,7 +432,10 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
         </p>
         {ready && saved && (
           <div role="status" className="stack">
-            <p>{L.decisions.exportedRows(saved.name, saved.count)}</p>
+            <p>
+              <span>{T.exportStarted}</span>{' '}
+              <span>{L.decisions.exportedRows(saved.name, saved.count)}</span>
+            </p>
             {saved.after && <p className="small">{L.decisions.exportMore}</p>}
             {saved.after && (
               <div>
@@ -409,6 +468,16 @@ function editor(event: Change) {
 }
 
 function changeLabel(event: Change, { source, sorting }: Decision) {
+  // 다른 사람의 판정에 남긴 다른 의견은 되돌림이 아니다: 되돌리기를 눌렀어도 그 판정은 그대로 기록에 남는다.
+  if (event.event === 'disagreement') return L.decisions.disagreement;
+  // 담당자의 이견 정리: 남긴 판정 (사유는 아래 줄에 보인다)
+  if (event.event === 'settlement' && typeof event.decision === 'string')
+    return L.decisions.settlement(
+      sorting ? I.sortedKind(event.decision) : verdictLabel(event.decision),
+    );
+  // 사진이 그 부품의 것인지 확인하지 못한 기록에 남긴 양품 판정: 판정이 아니라 의견으로만 보인다
+  if (typeof event.decision !== 'string' && event.event !== 'undo' && event.opinion === 'OK')
+    return event.event === 'settlement' ? L.decisions.settlementOpinion : L.decisions.goodOpinion;
   // 라인 판정의 되돌림에는 별도 event 없이 이전 판정과 명시적인 null이 남는다.
   if (
     event.event === 'undo' ||
@@ -424,7 +493,7 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
   );
 }
 
-function ChangeHistory({ d }: { d: Decision }) {
+function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
   const person = usePersonName();
   const { decisions: M } = L;
   const edited = d.overrideHistory.length > 0;
@@ -435,7 +504,7 @@ function ChangeHistory({ d }: { d: Decision }) {
         {d.trial && <p className="small">{S.trial}</p>}
         <p className="small muted">
           {M.sourceWord[d.source] ?? d.source} · {M.firstDecision}{' '}
-          {formatStampSeconds(d.time) ?? d.time}
+          {operationStamp(d.time, timeZone, true) ?? d.time}
         </p>
         <p className="small">
           {M.decisionNumber} · <span className="mono">{d.decisionId}</span>
@@ -455,12 +524,23 @@ function ChangeHistory({ d }: { d: Decision }) {
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
         {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
       </p>
+      <RecordedVerdict row={d} />
+      {d.partCheck && (
+        <p className="small">
+          {M.partCheck(
+            person(d.partCheck.by ?? null) || M.noActor,
+            operationStamp(d.partCheck.at, timeZone, true) ?? d.partCheck.at ?? M.noTime,
+          )}
+          <br />
+          {d.partCheck.note}
+        </p>
+      )}
       {(d.carriedDecision || d.decisionSourceRun) && (
         <p className="small">
           {carry.carriedLine(person(d.carriedDecision?.reviewer ?? null) || null)}
         </p>
       )}
-      <p className="small muted">{edited ? M.editOrder(zone()) : M.clock(zone())}</p>
+      <p className="small muted">{edited ? M.editOrder(zoneLabel) : M.clock(zoneLabel)}</p>
       {edited ? (
         <ol className="decision-history">
           {d.overrideHistory.map((event, index) => (
@@ -468,12 +548,17 @@ function ChangeHistory({ d }: { d: Decision }) {
               <b>{changeLabel(event, d)}</b>
               <p className="small">
                 {typeof event.at === 'string'
-                  ? (formatStampSeconds(event.at) ?? M.noTime)
+                  ? (operationStamp(event.at, timeZone, true) ?? M.noTime)
                   : M.noTime}{' '}
                 · {person(editor(event)) || M.noActor}
               </p>
               {typeof event.closureReason === 'string' && (
                 <p className="small">{RF.closure.line(event.closureReason)}</p>
+              )}
+              {event.event === 'settlement' && typeof event.reason === 'string' && (
+                <p className="small">
+                  {I.settle.reason}: {event.reason}
+                </p>
               )}
             </li>
           ))}
@@ -491,7 +576,7 @@ function ChangeHistory({ d }: { d: Decision }) {
   );
 }
 
-function DecisionRow({ d }: { d: Decision }) {
+function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
   const person = usePersonName();
   const [open, setOpen] = useState(false);
   const editors = [
@@ -501,7 +586,7 @@ function DecisionRow({ d }: { d: Decision }) {
   const count = d.overrideHistory.length;
   return (
     <tr>
-      <td className="mono">{formatStamp(d.time) ?? d.time}</td>
+      <td className="mono">{operationStamp(d.time, timeZone) ?? d.time}</td>
       <td>
         {d.name}
         {d.trial && <div className="small muted">{S.trial}</div>}
@@ -514,9 +599,20 @@ function DecisionRow({ d }: { d: Decision }) {
           ? d.reasonDetails.map((r) => r.message || reasonText(r.code))
           : d.reasons.map(reasonText)
         ).join(' ')}
+        <RecordedVerdict row={d} reason={false} />
         {d.secondCheck && (
           <div>
             <b>{secondCheckText(d.secondCheck)}</b>
+          </div>
+        )}
+        {d.partCheck && (
+          <div>
+            {L.decisions.partCheck(
+              person(d.partCheck.by ?? null) || L.decisions.noActor,
+              operationStamp(d.partCheck.at, timeZone) ?? d.partCheck.at ?? L.decisions.noTime,
+            )}
+            <br />
+            {d.partCheck.note}
           </div>
         )}
       </td>
@@ -541,7 +637,10 @@ function DecisionRow({ d }: { d: Decision }) {
           title={count ? L.decisions.editTitle : L.decisions.detailsTitle}
           closeLabel={count ? L.decisions.closeHistory : L.decisions.closeDetails}
         >
-          <ChangeHistory d={d} />
+          <ChangeHistory d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
+          {d.source === 'api' && (
+            <LinePhotoView projectId={d.project} decisionId={d.decisionId} name={d.name} />
+          )}
         </Drawer>
       </td>
     </tr>
@@ -560,86 +659,100 @@ function verdictLabel(v: string): string {
 
 const FIELDS = ['any', 'part', 'name'] as const;
 
-/** 부품 번호·사진 이름 검색. 운영 추이에서 넘어온 조건(불량 종류, 보류 판단)은 칩으로 보이고 함께 지울 수 있다. */
 interface SearchInput {
   text: string;
   field: (typeof FIELDS)[number];
+  verdict: VerdictChoice;
 }
 
-function SearchCard({
+/** 부품 번호·사진 이름과 판정으로 찾기. 기간과 한 줄에 놓이고, 좁으면 칸 단위로 다음 줄로 내려간다. */
+function SearchFields({
   search,
   draft,
   setDraft,
-  onSearch,
+  onClear,
   disabled,
 }: {
   search: DecisionSearchQuery | null;
   draft: SearchInput;
   setDraft: (next: SearchInput) => void;
-  onSearch: (clear?: boolean) => void;
+  onClear: () => void;
   disabled: boolean;
 }) {
+  const skipped = draft.verdict === '건너뜀' || search?.verdict === '건너뜀';
+  return (
+    <div className="decision-group">
+      <label>
+        <span className="small">{S.label}</span>
+        <input
+          id="records-q"
+          type="search"
+          className="input search-input"
+          placeholder={S.placeholder}
+          maxLength={128}
+          value={draft.text}
+          onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+        />
+      </label>
+      <label>
+        <span className="small">{S.fieldLabel}</span>
+        <select
+          id="records-field"
+          className="input"
+          value={draft.field}
+          onChange={(e) => setDraft({ ...draft, field: e.target.value as SearchInput['field'] })}
+        >
+          {FIELDS.map((f) => (
+            <option key={f} value={f}>
+              {S.field[f]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span className="small">{T.verdict}</span>
+        <select
+          id="records-verdict"
+          className="input"
+          value={draft.verdict}
+          onChange={(e) => setDraft({ ...draft, verdict: e.target.value as VerdictChoice })}
+        >
+          <option value="">{T.verdictAll}</option>
+          {VERDICTS.map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+          {skipped && <option value="건너뜀">{T.verdictSkipped}</option>}
+        </select>
+      </label>
+      <Button id="records-go" type="submit" size="sm" disabled={disabled}>
+        {S.submit}
+      </Button>
+      {search && (
+        <Button size="sm" disabled={disabled} onClick={onClear}>
+          {S.clear}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** 지금 표에 적용한 조건. 운영 추이에서 넘어온 조건(불량 종류, 보류 판단)도 함께 보이고 검색 해제로 지운다. */
+function SearchChips({ search }: { search: DecisionSearchQuery | null }) {
   const chips: string[] = [];
   if (search?.q) chips.push(S.active.q(search.q));
   if (search?.defectType !== undefined)
     chips.push(search.defectType ? S.active.type(search.defectType) : S.active.untyped);
   if (search?.held) chips.push(S.active.held);
-  if (search?.verdict && search.defectType === undefined)
+  if (search?.change) chips.push(S.active.change);
+  if (search?.verdict && (search.defectType === undefined || search.verdict !== '불합격'))
     chips.push(S.active.verdict(search.verdict));
+  if (chips.length === 0) return null;
   return (
-    <Card pad className="stack">
-      <h2 className="h3">{S.title}</h2>
-      <form
-        className="row decision-search decision-fields"
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSearch();
-        }}
-      >
-        <label className="row">
-          <span className="small">{S.label}</span>
-          <input
-            type="search"
-            className="input search-input"
-            placeholder={S.placeholder}
-            maxLength={128}
-            value={draft.text}
-            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-          />
-        </label>
-        <label className="row">
-          <span className="small">{S.fieldLabel}</span>
-          <select
-            className="input"
-            value={draft.field}
-            onChange={(e) =>
-              setDraft({ ...draft, field: e.target.value as (typeof FIELDS)[number] })
-            }
-          >
-            {FIELDS.map((f) => (
-              <option key={f} value={f}>
-                {S.field[f]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button type="submit" size="sm" disabled={disabled}>
-          {S.submit}
-        </Button>
-        {search && (
-          <Button size="sm" disabled={disabled} onClick={() => onSearch(true)}>
-            {S.clear}
-          </Button>
-        )}
-      </form>
-      {chips.length > 0 && (
-        <p className="small" aria-live="polite">
-          <span className="muted">{S.activeTitle}: </span>
-          {chips.join(' · ')}
-        </p>
-      )}
-      <p className="small muted">{S.note}</p>
-    </Card>
+    <p className="small" aria-live="polite">
+      <span className="muted">{S.activeTitle}: </span>
+      {chips.join(' · ')}
+    </p>
   );
 }
