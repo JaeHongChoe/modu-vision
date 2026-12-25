@@ -396,6 +396,14 @@ FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", 
 SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "newBundle", "passAuthority",
          "passWithheld", "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
 SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
+# The rest of the settings, which no case here changes: ``complete`` asks only whether the settings are there.
+UNTESTED = {f"config.{name}": why for why, names in {
+    "names the rule, as ``key`` beside it does, which is tested": ("key", "version", "cutoff", "ruleRevision"),
+    "the stored evaluation, which the gate of the rule reads from its own policy": (
+        "validationDefects", "validationMisses", "baseReason", "storedPassFacts", "storedPassHeld", "inputsKnown"),
+    "a setting of the project, read again from the project for every question (``field_evidence.current_controls``)": (
+        "reentryAt", "designationMismatch", "pendingHours", "target", "mode", "percent"),
+}.items() for name in names}
 DRAWN = "how the photo was drawn: read again only for the next photo of its unit, which asks for a whole draw (``_linkable``)"
 NUMBERS = dict.fromkeys(("0", "-1", "1.0", "2^80"), "a number")
 LATER = "an earlier version did not write it"
@@ -450,12 +458,17 @@ def every_sample(plant, setting):
 def keys_of(record):
     """Every key and every kind in the history and in the assignment of this record, as the lists of these tests name them."""
     side = "line" if record["source"] == "api" else "photo"
-    found = {("sample", name) for name in record.get("fieldAssignment") or ()}
+    found = {("sample", name) for name in sample_keys(record.get("fieldAssignment") or {})}
     for entry in record["overrideHistory"]:
         act = entry.get("act") or {}
         found |= {(side, name) for name in entry} | {(side, "act." + name) for name in act}
         found.add((side, (entry.get("event"), act.get("kind"))))
     return found
+
+
+def sample_keys(assignment):
+    """The keys of an assignment and of the settings in it (J6-7)."""
+    return {*assignment, *(f"config.{name}" for name in assignment.get("config") or ())}
 
 
 def listed(written, side):
@@ -465,8 +478,8 @@ def listed(written, side):
 
     photos = {name for story, places in CHANGED.items() for name in (STORIES[story][1][index] for index in places)}
     known = dict(photo={*KEYS, *photos}, line={*lines.KEYS, *(kind for _, _, kinds in lines.STORIES.values() for kind in kinds)},
-                 sample={*FIRST, *SINCE})
-    unknown = {(one, name) for one, name in written if name not in known[one]}
+                 sample={*FIRST, *SINCE, *SETTINGS})
+    unknown = {(one, name) for one, name in written if name not in known[one] and name not in UNTESTED}
     assert not unknown, sorted(map(str, unknown))
     return {str(name) for name in known[side]} - {str(name) for one, name in written if one == side}
 
@@ -615,13 +628,13 @@ def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
         for index, rejected in enumerate((False, True)):
             found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9, rejected=rejected)
             assert field_evidence.complete(found), found
-            written |= {("sample", name) for name in found}
+            written |= {("sample", name) for name in sample_keys(found)}
     taken_back = decision_records._withdrawn_assignment(record, dict(inputIssue="unreadable"))
     assert field_evidence.complete(taken_back), taken_back
-    written |= {("sample", name) for name in taken_back}
+    written |= {("sample", name) for name in sample_keys(taken_back)}
     withheld = line_answers.not_passed(dict(modelVerdict="OK", verdict="합격", fieldAssignment=dict(found, automaticPass=True)), "timeout")
     assert field_evidence.complete(withheld["fieldAssignment"]), withheld
-    written |= {("sample", name) for name in withheld["fieldAssignment"]}
+    written |= {("sample", name) for name in sample_keys(withheld["fieldAssignment"])}
     assert listed(written, "sample") == set()
 
 

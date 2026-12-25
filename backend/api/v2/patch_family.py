@@ -6,14 +6,14 @@ from tempfile import NamedTemporaryFile
 
 from backend.api.v2 import model_manifests, store
 from backend.api.v2.errors import ApiV2Error
-from backend.engine import patch_runtime
+from backend.engine import model_files, patch_runtime
 
 
 def read(root, filename):
     path = root / filename
     if root.is_symlink() or root.parent.is_symlink() or path.is_symlink():
         raise ApiV2Error(409, "model_not_ready", "모델 기록을 확인하십시오.")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return model_files.settings(path)
 
 
 def restore_candidates(project, root, state, job, rows):

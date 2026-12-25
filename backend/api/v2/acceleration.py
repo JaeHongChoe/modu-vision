@@ -1,14 +1,20 @@
-"""Accelerated inspection runtimes (TensorRT, OpenVINO) behind a per-model equivalence check.
+"""Accelerated inspection runtimes (TensorRT, OpenVINO): a measurement of speed and of differing answers.
 
-The check runs every evaluation photo of the model (held-out test photos, otherwise validation photos) through the
-server's reference runtime and through the candidate runtime with the operating criterion of that moment and
-compares the photo verdicts. The candidate is refused when any photo becomes more lenient (불합격 → 재검 or 합격,
-재검 → 합격, or the model alone would now pass), when its defect score moves toward a pass by more than the
-tolerance, when either runtime fails a photo, when fewer than 90 % of evaluation photos can be compared, or
-when any run of the pass escaped to another runtime. Stricter verdicts are reported but allowed (over-rejection is
-tolerable). A passed check can then be applied by a project manager; the applied record binds the graph files,
-runtime versions, device and verdict criterion, and ``backend/engine/inspection_session.py`` sends photos back to
-the reference runtime as soon as any of them differs.
+**No verdict comes from an accelerated runtime in this version.** The reference runtime judges folder inspections,
+watched folders, line requests and single photos. What is here measures, for one model on this server, how much faster
+the other runtime is and where its answers differ, and keeps the reports.
+
+The measurement runs every evaluation photo of the model (held-out test photos, otherwise validation photos) through
+both runtimes with the operating criterion of that moment and compares the photo verdicts. For up to ``FIRST_ANSWERS``
+photos, defects first, the first answers of newly opened sessions are compared as well, because that is what a line
+request gets. The outcome is ``refused`` when any photo becomes more lenient (불합격 → 재검 or 합격, 재검 → 합격, or the
+model alone would now pass), when its defect score moves toward a pass by more than the tolerance, when either runtime
+fails a photo, when fewer than 90 % of evaluation photos can be compared, or when any run of the pass escaped to
+another runtime. ``passed`` means that these photos showed none of this. It is not a permission: how far an answer may
+move on photos nobody compared is not known.
+
+An approval that an earlier version wrote next to the graph (``acceleration.json``) is shown with the reason why it is
+not applied, and can be removed.
 """
 from collections import Counter
 from contextlib import closing
@@ -31,7 +37,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from backend.engine import inspection_session as runtime_session
+from backend.engine import inspection_session as runtime_session, model_files
 from . import access, inspection, model_manifests, routes, store
 from .errors import ApiV2Error, not_found
 
@@ -43,18 +49,20 @@ CRITERION_KEYS = ("review_threshold", "normal_label", "normal_aliases", "missRat
 TOLERANCE = 0.001
 MIN_COVERAGE = 0.9
 EXAMPLES = 30
+FIRST_ANSWERS = 100  # photos, defects first, that are also judged with new sessions
+NOT_APPLIED = "measurement_only"  # why an approval of an earlier version decides nothing
 SEVERITY = {"NG": 2, "REVIEW": 1, "OK": 0}
 _lock = threading.Lock()
 _running = {}
 log = logging.getLogger(__name__)
 access.ROUTES.update(acceleration_status="read", acceleration_check="read", start_acceleration_check="operate",
                      cancel_acceleration_check="operate", set_acceleration="manage")
-# The assistant may read the reports; starting, cancelling and applying stay with the people on the screen.
+# The assistant may read the reports; starting, cancelling and removing stay with the people on the screen.
 from backend.assistant import route_policy  # noqa: E402
 route_policy.EXCLUSIONS.update(
     start_acceleration_check="동등성 확인은 서버의 처리 장치를 오래 쓰므로 작업자가 화면에서 직접 시작합니다.",
     cancel_acceleration_check="진행 중인 동등성 확인은 작업자가 화면에서 직접 취소합니다.",
-    set_acceleration="가속 실행의 적용과 해제는 프로젝트 담당자가 확인 결과를 보고 화면에서 직접 정합니다.",
+    set_acceleration="이전 버전에서 남은 가속 실행 적용 기록은 프로젝트 담당자가 화면에서 직접 지웁니다.",
 )
 
 
@@ -66,11 +74,6 @@ class Device(BaseModel):
     name: str | None = None
     cores: int | None = None
     index: int | None = None
-
-
-class Fallback(BaseModel):
-    reason: str
-    at: float
 
 
 class RuntimeOption(BaseModel):
@@ -146,13 +149,13 @@ class CheckReport(BaseModel):
     current: bool = False
 
 
-class AppliedRuntime(BaseModel):
-    runtime: Runtime
-    checkId: str
-    appliedAt: str
-    appliedBy: str
-    active: bool
-    problem: str | None = None
+class EarlierApproval(BaseModel):
+    """An approval an earlier version gave. It decides nothing: ``reason`` says why."""
+    runtime: str
+    checkId: str | None = None
+    appliedAt: str | None = None
+    appliedBy: str | None = None
+    reason: str = NOT_APPLIED
 
 
 class AccelerationEvent(BaseModel):
@@ -161,6 +164,7 @@ class AccelerationEvent(BaseModel):
     action: Literal["applied", "released"]
     runtime: Runtime | None
     checkId: str | None = None
+    stricter: int | None = None
 
 
 class InspectionDevice(BaseModel):
@@ -226,6 +230,21 @@ def inspection_device_view():
     return {k: record.get(k) for k in ("device", "reason", "message", "fix", "gpuName", "checkedAt")}
 
 
+class SessionReuse(BaseModel):
+    """Whether an inspection keeps one session for many photos (``reused``) or opens one for each photo.
+
+    ``not_shown``: the construction of the model does not show that an answer is independent of the photos before.
+    ``insufficient``: the check compared no defect photo or no good photo, or a photo it used has changed since."""
+    state: Literal["reused", "differs", "not_shown", "insufficient", "unchecked", "checking", "always_fresh"]
+    refused: list[str] = []
+    """Operators that are not known to be free of state; ``graph`` or ``engine`` when it is not about an operator."""
+    photos: int = 0
+    defects: int = 0
+    goods: int = 0
+    differing: int = 0
+    checkedAt: str | None = None
+
+
 class AccelerationView(BaseModel):
     modelId: str
     task: str
@@ -237,14 +256,13 @@ class AccelerationView(BaseModel):
     referenceRuntime: str
     referenceDevice: Device
     runtimes: list[RuntimeOption]
-    applied: AppliedRuntime | None = None
-    usage: dict[str, int] = {}
-    lastFallback: Fallback | None = None
+    earlierApproval: EarlierApproval | None = None
     running: CheckReport | None = None
     checks: list[CheckReport] = []
     events: list[AccelerationEvent] = []
     inspection: InspectionDevice | None = None
     install: list[RuntimeInstall] = []
+    sessionReuse: SessionReuse | None = None
 
 
 class CheckRequest(BaseModel):
@@ -252,6 +270,7 @@ class CheckRequest(BaseModel):
 
 
 class ApplyRequest(BaseModel):
+    """``runtime`` null removes the approval of an earlier version. A runtime is refused in this version."""
     runtime: Runtime | None
     checkId: str | None = None
 
@@ -262,6 +281,15 @@ def _db(project):
     db = sqlite3.connect(store.v2_dir(project) / "acceleration.sqlite", timeout=30)
     db.execute("CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, model TEXT, started REAL, body TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS events(at REAL, model TEXT, body TEXT)")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checks_deleted'").fetchone():
+        # Every change of a check gives the store a new random revision in its own transaction, whoever writes it
+        # (_check_problem). Random, so that a store put back from a backup never repeats one.
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS checks_revision(n INTEGER NOT NULL)")
+            db.execute("INSERT INTO checks_revision SELECT random() WHERE NOT EXISTS(SELECT 1 FROM checks_revision)")
+            for event in ("insert", "update", "delete"):
+                db.execute(f"""CREATE TRIGGER IF NOT EXISTS checks_{event}{'' if event == 'insert' else 'd'}
+                    AFTER {event} ON checks BEGIN UPDATE checks_revision SET n=random(); END""")
     return closing(db)
 
 
@@ -285,7 +313,7 @@ def _checks(project, model_id, limit=10):
 def _check(project, model_id, check_id):
     active = _running.get(check_id)
     if active and active["project"] == project["id"] and active["report"]["modelId"] == model_id:
-        # Publish the final verdict only after it is durable and visible to the inspection runtime.
+        # Publish the final outcome only after it is durable.
         return dict(active["report"], state="running")
     with _db(project) as db:
         row = db.execute("SELECT body FROM checks WHERE id=? AND model=?", (check_id, model_id)).fetchone()
@@ -297,8 +325,8 @@ def _check(project, model_id, check_id):
     return report
 
 
-def _event(project, model_id, actor, action, runtime, check_id):
-    body = dict(at=_now(), actor=actor, action=action, runtime=runtime, checkId=check_id)
+def _event(project, model_id, actor, action, runtime, check_id, **facts):
+    body = dict(at=_now(), actor=actor, action=action, runtime=runtime, checkId=check_id, **facts)
     with _db(project) as db:
         db.execute("INSERT INTO events VALUES(?,?,?)", (time.time(), model_id, json.dumps(body, ensure_ascii=False)))
         db.commit()
@@ -334,22 +362,11 @@ def criterion_digest(state, model_id=None):
     return hashlib.sha256(json.dumps(keys, sort_keys=True, default=str).encode()).hexdigest()
 
 
-_criteria = {}
-
-
-def _db_stamp(path):
-    def stamp(path):
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            return None
-        return stat.st_ino, stat.st_mtime_ns, stat.st_size
-
-    return (stamp(path), stamp(path.with_name(path.name + "-wal")))
+_criteria = {}  # (catalog, model) -> (the stored record, its digest)
 
 
 @lru_cache(maxsize=256)
-def _checked_runtime(path, model_id, runtime, check_id, stamp, running):
+def _checked_runtime(path, model_id, runtime, check_id, revision, running):
     """Inspect later evidence in write order, including checks outside the ten shown on screen."""
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         rows = db.execute("""
@@ -358,6 +375,8 @@ def _checked_runtime(path, model_id, runtime, check_id, stamp, running):
               AND (id=? OR json_extract(body, '$.state') IN ('refused','failed','running'))
             ORDER BY rowid DESC
         """, (model_id, runtime, check_id))
+        if revision is not None and _checks_revision(db) != revision:
+            raise sqlite3.OperationalError("the checks changed while they were read")
         superseded = False
         for saved_id, state in rows:
             if saved_id == check_id:
@@ -369,24 +388,37 @@ def _checked_runtime(path, model_id, runtime, check_id, stamp, running):
     return "check_unreadable"
 
 
+def _checks_revision(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checks_deleted'").fetchone():
+        return None
+    return db.execute("SELECT n FROM checks_revision").fetchone()[0]
+
+
 def _check_problem(catalog, model_id, runtime, check_id):
+    """The answer is kept under the revision stored with the checks, never under the times or size of the file. A
+    store of an earlier version has no revision: it is read every time."""
     path = catalog.with_name("acceleration.sqlite")
+    running = tuple(_running)
     try:
-        return _checked_runtime(path, model_id, runtime, check_id, _db_stamp(path), tuple(_running))
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            revision = _checks_revision(db)
+        look = _checked_runtime if revision is not None else _checked_runtime.__wrapped__
+        return look(path, model_id, runtime, check_id, revision, running)
     except (TypeError, OSError, ValueError, sqlite3.Error):
         return "check_unreadable"
 
 
 def _criterion_now(catalog, model_id):
-    stats = _db_stamp(catalog)
+    """The project record has no revision of its own, so it is read for every photo. Only its digest is kept, for
+    exactly the text it was computed from."""
     key = (str(catalog), model_id)
-    cached = _criteria.get(key)
-    if cached and cached[0] == stats:
-        return cached[1]
     with closing(sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-        state = json.loads(db.execute("SELECT body FROM meta").fetchone()[0])
-    digest = criterion_digest(state, model_id)
-    _criteria[key] = (stats, digest)
+        body = db.execute("SELECT body FROM meta").fetchone()[0]
+    cached = _criteria.get(key)
+    if cached and cached[0] == body:
+        return cached[1]
+    digest = criterion_digest(json.loads(body), model_id)
+    _criteria[key] = (body, digest)
     return digest
 
 
@@ -410,46 +442,24 @@ if _criterion_problem not in runtime_session.validators:
 
 
 def _graph_files(root):
-    names = sorted(p.name for p in root.iterdir() if p.suffix == ".onnx" and p.is_file() and not p.is_symlink())
-    extra = [n for n in ("model_meta.json", "patchcore-input.json", "anomaly-results.json", "getitune-input.json")
-             if (root / n).is_file() and not (root / n).is_symlink()]
-    return {name: runtime_session.sha256(root / name) for name in names + extra}
+    """Every file a session can read (an external tensor may have any name), and the recipe the check depends on."""
+    names = runtime_session.loaded_names(root)
+    if (root / "getitune-input.json").is_file() and not (root / "getitune-input.json").is_symlink():
+        names.append("getitune-input.json")
+    return {name: runtime_session.sha256(root / name) for name in names if not model_files.linked(root, root / name)}
 
 
-def package_summary(project, model_id):
+def package_summary():
     """What the model package records about the server's runtime; informative only, the package checks locally."""
-    root = Path(project["models_dir"]) / model_id
-    record = runtime_session.read_record(root)
-    summary = dict(serverRuntime=runtime_session.reference_name(), serverCheck=None, localCheckRequired=True,
-                   tolerance=TOLERANCE)
-    if record is None or record.get("invalid") or runtime_session.record_problem(root, record) is not None:
-        return summary
-    try:
-        report = _check(project, model_id, record.get("checkId") or "")
-    except ApiV2Error:
-        return summary
-    summary.update(serverRuntime=record["runtime"], serverCheck=dict(
-        runtime=report["runtime"], state=report["state"], checkedAt=report.get("finishedAt"), split=report.get("split"),
-        compared=report["counts"]["compared"], lenient=report["counts"]["lenient"],
-        stricter=report["counts"]["stricter"], maxPassShift=report.get("maxPassShift"),
-        device=dict(kind=report["device"]["kind"], name=report["device"].get("name")),
-        versions=report.get("versions")))
-    return summary
-
-
-RUNTIME_NAMES = {"tensorrt": "TensorRT", "openvino": "OpenVINO"}
+    return dict(serverRuntime=runtime_session.reference_name(), serverCheck=None, localCheckRequired=True,
+                tolerance=TOLERANCE)
 
 
 def package_readme(summary, *, sorting=False):
     """README.txt section for the optional accelerated runtime of the standalone predictor."""
-    check = summary.get("serverCheck")
     lines = ["7. 가속 실행 (선택)"]
     if sorting:
-        runtime = RUNTIME_NAMES.get(check["runtime"], check["runtime"]) if check else "ONNX Runtime"
-        lines.append(f"   서버에서 분류할 때 쓰는 실행 방식은 {runtime}입니다.")
-    elif check:
-        lines.append(f"   서버는 이 모델을 {RUNTIME_NAMES.get(check['runtime'], check['runtime'])}로 판정합니다. "
-                     f"평가 사진 {check['compared']}장에서 완화된 판정 {check['lenient']}장으로 확인했습니다.")
+        lines.append("   서버에서 분류할 때 쓰는 실행 방식은 ONNX Runtime입니다.")
     else:
         lines.append("   서버는 이 모델을 기준 실행(ONNX Runtime)으로 판정합니다.")
     lines += [
@@ -468,6 +478,7 @@ def package_readme(summary, *, sorting=False):
         "   (3) python predict.py --runtime openvino photo.jpg",
         "       결과의 runtime이 실제로 쓴 실행 방식입니다. 기록과 그래프·판정 기준·버전·장치가 하나라도 다르거나",
         "       실행에 실패하면 CPU로 판정하고 runtimeFallback에 까닭을 적습니다.",
+        "       가속 실행의 결과에는 모델과 관계없이 trial=true와 trialNotice가 붙습니다. 현장 판정으로 쓰지 마십시오.",
         "   TensorRT는 --check tensorrt, --runtime tensorrt로 같은 방법을 씁니다. NVIDIA GPU와 TensorRT 설치가",
         "   필요하며 TensorRT는 NVIDIA 이용 조건을 따릅니다.",
         "",
@@ -495,7 +506,19 @@ def _photos(project, model_id):
     return None, {}
 
 
-def _read(project, photo):
+def is_defect(project, photo, normal):
+    """Whether an evaluation photo shows a defect. None when its label does not say."""
+    if project["task"] == "detection":
+        return bool(photo["boxes"]) if "boxes" in photo else None
+    if project["task"] == "segmentation":
+        return bool(photo["defectPixels"]) if "defectPixels" in photo else None
+    if not photo.get("label"):
+        return None
+    return photo["label"] != "good" if project["task"] == "anomaly" else photo["label"] not in normal
+
+
+def _located(project, photo):
+    """``(path, bytes)`` of an evaluation photo, or None when it is not the recorded one any more."""
     digest = photo.get("sha256")
     candidates = []
     if digest:
@@ -511,25 +534,18 @@ def _read(project, photo):
         if path.is_file() and not path.is_symlink():
             data = path.read_bytes()
             if not digest or hashlib.sha256(data).hexdigest() == digest:
-                return data
+                return path, data
     return None
+
+
+def _read(project, photo):
+    found = _located(project, photo)
+    return found and found[1]
 
 
 def _runtime(project, model_id):
     """A fresh runtime object, as the line API builds it; its sessions choose the forced runtime at every run."""
-    from backend.engine.patch_runtime import load
-    root = Path(project["models_dir"]) / model_id
-    loaded = load(root)
-    if loaded is not None:
-        return loaded
-    if project["task"] == "classification":
-        return inspection.classifier(model_id, root.parent)
-    if project["task"] == "detection":
-        return inspection.Detector(project, model_id)
-    if project["task"] == "segmentation":
-        from backend.engine.segmentation_runtime import Segmenter
-        return Segmenter(root)
-    return None
+    return inspection.open_runtime(project, model_id)
 
 
 def _normal(runtime, state):
@@ -637,9 +653,7 @@ def _run(request, project, model_id, check_id, cancel):
         report.update(state="failed", error=type(exc).__name__)
     finally:
         report["finishedAt"] = _now()
-        root = Path(project["models_dir"]) / model_id
-        applied = runtime_session.read_record(root)
-        runtime_session.release(root, keep=(applied or {}).get("runtime"))
+        runtime_session.release(Path(project["models_dir"]) / model_id)
         try:
             _save(project, report)
         finally:
@@ -676,14 +690,23 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
     if reason:
         report.update(state="refused", reasons=[reason])
         return
-    runtime = _runtime(project, model_id)
+    files = model_files.read(Path(project["models_dir"]) / model_id)
+    if any(files.digests.get(name, digest) != digest for name, digest in report["fingerprint"]["files"].items()):
+        report.update(state="refused", reasons=["model_files_changed"])
+        return
+    # The compared bytes are the ones named in the fingerprint, whatever happens in the folder during the check.
+    runtime = model_files.bind(_runtime(project, model_id), files)
     normal = _normal(runtime, policy_state)
     counts, examples, shifts, absolute = Counter(), [], [], []
     times = {"reference": [], "accelerated": []}
     inference = {"reference": 0.0, "accelerated": 0.0}
     sizes, refusing = [], set()
     unavailable = 0
-    warm = True
+    # A line request, and an inspection without a reuse proof, judges every photo with the first answer of a new
+    # session. Both runtimes are therefore also asked in new sessions, first answer against first answer. Defects
+    # come first, because there a wrong first answer would be a missed part.
+    order = sorted(photos.items(), key=lambda item: (is_defect(project, item[1], normal) is not True, item[0]))
+    opened = 0
 
     def predict(data, name, forced):
         started = time.perf_counter()
@@ -698,7 +721,7 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
                 result = dict(verdict="REVIEW", processingError="processing_failed")
         return result, (time.perf_counter() - started) * 1000, ledger
 
-    for pid, photo in sorted(photos.items()):
+    for pid, photo in order:
         if cancel.is_set():
             if refusing:
                 report.update(state="refused", reasons=sorted(refusing))
@@ -717,15 +740,19 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
                 sizes.append(image.size)
         except (OSError, ValueError):
             pass
-        if warm:
-            # Opening a session (TensorRT builds its engine here) is measured apart from the per-photo time.
-            predict(data, name, "reference")
-            _, prepared, ledger = predict(data, name, runtime_name)
+        first = None
+        if opened < FIRST_ANSWERS:
+            opened += 1
+            model_files.bind(runtime, files)
+            first_reference, *_ = predict(data, name, "reference")  # opened apart from the per-photo time
+            first, prepared, ledger = predict(data, name, runtime_name)
             for key in ledger:
                 if key[0] == "unavailable":
                     raise runtime_session.Unavailable(key[1])
-            report["accelerated"]["prepareMs"] = round(prepared, 1)
-            warm = False
+                if key[0] == "run" and key[2] != runtime_name:
+                    refusing.add("runtime_not_used")
+            if report["accelerated"].get("prepareMs") is None:
+                report["accelerated"]["prepareMs"] = round(prepared, 1)
         reference, ref_ms, ref_ledger = predict(data, name, "reference")
         accelerated, acc_ms, acc_ledger = predict(data, name, runtime_name)
         ledgers = Counter()
@@ -736,6 +763,11 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
                 elif key[0] == "unavailable":
                     raise runtime_session.Unavailable(key[1])
         kinds, shift, rs, ac = compare(reference, accelerated, normal, spec)
+        if first is not None:
+            begun = compare(first_reference, first, normal, spec)
+            if begun[0] and (not kinds or set(begun[0]) & set(REFUSING)):
+                # the photo counts by its worse pair of answers
+                reference, accelerated, (kinds, shift, rs, ac) = first_reference, first, begun
         if shift is not None:
             # Every photo must run the same graphs on both sides. Totals can hide opposite omissions.
             graphs = {graph for graph, _ in ledgers}
@@ -755,7 +787,8 @@ def _execute(request, project, model_id, report, runtime_name, cancel):
             counts[COUNTS[kind]] += 1
             if kind in REFUSING:
                 refusing.add(REFUSING[kind])
-        if kinds and len(examples) < EXAMPLES:
+        # A stricter verdict refuses nothing, so the report names every photo it concerns.
+        if kinds and (len(examples) < EXAMPLES or "stricter" in kinds):
             primary = next((k for k in kinds if k in REFUSING), kinds[0])
             if rs is None and ac is None:
                 primary = "both_failed"
@@ -815,6 +848,14 @@ def _view_report(project, model_id, report, current_print):
     return report
 
 
+def _earlier_approval(root):
+    record = runtime_session.read_record(root)
+    if record is None or record.get("invalid"):
+        return None
+    return dict(runtime=str(record.get("runtime")), checkId=record.get("checkId"), appliedAt=record.get("appliedAt"),
+                appliedBy=record.get("appliedBy"))
+
+
 @router.get("", response_model=AccelerationView, openapi_extra=policy("read"))
 def acceleration_status(project_id: str, model_id: str, request: Request):
     project = _target(request, project_id, model_id)
@@ -823,15 +864,9 @@ def acceleration_status(project_id: str, model_id: str, request: Request):
     split, photos = _photos(project, model_id)
     with store.project_lock(project):
         state = store.metadata(project)[0]
+    from . import session_reuse
     prints = {} if unsupported else {name: fingerprint(project, model_id, name) for name in runtime_session.RUNTIMES}
-    record = runtime_session.read_record(root)
-    applied = None
-    if record is not None and not record.get("invalid"):
-        problem = runtime_session.record_problem(root, record)
-        applied = dict(runtime=record["runtime"], checkId=record.get("checkId"), appliedAt=record.get("appliedAt"),
-                       appliedBy=record.get("appliedBy"), active=problem is None, problem=problem)
     assigned = access.role(state, getattr(request.state, "team_actor", None))
-    used, fallback = runtime_session.usage(root)
     checks = [_view_report(project, model_id, r, prints) for r in _checks(project, model_id)]
     running = next((_view_report(project, model_id, job["report"], prints) for job in list(_running.values())
                     if job["report"]["modelId"] == model_id and job["project"] == project["id"]), None)
@@ -841,9 +876,10 @@ def acceleration_status(project_id: str, model_id: str, request: Request):
         referenceRuntime=runtime_session.reference_name(), referenceDevice=runtime_session.reference_device(),
         runtimes=[dict(id=name, available=(reason := runtime_session.availability(name)) is None, reason=reason,
                        device=runtime_session.device(name)) for name in runtime_session.RUNTIMES],
-        applied=applied, usage=used, lastFallback=fallback, running=running,
+        earlierApproval=_earlier_approval(root), running=running,
         checks=[c for c in checks if not running or c["id"] != running["id"]], events=_events(project, model_id),
-        inspection=inspection_device_view(), install=install_guide(can_manage="manage" in access.allowed_actions(assigned)))
+        inspection=inspection_device_view(), install=install_guide(can_manage="manage" in access.allowed_actions(assigned)),
+        sessionReuse=session_reuse.state(project, model_id))
 
 
 @router.post("/checks", response_model=CheckReport, status_code=202, openapi_extra=policy("direct", CheckRequest))
@@ -889,32 +925,14 @@ def cancel_acceleration_check(project_id: str, model_id: str, check_id: str, req
 
 @router.put("", response_model=AccelerationView, openapi_extra=policy("write", ApplyRequest))
 def set_acceleration(project_id: str, model_id: str, request: Request, body: ApplyRequest):
+    """Removes the approval of an earlier version. No runtime can be applied in this version."""
     project = _target(request, project_id, model_id)
+    if body.runtime is not None:
+        raise ApiV2Error(409, NOT_APPLIED, "이번 버전에서는 가속 실행을 판정에 쓰지 않습니다. 모든 사진은 기준 실행으로 판정하며, "
+                                           "동등성 확인 결과는 측정 기록으로만 남습니다.")
     root = Path(project["models_dir"]) / model_id
-    actor = inspection.actor(request)
-    path = root / runtime_session.RECORD
-    if body.runtime is None:
-        record = runtime_session.read_record(root)
-        if record is not None:
-            path.unlink(missing_ok=True)
-            _event(project, model_id, actor, "released", record.get("runtime"), record.get("checkId"))
-        runtime_session.release(root)
-        return acceleration_status(project_id, model_id, request)
-    if not body.checkId:
-        raise ApiV2Error(422, "check_required", "통과한 동등성 확인을 고르십시오.")
-    report = _check(project, model_id, body.checkId)
-    if report["runtime"] != body.runtime or report["state"] != "passed":
-        raise ApiV2Error(409, "check_not_passed", "통과한 동등성 확인만 적용할 수 있습니다.")
-    current = fingerprint(project, model_id, body.runtime)
-    if (report.get("fingerprint") != current or runtime_session.availability(body.runtime)
-            or _check_problem(_catalog(project), model_id, body.runtime, body.checkId)):
-        raise ApiV2Error(409, "check_outdated",
-                         "모델 파일, 실행 환경, 판정 기준 또는 최근 확인 결과가 달라졌습니다. 다시 확인하십시오.")
-    record = dict(version=1, runtime=body.runtime, checkId=report["id"], appliedAt=_now(), appliedBy=actor,
-                  files=current["files"], versions=current["versions"], device=current["device"],
-                  criterion=dict(digest=current["criterion"]))
-    temporary = root / (runtime_session.RECORD + ".tmp")
-    temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(path)
-    _event(project, model_id, actor, "applied", body.runtime, report["id"])
+    record = runtime_session.read_record(root)
+    if record is not None:
+        (root / runtime_session.RECORD).unlink(missing_ok=True)
+        _event(project, model_id, inspection.actor(request), "released", record.get("runtime"), record.get("checkId"))
     return acceleration_status(project_id, model_id, request)

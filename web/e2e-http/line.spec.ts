@@ -71,6 +71,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     for (const path of ['', '/watch']) {
       await page.goto(`/p/${id}/operate/inspect${path}`);
       if (!path) await page.getByRole('radio', { name: '서버 폴더' }).check();
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
       const start = page.getByRole('button', {
         name: path ? '실시간 검사 시작' : '검사 시작',
         exact: true,
@@ -131,6 +132,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.goto(`/p/${id}/operate/inspect`);
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();
   await expect(page.getByText(/임시 이름\(예: 사진\.jpg\.tmp\)/)).toBeVisible();
   await page.getByLabel('안정화 대기 시간(초)').fill('0.5');

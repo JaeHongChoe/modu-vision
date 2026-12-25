@@ -65,6 +65,37 @@ export function previewAnomalyCounts(
 const isValidScore = (score: number | null): score is number =>
   score !== null && Number.isFinite(score) && score >= 0 && score <= 1;
 
+/**
+ * 담당자가 정한 기준을 지웠을 때 서버가 쓰는 합격 후보 기준 (backend/api/v2/anomaly.py assessment와 같은 계산).
+ * 경계가 하나인 이전 모델은 검증에서 정한 값이다. 계산할 근거가 결과에 없으면 null: 모르는 값을 지어내지 않는다.
+ */
+export function automaticPassThreshold(
+  facts: AnomalyResults & { targetReviewShare?: number | null },
+): number | null {
+  if (facts.failThreshold === undefined) return facts.calibration.threshold;
+  const share = facts.targetReviewShare;
+  if (share == null) return null;
+  const scores = (label: AnomalyPhoto['label']) =>
+    facts.photos
+      .filter((p) => p.split === 'val' && p.label === label)
+      .map((p) => p.score)
+      .filter(isValidScore)
+      .sort((a, b) => a - b);
+  const good = scores('good');
+  const cut = good[Math.min(good.length - 1, Math.floor((1 - share) * good.length))] ?? 0;
+  return Math.min(cut, scores('defect')[0] ?? cut);
+}
+
+/** 기준을 from에서 to로 올리면 새로 합격 후보가 되는 저장된 사진 (점수가 기준 미만이면 합격 후보) */
+export function addedPassPhotos(photos: readonly AnomalyPhoto[], from: number, to: number) {
+  const added = photos.filter((p) => isValidScore(p.score) && p.score >= from && p.score < to);
+  return {
+    total: photos.length,
+    photos: added.length,
+    defects: added.filter((p) => p.label === 'defect').length,
+  };
+}
+
 /** 점수 없는 사진을 잡아낸 불량이나 과검출된 양품에 더하지 않는다. */
 export function scoredAnomalyCounts(counts: AnomalyCounts, photos: readonly AnomalyPhoto[]) {
   if (!counts.processingFailures) return counts;

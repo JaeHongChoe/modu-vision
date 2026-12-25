@@ -290,7 +290,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
 
 test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 준비를 안내한다', async ({ page }) => {
   test.setTimeout(720_000);
-  const { id, input, registered } = await folderProject('접수 점검');
+  const { id, input, registered, model } = await folderProject('접수 점검');
   try {
     await page.goto(`/p/${id}/operate/inspect`);
     const start = async () => {
@@ -315,7 +315,17 @@ test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 �
     const sub = join(input, 'nested');
     mkdirSync(sub);
     for (let i = 0; i < 5000; i += 1) writeFileSync(join(sub, i + '.png'), '');
-    await start();
+    // 화면은 서버가 거절할 시작을 내주지 않는다. 서버의 거절은 같은 검사를 서버에 바로 요청해 확인한다
+    await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('접수 점검');
+    await expect(
+      page.getByText(/사진이 5,000장보다 많아 한 번에 검사할 수 없습니다/),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeDisabled();
+    const run = await api<{ id: string }>(`/projects/${id}/models/${model}/inspections/folder`, {
+      folder: '접수 점검',
+    });
+    await page.goto(`/p/${id}/operate/inspect/${run.id}`);
     await expect(failed).toContainText('5,000장, 4 GiB', { timeout: 60_000 });
     await page.reload();
     await expect(failed).toContainText('폴더를 나누어 검사하십시오.');
@@ -520,6 +530,96 @@ test('같은 사진은 건너뜀으로 기록하고 세 장 연속이면 카메�
     run = '';
   } finally {
     if (run) await api(run + '/cancel', {}).catch(() => undefined);
+    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
+  }
+});
+
+test('검사하기 전에 덮어쓴 사진을 재검으로 남기고 처리 내용을 적어 닫는다', async ({ page }) => {
+  test.setTimeout(720_000);
+  const { id, input, registered, model } = await folderProject('같은 이름');
+  let run = '';
+  try {
+    const started = await api<{ id: string }>(
+      `/projects/${id}/models/${model}/inspections/watch`,
+      { folder: '같은 이름', publication: 'rename', quietSeconds: 4 },
+      'POST',
+    );
+    run = `/projects/${id}/inspections/${started.id}`;
+    const read = () => api<InspectionRun>(run);
+    await page.goto(`/p/${id}/operate/inspect/${started.id}`);
+    const panel = page.locator('.watch-panel');
+    await expect(panel).toBeVisible();
+    const notice = page.locator('.replaced-photos');
+    await expect(notice).toHaveCount(0);
+    // 이름을 바꿔 넣은 파일은 서버가 링크로 확보한다. 장비가 같은 파일을 제자리에서 다시 쓰면 확보한 사진도 바뀐다.
+    const publish = async (seed: number, before: number) => {
+      const photo = Buffer.concat([partImage(seed, false), Buffer.alloc(4000 - before * 2000)]);
+      if (before) writeFileSync(join(input, 'part.png'), photo);
+      else {
+        writeFileSync(join(input, 'part.tmp'), photo);
+        renameSync(join(input, 'part.tmp'), join(input, 'part.png'));
+      }
+      await expect
+        .poll(read, { timeout: 60_000 })
+        .toMatchObject(
+          before ? { queueLength: 1, replacedPhotos: { count: before } } : { queueLength: 1 },
+        );
+    };
+    await publish(901, 0);
+    await publish(902, 1);
+    await publish(903, 2);
+    await expect.poll(read, { timeout: 60_000 }).toMatchObject({ total: 3, processed: 3 });
+    const shown = async () => {
+      await expect(notice).toContainText('검사하기 전에 바뀌거나 없어진 사진 2장');
+      await expect(notice).toContainText('부품마다 다른 이름으로 저장하도록');
+      await expect(notice.getByRole('listitem')).toHaveCount(2);
+      await expect(notice.getByRole('listitem').first()).toHaveText(
+        /part\.png · 처음 확인 .*:\d\d:\d\d · 바뀜 .*:\d\d:\d\d · 사본을 만드는 동안 사진이 바뀜/,
+      );
+    };
+    await shown();
+    const tile = (label: string) =>
+      panel.getByText(label, { exact: true }).locator('..').locator('b');
+    await expect(tile('검사하지 못함 (사진 없음)')).toHaveText('2');
+    await expect(tile('처리한 사진 (재검 포함)')).toHaveText('1');
+    if (process.env.MV_E2E_SHOTS)
+      await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'live.png'), fullPage: true });
+    await page.getByRole('radio', { name: '전체', exact: true }).check();
+    await expect(page.locator('[data-inspection-row="1"]')).toContainText('재검');
+    await page.locator('[data-inspection-row="1"]').getByRole('button').click();
+    await expect(page.locator('.review')).toContainText('이 사진을 검사하지 못했습니다');
+    await expect(page.locator('.review-image')).not.toContainText('불러오는 중');
+    await expect(page.locator('.review-image').getByRole('button')).toHaveCount(0);
+    if (process.env.MV_E2E_SHOTS)
+      await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'row.png'), fullPage: true });
+    // 볼 사진이 없으므로 판정 단추가 없고, 부품을 어떻게 처리했는지 적어 닫기만 한다.
+    const review = page.locator('.review');
+    await expect(review.getByRole('button', { name: /합격|불합격/ })).toHaveCount(0);
+    const close = review.getByRole('button', { name: '처리 완료로 닫기' });
+    await expect(close).toBeDisabled();
+    await review.getByLabel('부품 처리 내용').fill('부품을 다시 촬영해 검사함');
+    await expect(close).toBeEnabled();
+    await close.click();
+    await page.getByRole('button', { name: '목록으로', exact: true }).click();
+    await expect(page.locator('[data-inspection-row="1"]')).toContainText(
+      '처리 완료 · 검사하지 못함',
+    );
+    const closed = (await api<{ items: InspectionRow[] }>(run + '/photos')).items[0]!;
+    expect(closed).toMatchObject({ verdict: 'REVIEW', decision: null });
+    expect(closed.handled?.note).toBe('부품을 다시 촬영해 검사함');
+    expect(await read()).toMatchObject({ total: 3, replacedPhotos: { count: 2 } });
+    await api(run + '/cancel', {}, 'POST');
+    await expect.poll(async () => (await read()).state).toBe('aborted');
+    await page.reload();
+    await expect(panel).toHaveCount(0);
+    await shown();
+    if (process.env.MV_E2E_SHOTS)
+      await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'result.png'), fullPage: true });
+  } finally {
+    if (run && ['accepted', 'running', 'paused'].includes((await api<InspectionRun>(run)).state)) {
+      await api(run + '/cancel', {}, 'POST');
+      await expect.poll(async () => (await api<InspectionRun>(run)).state).toBe('aborted');
+    }
     await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
   }
 });

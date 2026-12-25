@@ -960,7 +960,7 @@ GOOD, DEFECT = lambda who: ("good", who), lambda who: ("defect", who)  # noqa: E
     ((DEFECT("alice"), GOOD("bob")), "reject"), ((GOOD("bob"), DEFECT("alice")), "reject"),
     ((DEFECT("alice"), ("undo", "alice")), "review"), ((DEFECT("alice"), ("undo", "alice"), GOOD("bob")), "review"),
     ((DEFECT("alice"), GOOD("alice")), None), ((GOOD("alice"), ("undo", "alice")), None),
-    ((DEFECT("alice"), ("undo", "bob")), "reject"), ((GOOD("alice"), ("undo", "bob")), "review"),
+    ((DEFECT("alice"), ("undo", "bob")), "reject"), ((GOOD("alice"), ("undo", "bob")), "disputed"),
     ((DEFECT("alice"), GOOD("bob"), ("settle", MANAGER, "OK")), None),
     ((DEFECT("alice"), GOOD("bob"), ("settle", MANAGER, "NG")), "reject"),
 ])
@@ -1731,6 +1731,7 @@ def _line_records(project, monkeypatch, count):
     from backend.api.v2 import designation, field_evidence, model_manifests
     from backend.tests.test_api_v2 import png
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -1746,7 +1747,8 @@ def _line_records(project, monkeypatch, count):
                     modelId="model", modelVersion=None, policyVersion=None, name=f"part-{index}.png", photoHash=digest,
                     lineKey=dict(id="line", name="라인"),  # every answer has it; a record without it reads as a re-check
                     overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
-                    fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
+                    fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99,
+                    **judged_by(project, "model"))
         line_inference.record_line(project, item, data=data, normal_revision=state.get("normalRevision", 0),
                                    rule_revision=state.get("passRuleRevision", 0),
                                    region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,

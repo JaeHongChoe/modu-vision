@@ -259,18 +259,29 @@ def test_first_seen_survives_scan_interruption(intake, monkeypatch):
 
 @pytest.mark.parametrize("mode", ["rename", "marker"])
 @pytest.mark.parametrize("initial", ["truncated", "complete"])
-def test_same_name_republication_keeps_one_history(intake, mode, initial):
+def test_same_name_republication_judges_every_photo(intake, mode, initial):
+    # Ruling of 2026-12-22, in place of the record without an inspection decided earlier that day: "secure each
+    # publication when it is first seen ... and inspect every secured one."
     db, source, publish, scan = intake
-    publish(png()[:-24] if initial == "truncated" else png())
+    earlier = png()[:-24] if initial == "truncated" else png()
+    publish(earlier)
     scan(1000, mode)
     scan(1000.25, mode)
     publish(png(150))
     scan(1001, mode)
     scan(1006, mode)
     scan(1007, mode)
-    rows = list(db.execute("select id,result from photos order by id"))
-    assert rows and (source.parent.parent / str(rows[-1][0])).read_bytes() == png(150)
-    same([row[1] for row in rows], [None])
+    rows = list(db.execute("select id,result,receivedAt from photos join snapshots on pid=id order by id"))
+    same([(source.parent.parent / str(pid)).read_bytes() for pid, _, _ in rows], [earlier, png(150)])
+    same([seen for _, _, seen in rows], [1000, 1001])
+    first, last = [row[1] for row in rows]
+    same(last, None)  # waits for the model like any other photo
+    if initial == "complete":
+        same(first, None)
+    else:
+        broken = json.loads(first)
+        same(broken["verdict"], "REVIEW")
+        assert broken["processingError"] and broken["processingError"] not in watch.WITHOUT_PHOTO
 
 
 @pytest.mark.parametrize("event", ["200", "401", "429", "switch", "error"])

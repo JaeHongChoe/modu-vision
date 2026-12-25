@@ -158,6 +158,7 @@ test.describe('확정 입력 보호', () => {
 async function openReject(page: Page) {
   await page.goto('/p/sample-detection/operate/inspect?fake=fast&record=dense-moderate');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
   await page.locator('table.run-table tbody tr').first().getByRole('button').first().click();

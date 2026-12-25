@@ -56,6 +56,7 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     assert api.get(base + "/inspection-folders").json() == {
         "input": ["camera"],
+        "inputs": [dict(name="camera", path=str(tmp_path / "input"), unreadable=False, training=False, output=False)],
         "output": ["out"],
         "outputNames": {},
     }
@@ -678,6 +679,8 @@ def test_segmentation_review_reason_distinguishes_a_hold_from_a_score_in_the_ban
                     regions=[], threshold=.6)
 
     monkeypatch.setattr(inspection.routes, "_predict", predict)
+    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
+    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
     submission = api.post(base + "/models/test/inspections/upload",
                           files=[("files", (name, png())) for name in ("held.png", "band.png")])
     submission.raise_for_status()

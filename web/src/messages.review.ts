@@ -178,6 +178,15 @@ export const reviewFlow = {
   /** 화면에서 사진을 보고 확정한 판정이 아님을 밝힌다 */
   partCheck: (who: string | null, note: string) =>
     `화면의 사진이 아니라 부품을 직접 확인한 합격입니다${who ? ' · ' + who : ''} · ${note}`,
+  /** 사진 없이 남은 기록을 닫기. 볼 사진이 없으므로 판정이 아니다. */
+  handled: {
+    title: '사진이 없는 기록',
+    reason: '부품 처리 내용',
+    submit: '처리 완료로 닫기',
+    note: '사진이 없어 판정할 수 없습니다. 부품을 어떻게 처리했는지 적고 ‘처리 완료로 닫기’를 누르십시오. 합격이나 불합격으로 세지 않고 검사하지 못한 사진으로 남깁니다.',
+    line: (note: string) => `부품 처리 내용 · ${note}`,
+    by: (who: string, when: string | null) => `${who}${when ? ` · ${when}` : ''} 처리 완료로 닫음`,
+  },
 } as const;
 
 /** 검사 실행: 확인할 사진이 있을 때의 첫 블록과 접힘 */
@@ -190,7 +199,7 @@ export const runStart = {
       ? '사진을 한 장씩 보고 종류를 확정합니다.'
       : '재검 사진을 한 장씩 확인합니다.';
     const closure = hasProcessingFailure
-      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.'
+      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다. 사진이 없는 기록은 부품 처리 내용을 적고 닫습니다.'
       : '';
     return `${task}${closure} 판정은 즉시 서버에 기록됩니다.`;
   },

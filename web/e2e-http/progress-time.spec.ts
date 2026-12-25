@@ -170,6 +170,7 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
   await (await resultInspection(page)).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
   const pace = page.getByTestId('inspection-pace');

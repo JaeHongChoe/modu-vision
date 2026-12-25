@@ -211,9 +211,11 @@ def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch):
 def enable_scoring(monkeypatch, project):
     from backend.api.v2 import field_evidence
     from backend.tests.test_field_evidence import config
+    from backend.tests.test_operating_model import judged_by
 
     stand_in(monkeypatch, model_pass)
     spec = inspection.freeze_policy(project, "model")
+    spec["modelFingerprint"] = judged_by(project, "model")["modelFingerprint"]  # as prepare_line_model says it
     spec["policy"].update(fieldConfig=config("model"), automaticPassSuspended=False)
     monkeypatch.setattr(line_inference, "prepare_line_model", lambda *args: (spec, None, "runtime"))
     # One in twenty of the model's own passes is drawn for a person (``audit_sample``); no test here is about that draw.
