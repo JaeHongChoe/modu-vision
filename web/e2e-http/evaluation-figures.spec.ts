@@ -41,10 +41,13 @@ for (const [width, height] of [
       page.getByText(/학습할 때의 평가에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지/),
     ).toBeVisible();
     // 읽지 못한 행이 있으므로 오판정이 없다고 말하지 않는다.
-    await expect(page.getByText(/오판정이 없다는 뜻이 아닙니다\.$/)).toBeVisible();
+    const partial = page.getByText(/오판정이 없다는 뜻이 아닙니다\.$/);
+    await expect(partial).toBeVisible();
     await expect(page.getByText(/오판정한 사진이 없습니다|모두 맞혔습니다/)).toHaveCount(0);
     await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
     await look('unread-result');
+    await partial.evaluate((line) => line.scrollIntoView({ block: 'center' }));
+    await look('unread-list');
 
     await page.goto(`/p/${id}/operate/model`);
     const open = page.getByRole('button', { name: '운영 모델로 지정…' }).first();
@@ -77,7 +80,9 @@ for (const [width, height] of [
   [1366, 768],
   [1920, 1080],
 ] as const)
-  test(`이상 탐지의 읽을 수 없는 평가는 읽은 사진만 센 수로 표시한다 (${width})`, async ({ page }) => {
+  test(`이상 탐지의 읽을 수 없는 평가는 읽은 사진만 센 수로 표시한다 (${width})`, async ({
+    page,
+  }) => {
     const id = (await fixture('evaluation_fixture', 'unread-results', 'anomaly')).trim();
     await page.setViewportSize({ width, height });
     await page.goto(`/p/${id}/result`);
