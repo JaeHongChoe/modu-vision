@@ -334,8 +334,8 @@ def test_only_the_server_administrator_takes_a_standing_role_from_an_owner(owned
             become()
             answer = client.put(path + "/assignment", json=free)
             assert answer.status_code == 403
+        as_lead(client)   # the owner with a lower role does not read the list of the members
         assert role_of(client, path, owner) == standing
-        as_lead(client)
         assert client.put(path + "/assignment", json=free).json()["message"] == access.OWNER_ROLE_KEPT
         end = propose((app, client), pid, "assign_role", "member의 개별 역할을 해제하십시오.", body=free)[1]
         assert (end["type"], end["reason"], end["text"], end["place"]) == (
@@ -446,7 +446,7 @@ def settings_kinds(project):
         "the value in force": (dict(missRateTarget=.05), None),
         "the default by its name": (dict(missRateTarget=None), None),
         "every value in force": (dict(missRateTarget=.05, targetReviewShare=.10, reviewThreshold=None, directionEnabled=False,
-                                      name="같은 값", normalLabel="양품"), None),
+                                      name="같은 값", normalLabel="OK"), None),
         "with a stricter field check": (dict(missRateTarget=.05, fieldSettings=stricter), ("put", "/review/field-settings", stricter)),
         "with a new name": (dict(missRateTarget=.05, name="새 이름"), ("patch", "", dict(name="새 이름"))),
         "a stricter target": (dict(missRateTarget=.03, fieldSettings=now | dict(expected=now)),

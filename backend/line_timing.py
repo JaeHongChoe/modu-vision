@@ -24,13 +24,15 @@ import functools
 import json
 import logging
 import math
+import shutil
 import sqlite3
 import statistics
+import tempfile
 import threading
 import time
 import uuid
 from collections import deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
@@ -279,6 +281,10 @@ class Recorder:
         """Whether this server has written to the file: before that, a stop without an end is not noted in it."""
         return path in self._opened
 
+    def holds(self, path):
+        """Whether this server has the file open now."""
+        return path in self._stores
+
     def _start(self):
         if self._thread is None or not self._thread.is_alive():
             try:
@@ -506,6 +512,39 @@ def stop(projects_dir):
     RECORDER.close([store_path(projects_dir)])
 
 
+def _state(path):
+    return [(found.st_size, found.st_mtime_ns) if (found := end.stat() if end.exists() else None) else None
+            for end in (path, path.with_name(path.name + "-wal"))]
+
+
+@contextmanager
+def _look(path, quiet):
+    """A connection that reads the file. The last connection to close a file writes its log (``-wal``) into it, and opening
+    one that nobody has open makes the log and its index. A ``quiet`` reader does neither: beside the server's own
+    connection it opens the file read-only, and without one it reads a copy in the system's temporary folder."""
+    if not quiet:
+        with closing(sqlite3.connect(path, timeout=5)) as db:
+            yield db
+    elif RECORDER.holds(path):
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            yield db
+    else:
+        with tempfile.TemporaryDirectory(prefix="line-timing-") as folder:
+            copy, log = Path(folder) / path.name, path.with_name(path.name + "-wal")
+            for _ in range(3):
+                before = _state(path)
+                shutil.copyfile(path, copy)
+                copy.with_name(log.name).unlink(missing_ok=True)
+                if log.exists():
+                    shutil.copyfile(log, copy.with_name(log.name))
+                if _state(path) == before:
+                    break
+            else:
+                raise OSError("the file is being written")
+            with closing(sqlite3.connect(copy, timeout=5)) as db:
+                yield db
+
+
 COLUMNS = ("project", "key", "at", "ms", "deadline", "outcome", "reason", "commissioning", "slotMs")
 
 
@@ -516,8 +555,8 @@ def read(projects_dir, project, since, until=None, *, quiet=False):
     ``incomplete``: the intervals of the period in which requests may be missing, as ``start``, ``end`` and a reason
     of ``GAPS``. Empty is the only case in which the rows are all requests of the period. ``known``: the project has
     a note at all, in the period or outside it. A note that cannot be used is left out and its minute named as one in
-    which a request is missing; the others are given. ``quiet``: for a reader that may leave no trace. What was handed over
-    is written as always, by the server's own thread; a file with nothing to write is not opened for writing."""
+    which a request is missing; the others are given. ``quiet``: for a reader that may leave no trace (``_look``). What was
+    handed over is written as always, by the server's own thread; a file with nothing to write is not opened for writing."""
     path = store_path(projects_dir)
     # In this order: what is over by ``ready`` is in the queue, the marks or the file; what leaves the marks is in the file.
     ready = settled(path)
@@ -526,7 +565,7 @@ def read(projects_dir, project, since, until=None, *, quiet=False):
     gaps = RECORDER.missing(path, project)
     rows, known = [], False
     if path.is_file():
-        with closing(sqlite3.connect(path, timeout=5)) as db:
+        with _look(path, quiet) as db:
             db.execute("pragma query_only=on")
             db.text_factory = lambda text: text.decode("utf-8", "replace")
             if db.execute("pragma user_version").fetchone()[0] != FORMAT:

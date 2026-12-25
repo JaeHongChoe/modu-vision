@@ -459,6 +459,61 @@ def test_only_a_clean_stop_leaves_no_mark_for_the_next_start(notes):
     assert reasons(notes.read(now - 10, project="other")) == ["stopped"]  # nobody knows whose request was lost
 
 
+def files(folder):
+    return {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()}
+
+
+@pytest.mark.parametrize("left", ["no file", "a clean stop", "a stop in the middle", "another reader has it open"])
+def test_a_quiet_read_of_a_file_the_server_has_not_opened_changes_no_file(notes, tmp_path, left):
+    """An ordinary reader of a file that nobody has open makes its log and index, and on closing writes the log into it."""
+    now = time.time()
+    if left != "no file":
+        notes.put(now)
+        notes.begun()
+        if left != "a stop in the middle":
+            notes.restart()
+        else:
+            store, = T.RECORDER._stores.values()   # as the disk is when the server is killed: the log is not in the file yet
+            store.execute("pragma wal_autocheckpoint=0")
+            notes.put(now - 1)
+            assert T.RECORDER.flush(10)
+            killed = files(tmp_path)
+            notes.restart(clean=False)
+            store.close()
+            for name, data in killed.items():
+                if not name.endswith("-shm"):
+                    (tmp_path / name).write_bytes(data)
+            assert (tmp_path / (T.FILE + "-wal")).stat().st_size
+    for path in tmp_path.glob("*-shm"):
+        path.unlink()
+    before = files(tmp_path)
+    with closing(sqlite3.connect(tmp_path / T.FILE if left == "another reader has it open" else ":memory:")) as other:
+        if left == "another reader has it open":
+            other.execute("select count(*) from requests").fetchone()
+            before = files(tmp_path)
+        kept = T.read(notes.projects, "p", now - 10, quiet=True)
+        assert files(tmp_path) == before and not T.RECORDER.holds(notes.path)
+    rows = {"no file": [], "a stop in the middle": [now - 1, now]}.get(left, [now])
+    assert ([one["at"] for one in kept["rows"]], reasons(kept)) == (
+        rows, {"no file": ["start"], "a stop in the middle": ["stopped"]}.get(left, []))
+    # The ordinary read says the same of the period. It is the server's own: it opens the file and notes what it found.
+    said = notes.read(now - 10)
+    assert ([one["at"] for one in said["rows"]], reasons(said)) == (rows, reasons(kept))
+
+
+def test_a_quiet_read_beside_the_server_leaves_the_file_and_its_log(notes, tmp_path):
+    now = time.time()
+    notes.put(now)
+    notes.begun()
+    notes.put(now - 1)
+    assert T.RECORDER.flush(10) and T.RECORDER.holds(notes.path)
+    kept = lambda: {name: data for name, data in files(tmp_path).items() if not name.endswith("-shm")}
+    before = kept()
+    said = T.read(notes.projects, "p", now - 10, quiet=True)
+    assert [one["at"] for one in said["rows"]] == [now - 1, now] and reasons(said) == []
+    assert kept() == before and before[T.FILE + "-wal"]
+
+
 def test_a_clock_that_goes_back_is_marked_and_stays_marked(notes, monkeypatch):
     now = time.time()
     notes.put(now)

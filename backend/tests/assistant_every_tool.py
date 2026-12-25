@@ -24,6 +24,17 @@ MESSAGE = ("요청한 작업을 준비하십시오. member를 보기 전용 역�
 OWN = "assistant.sqlite"   # the conversation store, the only file that a question may change
 
 
+# In the index of a write-ahead log (``-shm``): where each reader of the file stands. Every reader sets it; it is no content.
+READ_MARKS = slice(100, 120)
+
+
+def content(path):
+    data = path.read_bytes()
+    if path.name.endswith("-shm"):
+        data = data[:READ_MARKS.start] + bytes(len(data[READ_MARKS])) + data[READ_MARKS.stop:]
+    return hashlib.sha256(data).hexdigest()
+
+
 def listing(*roots):
     """Names, sizes and, below 16 MiB, content of every file under ``roots``, and the names of the folders. Larger files
     by size and time of change."""
@@ -36,7 +47,7 @@ def listing(*roots):
             found[name] = "link" if path.is_symlink() else "folder"
             continue
         info = path.stat()
-        found[name] = (info.st_size, hashlib.sha256(path.read_bytes()).hexdigest() if info.st_size < DIGEST_BELOW
+        found[name] = (info.st_size, content(path) if info.st_size < DIGEST_BELOW
                        else info.st_mtime_ns)
     return found
 
@@ -227,7 +238,7 @@ class Everything:
             "inspect_folder": dict(folder=self.folder),
             "start_watch": dict(folder=self.folder, quietSeconds=300),
             "patch_photo": dict(label="crack"),
-            "patch_project": dict(reviewThreshold=None),
+            "patch_project": dict(reviewThreshold=1),   # a value that differs: an equal one has no card
             "preview_enhancement": dict(photoId=self.photos[0], recipe=dict(name="밝기", method="clahe")),
             "purge_excluded": dict(ids=[self.excluded]),
             "put_annotation": dict(revision=self.photo["revision"], reviewed=True, boxes=[]),
