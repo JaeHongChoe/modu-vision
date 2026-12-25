@@ -70,6 +70,26 @@ def test_commissioning_requests_stay_out_of_production(team, tmp_path):
     assert {closed.json()["decisionId"], trial.json()["decisionId"]} <= set(kept)
 
 
+def test_commissioning_records_are_bounded_and_late_requests_never_push_out_a_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(line_commissioning, "KEEP_RUNS", 3)
+    monkeypatch.setattr(line_commissioning, "KEEP_CLOSED", 2)
+    with decision_records.connection(tmp_path) as db:
+        def add(ident, reason=None):
+            line_commissioning.record(db, dict(decisionId=ident, time="2026-01-01T00:00:00", reasons=[reason] if reason else []), RUN)
+
+        for i in range(3):
+            add(f"run-{i}")
+        for i in range(9):
+            add(f"late-{i}", line_commissioning.CLOSED_REASON)
+        kept = lambda: [row[0] for row in db.execute("select id from mes.commissioning_decisions order by rowid")]
+        assert kept() == ["run-0", "run-1", "run-2", "late-7", "late-8"]
+        add("run-3", "low_confidence")
+        assert kept() == ["run-1", "run-2", "late-7", "late-8", "run-3"]
+        plan = str(db.execute(f"explain query plan select rowid from mes.commissioning_decisions where {line_commissioning._CLOSED}=1 "
+                              "order by rowid desc limit -1 offset 2").fetchall())
+        assert "commissioning_kind" in plan and "TEMP B-TREE" not in plan   # one more record does not sort them all
+
+
 def test_window_expires_and_is_bound_to_one_run_and_key(tmp_path):
     with decision_records.connection(tmp_path) as db:
         assert line_commissioning.change(db, "k", "검사 라인", RUN, 60, now=1000)["expiresAt"] == 1060

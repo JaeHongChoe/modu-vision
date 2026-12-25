@@ -9,6 +9,7 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
+import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
@@ -423,6 +424,7 @@ function Run({
               </Button>
             </div>
           )}
+          {run.watch?.copyTo && <CopyFolderHold projectId={project.id} folder={run.watch.copyTo} />}
           {/* 감시의 상태와 정지 단추는 ‘확인 시작’ 아래에 선다. 멈추면 이 카드가 없어져도 위의 단추는 움직이지 않는다. */}
           {run.watch &&
             active &&

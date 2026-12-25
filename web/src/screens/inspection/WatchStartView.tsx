@@ -36,6 +36,7 @@ import { StartingRegion } from './InspectionRegionNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { gateForbids } from '../../domain/nextStep';
+import { CopyFolderHold } from './CopyFolderHold';
 import { outputFolderLabel } from './folderNames';
 import { watchSettings } from './watchSettings';
 
@@ -333,6 +334,7 @@ export function WatchStartView({ project }: { project: Project }) {
                   <span className="hint">
                     {sorting ? L.watch.categoryFolders : L.watch.sortHint}
                   </span>
+                  {sorted && <CopyFolderHold projectId={project.id} folder={sorted} />}
                 </div>
               )}
             </Card>

@@ -377,15 +377,10 @@ def _state(evidence):
     return evidence.state if isinstance(evidence, Evidence) and evidence.state in EVIDENCE_FROM else "source_not_known"
 
 
-def _observed_rows(rows):
-    """The rows ``field_evidence.summarize`` links into parts. An automatic reject nobody confirmed is not one."""
-    return [row for row in rows if row["fieldAssignment"]["stream"] != field_evidence.REJECTED_STREAM
-            or field_evidence.confirmed(row)]
-
-
 def confirmed_defects(rows):
-    """(decision, part) of every photo a person confirmed as defective. ``rows``: ``field_evidence.assignments``."""
-    rows = _observed_rows(rows)
+    """(decision, part) of every photo a person confirmed as defective. ``rows``: ``field_evidence.assignments``, all of
+    them: an automatic reject nobody confirmed counts nothing, and still shows the gate which photos are of one part."""
+    rows = list(rows)
     part = field_evidence.unified_bundles(rows)
     return [(row["decisionId"], part[row["fieldAssignment"]["bundle"]]) for row in rows
             if field_evidence.confirmed(row) and row["humanVerdict"] == "NG"]
@@ -405,16 +400,15 @@ def settled(rows):
     the parts it would count, had every settled one been a caught defect, are the parts that can enter a rate.
     ``rows``: ``field_evidence.assignments``."""
     rows = list(rows)
-    observed_rows = _observed_rows(rows)
 
     def caught(changed):
         return field_evidence.summarize(changed)["caught"]
 
     def finished(row):
         return bool(row.get("overrideHistory") and row.get("humanVerdict"))
-    all_caught = [_as_catch(row) if finished(row) else row for row in observed_rows]
+    all_caught = [_as_catch(row) if finished(row) else row for row in rows]
     parts = caught(all_caught)
-    defects = caught(_as_catch(row) if finished(row) and row["humanVerdict"] == "NG" else row for row in observed_rows)
+    defects = caught(_as_catch(row) if finished(row) and row["humanVerdict"] == "NG" else row for row in rows)
 
     def rejected(row):
         return (row["fieldAssignment"]["stream"] == field_evidence.REJECTED_STREAM and not finished(row)

@@ -7,6 +7,7 @@ describe('관리 요약의 할 일', () => {
   it('확인할 프로젝트가 하나면 그 일을 하는 칸으로 갑니다', () => {
     const go = alertLinks(one);
     expect(go.notices('중지')).toEqual({ text: '중지', to: '/p/p1/operate#op-notices' });
+    expect(go.folders('복사 폴더')).toEqual({ text: '복사 폴더', to: '/admin/folders' });
     expect(go.inputs('멈춤')).toEqual({ text: '멈춤', to: '/p/p1/operate#op-status' });
     expect(go.mail('메일')).toEqual({
       text: '메일',
@@ -31,6 +32,10 @@ describe('관리 요약의 할 일', () => {
       { ...one, unavailableProjects: [{ id: 'p3', name: '미확인' }] },
     ])
       expect(alertLinks(alerts).notices('중지')).toEqual({ text: '중지', choose: true });
+    expect(alertLinks(two).folders('복사 폴더')).toEqual({
+      text: '복사 폴더',
+      to: '/admin/folders',
+    });
     expect(alertLinks({ projectsWithIssues: 1 }).notices('중지')).toBe('중지');
   });
 

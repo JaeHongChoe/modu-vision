@@ -14,7 +14,7 @@ if __name__ == "__main__":  # Installed Windows entry point runs with -I.
 
 import commission_io as io
 from commission_io import CheckFailed
-from modu_line import Client
+from modu_line import PASS_WITHHELD, Client
 from commission_report import Report, RESULTS, digest
 import doctor
 import line_platform
@@ -59,9 +59,7 @@ def triggered(camera):
 
 
 def free_running(camera):
-    keys = ["camera"] + (["code_camera"] if "code_camera" in camera else [])
-    return any(camera[key].get("trigger", "hardware" if camera[key]["kind"] == "genicam" else "free") == "free"
-               for key in keys)
+    return len(triggered(camera)) < len(camera_keys(camera))
 
 
 def prompt(seq, expected):
@@ -152,8 +150,8 @@ class Run:
             await self.verify_camera_clock()
 
     async def verify_camera_clock(self):
-        """After a collector start a triggered camera's first frames are rechecks until its clock is verified
-        (camera_clock_unverified). Trigger cycles with whatever part is in place verify it before any trial.
+        """After a collector start, and after a part without a photo, a triggered camera's first frames are rechecks
+        until its clock is verified (camera_clock_unverified). Trigger cycles with whatever part is in place verify it before any trial.
         They run only in commissioning mode, so their results reach only the commissioning topic."""
         keys = triggered(self.ctx.camera)
         if not keys:
@@ -177,9 +175,9 @@ class Run:
             await self.idle()
             await self.trigger(seq, 1)
             frame = await self.wait(lambda s: s.trigger == seq and s.words[:2] == [seq, 0], cfg.deadline + 1)
-            if any(frame.words[5:]):
+            if any(frame.words[5:13]):
                 # A cycle whose photo the server judged: it must also stay off the production topic.
-                self.clock_decisions.add("".join(f"{word:04x}" for word in frame.words[5:]))
+                self.clock_decisions.add("".join(f"{word:04x}" for word in frame.words[5:13]))
             await self.idle()
         raise CheckFailed(f"트리거 {CLOCK_CYCLES}회 뒤에도 카메라 시각을 확인하지 못했습니다. 카메라 타임스탬프 설정과 "
                           "카메라와 PC 사이의 네트워크 지연을 확인하십시오.")
@@ -232,6 +230,17 @@ class Run:
                               f"게이트웨이 {info.get('lastResult')} / {info.get('lastError')}")
         return info
 
+    async def received(self, seq):
+        """What the PLC program says it took for this trigger: only then does the result count as delivered."""
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            info = self.health()
+            if info.get("lastPart") == seq and info.get("lastReceived") is not None:
+                self.report.program(info.get("plcProgram"))
+                return info["lastReceived"]
+            await asyncio.sleep(.05)
+        return "unknown"
+
     async def enter_commissioning(self):
         """Restart the gateway into commissioning mode for this run and confirm it."""
         instance = self.health().get("instance")
@@ -280,10 +289,15 @@ class Run:
                                 self.ctx.config.deadline + 1)
         duration = elapsed(start)
         w = frame.words
-        decision = "".join(f"{word:04x}" for word in w[5:])
+        decision = "".join(f"{word:04x}" for word in w[5:13])
         actual = VERDICTS.get(w[2], "알 수 없음")
+        # No camera shows for which trigger it made a photo, so no part is passed: a good part is a recheck
+        # with that reason, here as in production.
+        held = expected == "합격"
+        if held:
+            expected = "재검"
         detail = f"{actual} · {words(w)}"
-        if (w[4] or actual != expected or not any(w[5:]) or w[5:] == before.words[5:]
+        if (w[4] or actual != expected or not any(w[5:13]) or w[5:13] == before.words[5:13]
                 or decision in self.seen or duration > self.ctx.config.deadline * 1000):
             step.finish(detail, duration, "fail")
             raise CheckFailed("판정, 결정 ID 또는 응답 시간을 확인하십시오.")
@@ -296,7 +310,18 @@ class Run:
             raise
         if info.get("codeUnreadable") is not unreadable:
             raise CheckFailed("판독 실패 사유가 시험 조건과 다릅니다.")
-        step.finish(f"{detail} · 결정 ID와 결과·오류 워드 일치 · {model_text(info)}", duration)
+        if held:
+            if (info.get("lastReasons") or [None])[0] not in PASS_WITHHELD:
+                step.finish(detail, duration, "fail")
+                raise CheckFailed("모델이 합격으로 판정한 재검이 아닙니다. 첫 사유가 capture_unproven 또는 line_pass_not_released여야 합니다.")
+            detail += " · 이 버전은 합격을 내보내지 않으므로 합격 대신 재검"
+        received = await self.received(seq)
+        if received != w[2]:
+            step.finish(f"{detail} · 받은 결과 {'미확인' if received == 'unknown' else received}", duration, "fail")
+            raise CheckFailed("게이트웨이가 PLC의 결과 수신 확인(단계 3과 받은 결과)을 받지 못했습니다." if received == "unknown" else
+                              f"PLC 프로그램이 받은 결과({received})가 게이트웨이가 보낸 결과({w[2]})와 다릅니다. 결과를 "
+                              "배출기에 넘기는 변수와 배선을 확인하십시오.")
+        step.finish(f"{detail} · 결정 ID와 결과·오류 워드 일치 · 받은 결과 {received} · {model_text(info)}", duration)
         await self.idle()
         if self.observer:
             report.active = report.mqtt
@@ -376,6 +401,10 @@ class Run:
         await self.resume_camera()
         await self.interrupt(n + 2, True)
         r.active = r.code
+        # The part of the restart trial was never photographed. The collector does not take the next photo for the
+        # next part's, opens the camera again and starts its clock check over.
+        await self.idle()
+        await self.verify_camera_clock()
         await self.inspect(n + 3, r.code, "재검", unreadable=True)
         if self.observer:
             leaked = self.observer.leaked(self.seen | self.clock_decisions)

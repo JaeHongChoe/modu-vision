@@ -30,17 +30,21 @@ import json
 import logging
 import os
 import sqlite3
+import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
+from backend.engine import model_files
+
 from . import (
     designation, drift_watch, field_evidence, inspection_region, model_binding, record_recovery, store, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
+from .original_input import INPUT_GUIDANCE
 from .errors import ApiV2Error
 
 BASIS_UNKNOWN = "pass_basis_unknown"   # the record does not keep what it was judged by
@@ -79,6 +83,9 @@ class Condition:
     asked_of: frozenset                 # of ``(source, by)``
     ask: Callable                       # ``(stops, given) -> reason code or None``
     to_line: bool = False               # also of a pass a person gave a line record, when the line itself asks for it
+    # Can its answer change for every pass of a model or of the project at once? Then a round of the loop asks it
+    # (``ended_together``). None: nobody has said, and the test of ``REASONS`` fails.
+    every: bool | None = None
 
 # The heading of a file made while the settings cannot be read, whatever its rows say.
 HEADING_UNREAD = HEADING + " (프로젝트 설정을 읽지 못해 이 파일의 합격을 모두 재검으로 표시했습니다)"
@@ -163,17 +170,24 @@ def shown(code, assignment=None):
     return dict(code=code, message=SINCE.get(code) or reason_message(code, assignment)) if code else None
 
 
+def with_models(project):
+    """The server's own rounds know a project by its folder alone (``carried.follow_up``). The models lie in it, and a
+    condition that could not find them would hold every pass of the model."""
+    return project if not project or project.get("models_dir") else dict(
+        project, models_dir=str(Path(project["project_dir"]) / "models"))
+
+
 class Stops:
     """The question asked of many passes at one moment: ``state`` is the project's catalogue state, ``ledger`` a
-    connection that has the decision ledger attached (``mes``). What depends on the project alone is read once."""
+    connection that has the decision ledger attached (``mes``). What depends on the project alone is read once.
 
-    def __init__(self, project, state, ledger):
-        # The server's own rounds know a project by its folder alone (``carried.follow_up``). The models lie in it, and
-        # a condition that could not find them would hold every pass of the model.
-        self.project = project if not project or project.get("models_dir") else dict(
-            project, models_dir=str(Path(project["project_dir"]) / "models"))
+    ``standing``: of each kind of pass of a photo that nothing held, one, without what is its own (``ended_together``).
+    ``kept``: see ``evidence``."""
+
+    def __init__(self, project, state, ledger, *, kept=None):
+        self.project = with_models(project)
         self.state, self.ledger = state, ledger
-        self._known = {}
+        self._known, self.standing, self._kept_evidence = {}, {}, kept
 
     @property
     def unread(self):
@@ -244,9 +258,13 @@ class Stops:
 
     def _first(self, given, to_line=False):
         """The first condition that objects."""
-        return next((found for condition in CONDITIONS
-                     if ((given.source, given.by) in condition.asked_of or to_line and condition.to_line and given.by == PERSON)
-                     and (found := condition.ask(self, given))), None)
+        found = next((found for condition in CONDITIONS
+                      if ((given.source, given.by) in condition.asked_of or to_line and condition.to_line and given.by == PERSON)
+                      and (found := condition.ask(self, given))), None)
+        if found is None and given.source == PHOTO:
+            kind = given.by, given.model if given.by == OWN else None, given.config and json.dumps(given.config, sort_keys=True)
+            self.standing.setdefault(kind, replace(given, photo=("", 0), pixels=None))
+        return found
 
     def _asked(self, question, *facts):
         try:
@@ -255,10 +273,39 @@ class Stops:
             logging.exception("Whether a stored pass can be handed out now could not be read")
             return UNREADABLE   # "cannot tell" is never "nothing in the way"
 
+    def rests(self):
+        """What the answers given so far rest on and no lock keeps as it was: the settings, which could be read, and the files
+        of the operating model where one of the passes asked for them (``MODEL_FILES``). The question that is returned is asked
+        ONCE MORE FOR ALL OF THEM right before a file of theirs becomes visible (``live_copies.may_appear``): None, or the
+        reason why none of them can be handed out by these answers any more. It uses no connection and takes no lock, because
+        the thread that asks it is not the one that holds them."""
+        project, active, noted = self.project, (self.state or {}).get("activeModelId"), self._known.get(MODEL_FILES)
+
+        def changed():
+            if not settings_read(project):
+                return UNREADABLE
+            return model_binding.REASON if noted and not model_binding.matches(project, active, noted) else None
+
+        return lambda: self._asked(changed)
+
     def once(self, key, read):
         if key not in self._known:
             self._known[key] = read()
         return self._known[key]
+
+    def evidence(self, model, what, read):
+        """What the results and the inputs of a model say. Whoever is given an answer has them read. A round of the loop asks
+        the same every minute: it keeps the answer (``kept``) for as long as nothing changes that it is read from."""
+        if self._kept_evidence is None:
+            return read()
+        source = self.once(("read from", model), lambda: _read_from(self, model))
+        kept = self._kept_evidence.get((model, what))
+        if source is not None and kept and kept[0] == source:
+            return kept[1]
+        found = read()
+        if source is not None and _read_from(self, model) == source:
+            self._kept_evidence[model, what] = source, found
+        return found
 
     def _kept(self, run, pid):
         from . import inspection
@@ -274,6 +321,47 @@ class Stops:
                 return None, None
             kept = (inspection.carry.read(db, pid) or {}).get("pixels")
             return basis(inspection.photo_recipe(db, spec, pid), json.loads(row[0])), kept
+
+
+def _read_from(stops, model):
+    """Everything that ``Stops.evidence`` is read from, as one value: the settings, the record of the job, and each file of the
+    model, of the inputs it was trained and evaluated with. None: a file is so new that a change of it could go unseen."""
+    from . import notice_follow
+
+    directory, root = store.v2_dir(stops.project), Path(stops.project["models_dir"]) / model
+    with closing(sqlite3.connect((directory / "catalog.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        row = db.execute("select body from jobs where id=?", (model,)).fetchone()
+    entry = json.loads(row[0]) if row else {}
+    files = []
+    for folder, folders, names in os.walk(root):
+        if Path(folder) == root:
+            folders[:] = [name for name in folders if name not in model_files.OUTPUT_FOLDERS]
+        files += [Path(folder) / name for name in names]
+    digests = {entry.get("manifestDigest"), *(item.get("manifestDigest") for item in entry.get("evaluations") or () if isinstance(item, dict))}
+    files += [directory / "manifests" / digest / "manifest.json" for digest in digests if isinstance(digest, str)]
+    if stops.project.get("task") == "anomaly":
+        files += (directory / "family-inputs").glob("*/photos.json")
+    stamps, now = [], time.time_ns()
+    for path in sorted(files):
+        try:
+            info = path.stat(follow_symlinks=False)
+        except OSError:
+            stamps.append((str(path), None))
+            continue
+        if info.st_ctime_ns >= now - model_files.SETTLED_NS:
+            return None
+        stamps.append((str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return row and row[0], notice_follow.settings_mark(directory, stops.ledger), tuple(stamps)
+
+
+def ended_together(stops, standing):
+    """``(condition, reason)`` of whatever keeps every pass of a kind that stood (``Stops.standing``) from being one now.
+
+    It asks the functions that the exits ask, at this moment, and keeps no list of what they read: a condition is asked here
+    because it says ``every``. What a further condition can end at once is so seen without a change here."""
+    return tuple(sorted({(condition.name, found) for given in standing.values() for condition in CONDITIONS
+                         if condition.every and (given.source, given.by) in condition.asked_of
+                         and (found := stops._asked(condition.ask, stops, given))}))
 
 
 def _second_person(stops, given):
@@ -438,15 +526,15 @@ def _being_written(stops, given):
 
 def _stored_evaluation(stops, given):
     def held():
-        facts = designation.stored_pass_facts(stops.project, stops.state, given.model)
+        facts = stops.evidence(given.model, "evaluation", lambda: designation.stored_pass_facts(stops.project, stops.state, given.model))
         return "pass_candidate_held" if designation.pass_criterion(stops.state, given.model, facts)["rule"] == "held" else None
 
     return stops.once(("evaluation", given.model), held)
 
 
 def _region_evaluated(stops, given):
-    return stops.once(("region", given.model), lambda: inspection_region.CHANGED_REASON if inspection_region.held(
-        stops.project, given.model, stops.state) else None)
+    return stops.once(("region", given.model), lambda: inspection_region.CHANGED_REASON if stops.evidence(
+        given.model, "region", lambda: inspection_region.held(stops.project, given.model, stops.state)) else None)
 
 
 def _field(stops, given):
@@ -456,7 +544,8 @@ def _field(stops, given):
 
     def closed():
         config = dict(field_evidence.current_controls(given.config, stops.state, enforce_designation=True),
-                      inputsKnown=field_evidence.excluded_inputs(stops.project, given.model)[2])
+                      inputsKnown=stops.evidence(given.model, "inputs",
+                                                 lambda: field_evidence.excluded_inputs(stops.project, given.model)[2]))
         gate = field_evidence.permission(config, field_evidence.read(stops.ledger, config["key"]))
         if gate["reviewAllNormal"]:
             return gate["reason"] if gate["reason"] in MESSAGES else "pass_candidate_held"
@@ -496,27 +585,68 @@ def _of(*sources, by):
 
 # Asked in this order; the first that objects names the reason. ``basis`` stands before everything that reads ``judged``.
 CONDITIONS = (
-    Condition("not_repeated", _of(LINE, PHOTO, by=(REPEATED,)), _repeated),
-    Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person),
-    Condition("capture", _of(LINE, by=(OWN, PERSON)), _capture),
-    Condition("refused", _of(LINE, by=(OWN, PERSON)), _refused),
-    Condition("inspection_there", _of(PHOTO, by=(OWN, PERSON)), _inspection_there),
-    Condition("ledger_agrees", _of(PHOTO, by=(OWN, PERSON)), _ledger_agrees),
-    Condition("unlinked_reject", _of(LINE, PHOTO, by=(OWN, PERSON)), _unlinked_reject),
-    Condition("basis", _of(PHOTO, by=(OWN,)), _basis),
-    Condition("settings", _of(PHOTO, by=(OWN,)), _settings),
-    Condition("inspection_region", _of(LINE, PHOTO, by=(OWN,)), _region),
-    Condition("line_basis", _of(LINE, by=(OWN,)), _line_basis, to_line=True),   # after the hidden region: that says more
+    Condition("not_repeated", _of(LINE, PHOTO, by=(REPEATED,)), _repeated, every=False),
+    # The setting that asks for a second person is one of the settings, which a round compares.
+    Condition("second_person", _of(PHOTO, by=(PERSON,)), _second_person, every=False),
+    Condition("capture", _of(LINE, by=(OWN, PERSON)), _capture, every=False),
+    Condition("refused", _of(LINE, by=(OWN, PERSON)), _refused, every=False),
+    Condition("inspection_there", _of(PHOTO, by=(OWN, PERSON)), _inspection_there, every=False),
+    Condition("ledger_agrees", _of(PHOTO, by=(OWN, PERSON)), _ledger_agrees, every=False),
+    Condition("unlinked_reject", _of(LINE, PHOTO, by=(OWN, PERSON)), _unlinked_reject, every=True),
+    Condition("basis", _of(PHOTO, by=(OWN,)), _basis, every=False),
+    Condition("settings", _of(PHOTO, by=(OWN,)), _settings, every=True),
+    Condition("inspection_region", _of(LINE, PHOTO, by=(OWN,)), _region, every=True),
+    # After the hidden region: that says more.
+    Condition("line_basis", _of(LINE, by=(OWN,)), _line_basis, to_line=True, every=True),
     # After ``line_basis``, which names another operating model or a changed criterion first.
-    Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files, to_line=True),
-    Condition("line", _of(LINE, by=(OWN,)), _line),   # before the hold: it names a confirmed miss, for one
-    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True),
-    Condition("being_written", _of(LINE, by=(OWN,)), _being_written, to_line=True),
-    Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation),
-    Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated),
-    Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field),
-    Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected),
+    Condition(MODEL_FILES, _of(LINE, PHOTO, by=(OWN,)), _model_files, to_line=True, every=True),
+    Condition("line", _of(LINE, by=(OWN,)), _line, every=True),   # before the hold: it names a confirmed miss, for one
+    Condition("change_watch", _of(LINE, PHOTO, by=(OWN,)), _change_watch, to_line=True, every=True),
+    Condition("being_written", _of(LINE, by=(OWN,)), _being_written, to_line=True, every=True),
+    Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation, every=True),
+    Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated, every=True),
+    Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field, every=True),
+    Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected, every=False),
 )
+
+# EVERY REASON BY WHICH AN EXIT CAN SAY RE-CHECK, and of what it says it. When a pass ends its file has to leave the pass
+# folder. What ends one record is followed by whoever writes it (``live_copies.take_back``). What ends EVERY pass of a model or
+# of the project is asked in each round of the loop (``live_copies._rests_on``), and each such reason has a case in
+# ``test_every_shared_reason_ends_in_a_round_2026_12_25.py``. A reason that is not here fails a test there.
+# TWO LIMITS, both in ``docs/manual/limits.md``. Settings that are LOST end every pass in the second round, not in the next one:
+# one busy moment ends nothing (``settings_round``), so up to about 125 s. What ends the passes of ONE INSPECTION is not asked in
+# each round, because that would open every inspection: its files leave with the comparison of all of them in its turn.
+EVERY = "every pass of a model or of the project"
+INSPECTION = "every pass of one inspection"
+RECORD = "one record"
+ANSWER = "one answer to a line, which has no file"
+REASONS = {
+    **dict.fromkeys((
+        # the settings: what the photo was judged by, and who has to confirm it
+        "normal_label_required", "normal_label_changed", "pass_rule_changed", "model_not_designated", SECOND_PERSON, UNREADABLE,
+        inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON,
+        field_evidence.DRIFT_HOLD, field_evidence.REENTRY_REASON,
+        model_binding.REASON, model_binding.UNCONFIRMED,                        # the files of the operating model
+        "pass_candidate_held",                                                 # its stored evaluation
+        *field_evidence.MODEL_STOPS, "miss_bound_exceeded", "unverifiable_inputs",   # what was found in the field since
+        record_recovery.UNLINKED), EVERY),
+    **dict.fromkeys((record_recovery.UNAVAILABLE, record_recovery.BEHIND), INSPECTION),
+    **dict.fromkeys((verdicts.CAPTURE_UNPROVEN, "stop_unconfirmed", "line_pass_not_released", "not_delivered", "no_photo", "photo_incomplete",
+                     "unsupported_format", "derived_image", "synthetic", "invalid_request_key", "answer_unconfirmed",
+                     "same_photo_other_part"), ANSWER),
+    **dict.fromkeys((
+        BASIS_UNKNOWN, UNMATCHED, NOT_CARRIED, verdicts.CONFLICT, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
+        "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
+        "region_defect", "unverified_source", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
+        # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
+        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "anomaly_review_band",
+        "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
+        "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
+        "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
+        "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
+        "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
+        "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),
+}
 
 
 def picture(path):

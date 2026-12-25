@@ -47,7 +47,7 @@ import { canTrain, nextStep, opensTrial, orderTrainingAlerts } from '../domain/r
 import { startJoin } from '../messages.sfStart';
 import { seesNoProject } from '../domain/startJoin';
 import { common, start as M } from '../messages';
-import { operation as O } from '../messages.operation';
+import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
 import { matchingProjects, resumeRows } from '../domain/resumeRows';
@@ -69,6 +69,7 @@ const MAIN: TaskKind[] = ['goodbad', 'location', 'segmentation'];
 /** "실험용 검사 유형" 접힘 안의 실험용 유형 (docs/STATUS.md의 실험용) */
 const MORE: TaskKind[] = ['reading', 'enhancement', 'anomaly'];
 const RECENT_SHOWN = 5;
+const copyHold = overview.copyHold;
 
 function focusCreateHeading(heading: HTMLElement | null) {
   heading?.focus({ preventScroll: true });
@@ -182,6 +183,14 @@ export function StartScreen() {
           <strong className="note-line">{name}</strong>
           {calibration.short}
           <Link to={operatePath(projectId)}>{calibration.statusLink}</Link>
+        </p>
+      ))}
+      {queue.copyHolds.map(({ projectId, name, reason }) => (
+        <p className="held-note" key={projectId} role="status">
+          <Pill tone="warn">{copyHold.tag}</Pill>
+          <strong className="note-line">{name}</strong>
+          {copyHold.reason[reason]}
+          <Link to={`${operatePath(projectId)}#op-notices`}>{copyHold.openStatus}</Link>
         </p>
       ))}
       {queue.trainingDevice && <DeviceProblemNote device={queue.trainingDevice} />}
