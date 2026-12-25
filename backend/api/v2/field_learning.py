@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from . import (decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, receiving, response_models,
-               routes, store)
+               routes, store, verdicts)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -227,6 +227,9 @@ def record(project, did, expected=None, *, require_revision=False):
     if not row:
         raise ApiV2Error(404,"unknown_decision","판정 기록을 찾을 수 없습니다.")
     d=json.loads(row[0])
+    if verdicts.capture_unproven(d):
+        raise ApiV2Error(409, verdicts.CAPTURE_UNPROVEN,
+                         "사진이 해당 부품의 것임을 확인할 수 없어 학습이나 평가에 사용할 수 없습니다.")
     if d["source"] == "api":
         raise ApiV2Error(409,"original_unavailable","라인 API는 원본을 보관하지 않습니다.")
     decision_records.restore_sorting(d, store.v2_dir(project), {})

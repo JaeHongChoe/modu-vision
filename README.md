@@ -139,7 +139,7 @@ flowchart LR
 
 ## 라인 연결
 
-라인 PC에서 두 프로그램이 실행됩니다. **카메라 수집기**는 부품마다 사진 한 장을 받아 스풀 폴더에 두고, **PLC 게이트웨이**는 PLC와 통신하며 사진을 프로젝트별 라인 키로 서버에 보내고 결과를 PLC에 씁니다. 두 프로그램은 판정하지 않습니다. 합격은 지정한 운영 모델이 그 부품의 사진을 검사해 합격으로 판정했을 때만 PLC에 나갑니다.
+라인 PC에서 두 프로그램이 실행됩니다. **카메라 수집기**는 부품마다 사진 한 장을 받아 스풀 폴더에 두고, **PLC 게이트웨이**는 PLC와 통신하며 사진을 프로젝트별 라인 키로 서버에 보내고 결과를 PLC에 씁니다. 두 프로그램은 판정하지 않습니다. **이 버전은 PLC에 불합격과 재검만 내보냅니다.** 사진이 그 부품을 촬영한 것임을 증명하는 카메라 연결이 아직 없어 모델이 합격으로 판정한 부품도 재검입니다.
 
 ```mermaid
 flowchart LR
@@ -150,7 +150,7 @@ flowchart LR
   end
   PLC[PLC] <-->|트리거·판정 결과| GW
   GW -->|"사진 + 라인 키 (HTTPS)"| SRV["팀 서버: 운영 모델 판정"]
-  SRV -->|합격·불합격·재검| GW
+  SRV -->|불합격·재검| GW
   SRV --> BR["브라우저: 재검·기록·추이"]
 ```
 
@@ -158,7 +158,7 @@ flowchart LR
 | ------- | ------------------------------------------------------------------------------------------------ |
 | 라인 PC | Linux x86_64, glibc 2.34 이상, Python 3.13                                                       |
 | PLC     | Modbus TCP, OPC UA, MELSEC MC 3E, LS ELECTRIC XGT FEnet, EtherNet/IP(명시적 메시지와 암시적 I/O) |
-| 카메라  | GenICam(GigE Vision, USB3 Vision), RTSP, ONVIF(주소 조회), UVC                                   |
+| 카메라  | GenICam(GigE Vision, USB3 Vision), RTSP, ONVIF(주소 조회), UVC. 어느 방식도 라인에서 자동 합격하지 않음 |
 
 `integrations/`에는 수집기(`collector/`), 게이트웨이(`gateway/`)와 점검 명령, Python SDK(`python/`), .NET 8 클래스 라이브러리(`dotnet/`), C++ 예제(`cpp/`), 시뮬레이터 기반 시험(`tests/`)이 있습니다. 설치, 주소표, 점검 명령, 오류 코드는 [라인 연결 설명서](docs/manual/line-connection.md)와 [integrations/README.md](integrations/README.md)를 따릅니다. 위의 한계대로 실물 장비로 확인한 항목은 없으며, 현장에서 확인할 항목은 설명서의 9절에 있습니다.
 

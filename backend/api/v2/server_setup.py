@@ -297,6 +297,12 @@ class AlertsOverview(BaseModel):
     suspendedRejectProjects: int = 0
     blockedMailProjects: int = 0
     stoppedInputs: int = 0
+    # The notices of the operation page about copies, and about a project or an inspection that cannot be read.
+    copyFolders: list[str] = Field(default_factory=list, description="output folders into which nothing new is put until an "
+                                   "administrator has confirmed them or registered them again")
+    copyNotices: int = Field(0, description="copies that wait for a person or are not where they belong, and places that "
+                             "could not be compared")
+    stoppedProjects: int = Field(0, description="projects that could not be started, or with an inspection that cannot be read")
     projectsWithIssues: int = 0
     projectsChecked: int = 0
     affectedProjects: list[AlertProject] = Field(default_factory=list)
@@ -456,6 +462,9 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
         alerts.heldAlerts += issues.held
         alerts.heldNotices += issues.held_notices
         alerts.blockedMailProjects += int(issues.blocked_mail)
+        alerts.copyFolders = sorted({*alerts.copyFolders, *issues.copy_folders})
+        alerts.copyNotices += issues.copy_notices
+        alerts.stoppedProjects += int(issues.stopped)
         if stopped or any(issues) or {"designation_removed", "model_files_changed"} & set(current["storageIssues"]):
             alerts.affectedProjects.append(AlertProject(id=project["id"], name=project["name"]))
     if alerts.nextOffset is None:
@@ -502,6 +511,22 @@ class _ProjectAlerts(NamedTuple):
     held: int = 0
     reject_stopped: bool = False
     held_notices: int = 0
+    copy_folders: tuple[str, ...] = ()
+    copy_notices: int = 0
+    stopped: bool = False
+
+
+def _copy_notices(found):
+    """What the notice about copies on the operation page (``PassCopyIssues``) asks for: the folders that only an
+    administrator can confirm or register again, and how much else is open there."""
+    if not found:
+        return (), 0
+    asked = found.get("notCompared") or dict(folders=[], inspections=0)
+    folders = tuple(item["folder"] for item in asked["folders"] if item["reason"] != "no_answer")
+    copies = sum(found.get(state, 0) for state in ("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere",
+                                                   "foreign", "replaced", "unlisted"))
+    return folders, (copies + len(asked["folders"]) - len(folders) + asked["inspections"]
+                     + bool(found.get("settingsUnreadSince")))
 
 
 def _unlisted_notices(folder):
@@ -524,11 +549,14 @@ def _unlisted_notices(folder):
 
 
 def _project_alerts(project, active_model: str | None) -> _ProjectAlerts:
-    from . import alert_mail, alert_retries, decision_records, operations_status, store
+    from . import alert_mail, alert_retries, decision_records, live_copies, operations_status, store, unstarted
 
     directory = store.v2_dir(project)
-    if not (directory / decision_records.FILE).is_file():
-        return _ProjectAlerts()
+    stopped = bool(unstarted.held(directory.parent) or unstarted.unreadable_inspections(project))
+    lost = unstarted.ledger_lost(project)
+    folders, copies = _copy_notices(live_copies.left_by_receipts(project) if lost else live_copies.issues(project))
+    if lost or not (directory / decision_records.FILE).is_file():
+        return _ProjectAlerts(copy_folders=folders, copy_notices=copies, stopped=stopped)
     with decision_records.connection(directory) as db:
         # An hourly or manual retry moves an alert between tables in one transaction.
         # Read both channels in one snapshot to avoid missing it or counting it twice.
@@ -544,4 +572,5 @@ def _project_alerts(project, active_model: str | None) -> _ProjectAlerts:
             held=0 if enabled else alert_retries.held_count(db),
             held_notices=decision_records.held_notices(db),
             reject_stopped=operations_status.active_reject_stop(db, active_model) is not None,
+            copy_folders=folders, copy_notices=copies, stopped=stopped,
         )

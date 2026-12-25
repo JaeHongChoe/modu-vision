@@ -198,7 +198,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_copy_folders_follow_2026_12_23.py' 'backend/tests/test_service_text_encoding.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_compare_readings.py' 'backend/tests/test_copy_notices_are_told_2026_12_25.py' 'backend/tests/test_crosscheck_line_server_2026_12_22.py' 'backend/tests/test_ended_basis_compares_at_once_2026_12_25.py' 'backend/tests/test_ended_copies_leave_first_2026_12_25.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py' 'backend/tests/test_evidence_outlook.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_field_tally_2026_12_24.py' 'backend/tests/test_last_question_before_a_copy_2026_12_25.py' 'backend/tests/test_line_capture_2026_12_22.py' 'backend/tests/test_line_capture_evidence.py' 'backend/tests/test_line_commissioning.py' 'backend/tests/test_no_project_waits_for_another_2026_12_25.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_photo_hold_gap_2026_12_22.py' 'backend/tests/test_polish_safety.py' 'backend/tests/test_queue_in_parts_2026_12_25.py' 'backend/tests/test_region_hidden.py' 'backend/tests/test_replaced_copy_2026_12_25.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true

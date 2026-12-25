@@ -255,6 +255,9 @@ class InspectionFolders(BaseModel):
     inputs: list[InspectionInput] = Field(default_factory=list)
     output: list[str]
     outputNames: dict[str, str] = Field(default_factory=dict)
+    outputHolds: dict[str, Literal["no_answer", "unconfirmed", "missing", "other"]] = Field(
+        default_factory=dict, description="Output folders into which nothing new is put now, and why. Left out while every "
+                                          "one takes copies.")
 
 
 class InspectionCopy(BaseModel):
