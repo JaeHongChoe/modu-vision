@@ -101,6 +101,10 @@ export const summary = {
     suspended: (n: number) => `운영 모델의 자동 불합격이 중지된 프로젝트 ${ko(n)}개`,
     blockedMail: (n: number) => `메일 중계 서버 설정 확인이 필요한 프로젝트 ${ko(n)}개`,
     stopped: (n: number) => `멈춘 검사 입력 ${ko(n)}곳`,
+    copyFolders: (n: number) => `관리자의 확인을 기다리는 판정별 복사 폴더 ${ko(n)}개`,
+    copyNotices: (n: number) => `확인이 필요한 합격 사본 ${ko(n)}건`,
+    stoppedProjects: (n: number) =>
+      `시작하지 못했거나 읽을 수 없는 검사가 있는 프로젝트 ${ko(n)}개`,
     projects: (n: number) => `확인이 필요한 프로젝트 ${ko(n)}개`,
     open: (name: string) => `${name} 운영 현황`,
     checkProjects: '프로젝트의 운영 상태를 확인하십시오.',
@@ -122,6 +126,7 @@ export const summary = {
       backup_overdue: '예정된 시간 안에 백업이 끝나지 않음',
       low_disk_space: '데이터 디스크 여유 공간 부족',
       designation_removed: '운영 모델 지정 해제',
+      model_files_changed: '운영 모델 파일 변경',
     } as Record<string, string>,
   },
   pretrained: {
@@ -334,6 +339,10 @@ export const backups = {
   restoreFailed: '복원 결과를 읽지 못했습니다. 서버의 복원 로그를 확인하고 원본과 대조하십시오.',
   restoreCounts: (projects: number, photos: number, models: number, decisions: number) =>
     `복원 당시 프로젝트 ${ko(projects)}개 · 사진 ${ko(photos)}장 · 모델 ${ko(models)}개 · 판정 ${ko(decisions)}건`,
+  linePhotosMissing: (project: string, n: number | null, decisions: readonly string[]) =>
+    n === null
+      ? `프로젝트 ${project} · 라인 사진의 보관 기록을 읽지 못해 빠진 사진이 있는지 확인하지 못했습니다. 서버의 로그를 확인하십시오.`
+      : `프로젝트 ${project} · 재검·불합격이거나 사람이 판정한 라인 기록 ${ko(n)}건의 보관한 사진이 없거나 검사 당시와 다릅니다. 부품을 직접 확인하십시오. 결정 번호 ${decisions.slice(0, 5).join(', ')}${n > 5 ? ` 외 ${ko(n - Math.min(5, decisions.length))}건` : ''}`,
   resetTitle: '복원 당시 제외된 항목',
   resetUnknown:
     '이 복원 기록에서는 제외 항목을 확인할 수 없습니다. 서버의 복원 출력과 연결 설정을 대조하십시오.',

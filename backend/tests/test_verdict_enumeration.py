@@ -960,7 +960,7 @@ GOOD, DEFECT = lambda who: ("good", who), lambda who: ("defect", who)  # noqa: E
     ((DEFECT("alice"), GOOD("bob")), "reject"), ((GOOD("bob"), DEFECT("alice")), "reject"),
     ((DEFECT("alice"), ("undo", "alice")), "review"), ((DEFECT("alice"), ("undo", "alice"), GOOD("bob")), "review"),
     ((DEFECT("alice"), GOOD("alice")), None), ((GOOD("alice"), ("undo", "alice")), None),
-    ((DEFECT("alice"), ("undo", "bob")), "reject"), ((GOOD("alice"), ("undo", "bob")), "review"),
+    ((DEFECT("alice"), ("undo", "bob")), "reject"), ((GOOD("alice"), ("undo", "bob")), "disputed"),
     ((DEFECT("alice"), GOOD("bob"), ("settle", MANAGER, "OK")), None),
     ((DEFECT("alice"), GOOD("bob"), ("settle", MANAGER, "NG")), "reject"),
 ])
@@ -1731,6 +1731,7 @@ def _line_records(project, monkeypatch, count):
     from backend.api.v2 import designation, field_evidence, model_manifests
     from backend.tests.test_api_v2 import png
     from backend.tests.test_field_evidence import config, seed_catches
+    from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
@@ -1744,10 +1745,14 @@ def _line_records(project, monkeypatch, count):
         digest = hashlib.sha256(data).hexdigest()
         item = dict(decisionId=f"line-{index}", source="api", project=project["id"], time="2026-12-10T00:00:00+00:00",
                     modelId="model", modelVersion=None, policyVersion=None, name=f"part-{index}.png", photoHash=digest,
+                    lineKey=dict(id="line", name="라인"),  # every answer has it; a record without it reads as a re-check
                     overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
-                    fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99)
+                    fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99,
+                    **judged_by(project, "model"))
         line_inference.record_line(project, item, data=data, normal_revision=state.get("normalRevision", 0),
-                                   rule_revision=state.get("passRuleRevision", 0))
+                                   rule_revision=state.get("passRuleRevision", 0),
+                                   region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,
+                                   answering=False)
         assert item["verdict"] == "합격", (item["reasons"], item.get("fieldAssignment"))
 
 
@@ -1762,14 +1767,25 @@ def _check_lines(clients, base, project, models):
     with decision_records.connection(store.v2_dir(project)) as db:
         for identifier, (model, path) in models.items():
             record = records[identifier]
-            assert (record["verdict"], record.get("humanVerdict")) == (model.item["verdict"], model.item.get("humanVerdict")), (path, record)
+            # A person rejected the same picture and the record is not settled again yet: no exit shows its pass.
+            against = model.contradicted and model.item["verdict"] == "합격" and record["verdict"] == "재검"
+            assert (record["verdict"], record.get("humanVerdict")) == (model.item["verdict"], model.item.get("humanVerdict")) or (
+                against and record["reasons"] == ["conflicting_decisions"]), (path, record)
             model.check(path)                                                                     # 1, 2
-            if record["verdict"] == "재검":
+            if record["verdict"] == "재검" and not against:
                 assert f"line/{identifier}" in queue, (path, record["reasons"])                   # 4
             # A resend as the line makes it: the same photo bytes and file name (``_line_records``).
             index = int(identifier.rsplit("-", 1)[1])
             answer = line_inference.current_answer(project, dict(decisionId=identifier, verdict="합격", reasons=["OK"]),
                                                    data=png(dot=index), name=f"part-{index}.png")
+            if answer["verdict"] == "합격" and not answer.get("carriedDecision"):
+                # The exit is this answer AND the last look (``_pass_refused``), whose question about the picture is asked
+                # here: a pass people gave the record is held by a reject of the same picture, as the listing says.
+                with decision_records.connection(store.v2_dir(project)) as own:
+                    held = line_inference.contradicted(project, own, png(dot=index), f"part-{index}.png", line=identifier)
+                assert bool(held) == against, (path, record["verdict"], held)
+                if held:
+                    answer = dict(answer, verdict="재검")
             assert answer["verdict"] != "합격" or record["verdict"] == "합격", (path, answer)    # 3
             assert answer["verdict"] != "합격" or model.answer() == "합격", (path, answer)        # 3
             model.resend()                                                                        # what it stores
@@ -1818,6 +1834,7 @@ def _reject_pictures(api, base, indices):
         assert answer.status_code == 200, answer.text
 
 
+@pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa: F811
     from backend.tests.test_api_v2 import png
     from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in
@@ -1835,6 +1852,10 @@ def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa:
     _line_records(project, monkeypatch, len(plan))
     for index in range(len(plan)):   # a second person agrees on the photo only
         keep_line_photo(project, f"line-{index}", png(dot=index))
+    # The catches that opened the gate have one person each. With the second check on they wait for their second, so the gate
+    # closes and every list reads the model's pass as a re-check (``field_evidence.summarize``, tested there). Here the
+    # subject is what people do on a record: the gate stays open.
+    monkeypatch.setattr(line_inference, "automatic_pass_held", lambda *_: None)
     # Every action is tried as it is, also taking back another person's waiting pass, which a person who must not
     # know of it cannot do: the first verdict is shown here.
     api.put(base + "/review/settings", json={"secondCheckPercent": 100, "secondCheckBlind": False}).raise_for_status()
@@ -1867,12 +1888,14 @@ def test_real_stack_every_sequence_on_a_line_record(team, monkeypatch):  # noqa:
             action = path[step]
             if action[0] != "photo_rejected":
                 verdict = action[2] if action[0] == "decide" else None
-                body = dict(revision=len(model.item["overrideHistory"]), verdict=verdict,
-                            **(STATED if verdict == "OK" else {}))
+                body = dict(revision=len(model.item["overrideHistory"]), verdict=verdict)
                 if verdict == "OK":
                     look_line(clients[action[1]], base, identifier)
                 started = time.monotonic()
-                answer = clients[action[1]].put(f"{base}/line-decisions/{identifier}/confirmation", json=body)
+                where = f"{base}/line-decisions/{identifier}/confirmation"
+                answer = clients[action[1]].put(where, json=body)
+                if answer.status_code == 422 and answer.json()["code"] == "part_check_required":
+                    answer = clients[action[1]].put(where, json=dict(body, **STATED))  # no photo of it can be shown
                 timings.append(time.monotonic() - started)
                 assert answer.is_success, (path[:step + 1], answer.text)
             assert model.act(action), path[:step + 1]

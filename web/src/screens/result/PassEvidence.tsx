@@ -24,6 +24,7 @@ import {
   type EvidenceState,
 } from '../../domain/passEvidence';
 import { evidence as M, evidenceTime } from '../../messages.evidence';
+import { home } from '../../messages.home';
 import { overview } from '../../messages.operation';
 import { holdAction, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
@@ -55,9 +56,11 @@ export const evidencePath = (projectId: string) => `/p/${projectId}/result#${EVI
 
 /** 폴더 검사에서 합격 후보를 사람이 확인하는가 */
 export function isHeld(
-  project: Pick<Project, 'passEvidence' | 'activeModelId'> | undefined | null,
+  project: Pick<Project, 'passEvidence' | 'activeModelId' | 'passState'> | undefined | null,
 ): boolean {
-  return folderPassHeld(project?.passEvidence, project?.activeModelId);
+  return (
+    project?.passState === 'held' || folderPassHeld(project?.passEvidence, project?.activeModelId)
+  );
 }
 
 /** 자동 합격 블록의 첫 문장 (작업자의 말). 운영 현황의 상태 줄도 같은 문장을 쓴다. */
@@ -617,11 +620,17 @@ export function ProjectHeldNote({
   className,
 }: {
   projectId: string;
-  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. */
+  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. null이면 아직 모른다. */
   held?: boolean | null;
   className?: string;
 }) {
-  if (typeof held === 'boolean')
+  if (held === null)
+    return (
+      <span className={[className, 'pass-flag unknown'].filter(Boolean).join(' ')}>
+        {home.passUnknown}
+      </span>
+    );
+  if (held !== undefined)
     return <HeldNote project={{ id: projectId }} held={held} className={className} />;
   return <ProjectHeldFromDetail projectId={projectId} className={className} />;
 }

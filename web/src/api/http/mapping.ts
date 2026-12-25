@@ -5,6 +5,8 @@
 import type { CorrectionTarget } from '../generated';
 import { result, server as M } from '../../messages';
 import { trainingState as S } from '../../messages.trainingState';
+import { trainingsAhead } from '../trainingWait';
+import { sfTrain } from '../../messages.sfTrain';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import { confidencePercent } from '../../domain/num';
 import { roundFraction } from '../../domain/progress';
@@ -119,6 +121,7 @@ export function projectFromServer(
   if (p.latestJob) out.jobId = composeJobId(p.id, p.latestJob.id);
   out.lastTraining = p.lastTraining ?? null;
   out.activeModelId = p.activeModelId ?? null;
+  if (p.modelFilesChangedAt) out.modelFilesChangedAt = p.modelFilesChangedAt;
   if (p.blockedModelIds?.length) out.blockedModelIds = p.blockedModelIds;
   out.latestModelId = p.latestModelId;
   out.latestAutoModelId = p.latestAutoModelId ?? null;
@@ -211,6 +214,7 @@ export function summaryFromServer(
     resumeAt: status === 'training' ? 'train' : RESUME_AT[p.resume],
     latestModelId: p.latestModelId,
     activeModelId: p.activeModelId ?? null,
+    ...(p.modelFilesChangedAt ? { modelFilesChangedAt: p.modelFilesChangedAt } : {}),
     cover,
     ...(p.sample ? { sample: true } : {}),
     ...(p.lastTraining ? { lastTraining: p.lastTraining } : {}),
@@ -369,7 +373,11 @@ export function trainingJobFromServer(
             : 1;
   // 한 회차가 몇 분씩 걸리는 긴 학습에서도 막대가 움직이도록, 서버가 회차 안의 단계(step/steps)를 주면 반영한다.
   const fraction = status === 'done' ? 1 : roundFraction(j);
-  const device = j.device ? M.deviceChosen(j.device) : M.deviceByServer;
+  const device = j.device
+    ? M.deviceChosen(j.device)
+    : status === 'running'
+      ? sfTrain.deviceUnknown
+      : M.deviceByServer;
   const out: TrainingJob = {
     id: composeJobId(j.projectId, j.id),
     sourceId: j.id,
@@ -418,6 +426,7 @@ export function trainingJobFromServer(
   if (status === 'failed' && j.code)
     out.failure = { code: j.code, photoIds: [...(j.photoIds ?? [])] };
   if (queued && j.waitReason) out.waitReason = j.waitReason;
+  if (queued) out.ahead = trainingsAhead(j);
   return out;
 }
 

@@ -16,7 +16,8 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import decision_records, field_evidence, review_claims, routes, store, verdicts
+from backend.kept_line_photos import which_kept
+from . import decision_records, field_evidence, leaving, review_claims, routes, store, verdicts
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -28,7 +29,7 @@ MODEL_LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검"}
 # Reasons that send a photo the model itself passed to a person (for records that do not keep
 # `modelWouldPass`). Anything else routed to a person is not counted as held.
 HELD_REASONS = {"automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection",
-                "pass_candidate_held", "inspection_region_changed"}
+                "pass_candidate_held", "inspection_region_changed", "inspection_region_hidden", "line_pass_not_released"}
 TOTALS = ("total", "pass", "fail", "pending", "routed", "held", "held_ok", "held_ng", "held_open", "basis_unknown")
 MISS_EVIDENCE = 20
 MAX_DAYS = 366
@@ -38,7 +39,10 @@ def schema(db):
     db.execute("""create table if not exists mes.trend_facts(
         id text primary key, at text not null, q text not null, model text not null, trial integer not null,
         final text not null, routed integer not null, would_pass integer, held integer not null,
-        human text, part text collate nocase, name text collate nocase, types text not null)""")
+        human text, part text collate nocase, name text collate nocase, types text not null,
+        disputed integer not null default 0)""")
+    if not any(row[1] == "disputed" for row in db.execute("pragma mes.table_info(trend_facts)")):
+        db.execute("alter table mes.trend_facts add column disputed integer not null default 0")
     db.execute("create index if not exists mes.trend_facts_at on trend_facts(at, id)")
     db.execute("create index if not exists mes.trend_facts_part on trend_facts(part, at) where part is not null")
     db.execute("create index if not exists mes.trend_facts_name on trend_facts(name, at)")
@@ -148,7 +152,7 @@ def fact(item):
         moment = decision_time_utc(item["time"])
         return dict(id=item["decisionId"], at=moment.isoformat(), q=_quarter(moment), model=item["modelId"],
                     trial=0, final="X", routed=0, would_pass=None, held=0, human=None, part=None,
-                    name=normalize("NFC", item["name"]), types="[]")
+                    name=normalize("NFC", item["name"]), types="[]", disputed=0)
     initial = initial_verdict(item)
     initial = MODEL_LABEL.get(initial, initial)
     sorting = item.get("sorting")
@@ -182,7 +186,18 @@ def fact(item):
                 trial=int(bool(item.get("trial"))), final=final, routed=int(routed),
                 would_pass=None if passed is None else int(passed),
                 held=int(routed and passed is True and not audit), human=human, part=part,
-                name=name, types=json.dumps(defect_types(item, passed), ensure_ascii=False))
+                name=name, types=json.dumps(defect_types(item, passed), ensure_ascii=False), disputed=_disputed(item, verdict))
+
+
+def _disputed(item, verdict):
+    """Does somebody's word against passing stand on a line record that waits for a person? Nothing is counted by it: it is there for a
+    start that finds the record unreadable and its word on the picture gone (``record_recovery.line_record``)."""
+    if item["source"] != "api" or verdict != "재검" or not item.get("overrideHistory"):
+        return 0
+    try:
+        return int(bool(verdicts.line(item)["standing"]["objections"]))
+    except decision_records.ODD:
+        return 1
 
 
 def held_as(row):
@@ -213,7 +228,8 @@ def _apply(db, row, sign):
                       on conflict(q, model, type) do update set n=n+excluded.n""", (row["q"], row["model"], name, sign))
 
 
-COLUMNS = ("id", "at", "q", "model", "trial", "final", "routed", "would_pass", "held", "human", "part", "name", "types")
+COLUMNS = ("id", "at", "q", "model", "trial", "final", "routed", "would_pass", "held", "human", "part", "name", "types",
+           "disputed")
 
 
 def _row(values):
@@ -416,13 +432,13 @@ def utc_bound(day, zone):
     return start.strftime("%Y-%m-%dT%H:%M")
 
 
-def evidence_url(project_id, body):
+def evidence_url(project_id, body, ledger):
     source = body.get("source")
     did = body["decisionId"]
     if source in ("run", "watch") and "-" in did:
         run, pid = did.rsplit("-", 1)
         return f"/api/v2/projects/{project_id}/inspections/{run}/photos/{pid}/image"
-    if source == "api" and body.get("fieldImageAvailable"):
+    if source == "api" and which_kept(ledger, [body.get("photoHash")]):
         return f"/api/v2/projects/{project_id}/line-decisions/{did}/photo"
     return None
 
@@ -456,7 +472,7 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
             continue
         removed = item["source"] in ("run", "watch") and item["decisionId"].rpartition("-")[0] in deleted
         misses.append(dict(decisionId=item["decisionId"], name=str(item.get("name") or ""), time=item["time"],
-                           inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item)))
+                           inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item, db)))
     return dict(modelId=model, held=held, confirmedPass=ok - waiting, confirmedFail=ng, open=open_ + waiting,
                 basisUnknown=unknown,
                 deletedOpen=deleted_open, firstHeldDay=local_day(first, zone, cache) if first else None,
@@ -504,8 +520,9 @@ def operation_trends(project_id: str, request: Request,
                 f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
                     from mes.trend_facts f join mes.decisions d on d.id=f.id
                    where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
-                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
-                (lower, upper, review_claims.checking(checks))):
+                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")}
+                        or {decision_records.ANSWERED.replace("body", "d.body").replace("mes.decisions.", "d.")})""",
+                (lower, upper, review_claims.checking(checks), json.dumps(review_claims.answered_photos(checks)))):
             item = decision_records.record_recovery.readable(body)
             if item is not None and decision_records.pass_held(item, checks) is None:
                 continue
@@ -544,6 +561,7 @@ def _prefix_range(text):
 @router.get("/decision-search", openapi_extra=policy("read"), response_model=DecisionSearchPage,
             responses={200: {"content": {"text/csv": {"schema": {"type": "string"}},
                                          "application/x-ndjson": {"schema": {"type": "string"}}}}})
+@leaving.complete
 def search_decisions(project_id: str, request: Request,
                      q: str = Query("", max_length=128, description="Part number or photo name; matched at the start, or anywhere in a photo name."),
                      field: Literal["any", "part", "name"] = "any",
@@ -609,7 +627,8 @@ def search_decisions(project_id: str, request: Request,
         if bound is not None:
             filters.append("f.at " + operator + " ?")
             args.append(bound.isoformat().replace("+00:00", ""))
-    with decision_records.reading(store.v2_dir(project)) as db:
+
+    def read(db):
         if prepare(db, directory=store.v2_dir(project)):
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
@@ -626,7 +645,8 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        rows = [item for (body,) in db.execute(
+        return [(item, body) for (body,) in db.execute(
             "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
             + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
-    return decision_records.decision_response(request, project, rows, limit, format)
+
+    return decision_records.decision_answer(request, project, read, limit, format)

@@ -627,15 +627,23 @@ def comparison_cohort(state, split=None):
 
 
 def compare(request, project, models, split=None, policy_snapshot=None):
-    from . import model_manifests, routes, store, verdict
+    from . import inspection_region, model_manifests, routes, store, verdict
 
     if len(models) != len(set(models)):
         invalid("비교할 모델을 서로 다르게 선택하십시오.")
     snapshots, metrics, digests = [], [], []
     at_saved_criterion = split is None and project["task"] == "classification"
-    if project["task"] == "detection" or at_saved_criterion:
-        settings = store.metadata(project)[0] if policy_snapshot is None else policy_snapshot
-        override = settings.get("review_threshold")
+    regional = project["task"] in inspection_region.SUPPORTED
+    settings = policy_snapshot
+    if settings is None or regional and inspection_region.KEY not in settings:
+        live = inspection_region.live(project)
+        if live is None:
+            raise ApiV2Error(503, "settings_unreadable",
+                             "프로젝트 설정을 읽지 못해 모델을 비교하지 않았습니다. 잠시 후 다시 비교하십시오.")
+        settings = live if settings is None else dict(settings, **{inspection_region.KEY: live.get(inspection_region.KEY)})
+    override = settings.get("review_threshold")
+    # Read once: every model is scored under the same region, also when it changes during the comparison.
+    region = settings.get(inspection_region.KEY) if regional else None
     for model in models:
         routes._model(request, project, model)
         job = store.job_entry(project, model)
@@ -669,6 +677,11 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                              calibrations={model: {k: calibration.get(k) for k in ("passCutoff", "rejectCutoff")}})
             state.update(criterion)
             cache_key += "-saved-criterion"
+        if regional:
+            state[inspection_region.KEY] = region
+        if region:
+            # Scores belong to the pixels the model saw and to what may pass under them.
+            cache_key += "-region-" + inspection_region.digest_of(region)
         if project.get("models_dir") and (Path(project["models_dir"]) / model / "patch.onnx").is_file():
             # Older patch comparisons only kept the highest local score.
             cache_key += "-patch-photo"
@@ -711,6 +724,7 @@ def compare(request, project, models, split=None, policy_snapshot=None):
               for pid in sorted(first)]
     return {**{k: v for k, v in metrics[0].items() if k not in ("reviewThresholdOverride", "classificationCriterion")},
             "models": [r["models"][0] for r in metrics],
+            "regionRevision": inspection_region.revision(settings) if region else None,
             "photos": photos,
             "comparability": "same_manifest" if len(set(digests)) == 1 else "same_photos",
             "manifestDigests": digests, "differentLabelPhotos": len(changes),
@@ -891,11 +905,12 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         invalid("비교할 보류 사진이 없습니다.")
     normal, misclassified = classification_comparison(state)
 
-    entries = []
+    entries, proven = [], False
     for model in models:
         root = Path(project["models_dir"]) / model
         task = project["task"]
-        if ranking_candidates and (root / "validation-only.json").is_file():
+        if (ranking_candidates and (root / "validation-only.json").is_file()
+                and inspection_region.same_as_training(project, model, state)):
             entries.append(validation_metrics(project, model, root, state))
             continue
         entry = state["jobs"].get(model, {})
@@ -916,7 +931,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     pred = predictions[pid]["prediction"]
                     cutoff = policy.get("effectiveThreshold" if pred in policy_normal else "effectiveDefectThreshold",threshold)
                     decision = raw = verdict.verdict(pred,predictions[pid]["confidence"],policy_normal,cutoff)
-                    if decision == "OK" and policy.get("reviewAllNormal"):
+                    if decision == "OK" and (policy.get("reviewAllNormal") or inspection_region.hidden(state)):
                         decision = "REVIEW"
                     # Ranking and safety checks still count every defect classified as good.
                     miss = truth not in normal and (raw == "OK" if comparison and not ranking_candidates
@@ -934,7 +949,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                                     sizeBytes=sum(p.stat().st_size for p in root.glob("*.onnx"))))
                 continue
         if task in ("segmentation", "anomaly"):
-            finish_evidence(project, root, task)
+            with model_manifests.refusing():
+                finish_evidence(project, root, task)
         from backend.engine.patch_runtime import load
         runtime = load(root)
         patch = (root / "patch.onnx").is_file()
@@ -947,6 +963,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             # One session for the whole comparison, as an inspection run opens it (not one per photo).
             from backend.engine.segmentation_runtime import Segmenter
             runtime = Segmenter(root)
+        if not proven:
+            model_manifests.prove_originals(project, photos)
+            proven = True
         oriented_rows = []
         location_hits = 0
         missed = rejected = review = wrong = flagged_good = 0
@@ -1016,7 +1035,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             from .localization_gate import detection_counts, sufficient_localization
             extra["locationHits"] = location_hits
             if isinstance(runtime, Detector):
-                evaluation = runtime.saved_evaluation(state.get("review_threshold"))
+                with model_manifests.refusing():
+                    evaluation = runtime.saved_evaluation(state.get("review_threshold"))
                 extra["sufficientLocalization"] = sufficient_localization(detection_counts(evaluation))
         if oriented_rows and not failed:
             from backend.engine.oriented_metrics import summarize
@@ -1197,33 +1217,70 @@ def apply_split(project, state, ratios, seed):
 
 
 def validation_metrics(project, model, root, state):
-    from . import anomaly, store
+    """What ``_score`` counts for one candidate, from the rows kept when it was trained. The model does not run again and
+    the test photos stay unopened until a candidate is chosen."""
+    from hashlib import sha256
+
+    from . import anomaly, inspection_region, model_manifests, store
     from backend.engine.segmentation_runtime import assessment
 
     rows = json.loads((root / "validation-only.json").read_text(encoding="utf-8"))
-    if project["task"] == "anomaly":
+    region, task = state.get(inspection_region.KEY), project["task"]
+    if task == "anomaly":
         cfg = json.loads((root / "patchcore-input.json").read_text(encoding="utf-8"))
-        facts = anomaly.assessment(rows, state, model, cfg.get("targetReviewShare"))
-        pairs = [
-            (r["label"] == "defect", anomaly.decision(r["score"], facts)) for r in rows
-        ]
+        facts = anomaly.assessment(rows, state, model, cfg.get("targetReviewShare"),
+                                   require_release=cfg.get("anomalyPolicyVersion") == 3, field_gate=True)
     else:
-        pairs = [
-            (r["defective"], r["verdict"])
-            for r in assessment(rows, store.review_threshold(state))["photos"]
-        ]
-    from hashlib import sha256
+        facts = assessment(rows, store.review_threshold(state))
 
+    def answer(row):
+        """The stored score as the product answers it (``routes._predict``), or None when the photo has no answer."""
+        if task != "anomaly":
+            return dict(verdict=row["verdict"], verdictAtThreshold=row["verdictAtThreshold"], threshold=facts["threshold"],
+                        width=row.get("width"), height=row.get("height"),
+                        regions=[*(row.get("foundRegions") or []), *row["falseRegions"]])
+        if not anomaly.valid_score(row["score"]):
+            return None
+        verdict = anomaly.decision(row["score"], facts)
+        result = dict(verdict=verdict, heldModelGood=verdict == "REVIEW" and anomaly.decision(
+            row["score"], dict(facts, reason=None)) == "OK")
+        try:
+            if region:
+                import numpy as np
+                scores = np.load(root / f"{row['photoId']}.scores.npy", allow_pickle=False)
+                result.update(width=scores.shape[1], height=scores.shape[0],
+                              regions=inspection_region.geometry.anomaly_regions(scores, facts["threshold"]))
+            data = model_manifests.object_path(project, state["photos"][row["photoId"]]["sha256"]).read_bytes()
+        except (OSError, ValueError):
+            return None
+        if anomaly.capture_fault(row["score"], facts, inspection_region.prepare(project, data, state)[0]):
+            result.update(verdict="REVIEW", heldModelGood=False)
+        return result
+
+    failed = missed = rejected = review = flagged_good = 0
+    for row in rows:
+        result = answer(row)
+        if result is None:
+            failed += 1
+            review += 1
+            continue
+        result = inspection_region.finish(result, region)
+        defect = row["label"] == "defect" if task == "anomaly" else row["defective"]
+        missed += defect and pass_candidate(result, task, ())
+        flagged_good += not defect and result["verdict"] != "OK"
+        rejected += not defect and result["verdict"] == "NG"
+        review += result["verdict"] == "REVIEW"
     ids = sorted(r["photoId"] for r in rows)
     return dict(
         modelId=model,
         total=len(rows),
         photoIdsHash=sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest(),
-        flaggedGood=sum(not ng and v != "OK" for ng, v in pairs),
-        **({"locationHits": sum(values["found"] for r in rows for values in r.get("perClass", {}).values())} if project["task"] == "segmentation" else {}),
-        missed=sum(ng and v == "OK" for ng, v in pairs),
-        falseRejects=sum(not ng and v == "NG" for ng, v in pairs),
-        review=sum(v == "REVIEW" for _, v in pairs),
+        flaggedGood=None if failed else flagged_good,
+        **({"locationHits": sum(values["found"] for r in rows for values in r.get("perClass", {}).values())} if task == "segmentation" else {}),
+        **({"failed": failed} if failed else {}),
+        missed=None if failed else missed,
+        falseRejects=None if failed else rejected,
+        review=review,
         wrong=None,
         msPerPhoto=None,
         sizeBytes=sum(p.stat().st_size for p in root.glob("*.onnx")),
@@ -1235,22 +1292,43 @@ from threading import Lock
 _evidence_lock = Lock()
 
 
-def finish_evidence(project, root, task):
-    from threading import Event
-    from . import store
+def finish_evidence(project, root, task, *, designating=False):
+    """Make the stored evaluation of a model that has none yet, one that won a search.
 
-    if not root or not (root / "validation-only.json").is_file():
+    Never for a model whose identity is recorded: the evaluation is one of the files of that identity, so a model
+    without it is not the one that was designated. The reader is told so. ``designating``: a manager designates the
+    model, and the identity is taken after this."""
+    from . import evaluation_jobs, model_binding
+
+    name = f"{task}-results.json"
+    if not root or (root / name).is_file():
         return
+    unfinished = (root / "validation-only.json").is_file()
+    if not designating:
+        model_binding.require_evidence(project, root.name, name, unfinished)
+    if unfinished:
+        evaluation_jobs.evaluated(project, root.name, name, lambda: (root / name).is_file() or None,
+                                  lambda: _make_evidence(project, root, task, name, designating))
+
+
+def _make_evidence(project, root, task, name, designating):
+    from threading import Event
+    from . import model_binding, store
+
     with _evidence_lock:
-        if (root / f"{task}-results.json").is_file():
+        if (root / name).is_file():
             return
+        if not designating:   # designated meanwhile
+            model_binding.require_evidence(project, root.name, name, True)
         if task == "segmentation":
             from backend.engine.segmentation_runtime import evaluate
+
+            from backend.engine import training_files
 
             recipe = json.loads(
                 (root / "getitune-input.json").read_text(encoding="utf-8")
             )
-            evaluate(root, recipe, Event())
+            evaluate(root, training_files.recipe(project["project_dir"], recipe, ("val", "test")), Event())
         else:
             from backend.engine.getitune_adapter import anomaly_evidence
 
@@ -1286,7 +1364,9 @@ def configure(request, project, source, state, advanced, config, validation_only
             )["categories"]
         ]
     elif project["task"] == "segmentation":
-        samples = json.loads((source / "samples.json").read_text(encoding="utf-8"))
+        from .segmentation import samples as read_input
+
+        samples = read_input(source)
         names = samples["classes"]
     if advanced.model in PATCH_MODELS and project["task"]=="classification":
         if advanced.synthesis and len(names)==1 and names == defaults.get("normal_classes"):
@@ -1650,13 +1730,17 @@ def recorded_test_evidence(project, folder, entry, state):
 
 def recorded_summary(request, project, folder, entry, state):
     """The missed-defect counts the result screen and the designation dialog show for this model."""
-    from . import designation
+    from . import designation, evaluation_jobs
 
     if entry.get("inputFormatBlocked"):
         return designation.summarize(project, state, entry.get("frozenResults") or {})
     if project["task"] in ("detection", "segmentation") and not (folder / "patch-results.json").is_file():
         # Their recall is derived when the results are read, so read them the same way.
-        return designation.validation_facts(request, project, state, folder.name)
+        with evaluation_jobs.only_looking():
+            try:
+                return designation.validation_facts(request, project, state, folder.name)
+            except ApiV2Error:   # not known yet, or a photo of its evaluation is another one
+                return None
     try:
         saved = _saved_results(project, folder, entry)
         return designation.summarize(project, state, saved) if saved else None

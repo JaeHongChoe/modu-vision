@@ -2,8 +2,11 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
+
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.api.v2 import field_tally
 from backend.api.v2.history_entries import timed
 
 
@@ -837,11 +840,13 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         original = evidence._recount
         recounts = []
 
+        whole = evidence._count_again
+
         def recount(*args):
             recounts.append(args[1])
-            return original(*args)
+            return whole(*args)
 
-        monkeypatch.setattr(evidence, "_recount", recount)
+        monkeypatch.setattr(evidence, "_count_again", recount)
 
         def add(i, visual, *, rejected=False):
             ident = f"photo-{i:04d}"
@@ -855,7 +860,8 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
 
         first = add(0, "0000")
         other = add(1, "00ff")
-        assert other["fieldAssignment"]["newBundle"]
+        assert other["fieldAssignment"]["newBundle"] and recounts == [cfg["key"]]   # the first photo of the rule
+        recounts.clear()
         # A group takes at most BUNDLE_PHOTO_CAP photos (the real cap is on): these views fill the first one.
         for i in range(2, evidence.BUNDLE_PHOTO_CAP + 1):
             view = add(i, "000f", rejected=i % 2 == 0)
@@ -866,18 +872,19 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         assert not recounts
         assert evidence.read(db, cfg["key"])["approximateUnits"]
         confirm(db, other, "NG")
-        assert recounts and evidence.read(db, cfg["key"])["missed"] == 1
-        recounts.clear()
-        add(26, "000f", rejected=True)
-        assert not recounts
-        add(27, "000f")
-        assert recounts
-        confirm(db, other, None)
+        assert not recounts and evidence.read(db, cfg["key"])["missed"] == 1   # nor does a decision (R117)
+        # The first photo that ties this bundle to the full one changes the count, whoever answers it (``add`` compares it with
+        # the count of all records). The later photos of the bundle tie nothing new.
+        tie = add(26, "000f", rejected=True)["fieldAssignment"]
+        assert (tie["bundle"], tie["linkedBundles"]) == (other["fieldAssignment"]["bundle"], [first["fieldAssignment"]["bundle"]])
+        assert add(27, "000f", rejected=True)["fieldAssignment"]["bundle"] == tie["bundle"]
         add(28, "000f")
+        confirm(db, other, None)
+        add(29, "000f")
+        assert not recounts
         cfg["reentryAt"] = other["fieldAssignment"]["assignedAt"]
-        recounts.clear()
-        add(29, "000f", rejected=True)
-        assert recounts
+        add(30, "000f", rejected=True)
+        assert recounts   # what is kept was counted for another date
 
 
 def test_matching_keeps_exact_then_visual_priority_and_scope_after_index_upgrade(tmp_path):
@@ -951,3 +958,138 @@ def test_new_folder_does_not_scan_unreviewed_photos_in_the_previous_one(tmp_path
         # Allow several thousand extra VM steps for a different B-tree depth or
         # SQLite release. Even one full-table JSON scan is well beyond this.
         assert instructions() <= baseline + 20
+
+
+def _reject(db, cfg, ident, *, group=None, digest=None):
+    """A photo the model rejects by its own rule while automatic pass is held."""
+    assignment = evidence.assign(db, cfg, digest or ident, group, "run", None, False, False, rejected=True)
+    assert assignment["stream"] == evidence.REJECTED_STREAM
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
+    item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], verdict="불합격", photoHash=digest or ident,
+                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=number)
+    ledger.save(db, item)
+    return item
+
+
+def test_a_reject_nobody_answered_still_ties_the_parts_it_links(tmp_path):
+    """One part photographed three times: the third photo has the number of the first and the bytes of the second. The
+    links come from all photos; only then is it decided whose answer counts."""
+    cfg = config()
+    with ledger.connection(tmp_path) as db:
+        def caught():
+            data = evidence.read(db, cfg["key"])
+            assert data["caught"] == evidence.summarize(evidence.assignments(db, cfg["key"]))["caught"]
+            return data["caught"]
+
+        confirm(db, _reject(db, cfg, "a", group="part-1"), "NG")
+        confirm(db, _reject(db, cfg, "b", digest="same-bytes"), "NG")
+        assert caught() == 2                      # nothing ties them yet
+        link = _reject(db, cfg, "c", group="part-1", digest="same-bytes")
+        assert caught() == 1                      # without an answer of its own
+        confirm(db, link, "NG")
+        assert caught() == 1
+        confirm(db, link, None)
+        assert caught() == 1
+
+
+def _held_again(db):
+    """Automatic pass was open and is held again: one of the catches turned out to be a good part."""
+    cfg = opened(db)
+    row = json.loads(db.execute("select body from mes.decisions order by at limit 1").fetchone()[0])
+    confirm(db, row, "OK")
+    cfg = dict(cfg, percent=0)
+    gate = evidence.permission(cfg, evidence.read(db, cfg["key"]))
+    assert gate["reviewAllNormal"]
+    candidate = inspect(db, cfg, "a", group="part-a", passed=True)
+    a = candidate["fieldAssignment"]
+    assert (a["stream"], a["automaticPass"]) == ("unsampled", False)   # it goes to a person, outside the sample
+    return cfg, candidate
+
+
+def test_a_pass_candidate_that_waits_holds_later_catches_whatever_its_sampling_state(tmp_path):
+    with ledger.connection(tmp_path) as db:
+        cfg, candidate = _held_again(db)
+        before = evidence.read(db, cfg["key"])["caught"]
+        confirm(db, _reject(db, cfg, "b", group="part-b"), "NG")
+        data = evidence.read(db, cfg["key"])
+        assert data["caught"] == before and data["waitingForReview"]["decisionId"] == "a"
+        assert evidence.permission(cfg, data)["reviewAllNormal"]
+        assert evidence._required_photo(candidate["fieldAssignment"], "재검")   # so its photo and its run stay within reach
+        confirm(db, candidate, "OK")
+        assert evidence.read(db, cfg["key"])["caught"] == before + 1
+
+
+def _store(db, ident, change, **fields):
+    """What damage, or the very first version, left of a stored record."""
+    row = json.loads(db.execute("select body from mes.decisions where id=?", (ident,)).fetchone()[0])
+    change(row["fieldAssignment"])
+    row.update(fields)
+    db.execute("update mes.decisions set body=? where id=?", (json.dumps(row), ident))
+    field_tally.drop(db, row["fieldAssignment"]["key"])   # written past the count, which keeps what it read of each record
+    return row
+
+
+@pytest.mark.parametrize("change, counted", [
+    (lambda a: a.pop("automaticPass"), True),                  # the very first version did not write it
+    (lambda a: a.update(automaticPass="yes"), False),
+    (lambda a: a.pop("wouldPass"), False),
+    (lambda a: a.pop("excluded"), False),
+], ids=("no automaticPass", "automaticPass is a text", "no wouldPass", "no excluded"))
+def test_a_waiting_candidate_with_a_damaged_assignment_is_kept_and_stops_no_other(tmp_path, change, counted):
+    """One damaged record beside sound ones. Nothing raises, the photo stays within reach until a person has decided it, and it
+    holds back the catches of the others until then: losing the assignment makes no rule more favorable (J6-4)."""
+    with ledger.connection(tmp_path) as db:
+        cfg, _ = _held_again(db)
+        confirm(db, json.loads(db.execute("select body from mes.decisions where id='a'").fetchone()[0]), "OK")
+        before = evidence.read(db, cfg["key"])["caught"]
+        inspect(db, cfg, "b", group="part-b", passed=True)
+        row = _store(db, "b", change, verdict="재검", runId="other", decisionId="other-1")
+        db.execute("update mes.decisions set id='other-1' where id='b'")
+        assert bool(evidence.assigned(row)) is counted
+        assert evidence.pending_run_review(db, "other", {})
+        confirm(db, _reject(db, cfg, "c", group="part-c"), "NG")
+        data = evidence.read(db, cfg["key"])
+        assert data == evidence._recount(db, cfg["key"], None)
+        assert data["caught"] == before
+        assert (data.get("waitingForReview") or {}).get("decisionId") == "other-1"
+        db.execute("update mes.decisions set body=json_set(body,'$.verdict','합격') where id='other-1'")
+        # A sound pass that nobody was asked about waits for nobody; one that cannot be read is held (``legible``).
+        assert evidence.pending_run_review(db, "other", {}) is not counted
+
+
+@pytest.mark.parametrize("damaged", [7, "[", {"a": 1}])
+def test_the_links_of_a_damaged_photo_are_not_taken_for_counted_ones(tmp_path, damaged):
+    """An unanswered reject ties two parts. Another photo of its bundle has something else in the place of its links."""
+    cfg = config()
+    with ledger.connection(tmp_path) as db:
+        def caught():
+            return evidence.read(db, cfg["key"])["caught"]
+
+        confirm(db, _reject(db, cfg, "a", group="part-1"), "NG")
+        confirm(db, _reject(db, cfg, "b", digest="same-bytes"), "NG")
+        _reject(db, cfg, "c", group="part-1")
+        _store(db, "c", lambda a: a.update(linkedBundles=damaged))
+        assert caught() == 2
+        link = _reject(db, cfg, "d", group="part-1", digest="same-bytes")
+        assert link["fieldAssignment"]["linkedBundles"] and caught() == 1
+
+
+def test_a_held_pass_candidate_confirmed_as_a_defect_is_a_miss_whatever_its_sampling_state(tmp_path):
+    with ledger.connection(tmp_path) as db:
+        cfg, candidate = _held_again(db)
+        confirm(db, candidate, "NG")
+        data = evidence.read(db, cfg["key"])
+        assert data["missed"] == 1 and data["unsampledDefects"] == 1
+        assert not data["observedPassMiss"]   # nobody was given a pass for it
+
+
+def test_an_automatic_pass_does_not_wait_for_anybody(tmp_path):
+    """Only what a person still has to look at holds back a catch; the open stream does not."""
+    with ledger.connection(tmp_path) as db:
+        cfg = dict(opened(db), percent=0)
+        assert inspect(db, cfg, "a", group="part-a", passed=True)["fieldAssignment"]["automaticPass"]
+        before = evidence.read(db, cfg["key"])["caught"]
+        row = inspect(db, dict(cfg, percent=100), "b", group="part-b")
+        assert row["fieldAssignment"]["stream"] == "audit"
+        confirm(db, row, "NG")
+        assert evidence.read(db, cfg["key"])["caught"] == before + 1

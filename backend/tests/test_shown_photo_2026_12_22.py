@@ -1,6 +1,7 @@
 """A pass says that a person saw the photo, so it rests on the server's own record (``backend.api.v2.shown``).
 
-The photo was sent to that account and at least 0.4 s went by. For an inspected photo there is no other basis. The
+The photo was sent to that account and at least 0.4 s went by. The time the page reports stands for nothing of that, and
+a pass reported under 0.4 s is refused as well (``pass_too_fast``). For an inspected photo there is no other basis. The
 first pass of a line record has one: the statement that the part itself was checked, with a note.
 """
 import csv
@@ -50,7 +51,11 @@ def test_a_pass_counts_from_the_moment_the_server_sent_the_photo(run):
     assert [a for a in actions(project, path, 1) if a[0]] == []
     jid = path.rsplit("/", 1)[1]
     waited(api, pid, shown.inspected(jid, 1), .5)
-    decide(api, path, summary, 1, "OK", 0, visibleMs=0, seen=False).raise_for_status()
+    # Sent long enough ago. A photo that was fetched ahead and drawn for too short a time is refused all the same.
+    for short in (0, 399):
+        refused(decide(api, path, summary, 1, "OK", 0, visibleMs=short, seen=False), "pass_too_fast")
+    assert [a for a in actions(project, path, 1) if a[0]] == []
+    decide(api, path, summary, 1, "OK", 0, visibleMs=400, seen=False).raise_for_status()
     # The neighbour was never opened.
     refused(decide(api, path, summary, 2, "OK", 0, seen=False))
     decide(api, path, summary, 2, "NG", 0).raise_for_status()  # a reject is the safe side
@@ -340,6 +345,9 @@ def test_the_second_person_has_only_the_photo(run, hidden):
     assert checks(api, path) == (1, 0)
     api.headers.update(login(api, "member"))
     look(api, path, 1)
+    refused(confirm(visibleMs=399), "pass_too_fast")
+    assert checks(api, path) == (1, 0)
+    api.headers.update(login(api, "member"))
     confirm().raise_for_status()
     assert checks(api, path) == (0, 1)
 
@@ -388,6 +396,7 @@ def test_no_statement_takes_the_place_of_the_waiting_pass(run, hidden):
     assert waiting() == dict(stood, decisionRevision=2) and checks(api, path) == (1, 0)
 
 
+@pytest.mark.usefixtures("line_passes")   # a pass of the line, which the product does not release yet
 def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -403,24 +412,30 @@ def test_a_line_record_without_a_photo(team, monkeypatch):  # noqa: F811
     for body in ({}, dict(partChecked=True, note=NOTE)):
         refused(api.put(url, json=dict(revision=1, verdict="OK", **body)), "part_check_off")
     api.put(base + "/review/settings", json=dict(secondCheckPercent=100, partCheckAllowed=True)).raise_for_status()
-    api.put(url, json=dict(revision=1, verdict="OK", partChecked=True, note=NOTE)).raise_for_status()
+    # The page sends how long its form was shown. A short time is refused; without the value nothing was measured.
+    refused(api.put(url, json=dict(revision=1, verdict="OK", visibleMs=399, **STATED)), "pass_too_fast")
+    api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
+    assert "visibleMs" not in line_history(project)[-1]
     api.headers.update(login(api, "member"))
     revision = 2    # the number is everybody's; that a pass waits is not told
     refused(api.put(url, json=dict(revision=revision, verdict="OK", visibleMs=9000)), "part_check_required")
     assert len(line_history(project)) == 2
     # Nobody can show a second person this part, and a statement confirms nothing. That it is refused here and not
     # for a record nobody passed is X10 (G6); the trunk's switch for statements closes it.
-    refused(api.put(url, json=dict(revision=revision, verdict="OK", partChecked=True, note=NOTE)))
+    message = refused(api.put(url, json=dict(revision=revision, verdict="OK", partChecked=True, note=NOTE)))
+    assert message == shown.NO_SECOND and "사진을 열" not in message   # there is none to open
     assert len(line_history(project)) == 2
     api.put(url, json=dict(revision=revision, verdict="NG")).raise_for_status()
 
 
-@pytest.mark.parametrize("kept", [True, False], ids=["photo-kept", "photo-not-kept"])
+# With a kept photo a statement is refused for everybody (``part_check_not_available``), so that half is closed.
+@pytest.mark.parametrize("kept", [pytest.param(True, id="photo-kept"), pytest.param(False, id="photo-not-kept", marks=pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason=(
+        "R32, turn 'first commit in which a line record can be a pass': whoever has spoken on a line record can use the "
+        "statement about the part after another person's pass")))])
 @pytest.mark.parametrize("first_step, hidden", [("reject", True), ("reject", False), ("undo", False)],
                          ids=["reject-blind", "reject-open", "undo-open"])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "R32, turn 'first commit in which a line record can be a pass': whoever has spoken on a line record can use the "
-    "statement about the part after another person's pass"))
+@pytest.mark.usefixtures("line_passes")   # a pass keeps no photo unless it was drawn
 def test_r32_no_statement_after_another_persons_pass_on_a_line_record(team, monkeypatch, kept, first_step, hidden):  # noqa: F811
     """A passes and waits. B, who never opened the photo, rejects or takes the pass back and then states that the part was
     checked. B is not the second person any more at that moment, so the statement is taken today, and B's pass waits in
@@ -451,10 +466,11 @@ def test_r32_no_statement_after_another_persons_pass_on_a_line_record(team, monk
     stated = say("member", "OK", **STATED)
     if stated.status_code not in (200, 409, 422):
         stated.raise_for_status()
+    after = len(line_history(project))   # counted here: the next decision of A adds its own entry
     if kept:
         last = say("admin", "OK")
         assert not (last.status_code == 200 and last.json()["verdict"] == "합격"), "final, and only one person saw the photo"
-    assert stated.status_code != 200 and len(line_history(project)) == before, "the statement took the waiting place"
+    assert stated.status_code != 200 and after == before, "the statement took the waiting place"
 
 
 def test_a_line_photo_is_recorded_when_its_review_picture_is_sent(team, monkeypatch):  # noqa: F811
@@ -473,6 +489,8 @@ def test_a_line_photo_is_recorded_when_its_review_picture_is_sent(team, monkeypa
     api.get(base + "/line-decisions/line-pass/photo").raise_for_status()
     refused(api.put(url, json=dict(revision=0, verdict="OK", visibleMs=9000)))
     look_line(api, base, "line-pass")
+    refused(api.put(url, json=dict(revision=0, verdict="OK", visibleMs=399)), "pass_too_fast")
+    assert line_history(project) == []
     api.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
     assert "partChecked" not in line_history(project)[-1]
 

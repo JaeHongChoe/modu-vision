@@ -56,6 +56,7 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     assert api.get(base + "/inspection-folders").json() == {
         "input": ["camera"],
+        "inputs": [dict(name="camera", path=str(tmp_path / "input"), unreadable=False, training=False, output=False)],
         "output": ["out"],
         "outputNames": {},
     }
@@ -187,16 +188,19 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
         assert inspection.freeze_policy(project, "model", defer=True)["mode"] == expected
 
     assert inspection.classification_mode(project, "model", state) is None
+    # An earlier format has no record of its classes: that alone takes no pass from a model.
+    assert not inspection.lacks_one_good_class(project, dict(state, normal_label=names[0], labels=names), model_id="model")
     path.write_text(json.dumps({"classes": names}))
     check("sorting")
     state.update(normal_label="원판", normal_aliases=["원형"])
     check("inspection")
     state.update(normal_label="삼각형", normal_aliases=[])
-    check("sorting")
+    check("inspection")   # R367: a model without the good class is no sorter; each photo goes to a person
     roles = class_semantics_record(names, {"원형": "normal"}, "classification")
     path.write_text(json.dumps({"classes": names, "class_semantics": roles}))
     # A saved normal role cannot authorize a pass for an unrelated current label.
-    check("sorting")
+    check("inspection")
+    assert inspection.lacks_one_good_class(project, state, model_id="model")
     state.pop("normal_label")
     check("inspection")  # A legacy project with no role policy retains the model's saved role.
     state.update(normal_label=None, explicit_roles=True)
@@ -678,6 +682,8 @@ def test_segmentation_review_reason_distinguishes_a_hold_from_a_score_in_the_ban
                     regions=[], threshold=.6)
 
     monkeypatch.setattr(inspection.routes, "_predict", predict)
+    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
+    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
     submission = api.post(base + "/models/test/inspections/upload",
                           files=[("files", (name, png())) for name in ("held.png", "band.png")])
     submission.raise_for_status()

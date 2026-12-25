@@ -16,6 +16,7 @@ import { formatShortId, formatTimeOfDay } from '../../domain/format';
 import { claim as C, queue as M } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
+import { passHold, type PassHolds } from '../../api/homeHooks';
 import { queue as LQ, reasons as REASONS } from '../../messages.labelQuality';
 import { ProjectHeldNote } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
@@ -211,7 +212,7 @@ export function TodayQueue({
   /** 이 목록이 화면의 권하는 일이다. 담당자의 자동 합격 줄이 위에 있으면 false */
   primary?: boolean;
   /** 요약 조회가 실패한 경우(null)에는 마지막으로 본 프로젝트 상세를 현재 상태로 쓰지 않는다. */
-  held?: ReadonlyMap<string, boolean> | null;
+  held?: PassHolds | null;
 }) {
   const { rows, failed, pending } = queue;
   if (!rows.length) {
@@ -329,7 +330,7 @@ function QueueBlock({
   inspection: boolean;
   /** 제목 아래의 설명 (검사 사진의 목록에만) */
   note?: string;
-  held?: ReadonlyMap<string, boolean> | null;
+  held?: PassHolds | null;
 }) {
   const person = usePersonName();
   const api = useApi().projectAccess!;
@@ -445,17 +446,13 @@ function QueueBlock({
                       )}
                       {extra ? ` · ${extra}` : ''}
                     </span>
-                    {g.kind === 'inspection' &&
-                      !trial &&
-                      (held === null ? (
-                        <span className="queue-held pass-flag unknown">{H.passUnknown}</span>
-                      ) : (
-                        <ProjectHeldNote
-                          projectId={g.project.id}
-                          held={held ? (held.get(g.project.id) ?? false) : undefined}
-                          className="queue-held"
-                        />
-                      ))}
+                    {g.kind === 'inspection' && !trial && (
+                      <ProjectHeldNote
+                        projectId={g.project.id}
+                        held={held && passHold(held, g.project.id)}
+                        className="queue-held"
+                      />
+                    )}
                   </span>
                   <span className="acts">
                     {!shared ? (

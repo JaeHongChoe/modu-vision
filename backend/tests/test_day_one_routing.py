@@ -340,6 +340,8 @@ def _fake_predict(monkeypatch, outputs):
         with Image.open(io.BytesIO(data)) as image:
             return dict(outputs[_shade(image.convert("RGB"))], modelId=model_id, name=name)
     monkeypatch.setattr(inspection.routes, "_predict", predict)
+    # The faked prediction is the engine: the stand-in model has no folder that could be opened before the first photo.
+    monkeypatch.setattr(inspection, "open_runtime", lambda *_: None)
 
 
 def _fake_policy(monkeypatch, threshold):
@@ -840,8 +842,10 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     assert inspection.crossed_normal_role(state, before)
     assert not verdict.project_normal_classes(["good", "defect"], state, {"good": "normal"})
     assert routes._validation_policy(fake, state) is None
-    assert inspection.freeze_policy(project, model_id)["mode"] == "sorting"
-    assert api.get(base).json()["classificationMode"] == "sorting"
+    # R367: the model has no good class now. It is no sorter: each photo goes to a person.
+    asked = inspection.freeze_policy(project, model_id)
+    assert asked["mode"] == "inspection" and asked["policy"]["automaticPassSuspended"] and not asked["policy"]["normalLabel"]
+    assert api.get(base).json()["classificationMode"] == "inspection"
     rejected = api.put(base + "/pass-criterion", json=approval)
     assert rejected.status_code == 409 and rejected.json()["code"] == "exception_miss_bound_exceeded"
     # A real role switch must not be accepted as a renaming of the original good label.
@@ -882,6 +886,7 @@ def test_role_change_between_prediction_and_publication_holds_folder_and_line(se
     monkeypatch.setattr(decision_records, "save", lambda *a: None)
     for status in ("합격", "불합격"):
         item = dict(modelId="model", verdict=status, reasons=[], policy=None, decisionSourceRun="prior")
-        line_inference.record_line(project, item, normal_revision=admitted)
+        line_inference.record_line(project, item, normal_revision=admitted,
+                                   region_revision=None, wait_limit=None, deadline=None, answering=False)
         assert item["verdict"] == "재검" and item["reasons"] == ["normal_label_changed"]
         assert not item.get("decisionSourceRun") and not item.get("fieldAssignment")

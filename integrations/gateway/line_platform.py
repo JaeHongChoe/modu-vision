@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -12,6 +13,9 @@ import tomllib
 from urllib.parse import urlsplit
 
 WINDOWS = os.name == "nt"
+# The size of the two blocks every PLC protocol carries (handshake.py), and the status before any part.
+COMMAND_WORDS, STATUS_WORDS = 9, 18
+IDLE_FRAME = [0, 0, 3, 0, 1] + [0] * 13
 SERVICES = {"gateway": "ModuLine", "collector": "ModuCollector"}
 ADMINISTRATORS = "S-1-5-32-544"
 SYSTEM = "S-1-5-18"
@@ -27,6 +31,7 @@ GATEWAY, COLLECTOR = (service_sid(name) for name in SERVICES.values())
 TRUSTED = {ADMINISTRATORS, SYSTEM, GATEWAY, COLLECTOR}
 # Program Files is normally owned by the Windows servicing component.
 ANCESTORS = TRUSTED | {service_sid("TrustedInstaller")}
+CREATOR_OWNER = "S-1-3-0"
 
 
 def config_dir():
@@ -42,18 +47,79 @@ def sharing_error(error):
     return getattr(error, "winerror", None) in (5, 32)
 
 
-def replace_file(source, target):
-    for attempt in range(4):
+PRODUCTION = "production"   # the run of every photo that no commissioning run took
+_RUN = re.compile(r"\.run-(production|[0-9a-f]{16})$")
+
+
+def with_run(name, run):
+    """The file name of a photo together with the run it was written in: one rename puts both in place, so neither is
+    ever there without the other. ``run`` None: not known, the name then carries none."""
+    path = Path(without_run(name))
+    return f"{path.stem}.run-{run}{path.suffix}" if run else path.name
+
+
+def run_of(name):
+    """The run a photo waiting in the spool was written in, or None when its name does not say."""
+    found = _RUN.search(Path(name).stem)
+    return found and found.group(1)
+
+
+def without_run(name):
+    path = Path(name)
+    return _RUN.sub("", path.stem) + path.suffix
+
+
+LOCK_SECONDS = .1   # longest wait of the gateway for the spool lock, and for a spool file another program has open
+
+
+def replace_file(source, target, until=None):
+    """os.replace that waits for a reader. On Windows a file cannot be replaced or moved while another program has it
+    open, and the collector reads armed.json in a loop: on a busy PC it can lose the processor with the file open.
+    Tried again until ``until`` (monotonic, LOCK_SECONDS from now if not given), then the error is raised. Windows
+    reports a refused access with the same code (5), so the error alone does not tell the two apart."""
+    until = time.monotonic() + LOCK_SECONDS if until is None else until
+    pause = .001
+    while True:
         try:
             os.replace(source, target)
             return
         except PermissionError as error:
-            if not sharing_error(error) or attempt == 3:
+            left = until - time.monotonic()
+            if not sharing_error(error) or left <= 0:
                 raise
-            time.sleep(.001)
+            time.sleep(min(pause, left))
+            pause = min(2 * pause, .01)
 
 
 SPOOL_LOCK = ".spool.lock"
+
+
+def _open_lock(path):
+    """The open lock file, or None while another program has it open and shares no writing (Windows)."""
+    try:
+        return os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    except PermissionError:
+        if os.name != "nt" or not _in_use(path):
+            raise
+        return None
+
+
+def _in_use(path):
+    """Why Windows refused to open this file for writing: True when only another program is in the way. os.open gives
+    the same error for that and for a missing right, without the Windows number. Asked directly, Windows says 32 for
+    the first and 5 for the second, and it looks at the rights first. No error: that program has just let go."""
+    import ctypes as ct
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [ct.c_wchar_p, ct.c_uint32, ct.c_uint32, ct.c_void_p, ct.c_uint32, ct.c_uint32, ct.c_void_p]
+    kernel.CreateFileW.restype = ct.c_void_p
+    kernel.CloseHandle.argtypes = [ct.c_void_p]
+    # Read and write, shared as os.open does it, only a file that exists.
+    handle = kernel.CreateFileW(str(path), 0xC0000000, 3, None, 3, 0x80, None)
+    if handle == ct.c_void_p(-1).value:
+        return ct.get_last_error() == 32
+    kernel.CloseHandle(handle)
+    return True
 
 
 @contextmanager
@@ -63,15 +129,19 @@ def spool_lock(folder, timeout):
     A collector holds it from checking that a token is still armed until its file for that
     token is in place; the gateway holds it while it withdraws a token and confirms the part.
     Each side therefore sees either all of the other's step or none of it. Yields False when
-    the lock was not obtained within `timeout` seconds; the caller then must not rely on it.
+    the lock was not obtained within `timeout` seconds; the caller then must not rely on it. That is
+    also the answer while another program keeps the lock file open and shares no writing.
     The check uses the real platform: tests that pretend to be Windows still lock as Linux.
     """
-    fd = os.open(Path(folder) / SPOOL_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
-    held = False
+    fd, held = None, False
     try:
         until = time.monotonic() + timeout
         while True:
+            if fd is None:
+                fd = _open_lock(Path(folder) / SPOOL_LOCK)
             try:
+                if fd is None:
+                    raise BlockingIOError
                 if os.name == "nt":
                     import msvcrt
                     os.lseek(fd, 0, os.SEEK_SET)
@@ -95,16 +165,20 @@ def spool_lock(folder, timeout):
             else:
                 import fcntl
                 fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 def _powershell(script, timeout=15, **variables):
     """``timeout`` must exceed every wait the script asks for (service control waits up to minutes)."""
     executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    # Only the modules Windows ships. PowerShell 7 hands its own module path to what it starts, and
+    # Windows PowerShell 5.1 then cannot load Get-Acl.
+    modules = str(executable.parent / "Modules")
     prefix = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
     result = subprocess.run([str(executable), "-NoProfile", "-NonInteractive", "-Command", prefix + script],
-                            env={**os.environ, **variables}, capture_output=True, encoding="utf-8",
-                            timeout=timeout, check=True)
+                            env={**os.environ, **variables, "PSMODULEPATH": modules}, capture_output=True,
+                            encoding="utf-8", timeout=timeout, check=True)
     return json.loads(result.stdout)
 
 
@@ -119,7 +193,8 @@ $items = @(while ($path) {
     $sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     if ($null -eq $sd.DiscretionaryAcl) { throw 'null DACL' }
     $entries = @(foreach ($ace in $sd.DiscretionaryAcl) {
-        if ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) { continue }
+        # Windows PowerShell 5.1 has no -band for two enums on a byte.
+        if ([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) { continue }
         @($ace.AceType.ToString(), $ace.SecurityIdentifier.Value, $ace.AccessMask) -join ','
     })
     @{owner=$sd.Owner.Value; entries=$entries}
@@ -157,8 +232,13 @@ def _private_acl(entries, reader=GATEWAY):
         return False
 
 
-def _safe(descriptor, *, ancestor=False, spool=False, reader=None, system_folder=False):
-    allowed = ANCESTORS if ancestor or system_folder else TRUSTED
+def _safe(descriptor, *, ancestor=False, spool=False, reader=None, system_folder=False, installed=False):
+    """The rule of Assert-LineItem in windows/install.ps1; test_windows_scripts.py compares the two.
+
+    ``installed`` is the base Python that an all-users installer puts below Program Files. Windows hands
+    its servicing account full control there, as it does on Program Files itself. Nothing the line
+    installation creates gets that exception."""
+    allowed = ANCESTORS if ancestor or system_folder or installed else TRUSTED
     if reader:
         allowed = {reader, ADMINISTRATORS, SYSTEM}
     if descriptor["owner"] not in allowed:
@@ -168,8 +248,11 @@ def _safe(descriptor, *, ancestor=False, spool=False, reader=None, system_folder
         return _private_acl(entries, reader)
     rights = _rights(entries)
     if not ancestor and not system_folder:
+        # Inherit-only entries. CREATOR OWNER is whoever creates the child, and the entries checked
+        # below let only allowed accounts create one here.
+        inheritors = allowed | {CREATOR_OWNER} if installed else allowed
         children = _rights(descriptor.get("children", []))
-        if any(mask & WRITE for sid, mask in children.items() if sid not in allowed):
+        if any(mask & WRITE for sid, mask in children.items() if sid not in inheritors):
             return False
     if any(mask & (REPLACE if ancestor else WRITE) for sid, mask in rights.items() if sid not in allowed):
         return False
@@ -183,14 +266,14 @@ def local_path(value):
     return path
 
 
-def protected(value, *, spool=False, reader=None, system_folder=False):
+def protected(value, *, spool=False, reader=None, system_folder=False, installed=False):
     if not WINDOWS:
         return True
     try:
         path = local_path(value)
         chain = (_powershell(_ACL, MODU_ACL_PATH=str(path)) if reader else _path_chain(path))
         return (len(chain) == len(path.parents) + 1
-                and _safe(chain[0], spool=spool, reader=reader, system_folder=system_folder)
+                and _safe(chain[0], spool=spool, reader=reader, system_folder=system_folder, installed=installed)
                 and all(_safe(item, ancestor=True) for item in chain[1:]))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
         return False
@@ -202,21 +285,44 @@ def private_file(path, reader=GATEWAY):
     return protected(path, reader=reader)
 
 
-def require(value, label="경로", **options):
+def require(value, label, **options):
+    """label: what the path is, for the person who reads the refusal. Every caller names it."""
     if not protected(value, **options):
-        raise PermissionError(f"{label} 및 상위 폴더의 존재 여부, 소유자와 접근 권한을 확인하십시오.")
+        raise PermissionError(f"{label} 및 상위 폴더의 존재 여부, 소유자와 접근 권한을 확인하십시오. {_refused(value, **options)}")
+
+
+def _refused(value, *, reader=None, **options):
+    """Which path the rule refuses and why, as far as it can be told: the path itself or a folder above it."""
+    try:
+        path = local_path(value)
+    except ValueError:
+        return f"로컬 절대 경로가 아닙니다: {value}"
+    places = [path, *path.parents]
+    missing = next((place for place in reversed(places) if not os.path.lexists(place)), None)
+    if missing:
+        return f"없는 경로: {missing}"
+    try:
+        chain = _powershell(_ACL, MODU_ACL_PATH=str(path)) if reader else _path_chain(path)
+        for place, item in zip(places, chain):
+            if not (_safe(item, ancestor=True) if place != path else _safe(item, reader=reader, **options)):
+                return f"소유자 또는 접근 권한이 맞지 않는 경로: {place}"
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError):
+        pass
+    return f"권한을 읽지 못한 경로: {path}"
 
 
 def require_python():
     """Check the running interpreter and, for a venv, its launcher and base installation."""
     base, prefix, executable = map(local_path, (sys.base_prefix, sys.prefix, sys.executable))
-    require(base, "기본 Python 설치 폴더")
+    require(base, "기본 Python 설치 폴더", installed=True)
     # A protected top-level folder can still contain independently writable
     # components retained by an earlier installation.
     for item in ("python.exe", "python313.dll", "Lib", "DLLs"):
-        require(base / item, "기본 Python 실행 파일과 라이브러리")
-    require(executable, "Python 실행 파일")
-    require(executable.parent, "Python 실행 폴더")
+        require(base / item, "기본 Python 실행 파일과 라이브러리", installed=True)
+    # Without a virtual environment the running interpreter is the base installation itself.
+    is_base = executable.parent == base
+    require(executable, "Python 실행 파일", installed=is_base)
+    require(executable.parent, "Python 실행 폴더", installed=is_base)
     cfg = prefix / "pyvenv.cfg"
     if prefix == base and not os.path.lexists(cfg):
         return
@@ -228,10 +334,10 @@ def require_python():
     if len(homes) != 1 or not homes[0]:
         raise PermissionError("pyvenv.cfg의 home 경로를 확인하십시오.")
     home = local_path(homes[0])
-    require(home, "pyvenv.cfg의 home 폴더")
+    require(home, "pyvenv.cfg의 home 폴더", installed=True)
     if not home.is_dir():
         raise PermissionError("pyvenv.cfg의 home 폴더가 없습니다.")
-    require(home / "python.exe", "pyvenv.cfg의 기본 실행 파일")
+    require(home / "python.exe", "pyvenv.cfg의 기본 실행 파일", installed=True)
 
 
 def system_path():
@@ -276,9 +382,18 @@ class EndpointError(ValueError):
     """Contains only fixed instructions that can safely be written to the service log."""
 
 
+# A camera server can go on serving an earlier photo under the same number, so no platform takes one.
+PHOTO_ADDRESS = ("HTTP·HTTPS 사진 주소(image)는 사용할 수 없습니다. 이전 사진을 구별할 수 없기 때문입니다. 카메라 수집기와 spool을 "
+                 "사용하거나, 카메라 프로그램이 사진을 이 PC의 폴더에 저장하게 하고 image에 그 파일의 절대 경로를 지정하십시오.")
+
+
+def require_photo_file(image):
+    if image and urlsplit(str(image)).scheme.lower() in ("http", "https"):
+        raise EndpointError(PHOTO_ADDRESS)
+
+
 def require_endpoints(inference_url, image):
-    if image and urlsplit(image).scheme in ("http", "https"):
-        raise EndpointError("Windows에서는 HTTP·HTTPS 사진 주소를 사용할 수 없습니다. 로컬 사진 경로나 스풀을 지정하십시오.")
+    require_photo_file(image)
     if not inference_url or urlsplit(inference_url).scheme != "https":
         raise EndpointError("Windows에서는 검사 서버 주소(inference_url)에 HTTPS를 사용하십시오.")
 
@@ -296,8 +411,9 @@ def require_collector_site(folder):
 
 
 def require_config(path):
-    require(path)
-    require(Path(path).parent)
+    label = f"설정 파일({Path(path).name})"
+    require(path, label)
+    require(Path(path).parent, f"{label}의 폴더")
 
 
 def require_spool(folder):
@@ -311,14 +427,14 @@ def require_spool(folder):
     for name in ("inspected", "discarded"):
         child = folder / name
         if os.path.lexists(child):
-            require(child, spool=True)
+            require(child, f"스풀 폴더의 {name} 폴더", spool=True)
 
 
-def require_output(path):
+def require_output(path, label="상태 파일"):
     if path:
-        require(local_path(path).parent)
+        require(local_path(path).parent, f"{label}의 폴더")
         if os.path.lexists(path):
-            require(path)
+            require(path, label)
 
 
 def require_mqtt(settings):
@@ -327,7 +443,7 @@ def require_mqtt(settings):
     if settings.get("ca"):
         require(settings["ca"], "MQTT CA 파일")
     for suffix in ("", "-journal", "-wal", "-shm"):
-        require_output(settings["outbox"] + suffix)
+        require_output(settings["outbox"] + suffix, "MQTT 대기열 파일")
 
 
 def service_writable(value, sid=GATEWAY):
@@ -348,8 +464,13 @@ def require_service_outbox(settings):
     outbox = local_path(settings["outbox"])
     places = [outbox.parent] + [Path(str(outbox) + suffix) for suffix in ("", "-journal", "-wal", "-shm")
                                 if os.path.lexists(str(outbox) + suffix)]
+    if outbox.parent.is_dir():  # queues of later recipients (mqtt_output.OTHER_RECIPIENT)
+        places += [path for path in outbox.parent.iterdir() if path.name.startswith(outbox.name + ".to-")]
     if not all(service_writable(place) for place in places):
         raise PermissionError("MQTT 대기열 폴더와 파일에 게이트웨이 서비스(NT SERVICE\\ModuLine)의 수정 권한을 주십시오.")
+
+
+NO_PHOTO_FOLDER = "사진 폴더가 없습니다: "   # and the folder: the same sentence in every check that asks for it
 
 
 def require_gateway(config):
@@ -362,23 +483,25 @@ def require_gateway(config):
             raise PermissionError("CA 파일이 없습니다.")
     if config.opcua_key:
         require(config.opcua_key, "OPC UA 개인 키", reader=GATEWAY)
-        require(config.opcua_certificate)
+        require(config.opcua_certificate, "OPC UA 인증서 파일")
         trust = config.opcua_trust
         if isinstance(trust, str):
             require(trust, "OPC UA 신뢰 폴더")
             trust = Path(trust).glob("*.pem")
         for file in trust:
-            require(file)
+            require(file, f"OPC UA 신뢰 인증서 파일({Path(file).name})")
     if config.spool:
         require_spool(config.spool)
     else:
         folder = local_path(config.image).parent
         if "{trigger}" in str(folder):
             raise PermissionError("부품 번호는 파일 이름에만 사용하십시오.")
-        require(folder)
+        if not folder.is_dir():
+            raise PermissionError(f"{NO_PHOTO_FOLDER}{folder}")
+        require(folder, "사진 폴더")
         for child in ("inspected", "discarded"):
             if os.path.lexists(folder / child):
-                require(folder / child)
+                require(folder / child, f"사진 폴더의 {child} 폴더")
     require_output(config.status_file)
 
 
@@ -388,8 +511,9 @@ def _require_camera_program(camera):
         raise PermissionError("카메라 프로그램의 절대 경로를 지정하십시오.")
     if camera["kind"] != "genicam" and local_path(program).suffix.lower() != ".exe":
         raise PermissionError("FFmpeg 실행 파일(.exe)의 절대 경로를 지정하십시오.")
-    require(program, "GenTL 생산자" if camera["kind"] == "genicam" else "ffmpeg 프로그램")
-    require(Path(program).parent)
+    label = "GenTL 생산자" if camera["kind"] == "genicam" else "ffmpeg 프로그램"
+    require(program, label)
+    require(Path(program).parent, f"{label}의 폴더")
     if not Path(program).is_file():
         raise PermissionError("카메라 프로그램 파일이 없습니다.")
 
@@ -399,11 +523,11 @@ def require_camera(raw):
     if "code_camera" in raw:
         _require_camera_program(raw["code_camera"])
         if raw.get("status_file"):
-            require_output(Path(raw["status_file"]).with_suffix(".code.json"))
+            require_output(Path(raw["status_file"]).with_suffix(".code.json"), "코드 카메라 상태 파일")
     require_spool(raw["spool"])
     require_output(raw.get("status_file"))
     if raw.get("mirror_folder"):
-        require(raw["mirror_folder"])
+        require(raw["mirror_folder"], "사진 사본 폴더(mirror_folder)")
 
 
 def fast_startup():
@@ -429,7 +553,8 @@ class PowerSession:
     def sleep_time():
         import ctypes as ct
 
-        clock = ct.windll.kernel32
+        # kernel32 does not export QueryInterruptTime; kernelbase has both clocks.
+        clock = ct.WinDLL("kernelbase")
         before, after, awake = ct.c_ulonglong(), ct.c_ulonglong(), ct.c_ulonglong()
         # Both counters advance on the same tick. Retry if it changed mid-sample.
         for _ in range(8):

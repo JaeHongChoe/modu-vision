@@ -2,7 +2,8 @@
 
 The commissioning tool opens a short window for one run with the line key, renews it while it runs and
 closes it at the end. While the window is open, a line request that names the run is answered exactly as
-production would answer that photo at that moment, without audit sampling, and is recorded here, apart from
+production would answer that photo at that moment, without audit sampling and without the release rule that keeps every
+pass from a production line (``line_answers.PASS_RELEASED``): a trial can answer pass. It is recorded here, apart from
 production: it never enters the decision history that verdicts derive from, field evidence, the review
 queue, statistics, drift or exports. A request that names a run without a live window is answered 재검
 (``commissioning_closed``), never pass, so a gateway left in commissioning mode makes every part a recheck.
@@ -17,6 +18,10 @@ from .errors import ApiV2Error
 
 WINDOW_MAX_SECONDS = 300
 CLOSED_REASON = "commissioning_closed"
+# Newest records kept. The report of a run is a file on the line PC; these rows only let somebody look up an answer.
+# Requests outside a window have a bound of their own, so that they never push out the answers of a run.
+KEEP_RUNS, KEEP_CLOSED = 10000, 1000
+_CLOSED = f"(json_extract(body,'$.reasons[0]') is '{CLOSED_REASON}')"
 RUN = re.compile(r"[0-9a-f]{16}")
 
 
@@ -44,6 +49,7 @@ def schema(db):
         run text not null, key_id text not null, key_name text, opened_at real not null, expires_at real not null)""")
     db.execute("""create table if not exists mes.commissioning_decisions(id text primary key, at text not null,
         run text not null, body text not null)""")
+    db.execute(f"create index if not exists mes.commissioning_kind on commissioning_decisions({_CLOSED})")
 
 
 def current(db, now=None):
@@ -83,3 +89,6 @@ def record(db, item, run):
     item.pop("fieldImageAvailable", None)
     db.execute("insert or replace into mes.commissioning_decisions values(?,?,?,?)",
                (item["decisionId"], item["time"], run, json.dumps(item, ensure_ascii=False, default=str)))
+    closed = item["reasons"][:1] == [CLOSED_REASON]
+    db.execute(f"""delete from mes.commissioning_decisions where rowid in (select rowid from mes.commissioning_decisions
+                   where {_CLOSED}=? order by rowid desc limit -1 offset ?)""", (closed, KEEP_CLOSED if closed else KEEP_RUNS))

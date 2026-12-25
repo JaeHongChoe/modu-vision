@@ -48,6 +48,8 @@ export type QueueItem = {
   partId?: string | null;
   /** 사진을 보관하지 않았거나 보관한 사진을 읽을 수 없는 라인 기록이면 false. 부품을 직접 확인하고 판정한다. */
   photoAvailable?: boolean | null;
+  /** 사진이 없는 라인 기록: 프로젝트가 두 사람 확인을 사용한다 (모든 기록과 모든 사람에게 같은 값) */
+  secondCheckOn?: boolean | null;
   /** 보관한 사진을 읽을 수 없는 기록이면 true */
   photoUnreadable?: boolean | null;
   /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */
@@ -61,6 +63,8 @@ export type QueueItem = {
   /** 사진 없는 라인 기록: 라인에 자동으로 답한 판정과 재검이 된 사유 */
   automaticResult?: '합격' | '불합격' | '재검' | null;
   reasonText?: string | null;
+  /** 볼 사진이 없는 라인 기록: 원본을 보관하지 않은 이유 */
+  originalNote?: string | null;
   photoId?: string;
   run?: string;
   claimedBy: string | null;
@@ -121,6 +125,8 @@ export type PassCopyRecord = {
   actor: string;
   note: string;
   items: PassCopyRef[];
+  /** 등록을 해제한 폴더에서 사람이 꺼낸 사본 */
+  removedCopies?: { run: string; photoId: number; file: string; folder: string }[];
 };
 
 /** 두 사람 확인을 켜거나 끄면 이미 내린 판정 중 몇 건에 미치는지 (서버 second_check_raise.preview) */
@@ -224,7 +230,7 @@ async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRe
     if (!Array.isArray(history)) throw invalid();
     for (const row of history) {
       if (row?.event !== 'pass_copy_acknowledged') continue;
-      const { event, at, actor, note, items } = row;
+      const { event, at, actor, note, items, removedCopies } = row;
       if (
         typeof at !== 'string' ||
         !Number.isFinite(Date.parse(at)) ||
@@ -239,7 +245,7 @@ async function readPassCopyHistory(http: Http, path: string): Promise<PassCopyRe
         )
       )
         throw invalid();
-      records.push({ event, at, actor, note, items });
+      records.push({ event, at, actor, note, items, ...(removedCopies && { removedCopies }) });
     }
     if (history.length < limit) break;
   }

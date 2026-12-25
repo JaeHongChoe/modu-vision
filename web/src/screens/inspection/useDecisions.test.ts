@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, type InspectionRow } from '../../api';
-import { currentLast, decisionError, remainingReview, storedAs, undoTarget } from './useDecisions';
+import {
+  currentLast,
+  decisionError,
+  remainingReview,
+  settlementSides,
+  storedAs,
+  undoTarget,
+} from './useDecisions';
 
 const row = (over: Partial<InspectionRow> = {}): InspectionRow => ({
   id: 7,
@@ -63,6 +70,24 @@ describe('저장한 뒤의 문장은 서버가 저장한 것을 따른다', () =
 
   it('현재 판정이 된 것만 확정이다', () => {
     expect(storedAs(recorded, 'NG')).toBe('decided');
+  });
+});
+
+describe('이견 정리 창의 두 판정', () => {
+  it('서버가 이견으로 표시한 사진은 그 값을 쓴다', () => {
+    const pass = row({ disputedDecision: 'OK', disputedOpinion: 'NG' });
+    expect(settlementSides(pass)).toEqual({ standing: 'OK', opinion: 'NG' });
+    const undone = row({ disputedDecision: 'NG', disputedOpinion: null });
+    expect(settlementSides(undone)).toEqual({ standing: 'NG', opinion: null });
+  });
+
+  it('다른 사람의 불합격 의견으로 보류된 합격은 합격과 불합격이다', () => {
+    expect(settlementSides(row({ decision: 'REVIEW' }))).toEqual({ standing: 'OK', opinion: 'NG' });
+    expect(settlementSides(row({ decision: 'OK' }))).toEqual({ standing: 'OK', opinion: 'NG' });
+  });
+
+  it('불합격이 남은 사진은 불합격과 합격이다', () => {
+    expect(settlementSides(recorded)).toEqual({ standing: 'NG', opinion: 'OK' });
   });
 });
 

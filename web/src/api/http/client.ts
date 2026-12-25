@@ -1,9 +1,17 @@
+import type { EvaluationPending, JobResponse } from '../generated';
 import { askPhotosAgain } from '../photoAsk';
+import { record as R } from '../../messages.record';
 import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
 import { reportStartCheck, START_CHECK_CODE } from '../startCheck';
 import { common } from '../../messages';
-import { AllowedFolderInUse, ApiError } from '../types';
+import {
+  AllowedFolderInUse,
+  ApiError,
+  type EvaluationStage,
+  WithdrawnCopiesRemain,
+  type WithdrawnCopy,
+} from '../types';
 
 export type Fetch = typeof fetch;
 
@@ -11,6 +19,42 @@ export interface ClientOptions {
   /** 기본은 같은 출처의 /api/v2 (개발 서버가 /api를 백엔드로 넘긴다) */
   baseUrl?: string;
   fetch?: Fetch;
+  /** 서버가 작업으로 넘긴 평가를 다시 묻는 간격 */
+  pollMs?: number;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const stageOf = (stage: string | null | undefined): EvaluationStage =>
+  stage === 'evaluating' ? 'evaluating' : 'waiting';
+
+/** 202로 넘겨받은 작업이 끝날 때까지 조회한다. 실패하면 서버가 말한 이유로 ApiError를 던진다. */
+export async function finished(
+  read: (path: string) => Promise<JobResponse>,
+  projectId: string,
+  pending: EvaluationPending,
+  pollMs: number,
+  onWait?: (stage: EvaluationStage) => void,
+): Promise<JobResponse> {
+  onWait?.(stageOf(pending.stage));
+  for (;;) {
+    await sleep(pollMs);
+    const job = await read(
+      `/projects/${encodeURIComponent(projectId)}/jobs/${encodeURIComponent(pending.id)}`,
+    );
+    if (job.state === 'done' && job.result) return job;
+    if (job.state === 'failed' || job.state === 'stopped') {
+      const code = job.code ?? 'evaluation_failed';
+      throw new ApiError(code, friendlyMessage(code, job.error ?? R.evaluationFailed));
+    }
+    onWait?.(stageOf(job.stage));
+  }
+}
+
+export interface Settling {
+  projectId?: string;
+  pollMs?: number;
+  onWait?: (stage: EvaluationStage) => void;
 }
 
 /** 하나도 가져오지 못해도 파일마다 건너뛴 이유가 다를 수 있다. */
@@ -55,10 +99,17 @@ function serverError(code: string, message: string, details?: Record<string, unk
           project: typeof run.project === 'string' ? run.project : '',
           watch: run.watch === true,
           ...(run.importing === true && { importing: true }),
+          ...(run.copying === true && { copying: true }),
           folders: strings(run.folders),
         })),
     );
   }
+  if (
+    (code === 'withdrawn_copies_remain' || code === 'withdrawn_copies_changed') &&
+    Array.isArray(details?.items) &&
+    typeof details.copies === 'string'
+  )
+    return new WithdrawnCopiesRemain(code, text, details.items as WithdrawnCopy[], details.copies);
   if (code === 'photo_not_shown') askPhotosAgain();
   return new ApiError(code, text, errorReferences(code, details));
 }
@@ -85,21 +136,68 @@ export async function toApiError(res: Response): Promise<ApiError> {
   return serverError(code, message, details);
 }
 
+/** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */
+export function filenameOf(headers: Headers, fallback: string): string {
+  const value = headers.get('content-disposition') ?? '';
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(value);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1]);
+    } catch {
+      /* 그대로 둔다 */
+    }
+  }
+  return /filename="([^"]+)"/i.exec(value)?.[1] ?? fallback;
+}
+
 export class Http {
   private readonly base: string;
   private readonly doFetch: Fetch;
+  private readonly pollMs: number;
   readonly timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   constructor(options: ClientOptions = {}) {
     this.base = options.baseUrl ?? '/api/v2';
     this.doFetch = options.fetch ?? ((...a) => fetch(...a));
+    this.pollMs = options.pollMs ?? 1000;
   }
 
   url(path: string): string {
     return `${this.base}${path}`;
   }
 
-  private async send(path: string, init: RequestInit): Promise<Response> {
+  /** 작업 상태 조회 */
+  readonly jobs = (path: string) => this.json<JobResponse>(path);
+
+  /**
+   * 조회 요청. 사진이 많은 모델의 평가가 아직 없으면 서버는 사진을 학습 당시 기록과 비교하고 평가하는 일을
+   * 작업으로 넘긴다(202). 어느 화면의 조회든 작업이 끝난 뒤 다시 읽는다. 작업이 실패했을 때도 한 번 다시 읽는다:
+   * 어느 사진이 달라졌는지는 그 응답에 있다. 같은 모델의 작업이 끝났는데도 다시 202이면 평가하지 못한 것으로 끝낸다.
+   */
+  private async send(path: string, init: RequestInit, how: Settling = {}): Promise<Response> {
+    let res = await this.request(path, init);
+    const ended = new Set<string | null | undefined>();
+    let failure: ApiError | null = null;
+    while (res.status === 202 && (init.method ?? 'GET') === 'GET') {
+      const pending = (await res.json()) as EvaluationPending;
+      if (failure) throw failure;
+      if (ended.has(pending.modelId)) throw new ApiError('evaluation_failed', R.evaluationFailed);
+      ended.add(pending.modelId);
+      try {
+        const read = async (job: string) =>
+          (await (await this.request(job, init)).json()) as JobResponse;
+        const projectId = how.projectId ?? pending.projectId;
+        await finished(read, projectId, pending, how.pollMs ?? this.pollMs, how.onWait);
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        failure = e;
+      }
+      res = await this.request(path, init);
+    }
+    return res;
+  }
+
+  private async request(path: string, init: RequestInit): Promise<Response> {
     let res: Response;
     const check = sessionCheck({ method: init.method, path });
     try {
@@ -153,6 +251,11 @@ export class Http {
 
   get<T>(path: string): Promise<T> {
     return this.json<T>(path);
+  }
+
+  /** 서버가 평가하는 동안 단계를 알리는 조회 */
+  async settled<T>(path: string, how: Settling): Promise<T> {
+    return (await (await this.send(path, {}, how)).json()) as T;
   }
 
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */
@@ -253,6 +356,19 @@ export class Http {
   }
 
   /** 본문 없이 204로 답하는 삭제 */
+  /** 204로 답하는 POST */
+  async postEmpty(
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<void> {
+    await this.send(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+  }
+
   async deleteEmpty(path: string, headers: Record<string, string> = {}): Promise<void> {
     await this.send(path, { method: 'DELETE', headers });
   }

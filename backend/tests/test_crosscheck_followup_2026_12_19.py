@@ -16,6 +16,7 @@ import threading
 import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, store
+from backend.tests.line_photos import damage, lose
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import forget_index, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, listed, two_people, until  # noqa: F401  (fixture)
@@ -24,6 +25,8 @@ from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, goodbad, held_pass, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connection
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
 
 
 # ------------------------------------------------------------------ both rules at an undo, the stricter one winning
@@ -219,9 +222,7 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     by("admin")
     # The kept bytes are damaged (the same size: nothing but reading them tells).
     digest = stored(decision)["photoHash"]
-    with decision_records.connection(store.v2_dir(project)) as db:
-        size = db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchone()[0]
-        db.execute("update mes.field_images set data=? where digest=?", (bytes(size), digest))
+    damage(project, digest)
     assert api.get(item["originalUrl"]).status_code == 409  # the review screen cannot show it
     item, = queued(decision)  # ... and the list says so from then on
     assert item["photoAvailable"] is False and item["photoUnreadable"] is True and "originalUrl" not in item
@@ -262,8 +263,7 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
 def test_a_reject_of_a_record_whose_kept_photo_cannot_be_read_is_one_action(two_people):  # noqa: F811
     api, base, project, send, by, confirm, queued, stored = two_people
     decision = send("k-1")["decisionId"]
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("delete from mes.field_images where digest=?", (stored(decision)["photoHash"],))  # the photo is gone
+    lose(project, stored(decision)["photoHash"])
     item, = queued(decision)
     assert item["photoAvailable"] is False and item["photoUnreadable"] is True
     by("member")

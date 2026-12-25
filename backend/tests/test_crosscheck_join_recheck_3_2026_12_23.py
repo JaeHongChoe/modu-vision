@@ -313,7 +313,7 @@ def test_lost_row_recovered_at_start(reviewers, monkeypatch):
 
 
 @pytest.mark.parametrize("body", ["[]", "3", "null", "empty file"])
-def test_two_rounds_and_return_of_settings(floor, monkeypatch, body):
+def test_two_rounds_and_return_of_settings(team, floor, monkeypatch, body):  # noqa: F811
     import threading
 
     sender, owner = decision_records.deliver, threading.current_thread()
@@ -325,6 +325,12 @@ def test_two_rounds_and_return_of_settings(floor, monkeypatch, body):
     drain(case)
     before = len(case.receiver.verdicts(part.run))
     assert case.receiver.verdicts(part.run)[-1] == "합격"
+    # The server's loops read the settings while this test replaces their file under them: they end first.
+    server = team[0].state.core.state
+    server.inspection_shutdown.set()
+    for thread in server.inspection_threads:
+        thread.join(60)
+        assert not thread.is_alive(), thread.name
     part.settings = store.v2_dir(floor.project) / "catalog.sqlite"
     saved = files_of(part)
     shown = []

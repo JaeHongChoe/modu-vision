@@ -15,7 +15,7 @@ import pytest
 from backend.api.v2 import access, carried, decision_records, inspection, live_copies, review_claims, store
 from backend.tests.photo_shown import keep_line_photo, look_line
 from backend.tests.test_api_v2 import png
-from backend.tests.test_carried_decisions import ledger, photo, run_id, three_runs
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import until, watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, held_pass, passed, stand_in, stored_evaluation_pass, terminal, upload,  # noqa: F401
@@ -548,9 +548,9 @@ def test_named_repeat_can_be_decided_after_upgrade(reviewers, monkeypatch):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
     with monkeypatch.context() as earlier:
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         item = infer(api, base)("old", "part.png")
-    assert item["verdict"] == "합격" and item["carriedDecision"]["sourceRun"] == run_id(run)
+    assert item["verdict"] == "합격" and item["decisionSourceRun"] == run_id(run)
     identifier = item["decisionId"]
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("update mes.decisions set body=json_set(body,'$.partId','sample') where id=?", (identifier,))
@@ -641,7 +641,7 @@ def test_revival_over_rejection(reviewers, line, agree, where):
         if agree:
             keep_line_photo(project, "line-pass", png(dot=0))
             look_line(other, base, "line-pass")   # the second person opens the photo
-            other.put(url, json=dict(revision=2, verdict="OK", **STATED)).raise_for_status()
+            other.put(url, json=dict(revision=2, verdict="OK", visibleMs=700)).raise_for_status()   # and states nothing beside it
         api.put(url, json=dict(revision=2 + int(agree), verdict="NG")).raise_for_status()
     _restart(project)
     decide(other, conflict, terminal(other, conflict), 1, "NG", 0, override=True).raise_for_status()

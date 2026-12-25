@@ -16,6 +16,7 @@ import { common, inspection as I } from '../../messages';
 import { queue as Q } from '../../messages.access';
 import { carryNotice } from '../../messages.inspect';
 import { lineReview as M, reviewFlow as R } from '../../messages.review';
+import { lineOriginals } from '../../messages.lineOriginals';
 import { shortcuts } from '../../messages.workscreen';
 import { usePageTitle } from '../../usePageTitle';
 import { useFitHeight } from '../data/useFitHeight';
@@ -30,8 +31,9 @@ import { confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConf
 
 type Verdict = LineConfirmation['verdict'];
 type Change = { item: QueueItem; body: LineConfirmation };
-/** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다. */
-type Outcome = 'pending' | 'disagreed' | 'open' | null;
+/** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다.
+ *  저장한 양품 의견으로 판정이 바뀌지 않는 기록은 의견(또는 부품 확인)만 남는다. */
+type Outcome = 'pending' | 'disagreed' | 'open' | 'opinion' | 'checked' | null;
 
 /** 라인 사진은 검사 묶음의 행 번호가 없다. 배정과 판정은 같은 결정 번호로 다시 대조한다. */
 export function LineReview({ project, decisionId }: { project: Project; decisionId: string }) {
@@ -72,21 +74,30 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', id] }),
   });
   const save = useMutation({
-    mutationFn: ({ body, item }: Change) =>
-      api!.confirmLine!(
-        id,
-        decisionId,
-        shared ? { ...body, expectedClaim: expectedClaim(item) } : body,
-      ),
+    mutationFn: async ({ body, item }: Change) => {
+      if (!shared) return api!.confirmLine!(id, decisionId, body);
+      if (body.verdict)
+        return api!.confirmLine!(id, decisionId, { ...body, expectedClaim: expectedClaim(item) });
+      // 맡기는 확정과 함께 끝났다. 되돌리기는 저장한 판정 번호만으로 보내고, 되돌린 기록을 이어서 보도록 다시 맡는다.
+      // 다시 맡지 못해도 되돌리기는 저장되었다. 그때에는 화면이 맡기 단추를 보인다.
+      const undone = await api!.confirmLine!(id, decisionId, body);
+      await api!.act(id, { item: item.id, action: 'claim' }).catch(() => undefined);
+      return undone;
+    },
     onSuccess: (result, { item, body }) => {
       // 방금 확정한 사진은 대기 목록에서 사라진다. 되돌릴 때에는 저장된 판정의 번호를 쓴다.
       const latest = result.overrideHistory.at(-1);
       // 다른 사람의 불합격이 남아 있는 기록의 합격도 확정이 아니라 다른 의견으로 기록된다.
-      const outcome: Outcome = result.reasons.includes('second_check_pending')
-        ? 'pending'
-        : latest?.secondCheck === 'disagreed' || latest?.event === 'disagreement'
+      const outcome: Outcome =
+        latest?.secondCheck === 'disagreed' || latest?.event === 'disagreement'
           ? 'disagreed'
-          : null;
+          : body.verdict === 'OK' && latest?.opinion === 'OK'
+            ? latest.partChecked
+              ? 'checked'
+              : 'opinion'
+            : result.reasons.includes('second_check_pending')
+              ? 'pending'
+              : null;
       setSaved(
         body.verdict ? { item, outcome, body: { ...body, revision: result.revision } } : null,
       );
@@ -131,7 +142,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const ready = valid && query.isFetchedAfterMount && !!item && item.id === 'line/' + decisionId;
   const revision = item?.revision;
   const noPhoto = item?.photoAvailable === false;
-  const unreadable = noPhoto && item?.photoUnreadable === true;
+  // 이유가 있으면 보관하지 않은(또는 기간이 지나 삭제한) 사진이다. 손상된 사진과 구별해 적는다.
+  const unreadable = noPhoto && item?.photoUnreadable === true && !item.originalNote;
   const noPhotoTitle = unreadable ? M.noPhoto.unreadableTitle : M.noPhoto.title;
   const sender = item?.lineSender;
   const shown = noPhoto || image === 'ready';
@@ -184,7 +196,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       return;
     }
     setArmed(null);
-    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 합격은 서버가 사진을 보낸 기록으로 받는다.
+    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 서버는 0.4초 미만의 합격을 거절한다.
     const visibleMs = shownFor(token?.visibleMs);
     save.mutate({
       item,
@@ -324,6 +336,12 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     <dd>{item.automaticResult || M.noPhoto.unknown}</dd>
                     <dt>{M.noPhoto.reason}</dt>
                     <dd>{item.reasonText || M.noPhoto.unknown}</dd>
+                    {item.originalNote && (
+                      <>
+                        <dt>{lineOriginals.review}</dt>
+                        <dd>{item.originalNote}</dd>
+                      </>
+                    )}
                   </dl>
                 </div>
               ) : image === 'failed' ? (
@@ -371,9 +389,10 @@ export function LineReview({ project, decisionId }: { project: Project; decision
               </div>
               {noPhoto ? (
                 <div className="stack-sm">
-                  <p>{M.noPhoto.rule}</p>
+                  <p className="small">{M.noPhoto.rule}</p>
                   {!saved && (
                     <>
+                      {item.secondCheckOn && <p className="small">{M.noPhoto.secondCheck}</p>}
                       <label className="check">
                         <input
                           type="checkbox"
@@ -454,7 +473,9 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     )
                   ) : confirm ? (
                     <span className="decide-armed" id="line-pass-note">
-                      {R.passArmedIndependent(R.keyHint.pass)}
+                      {noPhoto
+                        ? R.passArmedPart(R.keyHint.pass)
+                        : R.passArmedIndependent(R.keyHint.pass)}
                     </span>
                   ) : saved && !failed ? (
                     <strong>
@@ -464,7 +485,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                           ? M.savedDisagreed
                           : saved.outcome === 'open'
                             ? carryNotice.recheckReason.settlement_open
-                            : M.saved(saved.body.verdict === 'OK')}
+                            : saved.outcome === 'opinion'
+                              ? M.savedOpinion
+                              : saved.outcome === 'checked'
+                                ? M.savedCheck
+                                : M.saved(saved.body.verdict === 'OK')}
                     </strong>
                   ) : gate.covered && !noPhoto && canDecide ? (
                     R.notInView

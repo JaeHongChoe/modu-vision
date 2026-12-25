@@ -713,6 +713,11 @@ def make_inspection(request, project, root, generated, job_id=None):
                           ["시험 사진","해당 없음"]])
         if region := (spec.get("policyState") or {}).get(inspection_region.KEY):
             info.rows.append(["검사 영역", report_cover.region_label(region)])
+        # Settings nobody can read say nothing of the region; the column of the stops says that they are not read.
+        region_note = (None if sorting or not pass_stops.settings_read(project)
+                       else report_cover.outlived_region(spec, current))
+        if region_note:
+            info.rows.append(["현재 검사 영역", region_note])
         if sorting:
             info.rows.extend([["분류 방식",report_sorting.SCOPE],["재검 기준",report_sorting.threshold(spec.get("policy"))]])
         else:
@@ -776,11 +781,12 @@ def make_inspection(request, project, root, generated, job_id=None):
             reviewers.update(row[4] for row in checks.rows)
             moments.extend(row[6] for row in checks.rows)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
-        unconfirmed, stopped, heading = set(), {}, pass_stops.HEADING
+        unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
         if not sorting:
             # A new report says the verdicts of now. Why a pass is none any more is named beside it.
             with decision_records.connection(store.v2_dir(project)) as ledger:
-                unconfirmed, stopped, heading = _standing(project, db, spec, jid, current, ledger)
+                unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
+                heading = stops.heading
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         for raw in db.execute("select * from photos order by id"):
             pid = raw["id"]
@@ -902,7 +908,9 @@ def make_inspection(request, project, root, generated, job_id=None):
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     if check_summary:
         tables.cover.facts.append(["두 사람 확인 이력", check_summary])
-    tables.written_from = None if sorting else standing, settings
+    if region_note:
+        tables.cover.facts.append(["현재 검사 영역", region_note])
+    tables.written_from = None if sorting else standing, settings, stops
     return tables
 
 
@@ -913,7 +921,7 @@ def _settings(state):
 
 def _standing(project, db, spec, jid, state, ledger):
     """What the project and its ledger say about this inspection's passes: the photos that wait for a second person, why
-    each other pass is none now, and the heading of that column."""
+    each other pass is none now, and who was asked (``pass_stops.Stops``)."""
     unconfirmed = review_claims.unconfirmed_passes(db, state, jid)
     facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
              if table_exists(db, "evidence") else inspection.NO_FACTS)
@@ -923,7 +931,7 @@ def _standing(project, db, spec, jid, state, ledger):
              if outcome == "pending"}
     stopped = inspection.handout_stops(
         db, stops, spec, jid, db.execute(f"select p.*, {facts} where p.result is not null"), asked)
-    return unconfirmed - set(stopped), stopped, stops.heading
+    return unconfirmed - set(stopped), stopped, stops
 
 
 @contextmanager
@@ -932,8 +940,9 @@ def issuing(project, root):
     was written? Then ``publish()`` runs before anything can change (True). Otherwise nothing is published (False) and
     the report has to be written again. A report that was issued stays as it is (``reports.issued``).
 
-    Compared: the inspection (any commit), the project's settings, and the ledger. The ledger gets a record with every
-    line answer, so a commit there is no difference by itself: what it says about this inspection's passes is."""
+    Compared: the inspection (any commit), the project's settings, the ledger, and what was asked once for all passes,
+    the files of the model among it (``Stops.asked_again``). The ledger gets a record with every line answer, so a
+    commit there is no difference by itself: what it says about this inspection's passes is."""
     inspection.inspection_counts.ensure(root)
     with inspection.connection(root) as db, decision_records.connection(store.v2_dir(project)) as ledger:
         def versions():
@@ -943,7 +952,7 @@ def issuing(project, root):
         read = versions()
 
         def issue(tables, publish):
-            standing, settings = tables.written_from
+            standing, settings, stops = tables.written_from
             with store.project_lock(project):
                 db.execute("begin immediate")
                 try:
@@ -952,10 +961,12 @@ def issuing(project, root):
                         now, state = versions(), store.metadata(project)[0]
                         if now[0] != read[0] or _settings(state) != settings:
                             return False
+                        if stops is not None and not stops.asked_again(state, ledger):
+                            return False
                         if now[1] != read[1] and standing is not None:
                             spec = json.loads(db.execute("select spec from run").fetchone()[0])
-                            unconfirmed, stopped, heading = _standing(project, db, spec, root.name, state, ledger)
-                            if (set(unconfirmed), stopped, heading) != standing:
+                            unconfirmed, stopped, asked = _standing(project, db, spec, root.name, state, ledger)
+                            if (set(unconfirmed), stopped, asked.heading) != standing:
                                 return False
                         publish()
                         return True

@@ -4,8 +4,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .decision_reasons import DecisionReason
+from .folder_facts import InspectionInput
 from .progress_estimate import InspectionPace
-from .watch import DuplicateFrames
+from .watch import DuplicateFrames, ReplacedPhotos
 
 
 class PatchCandidate(BaseModel):
@@ -72,6 +73,13 @@ class AppliedInspectionRegion(BaseModel):
     digest: str
     masked: bool
     whole: bool
+
+
+class HandledRecord(BaseModel):
+    """How a person closed a record without a picture. It is not a verdict and enters no rate."""
+    note: str
+    by: str
+    at: str
 
 
 class InspectionPhoto(BaseModel):
@@ -147,6 +155,8 @@ class InspectionPhoto(BaseModel):
     closureReason: str | None = None
     # A pass given without the photo: who stated that the part itself was checked, and how.
     partCheck: PartStatement | None = None
+    # A record without a picture that a person closed: what happened to the part. Never a verdict.
+    handled: HandledRecord | None = None
     boxes: list[dict] | None = None
     regions: list[dict] | None = None
     readings: list[dict] | None = None
@@ -158,6 +168,17 @@ class InspectionPage(BaseModel):
     # 두 사람 확인 대기는 앞선 사진이 빠질 수 있어 매 쪽, 판정별 목록은 첫 쪽에만 제공한다.
     total: int | None = None
     pendingBefore: int | None = None
+
+
+class UnjudgedPhoto(BaseModel):
+    id: int
+    name: str
+
+
+class UnjudgedPhotos(BaseModel):
+    items: list[UnjudgedPhoto]
+    nextCursor: int | None
+    total: int | None = None   # the first page only
 
 
 class InspectionModelSwitch(BaseModel):
@@ -208,8 +229,12 @@ class InspectionStatus(BaseModel):
     reviewCount: int
     # The second part of reviewCount alone. Absent when there is none, and for a reader who must not know it.
     unconfirmedPassCount: int | None = None
-    # Changes on every photo decision or undo, including confirmation of the machine verdict.
+    # Changes on every photo decision or undo, including confirmation of the machine verdict, and when a record
+    # without a picture is closed as handled (which is no decision).
     decisionVersion: int = 0
+    # Records without a picture that a person closed: ``verdict=HANDLED&current=true`` lists them. They stay in
+    # ``counts.REVIEW``, ``processed`` and ``total`` and are not in ``reviewCount``.
+    handledCount: int = 0
     # Status reads include the size of this run's second-opinion history, independent of photo updates.
     secondCheckVersion: int | None = None
     secondChecks: InspectionSecondChecks | None = None
@@ -218,6 +243,8 @@ class InspectionStatus(BaseModel):
     policyRevision: str
     createdAt: str | None
     folder: str | None
+    # The registration this run was started with, if it still has a copy folder. Null when the server cannot tell.
+    ownOutput: str | None = None
     uploadedCount: int | None
     classes: list[str]
     policy: dict | None = None
@@ -228,6 +255,8 @@ class InspectionStatus(BaseModel):
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
     duplicateFrames: DuplicateFrames | None = None
+    # Counted in total, processed and REVIEW too, but never inspected.
+    replacedPhotos: ReplacedPhotos | None = None
     # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
     pace: InspectionPace | None = None
     archivedAt: str | None = None
@@ -247,8 +276,12 @@ class InspectionReceipt(BaseModel):
 
 class InspectionFolders(BaseModel):
     input: list[str]
+    inputs: list[InspectionInput] = Field(default_factory=list)
     output: list[str]
     outputNames: dict[str, str] = Field(default_factory=dict)
+    outputHolds: dict[str, Literal["no_answer", "unconfirmed", "missing", "other"]] = Field(
+        default_factory=dict, description="Output folders into which nothing new is put now, and why. Left out while every "
+                                          "one takes copies.")
 
 
 class InspectionCopy(BaseModel):
@@ -257,6 +290,8 @@ class InspectionCopy(BaseModel):
     snapshot: str
     # 하위 폴더마다(합격·불합격·재검 또는 종류) 복사한 사진 수
     copied: dict[str, int] = {}
+    # 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수
+    regionHeld: int = 0
 
 
 class InspectionList(BaseModel):

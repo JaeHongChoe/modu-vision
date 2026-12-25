@@ -12,8 +12,8 @@ from backend.api.v2 import shown
 
 
 def store_of(api, project_id):
-    app = api._transport.app
-    core = getattr(app.state, "core", app)
+    app = api._transport.app   # the application itself, the team server's, or its access layer
+    core = app.core if hasattr(app, "core") else getattr(app.state, "core", app)
     found, = Path(core.state.project_dir).glob(f"*-{project_id}/v2")
     return found / shown.FILE
 

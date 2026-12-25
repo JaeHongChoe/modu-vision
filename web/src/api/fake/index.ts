@@ -6,9 +6,12 @@ import { fakeDraftHost } from './labelDraftsHost';
 import { fakeLabelDrafts } from './labelDrafts';
 import { simulatedAccess, fakeProjectAccess } from './access';
 import type { QueueItem } from '../projectAccess';
+import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeLabelQuality } from './labelQuality';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
+import { createFakeLineResponse } from './lineResponse';
+import { createFakeLineOriginals } from './lineOriginals';
 import { createFakeAcceleration, sceneFromLocation } from './acceleration';
 import {
   addLabel,
@@ -49,6 +52,7 @@ import {
 import { trainingState } from '../../messages.trainingState';
 import { friendlyMessage } from '../errors';
 import { createFakePrelabel } from './prelabel';
+import { changedWhileWritten } from './line';
 import { createFakeSite } from './site';
 import { createFakeOrganize } from './organize';
 import { createFakeSetup } from './setup';
@@ -99,6 +103,7 @@ import {
   emptyDataset,
   extraPhotos,
 } from './sampleData';
+import { fakeInputs, withOwnOutput } from './folders';
 import { FOLDERS, FakeInspections, fakePackageBlob } from './inspection';
 import {
   buildFakeSegmentationResults,
@@ -134,6 +139,8 @@ export interface FakeOptions {
   reviewScene?: string;
   /** 현장 학습·변화 감지 장면 (fake/field.ts) */
   fieldScene?: string;
+  /** 라인 사진 보관 장면 (주소의 `line-photos=`, fake/lineOriginals.ts) */
+  linePhotoScene?: string;
   /** 운영 현황 변화 감지 장면 (fake/driftWatch.ts) */
   watchScene?: string;
   role?: string;
@@ -197,6 +204,12 @@ export interface FakeOptions {
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
+   *   csv-refused 검사 결과 파일을 만드는 동안 합격 여부가 바뀌어 서버가 내려받기를 거절한다
+   *   decisions-refused 판정 기록 파일을 만드는 동안 판정이 바뀌어 서버가 내려받기를 거절한다
+   *   pass-unknown 운영 모델의 평가가 끝나지 않아 자동 합격 상태를 모른다 · pass-failed 평가하지 못해 보류한다
+   *   normal-unknown 검사한 사진에 적용한 양품 이름표를 확인할 수 없다
+   *   results-checking 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 작업이 3초 걸린다
+   *   files-changed 지정한 뒤에 운영 모델의 파일이 바뀌어 다시 지정할 때까지 판정하지 않는다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
    */
   record?: string[];
@@ -212,6 +225,7 @@ export function parseFakeOptions(search: string): FakeOptions {
   return {
     reviewScene: new URLSearchParams(search).get('review') ?? '',
     fieldScene: new URLSearchParams(search).get('field') ?? '',
+    linePhotoScene: new URLSearchParams(search).get('line-photos') ?? '',
     watchScene: new URLSearchParams(search).get('watch') ?? '',
     role: new URLSearchParams(search).get('role') ?? 'admin',
     importError: flags.has('import-error'),
@@ -389,12 +403,168 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   };
   const scene = new Set(opts.record ?? []);
   const retriedAlerts = new Set<string>();
-  /** 담당자가 확인 내용을 기록한 '합격 폴더에 없던 사본' (검사 ID-사진 번호) */
+  /** 담당자가 확인 내용을 기록한 사본 (검사 ID-사진 번호-사본 번호-확인할 일의 번호) */
   const acknowledgedCopies = new Set<string>();
+  const passCopyKey = (item: PassCopyRef) =>
+    `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
+  /**
+   * 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
+   * pass-copy-replaced, pass-copy-leaving)
+   */
+  const openPassCopies = (): PassCopyIssue[] => {
+    const copy = (
+      state: PassCopyIssue['state'],
+      run: string,
+      photoId: number,
+      name: string,
+      at: string,
+      path?: string,
+    ): PassCopyIssue => ({
+      run,
+      photoId,
+      publication: `.${run}-${photoId}`,
+      name,
+      folder: run === 'run-live-2' ? '1라인 입고' : '2라인 입고',
+      state,
+      at,
+      file: `${run}-${photoId}-${name}`,
+      path,
+      ...(state === 'waiting' && { place: '합격', target: '불합격' }),
+    });
+    const few = scene.has('pass-copy-missing')
+      ? [
+          copy(
+            'released',
+            'run-live-2',
+            8,
+            'cam1-000219.png',
+            '2026-12-01T05:20:00Z',
+            '/srv/vision/line1/out',
+          ),
+          copy('missing', 'run-live-3', 14, 'cam2-000482.png', '2026-12-01T05:12:00Z'),
+          copy('waiting', 'run-live-3', 21, 'cam2-000517.png', '2026-12-01T05:14:00Z'),
+        ]
+      : [];
+    const many = scene.has('pass-copy-many')
+      ? [
+          copy(
+            'unconfirmed',
+            'run-live-2',
+            31,
+            'cam1-000031.png',
+            '2026-11-28T05:20:00Z',
+            '/srv/vision/line1/out',
+          ),
+          copy(
+            'unclear',
+            'run-live-3',
+            32,
+            'cam2-000032.png',
+            '2026-11-28T05:10:00Z',
+            '/srv/vision/line2/out',
+          ),
+          ...Array.from({ length: 23 }, (_, i) =>
+            copy(
+              'waiting',
+              'run-live-3',
+              100 + i,
+              `cam2-${String(100 + i).padStart(6, '0')}.png`,
+              '2026-12-01T05:14:00Z',
+            ),
+          ),
+        ]
+      : [];
+    const found: PassCopyIssue[] = scene.has('pass-copy-found')
+      ? [
+          {
+            ...copy('found', 'run-live-3', 41, 'cam2-000041.png', '2026-12-01T05:16:00Z'),
+            file: '재검/run-live-3-41-합격에서_옮김-cam2-000041.png',
+            place: '재검',
+            other: 'run-live-3-41-cam2-000041.png',
+            finding: 1,
+          },
+          {
+            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z'),
+            file: '합격/run-live-3-42-cam2-000042.png',
+            place: '합격',
+            finding: 2,
+          },
+          {
+            ...copy('elsewhere', 'run-live-2', 43, 'cam1-000043.png', '2026-12-01T05:14:00Z'),
+            file: '불합격/run-live-2-43-cam1-000043.png',
+            place: '불합격',
+            target: '합격',
+            finding: 3,
+          },
+        ]
+      : [];
+    const replaced: PassCopyIssue[] = scene.has('pass-copy-replaced')
+      ? [
+          {
+            ...copy('replaced', 'run-live-3', 44, 'cam2-000044.png', '2026-12-01T05:13:00Z'),
+            file: '불합격/run-live-3-44-합격에서_옮김-cam2-000044.png',
+            place: '불합격',
+            other: 'run-live-3-44-cam2-000044.png',
+            finding: 1,
+          },
+        ]
+      : [];
+    // 합격이 한꺼번에 끝난 뒤: 앞의 것은 이미 합격 폴더 밖으로 옮겨 기록만 남았고 여기 있는 것은 아직 합격 폴더에 있다
+    const leaving = scene.has('pass-copy-leaving')
+      ? Array.from({ length: 24 }, (_, i) =>
+          copy(
+            'waiting',
+            'run-live-3',
+            200 + i,
+            `cam2-${String(200 + i).padStart(6, '0')}.png`,
+            '2026-12-01T05:14:00Z',
+          ),
+        )
+      : [];
+    return [...few, ...many, ...found, ...replaced, ...leaving].filter(
+      (item) => !acknowledgedCopies.has(passCopyKey(item)),
+    );
+  };
+  const passCopies = (offset: number): PassCopyIssues => {
+    const open = openPassCopies();
+    const count = (state: PassCopyIssue['state']) =>
+      open.filter((item) => item.state === state).length;
+    const items = open.slice(offset, offset + 20);
+    return {
+      missing: count('missing'),
+      waiting: count('waiting'),
+      released: count('released'),
+      unconfirmed: count('unconfirmed'),
+      unclear: count('unclear'),
+      found: count('found'),
+      elsewhere: count('elsewhere'),
+      foreign: count('foreign'),
+      replaced: count('replaced'),
+      unlisted: count('unlisted'),
+      ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
+      ...(scene.has('copy-folder-held') && {
+        notCompared: {
+          since: '2026-12-01T05:10:00Z',
+          folders: [{ folder: FOLDERS.output[0] ?? '', reason: 'unconfirmed' as const }],
+          inspections: 0,
+        },
+      }),
+      moved: 2,
+      acknowledged: acknowledgedCopies.size,
+      items,
+      next: offset + items.length < open.length ? offset + items.length : null,
+    };
+  };
   /** 담당자가 읽었다고 기록한 업데이트 알림 (프로젝트) */
   const acknowledgedNotices = new Set<string>();
   /** 현장 근거 장면 (record=field-evidence) */
   const fieldScene = scene.has('field-evidence');
+  /** 운영 모델의 평가가 아직 없는 두 상태 */
+  const passScene = scene.has('pass-unknown')
+    ? 'unknown'
+    : scene.has('pass-failed')
+      ? 'held'
+      : null;
   const openExample = scene.has('auto-pass-open') || fieldScene;
   /** 프로젝트별 현장 근거의 상태: 한 번이라도 열렸는가, 마지막 알림 */
   const fieldState = new Map<
@@ -898,6 +1068,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     inputChanges: inputChangesOf(p.id),
     reached: [...p.reached],
     activeModelId: training.activeOf(p.id) ?? readingActive.get(p.id) ?? null,
+    modelFilesChangedAt: training.filesChangedAt(p.id),
     latestModelId: training.latest(p.id) ?? readingActive.get(p.id) ?? null,
     latestSearchId: training.latestSearch(p.id),
     latestPrelabelJobId: prelabelLatest.get(p.id) ?? null,
@@ -1281,6 +1452,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           })),
       };
     },
+    lineResponse: createFakeLineResponse(opts.fieldScene ?? ''),
+    lineOriginals: createFakeLineOriginals({
+      scene: opts.linePhotoScene ?? '',
+      speedUp: opts.speedUp,
+      isAdmin: () => (opts.role ?? 'admin') === 'admin',
+      photoUrls: (id) => {
+        const photos = rec(id).dataset.photos;
+        return (Array.isArray(photos) ? photos : Object.values(photos)).map((p) => p.url);
+      },
+      reservations,
+    }),
     trends: createFakeTrends({
       scene: opts.fieldScene ?? '',
       speedUp: opts.speedUp,
@@ -1432,6 +1614,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             ...(r.project.sample ? { sample: true } : {}),
             latestModelId: training.latest(r.project.id),
             activeModelId: training.activeOf(r.project.id),
+            modelFilesChangedAt: training.filesChangedAt(r.project.id),
             lastTraining: lastRun(r.project.id),
           };
         });
@@ -1458,6 +1641,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             resumeAt: x.resumeAt,
             latestModelId: training.latest(x.id),
             activeModelId: training.activeOf(x.id),
+            modelFilesChangedAt: training.filesChangedAt(x.id),
             cover: { id: `${x.id}-cover`, file: 'cover.jpg', url: photoDataUrl(x.cover) },
             lastTraining: last,
           };
@@ -1566,7 +1750,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async getProject(id) {
       if (opts.slow) await sleep(600);
       const r = rec(id);
-      return { ...snapshot(r.project), access };
+      const project = { ...snapshot(r.project), access };
+      if (passScene && project.status === 'trained')
+        Object.assign(project, { passEvidence: null, passState: passScene });
+      return project;
     },
 
     async markStep(id, step) {
@@ -1857,8 +2044,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return jobSnapshot(j);
     },
 
-    async getResults(projectId) {
+    async getResults(projectId, onWait) {
       if (opts.slow) await sleep(600);
+      if (opts.record?.includes('results-checking')) {
+        onWait?.('evaluating');
+        await sleep(3000);
+      }
       const r = rec(projectId);
       if (training.isPatch(projectId))
         return {
@@ -1927,6 +2118,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
+      if (opts.record?.includes('region-lost')) results.regionLostInTraining = true;
+      if (opts.record?.includes('uncompared')) results.designatedUncompared = true;
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
@@ -2112,6 +2305,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         );
       acknowledgedNotices.add(projectId);
     },
+    async listPassCopies(projectId, offset) {
+      void projectId;
+      return passCopies(offset);
+    },
     async acknowledgePassCopies(projectId, input) {
       void projectId;
       if (!access.actions.includes('manage'))
@@ -2120,18 +2317,38 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           '프로젝트 담당자 또는 서버 관리자만 이 작업을 할 수 있습니다.',
         );
       if (!input.note.trim()) throw new ApiError('note_required', '확인한 내용을 입력하십시오.');
-      const known = scene.has('pass-copy-missing') ? ['run-live-3-14'] : [];
-      const keys = input.items.map((item) => `${item.run}-${item.photoId}`);
-      if (keys.some((key) => !known.includes(key) || acknowledgedCopies.has(key)))
+      const open = new Map(openPassCopies().map((item) => [passCopyKey(item), item]));
+      const keys = input.items.map(passCopyKey);
+      const chosen = keys.map((key) => open.get(key));
+      if (chosen.some((item) => !item || item.state === 'waiting'))
         throw new ApiError(
           'pass_copy_changed',
           '사본의 상태가 달라졌습니다. 화면을 새로 고친 뒤 다시 확인하십시오.',
+        );
+      if (
+        chosen.some(
+          (item) =>
+            item?.state === 'released' ||
+            item?.state === 'unconfirmed' ||
+            (item?.state === 'found' && item.place === '합격'),
+        ) &&
+        !input.removed
+      )
+        throw new ApiError(
+          'copy_removal_required',
+          '서버가 옮길 수 없는 사본은 합격 폴더에서 꺼냈는지 확인한 뒤 기록하십시오.',
         );
       keys.forEach((key) => acknowledgedCopies.add(key));
     },
     async operationsStatus(projectId) {
       return {
         activeModelId: training.designations(projectId).activeModelId,
+        ...(training.filesChangedAt(projectId)
+          ? {
+              modelFilesChangedAt: training.filesChangedAt(projectId),
+              storageIssues: ['model_files_changed' as const],
+            }
+          : {}),
         watches: [],
         lineKeys: [],
         ...(scene.has('returned-inherited')
@@ -2218,38 +2435,16 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               },
             }
           : {}),
+        ...(scene.has('pass-copy-many') ||
+        scene.has('pass-copy-found') ||
+        scene.has('pass-copy-leaving') ||
+        scene.has('copy-folder-held') ||
+        scene.has('pass-copy-replaced')
+          ? { passCopyIssues: passCopies(0) }
+          : {}),
         ...(scene.has('pass-copy-missing')
           ? {
-              passCopyIssues: {
-                missing: acknowledgedCopies.has('run-live-3-14') ? 0 : 1,
-                waiting: 1,
-                moved: 2,
-                acknowledged: acknowledgedCopies.has('run-live-3-14') ? 1 : 0,
-                items: [
-                  ...(acknowledgedCopies.has('run-live-3-14')
-                    ? []
-                    : [
-                        {
-                          run: 'run-live-3',
-                          photoId: 14,
-                          name: 'cam2-000482.png',
-                          folder: '2라인 입고',
-                          state: 'missing' as const,
-                          at: '2026-12-01T05:12:00Z',
-                        },
-                      ]),
-                  {
-                    run: 'run-live-3',
-                    photoId: 21,
-                    name: 'cam2-000517.png',
-                    folder: '2라인 입고',
-                    state: 'waiting' as const,
-                    at: '2026-12-01T05:14:00Z',
-                    place: '합격',
-                    target: '불합격',
-                  },
-                ],
-              },
+              passCopyIssues: passCopies(0),
               upgradedPassCopies: { moved: 2, missing: 1, waiting: 0, at: '2026-12-01T05:10:00Z' },
             }
           : {}),
@@ -2566,7 +2761,15 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           output: ['2라인 입고'],
           outputNames: { '2라인 입고': '출하 검사 결과' },
         };
-      return { input: [...FOLDERS.input], output: [...FOLDERS.output] };
+      const { input, output } = FOLDERS;
+      return {
+        input: [...input],
+        inputs: fakeInputs(input, output, access.role === 'admin'),
+        output: [...output],
+        ...(scene.has('copy-folder-held') && {
+          outputHolds: Object.fromEntries(output.map((name) => [name, 'unconfirmed' as const])),
+        }),
+      };
     },
     async startInspection(projectId, source) {
       const r = rec(projectId);
@@ -2599,13 +2802,16 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       );
     },
     async getInspection(projectId, runId) {
-      return inspections.status(projectId, runId);
+      return withOwnOutput(await inspections.status(projectId, runId), FOLDERS.output);
     },
     async cancelInspection(projectId, runId) {
       return inspections.cancel(projectId, runId);
     },
     async listInspectionRows(projectId, runId, query) {
-      return inspections.rows(projectId, runId, query ?? {});
+      const page = inspections.rows(projectId, runId, query ?? {});
+      if (!scene.has('normal-unknown')) return page;
+      const earlier = { modelId: 'earlier-model', appliedNormalLabel: null };
+      return { ...page, items: page.items.map((row) => ({ ...row, ...earlier })) };
     },
     async decideInspection(projectId, runId, rowId, decision, guard) {
       await sleep(80 / opts.speedUp);
@@ -2618,6 +2824,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         inspections.decideElsewhere(projectId, runId, rowId, 'NG');
       }
       return inspections.decide(projectId, runId, rowId, decision, guard);
+    },
+    async closeInspectionRecord(projectId, runId, rowId, note) {
+      await sleep(80 / opts.speedUp);
+      return inspections.close(projectId, runId, rowId, note);
     },
     async settleInspection(projectId, runId, rowId, decision, reason, guard) {
       await sleep(80 / opts.speedUp);
@@ -2644,6 +2854,18 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return URL.createObjectURL(
         new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),
       );
+    },
+    async downloadInspectionCsv(projectId, runId) {
+      await sleep(40 / opts.speedUp);
+      if (scene.has('csv-refused')) throw changedWhileWritten();
+      return {
+        blob: new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),
+        filename: '검사 결과.csv',
+      };
+    },
+    async listUnjudgedPhotos(projectId, runId, after = 0) {
+      await sleep(40 / opts.speedUp);
+      return inspections.unjudged(projectId, runId, after);
     },
     async copyInspection(projectId, runId, folder) {
       return inspections.copy(projectId, runId, folder, rec(projectId).project.name);
@@ -2756,6 +2978,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     {
       speedUp: opts.speedUp,
       today: scene.has('today'),
+      exportRefused: scene.has('decisions-refused'),
       reservations,
       ...(api.trends ? { search: api.trends.search } : {}),
       startWatch: (id, watch) => {
@@ -2769,7 +2992,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       reviewRegion: (id, runId, rowId, index, decision, hash) =>
         inspections.reviewRegion(id, runId, rowId, index, decision, hash),
     },
-    createFakeGpu(opts.speedUp, opts.gpuUnavailable, opts.gpuHidden, opts.gpuOff),
+    createFakeGpu(
+      opts.speedUp,
+      opts.gpuUnavailable,
+      opts.gpuHidden,
+      opts.gpuOff,
+      scene.has('copy-folder-held'),
+    ),
     {
       speedUp: opts.speedUp,
       source: (id) => rec(id),
@@ -2782,6 +3011,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       noPretrained: Boolean(opts.noPretrained),
       diskFull: opts.diskFull,
       team: scene.has('team-backups'),
+      copyFolderHeld: scene.has('copy-folder-held'),
+      copyNotices: () => openPassCopies().length,
     }),
     createFakeRegion({
       speedUp: opts.speedUp,
@@ -2794,8 +3025,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     }),
     scene,
   );
-  if (fieldScene || opts.gpuOff) {
-    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
+  if (fieldScene || opts.gpuOff || passScene || scene.has('copy-folder-held')) {
+    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음·복사 폴더 확인 전 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
     site.getHome = async () => ({
       trainingDevice: opts.gpuOff ? FAKE_DEVICE_OFF : null,
       items: (await api.listProjects()).map((summary): HomeProject => {
@@ -2844,7 +3075,19 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           needsReviewCount: blocked,
           awaitingReviewCount: awaiting,
           trialReviewCount: runs.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
-          automaticPassHeld: evidence ? evidenceState(evidence) === 'held' : null,
+          automaticPassUnknown: trained && passScene === 'unknown',
+          automaticPassHeld:
+            trained && passScene
+              ? passScene === 'held' || null
+              : evidence
+                ? evidenceState(evidence) === 'held' || training.filesChangedAt(summary.id) !== null
+                : null,
+          copyFolderHold:
+            scene.has('copy-folder-held') &&
+            summary.id === 'recent-screw' &&
+            access.actions.includes('manage')
+              ? 'unconfirmed'
+              : null,
           latestFieldNotice: fieldTracked(r.project) ? fieldStateOf(summary.id).notice : null,
         };
       }),

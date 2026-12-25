@@ -121,12 +121,12 @@ def test_the_photo_that_waits_looks_like_one_nobody_decided(waiting):
 
 def test_what_is_refused_leaves_nothing_behind(waiting, monkeypatch):
     before = waiting.left(REVIEW)
-    refused = [waiting.in_the_review("OK", seen=False), waiting.in_the_review("OK", revision=5),
-               waiting.in_the_review("maybe"), decide(waiting.other, waiting.run, dict(policyRevision="0" * 64), REVIEW, "OK", 1),
+    refused = [waiting.in_the_review("OK", seen=False), waiting.in_the_review("OK", visibleMs=100),
+               waiting.in_the_review("OK", revision=5), waiting.in_the_review("maybe"), decide(waiting.other, waiting.run, dict(policyRevision="0" * 64), REVIEW, "OK", 1),
                decide(waiting.api, waiting.run, waiting.summary, REVIEW, "OK", 1)]   # the first person is not the second one
     assert [(answer.status_code, answer.json()["code"]) for answer in refused] == [
-        (422, "photo_not_shown"), (409, "revision_conflict"), (422, "invalid_decision"), (409, "policy_changed"),
-        (409, "already_decided")]
+        (422, "photo_not_shown"), (422, "pass_too_fast"), (409, "revision_conflict"), (422, "invalid_decision"),
+        (409, "policy_changed"), (409, "already_decided")]
 
     def changed(db, item):
         assert item["decisionId"].endswith("-2") and db.execute("select 1 from mes.decisions").fetchone()

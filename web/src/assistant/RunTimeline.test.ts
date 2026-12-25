@@ -62,7 +62,14 @@ it('검사 유형이나 설치 환경이 맞지 않으면 승인 대신 작업�
 });
 
 it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인하지 못한다', () => {
-  const counts = { inspections: 4, decisions: 63, pending: 1, failed: 3 };
+  const counts = {
+    inspections: 4,
+    decisions: 63,
+    pending: 1,
+    failed: 3,
+    secondChecks: 2,
+    undecided: 7,
+  };
   const view = (removal: unknown, changes: Partial<ServerEvent> = {}, projectName = '정기 점검') =>
     render(
       [
@@ -89,6 +96,8 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
     '결정 기록 63건',
     '전송 대기 1건',
     '실패 3건',
+    '두 번째 확인 대기 2건',
+    '확정하지 않은 재검 7건',
     '백업',
     '이미 보낸',
     '삭제한 뒤에는 복구할 수 없습니다.',
@@ -100,6 +109,8 @@ it('프로젝트 삭제 범위나 영구 삭제 여부가 불명확하면 승인
     view({}),
     view(null),
     view({ ...counts, failed: 2.1 }),
+    view({ ...counts, secondChecks: undefined }),
+    view({ ...counts, undecided: undefined }),
     view({ ...counts, pending: -1 }),
     view({ ...counts, decisions: '63' }),
     view(counts, { projectModelCount: null }),

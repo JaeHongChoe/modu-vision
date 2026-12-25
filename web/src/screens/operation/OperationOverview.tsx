@@ -60,10 +60,14 @@ import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
 import { evidence as E } from '../../messages.evidence';
+import { home } from '../../messages.home';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
 import { rejectSafetyKey } from '../../api/calibration';
+import { overviewAnchors, todayFigures as T } from '../../messages.sfAdmin';
+import { OPERATION_ANCHORS } from '../admin/summaryLinks';
+import { useSettingsAnchor } from '../admin/useSettingsAnchor';
 
 const H = O.history;
 import { reviewEntryState } from '../inspection/useReviewEntry';
@@ -72,8 +76,10 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
+import { LineOriginalsNotice } from './LineOriginalsNotice';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
+import { FilesChangedNotice, OperatingPill } from './FilesChangedNotice';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -81,6 +87,7 @@ import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
 import { useOverviewTrends } from '../../api/trendsHooks';
+import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
 import { FieldGroupingNote, ReadOnlyEvidence } from './ReadOnlyEvidence';
 import { TrendsLink, TrendsSummary } from './TrendsSummary';
@@ -165,6 +172,10 @@ export function OperationOverview({ project }: { project: Project }) {
       />
     </PassSettings>
   );
+  // 관리 요약의 할 일은 알림이나 상태 칸을 바로 연다.
+  const settled = !models.isPending && !status.isPending;
+  useSettingsAnchor(OPERATION_ANCHORS.notices, settled, 'start');
+  useSettingsAnchor(OPERATION_ANCHORS.status, settled, 'start');
   const operate = project.access?.actions.includes('operate') ?? true;
   const navigate = useNavigate();
   const latest = items.find((model) => model.id === project.latestModelId) ?? items[0];
@@ -214,19 +225,31 @@ export function OperationOverview({ project }: { project: Project }) {
           active={false}
         />
       )}
+    </>
+  );
+  // 운영 모델이 없다는 안내를 첫 화면에 두도록 다른 운영 알림과 따로 놓는다. key가 있어 화면 상태가 바뀌어도 이어진다.
+  const notices = (
+    <div
+      key={project.id}
+      id={OPERATION_ANCHORS.notices}
+      className="op-notices"
+      role="group"
+      aria-label={overviewAnchors.notices}
+      tabIndex={-1}
+    >
       <OperationalNotices
-        key={project.id}
         project={project}
         status={status}
         activeId={models.isSuccess && !changed ? activeId : undefined}
         held={models.isSuccess && !changed && !activeId && latest?.inputFormatBlocked}
       />
-    </>
+    </div>
   );
   if (models.isLoading)
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <LoadingBlock text={M.loading} />
       </section>
     );
@@ -234,6 +257,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         <ReadFailure block error={models.error} message={M.modelsFailed} onRetry={refreshModel} />
         <TrendsLink project={project} />
         {criterion}
@@ -243,6 +267,7 @@ export function OperationOverview({ project }: { project: Project }) {
     return (
       <section className="screen op-overview">
         {head}
+        {notices}
         {project.task === 'enhancement' ? (
           <RestorationStep project={project} sharedWarning={!!storageNotice} />
         ) : trainingInProgress(project) || lastDeletedModel(project) ? (
@@ -286,6 +311,7 @@ export function OperationOverview({ project }: { project: Project }) {
           </WarningBox>
         </div>
       )}
+      {notices}
       {!activeId && <TrendsLink project={project} />}
       <Todo
         project={project}
@@ -689,6 +715,11 @@ function OperationalNotices({
           />
         )
       )}
+      <FilesChangedNotice
+        project={{ ...project, activeModelId: activeId }}
+        changedAt={current?.modelFilesChangedAt}
+        onClose={() => void status.refetch()}
+      />
       {current?.unlinkedRejects && (
         <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
       )}
@@ -887,6 +918,7 @@ function OperationalNotices({
           onChanged={() => status.refetch()}
         />
       )}
+      <LineOriginalsNotice projectId={project.id} admin={admin} />
       {current?.backupScheduleRequired && (
         <WarningBox
           tone="warn"
@@ -1326,11 +1358,17 @@ function Status({
     !reentry && own && !sample && ((field?.missed ?? 0) > 0 || (e.misses ?? 0) > 0);
   const hasGroups = !!(field && (sample?.defects || field.approximateUnits));
   const team = useAccount() !== null;
-  const alerts = inputs.data ? inputAlerts(inputs.data, modelName, team, clock) : [];
+  const stopped = Boolean(activeId && inputs.data?.modelFilesChangedAt);
+  // 위의 알림이 이유와 다시 지정하는 단추를 보이므로 상태 칸에서 같은 말을 되풀이하지 않는다.
+  const alerts = inputs.data
+    ? inputAlerts(inputs.data, modelName, team, clock).filter(
+        ({ key }) => !(activeId && key === 'model_files_changed'),
+      )
+    : [];
   if (!refreshModel && !activeId && alerts.length === 0) return null;
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-status">
-      <h2 id="op-status" className="h3">
+      <h2 id="op-status" className="h3" tabIndex={-1}>
         {M.state.title}
       </h2>
       <InputWarnings
@@ -1375,6 +1413,7 @@ function Status({
           <dt>{M.state.model}</dt>
           <dd>
             <b>{activeId ? modelName(activeId) : M.noOperating.title}</b>{' '}
+            {stopped && <OperatingPill stopped />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(
@@ -1387,17 +1426,32 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {!e &&
+          {stopped && project.classificationMode !== 'sorting' && (
+            <>
+              <dt>{M.state.autoPass}</dt>
+              <dd>
+                <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
+              </dd>
+            </>
+          )}
+          {!stopped &&
+            !e &&
             activeId &&
             project.classificationMode !== 'sorting' &&
-            (project.task === 'goodbad' || project.task === 'kinds') && (
+            (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
                 <dd>
-                  {inputs.isSuccess &&
-                  inputs.data.activeModelId === activeId &&
-                  inputs.data.passCriterion?.rule === 'held' &&
-                  readableCriterion(inputs.data.passCriterion, activeId) ? (
+                  {project.passState === 'unknown' ? (
+                    <span className="pass-flag unknown">{home.passUnknown}</span>
+                  ) : project.passState === 'held' ? (
+                    <>
+                      <Pill tone="warn">{E.state.held}</Pill> {M.state.notEvaluated}
+                    </>
+                  ) : inputs.isSuccess &&
+                    inputs.data.activeModelId === activeId &&
+                    inputs.data.passCriterion?.rule === 'held' &&
+                    readableCriterion(inputs.data.passCriterion, activeId) ? (
                     <>
                       <Pill tone="warn">{E.state.held}</Pill> {M.passCriterion.held}
                     </>
@@ -1409,7 +1463,7 @@ function Status({
                 </dd>
               </>
             )}
-          {e && project.classificationMode !== 'sorting' && (
+          {!stopped && e && project.classificationMode !== 'sorting' && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
@@ -1636,7 +1690,8 @@ function Inputs({
                         ) ?? M.inputs.unknown,
                       )
                     : M.inputs.lineNone}
-          </span>
+          </span>{' '}
+          <LineResponseLink projectId={project.id} />
         </p>
       )}
     </Card>
@@ -1745,11 +1800,23 @@ function TodayFigures({
           )}
         </div>
       )}
-      <div className={c.sorted > 0 ? 'stat-row op-stats with-sorting' : 'stat-row op-stats'}>
+      <div
+        className={
+          'stat-row op-stats' +
+          (c.sorted > 0 ? ' with-sorting' : '') +
+          (c.trial > 0 ? ' with-trial' : '')
+        }
+      >
         <div>
           <b>{n(c.inspected)}</b>
-          <span>{M.today.inspected}</span>
+          <span>{T.operating}</span>
         </div>
+        {c.trial > 0 && (
+          <div>
+            <b>{n(c.trial)}</b>
+            <span>{T.trial}</span>
+          </div>
+        )}
         <div>
           <b>{n(c.pass)}</b>
           <span>{M.today.pass}</span>
@@ -1774,9 +1841,8 @@ function TodayFigures({
         </div>
       </div>
       <p className="small muted">
-        {M.today.note}
-        {c.trial > 0 &&
-          ` ${lowerBound ? M.today.partialTrial(c.trial) : M.today.trial(c.trial)}`}{' '}
+        {c.trial > 0 && T.apart + ' '}
+        {M.today.note}{' '}
         <Link
           className="link"
           to={

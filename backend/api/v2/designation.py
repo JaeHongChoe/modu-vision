@@ -23,8 +23,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, store
-from .errors import ApiV2Error
+from . import inspection_region, model_binding, store
+from .errors import ApiV2Error, NotKnownYet
+from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, project_model_kind
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -32,7 +33,8 @@ router = APIRouter(prefix="/projects/{project_id}")
 HISTORY = "designationHistory"
 WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델의 모델 목록에서 운영 모델을 지정한 뒤 다시 시작하십시오."
 Origin = Literal["designation", "rollback", "migration", "reader"]
-Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed"]
+Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
+                  "model_files_changed"]
 
 
 class ValidationFacts(BaseModel):
@@ -123,6 +125,8 @@ class DesignationEntry(BaseModel):
     reason: str | None = None
     validation: ValidationFacts | None = None
     warning: Warning | None = None
+    filesChanged: bool = False
+    """The same model was designated again after its files had changed."""
     inspectionRegion: RegionStamp | None = None
     """The inspection region revision in force when the model was designated."""
 
@@ -171,6 +175,7 @@ class DesignationPreview(BaseModel):
     reasonRequired: bool
     fieldComparisonRequired: bool
     pretrainedRequired: bool = False
+    evaluationBeforeChange: bool | None = None   # only for a model whose files changed (``figures_before_the_change``)
 
 
 class Designation(BaseModel):
@@ -197,15 +202,20 @@ def would_reenter(state, model_id):
         entry["modelId"] == model_id for entry in history(state))
 
 
+def files_changed(state, model_id):
+    """The operating model whose files changed since it was designated: it may be designated again (model_binding)."""
+    return bool((model_binding.recorded(state, model_id) or {}).get("changedAt"))
+
+
 def reentry_at(state, model_id):
     """Start of the most recent designation when the same model has served before."""
     items = history(state)
     if not items or items[-1]["modelId"] != model_id:
         return None
     entry = items[-1]
-    if entry.get("previousModelId") == model_id:
+    if entry.get("previousModelId") == model_id and not entry.get("filesChanged"):
         return None
-    if any(item["modelId"] == model_id for item in items[:-1]):
+    if entry.get("filesChanged") or any(item["modelId"] == model_id for item in items[:-1]):
         return datetime.fromisoformat(entry["at"]).timestamp()
     return None
 
@@ -224,7 +234,7 @@ def require_designation_owner(request, state):
 
 def previous_model(state) -> str | None:
     """The model designated before the current one, if any (the rollback target)."""
-    items = history(state)
+    items = [entry for entry in history(state) if entry.get("previousModelId") != entry["modelId"]]
     return items[-1].get("previousModelId") if items else None
 
 
@@ -288,6 +298,26 @@ def _upgrade_normal_label(project, meta, counts):
     return True
 
 
+def _end_taken_names(project, meta, db):
+    """An earlier version let a photo bring a label with an earlier name of the good label, and it counted as good."""
+    if project["task"] != "classification" or not meta.get("normal_aliases"):
+        return False
+    before = meta["normal_aliases"]
+    on_photos = [label for label, in db.execute("SELECT DISTINCT label FROM photos WHERE label IS NOT NULL")]
+    labels = dict.fromkeys([*meta.get("labels", []), *on_photos])
+    good = store.normal_label(dict(meta, photos={}, labels=list(labels)))
+    for label in labels:
+        if label != good:
+            store.label_taken(meta, label)
+    ended = [name for name in before if name not in meta["normal_aliases"]]
+    if ended:
+        meta.setdefault("passCriterionHistory", []).append(dict(
+            at=datetime.now(timezone.utc).isoformat(), actor="server", modelId=meta.get("activeModelId"),
+            origin="upgrade", normalLabel=good,
+            reason=f"양품 이름표의 이전 이름(‘{'’, ‘'.join(ended)}’)을 다른 이름표가 사용하고 있어 더 이상 양품으로 판정하지 않습니다."))
+    return bool(ended)
+
+
 def migrate(project) -> bool:
     """Record earlier designations and retire a known unsafe model without choosing a substitute."""
     from . import photo_pages, routes
@@ -304,6 +334,8 @@ def migrate(project) -> bool:
                 meta[HISTORY].append(_entry(project, model_id=effective, actor="server", origin="migration", previous=None))
                 meta["activeModelId"] = effective
         if _upgrade_normal_label(project, meta, counts):
+            changed = True
+        if _end_taken_names(project, meta, db):
             changed = True
         model = meta.get("activeModelId")
         if model and db.execute("""SELECT 1 FROM jobs INDEXED BY model_input_issues
@@ -326,6 +358,14 @@ def migrate_all(app) -> None:
         try:
             project = _load_project_unfenced(directory)
             changed = migrate(project)
+            try:
+                if model_binding.upgrade(project):
+                    from . import session_reuse
+                    session_reuse.schedule(project, store.metadata(project)[0]["activeModelId"])
+            except Exception:
+                # The first photo records the identity instead (``model_binding.load``). Until then no pass that the model
+                # gave stands, and the steps below are still made.
+                logging.getLogger(__name__).exception("The model files of %s could not be recorded at the start", directory.name)
             initialize_pass_policy(project)
             reconcile_pass_policy(project)
             if ((hasattr(app.state, "team_accounts") and undesignate_unapproved(project))
@@ -542,7 +582,12 @@ def _preview_photo_counts(project, state, model_id, result):
     return counts
 
 
+def _photo_changed(exc):
+    return isinstance(exc.details, dict) and bool(exc.details.get("evaluationPhoto"))
+
+
 def validation_facts(request, project, state, model_id, photo_counts=None) -> dict | None:
+    """None when there are no counts. A photo of the evaluation that is not the one of the training is told by name."""
     from . import routes
     import logging
     try:
@@ -556,12 +601,30 @@ def validation_facts(request, project, state, model_id, photo_counts=None) -> di
                 # Incomplete legacy rows must not hide any recorded misses or change the reason requirement.
                 pass
         return result.get("evaluationFacts")
-    except ApiV2Error:
+    except NotKnownYet:
+        raise   # not the same as a model without an evaluation: a manager decides on these counts
+    except ApiV2Error as exc:
+        if _photo_changed(exc):
+            raise
         return None
     except Exception:
         # Unknown validation counts only make the designation ask for a reason; they never block it.
         logging.getLogger(__name__).warning("Validation counts unavailable for %s", model_id, exc_info=True)
         return None
+
+
+def figures_before_the_change(request, project, state, model_id) -> bool:
+    """Whether the shown figures of a model whose files changed were measured with the files as they were designated.
+
+    Known only of an evaluation from before the designation. A later one may have read the new files: a detection model
+    that was recorded without its evaluation, or has another threshold now, is evaluated with the files it has."""
+    from . import routes
+
+    measured = routes.model_results(project["id"], model_id, request).get("evaluatedAt")
+    if measured is None:
+        return True   # the evaluation of these tasks is one of the designated files, or was stored with the results
+    designated = model_binding.recorded(state, model_id)["at"]
+    return datetime.fromisoformat(measured) <= datetime.fromisoformat(designated)
 
 
 def warning_for(facts) -> str | None:
@@ -651,7 +714,14 @@ def _preview(request, project, model_id):
     from .training_options import held_out_problem, recorded_test_facts
 
     def facts_for(mid, photos):
-        facts = validation_facts(request, project, state, mid, photos)
+        try:
+            facts = validation_facts(request, project, state, mid, photos)
+        except ApiV2Error as exc:
+            # Nothing measured the model that is about to be designated, and a reason does not replace that. What the
+            # model before it was measured on holds no other model back.
+            if mid == model_id or not _photo_changed(exc):
+                raise
+            facts = None
         folder = trusted_job_dir(mid, project_models_dir=project["models_dir"])
         # Opening the first preview may have recorded the candidate's held-out results.
         entry = store.job_entry(project, mid) if folder else state["jobs"].get(mid, {})
@@ -667,13 +737,16 @@ def _preview(request, project, model_id):
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
     field_required = False
-    if current and current != model_id and (entry.get("usedFieldCandidates") or candidate_field):
-        from .field_learning import holdout_summary
+    from .field_learning import comparison_stands, holdout_summary, trained_with_field_photos
+    from_field = bool(current) and current != model_id and trained_with_field_photos(project, entry)
+    if current and current != model_id and (from_field or candidate_field):
         holdout = holdout_summary(project, state)
-        if not holdout or holdout["unavailable"] or holdout["unverified"]:
+        # A report made with other truths than the frozen photos have now is no report: it has to be made again.
+        if (not holdout or holdout["unavailable"] or holdout["unverified"]
+                or candidate_field and not comparison_stands(project, state, comparison)):
             candidate_field = None
             field_required = True
-        elif entry.get("usedFieldCandidates"):
+        elif from_field:
             field_required = bool(comparison.get("activeModelId") != current or not candidate_field
                                   or candidate_field["unavailable"] or candidate_field["total"] != holdout["count"])
     warning = warning_for(candidate)
@@ -689,18 +762,25 @@ def _preview(request, project, model_id):
     if warning is None and held_out:
         # The stored figures stand, but nobody could check them against the photos: ask why.
         warning = "held_out_not_recomputed"
+    if warning is None and files_changed(state, model_id):
+        # The evaluation below was made with the files as they were.
+        warning = "model_files_changed"
+    stopped = {}
+    if files_changed(state, model_id):
+        stopped["evaluationBeforeChange"] = bool(candidate) and figures_before_the_change(
+            request, project, state, model_id)
     mode = classification_mode(project, model_id, state)
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
         # Show the stop in the preview itself, even if the separate workload forecast fails.
         hold = field_evidence.model_stop(project, model_id, state)
-        if not hold and would_reenter(state, model_id):
+        if not hold and (would_reenter(state, model_id) or files_changed(state, model_id)):
             hold = field_evidence.REENTRY_REASON
     return state, current, dict(
         modelId=model_id, modelDisplayName=_name(project, model_id, zone),
         currentModelId=current, currentModelDisplayName=_name(project, current, zone),
         rollback=bool(current and previous_model(state) == model_id),
-        alreadyDesignated=current == model_id,
+        alreadyDesignated=current == model_id and not files_changed(state, model_id),
         classificationMode=mode, holdReason=hold,
         normalRevision=state.get("normalRevision", 0) if project["task"] == "classification" else None,
         regionRevision=inspection_region.stamp(state)["revision"],
@@ -709,15 +789,16 @@ def _preview(request, project, model_id):
         candidatePhotos=candidate_photos or None, currentPhotos=current_photos or None,
         current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
-        pretrainedRequired=needs_pretrained_file(project, model_id))
+        pretrainedRequired=needs_pretrained_file(project, model_id), **stopped)
 
 
 @router.get("/models/{model_id}/designation-preview", response_model=DesignationPreview, response_model_exclude_unset=True,
-            openapi_extra=policy("read"))
+            responses={202: {"model": EvaluationPending}}, openapi_extra=policy("read"))
 def designation_preview(project_id: str, model_id: str, request: Request):
     """What designating this model changes, and its recorded validation next to the current model's."""
-    from . import routes
-    return _preview(request, routes._project(request), model_id)[2]
+    from . import evaluation_jobs, routes
+    project = routes._project(request)
+    return evaluation_jobs.answered(lambda: _preview(request, project, model_id)[2])
 
 
 def _check_revision(state, normal, region):
@@ -743,36 +824,54 @@ def designate(request, project, model_id, body: Designation | None):
     if "expectedActiveModelId" in body.model_fields_set and body.expectedActiveModelId != current:
         raise changed
     _check_revision(checked, body.expectedNormalRevision, body.expectedRegionRevision)
-    if current == model_id:
+    if current == model_id and not files_changed(checked, model_id):
         raise ApiV2Error(409, "already_designated", "이미 운영 모델입니다.")
     if preview.get("pretrainedRequired"):
         raise ApiV2Error(409, "pretrained_required", PRETRAINED_REQUIRED)
+    compare_first = ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
     if preview["fieldComparisonRequired"]:
-        raise ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
+        raise compare_first
     reason = (body.reason or "").strip() or None
     if preview["reasonRequired"] and not reason:
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
-                   "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오."}.get(
+                   "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
+                   "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. "
+                                          + ("표시한 평가는 바뀌기 전 파일의 결과입니다. "
+                                             if preview.get("evaluationBeforeChange") else "")
+                                          + "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
             preview["warning"], "비교할 검증 불량이 없는 모델입니다. 지정 사유를 적으십시오.")
         raise ApiV2Error(422, "reason_required", message, details={"warning": preview["warning"]})
     from . import drift_reference, drift_watch
     # Like the preview, read the evaluation outside the project lock. A failure only leaves the watch without a reference.
     reference = drift_reference.build(request, project, model_id)
+    files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
     with store.transaction(project) as fresh:
         require_designation_owner(request, fresh)
         if active_model(project, fresh) != current:
             raise changed
         _check_revision(fresh, preview.get("normalRevision"), preview.get("regionRevision"))
+        if preview.get("candidateField"):
+            # Since the preview was read a frozen photo may have been decided again, and the comparison made again as
+            # well: then its new figures were neither shown nor explained, and may ask for a reason.
+            from .field_learning import comparison_stands
+            report = fresh.get("fieldComparisons", {}).get(model_id, {})
+            if (not comparison_stands(project, fresh, report)
+                    or report.get("facts", {}).get(model_id) != preview["candidateField"]):
+                raise compare_first
         entry = record_designation(project, fresh, request, model_id,
                                    origin="rollback" if preview["rollback"] else "designation",
                                    reason=reason, validation=preview["candidate"], warning=preview["warning"],
-                                   training=preview.get("candidateTraining"), candidate_field=preview.get("candidateField"))
+                                   training=preview.get("candidateTraining"), candidate_field=preview.get("candidateField"),
+                                   files=files)
         drift_watch.designated(fresh, model_id, reference)
+    from . import session_reuse
+    session_reuse.schedule(project, model_id)
     return dict(activeModelId=model_id, entry=entry)
 
 
-def record_designation(project, state, request, model_id, *, origin, **facts):
+def record_designation(project, state, request, model_id, *, origin, files, **facts):
+    """``files``: ``model_binding.identity`` of the model, read before the project lock was taken."""
     require_designation_owner(request, state)
     current = active_model(project, state)
     state.pop("autoOkOverride", None)
@@ -784,7 +883,12 @@ def record_designation(project, state, request, model_id, *, origin, **facts):
         # Freeze the mode in effect here. A later role change must not reinterpret the designation.
         from .inspection import classification_mode
         entry["classificationMode"] = classification_mode(project, model_id, state)
+    if model_binding.differs(state, model_id, files):
+        # Other files than before under the same name: as after a return of a retired model, no pass rests on what the
+        # earlier files earned (reentry_at).
+        entry["filesChanged"] = True
     state["activeModelId"] = model_id
+    model_binding.record(state, model_id, files, origin)
     if project["task"] in ("classification", "detection", "segmentation", "anomaly"):
         entry["passCriterion"] = projected_criterion(project, state, model_id)
         entry["inspectionRegion"] = inspection_region.stamp(state)
@@ -1279,7 +1383,8 @@ def undesignate_unapproved(project):
 
 def describe_field_policy(facts, criterion):
     facts = dict(facts, passCriterion=criterion)
-    if (criterion.get("regionHold") and (facts.get("autoOkOverride") or facts.get("reason") not in
+    if (criterion.get("regionHold") and (
+            criterion["regionHold"] == inspection_region.HIDDEN_REASON or facts.get("autoOkOverride") or facts.get("reason") not in
             ("scratch_initialization", "insufficient_localization", "overdue_audit", "unverifiable_inputs",
              "confirmed_pass_miss", "unmeasured_pass_miss"))):
         return dict(facts, reason=criterion["regionHold"], reviewAllNormal=True, closedAgainReason=None,

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, history_entries, inspection, opinions, pass_stops, report_tables, review_claims, store
+from backend.api.v2 import decision_records, history_entries, inspection, line_stops, opinions, pass_stops, report_tables, review_claims, review_queue, store
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.inspection_contract import InspectionPhoto
 from backend.tests import test_one_verdict_at_every_exit as exits
@@ -59,6 +59,25 @@ def test_the_undo_of_an_agreement_takes_the_copy_out_of_the_pass_folder_and_the_
     assert before[floor.api]["secondCheck"] == "pending"
     floor.second(part, "OK")   # theirs to answer again
     floor.check(part, PASS)
+
+
+def test_the_undo_of_an_agreement_is_announced_to_the_line_before_it_waits(waiting, monkeypatch):  # noqa: F811
+    """As every action that can hold the picture: a line answer that is recorded meanwhile is no pass (``line_stops``)."""
+    waiting.in_the_review("OK").raise_for_status()
+    seen, asked, taken = [], review_queue.own_agreement, review_claims.take_answer_back
+    project = {"project_dir": str(waiting.project["project_dir"])}
+
+    def noting(function):
+        def call(*args, **kwargs):
+            seen.append(line_stops.waiting(project))
+            return function(*args, **kwargs)
+        return call
+
+    monkeypatch.setattr(review_queue, "own_agreement", noting(asked))
+    monkeypatch.setattr(review_claims, "take_answer_back", noting(taken))
+    undo_photo(waiting.other, waiting, SECOND).raise_for_status()
+    assert len(seen) == 3 and all(seen), seen   # before the lock, under it, and at the write
+    assert not line_stops.waiting(project)
 
 
 def test_the_undo_of_an_agreement_keeps_both_entries(waiting):  # noqa: F811
@@ -284,7 +303,7 @@ def test_an_agreement_that_was_taken_back_is_no_agreement_anywhere(waiting):  # 
         history = inspection.photo_history.History(db, SECOND, inspection.photo_history.row_of(db, SECOND),
                                                    inspection.carry.read(db, SECOND), json.loads(
                                                        db.execute("select spec from run").fetchone()[0]))
-    said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), jid, SECOND, state)))
+    said = opinions.read(opinions.from_fold(opinions.with_agreements(history.actions(), jid, SECOND, state, False)))
     assert [(word.person, word.opinion) for word in said.opinions] == [("admin", "OK")]
     names = SimpleNamespace(human=lambda pid, word: word, person=str, timestamp=str)
     table, summary = report_tables.inspection_checks(state, jid, {SECOND: rows}, names.human, names.person, names.timestamp)

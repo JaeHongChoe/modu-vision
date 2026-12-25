@@ -324,11 +324,12 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, inspection_retention
+            from backend.api.v2 import designation, inspection_retention, line_originals
             # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
             inspection.recover_watches(app)
             inspection_retention.start(app)
+            line_originals.start(app)
             inspection.decision_records.dispatch(app)
             # Away from the delivery loop: a busy inspection or an output folder that does not answer
             # must not hold up the alerts.
@@ -439,6 +440,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     from backend.engine.shared_accounts import AccountStore
     app.state.accounts=AccountStore(Path(shared_auth_dir)/'accounts.sqlite') if shared_auth_dir else None
     from backend.engine.migration_guard import ProjectMaintenanceMiddleware
+    from backend.api.v2.evaluation_jobs import PageRequests
+    app.add_middleware(PageRequests)
     app.add_middleware(ProjectMaintenanceMiddleware, project_app=app)
     app.add_middleware(ProjectStorageScopeMiddleware, project_app=app)
     app.add_middleware(ProjectContextMiddleware, project_app=app)

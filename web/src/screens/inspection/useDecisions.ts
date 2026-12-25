@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
+  useCloseInspectionRecord,
   useDecideInspection,
   useUndoInspection,
   type InspectionRow,
@@ -87,6 +88,19 @@ export function storedAs(
   return recorded.decision === 'REVIEW' ? 'waiting' : 'decided';
 }
 
+/**
+ * 이견 정리 창에 보일 두 판정: 효력이 남아 있는 판정과 다른 사람의 의견. 서버가 이견으로 표시한 사진은 서버의 값을 쓴다.
+ * 그 밖에는 기록된 확정이 앞의 것이다. 확정한 합격이 다른 사람의 불합격 의견 때문에 보류된 사진은 decision이 REVIEW로
+ * 오므로(재검으로 바뀌는 확정은 합격뿐이다) 합격과 불합격이다.
+ */
+export function settlementSides(
+  row: Pick<InspectionRow, 'decision' | 'disputedDecision' | 'disputedOpinion'>,
+): { standing: string; opinion?: string | null } {
+  if (row.disputedDecision) return { standing: row.disputedDecision, opinion: row.disputedOpinion };
+  const passed = row.decision === 'OK' || row.decision === 'REVIEW';
+  return passed ? { standing: 'OK', opinion: 'NG' } : { standing: 'NG', opinion: 'OK' };
+}
+
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
 export function decisionError(e: unknown, row?: InspectionRow): string {
   if (!(e instanceof ApiError)) return M.decisionFailed;
@@ -130,6 +144,7 @@ export function useDecisions(
   notify: (message: string) => () => void,
 ) {
   const decide = useDecideInspection(projectId, run.id);
+  const closeMutation = useCloseInspectionRecord(projectId, run.id);
   const undoMutation = useUndoInspection(projectId, run.id);
   /** 방금 기록한 확정 (Z로 되돌릴 수 있다) */
   const [last, setLast] = useState<LastDecision | null>(null);
@@ -239,6 +254,30 @@ export function useDecisions(
     [claimed, decide, notify, release, settle],
   );
 
+  /** 사진 없이 남은 기록을 닫는다. 판정이 아니므로 '방금 확정'과 되돌리기에는 남기지 않는다. */
+  const close = useCallback(
+    (row: InspectionRow, note: string) => {
+      if (claimed.has(row.id)) return;
+      setClaimed((c) => new Set(c).add(row.id));
+      setInFlight((s) => new Set(s).add(row.id));
+      closeMutation.mutateAsync({ rowId: row.id, note }).then(
+        (closed) => {
+          settle(row.id, -1);
+          setSaved((m) => new Map(m).set(row.id, closed));
+        },
+        (e: unknown) => {
+          settle(row.id, 0);
+          release(row.id);
+          rowNotice.current = {
+            id: row.id,
+            dismiss: notify(`${M.rowNo(row.id)} · ${decisionError(e, row)}`),
+          };
+        },
+      );
+    },
+    [claimed, closeMutation, notify, release, settle],
+  );
+
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */
   const undo = useCallback(
     (row: InspectionRow) => {
@@ -298,8 +337,9 @@ export function useDecisions(
     inFlight: inFlight.size,
     events,
     record,
+    close,
     undo,
     undoing: undoMutation.isPending,
-    busy: decide.isPending || undoMutation.isPending,
+    busy: decide.isPending || closeMutation.isPending || undoMutation.isPending,
   };
 }

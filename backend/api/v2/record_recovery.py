@@ -39,7 +39,7 @@ UNMATCHED = "record_unmatched"           # the row can be read, and its history 
 UNAVAILABLE = "inspection_unavailable"   # the inspection file, or the photo in it, is not there or cannot be read
 UNLINKED = "unlinked_reject"             # a reject somewhere cannot be linked to its picture
 SAID = ("event", "decision", "actor", "at")   # what makes two rows of a history the same action
-FACT = ("at", "model", "trial", "final", "human", "part", "name")
+FACT = ("at", "model", "trial", "final", "human", "part", "name", "disputed")
 # A row that is no record. For a connection that ``as_text`` was called for: a text can be JSON to SQLite and no UTF-8.
 UNREADABLE = "(coalesce(case when json_valid(body) then json_type(body)='object' end,0)=0 or not is_text(cast(body as blob)))"
 NO_TEXT = "\ufffd"   # in front of what is no UTF-8, so that nobody takes it for a record
@@ -173,10 +173,11 @@ def _line_word(db, identifier):
 
 def line_record(db, identifier, stub, fact):
     """What takes the place of a line record that cannot be read: the answer kept for its request, with the reject that
-    the index or the trends still know of (nobody can say whose: a manager settles it). The line's own answer of pass
+    the index or the trends still know of (nobody can say whose: a manager settles it), also where the record waited because
+    others said good (J6-1). The line's own answer of pass
     stands only when the trends, written with each record, say that nothing had changed it. Else a re-check."""
     original, (_, word) = line_original(db, identifier), _line_word(db, identifier)
-    rejected = word == "reject" or word is None and bool(fact) and fact["human"] == "NG"
+    rejected = word in ("reject", "disputed") or word is None and bool(fact) and (fact["human"] == "NG" or bool(fact["disputed"]))
     if original is not None:
         original.setdefault("overrideHistory", [])
         untouched = bool(fact) and word is None and fact["human"] is None and (
@@ -655,11 +656,16 @@ def word_in(record, run, pid, pixels):
     return [], []
 
 
-def without_photo(db, root, here, save):
+def without_photo(db, root, here, save, state):
     """The ledger records of one inspection whose photo its file does not hold (``here``: the photos it holds; none at
     all when the file cannot be read). ``save``: a pass among them is stored as a re-check from now on; without it
     (the whole file cannot be read now) the record stays as it is and ``pass_stops`` holds its pass. Returns the index
-    rows that keep the weight of what people said there, and what cannot be linked: ``(own, disputes, unlinked)``."""
+    rows that keep the weight of what people said there, and what cannot be linked: ``(own, disputes, unlinked)``.
+    ``state``: the project's settings. A second person's agreement with a reject that still counts is kept there alone, and
+    such a photo has the row of a held one, whatever else its record says (R301)."""
+    from .carried import HELD_WORD
+    from .decision_records import agreed_reject_left
+
     run = root.name
     own, disputes, unlinked = [], [], {}
     kept = {row[1]: tuple(row) for row in db.execute(
@@ -690,7 +696,9 @@ def without_photo(db, root, here, save):
                 unlinked[pid] = ((damaged[pid] or {}).get("name"), "record")
             continue
         else:
-            rows = word_in(record, run, pid, picture_of(root, pid, record))
+            rows = word_in(record, run, pid, pixels := picture_of(root, pid, record))
+            if not rows[0] and not record.get("sorting") and agreed_reject_left(record, state):
+                rows = [(run, pid, pixels, record.get("name"), HELD_WORD, 0, int(bool(record.get("trial"))), 0, None)], [(run, pid)]
         own += rows[0]
         disputes += rows[1]
         if any(not row[2] for row in weighing(*rows)) and not any(

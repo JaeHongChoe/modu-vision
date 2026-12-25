@@ -148,7 +148,7 @@ def test_white_space_and_revision(plant):
                 seen = views(plant, run)
                 if value == "\u200b":
                     # Not whitespace by str.strip. A different first word may lack agreement.
-                    if (not setting and seen != PASS) or (setting and not (seen[0] == seen[1] and seen[3:] == HELD[3:])):
+                    if not (seen[0] == seen[1] and seen[3:] == HELD[3:]):   # R239: with the check off as with it on
                         different.append((setting, field, repr(value), seen))
                 elif seen != HELD:
                     different.append((setting, field, repr(value), seen))

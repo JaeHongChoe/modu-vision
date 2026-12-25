@@ -146,8 +146,13 @@ export const errors = {
       '불량 폴더의 사진을 한꺼번에 양품으로 지정할 수 없습니다. 양품 폴더만 따로 선택하십시오.',
     import_cancelled: '사진 가져오기를 중지했습니다.',
     import_not_finished: '사진 가져오기가 아직 끝나지 않았습니다. 잠시 후 다시 시도하십시오.',
-    photo_integrity:
-      '서버에 보관한 사진 원본이 없거나 내용이 달라 학습할 수 없습니다. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
+    // details.evaluationPhoto: 학습할 때가 아니라 끝난 모델을 다시 평가할 때 대조에 실패한 사진의 이름
+    photo_integrity: (_server: string, details?: Record<string, unknown>) =>
+      typeof details?.evaluationPhoto === 'string'
+        ? details.changed === 'original'
+          ? `서버에 보관한 사진 원본이 없거나 내용이 달라 결과를 계산할 수 없습니다: ${details.evaluationPhoto}. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.`
+          : `학습 후 사진이 없어졌거나 바뀌어 결과를 다시 계산할 수 없습니다: ${details.evaluationPhoto}. 다시 학습하십시오.`
+        : '서버에 보관한 사진 원본이 없거나 내용이 달라 학습할 수 없습니다. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
     project_open: '다른 화면에서 열려 있는 프로젝트이므로 삭제할 수 없습니다.',
     project_outside_root: '서버 프로젝트 폴더 밖에 있는 프로젝트이므로 여기서 삭제할 수 없습니다.',
     state_unreadable: '프로젝트의 사진 기록을 읽을 수 없습니다. 관리자에게 문의하십시오.',
@@ -955,6 +960,8 @@ export const result = {
     goToTraining: '학습으로 이동',
   },
   loadFailed: '결과를 불러오지 못했습니다.',
+  checking:
+    '결과를 확인하고 있습니다. 평가 사진이 학습 당시의 사진과 같은지 비교한 뒤 평가합니다. 사진이 많으면 몇 분이 걸리며, 화면을 닫아도 확인은 계속됩니다.',
   modelChanged:
     '결과를 읽는 동안 모델이 바뀌었습니다. 다시 시도하여 현재 모델의 결과를 확인하십시오.',
   judgeChanged: '모델이나 판정 기준이 바뀌었습니다. 현재 결과를 확인하고 사진을 다시 선택하십시오.',
@@ -2863,6 +2870,8 @@ export const inspection = {
   decisionClosed: (who: string | null) =>
     `처리 불가 마감 · 불합격으로 확정${who ? ` · ${who}` : ''}`,
   decisionPart: '부품 직접 확인',
+  /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
+  handledStatus: '처리 완료 · 검사하지 못함',
   decisionPending: '확정 대기',
   decisionReturned: '두 사람 확인에서 의견이 갈려 재검 대기',
   decisionRecheck: '재검토 필요',
@@ -2881,6 +2890,20 @@ export const inspection = {
     too_large: '사진이 너무 커서 판정하지 못했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다.',
     unreadable: '사진을 열 수 없습니다.',
+    replaced_before_inspection:
+      '검사하기 전에 같은 이름의 새 사진으로 바뀌어 이 사진을 검사하지 못했습니다.',
+    removed_before_inspection:
+      '검사하기 전에 폴더에서 사진이 없어져 이 사진을 검사하지 못했습니다.',
+    stopped_before_inspection:
+      '검사 전에 중지되었습니다. 모델이 판정하지 않은 사진이므로 사람이 판정합니다.',
+    stopped_without_copy:
+      '검사 전에 중지되었습니다. 보관한 사진이 없어 이 사진을 검사하지 못했습니다.',
+    kept_photo_unused:
+      '보관한 사진을 검사에 쓰지 못해 이 사진을 검사하지 못했습니다. 보관한 파일은 삭제하지 않았습니다.',
+    model_files_changed:
+      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
+    model_files_unconfirmed:
+      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 이 사진을 재검으로 보냈습니다.',
     unverified_empty_detection: '불량이 없다고 확인할 근거가 부족해 재검으로 보냈습니다.',
@@ -3085,6 +3108,8 @@ export const inspection = {
   /* 결과 파일·복사 */
   outputTitle: '결과 저장',
   csv: '결과 파일(CSV) 내려받기',
+  csvReceiving: '파일을 받는 중…',
+  csvFailed: '결과 파일을 내려받지 못했습니다. 다시 시도하십시오.',
   csvNote:
     'Excel에서 열 수 있는 UTF-8 파일입니다. 자동 판정, 사람이 확정한 판정, 현재 판정과 재검토 사유를 구분합니다.',
   csvEmpty: '처리한 사진이 없어 CSV에 열 이름만 들어갑니다.',
@@ -3132,6 +3157,10 @@ export const patch = {
   scoreHint:
     '사진 점수는 불량이 의심되는 정도입니다. 점수가 높을수록 불량에 가깝습니다. 판정에는 반올림 전 점수를 사용합니다.',
   reasons: {
+    model_files_changed:
+      '운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.',
+    model_files_unconfirmed:
+      '운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.',
     automatic_pass_suspended:
       '사진 점수가 불합격 기준보다 낮습니다. 실험용 모델은 자동 합격을 보류하므로 재검으로 판정했습니다.',
     processing_failed: '모델이 이 사진을 처리하지 못했습니다. 원본을 직접 확인하십시오.',

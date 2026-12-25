@@ -8,6 +8,7 @@ import { modelNumber } from './modelNames';
 import { carryNotice, stoppedRun, watchHistory } from '../messages.inspect';
 import { calibration } from '../messages.calibration';
 import { evidence } from '../messages.evidence';
+import { watchPeriod } from '../messages.sfRun';
 import type {
   CarriedDecision,
   InspectionBox,
@@ -58,18 +59,46 @@ export function inspectionOutlines(row: InspectionRow) {
   return { outlines, offset: mapped ? outlines.length - targets.length : null };
 }
 
+/**
+ * 구간의 사진 범위. 사진 번호는 접수한 장수와 다를 수 있다: 서버를 복원하면 다음 사진의 번호가 크게 건너뛴다.
+ * 그래서 마지막 구간에 사진이 없는지를 장수만으로 정하지 않고, 그 구간의 사진을 읽은 결과(`photos`)로 정한다.
+ * 번호가 건너뛴 뒤의 구간은 번호 대신 시작 시각으로 말한다. 아직 확인하지 못했으면 아무 말도 하지 않는다.
+ */
+export function watchRange(
+  run: Pick<InspectionRun, 'modelSwitches' | 'total'>,
+  index: number,
+  photos?: boolean,
+): string | null {
+  const last = run.modelSwitches?.[index]?.lastPhotoNumber;
+  if (last == null) return null;
+  const next = run.modelSwitches?.[index + 1];
+  const jumped = last > run.total;
+  if (next ? next.lastPhotoNumber === last : jumped ? photos === false : last === run.total)
+    return watchHistory.empty;
+  if (!jumped) return watchHistory.boundary(last);
+  return next || photos ? watchPeriod.fromThisTime : null;
+}
+
+/** 마지막 구간에 사진이 있는지 장수로 알 수 없어 물어야 하면, 그 앞 구간의 마지막 사진 번호 */
+export function uncertainPeriodStart(
+  run: Pick<InspectionRun, 'modelSwitches' | 'total'>,
+): number | null {
+  const last = run.modelSwitches?.at(-1)?.lastPhotoNumber;
+  return last != null && last > run.total ? last : null;
+}
+
 /** 변경은 다음 접수 묶음부터 적용된다. 지금 설정이 아니라 두 묶음의 기록을 비교한다. */
 export function watchChange(
   entry: NonNullable<InspectionRun['modelSwitches']>[number],
   end?: number | null,
+  range: string | null = entry.lastPhotoNumber == null
+    ? null
+    : end === entry.lastPhotoNumber
+      ? watchHistory.empty
+      : watchHistory.boundary(entry.lastPhotoNumber),
 ) {
   const parts: string[] = [];
-  if (entry.lastPhotoNumber != null)
-    parts.push(
-      end === entry.lastPhotoNumber
-        ? watchHistory.empty
-        : watchHistory.boundary(entry.lastPhotoNumber),
-    );
+  if (range) parts.push(range);
   const original = watchHistory.model(modelNumber(entry.previousModelId));
   if (entry.previousModelId !== entry.modelId) {
     parts.push(`${original} → ${watchHistory.model(modelNumber(entry.modelId))}`);
@@ -289,7 +318,7 @@ export function reviewReason({
 
 /** 행이 재검 대기인가 (사람이 아직 확정하지 않았다) */
 export const isPending = (row: InspectionRow): boolean =>
-  row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null);
+  !row.handled && (row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null));
 
 /**
  * 목록이 재검으로 보이고 사람의 판정을 기다리는 사진인가. 확정하지 않은 재검과, 사람이 합격으로 확정했지만 다시 판정해야
@@ -412,6 +441,7 @@ export function previousDecisionLine(
 
 /** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
 export function decisionStatus(row: InspectionRow, who: string | null, sorting = false): string {
+  if (row.handled) return M.handledStatus;
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
   const said = saidDecision(row);
@@ -509,8 +539,23 @@ const UNJUDGED = new Set([
   'multiple_frames',
   'engine_error',
   'too_large',
+  'replaced_before_inspection',
+  'removed_before_inspection',
+  'stopped_without_copy',
+  'kept_photo_unused',
   'model_evidence_unavailable',
 ]);
+
+const WITHOUT_PHOTO = new Set([
+  'replaced_before_inspection',
+  'removed_before_inspection',
+  'stopped_without_copy',
+  'kept_photo_unused',
+]);
+
+/** 사진 없이 남은 기록. 판정할 수 없어 사람은 부품을 어떻게 처리했는지 적고 닫기만 한다 (판정이 아니다). */
+export const isWithoutPhoto = (row: InspectionRow): boolean =>
+  Boolean(row.reason && WITHOUT_PHOTO.has(row.reason));
 
 export const isProcessingFailed = (row: InspectionRow): boolean =>
   Boolean(row.processingError || (row.reason && UNJUDGED.has(row.reason)));

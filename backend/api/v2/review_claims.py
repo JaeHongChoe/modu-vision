@@ -83,6 +83,14 @@ def require_expected(claim, user, expected: ClaimGuard):
         raise ApiV2Error(409, "review_claim_changed", "검토 배정이 바뀌었습니다. 맡은 사람과 시각을 다시 확인하십시오.")
 
 
+def require_for_undo(claim, user, expected: ClaimGuard):
+    """An undo needs no claim: the revision it names proves that nobody acted since, and the claim taken for the decision
+    ended with it. A request that still names that claim of ``user``'s own (a page from before) is taken like one without.
+    Who holds the item now is asked as for every other action."""
+    if expected is not None and expected != "mine" and expected.claimedBy != user:
+        require_expected(claim, user, expected)
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -120,18 +128,128 @@ def active_claim(state, item, at=None):
     return claim
 
 
+# What a second person's answer about an inspected photo holds, exactly, as two spans of earlier versions stored it
+# (``review_queue.review_action``): from 8a602e10e (2026-12-03) on, and with ``reasons`` from 84af5fc5b (2026-12-12) until
+# 5ec5896c2 (2026-12-20), which added the second person's own ``verdict``. The published version wrote the second one.
+_ANSWER = frozenset(("id", "kind", "firstReviewer", "decision", "source", "run", "runDisplayName", "photoId", "photoName",
+                     "defectScore", "claimedBy", "claimedAt", "claimExpiresAt", "item", "action", "note", "who", "at"))
+EARLIER_ANSWERS = (_ANSWER, _ANSWER | {"reasons"})
+# The same about a photo of a trial inspection, from 89a3b7baf (2026-12-14) until 5ec5896c2, the published version included:
+# the row of the queue said ``trial: True`` as well, and the answer keeps the row. Every version that wrote it wrote ``reasons``.
+EARLIER_TRIAL_ANSWER = _ANSWER | {"reasons", "trial"}
+
+
+def _pressed(check):
+    return check["action"] in ("agree", "disagree") and check["claimedBy"] == check["who"]
+
+
+def earlier_answer(check):
+    """Was this answer stored by a version that knew no ``verdict`` of the second person? Taken by name: exactly the keys of
+    ``EARLIER_ANSWERS``, an answer of the person who held the item (nobody else could answer it). They saw the first
+    decision and pressed that they agree with it, or that they do not; the first person was refused. One of any
+    other form, with an empty verdict too, is none of these."""
+    return isinstance(check, dict) and check.keys() in EARLIER_ANSWERS and _pressed(check)
+
+
+def earlier_difference(check, trial):
+    """Is this a different opinion that such a version stored? Also in the form it had for a photo of a trial inspection, where
+    ``trial`` says that the inspection it is about is one. (An agreement in that form proves nothing: ``consents``.)"""
+    if not isinstance(check, dict) or check.get("action") != "disagree":
+        return False
+    return earlier_answer(check) or (bool(trial) and check.keys() == EARLIER_TRIAL_ANSWER and check["trial"] is True
+                                     and _pressed(check))
+
+
+def earlier_trial_agreement(check, trial):
+    """Is this an agreement in the form that such a version had for a photo of a trial inspection, about one? It proves nothing
+    toward a pass (``consents``), and a trial hands none out: known, and no answer that nobody can read."""
+    return (bool(trial) and isinstance(check, dict) and check.keys() == EARLIER_TRIAL_ANSWER and check["trial"] is True
+            and check["action"] == "agree" and _pressed(check))
+
+
+PREFIX = "second/inspection/"
+
+
+class Answers(dict):
+    """The second persons' answers (``reviewResults``) as the settings of one project were read (``photo_pages.metadata``), with
+    their index by photo once somebody asked for it. The settings do not say which project they are of, and a project and its
+    restored copy can agree in every number: so the index stays with the answers it was made from and is nobody else's."""
+
+    index = None   # how many answers there were, the last key, and ``{inspection: {photo: the keys}}``
+
+
+def _by_photo(state):
+    """The kept answers of second persons about inspected photos, by their photos, whatever they say. Asked for every record
+    of a list, so the answers that were read once are sorted once (``Answers``). A new answer is added at the end, and one
+    that its author took back gets a new key there (``take_answer_back``): their number and the last key say whether either
+    happened since. An answer that was taken back is about nothing any more, and is not among them."""
+    results = (state or {}).get("reviewResults")
+    if not isinstance(results, dict) or not results:
+        return {}
+    kept, now = getattr(results, "index", None), (len(results), next(reversed(results)))
+    if kept is not None and kept[:2] == now:
+        return kept[2]
+    found = {}
+    for key in results:
+        if isinstance(key, str) and key.startswith(PREFIX) and f"/{UNDONE}/" not in key:
+            run, _, pid = key[len(PREFIX):].rpartition("/")[0].rpartition("-")
+            found.setdefault(run, {}).setdefault(pid, []).append(key)
+    if isinstance(results, Answers):
+        results.index = *now, found
+    return found
+
+
+def answers_about(state, run, pid):
+    """The keys of the kept answers about one inspected photo, whatever they say and whichever decision they name."""
+    return _by_photo(state).get(run, {}).get(str(pid), ())
+
+
+def answered_photos(state):
+    """The identifiers of the inspected photos about which a second person's answer is kept, whatever it says."""
+    return sorted(f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos)
+
+
+def answered_against(state, run, pid):
+    """Does the catalogue keep an answer about this inspected photo that is anything but a second person's agreement with a
+    pass? Asked where the record of the photo cannot say what became of the answer (``carried.second_rejects``)."""
+    for key in answers_about(state, run, pid):
+        check = state["reviewResults"][key]
+        if not isinstance(check, dict) or check.get("action") != "agree":
+            return True
+        if earlier_trial_agreement(check, trial=True):
+            check = dict(check, verdict=check.get("decision"))
+        if not second_check_matches(check, key, run, dict(event="decision", decision="OK", actor=check.get("firstReviewer"),
+                                                          at=check.get("at"), pid=pid)):
+            return True
+    return False
+
+
+def earlier_differences(state):
+    """``{inspection: its photos}`` with an ``earlier_difference`` as far as the answer says it. Whoever opens the inspection
+    or its record compares whether it is a trial one (``opinions.different``)."""
+    results, found = (state or {}).get("reviewResults"), {}
+    for key, check in results.items() if isinstance(results, dict) else ():
+        if key.startswith("second/inspection/") and earlier_difference(check, trial=True):
+            run, _, pid = key.removeprefix("second/inspection/").rpartition("/")[0].rpartition("-")
+            if run and pid.isascii() and pid.isdecimal():
+                found.setdefault(run, set()).add(int(pid))
+    return found
+
+
 def consents(check, first):
     """Whether a recorded second opinion is a second person's agreement with ``first``'s decision, read
     strictly: two account names, each present and not empty after trimming, that differ after trimming, and an
     agreement that carries the second person's own verdict, equal to the first decision. An agreement without a
     verdict of its own proves nothing (J2): it cannot be compared, and the decision waits as ``unmatched``. An
-    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``)."""
+    agreement given after seeing the first decision stores the value agreed with (``review_queue.review_action``). The
+    versions that stored none are known by their exact form (R115, ``earlier_answer``): the decision they name is the one
+    agreed with."""
     from .verdicts import two_people
 
     if not isinstance(check, dict) or not two_people(first, check.get("who")):
         return False
-    return check.get("action") == "disagree" or (check.get("verdict") is not None
-                                                 and check.get("verdict") == check.get("decision"))
+    return (check.get("action") == "disagree" or earlier_answer(check)
+            or check.get("verdict") is not None and check.get("verdict") == check.get("decision"))
 
 
 def second_check_matches(check, key, jid, row):
@@ -194,7 +312,7 @@ def agreed_by(db, state, jid, pid, revision, user):
         spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
         history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
                                         tables=tables)
-        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state))
+        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state, spec.get("trial")))
         mine = next((word for word in opinions.read(events).opinions if word.person == user), None)
         if mine is None or mine.act != verdicts.AGREE:
             return False   # they said something else since, or took it back
@@ -326,8 +444,8 @@ UNCONFIRMED = ("pending", "unmatched")
 
 
 def unconfirmed_passes(db, state, run_id, photo_ids=None):
-    """The photos of a run whose pass waits for its second person, or whose record or history cannot be read (with the
-    check off as well, and a pass of the model too)."""
+    """The photos of a run whose pass waits for its second person, or, with the check off as well, whose record or history
+    cannot be read (a pass of the model too) or whose pass a kept answer of a second person holds (``held_by_answers``)."""
     from .photo_history import unreadable
 
     tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
@@ -335,7 +453,7 @@ def unconfirmed_passes(db, state, run_id, photo_ids=None):
     held = {row[0] for row in db.execute("""select id from status_items where id in (select value from json_each(?))
         and processed=1 and blocked=0 and pending=0 and bucket=json_quote('OK')""", (json.dumps(list(odd)),))} if odd else set()
     if not checking(state):
-        return unreadable_records(db, run_id, photo_ids) | held
+        return unreadable_records(db, run_id, photo_ids) | held | set(held_by_answers(db, state, run_id, photo_ids))
     waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
         return held
@@ -439,6 +557,30 @@ def unreadable_records(db, run_id, photo_ids=None):
             f"""select id from mes.decisions where id in (select ?||'-'||value from json_each(?)) and json_valid(body)
                 and json_extract(body,'$.verdict')='합격' and {decision_records.ILLEGIBLE}""",
             (run_id, json.dumps(list(photo_ids))))}
+
+
+def held_by_answers(db, state, run_id, photo_ids=None):
+    """``{photo: reason}`` of the photos of a run that a person passed and that a kept answer of a second person holds with
+    the two-person check off as well (``decision_records.held_by_answer``)."""
+    from . import decision_records
+
+    results = state.get("reviewResults")
+    if not isinstance(results, dict) or not results or "decisions" not in {row[0] for row in db.execute(
+            "select name from sqlite_master where type='table'")}:
+        return {}
+    asked = None if photo_ids is None else set(photo_ids)
+    answered = [int(pid) for pid in _by_photo(state).get(run_id, ()) if pid.isascii() and pid.isdecimal() and len(pid) < 19]
+    pids = [pid for pid, in db.execute("""select id from photos where decision='OK' and id in (select value from json_each(?))
+                                          order by id""", (json.dumps(answered),)) if asked is None or pid in asked]
+    ledger = _ledger(db) if pids else None
+    if ledger is None:
+        return {}
+    with ledger as book:
+        found = book.execute("select id,body from mes.decisions where id in (select ?||'-'||value from json_each(?))",
+                             (run_id, json.dumps(pids))).fetchall()
+    records = ((int(identifier.rpartition("-")[2]), decision_records.record_recovery.readable(body)) for identifier, body in found)
+    return {pid: reason for pid, record in records
+            if record is not None and (reason := decision_records.held_by_answer(record, state))}
 
 
 def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
@@ -546,7 +688,7 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
             history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
                                             tables=tables)
             outcome, people = opinions.settled(opinions.from_fold(opinions.with_agreements(
-                history.actions(), run_id, pid, state)))
+                history.actions(), run_id, pid, state, spec.get("trial"))))
         except ODD:   # one photo: its pass is held, as its record says (``decision_records.current_check``)
             outcome, people = uninterpreted(dict(runId=run_id, rowId=pid)), set()
         yield pid, outcome, exclude_actor is not None and exclude_actor in people
@@ -683,9 +825,13 @@ def end_claim(project, state, run_id, photo_id, user):
     """The claim of ``user`` on a photo of an inspection ends when the decision it was taken for is stored: from then on
     it would only keep everybody else from the photo. ``state``: as this request read it; nothing is written when it holds
     no such claim."""
+    end_claims(project, state, [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")], user)
+
+
+def end_claims(project, state, items, user):
+    """``end_claim`` for any items of the review list."""
     from . import store
 
-    items = [f"{kind}/{run_id}-{photo_id}" for kind in ("inspection", "blocked")]
     if not any(active_claim(state, item).get("owner") == user for item in items):
         return
     with store.transaction(project) as now:

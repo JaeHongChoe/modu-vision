@@ -84,9 +84,15 @@ def taken(entry, place, name):
 
 
 # The record can be read, and the pass waits all the same, since somebody is missing behind it. ``{(place, key, value)}``
-ANOTHER = {("rests", "actor", text) for text in TEXTS}   # the second person agreed with somebody else
-SUPPORTS = {   # with the check on
-    "changed": ANOTHER, "returned": ANOTHER, "undone by another": ANOTHER,
+# These wait with the check on and off. The second person's kept answer names the first person of the decision it agrees with,
+# and the entry names somebody else now: nobody can say which decision that answer is about (R239, since 2026-12-25).
+ANOTHER = {
+    ("rests", "actor", "'1'"): "a name that is a number is an account too, and the answer agrees with another one",
+    ("rests", "actor", "a text"): "a name that no account of the project has, and the answer agrees with one that it has",
+    ("rests", "actor", "no offset"): "a time where the name was: read as a name, and it is not the one the answer agrees with",
+}
+SUPPORTS = {   # with the check on (``ANOTHER``: always)
+    "changed": {*ANOTHER}, "returned": {*ANOTHER}, "undone by another": {*ANOTHER},
     "settled": {("supports", "actor", "null"), ("supports", "at", "null"), ("supports", "act", ABSENT), ("supports", "act.opinion", ABSENT),
                 ("rests", "act.unverified", "true")},   # two people stand behind a settled pass
     # Whatever the check says: only the author of the reject takes it back.
@@ -373,10 +379,11 @@ def every_value(plant, story, index, setting):
             put(row["overrideHistory"][index], name, value)
             reads = said in taken(history[index], place, name) or same(row, record)
             write(plant.project, change, row)
-            stands = reads and not ((place, name, said) in SUPPORTS.get(story, ()) and (setting or story == "another record"))
+            asked = setting or story == "another record" or (place, name, said) in ANOTHER
+            stands = reads and not ((place, name, said) in SUPPORTS.get(story, ()) and asked)
             now = seen(plant, runs[0])
-            # With the check on the second person of the changed record agreed with somebody else, so that one waits too.
-            own = stands if change is runs[0] else reads and not (setting and (place, name, said) in ANOTHER)
+            # The second person of the changed record agreed with somebody else, so that one waits too.
+            own = stands if change is runs[0] else reads and (place, name, said) not in ANOTHER
             expected = passes if stands else BESIDE[:much] if own else held
             if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
                     or confirmed(plant, change) != own):
@@ -393,9 +400,17 @@ def test_every_value_in_every_entry_reads_the_same_everywhere(plant, story, inde
 
 FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", "stream", "excluded", "wouldPass", "suspended",
          "percent")   # what the first version wrote (2026-12-03) and every one since
-SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "newBundle", "passAuthority",
-         "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
+SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "filesUnproven", "newBundle", "passAuthority",
+         "passWithheld", "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
 SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
+# The rest of the settings, which no case here changes: ``complete`` asks only whether the settings are there.
+UNTESTED = {f"config.{name}": why for why, names in {
+    "names the rule, as ``key`` beside it does, which is tested": ("key", "version", "cutoff", "ruleRevision"),
+    "the stored evaluation, which the gate of the rule reads from its own policy": (
+        "validationDefects", "validationMisses", "baseReason", "storedPassFacts", "storedPassHeld", "inputsKnown"),
+    "a setting of the project, read again from the project for every question (``field_evidence.current_controls``)": (
+        "reentryAt", "designationMismatch", "pendingHours", "target", "mode", "percent"),
+}.items() for name in names}
 DRAWN = "how the photo was drawn: read again only for the next photo of its unit, which asks for a whole draw (``_linkable``)"
 NUMBERS = dict.fromkeys(("0", "-1", "1.0", "2^80"), "a number")
 LATER = "an earlier version did not write it"
@@ -410,7 +425,8 @@ SAMPLE = {
     "receivedAt": {ABSENT: LATER, **NUMBERS},
     "auditDeadline": {ABSENT: LATER, "null": "a photo that is no audit sample", **NUMBERS},
     "photoScore": {ABSENT: LATER, "null": "a photo without a score, or one whose input was taken back", **NUMBERS},
-    **{name: EITHER for name in ("approximate", "automaticPass", "newBundle", "rejected", "sampled", "withdrawn", *SETTINGS)},
+    **{name: EITHER for name in ("approximate", "automaticPass", "filesUnproven", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
+                                 *SETTINGS)},
     **{name: {ABSENT: LATER, "null": "nothing to say", **dict.fromkeys(TEXTS, "a word that is shown")} for name in ("reason", "passAuthority")},
     "reentryEvidence": {ABSENT: LATER, "null": "no model came back", "{}": "it is shown, and asked for only at the draw"},
     **{name: dict.fromkeys(VALUES, DRAWN) for name in ("scope", "visual", "seed", "draw", "suspended", "percent")},
@@ -418,10 +434,10 @@ SAMPLE = {
 
 
 def is_evidence(assignment):
-    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model, and
-    not of a dense model without its score."""
+    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model,
+    not of a dense model without its score, and not of files that nothing proves to be the ones that judged."""
     settings = assignment["config"]
-    return not (assignment["excluded"] or settings.get("driftHeld") or settings.get("dense") and assignment.get("photoScore") is None)
+    return not (assignment["excluded"] or settings.get("driftHeld") or assignment.get("filesUnproven") or settings.get("dense") and assignment.get("photoScore") is None)
 
 
 def every_sample(plant, setting):
@@ -449,12 +465,17 @@ def every_sample(plant, setting):
 def keys_of(record):
     """Every key and every kind in the history and in the assignment of this record, as the lists of these tests name them."""
     side = "line" if record["source"] == "api" else "photo"
-    found = {("sample", name) for name in record.get("fieldAssignment") or ()}
+    found = {("sample", name) for name in sample_keys(record.get("fieldAssignment") or {})}
     for entry in record["overrideHistory"]:
         act = entry.get("act") or {}
         found |= {(side, name) for name in entry} | {(side, "act." + name) for name in act}
         found.add((side, (entry.get("event"), act.get("kind"))))
     return found
+
+
+def sample_keys(assignment):
+    """The keys of an assignment and of the settings in it (J6-7)."""
+    return {*assignment, *(f"config.{name}" for name in assignment.get("config") or ())}
 
 
 def listed(written, side):
@@ -464,8 +485,8 @@ def listed(written, side):
 
     photos = {name for story, places in CHANGED.items() for name in (STORIES[story][1][index] for index in places)}
     known = dict(photo={*KEYS, *photos}, line={*lines.KEYS, *(kind for _, _, kinds in lines.STORIES.values() for kind in kinds)},
-                 sample={*FIRST, *SINCE})
-    unknown = {(one, name) for one, name in written if name not in known[one]}
+                 sample={*FIRST, *SINCE, *SETTINGS})
+    unknown = {(one, name) for one, name in written if name not in known[one] and name not in UNTESTED}
     assert not unknown, sorted(map(str, unknown))
     return {str(name) for name in known[side]} - {str(name) for one, name in written if one == side}
 
@@ -602,22 +623,26 @@ NOT_WALKED = {
 
 
 def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
-    """A photo that passes and one that is a reject while the pass is held, by the function that draws both, and an input
-    that is taken back."""
-    from backend.api.v2 import decision_records
+    """A photo that passes, one that is a reject while the pass is held and one whose model files changed meanwhile, by the
+    function that draws them, an input that is taken back, and a pass that a line was not given."""
+    from backend.api.v2 import decision_records, line_answers
 
     counts_as_evidence(plant)
     record = stored(plant.project, key(inspected(plant, ("first", "OK"))))
     written = keys_of(record)
     config = record["fieldAssignment"]["config"]
     with book(plant.project) as db:
-        for index, rejected in enumerate((False, True)):
-            found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9, rejected=rejected)
+        for index, (rejected, unproven) in enumerate(((False, True), (False, False), (True, False))):
+            found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9,
+                                          rejected=rejected, unproven=unproven)
             assert field_evidence.complete(found), found
-            written |= {("sample", name) for name in found}
+            written |= {("sample", name) for name in sample_keys(found)}
     taken_back = decision_records._withdrawn_assignment(record, dict(inputIssue="unreadable"))
     assert field_evidence.complete(taken_back), taken_back
-    written |= {("sample", name) for name in taken_back}
+    written |= {("sample", name) for name in sample_keys(taken_back)}
+    withheld = line_answers.not_passed(dict(modelVerdict="OK", verdict="합격", fieldAssignment=dict(found, automaticPass=True)), "timeout")
+    assert field_evidence.complete(withheld["fieldAssignment"]), withheld
+    written |= {("sample", name) for name in sample_keys(withheld["fieldAssignment"])}
     assert listed(written, "sample") == set()
 
 

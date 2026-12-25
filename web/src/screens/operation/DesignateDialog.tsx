@@ -15,7 +15,11 @@ import {
   type MetricSummary,
   type ValidationFacts,
 } from '../../api';
-import { designationRows, differentNormalRole } from '../../api/designation';
+import {
+  changedFilesBesideWarning,
+  designationRows,
+  differentNormalRole,
+} from '../../api/designation';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -32,6 +36,7 @@ import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
 import { sortingCounts } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
+import { sfResult } from '../../messages.sfResult';
 
 const R2 = result2.designate;
 
@@ -140,9 +145,13 @@ function Body({
   const sortOnlyWarning = sorting && preview.warning === 'no_defect_comparison';
   const candidateModel = models?.find((model) => model.id === preview.modelId);
   const currentModel = models?.find((model) => model.id === preview.currentModelId);
-  const compared = preview.currentModelId ? [candidateModel, currentModel] : [candidateModel];
+  /** 비교할 지금 운영 모델. 같은 모델을 다시 지정할 때는 비교할 모델이 없다. */
+  const other = preview.currentModelId === preview.modelId ? null : preview.currentModelId;
+  const again = !preview.alreadyDesignated && preview.currentModelId === preview.modelId;
+  const candidate = again ? M.label : M.dialog.colCandidate;
+  const compared = other ? [candidateModel, currentModel] : [candidateModel];
   const comparisonNote =
-    !preview.currentModelId || modelsQuery.isLoading
+    !other || modelsQuery.isLoading
       ? null
       : modelsQuery.isError || !candidateModel?.splitDigest || !currentModel?.splitDigest
         ? M.dialog.unknownGroup
@@ -188,7 +197,11 @@ function Body({
     preview.pretrainedRequired;
   const needsReason = preview.reasonRequired && !blocked;
   const missing = needsReason && !reason.trim();
-  const title = preview.rollback ? M.dialog.rollbackTitle : M.dialog.title;
+  const title = preview.rollback
+    ? M.dialog.rollbackTitle
+    : again
+      ? M.dialog.againTitle
+      : M.dialog.title;
   const submit = () => {
     setTried(true);
     if (blocked || designate.isPending) return;
@@ -267,12 +280,15 @@ function Body({
       )
     : null;
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';
+  const filesChanged = preview.warning === 'model_files_changed';
+  const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
     preview.warning === 'missed_locations' ||
     heldOutWarning ||
+    filesChanged ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -286,9 +302,11 @@ function Body({
       ? missedTitle
       : preview.warning === 'missed_locations'
         ? M.dialog.warnLocationsTitle
-        : preview.warning === 'no_defect_comparison'
-          ? noneTitle
-          : null;
+        : filesChanged
+          ? M.dialog.filesChangedTitle
+          : preview.warning === 'no_defect_comparison'
+            ? noneTitle
+            : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
@@ -315,8 +333,10 @@ function Body({
             : R2.verdictMissed(candidateMissed, needsReason)
       : preview.warning === 'missed_locations'
         ? R2.verdictLocations(candidateLocations)
-        : heldOutWarning
-          ? heldOut
+        : heldOutWarning || filesChanged
+          ? filesChanged
+            ? filesChangedText
+            : heldOut
           : preview.warning === 'no_defect_comparison'
             ? failed
               ? noneBody
@@ -348,12 +368,16 @@ function Body({
       </AlertDialog.Title>
       <AlertDialog.Description asChild>
         <p className="dd-change">
-          <span className="muted">
-            {preview.currentModelId
-              ? recordedModelName(preview.currentModelDisplayName, preview.currentModelId)
-              : `${M.dialog.from} ${M.dialog.noneYet}`}
-          </span>
-          <span aria-hidden="true"> → </span>
+          {!again && (
+            <>
+              <span className="muted">
+                {preview.currentModelId
+                  ? recordedModelName(preview.currentModelDisplayName, preview.currentModelId)
+                  : `${M.dialog.from} ${M.dialog.noneYet}`}
+              </span>
+              <span aria-hidden="true"> → </span>
+            </>
+          )}
           <strong>{name}</strong>
           <span className="muted small">
             {' · '}
@@ -371,9 +395,9 @@ function Body({
               <tr>
                 <th scope="col">{M.dialog.colItem}</th>
                 <th scope="col" className="num">
-                  {M.dialog.colCandidate}
+                  {candidate}
                 </th>
-                {preview.currentModelId && (
+                {other && (
                   <th scope="col" className="num">
                     {M.dialog.colCurrent}
                   </th>
@@ -394,11 +418,11 @@ function Body({
                     validation={validationMisses(preview.modelId)}
                     validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
-                  {preview.currentModelId && (
+                  {other && (
                     <Misses
                       normal={preview.currentTraining?.normal}
                       facts={preview.currentTraining?.evaluation}
-                      validation={validationMisses(preview.currentModelId)}
+                      validation={validationMisses(other)}
                       validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
@@ -422,7 +446,7 @@ function Body({
                         {M.dialog.rowMissed}
                       </th>
                       <AreaCell query={forecast} missed={regionMisses} changed={changed} />
-                      {preview.currentModelId && (
+                      {other && (
                         <AreaCell
                           query={current}
                           missed={current.data?.regionEvaluation?.missed}
@@ -431,7 +455,7 @@ function Body({
                       )}
                     </tr>
                     <tr>
-                      <th className="muted" colSpan={preview.currentModelId ? 3 : 2}>
+                      <th className="muted" colSpan={other ? 3 : 2}>
                         {region.status.originalMiss}
                       </th>
                     </tr>
@@ -454,12 +478,12 @@ function Body({
                     validation={showTraining ? null : validationMisses(preview.modelId)}
                     validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
-                  {preview.currentModelId && (
+                  {other && (
                     <Misses
                       normal={showTraining ? preview.currentTraining?.designationNormal : undefined}
                       facts={preview.current}
                       test={preview.currentTest}
-                      validation={showTraining ? null : validationMisses(preview.currentModelId)}
+                      validation={showTraining ? null : validationMisses(other)}
                       validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
@@ -479,7 +503,7 @@ function Body({
                       photos={preview.candidatePhotos}
                       metric={metric}
                     />
-                    {preview.currentModelId && (
+                    {other && (
                       <Cell
                         facts={preview.current}
                         test={preview.currentTest}
@@ -497,7 +521,7 @@ function Body({
               {M.dialog.passCutoff(thresholdPercent(preview.candidateTraining.passThreshold))}
             </p>
           )}
-          {(sorting || preview.currentModelId) && modelsQuery.isError && (
+          {(sorting || other) && modelsQuery.isError && (
             <button type="button" className="link" onClick={() => void modelsQuery.refetch()}>
               {M.sorting.retry}
             </button>
@@ -530,7 +554,7 @@ function Body({
 
       {fieldResult && (
         <p className={fieldMiss ? 'small candidate-risk' : 'small'}>
-          <strong>{M.dialog.colCandidate}</strong> · {M.dialog.fieldResult(fieldResult)}
+          <strong>{candidate}</strong> · {M.dialog.fieldResult(fieldResult)}
         </p>
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
@@ -538,6 +562,11 @@ function Body({
       {heldOut && !heldOutWarning && (
         <p className="small candidate-risk" role="note">
           {heldOut}
+        </p>
+      )}
+      {changedFilesBesideWarning(preview) && (
+        <p className="small candidate-risk" role="note">
+          <strong>{M.dialog.filesChangedTitle}.</strong> {filesChangedText}
         </p>
       )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (
@@ -583,7 +612,11 @@ function Body({
 
       <div className="field">
         <label className="flabel" htmlFor={reasonId}>
-          {needsReason ? M.dialog.reasonRequired : M.dialog.reason}
+          {needsReason
+            ? M.dialog.reasonRequired
+            : blocked
+              ? M.dialog.reason
+              : sfResult.reasonOptional}
         </label>
         <textarea
           ref={reasonField}
@@ -638,6 +671,7 @@ function Body({
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
+            filesChanged ||
             holdNotice ||
             forecast.isError ||
             forecast.isFetching ? null : (
@@ -657,7 +691,7 @@ function Body({
                       return (
                         missed != null && (
                           <li key={`${index}-${split}`}>
-                            {index ? M.dialog.colCurrent : M.dialog.colCandidate} ·{' '}
+                            {index ? M.dialog.colCurrent : candidate} ·{' '}
                             {M.dialog.splitMissed(split, missed)}
                           </li>
                         )
@@ -669,24 +703,26 @@ function Body({
             )}
           <h3 className="h4">{M.dialog.changes}</h3>
           <dl className="facts-list">
+            {!again && (
+              <div className="contents">
+                <dt>{M.dialog.from}</dt>
+                <dd>
+                  {preview.currentModelId ? (
+                    <>
+                      {recordedModelName(preview.currentModelDisplayName, preview.currentModelId)}
+                      <span className="muted small">
+                        {' · '}
+                        {T.modelNumber(modelNumber(preview.currentModelId))}
+                      </span>
+                    </>
+                  ) : (
+                    M.dialog.noneYet
+                  )}
+                </dd>
+              </div>
+            )}
             <div className="contents">
-              <dt>{M.dialog.from}</dt>
-              <dd>
-                {preview.currentModelId ? (
-                  <>
-                    {recordedModelName(preview.currentModelDisplayName, preview.currentModelId)}
-                    <span className="muted small">
-                      {' · '}
-                      {T.modelNumber(modelNumber(preview.currentModelId))}
-                    </span>
-                  </>
-                ) : (
-                  M.dialog.noneYet
-                )}
-              </dd>
-            </div>
-            <div className="contents">
-              <dt>{M.dialog.to}</dt>
+              <dt>{again ? M.dialog.againTo : M.dialog.to}</dt>
               <dd>
                 {name}
                 <span className="muted small">
@@ -698,11 +734,14 @@ function Body({
           </dl>
           <ul className="small">
             {/* 앞의 두 줄은 늘 해당한다. 뒤의 두 줄(이전 모델의 라인 요청·예외)은 바꿀 운영 모델이 있을 때만 */}
-            {M.dialog.effects
-              .filter((_, i) => i < 2 || (Boolean(preview.currentModelId) && (i !== 3 || !sorting)))
-              .map((line) => (
-                <li key={line}>{line}</li>
-              ))}
+            {(again
+              ? [M.dialog.againEffect]
+              : M.dialog.effects.filter(
+                  (_, i) => i < 2 || (Boolean(preview.currentModelId) && (i !== 3 || !sorting)),
+                )
+            ).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
           </ul>
           {!sorting && preview.passCriterion && (
             <p className="small">

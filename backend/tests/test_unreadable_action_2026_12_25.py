@@ -4,6 +4,7 @@ elsewhere, an agreement, the count and the filter, what can be read at all, what
 # ruff: noqa: F811  (fixtures)
 from __future__ import annotations
 
+import contextlib
 import copy
 import csv
 import io
@@ -24,7 +25,14 @@ from backend.tests.test_copy_folders_follow_2026_12_23 import REJECT, REVIEW
 from backend.tests.test_crosscheck_verdict import decide, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+from backend.tests.test_earlier_forms_2026_12_24 import differed, entries
+from backend.tests.test_earlier_records_2026_12_24 import FILES, corpus, inspected, is_line
+from backend.tests.test_history_entries_2026_12_24 import key as plant_key, settles
+from backend.tests.test_record_recovery_2026_12_23 import stored
+from backend.tests.test_rejected_picture_elsewhere_2026_12_25 import after_a_start
 from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, kept_actions, listed, set_action, undo_photo, written_again
+from backend.tests.test_settled_agreement_2026_12_23 import plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
 FIRST = "firsthand"   # who inspects besides the two of ``reviewers``
@@ -376,6 +384,68 @@ def test_a_confirmed_repeat_that_a_region_holds_is_read():
     """It repeats the word that stood, which no other decision does that left none, and says what it confirms."""
     row, said = ("decision", "OK", None), dict(kind="decide", verdict="OK")
     assert acted(dict(said, confirms=dict(sourceRun="a" * 32, sourcePhotoId=1)), row, 2) and not acted(said, row, 2)
+
+
+def at(minute):
+    return f"2026-12-17T09:{minute:02}:00+00:00"
+
+
+# A second person's other opinion that an earlier version kept beside the inspection alone: A 합격, B's answer, and A's own
+# reject before a start enters the answer. The entry names the decision that was answered, not the one that stands by then.
+ANSWERED_FIRST = [("decision", None, "OK", "a", at(1)), ("decision", "OK", "NG", "a", at(9)), ("decision", "NG", None, "b", at(5))]
+
+
+@pytest.mark.parametrize("change, target, verdict, read", [
+    ({}, 1, "OK", True),
+    ({}, 1, "scratch", False),       # not the word of that decision
+    ({}, 2, "OK", False), ({}, 2, "NG", True),       # the one that stood: a disagreement like any other
+    ({}, 3, "OK", False), ({}, 0, "OK", False), ({}, None, "OK", False), ({}, "region@1", "OK", False),
+    ({2: at(9)}, 1, "OK", False), ({2: at(11)}, 1, "OK", False),   # given after the reject, so it was about the reject
+    ({2: at(0)}, 1, "OK", False),    # before the decision it answers
+    ({1: None}, 1, "OK", False), ({2: "x"}, 1, "OK", False), ({1: "2026-12-17T09:09:00"}, 1, "OK", False),
+], ids=str)
+def test_the_answer_that_a_start_enters_names_the_decision_it_was_about(change, target, verdict, read):
+    with sqlite3.connect(":memory:") as db:
+        db.execute(photo_history.HISTORY)
+        db.execute(photo_history.ACTIONS)
+        for index, row in enumerate(ANSWERED_FIRST):
+            db.execute("insert into decisions values(1,?,?,?,?,?,?)", (index + 1, *row[:4], change.get(index, row[4])))
+        said = dict(kind="disagree", via="second", verdict=verdict, target=target, seq=1)
+        db.execute("insert into decision_actions values(1,3,?)", (json.dumps(said),))
+        assert [found for _, _, found in photo_history.read_actions(db)] == [said if read else None]
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_whatever_a_start_enters_for_the_earlier_records_can_be_read(name):
+    """And everything that stands beside it. 19 of them name another word than the one that stands by then."""
+    unread = []
+    for record in corpus(name):
+        if is_line(record) or not record.get("agreements"):
+            continue
+        after, entered, _, _ = after_a_start(record)
+        if entered:
+            with contextlib.closing(inspected(after)) as db:
+                unread += [(record["told"], revision) for _, revision, said in photo_history.read_actions(db) if said is None]
+    assert not unread
+
+
+@pytest.mark.parametrize("check", [0, 100])
+def test_an_answer_entered_after_the_first_person_changed_their_mind(plant, check):
+    """At a start of this version: the photo is a re-check that people can still end, and the next start enters nothing."""
+    run, said = differed(plant, "OK")
+    says(plant.first, run, "NG", override=True).raise_for_status()
+    percent(plant.manager, plant.base, check)
+    _restart(plant.project, upgrade=True, service=True)
+    kinds = entries(plant, run)
+    assert kinds == [("decision", "decide", said["firstReviewer"])] * 2 + [("decision", "disagree", said["who"])]
+    entry = stored(plant.project, plant_key(run))["overrideHistory"][-1]
+    assert (entry["previous"], entry["act"]["verdict"], entry["act"]["target"]) == ("NG", "OK", 1)
+    row = listed(plant.manager, run)[1]
+    assert (row["verdict"], row.get("rejectOnly", False), row["settlement"]["toSettle"]) == ("REVIEW", False, True)
+    _restart(plant.project, upgrade=True)
+    assert entries(plant, run) == kinds
+    settles(plant, run)   # stored; two people rejected, so it is no pass yet
+    assert listed(plant.manager, run)[1]["verdict"] == "REVIEW"
 
 
 @pytest.mark.parametrize("seq", ["x", 1.5, True, None, -1, 2 ** 63, [1], {}])
