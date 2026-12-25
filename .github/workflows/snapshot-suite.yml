@@ -26,6 +26,14 @@ jobs:
         with:
           python-version: '3.13'
           architecture: x64
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and run .NET client checks
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature --force
+          dotnet build integrations/dotnet/Checks -c Release -warnaserror
+          dotnet run --no-build --project integrations/dotnet/Checks -c Release
       - name: Download pinned Windows wheels
         run: |
           python -m pip download --only-binary=:all: --require-hashes -r integrations/gateway/constraints-windows-py313.txt -d wheels
@@ -46,16 +54,29 @@ jobs:
           $kind = $key.GetValueKind('Path')
           try {
             $key.SetValue('Path', '%SystemRoot%\System32;%SystemRoot%', 'ExpandString')
-            $base = "$env:ProgramData\modu-line\state\checks"
-            $bad = 0
-            python -m pytest -q -s --basetemp="$base" integrations/tests/test_zz_diag.py
-            if ($LASTEXITCODE) { $bad = 1 }
-            python -m pytest -v -rs --tb=short --basetemp="$base" integrations/tests/test_faults.py integrations/tests/test_commission.py integrations/tests/test_mqtt_output.py `
-              integrations/tests/test_review_claude_line_2026_12_22.py
-            if ($LASTEXITCODE) { $bad = 1 }
-            exit $bad
+            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" integrations/tests
           } finally {
             $key.SetValue('Path', $original, $kind)
             $key.Close()
           }
+      - name: Check out the pinned vcpkg ports and bootstrap scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/vcpkg
+          ref: 97085b00efdb109e522b6a19ee6261358b3a7b31
+          path: vcpkg-ports
+          persist-credentials: false
+      - name: Build the C++ example and check a Unicode photo path
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64
+          call vcpkg-ports\bootstrap-vcpkg.bat -disableMetrics || exit /b 1
+          vcpkg-ports\vcpkg.exe install --triplet x64-windows --x-manifest-root="%CD%\integrations\tests" --x-install-root="%CD%\vcpkg_installed" || exit /b 1
+          set "deps=%CD%\vcpkg_installed\x64-windows"
+          cl /EHsc /std:c++17 /utf-8 /I"%deps%\include" integrations\cpp\inspect.cpp /link /LIBPATH:"%deps%\lib" libcurl.lib libcrypto.lib || exit /b 1
+          set "PATH=%deps%\bin;%PATH%"
+          set "MODU_CPP_EXAMPLE=%CD%\inspect.exe"
+          set "PYTHONPATH=integrations\python;integrations\gateway"
+          rem The gateway reads photos only from a protected folder, as in the step above.
+          python -m pytest -q --basetemp="%ProgramData%\modu-line\state\cpp" integrations/tests/test_client.py
 
