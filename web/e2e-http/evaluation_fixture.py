@@ -85,13 +85,18 @@ def seed(project_dir, method, second=False):
         if second and method in ("detection", "segmentation"):
             # A second finished model with the same saved evaluation, for tests that change the operating model.
             from backend.tests.test_operating_model import seed_approved_dense_fixture
-            (Path(project["models_dir"]) / SECOND).mkdir(parents=True)
+            second_dir = Path(project["models_dir"]) / SECOND
+            second_dir.mkdir(parents=True)
+            (second_dir / "best_model.pt").write_bytes(b"stand-in weights of the second model")
             seed_approved_dense_fixture(project, SECOND, Path(project_dir).parent / "fixture-weights")
             with store.transaction(project) as state:
                 store.add_job(state, SECOND, "training", last_state="done",
                               frozenResults=evaluation(method, cohort, SECOND))
         model_dir = Path(project["models_dir"]) / MODEL
         model_dir.mkdir(parents=True)
+        if method not in ("binary", "classes"):
+            # Never opened, but a designation names the files it accepts and refuses a model without any.
+            (model_dir / "best_model.pt").write_bytes(b"stand-in weights")
         if method in ("detection", "segmentation"):
             from backend.tests.test_operating_model import seed_approved_dense_fixture
             seed_approved_dense_fixture(project, MODEL, Path(project_dir).parent / "fixture-weights")

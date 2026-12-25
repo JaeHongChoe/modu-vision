@@ -6,7 +6,7 @@ The photo stage (`ZoomStage`) is the part of the screen that shows one photo wit
 
 **When a pass is allowed has not changed.** The pages that take a verdict are not changed either. They get points 1 to 4, 7 and 8 without a change of their own. The values and functions of points 5 and 6 are ready, but no page asks for them yet; the section "What the page has to do" says where they go.
 
-Line numbers are those of the head of the code. `stage.spec` is `web/e2e/stage.spec.ts`. Its first group opens the real review page on the fake adapter. Its second group opens a small test page (`web/e2e/stage-bench.tsx`) with the real stage, the real notices and the real styles.
+Line numbers are those of the head of the code. The test change for S390 came later and moved the lines of `stage.spec.ts` after 132. `stage.spec` is `web/e2e/stage.spec.ts`. Its first group opens the real review page on the fake adapter. Its second group opens a small test page (`web/e2e/stage-bench.tsx`) with the real stage, the real notices and the real styles.
 
 ## The points
 
@@ -279,6 +279,29 @@ Each new browser test was run against the source without its repair. The three o
 - *The test of the retry* (`stage.spec:588`) switched the server to "works" while the stage was still about to ask again for the missing parts, which it does by itself when a person comes back to the place. Under load it failed in 6 of 10 runs on the head before this round. In `ff9088e9c` I only gave it a fixed time of 0.7 s. Now it waits for conditions: the fitted view has taken hold, the requests of the way back have gone out, and the button is enabled again. The first condition is needed because a return within 0.12 s asks for nothing.
 - *The test of the notice* (`stage.spec:239`) could measure after the notice had gone (3.2 s). It now measures, changes the text and measures again in one step inside the page. Both tests passed 80 of 80 runs on the development server with ten at a time.
 
+## A chance failure after the merge, and a fault of the page behind it (S390)
+
+The test of the notice (`짧은 알림도 가장 넓은 알림도 사진과 확정 단추를 덮지 않는다`, both sizes) failed on the trunk in 6 and in 4 of 30 runs: `Cannot read properties of null (reading 'getBoundingClientRect')`. It measured on No. 13, a photo the model could not process, which has no decide buttons.
+
+**What was recorded** on `fafbafe41`, on the development server with two workers, at both sizes, 60 runs. A temporary script, not in the repository, read the list that the review page holds at every change, with the state of the run.
+
+| How the review was started | Runs | Opened on | Photo for F | After F |
+|---|---|---|---|---|
+| As the test did it | 29 of 30 | No. 13 | No. 10 | No. 20 |
+| As the test did it | 1 of 30 | No. 5 | No. 5 | No. 13 |
+| 6 s after the button appeared | 30 of 30 | No. 13 | No. 10 | No. 20 |
+
+- The full list was the same in all 60 runs: 13, 26, 10, 20, 30, 25, 15, 5 are open (13 and 26 could not be processed), then 7, 14, 21, 28, 35. The fake data live in each page, so the workers share nothing.
+- Z never moved the page: in 60 of 60 runs it stayed on the photo that F had opened. The page is built that way; Z gives the decision back and shows a notice.
+
+**The cause is a late answer of the list.** In the one different run the summary already said completed 36/36, but the list still held only No. 5 and No. 7, from before the run ended. "확인 시작" is enabled as soon as the old list has one open photo (`RunView.tsx`, `disabled={!first || ...}`), although the hook already knows that a new list is on its way (`pendingLoading`). The review opened on No. 5. The full list came at most 38 ms after that, and No. 5 was now its last open photo. F goes to the next open photo, and from the last one back to the first, No. 13. For the same list F always chooses the same photo; what differs is the list at the moment of "확인 시작".
+
+**What a person meets.** If they press "확인 시작" just as a run ends, the review opens on a photo of the old list, here the least suspicious one, and F then jumps to the top of the list. No photo is left out, and no decision goes to a wrong photo. From the code, not measured: the real server has the same gap for as long as the request for the list takes, and the start in `ProjectRoute.tsx` (`Rows`) also does not look at `pendingLoading`.
+
+**The page is repaired in row S390, not on this branch**, with a test that holds the answer of the list back. Here only `stage.spec.ts` changes: `openReview` presses "확인 시작" after the run has ended and all 13 rows of its list are there, and it ends on No. 10. The test of the notice expects F to open No. 20 and the decide buttons to be there before it measures. This does not cover the fault of the page. `openSecondCheck` in the same file still starts without this wait; it accepts any photo that can be rejected.
+
+**What ran:** on the development server with two workers the test of the notice passed 60 of 60 runs, 30 at each size, and the whole `stage.spec.ts` passed 53 of 53. The hosted run stands in the section "What ran".
+
 ## Who uses the stage and the notices
 
 **The stage** has ten uses. "Looked" means I opened it myself; "tests" means the existing browser tests of that page ran on this branch.
@@ -298,6 +321,8 @@ Each new browser test was run against the source without its repair. The three o
 **The notices** are used by about thirty pages and panels through one provider. All of them get the new placing. On a page without a photo stage nothing changes; the existing tests of the photo board (`photo-screen-toast`, `toast-bars`, `photo-work`) still hold. I looked at the photo board and at the inspection area.
 
 ## What ran
+
+**The test change for S390.** Hosted, `stage.spec.ts` on the fake adapter: run 51621873532, 53 passed, 0 failed. It ran on this commit before this line was added; `stage.spec.ts` is the same. Only this spec ran hosted, because no product file is changed.
 
 **Fourth round.**
 

@@ -580,7 +580,7 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     import time
     from backend.api.v2 import inspection
     from backend.tests.test_api_v2 import create, png
-    from backend.tests.test_operating_model import mark_designated
+    from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
     app, api = server
     project = create(api, task="detection")
@@ -606,6 +606,7 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
         pytest.fail(str(status))
 
     register_test_models(app, project, "a")
+    stand_in_weights(_project(app, project), "a")  # a pass names the files that judged it
     mark_designated(app.state.project_dir, project, "a")
     # Two parts. "stands": one person decided it, nobody disagrees. "disputed": two people disagree.
     stands, disputed = ("stands.png", png(20)), ("disputed.png", png(120))

@@ -48,6 +48,8 @@ export type QueueItem = {
   partId?: string | null;
   /** 사진을 보관하지 않았거나 보관한 사진을 읽을 수 없는 라인 기록이면 false. 부품을 직접 확인하고 판정한다. */
   photoAvailable?: boolean | null;
+  /** 사진이 없는 라인 기록: 프로젝트가 두 사람 확인을 사용한다 (모든 기록과 모든 사람에게 같은 값) */
+  secondCheckOn?: boolean | null;
   /** 보관한 사진을 읽을 수 없는 기록이면 true */
   photoUnreadable?: boolean | null;
   /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */

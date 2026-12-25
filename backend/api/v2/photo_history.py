@@ -184,6 +184,8 @@ class History:
             else:
                 item.update(kind=verdicts.LEGACY, state=None, previous=previous)
                 self.unread = revision
+            if item["kind"] == verdicts.LEGACY:
+                item["plain"] = decision if event == "decision" else None   # what its author said with it (``opinions``)
             self.events.append(item)
         raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
         if not self.rows and raw and raw[0] is not None and self.base.get("source"):
@@ -202,7 +204,8 @@ class History:
                 self.frozen = (last, stored(db, pid, row, details, spec))
                 for item in self.events:
                     if item["rev"] == last:
-                        item.update(kind=verdicts.LEGACY, state=self.frozen[1])
+                        said = item.get("verdict") if item["kind"] == verdicts.DECIDE else None
+                        item.update(kind=verdicts.LEGACY, state=self.frozen[1], plain=said)
             else:
                 self.frozen = None
         else:

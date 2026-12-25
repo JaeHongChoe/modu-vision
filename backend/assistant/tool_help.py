@@ -127,8 +127,8 @@ AREAS = {
                              "A person who decides photos and manages nothing does not receive those two fields.",
         "list_pass_copies": "List pass copies that need a person, and copies that wait to be moved to the folder of their verdict; page with offset.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
-        "acceleration_status": "Show the model's inspection runtime, accelerated runtime options, checks and fallbacks.",
-        "acceleration_check": "Read one accelerated-runtime equivalence check report.",
+        "acceleration_status": "Show the accelerated runtimes this server can measure. None gives a verdict.",
+        "acceleration_check": "Read one measurement of an accelerated runtime (speed and differing answers).",
         "cancel_inspection": "Request cancellation of a specified inspection run after approval.",
         "inspection_results": "Page through inspection photo IDs, verdicts, and evidence reason codes. verdict is the "
                               "current one; recordedVerdict is what was said at the time of a pass that is a "
@@ -197,6 +197,15 @@ AREAS = {
         "drift_watch_status": (
             "Read the operating model's drift watch: state, measurement gaps, pending alerts, the measures "
             "against the designation reference, window size and the hold history. Only a manager releases a hold, on screen."
+        ),
+        "line_response": (
+            "Read how the line requests of a period were answered. judged is a verdict in time; late is a verdict after "
+            "the deadline and is not judged. Times cover these two only; busy, timed-out, repeated, over-limit and failed "
+            "requests are separate counts of the same requests and are never fast inspections. A null time means too few "
+            "samples. incomplete lists the parts of the period in which requests may be missing, and why. If it is not "
+            "empty, requests is null: the counts are only what was recorded, so give no total and no rate, never say that "
+            "all were judged in time, and name the parts. assumedSeconds applies only to the withoutDeadline requests. Requests are "
+            "not parts."
         ),
         "operation_trends": (
             "Read production counts and rates by installation server calendar day and for the entire period, excluding trials. "

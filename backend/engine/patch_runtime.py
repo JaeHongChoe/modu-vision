@@ -2,11 +2,11 @@
 
 import base64
 import hashlib
-import json
 import os
 from pathlib import Path
 from functools import cached_property
 import onnxruntime as ort
+from backend.engine import model_files
 from backend.engine.patch_inspection import inspect
 
 
@@ -22,20 +22,30 @@ def load(root):
         or root.parent.is_symlink()
     ):
         raise ValueError("Invalid model path")
-    return Runtime(graph, json.loads(meta.read_text(encoding="utf-8")))
+    return Runtime(graph, model_files.settings(meta))
 
 
 class Runtime:
+    files = None  # model_files.ModelFiles once bound
+
     def __init__(self, graph, meta):
         self.graph = graph
         self.meta = meta
 
-    @cached_property
-    def session(self):
+    @staticmethod
+    def _options():
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
+        return options
+
+    def load_files(self, files):
+        self.meta = files.json("model_meta.json")
+        self.session = files.session("patch.onnx", self._options())
+
+    @cached_property
+    def session(self):
         from .inspection_session import session
-        return session(self.graph, options)
+        return session(self.graph, self._options())
 
     def predict(self, source, overlay=True):
         return inspect(
@@ -58,7 +68,7 @@ def save_overlay(root, result):
     path = folder / (key + ".jpg")
     if any(p.is_symlink() for p in (root.parent, root, folder, path)):
         raise ValueError("Invalid heatmap path")
-    if not path.is_file():
+    if not path.is_file() or path.read_bytes() != data:
         write(path, data)
     return key
 

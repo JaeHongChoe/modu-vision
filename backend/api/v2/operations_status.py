@@ -13,7 +13,10 @@ from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
-from . import alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights, line_keys, notice_follow, photo_pages, routes, store, unread_notices, unstarted
+from . import (
+    alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights,
+    line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
+)
 from .model_kind import active_model
 from . import watch
 from .errors import ApiV2Error, not_found
@@ -39,7 +42,7 @@ class InputSource(BaseModel):
     duplicateFrames: watch.DuplicateFrames | None = None
 
 
-StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed"]
+StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed", "model_files_changed"]
 
 
 class FailedAlert(BaseModel):
@@ -358,6 +361,8 @@ class OperationsStatus(BaseModel):
     passCriterion: OverviewPassCriterion | None = None
     passCriterionRevision: str | None = None
     designationRemoval: str | None = None
+    # When the operating model's files were first found to differ from the ones it was designated with (model_binding).
+    modelFilesChangedAt: str | None = None
     normalLabelRequired: bool = False
     failedAlerts: list[FailedAlert] = Field(default_factory=list)
     # A line PC's commissioning window that is open now: its requests are answered but kept out of production.
@@ -527,6 +532,8 @@ def status(project, *, now=None, state=None):
     issues = storage_issues(Path(project["project_dir"]).parent.parent, now)
     if state.get("designationRemoval"):
         issues.append("designation_removed")
+    if model_binding.changed_at(state):
+        issues.append("model_files_changed")
     needs_label = bool(state.get("normalLabelRequired"))
     return dict(activeModelId=active, normalLabelRequired=needs_label,
                 watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now),
@@ -569,6 +576,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if type(minimum) is int and minimum > MAX_SAFE_INTEGER:
         criterion["minimumDefectsExact"] = str(minimum)
     result["passCriterion"] = criterion
+    result["modelFilesChangedAt"] = model_binding.changed_at(state)
     if state.get("designationRemoval") and not model:
         removal = state["designationRemoval"]
         result["designationRemoval"] = removal.get("reason") or designation.UPGRADE_REMOVAL
@@ -747,6 +755,7 @@ def notice(project, kind, row, now):
 
 STORAGE_MESSAGES = {
     "designation_removed": designation.UPGRADE_REMOVAL,
+    "model_files_changed": model_binding.NOTICE,
     "backup_failed": "예약 백업이 실패했습니다. 백업 로그를 확인하십시오.",
     "backup_overdue": "예정된 시간 안에 백업이 완료되지 않았습니다.",
     "low_disk_space": "데이터 디스크의 여유 공간이 부족합니다.",

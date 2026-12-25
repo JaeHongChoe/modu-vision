@@ -15,7 +15,11 @@ import {
   type MetricSummary,
   type ValidationFacts,
 } from '../../api';
-import { designationRows, differentNormalRole } from '../../api/designation';
+import {
+  changedFilesBesideWarning,
+  designationRows,
+  differentNormalRole,
+} from '../../api/designation';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -32,6 +36,7 @@ import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
 import { sortingCounts } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
+import { sfResult } from '../../messages.sfResult';
 
 const R2 = result2.designate;
 
@@ -267,12 +272,14 @@ function Body({
       )
     : null;
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';
+  const filesChanged = preview.warning === 'model_files_changed';
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
     preview.warning === 'missed_locations' ||
     heldOutWarning ||
+    filesChanged ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -286,9 +293,11 @@ function Body({
       ? missedTitle
       : preview.warning === 'missed_locations'
         ? M.dialog.warnLocationsTitle
-        : preview.warning === 'no_defect_comparison'
-          ? noneTitle
-          : null;
+        : filesChanged
+          ? M.dialog.filesChangedTitle
+          : preview.warning === 'no_defect_comparison'
+            ? noneTitle
+            : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
@@ -315,8 +324,10 @@ function Body({
             : R2.verdictMissed(candidateMissed, needsReason)
       : preview.warning === 'missed_locations'
         ? R2.verdictLocations(candidateLocations)
-        : heldOutWarning
-          ? heldOut
+        : heldOutWarning || filesChanged
+          ? filesChanged
+            ? M.dialog.filesChanged
+            : heldOut
           : preview.warning === 'no_defect_comparison'
             ? failed
               ? noneBody
@@ -540,6 +551,11 @@ function Body({
           {heldOut}
         </p>
       )}
+      {changedFilesBesideWarning(preview) && (
+        <p className="small candidate-risk" role="note">
+          <strong>{M.dialog.filesChangedTitle}.</strong> {M.dialog.filesChanged}
+        </p>
+      )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
@@ -583,7 +599,11 @@ function Body({
 
       <div className="field">
         <label className="flabel" htmlFor={reasonId}>
-          {needsReason ? M.dialog.reasonRequired : M.dialog.reason}
+          {needsReason
+            ? M.dialog.reasonRequired
+            : blocked
+              ? M.dialog.reason
+              : sfResult.reasonOptional}
         </label>
         <textarea
           ref={reasonField}
@@ -638,6 +658,7 @@ function Body({
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
+            filesChanged ||
             holdNotice ||
             forecast.isError ||
             forecast.isFetching ? null : (

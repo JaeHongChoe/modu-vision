@@ -7,6 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 async function openReview(page: Page, query = '') {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast' + query);
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click();
   await page.locator('.review[data-confirm-photo]').waitFor();

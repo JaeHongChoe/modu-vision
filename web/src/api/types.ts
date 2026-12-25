@@ -54,6 +54,7 @@ import type { SynthesisCounts, SynthesisSettings } from '../domain/synthesis';
 import type { AlignedCrop, OrientedJudgment, OrientedMetrics } from './oriented';
 import type { PrelabelApi } from './prelabel';
 import type { TrendsApi } from './trends';
+import type { LineResponseApi } from './lineResponse';
 import type { OrganizeApi } from './organize';
 import type { SiteApi } from './site';
 import type { TrainingInsightApi } from './trainingInsight';
@@ -905,6 +906,8 @@ export interface Api {
   readonly field?: ReturnType<typeof fieldService>;
   /** 운영 추이와 결정 기록 검색. 서버가 제공할 때만 있다. */
   readonly trends?: TrendsApi;
+  /** 라인 응답 시간과 과부하. 서버가 제공할 때만 있다. */
+  readonly lineResponse?: LineResponseApi;
   smart?: SmartTools;
   /** 라벨 초안 (비슷한 곳, 박스→영역, 확인한 사진으로 만든 초안, 한꺼번에 채택). 서버가 제공할 때만 있다. */
   drafts?: LabelDraftsApi;
@@ -1159,6 +1162,13 @@ export interface Api {
     rowId: number,
     decision: Exclude<InspectionVerdict, 'REVIEW'> | string,
     guard: DecisionGuard,
+  ): Promise<InspectionRow>;
+  /** 사진 없이 남은 기록을 부품 처리 내용과 함께 닫는다. 판정이 아니며 되돌릴 확정도 생기지 않는다. */
+  closeInspectionRecord(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    note: string,
   ): Promise<InspectionRow>;
   /**
    * 담당자의 이견 정리: 이견이 있는 사진에 남길 판정과 그 사유를 기록한다. 판정과 사유는 판정 이력에 남는다.

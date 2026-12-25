@@ -9,6 +9,7 @@ import pytest
 from backend.api.v2 import decision_records, designation, line_inference, store
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import goodbad
+from backend.tests.test_operating_model import named_files
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
@@ -45,8 +46,8 @@ def line_site(team, monkeypatch):
     return send, project, keys
 
 
-def good(*args):
-    return dict(verdict="합격", modelVerdict="OK", reasons=["OK"])
+def good(request, project, model_id, *args):
+    return dict(verdict="합격", modelVerdict="OK", reasons=["OK"], **named_files(project, model_id))
 
 
 def bad(*args):
@@ -63,7 +64,7 @@ def test_expired_before_commit(line_site, monkeypatch):
 
     def slow(*args):
         time.sleep(.05)
-        return good()
+        return good(*args)
 
     monkeypatch.setattr(line_inference, "evaluate", slow)
     answer = send("expired", remainingMs=1).raise_for_status().json()

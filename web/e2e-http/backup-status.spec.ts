@@ -698,7 +698,7 @@ test('관리 요약은 조치할 알림 수와 복원 뒤 웹훅 수신 확인�
   await expect(alerts).toContainText('복원 당시 웹훅 설정이 제외되었습니다.');
   await expect(alerts).toContainText('시험 전송');
   await expect(alerts).not.toContainText('정상');
-  await expect(alerts.getByRole('link')).toHaveAttribute('href', '/admin/line-keys');
+  await expect(alerts.getByRole('link')).toHaveAttribute('href', '/admin/line-keys#webhook-title');
   await expect(alerts.getByRole('link')).toHaveText('라인 연동 열기');
   await expect(alerts.getByRole('link')).toHaveAccessibleName('라인 연동 열기');
   resetItems = ['assistant'];
