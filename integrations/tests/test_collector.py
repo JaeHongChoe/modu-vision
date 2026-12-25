@@ -303,16 +303,46 @@ def test_clock_is_not_verified_by_a_first_frame_that_waited_in_a_queue():
     assert clock.captured(stamped(101.2, .85)) == pytest.approx(100.854, abs=.005)
 
 
-@pytest.mark.parametrize("seconds, trusted", [(1, True), (10, False)])
-def test_one_uneven_delay_and_the_time_between_parts(seconds, trusted):
-    """The camera clock check today: the known delay may rise by 5 ms for every second since the last photo. With
-    parts 10 s apart, one photo that comes 30 ms late raises it by 30 ms, and the next usual photo undoes the check.
-    With parts a second apart it does not."""
-    clock, lags = Clock(), [.005] * 5 + [.035] + [.005]
+@pytest.mark.parametrize("seconds, untrusted", [(1, 0), (10, 5)])
+def test_one_uneven_delay_and_the_time_between_parts(seconds, untrusted):
+    """What one photo that comes 30 ms late costs. A second after the last one it can only have waited: the known delay
+    stays, and so does the check. After 10 s the drift of the two clocks (5 ms a second) could explain it as well: the
+    check starts again with it, and once more with the next usual photo. The late part and the four after it are
+    rechecks, the fifth is judged."""
+    clock, lags, trusted = Clock(), [.005] * 5 + [.035] + [.005] * 7, []
     for n, lag in enumerate(lags):
         made = n * seconds
         clock.captured(stamped(100 + made + lag, made))
-    assert clock.trusted() is trusted
+        trusted.append(clock.trusted())
+    assert trusted == [False] * 4 + [True] + [False] * untrusted + [True] * (8 - untrusted)
+
+
+@pytest.mark.parametrize("trigger", ["hardware", "software"])
+def test_a_photo_without_a_part_that_waits_for_its_file_does_not_cost_the_next_part_its_photo(line, monkeypatch, trigger):
+    """A file in use holds the collector's loop up to LOCK_SECONDS. A photo's arrival is noted where it is received, not
+    in this loop: the camera clock stays verified, and the next part only starts later by that time."""
+    source, collector = make(line, trigger) if trigger == "hardware" else make_software(line)
+    source.warm(time.monotonic() - .1)
+    run_for(collector, .02)
+    keep, armed = collector.spool.unattributed, []
+
+    def slow(*args, **kwargs):
+        """The next part is armed while the loop stands, and a camera on the PLC's line answers in that time."""
+        armed.append(arm(line, 2, "run-1-2", deadline=5))
+        if trigger == "hardware":
+            source.shot(armed[0] + LAG + .01, label="ours")
+        time.sleep(line_platform.LOCK_SECONDS)
+        return keep(*args, **kwargs)
+    monkeypatch.setattr(collector.spool, "unattributed", slow)
+    source.shot(time.monotonic(), label="nobody")
+    end, shot = time.monotonic() + 4, trigger == "hardware"
+    while time.monotonic() < end and not (line / "run-1-2.jpg").exists():
+        collector.step(wait=.002)
+        if source.triggers and not shot:
+            shot = True
+            source.shot(time.monotonic() + LAG, label="ours")
+    assert len(armed) == 1 and collector.clock.trusted() and collector.counts["untimed"] == (trigger == "software")
+    assert (line / "run-1-2.jpg").read_bytes() == b"frame-ours", collector.counts
 
 
 def test_hardware_frame_of_an_expired_part_is_not_taken_for_the_next(line):

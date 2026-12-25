@@ -453,7 +453,8 @@ class Run:
                    if unreadable else REASONS["code_unreadable"])
         if held:
             if (reasons or [None])[0] not in PASS_WITHHELD:
-                refuse(f"모델이 합격으로 판정한 재검이 아닙니다. {self.explain(info)}")
+                refuse("모델이 합격으로 판정한 재검이 아닙니다(첫 사유가 capture_unproven 또는 line_pass_not_released여야 "
+                       f"합니다). {self.explain(info)}")
             detail += " · 이 버전은 합격을 내보내지 않으므로 합격 대신 재검"
         received = await self.received(seq)
         if received != w[2]:

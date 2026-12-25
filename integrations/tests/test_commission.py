@@ -396,7 +396,9 @@ def test_camera_clock_cycles_stop_when_verified_and_fail_after_eight(monkeypatch
 def test_a_good_reference_part_is_a_recheck_whatever_the_camera(monkeypatch, trigger, reasons, taken, problem):
     from types import SimpleNamespace
     run = object.__new__(commission.Run)
-    run.ctx = SimpleNamespace(camera={"camera": {"kind": "genicam", "trigger": trigger}}, config=SimpleNamespace(deadline=5, part_code=None))
+    run.ctx = SimpleNamespace(camera={"camera": {"kind": "genicam", "trigger": trigger}, "status_file": "camera.json"},
+                              config=SimpleNamespace(deadline=5, part_code=None))
+    run.collector_status = lambda key: {"updatedAt": time.time() + 1, "clockVerified": True}
     run.report, run.prepare, run.seen, run.observer = Report(["합격"]), lambda *_: None, set(), None
     answer = SimpleNamespace(trigger=1, words=[1, 0, 3, 0, 0] + [7] * 8)
 
@@ -409,8 +411,8 @@ def test_a_good_reference_part_is_a_recheck_whatever_the_camera(monkeypatch, tri
     async def wait(match, timeout=15):
         return answer
 
-    async def agrees(seq, frame, decision=None):
-        return {"codeUnreadable": False, "lastReasons": reasons}
+    async def agrees(seq, frame, decision=None, since=0):
+        return {"codeUnreadable": False, "lastReasons": reasons, "lastDecisionId": "0007" * 8}
 
     run.idle, run.trigger, run.wait, run.gateway_agrees = idle, trigger, wait, agrees
     run.health = lambda: {"lastPart": 1, "lastReceived": taken}

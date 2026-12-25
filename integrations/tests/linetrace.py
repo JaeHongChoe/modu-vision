@@ -86,6 +86,9 @@ def gateway_side():
     for name in ("arm", "confirm", "close", "take", "identity"):
         setattr(gateway.SpoolFrames, name, timed(f"spool {name}", getattr(gateway.SpoolFrames, name)))
     gateway.Health.flush = timed("health flush", gateway.Health.flush)
+    import receipts
+    for name in ("_record", "_store"):
+        setattr(receipts.Receipts, name, timed(f"receipts {name}", getattr(receipts.Receipts, name)))
     box = mqtt_output.Outbox
     submit, record, ack = box.submit, box.record, box._ack
 

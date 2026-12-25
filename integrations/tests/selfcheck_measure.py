@@ -4,12 +4,15 @@ sys.path.insert(0, "integrations/tests")
 from test_gige import FakeCamera, source, PRODUCER, SERIAL
 from collector import Clock
 
-def five(src, clock):
+MISSED = [0, 0]
+
+def five(src, clock, gap):
     begun, times = time.monotonic(), []
     for n in range(20):
-        t = time.monotonic(); src.trigger(); frame = src.next(2)
+        time.sleep(gap)
+        t = time.monotonic(); src.trigger(); frame = src.next(.5); MISSED[1] += 1
         if frame is None:
-            print("SELF no frame"); continue
+            MISSED[0] += 1; continue
         clock.captured(frame); times.append((time.monotonic() - t) * 1000)
         if clock.trusted():
             break
@@ -17,20 +20,21 @@ def five(src, clock):
 
 fake = FakeCamera().start()
 try:
-    for exposure in (2000, 10000, 40000):
-        totals, counts, opens = [], [], []
+    for exposure, gap in ((2000, 0), (10000, 0), (40000, 0), (10000, .05), (10000, .1)):
+        totals, counts, opens, MISSED[:] = [], [], [], [0, 0]
         for _ in range(4):
             src = source(trigger="software", pixel_format="Mono8", exposure_us=exposure)
             t = time.monotonic(); src.open(); opens.append(time.monotonic() - t)
             try:
                 for _ in range(5):
-                    n, total, times = five(src, Clock()); totals.append(total); counts.append(n)
+                    n, total, times = five(src, Clock(), gap); totals.append(total); counts.append(n)
             finally:
                 src.close()
-        print(f"SELF exposure_us={exposure} checks={len(totals)} pictures={min(counts)}..{max(counts)} "
+        print(f"SELF exposure_us={exposure} gap_ms={gap * 1000:.0f} triggers={MISSED[1]} unanswered={MISSED[0]} checks={len(totals)} pictures={min(counts)}..{max(counts)} "
               f"total_ms median={statistics.median(totals):.0f} max={max(totals):.0f} open_s={statistics.median(opens):.2f}")
 finally:
     fake.stop()
+print('SELF now the trigger change', flush=True)
 
 # Change the trigger while the acquisition runs, as the collector would after the check.
 fake = FakeCamera().start()
