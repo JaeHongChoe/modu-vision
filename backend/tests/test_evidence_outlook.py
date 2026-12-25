@@ -1,5 +1,6 @@
 import ast
 import inspect
+import json
 import math
 import re
 import subprocess
@@ -378,7 +379,9 @@ def test_a_good_its_record_does_not_support_ends_the_record(tmp_path):
         inspected(db, cfg, 100, 10)
         before = seen(db, cfg)
         photo(db, cfg, "unsupported", 12, "OK", group="unsupported", visual=None, would_pass=True)
-        db.execute("update mes.decisions set body=json_remove(body,'$.overrideHistory[0].revision') where id='unsupported'")
+        item = json.loads(db.execute("select body from mes.decisions where id='unsupported'").fetchone()[0])
+        del item["overrideHistory"][0]["revision"]
+        ledger.save(db, item)
         photo(db, cfg, "later", 13, group="later", visual=None)
         if (field_evidence.read(db, cfg["key"])["waitingForReview"] or {}).get("decisionId") != "unsupported":
             raise RuntimeError("the gate does not wait for this part, so the case says nothing")
