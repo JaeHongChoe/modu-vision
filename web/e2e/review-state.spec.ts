@@ -647,7 +647,9 @@ test('합격이 끝난 사진의 사본이 합격 폴더에 남아 있는 동안
   page,
 }) => {
   await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-leaving&role=inspector');
-  const notice = page.getByRole('group', { name: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다' });
+  const notice = page.getByRole('group', {
+    name: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
+  });
   await expect(notice.getByRole('paragraph').first()).toHaveText(
     /^합격이 아니게 된 사진의 사본 24개가 아직 합격 폴더에 있습니다\./,
   );

@@ -194,21 +194,27 @@ def test_it_is_told_after_a_drive_that_confirmed_the_move_only_later(sorted_pass
     assert [one["state"] for one in copies.issues(project)["items"]] == ["replaced"]
 
 
-def test_it_is_told_after_a_stop_between_the_move_and_its_record(sorted_pass, monkeypatch):  # noqa: F811
-    """The file has the name of the copy in 불합격 then. It is not the photo: when that passes again, nobody says that the
-    copy of the pass lies there."""
-    api, project, run, _, _, _, path = sorted_pass
-    inode, stopped = saved_again(path), []
+def stopped_at(monkeypatch, step, work):
+    """The service stops at this step of a move, and nothing comes after it: no further look at the file, by whoever asks."""
+    stopped, settle_file = [], copies._settle_file
 
     def stop_here(*args, **kwargs):
         stopped.append(True)
         raise RuntimeError("stopped")
 
     with monkeypatch.context() as patch:
-        patch.setattr(copies, "_record", stop_here)
-        patch.setitem(globals(), "again", lambda project: None)   # nothing comes after the stop
-        say(api, run, project, "NG")
+        patch.setattr(copies, step, stop_here)
+        patch.setattr(copies, "_settle_file", lambda *args: None if stopped else settle_file(*args))
+        work()
         until(lambda: stopped and not any(one["running"] for one in copies._passes.values()))   # its thread stopped too
+
+
+def test_it_is_told_after_a_stop_between_the_move_and_the_comparison(sorted_pass, monkeypatch):  # noqa: F811
+    """The file has the name of the copy in 불합격 then. It is not the photo: when that passes again, nobody says that the
+    copy of the pass lies there."""
+    api, project, run, _, _, _, path = sorted_pass
+    inode = saved_again(path)
+    stopped_at(monkeypatch, "_replaced", lambda: say(api, run, project, "NG"))
     assert lies(path.parents[1], inode) == path.parents[1] / REJECT / path.name
     again(project, start=True)
     file = lies(path.parents[1], inode)
@@ -220,6 +226,21 @@ def test_it_is_told_after_a_stop_between_the_move_and_its_record(sorted_pass, mo
         again(project, start=True)
     assert [one["state"] for one in copies.issues(project)["items"]] == ["replaced"]
     assert not list(path.parent.iterdir()) and file.read_bytes() == shade(12)
+
+
+def test_after_a_stop_between_its_new_name_and_the_record_the_copy_is_reported_as_missing(sorted_pass, monkeypatch):  # noqa: F811
+    """The file has the name that says where it came from. The copy is gone, which a person sees; nobody takes this file for it."""
+    api, project, run, _, _, _, path = sorted_pass
+    inode = saved_again(path)
+    stopped_at(monkeypatch, "_record", lambda: say(api, run, project, "NG"))
+    file = lies(path.parents[1], inode)
+    assert file.parent.name == REJECT and "합격에서_옮김" in file.name
+    again(project, start=True)
+    assert [one["state"] for one in copies.issues(project)["items"]] == ["missing"]
+    say(api, run, project, "OK")
+    again(project, start=True)
+    assert [one["state"] for one in copies.issues(project)["items"]] == ["missing"]
+    assert not list(path.parent.iterdir()) and lies(path.parents[1], inode) == file
 
 
 def test_the_name_of_a_watch_copy_is_never_that_of_another_photo(line):  # noqa: F811

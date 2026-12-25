@@ -11,6 +11,7 @@ from backend.tests.test_copy_folder_mark_2026_12_24 import due, earlier_version
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, local  # noqa: F401
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import line, reject, sorted_pass  # noqa: F401
 from backend.tests.test_crosscheck_paths import until
+from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_pass_copy_place_2026_12_22 import no_round_by_itself  # noqa: F401
 from backend.tests.test_pass_copy_publications_2026_12_22 import base_of
 
@@ -80,8 +81,9 @@ def test_only_whoever_manages_the_project_reads_it_on_the_first_page(line, monke
     monkeypatch.setattr(copies, "open_questions", lambda project: dict(
         since="", inspections=0, folders=[dict(folder="a", reason="no_answer"), dict(folder="b", reason="other")]))
     for role, told in (("admin", "other"), ("manager", "other"), ("inspector", None), ("labeller", None)):
-        monkeypatch.setattr(access, "role", lambda state, actor, role=role: role)
-        assert home_summary.summarize(project, None)["copyFolderHold"] == told, role
+        with monkeypatch.context() as patch:   # (whoever stops the watch afterwards is the administrator again)
+            patch.setattr(access, "role", lambda state, actor, role=role: role)
+            assert home_summary.summarize(project, None)["copyFolderHold"] == told, role
 
 
 @pytest.mark.parametrize("how, why", [("gone", "missing"), ("another", "other"), ("closed", "no_answer"), ("silent", "no_answer")])

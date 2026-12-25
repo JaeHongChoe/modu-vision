@@ -377,6 +377,7 @@ function Run({
           </div>
         </section>
       )}
+      {run.watch?.copyTo && <CopyFolderHold projectId={project.id} folder={run.watch.copyTo} />}
       {run.watch &&
         active &&
         (manage ? (
@@ -384,9 +385,6 @@ function Run({
         ) : (
           <p className="small muted">{permission.manage}</p>
         ))}
-      {run.watch?.copyTo && (
-        <CopyFolderHold projectId={project.id} folder={run.watch.copyTo} />
-      )}
       {/* 처리 속도·남은 시간은 서버가 잰다 (backend/api/v2/progress_estimate.py) */}
       {run.watch && headline === 'watching' && run.pace && (
         <p className="small muted" data-testid="inspection-pace">

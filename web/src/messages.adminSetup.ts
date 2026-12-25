@@ -103,7 +103,8 @@ export const summary = {
     stopped: (n: number) => `멈춘 검사 입력 ${ko(n)}곳`,
     copyFolders: (n: number) => `관리자의 확인을 기다리는 판정별 복사 폴더 ${ko(n)}개`,
     copyNotices: (n: number) => `확인이 필요한 합격 사본 ${ko(n)}건`,
-    stoppedProjects: (n: number) => `시작하지 못했거나 읽을 수 없는 검사가 있는 프로젝트 ${ko(n)}개`,
+    stoppedProjects: (n: number) =>
+      `시작하지 못했거나 읽을 수 없는 검사가 있는 프로젝트 ${ko(n)}개`,
     projects: (n: number) => `확인이 필요한 프로젝트 ${ko(n)}개`,
     open: (name: string) => `${name} 운영 현황`,
     checkProjects: '프로젝트의 운영 상태를 확인하십시오.',

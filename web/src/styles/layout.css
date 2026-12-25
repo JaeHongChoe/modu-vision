@@ -437,10 +437,6 @@ a.brand:focus-visible .proj-full {
 .folder-table .warn-text {
   display: block;
 }
-/* 단추 글자가 줄바꿈하지 않으므로 가장 긴 단추가 들어갈 폭을 둔다 */
-.folder-table td:last-child {
-  min-width: 10.5em;
-}
 .folder-table td:last-child .btn {
   width: 100%;
 }

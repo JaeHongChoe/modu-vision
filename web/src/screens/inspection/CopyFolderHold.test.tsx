@@ -32,7 +32,10 @@ it('고른 복사 폴더에 사본을 넣지 않는 동안에만 까닭과 풀 �
   expect(show('out')).toBe('');
 });
 
-it.each(['no_answer', 'unconfirmed', 'missing', 'other'])('까닭 %s에도 할 사람이 있다', (reason) => {
-  now.folders = { input: [], output: ['out'], outputHolds: { out: reason } };
-  expect(show('out')).toContain('서버 관리자');
-});
+it.each(['no_answer', 'unconfirmed', 'missing', 'other'])(
+  '까닭 %s에도 할 사람이 있다',
+  (reason) => {
+    now.folders = { input: [], output: ['out'], outputHolds: { out: reason } };
+    expect(show('out')).toContain('서버 관리자');
+  },
+);
