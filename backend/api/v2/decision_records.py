@@ -1544,17 +1544,20 @@ def decision_response(request, project, rows, limit, format):
                 row.update(reasons=list(before), overrideHistory=[])
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
-            # The keys too are those of a record nobody decided: an empty ``carriedDecision``, and the first answer of an
-            # inspection, which a line writes only once somebody acts.
-            waits = row.get("verdict") == "재검"
+            # The keys too are those of a record nobody decided. That of an inspected photo has its first answer and an
+            # empty ``carriedDecision``; for a line see below.
+            kept = () if row.get("source") == "api" or row.get("verdict") != "재검" else ("carriedDecision", "initialVerdict")
             for key in SAID_FIRST:
-                if not waits or key != "carriedDecision" and (key != "initialVerdict" or row.get("source") == "api"):
+                if key not in kept:
                     row.pop(key, None)
-            if waits:
+            if kept:
                 row["carriedDecision"] = None
         if blind and row.get("source") == "api":
-            # A line writes this key only once somebody acted. On every record, and at the same place, it tells nothing.
+            # A line writes the first of the two only once somebody acted, and the second is empty until then. Every record
+            # has the one and none has the other empty, at the same places: they tell nothing.
             row["humanVerdict"] = row.pop("humanVerdict", None)
+            if not row.get("carriedDecision"):
+                row.pop("carriedDecision", None)
         assignment = field_evidence.assigned(row)
         if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
             hide_pending_prediction(row)
