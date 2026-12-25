@@ -166,7 +166,7 @@ def test_a_record_that_only_waits_sends_nothing_back_until_somebody_objects(both
     percent(plant.manager, plant.base, 0)
     says(plant.first, run, "OK").raise_for_status()
     assert word == "review" and now(plant, run) == STAYS
-    line.tell(("second", None))
+    line.tell(("manager", None))
     assert line.word[0] == "disputed" and line.word[1] > number
     assert now(plant, run) == SENT_BACK
 
@@ -203,7 +203,7 @@ def test_the_first_start_reads_the_order_of_a_version_that_called_every_wait_a_r
         line.tell(("first", "OK"))
         waiting = line.word
         percent(plant.manager, plant.base, 0)
-        line.tell(("second", None))
+        line.tell(("manager", None))
         with book(plant.project) as db:   # the wait had one number, from where it began
             db.execute("update mes.line_words set word='review',seq=? where id=?", (waiting[1] if waited else line.word[1], line.id))
 
