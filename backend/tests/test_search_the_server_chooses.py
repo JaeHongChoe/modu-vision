@@ -171,3 +171,15 @@ def test_above_the_size_of_the_default_the_one_button_takes_a_model_whose_file_i
         assert answer.json()["message"] == catalogue["searchRefusal"] == REFUSED + ONE_BUTTON
     else:
         assert _chosen(answer) == CHOICE[:2] and catalogue["searchRefusal"] is None
+
+
+def test_above_that_size_the_setting_alone_is_not_the_file(ready, monkeypatch):
+    """R357: MODU_GETITUNE_PRETRAINED=1 without the file of 분류 경량형. The engine would have had to fetch it."""
+    from backend.api.v2 import routes, store
+
+    api, project, path = ready(fast=True, other=False, photos=LARGE + 40,
+                               split=lambda i: "train" if i < LARGE else ("val", "test")[i // 2 % 2])
+    monkeypatch.setattr(routes, "_pretrained", lambda task: True)
+    chosen = routes._training_request(None, project, "fast", input_state=store.read_state(project)).config_overrides
+    assert chosen["backbone"] == "frozen_resnet18"
+    assert api.get(path + "/catalogue").raise_for_status().json()["default"] == "frozen_resnet18"

@@ -1787,9 +1787,10 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
         # measure in 8 of 18 trainings and the fine-tuned network with its file in 2 of 54
         # (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 15).
         # Above the measured size 분류 경량형 is the default, but only with its file: no training the server chooses starts
-        # from nothing while a model with its file can be trained (R357).
+        # from nothing while a model with its file can be trained (R357). The setting alone is not the file.
+        other = _pretrained("classification") and training_options.available("efficientnet_b0")
         eligible = (len(labels) >= 2 and len(store.all_labels(state)) == len(labels)
-                    and (len(train) <= training_options.FROZEN_MAX_TRAIN_PHOTOS or not _pretrained("classification")))
+                    and (len(train) <= training_options.FROZEN_MAX_TRAIN_PHOTOS or not other))
         if model == "frozen_resnet18" or (model is None and eligible):
             device = _getitune_device(request, "MODU_ANOMALY_PYTHON")
             from .verdict import project_normal_classes

@@ -216,16 +216,18 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch, install
     memory = dict(estimatedBytes=5, availableBytes=2, limitBytes=1, fits=False)
     monkeypatch.setattr(training_options, "memory_estimate", lambda *a: memory)
     payload = {"advanced": {"batchSize": 4, "inputSize": 128}}
+    from_nothing = None if installed else {
+        "reason": "file_missing", "model": "efficientnet_b0", "photos": 0, "batchSize": 4, "rounds": 100,
+        "steps": 0, "minimumSteps": 100}
     assert api.post(base + "/training/preflight", json=payload).json() == {
         "device": "cuda:0", "status": "insufficient", "memory": memory,
         "designationBlocker": None, "largePhotos": None,
-        "fromNothing": None if installed else {
-            "reason": "file_missing", "model": "efficientnet_b0", "photos": 0, "batchSize": 4, "rounds": 100,
-            "steps": 0, "minimumSteps": 100},
+        "fromNothing": from_nothing,
     }
     for path in ("/training/preflight", "/training/estimate"):
         assert api.post(base + path, json={"advanced": {"inputSize": 0}}).json()["code"] == "invalid_training_option"
-    assert api.post(base + "/training/estimate", json=payload).json() == {"estimatedSeconds": None, "basis": None}
+    assert api.post(base + "/training/estimate", json=payload).json() == {
+        "estimatedSeconds": None, "basis": None, **({} if installed else {"fromNothing": from_nothing})}  # R358
     assert api.get(base).json()["latestJob"] is None
     model = api.get(base + "/training/catalogue").json()["models"][0]
     assert model["displayName"] == "분류 경량형"

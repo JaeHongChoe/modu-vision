@@ -312,13 +312,16 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
       }),
     );
   // 첫 후보는 이 프로젝트의 기본 모델이고, 두 후보는 서로 다르다 (R358)
-  const { default: preferred } = await api<{ default: string }>(`/projects/${id}/training/catalogue`);
+  const { default: preferred } = await api<{ default: string }>(
+    `/projects/${id}/training/catalogue`,
+  );
   const opened = await selected();
   expect(opened[0]).toEqual({ model: preferred });
   expect(opened[1]!.model.length).toBeGreaterThan(0);
   expect(opened[0]).not.toEqual(opened[1]);
   // 아래는 입력 크기를 바꿀 수 있는 모델로 잇는다: 빠른 분류에는 고를 크기가 없다
-  for (const i of [0, 1]) await rows.nth(i).locator('select').first().selectOption('efficientnet_b0');
+  for (const i of [0, 1])
+    await rows.nth(i).locator('select').first().selectOption('efficientnet_b0');
   await rows.nth(1).locator('select').last().selectOption('128');
   const visible = await selected();
   expect(visible).toEqual([
@@ -406,7 +409,8 @@ for (const [width, height] of [
     const rows = main.locator('.candidate-row');
     await expect(rows.nth(0).locator('select').first()).toHaveValue('frozen_resnet18');
     await expect(rows.nth(1).locator('select').first()).toHaveValue('efficientnet_b0');
-    const cause = /‘분류 경량형’ 모델의 사전 학습 파일이 없습니다|사전 학습 가중치를 쓰지 않도록 설정/;
+    const cause =
+      /‘분류 경량형’ 모델의 사전 학습 파일이 없습니다|사전 학습 가중치를 쓰지 않도록 설정/;
     await expect(rows.nth(1)).toContainText(cause);
     await expect(rows.nth(0)).not.toContainText(cause);
     const note = main.getByTestId('scratch-candidates');
