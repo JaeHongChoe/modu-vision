@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import hashlib
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -57,6 +58,67 @@ class SessionUnavailable(ValueError):
 CLOCK_SLACK = 300  # seconds a session's last use may lie ahead of the clock (small time corrections)
 
 
+# Wrong passwords (security review RV-1, owner decision 2026-12-17). Two budgets, both per account:
+# - Browsers that have never signed in to the account share one budget across every address: ten wrong passwords,
+#   then one more every 15 minutes (four an hour). This bounds guessing, however many addresses are used.
+# - A browser that has signed in to the account before holds a signed device marker (an http-only cookie that is
+#   not a credential). Attempts carrying a valid marker draw on that browser's own small budget, so a stranger who
+#   uses up the shared budget cannot lock the person out on their usual browser. Markers end when the password
+#   changes or is reset (they are bound to the password's salt).
+# A block lasts 15 minutes from when it began; attempts during a block are refused without being counted.
+LOCK_AFTER = 10
+DEVICE_LOCK_AFTER = 5
+LOCK_SECONDS = 900
+FORGIVE_SECONDS = 900
+ACCOUNT_SCOPE = 'account'
+DEVICE_COOKIE_PREFIX = '__Host-mv-device-'
+DEVICE_COOKIE_SECONDS = 400 * 86400
+# A name that is not an account still runs one password hash and one budget write, against this fixed stand-in.
+# The salt and hash are not a credential. They only keep a missing name the same length of work as a real one.
+UNKNOWN_SALT = '00' * 16
+UNKNOWN_PASSWORD_HASH = hashlib.scrypt(b'', salt=bytes.fromhex(UNKNOWN_SALT), n=16384, r=8, p=1, dklen=32).hex()
+# Names that are not accounts share one budget, so varying the name cannot grow the failure table.
+UNKNOWN_ACCOUNT = ''
+
+log = logging.getLogger(__name__)
+
+
+def device_cookie(username):
+    """Cookie name of the device marker for one account (the name does not reveal the account)."""
+    return DEVICE_COOKIE_PREFIX + hashlib.sha256(str(username).encode()).hexdigest()[:16]
+
+
+def _failure(db, username, scope, now):
+    """Recent failures (decayed) and the block end for this account and budget."""
+    row = db.execute('SELECT count,at,blocked_until FROM login_failures WHERE username=? AND scope=?',
+                     (username, scope)).fetchone()
+    if row is None:
+        return 0.0, 0.0
+    return max(0.0, row['count'] - max(0.0, now - row['at']) / FORGIVE_SECONDS), row['blocked_until']
+
+
+def _record_failure(db, username, scope, now):
+    """Count one wrong password; return the end of the block it starts, or None."""
+    count, blocked_until = _failure(db, username, scope, now)
+    if blocked_until > now:
+        # Retries during a block neither count nor extend it (security review RV-5).
+        return None
+    count += 1
+    limit = LOCK_AFTER if scope == ACCOUNT_SCOPE else DEVICE_LOCK_AFTER
+    # Failures in quick succession decay to just under the limit; block once more than limit - 1 remain.
+    began = None
+    if count > limit - 1:
+        blocked_until = began = now + LOCK_SECONDS
+    db.execute('INSERT OR REPLACE INTO login_failures VALUES(?,?,?,?,?)', (username, scope, count, now, blocked_until))
+    # Bound the table: rows that have decayed to nothing and are not blocking carry no information.
+    db.execute('DELETE FROM login_failures WHERE blocked_until<? AND at<?', (now, now - LOCK_AFTER * FORGIVE_SECONDS))
+    return began
+
+
+def _scope_label(scope):
+    return 'browsers-without-marker' if scope == ACCOUNT_SCOPE else 'marked-browser'
+
+
 class AccountStore:
     # Injectable clock: tests move time instead of sleeping.
     now = staticmethod(time.time)
@@ -75,7 +137,14 @@ class AccountStore:
                 CREATE TABLE IF NOT EXISTS failures(username TEXT PRIMARY KEY,count INTEGER NOT NULL,blocked_until REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,at REAL NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,details TEXT NOT NULL);
             ''')
-            db.execute("DELETE FROM failures WHERE username NOT IN (SELECT username FROM users)")
+            db.execute('BEGIN IMMEDIATE')
+            # Earlier versions counted per account alone, then per account and address; neither count carries over.
+            db.execute("DELETE FROM failures")
+            if 'peer' in {row['name'] for row in db.execute('PRAGMA table_info(login_failures)')}:
+                db.execute('DROP TABLE login_failures')
+            db.execute('CREATE TABLE IF NOT EXISTS login_failures(username TEXT NOT NULL,scope TEXT NOT NULL,count REAL NOT NULL,'
+                       'at REAL NOT NULL,blocked_until REAL NOT NULL,PRIMARY KEY(username,scope))')
+            db.execute("DELETE FROM login_failures WHERE username NOT IN (SELECT username FROM users)")
         self._migrate()
         os.chmod(self.path,0o600)
 
@@ -100,8 +169,12 @@ class AccountStore:
         public['password_change_required']=bool(row['must_change_password'])
         return public
 
+    # Written into audit records for a request without a session. An account that has the name already keeps it.
+    RESERVED=frozenset({'anonymous'})
+
     @staticmethod
     def _check_username(username):
+        if isinstance(username,str) and username.casefold() in AccountStore.RESERVED:raise AccountError('username_taken', 'Username is unavailable', field='username')
         if not isinstance(username,str) or not re.fullmatch(r'[A-Za-z0-9_.@-]{3,80}',username):raise AccountError('invalid_username', 'Username must contain 3 to 80 safe characters', field='username', minLength=3, maxLength=80)
 
     def check_new_account(self,username,display_name=None):
@@ -146,27 +219,32 @@ class AccountStore:
         with self._db() as db:
             return dict(db.execute("SELECT username, display_name FROM users").fetchall())
 
-    def login(self,username,password,ttl_seconds=28800,transport='bearer',absolute_seconds=None, *, enforce_password_policy=False):
+    def login(self,username,password,ttl_seconds=28800,transport='bearer',absolute_seconds=None, *, enforce_password_policy=False,
+              peer='',device=None):
+        """``peer`` is the requesting address (for the record of a block), ``device`` the browser's device marker."""
         if transport not in {'bearer','cookie'}:raise ValueError('Unknown session transport')
         now=self.now()
         with self._db() as db:
             hashed=db.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
+            # A missing name uses a fixed stand-in so the hash and the later budget write match a real account.
+            subject=hashed or {'id':None,'username':UNKNOWN_ACCOUNT,'salt':UNKNOWN_SALT,
+                               'password_hash':UNKNOWN_PASSWORD_HASH,'disabled':0}
             # Hash outside the write transaction: every request's session check needs this database, so
             # unauthenticated attempts must not hold its lock for the length of a password hash.
             db.commit()
-            try:digest=self._password(password,hashed['salt'] if hashed else '00'*16)
+            try:digest=self._password(password,subject['salt'])
             except ValueError:digest=''
             db.execute('BEGIN IMMEDIATE')
-            failure=db.execute('SELECT * FROM failures WHERE username=?',(username,)).fetchone()
             row=db.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
-            blocked=failure is not None and failure['blocked_until']>now
-            # The account read again now must be the one whose salt was hashed, still enabled.
+            # The account read again now must be the one whose salt was hashed (a name that appeared or
+            # disappeared between the two reads is refused, after the same budget write as any other miss).
             same=bool(row and hashed and row['id']==hashed['id'] and row['salt']==hashed['salt'])
+            subject=row if same else subject
+            scope=self._scope(db,subject,device)
+            blocked=_failure(db,subject['username'],scope,now)[1]>now
             valid=bool(same and not row['disabled'] and not blocked and hmac.compare_digest(digest,row['password_hash']))
             if not valid:
-                count=(failure['count'] if failure else 0)+1
-                if row:
-                    db.execute('INSERT OR REPLACE INTO failures VALUES(?,?,?)',(username,count,now+900 if count>=10 else 0))
+                self._count_failure(db,subject,scope,peer,now)
                 # Commit the rate limit before reporting a rejected request.
                 db.commit()
                 raise ValueError('Invalid credentials or account unavailable')
@@ -175,10 +253,69 @@ class AccountStore:
                 if problem(password, username):
                     db.execute('UPDATE users SET must_change_password=1 WHERE id=?', (row['id'],))
                     row = db.execute('SELECT * FROM users WHERE id=?', (row['id'],)).fetchone()
-            db.execute('DELETE FROM failures WHERE username=?',(username,))
+            if scope!=ACCOUNT_SCOPE:
+                # The person's own browser: its typing mistakes are forgiven. The shared budget of browsers without
+                # a marker is never reset by a success, or each success would hand a guesser a fresh budget.
+                db.execute('DELETE FROM login_failures WHERE username=? AND scope=?',(username,scope))
             # Expired rows are kept for a day so a returning browser can be told why it was signed out.
             db.execute('DELETE FROM sessions WHERE expires<=?',(now-86400,))
             return self._session(db,row,ttl_seconds,transport,absolute_seconds)
+
+    @staticmethod
+    def _device_key(db):
+        row=db.execute("SELECT value FROM account_meta WHERE name='device_marker_key'").fetchone()
+        if row is None:
+            db.execute("INSERT INTO account_meta VALUES('device_marker_key',?)",(secrets.token_hex(32),))
+            row=db.execute("SELECT value FROM account_meta WHERE name='device_marker_key'").fetchone()
+        return bytes.fromhex(row['value'])
+
+    @classmethod
+    def _marker_mac(cls,db,row,nonce):
+        message=f"{row['id']}\0{nonce}\0{row['salt']}".encode()
+        return hmac.new(cls._device_key(db),message,hashlib.sha256).hexdigest()
+
+    @classmethod
+    def _scope(cls,db,row,device):
+        """The budget an attempt draws on: the browser's own with a valid device marker, else the account's."""
+        if not row or not isinstance(device,str) or len(device)>200 or device.count('.')!=1:
+            return ACCOUNT_SCOPE
+        nonce,mac=device.split('.')
+        if not re.fullmatch(r'[A-Za-z0-9_-]{16,64}',nonce) or not hmac.compare_digest(mac,cls._marker_mac(db,row,nonce)):
+            return ACCOUNT_SCOPE
+        return 'device:'+hashlib.sha256(nonce.encode()).hexdigest()[:32]
+
+    def issue_device_marker(self,user_id):
+        """A new device marker for a browser that has just proved the password. Not a credential: it only lets this
+        browser's wrong passwords draw on a budget of their own."""
+        nonce=secrets.token_urlsafe(24)
+        with self._db() as db:
+            row=db.execute('SELECT id,salt FROM users WHERE id=?',(user_id,)).fetchone()
+            if row is None:raise SessionUnavailable('ended')
+            return nonce+'.'+self._marker_mac(db,row,nonce)
+
+    def _count_failure(self,db,row,scope,peer,now):
+        """Count a wrong password; a block that begins is written to the service log and the permission audit."""
+        until=_record_failure(db,row['username'],scope,now)
+        if until is None:
+            return
+        address=peer or 'unknown'
+        # A name that is not an account has no id. The record still takes this path, under one fixed label.
+        name=row['username'] or 'unknown'
+        log.warning('Sign-in blocked for %d minutes: account=%s address=%s scope=%s',
+                    LOCK_SECONDS//60,name,address,_scope_label(scope))
+        self._audit(db,row['id'] or 'unknown','account.lockout',None,'denied',username=name,address=address,
+                    scope=_scope_label(scope),until=until)
+
+    @staticmethod
+    def _clear_failures(db,username):
+        """Clear this account's budgets in the same transaction as its permission audit."""
+        return db.execute('DELETE FROM login_failures WHERE username=?',(username,)).rowcount
+
+    @staticmethod
+    def _log_cleared(removed,username,actor,via,peer=''):
+        """Report a clearance only after the audit and budget changes have committed."""
+        if removed:
+            log.warning('Sign-in failures cleared: account=%s via=%s by=%s address=%s',username,via,actor,peer or 'local')
 
     def authenticate(self,token):
         if not isinstance(token,str) or not token or len(token)>256:raise SessionUnavailable('ended')
@@ -221,31 +358,32 @@ class AccountStore:
     def logout(self,token):
         with self._db() as db:db.execute('DELETE FROM sessions WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),))
 
-    def verify_password(self,user_id,password):
-        """Check a signed-in person's current password; wrong answers count towards the login lockout."""
+    def verify_password(self,user_id,password,peer='',device=None):
+        """Check a signed-in person's current password; wrong answers draw on the same budgets as signing in."""
         now=self.now()
         with self._db() as db:
             row=db.execute('SELECT * FROM users WHERE id=? AND disabled=0',(user_id,)).fetchone()
             if row is None:raise SessionUnavailable('ended')
-            failure=db.execute('SELECT * FROM failures WHERE username=?',(row['username'],)).fetchone()
-            if failure is not None and failure['blocked_until']>now:
-                raise AccountError('rate_limited','Too many incorrect passwords',retryAfter=int(failure['blocked_until']-now))
+            scope=self._scope(db,row,device)
+            blocked_until=_failure(db,row['username'],scope,now)[1]
+            if blocked_until>now:
+                raise AccountError('rate_limited','Too many incorrect passwords',retryAfter=int(blocked_until-now)+1)
             db.commit()
             try:digest=self._password(password,row['salt'])
             except ValueError:digest=''
             db.execute('BEGIN IMMEDIATE')
             current=db.execute('SELECT salt,password_hash FROM users WHERE id=?',(user_id,)).fetchone()
             if not (current and current['salt']==row['salt'] and hmac.compare_digest(digest,current['password_hash'])):
-                count=(failure['count'] if failure else 0)+1
-                db.execute('INSERT OR REPLACE INTO failures VALUES(?,?,?)',(row['username'],count,now+900 if count>=10 else 0))
+                self._count_failure(db,row,scope,peer,now)
                 db.commit()
                 raise AccountError('invalid_current_password','Current password is incorrect')
-            db.execute('DELETE FROM failures WHERE username=?',(row['username'],))
+            if scope!=ACCOUNT_SCOPE:
+                db.execute('DELETE FROM login_failures WHERE username=? AND scope=?',(row['username'],scope))
             return row
 
-    def change_own_password(self,user_id,current,new,session_token):
+    def change_own_password(self,user_id,current,new,session_token,peer='',device=None):
         """Self-service change: other sessions end, this one stays, the temporary flag clears."""
-        row=self.verify_password(user_id,current)
+        row=self.verify_password(user_id,current,peer,device)
         if hmac.compare_digest(self._password(new,row['salt']),row['password_hash']):
             raise AccountError('same_password','The new password must differ from the current one',field='new_password')
         salt=secrets.token_hex(16);digest=self._password(new,salt)
@@ -256,9 +394,9 @@ class AccountStore:
             self._audit(db,user_id,'account.password.self',None,'allowed',user_id=user_id,
                         was_temporary=bool(row['must_change_password']))
 
-    def renew_session(self,user_id,password,session_token,ttl_seconds,absolute_seconds):
+    def renew_session(self,user_id,password,session_token,ttl_seconds,absolute_seconds,peer='',device=None):
         """Replace a live session after the person re-enters their password (absolute limit near)."""
-        row=self.verify_password(user_id,password)
+        row=self.verify_password(user_id,password,peer,device)
         with self._db() as db:
             self._require_session(db,user_id,session_token,'session.renew',None)
             db.execute('DELETE FROM sessions WHERE token_hash=?',(hashlib.sha256(session_token.encode()).hexdigest(),))
@@ -382,6 +520,7 @@ class AccountStore:
                 db.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
             db.execute("INSERT OR IGNORE INTO account_meta VALUES('workspace_id',?)",(uuid.uuid4().hex,))
             db.execute("INSERT OR IGNORE INTO account_meta VALUES('organization_id',?)",(uuid.uuid4().hex,))
+            db.execute("INSERT OR IGNORE INTO account_meta VALUES('device_marker_key',?)",(secrets.token_hex(32),))
             if not db.execute("SELECT 1 FROM account_meta WHERE name='schema_version'").fetchone():
                 # Preserve literal memberships AND prior effective owner access.
                 # Only identities/locations proven to predate this migration get
@@ -473,11 +612,11 @@ class AccountStore:
             revision=self._bump_membership(db,project_id,user_id)
             self._audit(db,actor,'membership.remove',project_id,'allowed',user_id=user_id,revision=revision,previous_effective_role=previous,current_effective_role=None)
 
-    def set_disabled(self,user_id,disabled,actor,*,session_token=None):
-        return self.update_user(user_id, actor, disabled=disabled, session_token=session_token)
+    def set_disabled(self,user_id,disabled,actor,*,session_token=None,peer=''):
+        return self.update_user(user_id, actor, disabled=disabled, session_token=session_token, peer=peer)
 
     def update_user(self, user_id, actor, *, disabled=None, display_name=None, session_token=None,
-                    approve_sso=False):
+                    approve_sso=False, peer=''):
         with self._db() as db:
             action = "account.rename" if disabled is None else "account.disable"
             self._require_admin(db, actor, action, session_token)
@@ -489,6 +628,7 @@ class AccountStore:
                 db.execute("UPDATE users SET display_name=? WHERE id=?", (name, user_id))
                 self._audit(db, actor, "account.rename", None, "allowed", user_id=user_id,
                             previous=row["display_name"], current=name)
+            cleared = 0
             if disabled is not None:
                 if disabled and not row["disabled"]:
                     if row["administrator"] and db.execute("SELECT count(*) FROM users WHERE administrator=1 AND disabled=0").fetchone()[0] <= 1:
@@ -497,15 +637,22 @@ class AccountStore:
                     for project in db.execute("SELECT project_id FROM members WHERE user_id=? AND role='owner' UNION SELECT project_id FROM legacy_admin_grants WHERE user_id=?", (user_id,user_id)):
                         self._protect_owner(db, project["project_id"], user_id, None)
                 db.execute("UPDATE users SET disabled=? WHERE id=?", (int(disabled), user_id))
+                if not disabled:
+                    # Re-enabling is the administrator's decision that this person may sign in again.
+                    cleared = self._clear_failures(db, row["username"])
                 if disabled:
                     db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
                 elif approve_sso:
                     # Enabling an applicant and confirming the sign-in method must commit together.
                     db.execute("UPDATE sso_accounts SET approved=1 WHERE user_id=?", (user_id,))
-                self._audit(db, actor, "account.disable", None, "allowed", user_id=user_id, disabled=disabled)
-            return self._public(db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+                self._audit(db, actor, "account.disable", None, "allowed", user_id=user_id, disabled=disabled,
+                            **({"unlocked": cleared, "username": row["username"], "address": peer or "local"}
+                               if cleared else {}))
+            updated = self._public(db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+        self._log_cleared(cleared, row["username"], actor, "re-enable", peer)
+        return updated
 
-    def reset_password(self, user_id, password, actor, session_token):
+    def reset_password(self, user_id, password, actor, session_token, peer=''):
         salt = secrets.token_hex(16)
         digest = self._password(password, salt)
         with self._db() as db:
@@ -514,12 +661,29 @@ class AccountStore:
             if not db.execute('UPDATE users SET salt=?,password_hash=?,must_change_password=? WHERE id=?',
                               (salt, digest, int(user_id != actor), user_id)).rowcount:
                 raise AccountError('unknown_user', 'User unavailable', user_id=user_id)
+            # The new password is the administrator's answer to a lockout: earlier wrong guesses no longer count.
+            # The new salt also ends every device marker issued for the old password.
+            username = db.execute('SELECT username FROM users WHERE id=?', (user_id,)).fetchone()['username']
+            cleared = self._clear_failures(db, username)
             # Keep the sign-in method in the same transaction even if this installation
             # temporarily has no identity provider. A reset never enables a disabled account.
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sso_accounts'").fetchone():
                 db.execute('UPDATE sso_accounts SET password_login=1 WHERE user_id=?', (user_id,))
             db.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
-            self._audit(db, actor, 'account.password', None, 'allowed', user_id=user_id, temporary=user_id != actor)
+            self._audit(db, actor, 'account.password', None, 'allowed', user_id=user_id, temporary=user_id != actor,
+                        **({'unlocked': cleared, 'username': username, 'address': peer or 'local'} if cleared else {}))
+        self._log_cleared(cleared, username, actor, 'password-reset', peer)
+
+    def unlock(self, username):
+        """Local recovery (accounts_cli): forget every recorded wrong password for this account."""
+        with self._db() as db:
+            if not db.execute('SELECT 1 FROM users WHERE username=?', (username,)).fetchone():
+                raise AccountError('unknown_user', 'User unavailable', username=username)
+            removed = self._clear_failures(db, username)
+            self._audit(db, 'local-cli', 'account.unlock', None, 'allowed', username=username, cleared=removed,
+                        address='local')
+        self._log_cleared(removed, username, 'local-cli', 'unlock-command')
+        return removed
 
     def revoke_sessions(self,user_id,actor,*,session_token=None):
         with self._db() as db:

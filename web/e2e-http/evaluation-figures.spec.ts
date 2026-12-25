@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { OperationsStatus, ValidationFacts } from '../src/api/generated';
+import { fixture } from './site-helpers';
 
 const model = 'job_browser_saved_evaluation';
 const cohorts = ['missed', 'zero', 'unmeasured', 'legacy'] as const;
@@ -9,16 +9,7 @@ const cohorts = ['missed', 'zero', 'unmeasured', 'legacy'] as const;
 test('업데이트로 해제한 이전 예외는 지정 이력에서 담당자와 구분해 한 번만 표시한다', async ({
   page,
 }) => {
-  const id = execFileSync(
-    (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-    [
-      '-m',
-      'web.e2e-http.evaluation_fixture',
-      join(process.env.MV_E2E_TMP!, 'projects'),
-      'prior-approval',
-    ],
-    { cwd: resolve('..'), encoding: 'utf8' },
-  ).trim();
+  const id = (await fixture('evaluation_fixture', 'prior-approval')).trim();
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${id}/operate/model`);
   const history = page.getByRole('region', { name: '자동 합격 기준 변경 이력' });
@@ -32,30 +23,22 @@ test('업데이트로 해제한 이전 예외는 지정 이력에서 담당자�
   }
 });
 
-test('갱신 때 정하지 못한 정상 이름표는 운영 현황에서 지정하고 자동 기록은 이력에서 확인한다', async ({
+test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정하고 자동 기록은 이력에서 확인한다', async ({
   page,
   request,
 }) => {
   test.setTimeout(90_000);
-  const { pending, recorded } = JSON.parse(
-    execFileSync(
-      (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-      [
-        '-m',
-        'web.e2e-http.evaluation_fixture',
-        join(process.env.MV_E2E_TMP!, 'projects'),
-        'normal-roles',
-      ],
-      { cwd: resolve('..'), encoding: 'utf8' },
-    ),
-  ) as { pending: string; recorded: string };
+  const { pending, recorded } = JSON.parse(await fixture('evaluation_fixture', 'normal-roles')) as {
+    pending: string;
+    recorded: string;
+  };
   const status = async () => {
     const result = await request.get(`/api/v2/projects/${pending}/operations-status`);
     await expect(result).toBeOK();
     return (await result.json()) as OperationsStatus;
   };
   expect((await status()).normalLabelRequired).toBe(true);
-  const warning = page.getByText('정상 이름표를 지정하십시오', { exact: true });
+  const warning = page.getByText('양품 이름표를 지정하십시오', { exact: true });
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize(
@@ -68,7 +51,7 @@ test('갱신 때 정하지 못한 정상 이름표는 운영 현황에서 지정
     await expect(
       page.getByText(/지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다/),
     ).toBeVisible();
-    const link = page.getByRole('link', { name: '사진과 이름표에서 정상 이름표 확인' });
+    const link = page.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' });
     await expect(link).toHaveAttribute('href', `/p/${pending}/data#normal-label`);
     if (process.env.MV_CAPTURE_DIR) {
       await page.screenshot({
@@ -76,19 +59,19 @@ test('갱신 때 정하지 못한 정상 이름표는 운영 현황에서 지정
       });
     }
     await link.click();
-    const choice = page.getByRole('combobox', { name: '정상 이름표' });
+    const choice = page.getByRole('combobox', { name: '양품 이름표' });
     await expect(choice).toBeInViewport();
     await expect(choice).toHaveValue('');
     await expect(
-      page.getByText('정상 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.'),
+      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.'),
     ).toBeVisible();
     if (theme === 'dark') {
       await choice.selectOption('OK');
       const confirmation = page.getByRole('alertdialog', {
-        name: '정상 이름표를 변경하시겠습니까?',
+        name: '양품 이름표를 변경하시겠습니까?',
       });
       await expect(confirmation).toBeVisible();
-      await confirmation.getByRole('button', { name: '정상 이름표 변경', exact: true }).click();
+      await confirmation.getByRole('button', { name: '양품 이름표 변경', exact: true }).click();
       await expect(choice).toHaveValue('OK');
     }
   }
@@ -100,7 +83,7 @@ test('갱신 때 정하지 못한 정상 이름표는 운영 현황에서 지정
   const history = page.getByRole('region', { name: '자동 합격 기준 변경 이력' });
   await expect(history.getByRole('listitem')).toHaveCount(1);
   await expect(history).toContainText('서버 업데이트');
-  await expect(history).toContainText('갱신 시 기존 판정에 쓰던 정상 이름표를 기록했습니다(‘OK’).');
+  await expect(history).toContainText('갱신 시 기존 판정에 쓰던 양품 이름표를 기록했습니다(‘OK’).');
 });
 
 for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly']) {
@@ -110,18 +93,10 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
       request,
     }) => {
       await page.emulateMedia({ colorScheme: theme });
-      const ids = JSON.parse(
-        execFileSync(
-          (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-          [
-            '-m',
-            'web.e2e-http.evaluation_fixture',
-            join(process.env.MV_E2E_TMP!, 'projects'),
-            method,
-          ],
-          { cwd: resolve('..'), encoding: 'utf8' },
-        ),
-      ) as Record<(typeof cohorts)[number], string>;
+      const ids = JSON.parse(await fixture('evaluation_fixture', method)) as Record<
+        (typeof cohorts)[number],
+        string
+      >;
       for (const cohort of cohorts) {
         const id = ids[cohort];
         const api = `/api/v2/projects/${id}`;
@@ -194,7 +169,14 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
           .getByRole('row', { name: /^놓친 불량/ })
           .getByRole('cell')
           .first();
-        await expect(missed).toHaveText(facts ? `검증에서 놓친 불량 ${facts.missed}장` : '미측정');
+        // 분류는 같은 평가에서 센 '불량을 양품으로 오분류' 수를 놓친 불량 앞에 함께 보인다.
+        const errors = facts?.misclassifiedDefects;
+        await expect(missed).toHaveText(
+          facts
+            ? (errors == null ? '' : `불량을 양품으로 오분류 ${errors}장 · `) +
+                `검증에서 놓친 불량 ${facts.missed}장`
+            : '미측정',
+        );
         for (const [label, count] of [
           ['평가 사진의 불량', facts?.defects],
           ['과검출', facts?.overcalls],
@@ -247,7 +229,7 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             .filter({ has: page.locator('#op-pass-criterion') });
           await expect(savedCard.getByRole('link')).toHaveAttribute(
             'href',
-            '/help/auto-pass#' + encodeURIComponent('저장-평가-기준과-예외-변경'),
+            '/help/auto-pass#' + encodeURIComponent('저장-평가-기준-변경'),
           );
           if (facts) {
             const checkedStatus = await request.get(`${api}/operations-status`);
@@ -265,7 +247,9 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             if (method === 'detection' || method === 'segmentation') {
               expect(facts.missedLocations).toBe(0);
               await expect(savedCard).toContainText('위치를 찾지 못한 불량 사진 0장');
-              await expect(savedCard).not.toContainText('놓친 불량 위치');
+              await expect(savedCard).not.toContainText(
+                '이 평가에는 위치를 찾지 못한 불량 사진 수가 없습니다.',
+              );
               await expect(savedCard).toContainText('같은 사진이 두 수에 모두');
             }
           }
@@ -275,43 +259,31 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             ).toBeVisible();
           }
           if (method === 'detection' || method === 'segmentation') {
-            const checked = page.getByRole('checkbox', {
-              name: /저장 평가 기준 미충족 시 자동 합격 예외 허용/,
+            // 어떤 유형에도 담당자 예외가 없다: 선택란이 없고, 서버는 직접 요청도 거절한다.
+            await page.getByText('기준 변경').click();
+            await expect(page.getByRole('checkbox')).toHaveCount(0);
+            await expect(
+              page.getByText(/자동 합격 예외는 어떤 유형에서도 허용하지 않습니다/),
+            ).toBeVisible();
+            const refusedStatus = (await (
+              await request.get(`${api}/operations-status`)
+            ).json()) as OperationsStatus;
+            const refused = await request.put(`${api}/pass-criterion`, {
+              data: {
+                expectedModelId: model,
+                expectedRevision: refusedStatus.passCriterionRevision,
+                reason: '저장된 비교 결과만 확인했습니다.',
+                allowException: true,
+                confirmation: '자동 합격 허용',
+              },
             });
-            await page.getByText('기준 및 예외 변경').click();
-            await expect(page.getByText(/저장 평가만 예외로 허용합니다/)).toBeVisible();
-            await checked.check();
-            await page
-              .getByRole('textbox', { name: '변경 사유', exact: true })
-              .fill('저장된 비교 결과만 확인했습니다.');
-            const grant = page.waitForResponse('**/pass-criterion');
-            await page.getByRole('button', { name: '저장', exact: true }).click();
-            const dialog = page.getByRole('alertdialog');
-            await expect(dialog).toContainText('저장 평가만 예외로 허용합니다.');
-            await expect(dialog.getByRole('button', { name: '확인하고 저장' })).toBeDisabled();
-            await dialog.getByRole('textbox').fill('자동 합격 허용');
-            await dialog.getByRole('button', { name: '확인하고 저장' }).click();
-            expect((await grant).status()).toBe(200);
-            await page.reload();
+            expect(refused.status()).toBe(409);
+            expect((await refused.json()).code).toBe('exception_unavailable');
             const area = page.getByRole('region', { name: '상태', exact: true });
             await expect(area).toContainText('보류');
             await expect(area).not.toContainText('담당자 허용');
             await expect(area).not.toContainText('자동 합격을 허용했습니다');
-            await expect(page.getByText(/저장 평가에 담당자 서면 예외 허용/).first()).toBeVisible();
-            const decisions = await request.get(`${api}/designations`);
-            expect((await decisions.json()).passCriterionHistory.at(-1)).toMatchObject({
-              scope: 'stored_evaluation',
-            });
-            const revoke = await request.put(`${api}/pass-criterion`, {
-              data: {
-                expectedModelId: model,
-                expectedRevision: (await (await request.get(`${api}/operations-status`)).json())
-                  .passCriterionRevision,
-                allowException: false,
-                reason: '예외 해제',
-              },
-            });
-            await expect(revoke).toBeOK();
+            await expect(page.getByText(/담당자 서면 예외 허용/)).toHaveCount(0);
           }
           await page.goto(`/p/${id}/operate/model`);
         }
@@ -340,11 +312,7 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             if (captures) await card.screenshot({ path: shot('criterion') });
           }
           if (cohort === 'zero') {
-            const change = async (edit: {
-              minimumDefects?: number;
-              allowException?: boolean;
-              confirmation?: string;
-            }) => {
+            const change = async (edit: { minimumDefects?: number; confirmation?: string }) => {
               const status = await request.get(`${api}/operations-status`);
               await expect(status).toBeOK();
               const current = (await status.json()) as OperationsStatus;
@@ -363,13 +331,25 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
                 has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
               });
             };
-            await expect(
-              await change({ allowException: true, confirmation: '자동 합격 허용' }),
-            ).toContainText('담당자 서면 예외 허용');
-            await expect(
-              await change({ minimumDefects: 1, confirmation: '예외 유지' }),
-            ).toContainText('저장 평가 기준 충족');
-            const held = await change({ minimumDefects: 30, allowException: false });
+            // 분류 모델에도 담당자 예외가 없다. 서버가 직접 호출도 거절하고 기준 카드에 예외가 보이지 않는다.
+            const refusedStatus = (await (
+              await request.get(`${api}/operations-status`)
+            ).json()) as OperationsStatus;
+            const refused = await request.put(`${api}/pass-criterion`, {
+              data: {
+                expectedModelId: model,
+                expectedRevision: refusedStatus.passCriterionRevision,
+                reason: '저장된 비교 결과 확인',
+                allowException: true,
+                confirmation: '자동 합격 허용',
+              },
+            });
+            expect(refused.status()).toBe(409);
+            expect((await refused.json()).code).toBe('exception_miss_bound_exceeded');
+            await expect(await change({ minimumDefects: 30 })).not.toContainText(
+              '담당자 서면 예외 허용',
+            );
+            const held = await change({ minimumDefects: 30 });
             await expect(held).toContainText('불량 사진을 30장 이상 비교하고');
             await expect(held).not.toContainText('저장 평가 기준 충족');
             await expect(page.getByText('보류', { exact: true }).first()).toBeVisible();
@@ -388,6 +368,10 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         await expect(page.locator('.usebar p.small').first()).toHaveText(
           new RegExp(`^${figure}( · |$)`),
         );
+        if (errors != null) {
+          const warning = `불량을 양품으로 오분류 ${errors}장`;
+          await expect(page.locator('.usebar').getByText(warning, { exact: true })).toBeVisible();
+        }
         if (captures) {
           await page.locator('.usebar').screenshot({ path: shot('result') });
           const evidence = page.locator('#pass-evidence');

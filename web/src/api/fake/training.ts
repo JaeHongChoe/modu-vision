@@ -1,3 +1,4 @@
+import type { binaryEvaluation } from './binaryEvaluation';
 import { pretrainingBlocks } from '../../domain/denseReading';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import type {
@@ -382,7 +383,10 @@ export class FakeTraining {
   /** 시험 장면 (fake ?record=): legacy 기록 없는 이전 모델 · labels 정답이 다른 비교 · same-photos 같은 시험 사진 */
   legacy = false;
   scene = new Set<string>();
+  /** files-changed 장면에서 다시 지정하여 지금 파일을 확인한 프로젝트 */
+  private readonly confirmedFiles = new Set<string>();
   private readonly seeded = new Set<string>();
+  private readonly binary = new Map<string, ReturnType<typeof binaryEvaluation>>();
   private readonly savedValidation = new Map<string, ValidationFacts>();
 
   constructor(
@@ -393,6 +397,9 @@ export class FakeTraining {
       stopping: boolean,
     ) => TrainingJob,
     private readonly automaticFinished: (projectId: string, state: SearchJob['state']) => void,
+    private readonly binaryFor?: (
+      projectId: string,
+    ) => ReturnType<typeof binaryEvaluation> | undefined,
   ) {}
 
   private rec(id: string): Rec {
@@ -457,6 +464,9 @@ export class FakeTraining {
     const r = this.rec(projectId);
     r.seq += 1;
     const id = fixedId ?? fakeJobId(`${projectId}:${r.seq}`, `job_${projectId}_${r.seq}`);
+    const binary =
+      !searchId && !model.startsWith('patch_') ? this.binaryFor?.(projectId) : undefined;
+    if (binary) this.binary.set(id, binary);
     r.items.unshift({
       id,
       model,
@@ -467,7 +477,7 @@ export class FakeTraining {
         warm &&
         Object.entries(NAMES).some(([task, names]) => task !== 'anomaly' && names.includes(model)),
       options,
-      counts: { train: 33, val: 7, test: searchId ? 7 : 7 },
+      counts: { train: 33, val: binary?.total ?? 7, test: binary?.total ?? 7 },
       name: null,
       note: null,
       searchId,
@@ -590,6 +600,15 @@ export class FakeTraining {
   private facts(id: string): ValidationFacts {
     const saved = this.savedValidation.get(id);
     if (saved) return saved;
+    const binary = this.binary.get(id);
+    if (binary)
+      return {
+        split: 'val',
+        total: binary.total,
+        defects: binary.defects,
+        missed: binary.misses,
+        overcalls: binary.overcalls,
+      };
     const v = this.metrics(id);
     return { split: 'val', total: 7, defects: 3, missed: v.missed ?? 0, overcalls: v.falseRejects };
   }
@@ -613,7 +632,8 @@ export class FakeTraining {
     if (!reader && !r.items.some((i) => i.id === modelId))
       throw new ApiError('not_found', '모델을 찾을 수 없습니다.');
     const candidate = reader ? null : this.facts(modelId);
-    const warning = designationWarning(candidate);
+    const filesChanged = r.active === modelId && this.filesChangedAt(projectId) !== null;
+    const warning = filesChanged ? 'model_files_changed' : designationWarning(candidate);
     const previous = r.history[r.history.length - 1]?.previousModelId ?? null;
     return {
       modelId,
@@ -621,14 +641,24 @@ export class FakeTraining {
       currentModelId: r.active,
       currentModelDisplayName: this.nameOf(projectId, r.active),
       rollback: r.active !== null && previous === modelId,
-      alreadyDesignated: r.active === modelId,
+      alreadyDesignated: r.active === modelId && !filesChanged,
       candidate,
       current: !reader && r.active && r.active !== modelId ? this.facts(r.active) : null,
       warning,
       reasonRequired: warning !== null,
+      ...(filesChanged ? { evaluationBeforeChange: true } : {}),
       fieldComparisonRequired: false,
       pretrainedRequired: pretrainingBlocks(r.items.find((i) => i.id === modelId)),
     };
+  }
+
+  /** files-changed 장면: 지정한 뒤에 운영 모델의 파일이 바뀐 때 */
+  filesChangedAt(projectId: string): string | null {
+    return this.scene.has('files-changed') &&
+      this.rec(projectId).active &&
+      !this.confirmedFiles.has(projectId)
+      ? '2026-12-01T05:10:00Z'
+      : null;
   }
 
   setActive(
@@ -662,6 +692,7 @@ export class FakeTraining {
       warning: p.warning,
     });
     r.active = modelId;
+    this.confirmedFiles.add(projectId);
     return modelId;
   }
 
@@ -975,12 +1006,13 @@ export class FakeTraining {
 
   private metrics(id: string): CandidateValidation {
     const h = hash(metricSeeds.get(id) ?? id);
+    const binary = this.binary.get(id);
     return {
       modelId: id,
       // 개수는 음수일 수 없다: 부호 없는 시프트(>>>)를 쓴다.
-      missed: h % 3,
-      falseRejects: (h >>> 3) % 4,
-      review: (h >>> 5) % 12,
+      missed: binary?.misses ?? h % 3,
+      falseRejects: binary?.overcalls ?? (h >>> 3) % 4,
+      review: binary?.reviewList.length ?? (h >>> 5) % 12,
       wrong: null,
       msPerPhoto: 2 + (h % 20),
       sizeBytes: 17_000_000 + (h % 30_000_000),
@@ -998,6 +1030,7 @@ export class FakeTraining {
         'different_split',
         '동일한 분할·이름표 기록으로 학습한 모델만 비교할 수 있습니다.',
       );
+    const total = this.binaryFor?.(projectId)?.total ?? 66;
     const labels = this.scene.has('labels');
     const samePhotos = labels || this.scene.has('same-photos');
     return {
@@ -1008,7 +1041,7 @@ export class FakeTraining {
       splitDigest: [...digests][0] as string,
       usedForSelection: false,
       usedForPassPolicy: false,
-      total: 66,
+      total,
       photoIdsHash: hash(
         [...ids]
           .map((id) => metricSeeds.get(id) ?? id)
@@ -1021,7 +1054,7 @@ export class FakeTraining {
       models: ids.map((id) => ({
         ...this.metrics(id),
         msPerPhoto: 3 + (hash(metricSeeds.get(id) ?? id) % 9),
-        total: 66,
+        total,
       })),
     };
   }

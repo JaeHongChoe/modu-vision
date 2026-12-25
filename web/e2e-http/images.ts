@@ -106,13 +106,24 @@ function rng(seed: number) {
   };
 }
 
-/** 정상: 밝은 바탕에 둥근 부품. 불량: 같은 모양에 어두운 긁힘이 가로지른다. */
-export function partImage(seed: number, defect: boolean): Buffer {
+/**
+ * 정상: 밝은 바탕에 둥근 부품. 불량: 같은 모양에 어두운 긁힘이 가로지른다.
+ * covered: 비율로 준 사각형 [왼쪽, 위, 오른쪽, 아래]을 서버가 가린 곳에 칠하는 회색으로 칠한다.
+ */
+export function partImage(
+  seed: number,
+  defect: boolean,
+  covered?: readonly [number, number, number, number],
+): Buffer {
   const r = rng(seed);
   const cx = 28 + r() * 8;
   const cy = 28 + r() * 8;
   const noise = Array.from({ length: 64 * 64 }, () => r() * 18);
+  const [left, top, right, bottom] = (covered ?? [1, 1, 0, 0]).map((edge) =>
+    Math.floor(edge * 64),
+  ) as [number, number, number, number];
   return png(64, (x, y) => {
+    if (x >= left && x <= right && y >= top && y <= bottom) return [128, 128, 128];
     const n = noise[y * 64 + x] ?? 0;
     const d = Math.hypot(x - cx, y - cy);
     let rgb: [number, number, number] = d < 20 ? [150, 155, 165] : [225, 225, 220];

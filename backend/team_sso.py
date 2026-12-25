@@ -652,7 +652,10 @@ def install(app, accounts, policy, origin, set_session_cookies, environ=None, pr
         actor = request.state.account_user
         # A second way into the account is added only by the person who knows its password: a session
         # left open or taken over cannot attach another identity. Wrong answers count towards the lockout.
-        accounts.verify_password(actor["id"], body.password)
+        from backend.team_server import client_address, device_marker
+
+        accounts.verify_password(actor["id"], body.password, client_address(request),
+                                 device_marker(request, actor["username"]))
         try:
             url, browser = sso.start(body.next, link_user=actor["id"],
                                      session_token=request.state.account_session_token)
