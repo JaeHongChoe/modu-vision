@@ -5,6 +5,7 @@ from functools import cached_property
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -29,6 +30,18 @@ class Detector:
         self.root = root
         self.project = project
         self.meta = json.loads((root / "model_meta.json").read_text(encoding='utf-8'))
+
+    @property
+    def overflow_score(self):
+        """The overflow score of the last photo this thread predicted: line photos may share one detector."""
+        return getattr(self._calls(), "overflow_score", None)
+
+    @overflow_score.setter
+    def overflow_score(self, value):
+        self._calls().overflow_score = value
+
+    def _calls(self):
+        return self.__dict__.setdefault("_per_thread", threading.local())
 
     @cached_property
     def session(self):
@@ -59,12 +72,16 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
+    def evaluation_file(self, override=None):
+        """Where the evaluation at this cut-off is kept."""
+        from backend.api.v2.verdict import detection_threshold
+        changed = detection_threshold(self.meta, override) != detection_threshold(self.meta)
+        return self.root / ("detection_evaluation_override.json" if changed else "detection_evaluation.json")
+
     def saved_evaluation(self, override=None):
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
-        path = self.root / "detection_evaluation.json"
-        if cutoff != detection_threshold(self.meta):
-            path = self.root / "detection_evaluation_override.json"
+        path = self.evaluation_file(override)
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
         if path.is_file():
@@ -79,6 +96,10 @@ class Detector:
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        if getattr(self, "project", None):
+            # The next cut-off replaces this file. What it shows a model would have passed is recorded first.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.refresh(self.project)
         return result
 
     def evaluate(self, cutoff=None):

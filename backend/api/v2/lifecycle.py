@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from backend.engine.job_state import ACTIVE
-from . import image_cache, inspection, routes, store, training_options
+from . import image_cache, inspection, missed_evidence, routes, store, training_options
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset, project_page
 
@@ -27,10 +27,10 @@ ADMISSION_PATHS = {
         r"training(?:/search)?|prelabel-jobs|imports(?:/reserve)?|label-imports(?:/folder|/apply)?|"
         r"models/[^/]+/(?:inspections/(?:upload|folder|watch)|reports|infer|ocr/transcripts/import)|"
         r"labels|photos/(?:move|[^/]+/prelabel/[^/]+/review)|review/(?:actions|flag)|"
-        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/decision)"
+        r"inspections/[^/]+/(?:reports|copy|photos/[^/]+/(?:decision|settlement))"
     ),
     "PUT": (
-        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/confirmation|"
+        r"photos/[^/]+/(?:annotation|mask)|line-decisions/[^/]+/(?:confirmation|settlement)|"
         r"inspections/[^/]+/photos/[^/]+/regions/[^/]+/decision"
     ),
     "PATCH": r"labels(?:/[^/]+)?|photos/[^/]+",
@@ -472,7 +472,8 @@ def deletion_summary(request, project, model_id):
     except ApiV2Error as exc:
         entry = store.job_entry(project,model_id)
         return {"modelId":model_id,"resultUnavailable":exc.code,
-                "metrics":training_options.recorded_metrics(project,model_path(project,model_id),entry),
+                "metrics":missed_evidence.or_unknown(project, model_id, lambda: training_options.recorded_metrics(
+                    project, model_path(project,model_id), entry), {"val": None, "test": None}),
                 "splitCounts":entry.get("splitCounts")}
 
 
@@ -609,7 +610,12 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             row = event(request,"delete_inspection",inspectionId=jid,modelId=archive["modelId"])
             # Preserve accounting and actor history in the project catalogue before removing files.
             with store.transaction(project) as fresh:
-                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=inspection.status(root))
+                # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
+                # confirm it any more once the photos are gone.
+                summary = inspection.status(root, check_state=fresh)
+                for field in ("secondChecks", "unconfirmedPassCount"):   # no check is left to do
+                    summary.pop(field, None)
+                fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
                 append_audit(fresh, row)
         root = inspection.home(project) / jid
         if root.parent.is_symlink():

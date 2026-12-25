@@ -14,7 +14,7 @@ from backend.assistant.catalogue import policy
 from backend.engine import patchcore_tiles, getitune_portable
 from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
-from . import acceleration, calibration, designation, inspection_region, model_kind, routes, store, verdict
+from . import acceleration, calibration, designation, inspection_region, model_kind, routes, store, stored_results, verdict
 from .display_names import TASK_NAMES, TRIAL_NOTICE, display_zone, model_number, model_reference, task_title
 from .errors import ApiV2Error
 from .package_privacy import portable_metadata, write_graph
@@ -169,7 +169,7 @@ def readme(project, meta, files):
                 lines.append("   가린 곳의 불량은 검사하지 않습니다.")
             lines.append("   검사 영역 밖에서만 찾은 불량 후보는 REVIEW(outside_inspection_region)로 나옵니다.")
         if not sorting and region.get("approvalBlockedBy") == "inspection_region_normal_changed":
-            lines.append("   자동 합격 보류 · 영역 평가 이후 정상 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
+            lines.append("   자동 합격 보류 · 영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오.")
         elif not region.get("evaluated"):
             lines.append("   이 모델은 이 검사 영역으로 평가되지 않았습니다. 서버에서 다시 평가한 뒤 쓰십시오.")
         if summary := region.get("latestEvaluation"):
@@ -183,7 +183,7 @@ def readme(project, meta, files):
                     lines.append("   자동 합격 보류 · 시험 사진 전체의 놓친 불량을 확인하지 못했습니다.")
             lines.append(measured)
     if not restoration:
-        lines.append("   서버의 변경 사항은 반영되지 않습니다. 정상 이름표, 판정 기준, 검사 영역이나 자동 판정 상태가 바뀌면 새로 만든 패키지를 다시 내려받으십시오.")
+        lines.append("   서버의 변경 사항은 반영되지 않습니다. 양품 이름표, 판정 기준, 검사 영역이나 자동 판정 상태가 바뀌면 새로 만든 패키지를 다시 내려받으십시오.")
     if meta.get("trial"):
         lines.append("   모든 결과에 trial=true와 trialNotice가 표시됩니다. 현장 판정으로 사용하지 마십시오.")
     lines += ["", "5. 들어 있는 파일"]
@@ -290,6 +290,7 @@ def metadata(project, model_id):
 
             roles = _evaluation_class_semantics(meta, task)["roles"]
             normal = verdict.project_normal_classes(meta["classes"], state, roles)
+            stored_results.require(project, model_id, "validation_scores.json")
             selected = routes._validation_policy(model, state) or {}
             operating.update(
                 normal=sorted(normal),

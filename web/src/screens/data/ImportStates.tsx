@@ -85,6 +85,8 @@ export function ImportError({
   onDismiss: () => void;
 }) {
   const details = error instanceof ApiError ? error.details : [];
+  // 폴더 이름이 문제이면 사진은 읽을 수 있고, 같은 폴더를 다시 보내도 결과가 같다.
+  const rename = error instanceof ApiError && error.code === 'label_source_name_used';
   const rows = (
     <FileRows className="upload-list" files={details} render={(line) => <RichText text={line} />} />
   );
@@ -94,7 +96,7 @@ export function ImportError({
         !
       </span>
       <div>
-        <h2>{M.errorTitle}</h2>
+        <h2>{rename ? M.renameTitle : M.errorTitle}</h2>
         <p>
           <RichText text={error.message} />
         </p>
@@ -104,7 +106,7 @@ export function ImportError({
             {M.pickOther}
           </Button>
           {onPickPhotos && <Button onClick={onPickPhotos}>{detection.pickPhotos}</Button>}
-          <Button onClick={onRetry}>{common.retry}</Button>
+          {!rename && <Button onClick={onRetry}>{common.retry}</Button>}
           <Button onClick={onDismiss}>{upload.dismiss}</Button>
         </div>
         {details.length > 5 && (

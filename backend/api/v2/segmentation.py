@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .response_models import LabelMeDocument, MaskChanged, json_response
 
 from backend.assistant.catalogue import policy
-from . import mask_strokes, store
+from . import mask_strokes, missed_evidence, store, stored_results
 from .errors import ApiV2Error, not_available, not_found
 
 router = APIRouter()
@@ -169,6 +169,8 @@ def view(project, pid, photo):
         maskUrl=url + "/mask",
         labelMeUrl=url + "/mask/labelme",
         maskClasses=photo.get("maskClasses", []),
+        # The palette may retain classes after their last pixel was erased.
+        **({"defectPixels": photo["defectPixels"]} if "defectPixels" in photo else {}),
         **{k: photo[k] for k in ("width", "height", "revision", "reviewed")},
     )
 
@@ -198,9 +200,12 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             _refuse_while_busy(request, project, "마스크를 수정", photo_edit=True)
             from .access import check_photo_claim
             check_photo_claim(request, state, photo_id)
+            from .label_requests import identity, refuse_open
+            refuse_open(state, [photo_id], identity(request))
             photo = _photo(project, state, photo_id)
             if photo["revision"] != body.revision:
                 raise ApiV2Error(409, "revision_conflict", "최신 마스크를 다시 여십시오.")
+            before = dict(photo)
             from .legacy_inputs import require_readable
             require_readable(photo)
             if body.pngBase64 is not None or body.maskClasses is not None:
@@ -214,6 +219,8 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             reviewed = body.reviewed and (not body.strokes or bool(photo["defectPixels"]))
             photo.update(revision=body.revision + 1, reviewed=reviewed)
             if reviewed:
+                from .label_requests import refuse_missed_to_good
+                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
                 import time
                 photo["reviewedAt"] = time.time()
                 photo.pop("pendingLabel", None)
@@ -396,7 +403,7 @@ def results(project, model_id, policy_state=None):
     from .detection import signature
 
     root = model_root(project, model_id)
-    rows = json.loads((root / "segmentation-results.json").read_text(encoding="utf-8"))
+    rows = stored_results.file(project, model_id, "segmentation-results.json")
     from .image_cache import mask_path
 
     state = store.read_state(project) if policy_state is None else policy_state
@@ -408,7 +415,7 @@ def results(project, model_id, policy_state=None):
         )
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
-    meta = json.loads((root/"model_meta.json").read_text(encoding="utf-8"))
+    meta = stored_results.described(project, model_id, "model_meta.json")
     from .localization_gate import policy, segmentation_counts
     gate = policy(project, model_id, state, segmentation_counts(rows))
     return dict(
@@ -428,7 +435,9 @@ def predict(project, model_id, rgb, name, policy_state=None, runtime=None):
     runtime = runtime or Segmenter(root)
     mask, confidence = runtime.run(Image.fromarray(rgb))
     _, regions = components(mask, runtime.meta["classes"], confidence, fingerprint=True)
-    facts = results(project, model_id, policy_state)
+    held = dict(threshold=store.review_threshold(store.read_state(project) if policy_state is None else policy_state),
+                passEvidence=dict(allowAutomaticPass=False))
+    facts = missed_evidence.or_unknown(project, model_id, lambda: results(project, model_id, policy_state), held)
     raw, verdict = decision(
         max((r["confidence"] for r in regions), default=0.0),
         facts["threshold"],

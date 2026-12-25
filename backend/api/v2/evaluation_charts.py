@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 
-from . import inspection, inspection_region, model_manifests, response_models as output, routes, store, verdict
+from . import inspection, inspection_region, missed_evidence, model_manifests, response_models as output, routes, store, stored_results, verdict
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
@@ -59,6 +59,8 @@ class SweepPoint(BaseModel):
     threshold: float
     opened: OutcomeCounts
     held: OutcomeCounts
+    test: OutcomeCounts | None = None
+    """Recorded held-out photos at this criterion, before automatic-pass holds. Never used to choose a cutoff."""
 
 
 class ThresholdPreview(BaseModel):
@@ -96,7 +98,7 @@ class EvaluationCharts(BaseModel):
     modelId: str
     preview: ThresholdPreview | None
     previewUnavailable: Literal["unsupported_task", "unsupported_model", "no_normal_label",
-                                "no_validation_scores"] | None
+                                "no_validation_scores", "results_unreadable"] | None
     confusion: ConfusionPhotos | None
     photos: dict[str, PhotoRef]
 
@@ -141,7 +143,8 @@ def _thresholds(*extra):
 
 
 def _zero_miss(sweep, stricter):
-    safe = [point["threshold"] for point in sweep if point["opened"]["missed"] == 0]
+    safe = [point["threshold"] for point in sweep
+            if point["opened"]["defects"] and point["opened"]["missed"] == 0]
     if not safe:
         return None
     return min(safe) if stricter == "higher" else max(safe)
@@ -160,8 +163,9 @@ def _classification(project, model_id, entry, state, photos):
     normal = verdict.project_normal_classes(model.metadata["classes"], state)
     if not normal:
         return None, "no_normal_label"
+    stored_results.require(project, model_id, "validation_scores.json")
     rows = model.validation_scores()
-    facts = routes._validation_policy(model, state)
+    facts = routes._validation_policy(model, state, scores=rows)
     if not rows or not facts:
         return None, "no_validation_scores"
     rows = [tuple(row) for row in rows]
@@ -184,13 +188,17 @@ def _classification(project, model_id, entry, state, photos):
     fixed = ("training_cutoff" if no_cutoff else "review_all_normal" if not gate and facts.get("reviewAllNormal")
              else None)
 
-    def at(threshold, held):
-        if gate:
-            return verdict.validation_counts(rows, normal, threshold, fixed_defect, held)
-        defect = current_defect if threshold == current else threshold
-        return verdict.validation_counts(rows, normal, threshold, defect, held)
+    from .classification_assessment import test_rows
+    held_out = test_rows(entry, model.metadata["classes"])
 
-    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)))
+    def at(threshold, held, scores=rows):
+        if gate:
+            return verdict.validation_counts(scores, normal, threshold, fixed_defect, held)
+        defect = current_defect if threshold == current else threshold
+        return verdict.validation_counts(scores, normal, threshold, defect, held)
+
+    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)),
+                  test=_counts(at(t, False, held_out)) if held_out else None)
              for t in _thresholds(current, facts.get("selectedThreshold"), *fine)]
     # Validation scores follow the training recipe's validation rows in order (getitune_runtime).
     listed = _validation_rows(model.root)
@@ -276,7 +284,7 @@ def charts(request, project, model_id):
     from .legacy_inputs import require_usable
     if project["task"] not in ("classification", "detection"):
         raise ApiV2Error(422, "unsupported_task", "점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.")
-    entry = routes._model(request, project, model_id, kind="managed")
+    entry = stored_results.row(project, model_id, routes._model(request, project, model_id, kind="managed"))
     require_usable(entry)
     state, counts = store.metadata(project)
     # The photo pages are not read: the labels that name the normal class are the recorded ones and those in use.
@@ -284,12 +292,14 @@ def charts(request, project, model_id):
         set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold))
     photos = _Photos(project, model_id, entry)
     if project["task"] == "classification":
-        preview, missing = _classification(project, model_id, entry, state, photos)
+        preview, missing = missed_evidence.or_unknown(
+            project, model_id, lambda: _classification(project, model_id, entry, state, photos), (None, "results_unreadable"))
     elif project["task"] == "detection":
         if (Path(project["models_dir"]) / model_id / "patch.onnx").is_file():
             preview, missing = None, "unsupported_model"
         else:
-            preview, missing = _detection(request, project, model_id, state, photos)
+            preview, missing = missed_evidence.or_unknown(
+                project, model_id, lambda: _detection(request, project, model_id, state, photos), (None, "results_unreadable"))
     if preview:
         facts = inspection.run_policy(project, model_id, state) or {}
         # Unknown hold state is shown as held: the screen must never promise a pass the server would not give.
@@ -300,7 +310,9 @@ def charts(request, project, model_id):
             # Both scenarios vary only automatic pass. A reject stop still diverts every reject.
             preview["automaticRejectHeld"] = True
             for step in preview["sweep"]:
-                for counts in (step["opened"], step["held"]):
+                for counts in (step["opened"], step["held"], step.get("test")):
+                    if not counts:
+                        continue
                     counts["reviewGood"] += counts["rejected"]
                     counts["reviewDefect"] = counts["defects"] - counts["missed"]
                     counts["review"] = counts["reviewGood"] + counts["reviewDefect"]

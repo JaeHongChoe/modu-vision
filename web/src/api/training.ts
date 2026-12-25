@@ -102,12 +102,16 @@ export interface MetricSummary {
   correct?: number | null;
   failed?: number | null;
   wrong?: number | null;
+  /** 불량을 양품으로 오분류한 사진. 재검으로 보낸 사진도 포함한다. */
+  misclassifiedDefects?: number | null;
   /** 놓친 불량: 모델이 합격으로 볼 불량 사진 */
   missed?: number | null;
   /** 검출·분할만: 불량 위치를 찾지 못한 불량 사진 (놓친 불량과 따로 센다) */
   missedLocations?: number | null;
   falseRejects?: number | null;
   review?: number | null;
+  /** 시험 사진 기록을 다시 계산하지 못한 경우 대조하지 못한 사진 수. 이때 숫자는 저장된 기록이다. */
+  notRecomputed?: number | null;
 }
 
 export interface ModelListItem {
@@ -133,6 +137,10 @@ export interface ModelListItem {
   /** 후보 시험이 만든 모델이면 그 시험의 번호. validationOnly이면 검증 사진으로만 평가한 후보다. */
   searchId: string | null;
   validationOnly: boolean;
+  /** 놓친 불량으로 기록되었으나 학습 때 프로젝트에 없던 사진 수. 첫 결과에는 없고 비교와 다시 평가에는 들어간다. null: 세지 않았다 */
+  recordedMissesLeftOut?: number | null;
+  /** 읽을 수 없는 부분이 있는 저장된 평가. 결과 화면의 unreadResults와 같다 */
+  unreadResults?: ('training' | 'reevaluation' | 'comparison')[] | null;
   /** 학습 당시 저장한 양품 역할입니다. 현재 프로젝트 설정만으로 추정하지 않습니다. */
   recordedClassificationMode?: 'sorting' | 'inspection' | null;
   /** 현재 양품 역할을 이 모델에 적용한 결과입니다. 시험 사진은 채점하지 않습니다. */
@@ -174,6 +182,10 @@ export interface CandidateValidation {
   sufficientLocalization?: boolean | null;
   /** 검출 박스 한도 초과로 점수를 매길 수 없던 사진 */
   failed?: number | null;
+  /** 양불 모델 비교에 쓴 학습 당시 정답에 따른 불량 사진 수 */
+  defects?: number | null;
+  /** 양품으로 오분류한 불량 사진 수. 확신도가 낮아 재검한 사진도 포함한다. */
+  misclassifiedDefects?: number | null;
   missed: number | null;
   falseRejects: number | null;
   review: number;
@@ -200,8 +212,10 @@ export interface ComparedCall {
   /** 원본 패치 모델은 후보 안의 최고 점수와 별도로 사진 점수를 기준과 비교한다. */
   patchScore?: number | null;
   patchThreshold?: number | null;
-  /** 분류가 양품인 실제 불량은 확신도가 낮아 재검을 해도 놓친 불량에 속한다. */
+  /** 저장한 판정 기준에서 자동 합격 보류 전에 합격 후보가 된 불량 */
   missed?: boolean | null;
+  /** 판정 기준과 관계없이 양품으로 오분류한 불량 */
+  misclassifiedDefect?: boolean | null;
   prediction?: string | null;
   boxes?:
     | {
@@ -260,7 +274,7 @@ export interface SearchCandidate {
 export interface SearchTimeEstimate {
   elapsedSeconds?: number | null;
   remainingSeconds?: number | null;
-  basis: 'pace' | 'history' | 'estimating' | 'finishing' | 'stopping' | 'done';
+  basis: 'pace' | 'history' | 'estimating' | 'unmeasured' | 'finishing' | 'stopping' | 'done';
   finishedCandidates?: number | null;
   totalCandidates?: number | null;
 }
@@ -289,6 +303,7 @@ export interface SearchInput {
   automatic?: boolean;
   maxRuns: number;
   candidates?: AdvancedOptions[];
+  confirmations?: 'pretrained_required'[];
 }
 
 /** 학습 시작 전 점검 (POST /training/preflight). 메모리를 예약하거나 학습 작업을 만들지 않는다. */

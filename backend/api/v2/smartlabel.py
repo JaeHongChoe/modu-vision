@@ -249,6 +249,8 @@ def review_smart_proposal(
             raise not_found("제안")
         if body.action == "accept":
             routes._refuse_while_busy(request, project, "라벨을 수정", photo_edit=True)
+            from .label_requests import identity, refuse_open
+            refuse_open(state, [photo_id], identity(request))
             payload(project, photo)
             if (
                 proposal["revision"] != photo["revision"]

@@ -29,6 +29,7 @@ import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
+import { thresholdPercent } from '../../domain/thresholdText';
 import { sortingCounts } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
 
@@ -158,6 +159,7 @@ function Body({
   const noneBody = failed ? M.dialog.warnPartialBody(failed) : M.dialog.warnNoneBody;
   const validationMisses = (id: string | null) => {
     const candidate = id === preview.modelId;
+    if (candidate ? preview.candidateUnread : preview.currentUnread) return null;
     const recorded =
       (candidate ? preview.candidateTraining : preview.currentTraining)?.validationMissed ??
       models?.find((model) => model.id === id)?.metrics.val?.missed;
@@ -250,11 +252,30 @@ function Body({
     preview.candidateTraining?.evaluation?.missed ?? 0,
     validationMisses(preview.modelId) ?? 0,
   );
+  const classificationErrors =
+    !candidateMissed &&
+    preview.warning === 'missed_defects' &&
+    !!(
+      preview.candidate?.misclassifiedDefects ||
+      preview.candidateTraining?.validationMisclassifiedDefects
+    );
+  const missedTitle = classificationErrors ? M.dialog.wrongGoodTitle : M.dialog.warnMissedTitle;
+  // 시험 사진 기록을 다시 계산하지 못하면 저장된 결과로 판단하고 그 사실을 한 문장으로 알린다.
+  const heldOut = preview.candidateHeldOut
+    ? M.dialog.heldOutNotRecomputed(
+        preview.candidateHeldOut.rows,
+        preview.candidateHeldOut.unmatched,
+      )
+    : null;
+  const heldOutWarning = preview.warning === 'held_out_not_recomputed';
+  const unreadWarning = preview.warning === 'results_unreadable';
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
     preview.warning === 'missed_locations' ||
+    heldOutWarning ||
+    unreadWarning ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -265,18 +286,24 @@ function Body({
       ? M.sorting.check
       : null
     : preview.warning === 'missed_defects'
-      ? M.dialog.warnMissedTitle
+      ? missedTitle
       : preview.warning === 'missed_locations'
         ? M.dialog.warnLocationsTitle
         : preview.warning === 'no_defect_comparison'
           ? noneTitle
-          : null;
+          : unreadWarning
+            ? M.dialog.unreadTitle
+            : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
   );
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
-  const missedSummary = preview.warning === 'missed_defects' && !differentCandidate && !fieldMiss;
+  const missedSummary =
+    preview.warning === 'missed_defects' &&
+    !differentCandidate &&
+    !fieldMiss &&
+    !classificationErrors;
   const verdictLine = sortOnlyWarning
     ? blocked
       ? null
@@ -288,26 +315,32 @@ function Body({
           : M.dialog.roleWarning
         : fieldMiss
           ? null
-          : R2.verdictMissed(candidateMissed, needsReason)
+          : classificationErrors
+            ? M.dialog.wrongGood
+            : R2.verdictMissed(candidateMissed, needsReason)
       : preview.warning === 'missed_locations'
         ? R2.verdictLocations(candidateLocations)
-        : preview.warning === 'no_defect_comparison'
-          ? failed
-            ? noneBody
-            : R2.verdictNone
-          : sorting || (preview.candidateTest?.missed ?? 0) > 0
-            ? null
-            : changed
-              ? regionHold
-                ? null
-                : region.status.checkArea
-              : holdNotice
-                ? null
-                : forecast.isFetching
-                  ? region.status.loading
-                  : forecast.isError
-                    ? region.status.failed
-                    : R2.verdictOk;
+        : heldOutWarning || unreadWarning
+          ? unreadWarning
+            ? M.dialog.unreadBody
+            : heldOut
+          : preview.warning === 'no_defect_comparison'
+            ? failed
+              ? noneBody
+              : R2.verdictNone
+            : sorting || (preview.candidateTest?.missed ?? 0) > 0
+              ? null
+              : changed
+                ? regionHold
+                  ? null
+                  : region.status.checkArea
+                : holdNotice
+                  ? null
+                  : forecast.isFetching
+                    ? region.status.loading
+                    : forecast.isError
+                      ? region.status.failed
+                      : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -363,15 +396,19 @@ function Body({
                     {M.dialog.rowMissed}
                   </th>
                   <Misses
+                    unread={preview.candidateUnread}
                     normal={preview.candidateTraining?.normal}
                     facts={preview.candidateTraining?.evaluation}
                     validation={validationMisses(preview.modelId)}
+                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
                   {preview.currentModelId && (
                     <Misses
+                      unread={preview.currentUnread}
                       normal={preview.currentTraining?.normal}
                       facts={preview.currentTraining?.evaluation}
                       validation={validationMisses(preview.currentModelId)}
+                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
                 </tr>
@@ -420,17 +457,21 @@ function Body({
                     {M.dialog.rowMissed}
                   </th>
                   <Misses
+                    unread={preview.candidateUnread}
                     normal={showTraining ? preview.candidateTraining?.designationNormal : undefined}
                     facts={preview.candidate}
                     test={preview.candidateTest}
                     validation={showTraining ? null : validationMisses(preview.modelId)}
+                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
                   {preview.currentModelId && (
                     <Misses
+                      unread={preview.currentUnread}
                       normal={showTraining ? preview.currentTraining?.designationNormal : undefined}
                       facts={preview.current}
                       test={preview.currentTest}
                       validation={showTraining ? null : validationMisses(preview.currentModelId)}
+                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
                 </tr>
@@ -444,6 +485,7 @@ function Body({
                   <tr key={label}>
                     <th scope="row">{label}</th>
                     <Cell
+                      unread={preview.candidateUnread}
                       facts={preview.candidate}
                       test={preview.candidateTest}
                       photos={preview.candidatePhotos}
@@ -451,6 +493,7 @@ function Body({
                     />
                     {preview.currentModelId && (
                       <Cell
+                        unread={preview.currentUnread}
                         facts={preview.current}
                         test={preview.currentTest}
                         photos={preview.currentPhotos}
@@ -462,6 +505,11 @@ function Body({
               </tbody>
             )}
           </table>
+          {preview.candidateTraining?.passThreshold != null && (
+            <p className="small">
+              {M.dialog.passCutoff(thresholdPercent(preview.candidateTraining.passThreshold))}
+            </p>
+          )}
           {(sorting || preview.currentModelId) && modelsQuery.isError && (
             <button type="button" className="link" onClick={() => void modelsQuery.refetch()}>
               {M.sorting.retry}
@@ -500,6 +548,11 @@ function Body({
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
       {locations && <p className="small muted">{MC.locationsNote}</p>}
+      {heldOut && !heldOutWarning && (
+        <p className="small candidate-risk" role="note">
+          {heldOut}
+        </p>
+      )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
@@ -575,7 +628,7 @@ function Body({
           ) : preview.warning === 'missed_defects' ? (
             <WarningBox
               tone="warn"
-              title={M.dialog.warnMissedTitle}
+              title={missedTitle}
               body={
                 differentCandidate
                   ? sorting
@@ -583,7 +636,9 @@ function Body({
                     : M.dialog.roleNote
                   : fieldMiss
                     ? M.dialog.separateField
-                    : M.dialog.warnMissedBody(candidateMissed)
+                    : classificationErrors
+                      ? M.dialog.wrongGood
+                      : M.dialog.warnMissedBody(candidateMissed)
               }
             />
           ) : preview.warning === 'missed_locations' ? (
@@ -594,6 +649,8 @@ function Body({
             />
           ) : preview.warning === 'no_defect_comparison' ? (
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
+          ) : unreadWarning ? (
+            <WarningBox tone="warn" title={M.dialog.unreadTitle} body={M.dialog.unreadAsk} />
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
             holdNotice ||
@@ -781,17 +838,24 @@ function SortingCount({ metric }: { metric?: MetricSummary | null }) {
 }
 
 function Misses({
+  unread,
   normal,
   facts,
   test,
   validation,
+  validationErrors,
 }: {
+  unread?: boolean;
   normal?: string[] | null;
-  facts?: { split?: string | null; missed: number } | null;
+  facts?: { split?: string | null; missed: number; misclassifiedDefects?: number | null } | null;
   test?: ValidationFacts | null;
   validation?: number | null;
+  validationErrors?: number | null;
 }) {
-  const val = validation == null ? null : { split: 'val', missed: validation };
+  const val =
+    validation == null
+      ? null
+      : { split: 'val', missed: validation, misclassifiedDefects: validationErrors };
   const rows = [
     test,
     (facts?.split === 'test' && test) || (facts?.split === 'val' && val) ? null : facts,
@@ -804,21 +868,31 @@ function Misses({
       {normal && <span className="small dd-normal">{M.dialog.normal(normal)}</span>}
       {rows.length
         ? rows.map((f) => (
-            <div key={f.split ?? 'recorded'} className={f.missed > 0 ? 'miss' : undefined}>
+            <div
+              key={f.split ?? 'recorded'}
+              className={f.missed > 0 || f.misclassifiedDefects ? 'miss' : undefined}
+            >
+              {f.misclassifiedDefects != null && (
+                <>{M.dialog.wrongGoodCount(f.misclassifiedDefects)} · </>
+              )}
               {M.dialog.splitMissed(f.split, f.missed)}
             </div>
           ))
-        : M.dialog.unmeasured}
+        : unread
+          ? M.dialog.unknown
+          : M.dialog.unmeasured}
     </td>
   );
 }
 
 function Cell({
+  unread,
   facts,
   test,
   photos,
   metric,
 }: {
+  unread?: boolean;
   facts: ValidationFacts | null;
   test?: ValidationFacts | null;
   photos?: DesignationPreview['candidatePhotos'];
@@ -826,7 +900,8 @@ function Cell({
 }) {
   const rows = designationRows(metric, facts, test, photos);
   const critical = metric === 'missedLocations';
-  if (!rows.length) return <td className="num muted">{M.dialog.noRecord}</td>;
+  if (!rows.length)
+    return <td className="num muted">{unread ? M.dialog.unknown : M.dialog.noRecord}</td>;
   return (
     <td className="num">
       {rows.map((row) => {

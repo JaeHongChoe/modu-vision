@@ -108,9 +108,10 @@ test('박스 두 사람 확인: 직접 그린 박스와 먼저 박스를 종류�
   // 고른 박스를 지운다
   await page.getByRole('button', { name: '고른 표시 지우기' }).click();
   await expect(page.getByText('내 표시 1개')).toBeVisible();
-  await page.getByRole('button', { name: '2배' }).click();
-  await expect(page.getByRole('button', { name: '2배' })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: '맞춤' }).click();
+  const actual = page.getByRole('button', { name: '100%', exact: true });
+  await actual.click();
+  await expect(actual).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: '맞춤', exact: true }).click();
   await page.getByRole('button', { name: '내 표시 제출' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '제출' }).click();
   const table = page.locator('.lq-table');

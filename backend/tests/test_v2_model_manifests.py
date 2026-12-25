@@ -2,6 +2,7 @@ import pytest
 
 from backend.api.v2 import model_manifests as manifests
 from backend.api.v2 import store
+from backend.tests.stored_answers import classified, reevaluated
 
 
 def test_input_changes_separate_repartitioned_photos_from_changed_labels(tmp_path):
@@ -184,7 +185,7 @@ def test_separate_scores_for_same_test_photos_with_different_labels(tmp_path, mo
     monkeypatch.setattr(routes, "_model", lambda *args: None)
     def score(request, project, models, split, state, **kwargs):
         label = state["photos"]["sample"]["label"]
-        return dict(split=split, models=[dict(modelId=models[0], correct=int(label == "OK"))])
+        return dict(split=split, splitDigest="d", models=[dict(modelId=models[0], correct=int(label == "OK"))])
     monkeypatch.setattr(training_options, "_score", score)
     first = training_options.compare(None, project, ["one", "two"])
     assert first["comparability"] == "same_photos"
@@ -460,6 +461,58 @@ def test_comparison_requires_matching_good_roles_and_uses_first_truth(tmp_path, 
     assert comparison["photos"][0]["defective"] is False
 
 
+def test_comparison_separates_good_predictions_from_passes_in_saved_calls(tmp_path, monkeypatch):
+    from backend.api.v2 import routes, training_options
+    from backend.api.v2.response_models import ComparedModel
+
+    project = {"project_dir": str(tmp_path), "task": "classification"}
+    store.init_project(project)
+    photos = {}
+    for pid, label in (("a", "불량"), ("b", "불량"), ("c", "양품"), ("d", "균열")):
+        row = dict(file=pid, name=pid, added_at=1, label=label, split="test",
+                   sha256=manifests.digest_bytes(pid.encode()))
+        path = store.photo_path(project, row)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(pid.encode())
+        photos[pid] = row
+    with store.transaction(project) as state:
+        state.update(photos=photos, labels=["양품", "불량", "균열"])
+        store.set_normal_label(state, "양품")
+        state["normal_aliases"] = ["예전 양품"]
+        frozen = manifests.freeze(project, state, {})
+        for model in ("one", "two"):
+            store.add_job(state, model, "training", manifestDigest=frozen)
+        store.set_normal_label(state, "불량")
+
+    monkeypatch.setattr(routes, "_model", lambda *a: None)
+
+    def scores(request, project, models, *args, **kw):
+        calls = [dict(photoId=pid, prediction=prediction, missed=False, modelVerdict="REVIEW")
+                 for pid, prediction in (("d", "불량"), ("c", "양품"), ("b", "예전 양품"), ("a", "양품"))]
+        if models == ["two"]:
+            calls[-1].update(missed=True, modelVerdict="OK")
+        return dict(split="test", splitDigest="d", models=[dict(modelId=models[0], photos=calls, total=4,
+                                                                   missed=int(models == ["two"]), wrong=3)])
+
+    monkeypatch.setattr(training_options, "_score", scores)
+    first = training_options.compare(None, project, ["one", "two"])
+    monkeypatch.setattr(training_options, "_score", lambda *a, **kw: pytest.fail("already scored"))
+    repeated = training_options.compare(None, project, ["one", "two"])
+    assert first == repeated
+    for index, raw in enumerate(first["models"]):
+        model = ComparedModel.model_validate(raw)
+        assert model.missed == index and model.wrong == 3
+        assert model.misclassifiedDefects == 2 and model.defects == 3
+        assert [p.photoId for p in model.photos if p.misclassifiedDefect] == ["b", "a"]
+        assert sum(p.missed for p in model.photos) == index
+    with store.edit_job(project, "one") as entry:
+        cache = next(iter(entry["comparisonScores"].values()))["models"][0]
+        cache["photos"][0]["photoId"] = "b"
+    incomplete = training_options.compare(None, project, ["one", "two"])["models"][0]
+    assert incomplete.get("misclassifiedDefects") is None
+    assert all(p.get("misclassifiedDefect") is None for p in incomplete["photos"])
+
+
 def test_reevaluation_pins_current_role_with_the_corrected_answer(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from backend.api.v2 import moves, routes, training_options
@@ -500,7 +553,7 @@ def test_project_list_uses_pinned_roles_even_after_switch_from_sorting(tmp_path,
     store.init_project(project)
     model = "job_" + "a" * 32
     (tmp_path / "models" / model).mkdir(parents=True)
-    saved = dict(split="test", total=3, correct=1, confusion=dict(labels=["원형", "흠"], cells=[[1, 0], [2, 0]]))
+    saved = classified(["원형", "흠"], [[1, 0], [2, 0]])
     with store.transaction(project) as state:
         state.update(labels=["원형", "흠"], normal_label=None, explicit_roles=True)
         digest = manifests.freeze(project, state, {})
@@ -532,8 +585,8 @@ def test_reassessment_misses_are_paged_by_recorded_id_and_answer(tmp_path):
                                {"evaluationOf": original})
     calls = [dict(photoId=pid, prediction="원형", missed=pid != "b", modelVerdict="OK", verdict="REVIEW")
              for pid in ("c", "b", "a")]
-    report = dict(id="old", modelId="m", trainingManifestDigest=original, manifestDigest=revised,
-                  metrics=dict(modelId="m", total=3, missed=2, photos=calls))
+    report = reevaluated(id="old", modelId="m", trainingManifestDigest=original, manifestDigest=revised,
+                         metrics=dict(modelId="m", total=3, missed=2, photos=calls))
     current = dict(report, id="new", metrics=dict(modelId="m", total=3, missed=0, photos=[]))
     with store.transaction(project) as state:
         store.add_job(state, "m", "training", manifestDigest=original, evaluations=[report, current])
@@ -575,7 +628,7 @@ def test_wrong_category_uses_the_labels_and_predictions_of_that_reassessment(tmp
     later = manifests.freeze(project, dict(base, photos=corrected), {"evaluationOf": original})
     calls = [dict(photoId=pid, prediction="합격", missed=None) for pid in ("three", "two", "one")]
     metrics = dict(modelId="m", total=3, wrong=2, missed=None, photos=calls)
-    record = dict(id="snapshot", modelId="m", trainingManifestDigest=original, manifestDigest=later, metrics=metrics)
+    record = reevaluated(id="snapshot", modelId="m", trainingManifestDigest=original, manifestDigest=later, metrics=metrics)
     with store.transaction(project) as state:
         store.add_job(state, "m", "training", manifestDigest=original, evaluations=[record])
         store.set_normal_label(state, "합격")

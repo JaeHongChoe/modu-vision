@@ -432,9 +432,27 @@ describe('HTTP 어댑터', () => {
       });
     }
   });
+
+  it('후보를 직접 고르는 후보 시험도 화면이 받은 확인을 서버에 그대로 전달한다', async () => {
+    const s = fakeServer((k) =>
+      k.startsWith('POST')
+        ? { id: 'j9', projectId: 'p1', kind: 'search', state: 'queued', stage: 'queued' }
+        : emptyPage,
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const candidates = [{ epochs: 5 }];
+    await api.startSearch(
+      'p1',
+      { maxRuns: 1, candidates, confirmations: ['pretrained_required'] },
+      'manual-1',
+    );
+    const sent = s.calls.at(-1);
+    expect(sent?.url).toContain('/projects/p1/training/search');
+    expect(sent?.body).toMatchObject({ confirmations: ['pretrained_required'] });
+  });
 });
 
-describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
+describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
   it('이름 바꾸기는 PATCH, 삭제는 DELETE이며 서버가 지운 양을 돌려준다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('DELETE')
@@ -469,7 +487,7 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       message: expect.stringContaining('끝난 뒤에 할 수 있습니다') as string,
     });
   });
-  it('정상 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
+  it('양품 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
     const s = fakeServer((k) =>
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
@@ -480,6 +498,30 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       { normalLabel: '양품' },
       { normalLabel: null },
     ]);
+  });
+  it('확인을 기다리는 사진이 있어 거절되면 두 장수를 나누어 알리고, 확인한 장수를 함께 보낸다', async () => {
+    const s = fakeServer((k) =>
+      k.includes('PATCH')
+        ? new Response(
+            JSON.stringify({
+              code: 'good_label_waiting',
+              message: '확인을 기다리는 사진이 있습니다.',
+              details: { openRequests: 0, unsettledMisses: 3 },
+            }),
+            { status: 409 },
+          )
+        : project({ latestJob: null }),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    await expect(api.setNormalLabel('p1', '양품', 2)).rejects.toMatchObject({
+      code: 'good_label_waiting',
+      openRequests: 0,
+      unsettledMisses: 3,
+    });
+    expect(s.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+      normalLabel: '양품',
+      unsettledMisses: 2,
+    });
   });
   it('프로젝트의 normalLabel을 화면 계약으로 옮긴다 (없으면 null)', async () => {
     const withLabel = createHttpApi({
@@ -820,6 +862,7 @@ describe('사이트 기능', () => {
       'acceleration',
       'trainingInsight',
       'labelQuality',
+      'labelRequests',
       'projectAccess',
       'drafts',
     ] as const;

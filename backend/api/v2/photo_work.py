@@ -30,7 +30,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
-from . import access, moves, photo_pages, photo_tags, store
+from . import access, missed_evidence, moves, photo_approval, photo_pages, photo_tags, store
 from .errors import ApiV2Error, not_found
 from .original_input import INPUT_GUIDANCE, stored_issue
 
@@ -154,24 +154,30 @@ def assignable_people(project_id: str, request: Request):
     return dict(people=labellers(request, store.metadata(project)[0]))
 
 
-def _undo_assignment(db, revision: str, who: str, eligible: set[str]):
+def undo_rows(db, revision: str, who: str, eligible: set[str]):
     """Restore every affected photo together or none, never a later assignment."""
     rows = db.execute("""
-        SELECT u.id, u.total, u.previous, u.assigned, a.person
+        SELECT u.id, u.total, u.previous, u.assigned, a.person, p.digest
         FROM photo_assignment_undo u JOIN photos p ON p.id=u.id
         LEFT JOIN photo_assign a ON a.id=u.id
         WHERE u.revision=? AND u.actor=? ORDER BY u.id
     """, (revision, who)).fetchall()
     if not rows or any(total != len(rows) or expected != current or
                        (previous is not None and previous not in eligible)
-                       for _, total, previous, expected, current in rows):
+                       for _, total, previous, expected, current, _ in rows):
         raise ApiV2Error(409, "assignment_changed",
                          "사진이나 맡김이 달라져 되돌리지 않았습니다. 맡은 사람과 권한을 다시 확인하십시오.")
+    return rows
+
+
+def _undo_assignment(db, revision, who, eligible):
+    rows = undo_rows(db, revision, who, eligible)
+    photo_approval.verify(photo_approval.undo, rows)
     # The same single-person operation produced every row, including an explicit unassignment.
     at = time.time()
     db.executemany("DELETE FROM photo_assign WHERE id=?", ((pid,) for pid, *_ in rows))
     db.executemany("INSERT INTO photo_assign(id,person,at,by) VALUES(?,?,?,?)",
-                   ((pid, previous, at, who) for pid, _, previous, _, _ in rows if previous is not None))
+                   ((pid, previous, at, who) for pid, _, previous, _, _, _ in rows if previous is not None))
     db.execute("DELETE FROM photo_assignment_undo WHERE revision=?", (revision,))
     return dict(photos=len(rows), previous=[dict(person=rows[0][3], ids=[row[0] for row in rows])])
 
@@ -192,6 +198,7 @@ def assign_photos(project_id: str, request: Request, body: PhotoAssign, prepareU
         if body.person is not None and body.person not in eligible:
             raise ApiV2Error(422, "invalid_person", "이 프로젝트에서 라벨링할 수 있는 사람에게만 맡길 수 있습니다.")
         n = photo_tags.select(db, body.selection, project["task"])
+        photo_approval.verify_selected(db, body)
         if not n:
             raise ApiV2Error(422, "no_photos", "조건에 맞는 사진이 없습니다.")
         groups: dict = {}
@@ -308,6 +315,7 @@ def _exclude(request, project, selection):
                 if count > MAX_IDS:
                     raise ApiV2Error(422, "too_many_photos", f"한 번에 사진 {MAX_IDS:,}장까지 제외할 수 있습니다.")
                 ids = clean_ids(row[0] for row in db.execute("SELECT id FROM chosen ORDER BY id"))
+        photo_approval.verify(photo_approval.excluded, {pid: state["photos"][pid] for pid in ids if pid in state["photos"]})
         for pid in ids:
             photo = _photo(project, state, pid)
             if not access.can_delete_photo(state, person, photo):
@@ -352,12 +360,11 @@ def _restore_record(project, state, photo) -> list[str]:
     (never dropped: the annotation comes back whole). Returns the labels or classes listed again."""
     task = project["task"]
     added = []
+    photo.update(missed_evidence.renamed(state, photo))
     if task == "classification" and photo.get("label") is not None:
-        label = store.find_label(state, photo["label"])
-        if label is None:
-            label = photo["label"]
+        label = store.canonical_label(state, photo["label"])
+        if label not in store.all_labels(state):
             state.setdefault("labels", []).append(label)
-            store.label_taken(state, label)
             added.append(label)
         photo["label"] = label
         photo["storageFolder"] = store.class_folder(label)
@@ -392,6 +399,7 @@ def _restore(request, project, ids):
             marks = ",".join("?" * len(ids))
             found = {pid: json.loads(body) for pid, body in
                      db.execute(f"SELECT id, body FROM excluded_photos WHERE id IN ({marks})", ids)}
+        photo_approval.verify(photo_approval.excluded, found)
         missing = [pid for pid in ids if pid not in found]
         if missing:
             raise not_found("제외한 사진")
@@ -403,6 +411,8 @@ def _restore(request, project, ids):
         require_quiet(request, project)
         added: list[str] = []
         names: dict[Path, set] = {}
+        from . import label_requests
+        waiting = label_requests.standing(state, found)
         with moves.journaled(project):
             for pid in ids:
                 photo = found[pid]
@@ -420,6 +430,7 @@ def _restore(request, project, ids):
                     moves.record_exclusion(project, pid, source, target, restoring=True)
                     os.replace(source, target)
                 state["photos"][pid] = photo
+            label_requests.follow(state, waiting)
             commit(project, state, lambda db: db.execute(
                 f"DELETE FROM excluded_photos WHERE id IN ({marks})", ids))
     return dict(restored=ids, labelsAdded=added)
@@ -492,6 +503,7 @@ def purge_excluded(project_id: str, request: Request, body: PhotoIds):
         marks = ",".join("?" * len(ids))
         found = {pid: json.loads(raw) for pid, raw in
                  db.execute(f"SELECT id, body FROM excluded_photos WHERE id IN ({marks})", ids)}
+        photo_approval.verify(photo_approval.excluded, found)
         if len(found) != len(ids):
             raise not_found("제외한 사진")
         db.execute(f"DELETE FROM excluded_photos WHERE id IN ({marks})", ids)

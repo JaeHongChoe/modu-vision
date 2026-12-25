@@ -1,15 +1,13 @@
 """Readable defaults for saved models and inspection runs, including old records."""
 from datetime import datetime, timezone
-import json
 import re
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.engine.checkpoint_paths import trusted_job_dir
-from . import store
+from . import store, stored_results
 
 # A downloaded file or a detached copy must not look like a production disposition.
-TRIAL_NOTICE = "시험 검사 · 현장 판정 아님"
+TRIAL_NOTICE = "비운영 검사 · 현장 판정 아님"
 TRIAL_PREFIX = TRIAL_NOTICE + "_"
 
 TASK_NAMES = {
@@ -49,13 +47,8 @@ def task_title(project, state=None) -> str:
 
 
 def display_zone(request, *, fallback=None):
-    name = request.headers.get("x-modu-timezone") or fallback
-    if name and len(name) <= 64:
-        try:
-            return ZoneInfo(name)
-        except (ValueError, ZoneInfoNotFoundError):
-            pass
-    return None
+    # Older clients pass the browser zone in a header or a query parameter.
+    return shown_zone()
 
 
 def timed_name(name, when, zone=None):
@@ -63,7 +56,7 @@ def timed_name(name, when, zone=None):
 
 
 def local_timestamp(value, zone=None, *, seconds=False):
-    """Render saved UTC instants using the requested time zone or the server's local time."""
+    """Render saved UTC instants in the installation time zone."""
     if not value:
         return None
     if isinstance(value, str):
@@ -73,12 +66,26 @@ def local_timestamp(value, zone=None, *, seconds=False):
             return value
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
+    return value.astimezone(shown_zone(zone)).strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
+
+
+def shown_zone(zone=None):
+    """One calendar for reports, downloads and inspection dates."""
+    from .operation_time import server_zone
+
+    return server_zone()
+
+
+def zone_label(zone=None):
+    """A time zone name for a column heading or report row (e.g. Asia/Seoul, UTC)."""
+    from .operation_time import zone_name
+
+    shown = shown_zone(zone)
+    return "UTC" if shown == timezone.utc else zone_name(shown)
 
 
 def run_name(spec, zone=None):
-    """The name saved with a run uses the server's local time. A document that prints its other times in the
-    reader's time zone passes that zone, so one page never shows the same moment in two zones."""
+    """Use the site calendar for both the run name and the reporting period."""
     folder = spec.get("folder")
     source = f"실시간 검사 · {folder}" if spec.get("watch") else f"폴더 검사 · {folder}" if folder else "사진 업로드 검사"
     when = datetime.fromisoformat(spec["createdAt"]) if spec.get("createdAt") else None
@@ -102,7 +109,7 @@ def saved_model_name(name, created, zone):
     from .training_options import DISPLAY_NAMES
 
     base, _, suffix = name.rpartition(" · ")
-    if base in (*DISPLAY_NAMES.values(), *TASK_NAMES.values(), "학습 모델", "복원 모델", "ResNet-18") and suffix == local_timestamp(created):
+    if base in (*DISPLAY_NAMES.values(), *TASK_NAMES.values(), "학습 모델", "복원 모델", "ResNet-18") and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", suffix):
         return timed_name(base, created, zone)
     return name
 
@@ -130,8 +137,8 @@ def model_reference(project, model_id, *, entry=None, zone=None):
         entry = store.job_entry(project, model_id)
     if entry.get("deletedAt"):
         # A deleted model need not have a metadata file. Recreate its automatic
-        # name from the saved recipe so the hour still follows the reader's zone.
-        options = (entry.get("resultSummary") or {}).get("trainingOptions") or {}
+        # name from the saved recipe so the hour still follows the site zone.
+        options = stored_results.summary(entry).get("trainingOptions") or {}
         saved_model = options.get("model") if isinstance(options, dict) else None
         recipe = entry.get("recipe") or (saved_model if isinstance(saved_model, str) else None)
         return model_name(project["task"], entry, recipe, zone=zone)
@@ -139,12 +146,9 @@ def model_reference(project, model_id, *, entry=None, zone=None):
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
     if root:
         for filename in ("model_meta.json", "patchcore-input.json"):
-            meta = root / filename
-            if meta.is_symlink():
-                continue
             try:
-                saved = json.loads(meta.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+                saved = stored_results.described(project, model_id, filename)
+            except stored_results.Unread:
                 continue
             recipe = saved.get("recipe") or saved.get("backbone") or saved.get("model")
             if recipe:

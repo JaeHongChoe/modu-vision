@@ -5,6 +5,7 @@ import { candidateMark } from '../../domain/orientedMarks';
 import { detection as M, server } from '../../messages';
 import { weak as W } from '../../messages.weak';
 import { denseReading } from '../../domain/denseReading';
+import { heldReason } from '../../domain/heldReason';
 import type { OrientedJudgment } from '../oriented';
 import type { Annotation, DetectionDataset, JudgeResult, Mark, Photo, Results } from '../types';
 import type {
@@ -193,9 +194,11 @@ export function detectionJudgment(
         ? M.judgeLimit
         : j.verdict !== 'REVIEW'
           ? null
-          : j.reason === 'unverified_empty_detection'
-            ? M.judgeUnverified
-            : M.judgeCheck,
+          : j.heldModelGood
+            ? [server.judgeHeld, heldReason(j.reason)].filter(Boolean).join(' ')
+            : j.reason === 'unverified_empty_detection'
+              ? M.judgeUnverified
+              : M.judgeCheck,
     ]
       .filter(Boolean)
       .join(' '),

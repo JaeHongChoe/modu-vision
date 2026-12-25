@@ -4,7 +4,9 @@ import io
 import pytest
 from PIL import Image
 
+from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import label_quality as lq
+from backend.api.v2 import store
 from backend.tests.test_api_v2 import png, wait
 from backend.tests.test_team_server import login, team
 
@@ -412,12 +414,23 @@ def test_defect_book(team):
     left = client.delete(refs[0]["imageUrl"], headers=admin).json()
     assert len(left["classes"][0]["references"]) == 7 and client.get(refs[0]["imageUrl"]).status_code == 404
     assert client.get(path + "/access").json()["history"][-1]["event"] == "defect_book_reference_removed"
-    # A renamed class leaves its definition as an orphan until a manager removes it.
+    # The definition follows a rename of its class. It is read under the present name and moved with the next change.
     assert client.delete(path + "/defect-book/classes/scratch", headers=admin).json()["code"] == "class_in_use"
     client.patch(path + "/labels/scratch", headers=admin, json={"name": "line"}).raise_for_status()
     book = client.get(path + "/defect-book").json()
-    assert [c["cls"] for c in book["orphans"]] == ["scratch"]
-    assert client.delete(path + "/defect-book/classes/scratch", headers=admin).json()["orphans"] == []
+    assert book["orphans"] == [] and [c["cls"] for c in book["classes"]] == ["line", "dent"]
+    assert book["classes"][0] == dict(left["classes"][0], cls="line")
+    assert client.delete(path + "/defect-book/classes/line", headers=admin).json()["code"] == "class_in_use"
+    client.put(path + "/defect-book/classes/dent", headers=admin, json={"definition": "눌린 자국"}).raise_for_status()
+    project = _load_project_unfenced(next(app.state.core.state.project_dir.glob("*-" + path.split("/")[-1])))
+    assert list(store.read_state(project)["defectBook"]["classes"]) == ["line", "dent"]
+    # One whose class no history knows stays an orphan until a manager removes it.
+    with store.transaction(project) as state:
+        entries = state["defectBook"]["classes"]
+        entries["pit"] = entries.pop("line")
+    book = client.get(path + "/defect-book").json()
+    assert [c["cls"] for c in book["orphans"]] == ["pit"] and book["classes"][0]["references"] == []
+    assert client.delete(path + "/defect-book/classes/pit", headers=admin).json()["orphans"] == []
     assert client.get(refs[1]["imageUrl"]).status_code == 404
 
 

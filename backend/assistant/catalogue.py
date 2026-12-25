@@ -62,7 +62,7 @@ def operation_coverage(spec):
                 continue
             declared = op["x-assistant"]
             name = op["operationId"].split("_api_v2_")[0]
-            coverage = dict(classify(name, path, declared), action=ROUTES.get(name))
+            coverage = dict(classify(name, path, declared, method), action=ROUTES.get(name))
             if name == "patch_project":
                 from backend.api.v2.access import PATCH_MANAGED_FIELDS
                 coverage["reason"] = ", ".join(sorted(PATCH_MANAGED_FIELDS)) + " 변경은 담당자 권한이 필요합니다."
@@ -115,6 +115,9 @@ def catalogue(spec):
             for field in ("previewToken", "folder"):
                 options["properties"].pop(field)
             schema["properties"]["options"] = options
+        if name == "review_action":
+            # The page reports the scale at which a person saw the photo; no card can state it for them.
+            schema["properties"]["body"]["properties"].pop("reducedScale")
         entries[name] = dict(
             policy, path=path, method=method.upper(), schema=schema, id=op["operationId"]
         )

@@ -17,6 +17,8 @@ import {
 import { drafts as DM } from '../../messages.assist';
 import { useEditorDataset, useReloadEditedPhoto } from '../../api';
 import { ExpertFlag } from '../access/ExpertFlag';
+import { useAwaitsAnswer } from '../access/useQuestions';
+import { question as Q } from '../../messages.secondlabel';
 import { useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -56,6 +58,9 @@ import { useMaskRecovery } from './useMaskRecovery';
 import { MaskRecoveryNotice } from './MaskRecoveryNotice';
 import { MaskExitGuard } from './MaskExitGuard';
 import { useHoldEditor } from './useOrganize';
+import { useClaimedPhoto } from '../access/ExpertSlot';
+import { useMarksHeld } from '../access/useOpenRequest';
+import { openRequest as OM } from '../../messages.secondlabel';
 import { maskRecovery as R } from '../../messages.editorFrame';
 
 interface Props {
@@ -164,6 +169,11 @@ export function SegmentationEditor({
       : idle;
   const dirty = canvasState.count > 0;
   useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy);
+  useClaimedPhoto(photo?.id, {
+    shown: canvasState.ready,
+    unsaved: dirty || canvasState.drawing || busySaving,
+    revision: info?.revision ?? 0,
+  });
   const pendingHidden = dirty && !showMask;
   // 저장하지 않은 획의 복구본 (새로 고치거나 창이 닫혀도 이 브라우저에서 다시 물어본다)
   const recovery = useMaskRecovery({
@@ -220,6 +230,13 @@ export function SegmentationEditor({
       return l.slice(i + 1).filter((p) => !p.inputIssue && !masks[p.id]?.reviewed);
     },
     hasLabels: Boolean(canvasState.painted || info?.classes.length),
+    savedLabels: (id, revision) => {
+      const saved = masks[id];
+      if (saved?.revision !== revision) return 'unknown';
+      if (saved.defectPixels)
+        return Object.values(saved.defectPixels).some((n) => n > 0) ? 'mask' : 0;
+      return saved.classes.length ? 'unknown' : 0;
+    },
     reviewed: Boolean(info?.reviewed),
     settle: async () => (dirty || !info || editBlocked ? null : info.revision),
     before: history.before,
@@ -237,6 +254,8 @@ export function SegmentationEditor({
                     ...info,
                     revision,
                     reviewed: false,
+                    // 새 마스크를 다시 읽기 전에는 이전 버전의 픽셀 수를 쓰지 않는다.
+                    defectPixels: undefined,
                     classes: [...new Set([...info.classes, ...accepted.map((a) => a.cls)])],
                   },
                 },
@@ -251,6 +270,8 @@ export function SegmentationEditor({
     keysPaused: assisting || assistBusy || !showMask,
   };
   const drafts = useLabelDrafts(draftHost);
+  const marksHeld = useMarksHeld(photo?.id);
+  const awaits = useAwaitsAnswer(projectId, photo?.id);
 
   if (!photo || !info) return null;
 
@@ -302,7 +323,7 @@ export function SegmentationEditor({
     const pending = canvas.current?.strokes().length ?? 0;
     if (!dirty && pending === 0) return done?.();
     send((checked) => {
-      toast(checked ? M.saved : S.emptyMask(cur + 1));
+      toast(checked ? M.saved : awaits ? Q.savedOpen(cur + 1) : S.emptyMask(cur + 1));
       if (checked || !beforeTraining) done?.();
     });
   };
@@ -324,12 +345,14 @@ export function SegmentationEditor({
     goToId(list[Math.max(0, Math.min(list.length - 1, listIndex + d))]?.id);
 
   const markNoDefect = () => {
+    if (marksHeld) return toast(OM.decideFirst);
     if (!showMask) return;
     if (waiting) return toast(S.noEmptySave(cur + 1));
     if (recovery.offer) return toast(S.recoveryPending);
     if (dirty || canvasState.painted || canvas.current?.strokes().length)
       return toast(S.maskPaintedNoDefect);
-    send(() => {
+    send((checked) => {
+      if (!checked) return;
       toast(board.markedNone(cur + 1));
       const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
       if (next) setPhotoId(next);
@@ -337,7 +360,7 @@ export function SegmentationEditor({
   };
 
   const reviewable = !info.reviewed && !dirty && canvasState.painted;
-  const confirmPhoto = () => send();
+  const confirmPhoto = () => (marksHeld ? toast(OM.decideFirst) : send());
   pageKey.current = (e: KeyboardEvent) => {
     if (!editBlocked && (e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat) {
       const k = e.key.toLowerCase();
@@ -406,8 +429,9 @@ export function SegmentationEditor({
       recovery.restored();
   };
 
+  // 거절된 저장은 그 사진에서만 말한다. 다시 불러오지 못한 저장은 어느 사진에서나 편집을 막으므로 어디서나 보인다.
   const saveLine =
-    save.isError && !busySaving ? (
+    save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
           {M.saveFailed} {save.error.message}
@@ -583,6 +607,7 @@ export function SegmentationEditor({
                             ...info,
                             revision,
                             reviewed: false,
+                            defectPixels: undefined,
                             classes: info.classes.includes(activeClass)
                               ? info.classes
                               : [...info.classes, activeClass],

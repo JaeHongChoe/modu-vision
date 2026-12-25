@@ -30,7 +30,7 @@ export const result2 = {
       improve: '불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다.',
     },
     /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델의 이유 (불량을 찾는 비율과 무관) */
-    trialOnly: '시험 검사만 가능합니다',
+    trialOnly: '비운영 검사만 가능합니다',
     trialScope: '운영 → 검사에서 시험할 수 있습니다. 결과로 출하 여부를 결정하지 마십시오.',
     afterSettings: '서버에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습합니다.',
     settingsTitle: '운영 검사 준비',
@@ -89,6 +89,10 @@ export const result2 = {
   mistakes: {
     title: '놓치거나 잘못 검출한 사진',
     missingTruth: '학습할 때의 정답 박스 기록을 찾을 수 없습니다.',
+    partial: (shown: number) =>
+      shown
+        ? '저장된 평가의 일부를 읽을 수 없어 목록이 완전하지 않습니다. 놓치거나 잘못 검출한 사진이 더 있을 수 있습니다.'
+        : '저장된 평가의 일부를 읽을 수 없어 놓치거나 잘못 검출한 사진을 모두 확인할 수 없습니다. 오류가 없다는 뜻이 아닙니다.',
     currentTruth: '현재 편집 중인 박스 (실선)',
     legacy:
       '학습 당시의 사진과 박스가 보관되지 않았습니다. 현재 사진과 박스는 평가할 때와 다를 수 있습니다.',
@@ -138,8 +142,8 @@ export const result2 = {
     verdictHeld: '자동 합격 보류 중입니다. 합격 후보도 사람이 확인합니다.',
     verdictMissed: (missed: number, needsReason: boolean) =>
       needsReason
-        ? `불량 ${n(missed)}장을 양품으로 판정했습니다. 지정하려면 사유를 적으십시오.`
-        : `불량 ${n(missed)}장을 양품으로 판정했습니다.`,
+        ? `불량 ${n(missed)}장이 합격 후보입니다. 지정하려면 사유를 적으십시오.`
+        : `불량 ${n(missed)}장이 합격 후보입니다.`,
     /** 놓친 불량은 없고 위치만 놓친 검출·분할 모델 (경고 전문은 자세히 안에 있다) */
     verdictLocations: (photos: number) =>
       `놓친 불량은 없지만 불량 사진 ${n(photos)}장에서 표시한 불량 자리를 찾지 못했습니다.`,

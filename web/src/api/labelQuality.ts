@@ -4,7 +4,14 @@ import type {
   DefectBookView,
   DefectClassEntry,
   DefectReferenceView,
+  ExpertAnswer,
+  ExpertAnswers,
+  ExpertQuestion,
+  ExpertQuestions,
+  LabelAgreementInput,
   LabelAgreementView,
+  LabelCheckPhoto,
+  LabelChecksWaiting,
   LabelCheckView,
   LabelClassAgreement,
   LabelQualityView,
@@ -23,7 +30,14 @@ export type {
   DefectBookView,
   DefectClassEntry,
   DefectReferenceView,
+  ExpertAnswer,
+  ExpertAnswers,
+  ExpertQuestion,
+  ExpertQuestions,
+  LabelAgreementInput,
   LabelAgreementView,
+  LabelCheckPhoto,
+  LabelChecksWaiting,
   LabelCheckView,
   LabelClassAgreement,
   LabelQualityView,
@@ -52,6 +66,15 @@ export interface LabelQualityApi {
   /** 맡은 두 번째 확인 항목. 독립 라벨을 내기 전에는 먼저 라벨을 주지 않는다. */
   check(projectId: string, item: string): Promise<LabelCheckView>;
   submit(projectId: string, input: SecondLabelInput): Promise<LabelCheckView>;
+  /** 내 표시에만 있는 불량을 이름표에 더하거나 틀렸다고 답하면서 동의한다 (한 요청으로 저장한다) */
+  agree(projectId: string, input: LabelAgreementInput): Promise<unknown>;
+  /** 사진 한 장의 질문과 답. 사진을 정하지 않으면 답을 기다리는 모든 질문 */
+  questions?(projectId: string, photoId?: string): Promise<ExpertQuestions>;
+  /** 내가 묻고 아직 읽지 않은 답 (볼 수 있는 모든 프로젝트를 한 번에) */
+  expertAnswers?(projectId: string): Promise<ExpertAnswers>;
+  answerRead?(projectId: string, item: string): Promise<unknown>;
+  /** 두 사람 확인을 켤 때 다른 사람의 확인을 기다릴 이름표 수 */
+  checksWaiting?(projectId: string): Promise<LabelChecksWaiting>;
   stats(projectId: string, days: number): Promise<LabelQualityView>;
   setThreshold(projectId: string, agreementThreshold: number): Promise<unknown>;
   book(projectId: string): Promise<DefectBookView>;
@@ -89,6 +112,16 @@ export function labelQualityHttp(http: Http): LabelQualityApi {
     check: (id, item) =>
       http.get(base(id) + '/review/label-check?item=' + encodeURIComponent(item)),
     submit: (id, input) => http.post(base(id) + '/review/label-check', input),
+    agree: (id, input) => http.post(base(id) + '/review/label-check/agree', input),
+    questions: (id, photoId) =>
+      http.get(
+        base(id) +
+          '/review/questions' +
+          (photoId === undefined ? '' : '?photoId=' + encodeURIComponent(photoId)),
+      ),
+    expertAnswers: (id) => http.get(base(id) + '/review/questions/answers'),
+    answerRead: (id, item) => http.post(base(id) + '/review/questions/read', { item }),
+    checksWaiting: (id) => http.get(base(id) + '/label-quality/waiting'),
     stats: (id, days) => http.get(base(id) + '/label-quality?days=' + days),
     setThreshold: (id, agreementThreshold) =>
       put(base(id) + '/label-quality/settings', { agreementThreshold }),
