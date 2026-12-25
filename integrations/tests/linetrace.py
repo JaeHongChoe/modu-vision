@@ -124,9 +124,25 @@ def gateway_side():
     box._drain = told_drain
 
 
+def camera_clock():
+    """For every photo the collector dates: its lag, the floor, how many agreed, and whether trust was taken back."""
+    import collector
+    captured = collector.Clock.captured
+
+    def told(self, frame):
+        before = self.trusted()
+        value = captured(self, frame)
+        if frame.device_seconds is not None:
+            say(f"clock lag_ms={(frame.arrived - frame.device_seconds) * 1000:.1f} floor_ms={self.floor * 1000:.1f} "
+                f"seen={self.seen} trusted={self.trusted()} taken_back={before and not self.trusted()}")
+        return value
+    collector.Clock.captured = told
+
+
 def test_side():
     import linesim
     watch("test")
+    camera_clock()
     for owner, names in ((linesim.ClientPlc, ("write", "read", "_connect", "_drop")),):
         for name in names:
             def wrap(function, name=name):

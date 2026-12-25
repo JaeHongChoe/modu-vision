@@ -14,6 +14,7 @@ import collector
 import commission
 import commission_io as io
 from commission_report import Report, summary
+from iec import Program
 from linesim import MODES, GatewayProcess, InferenceStub, SpoolCamera, free_port, plc_end, toml_value
 from test_collector import ScriptedSource
 from test_doctor import secret_permissions
@@ -21,6 +22,7 @@ from test_mqtt_output import broker
 from test_part_code import photo
 
 LOOPBACK = socket.gethostbyname("localhost")
+PROGRAM = Path(io.__file__).with_name("commission.st")
 KNOWN = ["합격", "불합격", "재검"]
 
 
@@ -67,22 +69,24 @@ class Camera(SpoolCamera):
 
 
 class Ladder:
-    """Same 2 + 18 word test block and camera pulse as the supplier program (commission.st). Read status
-    through the production PLC end."""
+    """The supplier's program itself (commission.st, run by iec.Program) between the production end and the
+    test block, with a camera on its pulse."""
 
     def __init__(self, end, corrupt=None):
         self.end = end
         self.corrupt = corrupt
-        self.seen = []
+        self.seen, self.results = [], set()   # requests, and result words the PLC read
         self.camera = None
         self.mode = end.mode if end.mode in io.AREAS else "modbus-client"
+        self.plc = Program(PROGRAM.read_text(encoding="utf-8"))
+        self.plc.vars.update(MaintenanceKey=True, MotionInhibited=True, ProductionOff=True)
 
     async def start(self):
         if self.mode == "modbus-client":
             from pymodbus.datastore import ModbusDeviceContext, ModbusSequentialDataBlock, ModbusServerContext
             from pymodbus.server import ModbusTcpServer
             self.port = free_port()
-            self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1001, [0] * 20))
+            self.device = ModbusDeviceContext(hr=ModbusSequentialDataBlock(1001, [0] * (2 + io.READBACK)))
             self.server = ModbusTcpServer(ModbusServerContext(devices={1: self.device}, single=False),
                                           address=(LOOPBACK, self.port))
             await self.server.serve_forever(background=True)
@@ -91,10 +95,10 @@ class Ladder:
             self.port = self.server.port
             if self.mode == "ethernet-ip":
                 from enip import Tag
-                self.server.plc.tags.update(TestRequest=Tag("INT", 2), TestReadback=Tag("INT", 18))
+                self.server.plc.tags.update(TestRequest=Tag("INT", 2), TestReadback=Tag("INT", io.READBACK))
             request, reply = io.AREAS[self.mode]
             self.request = self.server._area(request, 2)
-            self.reply = self.server._area(reply, 18)
+            self.reply = self.server._area(reply, io.READBACK)
         self.task = asyncio.create_task(self.scan())
 
     async def stop(self):
@@ -105,44 +109,38 @@ class Ladder:
             await self.server.shutdown()
 
     async def scan(self):
-        scan = beat = unsafe = 0
-        fired = False
         self.stopping = False
         previous = None
-        words = [0, 0, 3, 0, 1] + [0] * 8
+        words = [0, 0, 3, 0, 1] + [0] * 13
         while not self.stopping:
             seq, op = (self.device.getValues(3, 1000, 2) if self.mode == "modbus-client"
                        else self.server._get(self.request))
             if seq != previous:
                 previous = seq
                 self.seen.append((seq, op))
-            if not seq:
-                fired = False
-            if op != 2:
-                beat = (beat + 1) % 65536
-            try:
-                await self.end.write(seq, beat)
-                words = await self.end.read()
-            except Exception:
-                # A PLC holds its last input image while its gateway reboots.
-                pass
-            scan = (scan + 1) % 65536
-            if not seq:
-                unsafe = 0
             if self.corrupt == "pass" and op == 2 and words[1] == 1:
-                unsafe = 1
-            if op in (2, 3, 4, 5) and words[2] == 1:
-                unsafe = 1
-            if op in (1, 4, 5) and not fired and words[:2] == [seq, 1] and self.camera is not None:
-                fired = True
+                words = [*words[:2], 1, *words[3:]]
+            self.plc.vars.update(TestRequest=[seq, op], Status=words)
+            state = self.plc.run(time.monotonic())
+            if state["CameraPulse"] and self.camera is not None:
                 self.camera.shoot()
-            snapshot = [io.PERMIT, scan, seq, beat, unsafe, *words]
-            if self.corrupt == "tag" and seq == 1 and words[:2] == [1, 0]:
+            command = list(state["Command"])
+            if self.corrupt and "-" in self.corrupt and command[4] == 3 and command[0] == {"reject": 2, "recheck": 3}[self.corrupt[:-2]]:
+                command[7] = int(self.corrupt[-1])   # written from another variable than the one that decided
+            snapshot = list(state["TestReadback"])
+            if self.corrupt == "tag" and snapshot[2] == 1 and snapshot[5:7] == [1, 0]:
                 snapshot[7] = 2
             if self.mode == "modbus-client":
                 self.device.setValues(3, 1002, snapshot)
             else:
                 self.server._set(self.reply, snapshot)
+            try:
+                await self.end.write(*command)
+                words = list(await self.end.read())
+                self.results.add(words[2])
+            except Exception:
+                # A PLC holds its last input image while its gateway reboots.
+                pass
             await asyncio.sleep(.01)
 
 
@@ -217,28 +215,38 @@ async def exercise(tmp_path, mode, mqtt=None, output=None):
         page = (folder / "commission.html").read_text(encoding="utf-8")
         assert report.passed, md
         # Camera clock cycles: five after the collector started before the run, five after it started again
-        # for the restart trial. They are not trials.
+        # for the restart trial, and six after that trial, whose part got no photo: the first photo is not
+        # taken for its own part and opens the camera again. They are not trials. A machine that hands a photo over unevenly needs more of
+        # them, and a part may be photographed again; the record counts and names both.
         clock = [seq for seq, _ in plc.seen if seq > commission.CLOCK_TRIGGER]
-        assert clock == list(range(commission.CLOCK_TRIGGER + 1, commission.CLOCK_TRIGGER + 11))
-        assert plc.seen.index((commission.CLOCK_TRIGGER + 6, 1)) > plc.seen.index((4, 2))
-        assert plc.seen.index((commission.CLOCK_TRIGGER + 10, 1)) < plc.seen.index((5, 3))
-        trials = [entry for entry in plc.seen if entry[0] <= commission.CLOCK_TRIGGER]
-        trials = [entry for i, entry in enumerate(trials) if i == 0 or entry != trials[i - 1]]
-        assert trials == [(0, 0), (1, 1), (0, 0), (2, 1), (0, 0), (3, 1), (0, 0),
-                          (4, 2), (0, 0), (5, 3), (0, 0), (6, 4), (0, 0)]
-        assert report.clock_cycles == 10 and "| 카메라 시각 확인 | 10회 |" in md
+        assert clock == list(range(commission.CLOCK_TRIGGER + 1, commission.CLOCK_TRIGGER + 1 + len(clock))), md
+        first, heartbeat, restart, code = (plc.seen.index(entry) for entry in ((1, 1), (4, 2), (5, 3), (6, 4)))
+        for part, least in ((plc.seen[:first], 5), (plc.seen[heartbeat:restart], 5), (plc.seen[restart:code], 6)):
+            assert sum(seq > commission.CLOCK_TRIGGER for seq, _ in part) >= least, (plc.seen, md)
+        raised = [entry for entry in plc.seen if 0 < entry[0] <= commission.CLOCK_TRIGGER]
+        assert list(dict.fromkeys(raised)) == [(1, 1), (2, 1), (3, 1), (4, 2), (5, 3), (6, 4)], (plc.seen, md)
+        assert plc.seen[0] == plc.seen[-1] == (0, 0) and all(
+            0 in (a[0], b[0]) for a, b in zip(plc.seen, plc.seen[1:])), plc.seen
+        again = {seq: step.detail.count("다시 촬영") for seq, step in enumerate([*report.parts, None, None, report.code], 1)
+                 if step}
+        assert all(raised.count((seq, 4 if seq == 6 else 1)) == 1 + n for seq, n in again.items()), (plc.seen, md)
+        assert report.clock_cycles == len(clock) and f"| 카메라 시각 확인 | {len(clock)}회 |" in md
         # Into commissioning mode, the heartbeat trial without a camera, the restart trial with the camera
         # running, back to production.
         assert actions == [("gateway", "restart"), ("collector", "stop"), ("collector", "start"),
                            ("gateway", "restart"), ("gateway", "restart")]
         records = [r for r in stub.records if int(r["frame_part"]) <= commission.CLOCK_TRIGGER]
-        assert [r["part"] for r in records] == [f"private-part-{i}" for i in (1, 2, 3)] + [None]
+        assert list(dict.fromkeys(r["part"] for r in records)) == [f"private-part-{i}" for i in (1, 2, 3)] + [None], md
         # Every trial was a commissioning request inside the open window, which is closed again.
         assert {r["commissioning"] for r in stub.records} == {run.run_id} and stub.window is None
         assert stub.windows[0] == (run.run_id, 120) and stub.windows[-1] == (run.run_id, 0)
         status = commission.doctor._status_file(tmp_path / "station" / "gateway.json", time.time) or {}
         assert status.get("commissioning") is None
-        assert records[-1]["verdict"] == "합격" and report.code.status == "pass"
+        assert records[-1]["model"] == "합격" and report.code.status == "pass"
+        # The good part reached the PLC as a recheck, and nothing was passed anywhere.
+        assert "이 버전은 합격을 내보내지 않으므로 합격 대신 재검" in md
+        assert {r["verdict"] for r in stub.records} == {"불합격", "재검"}
+        assert plc.results - {0} == {2, 3}   # 0 is memory the gateway had not written yet
         assert report.mqtt.status == ("pass" if mqtt else "skip")
         assert all(step.elapsed > 0 for step in report.parts)
         for text in (md, page):
@@ -275,14 +283,18 @@ def test_commission_with_broker(tmp_path, broker):
         raise
 
 
-@pytest.mark.parametrize("corrupt", ["tag", "pass"])
+@pytest.mark.parametrize("corrupt", ["tag", "pass", "reject-1", "reject-3", "recheck-1", "recheck-2"])
 def test_plc_disagreement_or_unsafe_result_fails_and_restores(tmp_path, corrupt):
     async def verify():
         async with setup(tmp_path / "station", "modbus-client", corrupt=corrupt) as (run, plc, _, actions):
             report = await run.run(tmp_path / "report")
             assert not report.passed and report.restore.status == "pass"
             assert plc.seen[-1] == (0, 0)
-            if corrupt == "pass":
+            if "-" in corrupt:
+                # The program hands on another result than the one it was given: caught on the part it happens on.
+                part = report.parts[["pass", "reject", "recheck"].index(corrupt.split("-")[0])]
+                assert part.status == "fail" and f"받은 결과 {corrupt[-1]}" in part.detail, part.detail
+            elif corrupt == "pass":
                 assert report.loss.status == "fail" and actions[-1] == ("collector", "start")
             else:
                 # Into commissioning mode and back; no trial service action.
@@ -307,11 +319,11 @@ def test_statistics_and_interlock():
     assert "중앙값 10.5 ms" in summary(list(range(1, 21)))
     assert "95백분위수 19.0 ms" in summary(list(range(1, 21)))
     with pytest.raises(io.CheckFailed):
-        io.Snapshot.parse([0] * 18)
+        io.Snapshot.parse([0] * io.READBACK)
     assert not Report(KNOWN).passed
 
 
-@pytest.mark.parametrize("mode,address", [("melsec-3e", "D990"), ("melsec-3e-ascii", "D1019"),
+@pytest.mark.parametrize("mode,address", [("melsec-3e", "D990"), ("melsec-3e-ascii", "D1025"),
                                          ("xgt-fenet", "%DB1990"), ("ethernet-ip", "TestRequest")])
 def test_commission_block_must_not_overlap_the_line(mode, address):
     from types import SimpleNamespace
@@ -349,7 +361,6 @@ def test_restart_targets_only_installed_service(monkeypatch):
 @pytest.mark.parametrize("verified_after", [3, None])
 def test_camera_clock_cycles_stop_when_verified_and_fail_after_eight(monkeypatch, verified_after):
     from types import SimpleNamespace
-    monkeypatch.setattr(commission, "CLOCK_STATUS_WAIT", .01)
     run = object.__new__(commission.Run)
     run.ctx = SimpleNamespace(camera={"camera": {"kind": "genicam", "trigger": "hardware"}, "status_file": "camera.json"},
                               config=SimpleNamespace(deadline=1))
@@ -367,7 +378,7 @@ def test_camera_clock_cycles_stop_when_verified_and_fail_after_eight(monkeypatch
         return SimpleNamespace(trigger=requests[-1][0], words=[requests[-1][0], 0, 3, 0, 0] + [0] * 8)
 
     run.idle, run.trigger, run.wait = nothing, trigger, wait
-    run.collector_status = lambda key: {"clockVerified": verified_after is not None and len(requests) >= verified_after}
+    run.collector_status = lambda key: {"updatedAt": time.time() + 1, "clockVerified": verified_after is not None and len(requests) >= verified_after}
     if verified_after:
         asyncio.run(run.verify_camera_clock())
         assert requests == [(commission.CLOCK_TRIGGER + i, 1) for i in (1, 2, 3)] and run.report.clock_cycles == 3
@@ -375,3 +386,39 @@ def test_camera_clock_cycles_stop_when_verified_and_fail_after_eight(monkeypatch
         with pytest.raises(commission.CheckFailed, match="8회 뒤에도 카메라 시각"):
             asyncio.run(run.verify_camera_clock())
         assert len(requests) == commission.CLOCK_CYCLES == 8 and not run.clock_decisions
+
+
+@pytest.mark.parametrize("trigger", ["hardware", "software", "free"])
+@pytest.mark.parametrize("reasons,taken,problem", [
+    (["capture_unproven", "OK"], 3, None), (["line_pass_not_released"], 3, None),
+    (["low_confidence"], 3, "capture_unproven"), ([], 3, "capture_unproven"),
+    (["capture_unproven"], "unknown", "수신 확인"), (["capture_unproven"], 1, "받은 결과.1.가"), (["capture_unproven"], 2, "받은 결과.2.가")])
+def test_a_good_reference_part_is_a_recheck_whatever_the_camera(monkeypatch, trigger, reasons, taken, problem):
+    from types import SimpleNamespace
+    run = object.__new__(commission.Run)
+    run.ctx = SimpleNamespace(camera={"camera": {"kind": "genicam", "trigger": trigger}}, config=SimpleNamespace(deadline=5, part_code=None))
+    run.report, run.prepare, run.seen, run.observer = Report(["합격"]), lambda *_: None, set(), None
+    answer = SimpleNamespace(trigger=1, words=[1, 0, 3, 0, 0] + [7] * 8)
+
+    async def idle():
+        return SimpleNamespace(words=[0] * 13)
+
+    async def trigger(seq, operation):
+        return time.monotonic()
+
+    async def wait(match, timeout=15):
+        return answer
+
+    async def agrees(seq, frame, decision=None):
+        return {"codeUnreadable": False, "lastReasons": reasons}
+
+    run.idle, run.trigger, run.wait, run.gateway_agrees = idle, trigger, wait, agrees
+    run.health = lambda: {"lastPart": 1, "lastReceived": taken}
+    step = run.report.parts[0]
+    if problem is None:
+        asyncio.run(run.inspect(1, step, "합격"))
+        assert step.status == "pass" and "합격 대신 재검" in step.detail
+    else:
+        with pytest.raises(commission.CheckFailed, match=problem):
+            asyncio.run(run.inspect(1, step, "합격"))
+        assert step.status == "fail"

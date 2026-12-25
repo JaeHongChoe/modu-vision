@@ -3,6 +3,8 @@
 Each test runs the real gateway process, a loopback PLC of one protocol (through a TCP fault
 proxy), a camera that answers the gateway's armed token, and an inference stub whose verdict
 comes from the frame. The ladder consumes results as the manual tells the PLC programmer to.
+No camera gives capture evidence yet, so the product passes no part at all (test_no_pass.py). These tests
+give the gateway a stand-in for it (proven_gateway.py): they check everything else a pass depends on.
 audit() checks every pass and reject the ladder consumed against the stub's records. Each
 test also checks that the line recovers, so a broken line cannot pass by producing nothing.
 The test names are the cells of the table in docs/rebuild/line-connection-2026-12-14.md.
@@ -10,12 +12,14 @@ The test names are the cells of the table in docs/rebuild/line-connection-2026-1
 import asyncio
 from pathlib import Path
 import time
+import warnings
 
 import pytest
 
 from linesim import MODES, SERVER_ROLE, Line, audit
 
 PLAN_REJECT_EVERY = 4
+ATTEMPTS = 3
 
 
 def standard_plan(overrides=None):
@@ -33,17 +37,37 @@ def expected(seq, overrides=None):
     return want
 
 
-def run(mode, tmp_path, body, *, overrides=None, **kw):
-    async def main():
-        async with Line(mode, tmp_path, plan=standard_plan(overrides), **kw) as line:
-            await line.warm()
-            await body(line)
+def run(mode, tmp_path, body, *, overrides=None, plan=None, **kw):
+    """The body on a fresh line. The timings are tight: a watchdog of 0.5 s and a part deadline of 1 s, where a line PC
+    has 2 s and 7 s. When the disk keeps the gateway's loop standing for longer, the line answers rechecks, as it
+    must. Such an attempt proves nothing about a normal part and is made again, at most three attempts in all, and only
+    when the witness inside its own gateway process saw the loop stand in a file operation (Windows only). Any other
+    failure, a wrong pass and a traceback fail at once."""
+    async def attempt(folder, last):
+        async with Line(mode, folder, plan=plan or standard_plan(overrides), proven=True, **kw) as line:
+            try:
+                await line.warm()
+                await body(line)
+                failed = None
+            except AssertionError as error:
+                failed = error
             wrong = audit(line.ladder.outputs, line.stub, line.camera)
             assert wrong == [], f"{wrong!r}{line.story()}"
             tracebacks = [l for l in line.gateway.lines() if "Traceback" in l]
             assert tracebacks == [], line.story()
+        # The gateway has stopped: a stand that lasted until now is in its log too.
+        if failed is None:
             return line
-    return asyncio.run(main())
+        stood = line.stood()
+        if last or not stood:
+            raise failed
+        warnings.warn(f"attempt made again, the gateway {'; '.join(stood)}")
+        return None
+
+    for n in range(1, ATTEMPTS + 1):
+        line = asyncio.run(attempt(tmp_path if n == 1 else tmp_path / f"again{n}", n == ATTEMPTS))
+        if line is not None:
+            return line
 
 
 async def normal(line, seqs, overrides=None):
@@ -251,18 +275,16 @@ def test_reused_number_needs_its_own_new_frame(mode, tmp_path):
             return ("pass", "now") if reuse["count"] == 1 else ("pass", "none")
         return ("reject" if seq % PLAN_REJECT_EVERY == 0 else "pass"), "now"
 
-    async def main():
-        async with Line(mode, tmp_path, plan=plan) as line:
-            await line.warm()
-            first = await line.ladder.cycle(7)
-            second = await line.ladder.cycle(7)
-            assert first["output"] == "pass" and second["output"] == "recheck", line.story(first, second)
-            third = await line.ladder.cycle(8)
-            assert third["output"] == "reject", line.story(third)
-            assert audit(line.ladder.outputs, line.stub, line.camera) == []
-            keys = [r["key"] for r in line.stub.records if r["part"] == "7"]
-            assert len(keys) == len(set(keys)) == 1
-    asyncio.run(main())
+    async def body(line):
+        reuse["count"] = 0
+        first = await line.ladder.cycle(7)
+        second = await line.ladder.cycle(7)
+        assert first["output"] == "pass" and second["output"] == "recheck", line.story(first, second)
+        third = await line.ladder.cycle(8)
+        assert third["output"] == "reject", line.story(third)
+        keys = [r["key"] for r in line.stub.records if r["part"] == "7"]
+        assert len(keys) == len(set(keys)) == 1, line.story(first, second, third)
+    run(mode, tmp_path, body, plan=plan)
 
 
 @pytest.mark.parametrize("mode", MODES)

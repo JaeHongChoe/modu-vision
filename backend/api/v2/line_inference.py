@@ -414,6 +414,7 @@ def current_answer(project, first, *, data=None, name=None):
             if line_answers.keep_first(stored, told):
                 db.execute("update mes.decisions set body=? where id=?",
                            (json.dumps(stored, ensure_ascii=False), stored["decisionId"]))
+                field_evidence.recount_record(db, stored)   # its first answer may have been a reject
             against = False
             if stored.get("verdict") == "합격":
                 own = not stored.get("carriedDecision") and (

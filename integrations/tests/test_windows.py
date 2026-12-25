@@ -17,6 +17,8 @@ import gateway
 import line_platform as platform
 import sources
 import windows_service as host
+from linesim import HeldTrigger
+from modu_line import Decision
 
 native = pytest.mark.skipif(os.name != "nt", reason="requires Windows")
 
@@ -104,6 +106,33 @@ def test_request_publish_retries_only_sharing_errors(tmp_path, monkeypatch):
     assert calls == [tmp_path / "b"] * 2
 
 
+@pytest.mark.parametrize("code, waits", [(5, True), (32, True), (19, False), (None, False)])
+def test_a_file_in_use_is_waited_for_no_longer_than_the_spool_lock(tmp_path, monkeypatch, code, waits):
+    """Windows error 19 is a write-protected disk; no Windows code at all is every refusal on Linux."""
+    now, pauses, tries = [100.0], [], []
+
+    def sleep(seconds):
+        pauses.append(seconds)
+        now[0] += seconds
+
+    def replace(source, target):
+        tries.append(now[0])
+        error = PermissionError(13, "Access is denied", str(source), None, str(target))
+        if code:
+            error.winerror = code
+        raise error
+
+    monkeypatch.setattr(platform, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(PermissionError):
+        platform.replace_file(tmp_path / "a", tmp_path / "b")
+    if waits:
+        assert pauses[:5] == [.001, .002, .004, .008, .01] and max(pauses) == .01
+        assert sum(pauses) == pytest.approx(platform.LOCK_SECONDS) == .1 and len(tries) == len(pauses) + 1
+    else:
+        assert pauses == [] and len(tries) == 1
+
+
 @pytest.mark.parametrize("role,name", [("gateway", "ModuLine"), ("collector", "ModuCollector")])
 def test_boot_and_recovery_commands(role, name):
     python, script = r"C:\설치 경로\python.exe", r"C:\설치 경로\windows_service.py"
@@ -129,7 +158,7 @@ def test_windows_doctor_clock_spool_and_port(monkeypatch, tmp_path):
     monkeypatch.setattr(platform, "_path_chain", lambda path: query(None, path))
     monkeypatch.setattr(doctor.shutil, "which", lambda name: pytest.fail(name))
     ctx = SimpleNamespace(now=lambda: 2_000_000_000, server_date=(2_000_000_000, 2_000_000_061),
-                          config=SimpleNamespace(spool=str(tmp_path)), camera=None)
+                          config=SimpleNamespace(spool=str(tmp_path), status_file=None), camera=None)
     assert doctor.clock_check(ctx)[0] == "fail"
     assert doctor.spool_check(ctx)[0] == "pass"
     assert not list(tmp_path.iterdir())
@@ -161,17 +190,7 @@ def test_status_error_across_drives(tmp_path, monkeypatch, caplog):
 
 def test_service_stop_drains_in_flight_inspection(monkeypatch):
     stop, started, release, done = (threading.Event() for _ in range(4))
-    writes = []
-
-    class Link:
-        heartbeat = 0
-
-        async def read(self):
-            self.heartbeat += 1
-            return int(self.heartbeat >= 3), self.heartbeat
-
-        async def write(self, words):
-            writes.append(words)
+    link = HeldTrigger()
 
     def inspect(part):
         started.set()
@@ -180,7 +199,7 @@ def test_service_stop_drains_in_flight_inspection(monkeypatch):
 
     async def main(config, power=None, commissioning=None):
         assert commissioning is None
-        await gateway.serve(Link(), config, inspect)
+        await gateway.serve(link, config, inspect)
 
     async def run():
         task = asyncio.create_task(gateway.run(SimpleNamespace(mode="test", poll=.01, watchdog=1, deadline=4), stop))
@@ -188,13 +207,13 @@ def test_service_stop_drains_in_flight_inspection(monkeypatch):
             assert await asyncio.to_thread(started.wait, 2)
             stop.set()
             async with asyncio.timeout(2):
-                while writes[-1] != gateway.INITIAL:
+                while link.frames[-1] != gateway.INITIAL:
                     await asyncio.sleep(.01)
             assert not done.is_set() and not task.done()
         finally:
             release.set()
             await asyncio.wait_for(task, 2)
-        assert done.is_set() and writes[-1] == gateway.INITIAL
+        assert done.is_set() and link.frames[-1] == gateway.INITIAL
 
     monkeypatch.setattr(gateway, "main", main)
     asyncio.run(run())
@@ -205,7 +224,7 @@ def test_collector_service_stop_without_signal_registration(tmp_path, monkeypatc
     stop.set()
     closed = []
     monkeypatch.setattr(collector, "open_source", lambda _: SimpleNamespace(close=lambda: closed.append(True)))
-    monkeypatch.setattr(collector, "load", lambda _: {"camera": {"kind": "rtsp"}, "spool": str(tmp_path)})
+    monkeypatch.setattr(collector, "load", lambda _: {"camera": {"kind": "rtsp", "settle_s": .5}, "spool": str(tmp_path)})
     collector.main(tmp_path / "camera.toml", stop)
     assert closed == [True]
 
@@ -251,6 +270,14 @@ def test_sharing_violation_keeps_previous_request(tmp_path):
     assert reader.closed and target.read_bytes() == b"old"
     platform.replace_file(source, target)
     assert target.read_bytes() == b"new"
+
+
+@native
+def test_a_refusal_that_is_no_collision_fails_at_once(tmp_path):
+    begun = time.monotonic()
+    with pytest.raises(FileNotFoundError):
+        platform.replace_file(tmp_path / "missing", tmp_path / "armed.json")
+    assert time.monotonic() - begun < platform.LOCK_SECONDS
 
 
 @native
@@ -379,7 +406,8 @@ def test_service_refuses_untrusted_input_before_ready(tmp_path, monkeypatch, uns
     program.touch()
     (tmp_path / "site.toml").write_text("inference_url='https://localhost/infer'", encoding="utf-8")
     (tmp_path / "camera.toml").write_text(
-        f"spool='{spool}'\n[camera]\nkind='{kind}'\n{field}='{program}'\n", encoding="utf-8-sig")
+        f"spool='{spool}'\n[camera]\nkind='{kind}'\n{field}='{program}'\n"
+        + ("settle_s=0.5\n" if kind == "rtsp" else ""), encoding="utf-8-sig")
     assert collector.load(tmp_path / "camera.toml")["camera"]["kind"] == kind
 
     def query(path):
@@ -418,7 +446,7 @@ def test_power_transition_invalidates_pending_verdict_and_restarts_not_ready(mon
         async def read(self):
             assert writes == [gateway.INITIAL]
             power.set()
-            return 7, 9
+            return 7, 9, 1, 1, 1, 3, 3
 
         async def write(self, words):
             writes.append(words)
@@ -443,21 +471,11 @@ def test_power_transition_invalidates_pending_verdict_and_restarts_not_ready(mon
 
 def test_failed_close_counts_one_recheck_only():
     health = gateway.Health(None, "test")
-    writes = []
-
-    class Link:
-        beat = 0
-
-        async def read(self):
-            self.beat += 1
-            return int(self.beat >= 3), self.beat
-
-        async def write(self, words):
-            writes.append(words)
+    link = HeldTrigger()
 
     class Inspect:
         def __call__(self, part):
-            return SimpleNamespace(verdict="합격", decision_id="a" * 32)
+            return Decision("합격", [], [], "a" * 32)
 
         def close(self, part):
             error = PermissionError()
@@ -468,10 +486,10 @@ def test_failed_close_counts_one_recheck_only():
 
     async def run():
         with pytest.raises(PermissionError):
-            await asyncio.wait_for(gateway.serve(Link(), config, Inspect(), health=health), 2)
+            await asyncio.wait_for(gateway.serve(link, config, Inspect(), health=health), 2)
 
     asyncio.run(run())
-    assert writes[-1] == gateway.INITIAL
+    assert link.frames[-1] == gateway.INITIAL
     assert [health.data[key] for key in ("parts", "passes", "rechecks")] == [1, 0, 1]
 
 
@@ -617,20 +635,17 @@ def test_gateway_refuses_untrusted_path_before_loading_key(tmp_path, monkeypatch
 
 
 def test_connection_loss_during_inspection_still_sends_initial_when_final_close_raises():
-    writes, closed = [], []
+    closed = []
     release = threading.Event()
 
-    class Link:
-        beat = 0
-
+    class Link(HeldTrigger):
         async def read(self):
-            self.beat += 1
-            if self.beat == 4:
+            if self.ready:
                 raise ConnectionError("link lost with active part")
-            return int(self.beat == 3), self.beat
+            return await super().read()
 
         async def write(self, words):
-            writes.append(words)
+            await super().write(words)
             if words == gateway.INITIAL:
                 release.set()
 
@@ -645,10 +660,11 @@ def test_connection_loss_during_inspection_still_sends_initial_when_final_close_
             raise error
 
     config = SimpleNamespace(mode="test", poll=.01, watchdog=1, deadline=4)
+    link = Link()
     with pytest.raises(ConnectionError, match="link lost with active part"):
-        asyncio.run(gateway.serve(Link(), config, Inspect()))
+        asyncio.run(gateway.serve(link, config, Inspect()))
     assert closed == [1]
-    assert writes[-2][1] == 1 and writes[-1] == gateway.INITIAL
+    assert link.frames[-2][1] == 1 and link.frames[-1] == gateway.INITIAL
 
 
 def test_short_acl_response_cannot_omit_the_root(tmp_path, monkeypatch):
@@ -771,15 +787,16 @@ def test_plain_http_stops_both_services_and_doctor_before_secrets(runtime, tmp_p
         assert not ready.is_set() and str(error.value) == rows[0][2]
 
 
-@pytest.mark.parametrize("url, expected", [("http://localhost", "warn"), ("HTTP://localhost.", "warn"),
-                                           ("https://localhost", "skip"), ("http://camera.invalid", "skip")])
-def test_linux_loopback_photo_warning_preserves_http_support(monkeypatch, url, expected):
+@pytest.mark.parametrize("url", ["http://localhost", "HTTP://localhost.", "https://localhost", "http://camera.invalid"])
+def test_no_platform_takes_a_photo_address(monkeypatch, tmp_path, url):
     monkeypatch.setattr(platform, "WINDOWS", False)
-    config = gateway.Config("modbus-server", "localhost", 1502, "http://localhost/infer",
-                            image=url + "/{trigger}.jpg")
-    ctx = SimpleNamespace(config=config)
-    assert doctor.spool_check(ctx)[0] == expected
-    assert doctor.certificate_check(ctx)[0] == "warn"
+    site = tmp_path / "site.toml"
+    site.write_text(f"mode='modbus-server'\nhost='localhost'\nport=1502\nimage='{url}/{{trigger}}.jpg'\n"
+                    "inference_url='https://localhost/infer'", encoding="utf-8")
+    with pytest.raises(ValueError, match="spool"):
+        gateway.load(site)
+    state, detail = doctor.config_check(doctor.Context(site, key_file=tmp_path / "key.env"))
+    assert state == "fail" and "HTTP·HTTPS 사진 주소" in detail and "spool" in detail and "절대 경로" in detail
 
 
 def test_inference_simulator_accepts_verified_tls(tmp_path):

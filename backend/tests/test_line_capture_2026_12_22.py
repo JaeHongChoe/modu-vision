@@ -221,3 +221,39 @@ def test_a_device_that_reports_an_unproven_photo_of_a_recheck_is_remembered(send
     confirm(api, base, answer, "OK")
     again = infer("part").raise_for_status().json()
     check((again["verdict"], *outputs(api, base, answer["decisionId"])) == ("재검",) * 3, again["reasons"])
+
+
+def as_defined(project, record):
+    """The stored count, which must be what a count of all the records gives."""
+    counted = evidence(project, record)
+    counted.pop("_otherStops", None)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        check(counted == field_evidence._recount(db, record["fieldAssignment"]["key"], None), counted)
+    return counted
+
+
+@pytest.mark.parametrize("says", ["a resend", "the device"])
+def test_a_reject_is_counted_anew_when_its_photo_turns_out_to_be_unproven(sender, monkeypatch, says):  # noqa: F811
+    """It was a miss of the pass. Of a photo that may show another part it is a miss in the count as well, at once."""
+    api, base, project, infer, undelivered = sender
+    with monkeypatch.context() as patch:
+        patch.setattr(line_inference.line_stops, "waiting", lambda *_: True)
+        answer = infer("part").raise_for_status().json()
+    confirm(api, base, answer, "NG")
+    record = recorded(project, answer)
+    must((as_defined(project, record)["missed"], as_defined(project, record)["observedPassMiss"]) == (0, True))
+    if says == "a resend":
+        infer("part", capture="unproven").raise_for_status()
+    else:
+        undelivered("part", answer["decisionId"], "capture_unproven").raise_for_status()
+    must(recorded(project, answer)["capture"] == "unproven")
+    check(as_defined(project, record)["missed"] == 1, "the count did not hear of it")
+
+
+def test_a_pass_that_left_waits_for_nobody_in_the_count(sender):  # noqa: F811
+    """Until it was handed over its record was a re-check that waits for a person."""
+    _, _, project, infer, _ = sender
+    answer = infer("part").raise_for_status().json()
+    record = recorded(project, answer)
+    must((record["verdict"], record["answerState"]) == ("합격", "confirmed"), record["verdict"])
+    as_defined(project, record)

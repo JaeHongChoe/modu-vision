@@ -21,6 +21,7 @@ import mqtt_output
 from linesim import InferenceStub
 from modu_line import Client
 from sources import Frame
+from proven_gateway import proven  # noqa: F401 (stand-in for capture evidence)
 from test_collector import ScriptedSource
 from test_mqtt_output import broker  # noqa: F401 (loopback TLS fixture)
 from test_part_code import deliver, photo
@@ -72,10 +73,18 @@ async def running(cfg, inspect, box=None, link=None):
 
 
 async def begin(link, seq):
+    link.take()
     link.seq = 0
     await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
     link.seq = seq
     await until(lambda: link.words[:2] == [seq, 1])
+
+
+async def lower(link):
+    """The PLC took the result and ends its cycle. Stopping before this withdraws a pass (RL7)."""
+    link.take()
+    link.seq = 0
+    await until(lambda: link.words[:2] == [0, 0])
 
 
 async def result(link):
@@ -216,7 +225,7 @@ def endpoint(image, echoes):
 
 
 @pytest.mark.parametrize("echo", ["Y", None])
-def test_latest_for_part_after_wrong_echo(tmp_path, echo, broker):
+def test_latest_for_part_after_wrong_echo(tmp_path, echo, broker, proven):  # noqa: F811
     image = photo("X")
 
     async def run(client):
@@ -231,6 +240,7 @@ def test_latest_for_part_after_wrong_echo(tmp_path, echo, broker):
                         await begin(link, seq)
                         deliver(tmp_path, "photo", image)
                         assert await result(link) == expected
+                        link.take()
                         await until(lambda: len(broker.messages) == seq and not rows(box))
 
     with endpoint(image, ["X", echo]) as (client, requests):
@@ -327,8 +337,9 @@ def test_overflow_location(tmp_path, monkeypatch):
         release.set()
         finish(box)
     locations = [(m["trigger"], m["missed"]) for _, m in rows(box)]
-    assert [seq for seq, _ in locations] == [1, 2, 4]
-    require(locations == [(1, 0), (2, 0), (4, 1)], locations)
+    # Until 2026-12-23 the reject was the one that got lost here (R7). It now takes the place of the other one.
+    assert [seq for seq, _ in locations] == [1, 3, 4]
+    require(locations == [(1, 0), (3, 1), (4, 0)], locations)
 
 
 @pytest.mark.parametrize("failure", ["unavailable", "full"])
@@ -359,6 +370,7 @@ def test_logging_on_plc_thread(tmp_path, monkeypatch, failure):
             await cycle(link, 1)
             await until(lambda: sum(w[:3] == [1, 0, 1] for _, w in link.writes) >= 2)
             times = [t for t, w in link.writes if w[:3] == [1, 0, 1]]
+            await lower(link)
             return times[1] - times[0]
 
     gap = asyncio.run(run())
@@ -430,7 +442,7 @@ def test_late_answer_and_old_spool_do_not_pass(tmp_path, server):
     frames = gateway.SpoolFrames(tmp_path)
     (tmp_path / "old.jpg").write_bytes(photo("OLD"))
     frames.startup()
-    assert (tmp_path / "discarded" / "old.jpg").exists()
+    assert (tmp_path / "held" / "old.jpg").exists()   # kept for a person: nothing says in which run it was written (R10)
     server.mode = "slow"
     server.delay = .55
     box = mqtt_output.Outbox(settings(tmp_path))
@@ -452,44 +464,11 @@ def test_late_answer_and_old_spool_do_not_pass(tmp_path, server):
     assert message["verdict"] == "재검" and message["reasons"] == ["deadline"]
 
 
-def test_http_camera_fragment(tmp_path, server):
-    image = photo("OLD")
-    requests = []
-
-    class Camera(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            requests.append(self.path)
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(image)))
-            self.end_headers()
-            self.wfile.write(image)
-
-    with ThreadingHTTPServer(("localhost", 0), Camera) as http:
-        template = f"http://localhost:{http.server_port}/frame#{{trigger}}"
-        try:
-            cfg = gateway.Config("modbus-server", "localhost", 1502, server.url, image=template, poll=.01)
-        except ValueError:
-            return
-        frames = gateway.TemplateFrames(cfg.image, cfg.deadline)
-
-        async def run():
-            inspect = gateway.Inspector(Client(server.url, "fixture"), frames)
-            async with running(cfg, inspect) as link:
-                for seq in [1, 2]:
-                    await cycle(link, seq)
-                return link.words[2]
-
-        thread = threading.Thread(target=http.serve_forever, args=(.02,))
-        thread.start()
-        try:
-            code = asyncio.run(run())
-        finally:
-            http.shutdown()
-            thread.join()
-    require(code != 1 or requests != ["/frame", "/frame"], (code, requests))
+def test_http_camera_fragment():
+    """L12: every trigger fetched the same photo when `{trigger}` stood behind a `#`. No photo address is
+    accepted any more (RL4), so the gateway does not start with one."""
+    with pytest.raises(ValueError, match="사진 주소"):
+        gateway.Config("modbus-server", "localhost", 1502, "https://localhost", image="http://localhost/frame#{trigger}")
 
 
 def test_windows_doctor_outbox_without_service_access(tmp_path, monkeypatch):
@@ -525,6 +504,7 @@ def test_late_plc_ack_before_submit(tmp_path):
         async with running(cfg, lambda part: passed(part.seq), box, Delayed()) as link:
             await cycle(link, 1)
             assert link.words[2] == 1
+            await lower(link)
 
     [sent] = drain(box, lambda: asyncio.run(run()), 1)
     assert time.monotonic() - ready[0] > mqtt_output.LATE_SECONDS
@@ -538,7 +518,7 @@ def test_early_second_photo_reason(tmp_path, server):
     class TwoFrames(gateway.SpoolFrames):
         def arm(self, part):
             super().arm(part)
-            spool = collector.Spool(tmp_path)
+            spool = collector.Spool(tmp_path, trigger="hardware")
             assert spool.deliver(spool.armed(), image)
             assert not spool.deliver(spool.armed(), image)
             assert self.ambiguous(part)
@@ -551,7 +531,8 @@ def test_early_second_photo_reason(tmp_path, server):
 
     asyncio.run(run())
     [(_, message)] = rows(box)
-    assert not server.records and message["verdict"] == "재검"
+    # The first photo is inspected all the same: a defect in it would be a reject.
+    assert len(server.records) == 1 and message["verdict"] == "재검"
     require("second_frame" in message["reasons"], message)
 
 
@@ -597,4 +578,6 @@ asyncio.run(run())
     assert child.returncode == 42
     restarted = mqtt_output.Outbox(opts)
     [message] = drain(restarted, None, 1)
-    assert message["trigger"] == 1 and message["late"] and message["verdict"] == "합격"
+    # The stored pass is from before the restart: it is sent as a recheck, its place and number kept.
+    assert message["trigger"] == 1 and message["late"]
+    assert (message["verdict"], message["reasons"]) == ("재검", ["capture_unproven"])

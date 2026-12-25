@@ -1458,7 +1458,6 @@ def test_a_good_on_a_photo_not_proven_to_show_its_part_is_counted_nowhere(count,
     assert count(case) == 0
 
 
-@pytest.mark.xfail(strict=True, reason="field_evidence.summarize counts a confirmed reject of the line as caught: rc-line-1")
 def test_an_answer_on_a_record_first_answered_with_a_reject_opens_no_automatic_pass(reviewers, line, monkeypatch):
     """In this release it is a found defect or an over-detection opinion, and adds nothing to the evidence that opens
     the automatic pass."""
