@@ -325,6 +325,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         { item, action: 'decide', verdict: 'NG' },
       ])
         expect((await send(second, project + '/review/actions', 'POST', body)).status).toBe(200);
+      await look(page, both.next + '/photos/1');
       const changed = await first('OK', 1);
       expect([changed.status, changed.value.decision]).toEqual([200, 'REVIEW']);
       for (const [width, height] of [

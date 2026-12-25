@@ -657,14 +657,17 @@ def second_rejects(db, item, state):
     (``decision_records.reject_agreed``, the question that its own verdict asks)? The ledger's row of the photo (``_row``) says
     the pass alone: the catalogue keeps the answer. No other photo of the picture is a pass then either, whoever gave it.
     Where the record cannot say it (it is lost, or nobody can read it or its history), the catalogue answers alone (R294):
-    an answer about the photo that is no agreement with a pass may be that reject."""
+    an answer about the photo that is no agreement with a pass may be that reject. So may one that nobody can match with the
+    history of this pass (``decision_records.unclear_answer``, half of R304). The other photos ask that with the two-person
+    check on as well: what holds this photo then is that its second person is missing, which says nothing about them."""
     if item["decision"] != "OK" or item["sorting"] or not (state or {}).get("reviewResults"):
         return False   # (a trial inspection is asked like any other: a reject given there holds the picture everywhere)
     row = db.execute("select body from mes.decisions where id=?", (f"{item['run']}-{item['pid']}",)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
     if record is None or not decision_records.tells_a_pass(record):
         return review_claims.answered_against(state, item["run"], item["pid"])
-    return decision_records.reject_agreed(record, state)
+    return (decision_records.reject_agreed(record, state)
+            or decision_records.unclear_answer(record, dict(state, secondCheckPercent=0)) is not None)
 
 
 def unconfirmed(db, state, run, pid):

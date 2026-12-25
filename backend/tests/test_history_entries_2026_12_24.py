@@ -84,9 +84,15 @@ def taken(entry, place, name):
 
 
 # The record can be read, and the pass waits all the same, since somebody is missing behind it. ``{(place, key, value)}``
-ANOTHER = {("rests", "actor", text) for text in TEXTS}   # the second person agreed with somebody else
-SUPPORTS = {   # with the check on
-    "changed": ANOTHER, "returned": ANOTHER, "undone by another": ANOTHER,
+# These wait with the check on and off. The second person's kept answer names the first person of the decision it agrees with,
+# and the entry names somebody else now: nobody can say which decision that answer is about (R239, since 2026-12-25).
+ANOTHER = {
+    ("rests", "actor", "'1'"): "a name that is a number is an account too, and the answer agrees with another one",
+    ("rests", "actor", "a text"): "a name that no account of the project has, and the answer agrees with one that it has",
+    ("rests", "actor", "no offset"): "a time where the name was: read as a name, and it is not the one the answer agrees with",
+}
+SUPPORTS = {   # with the check on (``ANOTHER``: always)
+    "changed": {*ANOTHER}, "returned": {*ANOTHER}, "undone by another": {*ANOTHER},
     "settled": {("supports", "actor", "null"), ("supports", "at", "null"), ("supports", "act", ABSENT), ("supports", "act.opinion", ABSENT),
                 ("rests", "act.unverified", "true")},   # two people stand behind a settled pass
     # Whatever the check says: only the author of the reject takes it back.
@@ -373,10 +379,11 @@ def every_value(plant, story, index, setting):
             put(row["overrideHistory"][index], name, value)
             reads = said in taken(history[index], place, name) or same(row, record)
             write(plant.project, change, row)
-            stands = reads and not ((place, name, said) in SUPPORTS.get(story, ()) and (setting or story == "another record"))
+            asked = setting or story == "another record" or (place, name, said) in ANOTHER
+            stands = reads and not ((place, name, said) in SUPPORTS.get(story, ()) and asked)
             now = seen(plant, runs[0])
-            # With the check on the second person of the changed record agreed with somebody else, so that one waits too.
-            own = stands if change is runs[0] else reads and not (setting and (place, name, said) in ANOTHER)
+            # The second person of the changed record agreed with somebody else, so that one waits too.
+            own = stands if change is runs[0] else reads and (place, name, said) not in ANOTHER
             expected = passes if stands else BESIDE[:much] if own else held
             if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
                     or confirmed(plant, change) != own):

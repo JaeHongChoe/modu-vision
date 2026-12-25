@@ -2,6 +2,7 @@
 a pass, whoever gave it. The first person rejects X, the second agrees, the first changes their mind: X is a re-check, and its
 row in the ledger's index says the first person's good alone (``carried.second_rejects`` asks the question X's own verdict asks)."""
 import json
+import shutil
 import sqlite3
 from collections import Counter
 from types import SimpleNamespace
@@ -277,6 +278,37 @@ def test_a_list_asks_each_photo_of_the_picture_once(people):
     assert asked == {(run_id(run), pid): 1 for pid in range(1, 6)}
 
 
+def test_a_project_and_its_restored_copy_do_not_share_an_index(people, tmp_path):
+    """Both were saved as often, keep as many answers, and the first and the last answer are the same ones. The copy has an
+    answer about another photo where the project has the one about X."""
+    percent(people.first, people.base, 100)
+    runs = [people.base + "/inspections/" + people.first.post(
+        people.base + "/models/model/inspections/upload", files=[("files", (f"{dot}.png", png(dot=dot), "image/png"))],
+    ).raise_for_status().json()["id"] for dot in range(3)]
+    for run, words in zip(runs, ((OK, OK), (NG, NG, OK), (OK, OK))):
+        exits.terminal(people.first, run)
+        says(people, "first", run, words[0])
+        second_person(people.second, people.base, run, words[1])
+        if words[2:]:
+            says(people, "first", run, words[2])
+    percent(people.first, people.base, 0)
+    copy = dict(people.project, project_dir=str(tmp_path / "copy"))
+    shutil.copytree(store.v2_dir(people.project), store.v2_dir(copy))
+    for project, name in ((people.project, run_id(runs[1])), (copy, "another")):   # each is saved once more
+        with sqlite3.connect(store.v2_dir(project) / "catalog.sqlite") as db:
+            body, = db.execute("select body from meta").fetchone()
+            db.execute("update meta set body=?", (body.replace(f"second/inspection/{run_id(runs[1])}-1/", f"second/inspection/{name}-1/"),))
+        db.close()
+    here, there = (store.metadata(project)[0] for project in (people.project, copy))
+    assert here["stateRevision"] == there["stateRevision"] and len(here["reviewResults"]) == len(there["reviewResults"]) == 3
+    assert [[*state["reviewResults"]][place] for state in (here,) for place in (0, 2)] == [[*there["reviewResults"]][place] for place in (0, 2)]
+    for _ in range(2):   # the copy is asked first, and then the project
+        assert review_claims.answered_photos(there) == sorted([run_id(runs[0]) + "-1", "another-1", run_id(runs[2]) + "-1"])
+        assert exits.today(people.first, people.base) == dict(inspected=3, passed=2, failed=0, waiting=1)
+        there = store.metadata(copy)[0]
+    assert [shows(people, run)["decision"] for run in runs] == [OK, "REVIEW", OK]
+
+
 def test_a_page_of_an_earlier_version_without_the_identity_of_its_pictures(people):
     """The same memory where the picture of a photo has to be read from the photo itself: two of them on one page ask about X, whose
     record is read once, and each is told the reason that holds it."""
@@ -386,6 +418,44 @@ def test_what_the_catalogue_says_alone():
                 assert review_claims.answered_against(alone, run, 1)
                 asked[good] += 1
     assert asked[True] and asked[False]
+
+
+# ------------------------------------------------------------------ X whose record is read, and whose kept answer nobody can match with it (half of R304)
+
+REJECT_OF = {
+    "nobody's reject": None,   # how a start writes down who nobody could read
+    "the reject of somebody else": "another",
+}
+
+
+@pytest.mark.parametrize("check", (0, 100))
+@pytest.mark.parametrize("how", REJECT_OF)
+def test_x_with_an_answer_that_nobody_can_match_holds_the_picture_once_somebody_passed_it(people, how, check):
+    """The half of R304 for an X that somebody passed since. The history of X is read, and its reject has lost its author: the
+    second person's agreement cannot be matched with it, so nobody can say that no second reject stands against the part. X
+    is a re-check for that, and so is a pass of the same picture, a person's and the model's,
+    until X is settled."""
+    model_passes(people)
+    by_model = picture(people)
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    stand_in(people.monkeypatch, exits.held_pass)
+    x = rejected_by_the_second(people)
+    stand._STORED_EVALUATION_PASSES["on"] = True
+    write(people.project, x, first_entry(lambda entry: dict(entry, actor=REJECT_OF[how]))(stored(people.project, run_id(x) + "-1")))
+    with sqlite3.connect(receipt(people.project, x)) as db:   # the inspection says the same
+        assert db.execute("update decisions set actor=? where revision=1", (REJECT_OF[how],)).rowcount == 1
+    db.close()
+    percent(people.first, people.base, check)
+    y = picture(people)
+    says(people, "first", y, OK)
+    if check:
+        second_person(people.third, people.base, y, OK)
+    assert every_exit(people, x) == (REVIEW, pass_stops.SECOND_PERSON)
+    assert every_exit(people, y) == (REVIEW, verdicts.CONFLICT) and every_exit(people, by_model)[0] == REVIEW
+    # Nobody can take that reject back: a settlement ends it, and with it what X says about the picture.
+    settle(people.third, x, people.third.get(x).json(), OK, shows(people, x)["decisionRevision"]).raise_for_status()
+    assert carried.idle(30)
+    assert [every_exit(people, run)[0] for run in (x, y, by_model)] == [PASS] * 3
 
 
 # ------------------------------------------------------------------ another picture under the name of X (R281)

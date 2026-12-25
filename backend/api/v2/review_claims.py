@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections import OrderedDict, deque
+from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -167,28 +167,33 @@ def earlier_trial_agreement(check, trial):
 
 
 PREFIX = "second/inspection/"
-_index = OrderedDict()   # of the last few stores of answers, by what tells them apart: ``{inspection: {photo: the keys}}``
+
+
+class Answers(dict):
+    """The second persons' answers (``reviewResults``) as the settings of one project were read (``photo_pages.metadata``), with
+    their index by photo once somebody asked for it. The settings do not say which project they are of, and a project and its
+    restored copy can agree in every number: so the index stays with the answers it was made from and is nobody else's."""
+
+    index = None   # how many answers there were, the last key, and ``{inspection: {photo: the keys}}``
 
 
 def _by_photo(state):
     """The kept answers of second persons about inspected photos, by their photos, whatever they say. Asked for every record
-    of a list, so a store is sorted once. No answer is ever deleted and a new one is added at the end: the number of the
-    saved settings, its length and its first and last key tell one store from another."""
-    from .photo_pages import REVISION
-
+    of a list, so the answers that were read once are sorted once (``Answers``). No answer is ever deleted and a new one is
+    added at the end: their number and the last key say whether one was added since."""
     results = (state or {}).get("reviewResults")
     if not isinstance(results, dict) or not results:
         return {}
-    name = state.get(REVISION), len(results), next(iter(results)), next(reversed(results))
-    if (found := _index.get(name)) is None:
-        found = {}
-        for key in results:
-            if isinstance(key, str) and key.startswith(PREFIX):
-                run, _, pid = key[len(PREFIX):].rpartition("/")[0].rpartition("-")
-                found.setdefault(run, {}).setdefault(pid, []).append(key)
-        _index[name] = found
-        while len(_index) > 8:
-            _index.popitem(last=False)
+    kept, now = getattr(results, "index", None), (len(results), next(reversed(results)))
+    if kept is not None and kept[:2] == now:
+        return kept[2]
+    found = {}
+    for key in results:
+        if isinstance(key, str) and key.startswith(PREFIX):
+            run, _, pid = key[len(PREFIX):].rpartition("/")[0].rpartition("-")
+            found.setdefault(run, {}).setdefault(pid, []).append(key)
+    if isinstance(results, Answers):
+        results.index = *now, found
     return found
 
 

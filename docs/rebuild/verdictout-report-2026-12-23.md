@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `31e4b9dbb`** (section 29), on the batch head `51d846fe4`. Section 28 ended at `eaf434a54`. Section 27 ended at `6435485c3`. The merge of the batch head `d70dc04fe` is `63c95293f` (section 26). Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `453658868`** (section 30), with the batch head `0d7cc6f5a`. Section 29 ended at `31e4b9dbb`, on the batch head `51d846fe4`. Section 28 ended at `eaf434a54`. Section 27 ended at `6435485c3`. The merge of the batch head `d70dc04fe` is `63c95293f` (section 26). Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -2524,3 +2524,170 @@ As the coordinator decided, the wide list is not finished on this head. It runs 
 - `test_record_recovery_2026_12_23.py::test_a_row_that_becomes_no_text_while_the_server_runs` failed once on the server beside four other runs: a request came without its list. It passed alone twice, in the whole file on `31e4b9dbb`, and in the hosted part 2. I take it for the answer 503 while the project is compared again under load; I did not prove that.
 - Not run: part 3 apart from the files named above, the whole suite, the other browser tests.
 - Nothing ran on the Mac. My processes on the server have ended and my copies there are removed. The output of the tests stays in the project's place for it.
+
+## 30. The name that was used twice (P7); the merge of the batch head `0d7cc6f5a`; one count; the raw records of a waiting pass
+
+| Commit | What |
+| --- | --- |
+| `e28a3b013` | the repair of P7, on `5ccec04ab` |
+| `9ff3f4816` | the merge of `0d7cc6f5a` (tree `4a399c1db611`): rc-guard-1, rc-line-1, rc-admin-1, ft-lineorig-1 |
+| `2af7ea85e` | cases for the count where both sides meet; no code |
+| `13874e64b`, `998791b87`, `453658868` | the raw records of `GET /decisions` |
+
+### P7: the failure of part 3 on `31e4b9dbb` (run 51776226465) was mine
+
+`pass_stops._rejected` gave the name `known` to the memory of what was asked, and below it to the row of the index that is read for a photo of an earlier version without the identity of its picture. The memory was then a row, and the question ended as "could not be read". The photo was 재검, never 합격, but with `pass_unconfirmed` in place of `conflicting_decisions`, and nobody was told. The row is now named `indexed`.
+
+Every place that hands `known=` on:
+
+- `pass_stops._rejected`, the call for a line record: the memory of these `Stops`, a dict.
+- `pass_stops._rejected`, the call for a photo: the same dict, also when there is no row.
+- `carried.standing` hands on what it was given, or a new dict for None. It is the only caller of `carried._standing`.
+- The other callers of `carried.standing` hand on nothing and get a new dict for each question: `carried.py` (2), `inspection.py` (2; the `**use` of the first holds `trial` and `sorting` only), `line_inference.py` (4).
+- `_standing` in `live_copies.py` and `report_tables.py` are other functions without this parameter.
+
+The new case asks two photos of an earlier version without the identity in one page. On the code of `5ccec04ab` it fails with the wrong reason, and so does the case the coordinator named. With the repair both pass, and the agreed reject is looked up once for the two photos. The whole file of the exits has 259 cases there, not 251: 228 passed, 31 expected failures.
+
+### The merge
+
+Four files met, as measured before. Everything else came together without a conflict. I compared every line that either side had added under `backend/api` and `web/src` with the result: only the lines of `word()` below are different.
+
+- **`field_evidence.word`** keeps both sides. Unproven files of the model are in `drift`, so they also bar the part (`barred`), next to `waits` and `heldMiss`. One thing I kept apart: `passMiss` reads the change watch and the unproven photo of a line as before, **not** the unproven files. With them in the same name, a reject of a held candidate would have become a pass that nobody gave. A case fails if that is changed.
+- **`line_inference.record_line`**: `filesUnproven` is taken from the item beside `linePixels`, and the ledger is opened on `directory`, which the kept photo uses.
+- **The manual**: the text of the batch, with the sentences of this branch about a second person's reject and an unreadable answer in their places.
+- Still there: `held_by_answer` at every exit, `ANSWERED` with its parameter, `catalogue=` in both calls of `_rejected`, the guard in `changed_at`, `readable` in the work list.
+- **One test of this branch changed:** `test_answer_of_the_model_2026_12_25.py` opens the photo of a line before it passes it. The batch refuses such a pass without it, and its own tests do the same. The expected numbers are as they were.
+
+### One rule for the count
+
+`word()` is the only place that says what one record is in the count. Nothing adds `missed` and `observedPassMiss`: the gate reads `caught + missed` and `missed`, and takes `observedPassMiss` as a stop of its own. The stored count is written by one function, `_keep`, as before: for a decision (`refresh`), for everything else that changes a record (`recount_withdrawals`), and at a start (`finish`). The merge added no other writer.
+
+What a person's 불합격 on a good answer of the model gives (`test_count_of_both_sides_2026_12_25.py`; the parts equal `summarize` at every step). The last two columns are the places of point 2a, for a rule whose gate was closed before:
+
+| The good answer | `observedPassMiss` | `missed` | `heldMiss` | the stop names the record | told by a notice |
+| --- | --- | --- | --- | --- | --- |
+| a candidate held again after the gate was open | 0 | 1 | 1 | – | – |
+| before the gate opened | 0 | 1 | 0 | – | – |
+| passed | 1 | 0 | 0 | yes | no |
+| passed, a record of the first version (no `automaticPass`) | 1 | 0 | 0 | **no** | no |
+| drawn for the sample | 1 | 1 | 0 | yes | yes |
+| change watch, in the settings of the assignment | 1 | 1 | 1 | yes | yes |
+| change watch, in the policy of the review | 1 | 1 | 1 | yes | **no** |
+| change watch, in the record | 1 | 1 | 1 | yes | yes |
+| unproven files | 0 | 1 | 1 | – | – |
+| unproven files, and the pass was taken back | 1 | 1 | 0 | yes | no |
+| unproven photo of a line | 1 | 1 | 1 | yes | yes |
+| pass not given to the line | 1 | 0 | 0 | yes | no |
+| **the answer repeats a person's 불합격** | **1** | **0** | **0** | yes | no |
+
+The bold row is the one the examiner asked for. It is also run through the line and through a folder in `test_answer_of_the_model_2026_12_25.py`.
+
+### The three places that repeat a part of the rule (point 2a)
+
+`_answered_good` did not change, so none of the three had to change.
+
+| Place | What it asks today | Can it ask `word()`? |
+| --- | --- | --- |
+| `stop_notice` | SQL over the records of the rule, for the first one with: `wouldPass`, 불합격 of a person, and one of drawn for the sample, `automaticPass`, `passWithheld`, one of the three change watches, or `capture`. For an overdue sample: drawn, not decided or not agreed, past its time. | **Yes, for a miss.** It is `passMiss`. SQL would still narrow to `wouldPass` and 불합격, and `word()` would decide. That would also find the record of the first version, which it does not find today: the gate is closed and its reason is shown, without a link to the record. An overdue sample is not a question of `word()` alone, because of the time. |
+| `_announce` | A new miss that is drawn for the sample, or passed by the model under a rule of goods only, or under the change watch (assignment or record), or on an unproven photo. Otherwise only that the gate closed. | **In part.** `passMiss` would also tell a pass that was observed while the gate was closed already, under every rule and with the change watch of the review's policy. These are more notices than today, so it is a decision and not a tidying. |
+| `_required_photo` | Of the assignment and the verdict: drawn; held and not excluded; a candidate held again and not excluded; a drawn reject of the held period. "Not said" if the assignment does not say it. | **In part.** For the first three it is `waits`, without the excluded ones that were not drawn; a case compares the two in 72 combinations. The draw of a reject and "not said" are not in the count. |
+
+I changed none of them.
+
+### The readers of `independentDefects` and `independentMisses` (point 2b)
+
+Both come from `permission()` alone: `caught + missed`, and `missed`. A case holds that a caught defect, a missed candidate and an observed pass give 1/0, 2/1 and 2/1 with the reason `unmeasured_pass_miss`. None of the readers counts again:
+
+- `routes._release_revision`: both are part of what a confirmation is bound to. A changed count makes an older confirmation void, as before.
+- `routes._evidence_view`: both, and `caught` as their difference, which is `caught` of the count.
+- `routes.py`, the permission by a manager: both are copied into the confirmation.
+- `designation.approval_basis`: both are kept with the event as `fieldDefects` and `fieldMissed`.
+- `report_cover.py`, the bar and the line of the report: "부품 n개", "놓친 불량 m개".
+- `web/src/domain/fieldNotice.ts`: the basis of the notice that the gate opened.
+- `web/src/api/passEvidence.ts`: copied for the evidence page.
+- `routing_forecast.py` and `evidence_outlook.py` (the seam `8254e4cf9`) read the same two of the gate.
+
+### Points 2c, 2d and 3
+
+- **A resend tells the count.** It is the one writer of `initialVerdict` that is no decision (`line_answers.keep_first`), and it calls `recount_record`. A case: an earlier version kept 재검 as the first answer, a person said 불합격, one catch; the resend brings the first 불합격 back and the catch is gone. The others save the record with a decision, or belong to a start, which counts every rule.
+- **`barred` holds only while the first 불합격 counts**, because `word()` asks `rejected_first` each time.
+- **`web/src/api/fake/fieldEvidence.ts` is a second copy of the count** for the demonstration screens. It knows none of `heldMiss`, `waits` or `barred`, nor unproven files. It is a candidate for removal. I did not touch it.
+- **`test_evidence_outlook.py`** passes on the merged tree with its 11 expected failures. This branch did not change how `summarize` ties photos into parts.
+- **The kept photo of a line is no part of the count:** a line record undecided, 불합격 and 합격, each counted again with its photo there, damaged and lost. The same count every time, and equal to a full count.
+
+### R300, R301 and the entries at a start, on the merged tree (point 4)
+
+The cases that hold these numbers passed unchanged (`test_rejected_picture_elsewhere_2026_12_25.py`, 60 of 60; `test_earlier_records_2026_12_24.py`, 106 of 106). The index version is 9.
+
+| Way | Rows |
+| --- | --- |
+| entered at a start, an opinion in the form of an undo | 241 (합격, now 재검) + 159 (불합격, now 재검); 149 left out |
+| R116's form | 216 / 19 / 25 / 115, together 375; 134 go from 불합격 to 재검 |
+| R300, what the photo itself says | 3,065 (2,428 재검, 637 불합격) |
+| R301, where only the ledger speaks | 25 (21, 4) |
+| X unchanged; the same picture held | 3,090 of 3,090 |
+
+None of them is a pass, and nothing is weaker but the 134 of R116's form.
+
+### The raw records of a waiting pass (point 5)
+
+It was small. For a person who must not know that a pass waits, `GET /decisions` now gives the record of a photo nobody decided:
+
+| Key | An inspected photo: undecided / with a waiting pass, before | Now, both | A line record: undecided / with a waiting pass, before | Now, both |
+| --- | --- | --- | --- | --- |
+| `humanVerdict` | null / null | null | **missing / null** | null |
+| `carriedDecision` | **null / missing** | null | **null / missing** | missing |
+| `initialVerdict` | **there / missing** | there | missing / missing | missing |
+
+For an inspected photo the record with the waiting pass changed. For a line the **undecided** record changed: this reader gets `humanVerdict` on every line record, and an empty `carriedDecision` on none. I had it the other way round first. The wide list then failed in two tests of the line branch that name what the record with a waiting pass has and has not (`test_line_join_2026_12_23.py::test_a_hidden_line_record_keeps_what_an_earlier_version_stored_to_itself`, `test_line_confirmation_join_2026_12_24.py::test_a_waiting_record_says_neither_that_nor_how_often_somebody_decided`). I changed the code and neither of the tests. The answer for a reader who is told of waiting passes is not different.
+
+The cases compare each key in JSON and in JSON lines for both kinds, and then **the whole record**: the same photo before and after the first person passed it reads the same, with the keys in the same order. 12 of the 16 cases fail without the repair; the other four are keys that were right for that kind. The sentence of `limits.md` point 7 is true as it stands.
+
+I ran three more photos to see whether anything else differs before and after the first person's pass. Two things do, both older than this repair and neither of the three keys. I changed neither:
+
+- **A photo the model rejected and the first person passed** goes from 불합격 to 재검, which every reader is told. Its `reasons` are then empty, and no undecided photo reads like that.
+- **A photo that an earlier decision on the same picture held** loses that reason: `source_decision_waiting` becomes the reason of the model, `pass_candidate_held`. One record alone does not tell it; somebody who kept the answer from before can see it. By reading, `initialVerdict` can change from 재검 to 합격 in the same way where automatic pass is open; I did not run that.
+
+A 불합격 that waits for its second person is everybody's verdict and is told as before.
+
+### Strict marks
+
+Counted by the lines that set or use a mark: 42 on this branch, 60 in the batch, 61 after the merge.
+
+- **One came off**, by rc-line-1, which repaired its cause: `test_an_answer_on_a_record_first_answered_with_a_reject_opens_no_automatic_pass`.
+- **All others of this branch are there.** The 18 of R211 stand (`test_waiting_passes_have_a_place_2026_12_25.py`), the one file the batch did not have.
+- **New for this branch, all from the batch:** `test_evidence_outlook.py` (11), `test_crosscheck_guard_2026_12_22.py`, `test_first_opinion_join_2026_12_24.py`, `test_photo_hold_gap_2026_12_22.py`, `test_shown_photo_2026_12_22.py`, `test_review_security_third_rc_guard_1_2026_12_22.py`. No mark of the batch is lost.
+
+### Expectations
+
+No assertion of any test was changed. `test_answer_of_the_model_2026_12_25.py` opens the photo first, as said above.
+
+### Runs
+
+The wide list is the 188 files that name one of the functions of this work, in three parts of 63, 63 and 62. It ran once, whole, while the raw records were still being put right. The two later commits change only what `decision_response` gives to a reader who must not know of a waiting pass, so the files that read `GET /decisions` ran again.
+
+| Where | Head | What | Result |
+| --- | --- | --- | --- |
+| server | the tree of `e28a3b013` | `test_one_verdict_at_every_exit.py` whole, 259 cases | 228 passed, 31 expected failures |
+| server | the tree of `e28a3b013` | `test_rejected_picture_elsewhere_2026_12_25.py` | 60 passed |
+| server | `5ccec04ab` with the new case | that case, and the one the coordinator named | both fail |
+| hosted 51787635401 | `13874e64b` | the frontend: types, lint, unit tests, build | passed |
+| hosted 51788074736 | `13874e64b` | the wide list, part 1 | 2,063 passed, 18 expected failures, 1 skipped, none failed |
+| hosted 51796147150 | `998791b87` | part 2 | 3,048 passed, 39 expected failures, 3 skipped, **2 failed**: the test of `carriedDecision` above, twice |
+| server | `13874e64b` | part 3, in five processes | 2,368 passed, 91 expected failures, 12 skipped, **1 failed**: the test of `humanVerdict` above |
+| hosted 51804710952 | `453658868` | 45 files: those that read `GET /decisions` and hold a line record, the first opinions, the exits whole | 3,158 passed, 38 expected failures, 3 skipped, none failed |
+| server | `998791b87` | 38 files of parts 1 and 3 that read `GET /decisions` | 1,186 passed, 9 expected failures |
+| server | `453658868` | the raw records (16 cases) and the two tests named above | passed |
+| server | `453658868` | the three generators | nothing generated anew |
+| server | `453658868` | the seven files `test_review_security_third*` that the hosted lane leaves out | 23 passed, 3 expected failures |
+| server | `13874e64b` | `test_earlier_records_2026_12_24.py` | 106 passed |
+| server | `13874e64b`, one of the selections the tree of `9ff3f4816` | the exits whole, 387 cases on the merged tree, in four overlapping selections | none failed, 30 expected failures (31 before the merge) |
+| server | the tree of `9ff3f4816` | the tally, the field evidence, the outlook, the counts on the pages, the reasons of a round | 499 passed, 11 expected failures |
+| server | the tree of `9ff3f4816` | the line files outside the wide list, among others | 266 passed, 11 expected failures |
+| server | `13874e64b` | `test_release_gate.py`, `test_field_export_layouts.py`; the photo of a line that needs a look, the busy key and the burst of a line | 59 passed; 10 passed |
+
+- **One selection ran into my time limit** and I do not count it: most of the line files with a date, on the tree of the merge. 356 cases had passed and none failed after 50 minutes. All of those files are in the wide list or ran again.
+- `test_answer_of_the_model_2026_12_25.py`, three cases of the line, failed before the test opened the photo first. They passed after it.
+- Parts taken out: without `filesUnproven` in `drift` and `barred` one case fails; with `filesUnproven` also in `passMiss` another one; without the repair of the raw records 12 of 16.
+- Not run: the whole suite, the browser tests.
+- Nothing ran on the Mac. My processes on the server have ended and my copies there are removed.
