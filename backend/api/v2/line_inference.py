@@ -1,5 +1,6 @@
 """Synchronous production-line decisions with bounded admission and a fresh runtime per request."""
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from contextlib import contextmanager
 import contextvars
 import functools
 from datetime import datetime, timezone
@@ -20,7 +21,8 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend import line_timing
 from backend.assistant.catalogue import policy
-from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
+from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
+from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -682,7 +684,8 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
     # Publish the decision before a competing designation, or recheck under its new authority.
     check = item.pop("carriedCheck", None)
     pixels = item.pop("linePixels", None)
-    with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
+    directory = store.v2_dir(project)
+    with store.project_lock(project), decision_records.connection(directory) as db:
         db.execute("begin immediate")
         state = _settings(project)
         read_late = wait_limit is not None and time.monotonic() - started > wait_limit
@@ -836,10 +839,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
         if commissioning is None and line_answers.take(db, item):
             keep_for_review = True  # the model's reject came after the answer (a timeout) and is part of the record
         if keep_for_review and item["verdict"] == "재검" and data and item.get("photoHash"):
-            db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
-            mark_image_writes(db)
-            db.execute("insert or ignore into mes.field_images values(?,?)", (item["photoHash"], data))
-            item["fieldImageAvailable"] = True
+            item["fieldImageAvailable"] = True  # line_originals.keep, below, once the decision is committed
         if normal_revision is not None:
             item["normalRevision"] = normal_revision
         if rule_revision is not None:
@@ -870,6 +870,9 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # A resend is answered from this copy. Keep what is needed to compare a repeated decision again.
             cached = dict(item, carriedCheck=check) if carries and stored is item else stored
             db.execute("update mes.line_requests set decision=? where key=?", (json.dumps(cached), key))
+    # Outside the decision: it never raises, and the answer does not wait for the photo to reach the disk.
+    line_originals.at(project, directory)
+    line_originals.keep(project, item, data)
 
 
 @router.post("/models/{model_id}/infer", response_model=LineAnswer, openapi_extra=policy("direct", upload="file"))
@@ -1277,7 +1280,10 @@ def _photo_fault(data, digest):
         with Image.open(BytesIO(data)) as image:
             require_original(image)
             image.verify()
-    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        with Image.open(BytesIO(data)) as image:  # verify() accepts a JPEG that stops in the middle
+            image.draft("L", (1, 1))
+            image.load()
+    except (OSError, SyntaxError, ValueError, EOFError, Image.DecompressionBombError):
         return ApiV2Error(409, "review_origin_missing", "검사 사진을 읽을 수 없습니다. 원본을 다시 확인하십시오.")
     return None
 
@@ -1286,34 +1292,58 @@ def _ledger(db):
     return next((row[2] for row in db.execute("pragma database_list").fetchall() if row[1] == "mes"), None)
 
 
-def mark_image_writes(db):
-    """Let the ledger give a kept photo a new mark in every transaction that writes it or gives its name to other
-    bytes, whoever writes. Photos kept before get their first mark here, so none stays without one."""
-    if db.execute("select 1 from mes.sqlite_master where name='field_image_rewritten'").fetchall():
-        return
-    own = not db.in_transaction
-    db.execute("create table if not exists mes.field_image_writes(digest text primary key, n integer not null)")
-    db.execute("drop trigger if exists mes.field_image_updated")  # it did not see a change of the name alone
-    db.execute("""insert or ignore into mes.field_image_writes(digest,n) select digest,random() from mes.field_images
-                  where digest is not null""")
-    for event, name in (("insert", "field_image_added"), ("update of digest,data", "field_image_rewritten")):
-        db.execute(f"""create trigger if not exists mes.{name} after {event} on field_images begin
-            insert into field_image_writes values(new.digest,random())
-            on conflict(digest) do update set n=excluded.n; end""")
-    if own:
-        db.commit()
+_looked = contextvars.ContextVar("line_photos_looked_at", default=None)
+
+
+@contextmanager
+def looked_at(project, decision_id):
+    """Read the photo of this line record now, before the caller takes the project's lock. Inside, whoever asks
+    whether it can be shown (``decision_basis``, ``check_photo``) gets that answer: a line request never waits for
+    the lock while a photo is being read."""
+    found = {}
+    with decision_records.connection(store.v2_dir(project)) as db:
+        row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
+        item = json.loads(row[0]) if row else {}
+        if item.get("source") == "api" and item.get("photoHash"):
+            try:
+                _review_bytes(db, dict(item, fieldImageAvailable=True))
+                found[item["photoHash"]] = None
+            except ApiV2Error as fault:
+                found[item["photoHash"]] = fault
+    token = _looked.set(found)
+    try:
+        yield
+    finally:
+        _looked.reset(token)
+
+
+@contextmanager
+def without_photos():
+    """For code that holds the project's lock and does not need to know which photos can be shown."""
+    token = _looked.set({})
+    try:
+        yield
+    finally:
+        _looked.reset(token)
+
+
+def check_photo(db, item):
+    """Raises when the photo of this record cannot be shown or is not the one that was judged."""
+    looked = _looked.get()
+    if looked is None:
+        _review_bytes(db, item)
+    elif (fault := looked.get(item.get("photoHash"), not_found("현장 검사 사진"))) is not None:
+        raise fault
 
 
 def _review_bytes(db, item):
     """Bind the photo being shown or confirmed to the exact retained input."""
     digest = item.get("photoHash")
-    if (not digest or not item.get("fieldImageAvailable") or
-            not db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchone()):
+    if not digest or not item.get("fieldImageAvailable"):
         raise not_found("현장 검사 사진")
-    row = db.execute("select data from mes.field_images where digest=?", (digest,)).fetchone()
-    if not row:
+    data = unverified_photo(db, digest)
+    if data is None:
         raise not_found("현장 검사 사진")
-    data = row[0]
     fault = _photo_fault(data, digest)
     if fault:
         with _readable_guard:
@@ -1326,31 +1356,33 @@ def _review_bytes(db, item):
 def unreadable_photos(db, digests):
     """Which of the kept line photos named by ``digests`` cannot be shown or compared any more (gone, not
     the bytes that were judged, or not decodable): the same answer as ``_review_bytes``, for the review
-    queue. A photo that was read once is read again only after another write of it, which the ledger marks
-    (a replaced photo can have the same length); one that fails is read every time.
+    queue. A photo that was read once is read again only after another write of it (a replaced photo can have the same
+    length); one that fails is read every time. The store that holds the photo says whether it was written again: a file
+    beside the ledger by its own mark (``Kept.mark``), a photo in the ledger by the number the ledger gives each write.
     Every statement is read to its end, so the ledger can be detached afterwards."""
+    if _looked.get() is not None:
+        return {digest for digest in digests if _looked.get().get(digest) is not None}
     ledger = _ledger(db)
-    has_images = bool(db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchall())
-    bad = set()
-    counted = has_images
-    if has_images:
+    kept = which_kept(db, digests)
+    stored, writes = [digest for digest, photo in kept.items() if photo.mark[0] == "ledger"], {}
+    if stored:
         try:
             mark_image_writes(db)
+            writes = dict(db.execute("select digest,n from mes.field_image_writes where digest in "
+                                     "(select value from json_each(?))", (json.dumps(stored),)).fetchall())
         except sqlite3.OperationalError:
-            counted = False  # the ledger is busy or read-only: read every photo this time
+            pass  # the ledger is busy or read-only: read every photo of it this time
+    bad = set()
     for digest in digests:
-        key = None
-        if counted and digest:
-            writes = db.execute("select n from mes.field_image_writes where digest=?", (digest,)).fetchall()
-            size = db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchall()
-            # No mark on either side says nothing about the bytes: such a photo is read every time.
-            key = (ledger, digest, writes[0][0], size[0][0]) if writes and size else None
+        photo, key = kept.get(digest), None
+        if photo is not None:
+            mark = writes.get(digest) if photo.mark[0] == "ledger" else photo.mark
+            # No mark says nothing about the bytes: such a photo is read every time.
+            key = (ledger, digest, mark, photo.size) if mark is not None else None
             with _readable_guard:
                 if key is not None and key in _readable:
                     continue
-        rows = (db.execute("select data from mes.field_images where digest=?", (digest,)).fetchall()
-                if has_images and digest else [])
-        if not rows or _photo_fault(rows[0][0], digest):
+        if photo is None or _photo_fault(kept_photo(db, digest), digest):
             bad.add(digest)
         elif key:
             with _readable_guard:
@@ -1366,7 +1398,7 @@ def decision_basis(db, item):
     basis = confirmation_basis(item)
     if basis == "photo":
         try:
-            _review_bytes(db, item)
+            check_photo(db, item)
         except ApiV2Error:
             return "part", True
     return basis, False
@@ -1545,7 +1577,8 @@ def part_check_not_available(item):
 def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineConfirmed:
     project = routes._project(request)
     repeats.ensure(project)  # before the ledger is reserved below
-    with store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db:
+    with (looked_at(project, decision_id) if body.verdict is not None else without_photos(),
+          store.project_lock(project), decision_records.connection(store.v2_dir(project)) as db):
         state = store.metadata(project)[0]
         claim = review_claims.active_claim(state, f"line/{decision_id}")
         require = review_claims.require_for_undo if body.verdict is None else review_claims.require_expected
@@ -1581,7 +1614,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
         unreadable = False
         if basis == "photo" and body.verdict is not None:
-            # The kept photo is compared with the record before a decision is taken. One that cannot be read
+            # The kept photo was compared with the record just now (``looked_at``). One that cannot be read
             # any more is no photo to decide on: the record is decided like one whose photo was not kept.
             basis, unreadable = decision_basis(db, item)
         # Nobody saw a photo of this part. Turning it into a pass says that the part itself was checked, and
@@ -1714,7 +1747,8 @@ def line_review_photo(project_id: str, decision_id: str, request: Request):
         item = json.loads(row[0]) if row else {}
         if item.get("source") != "api":
             raise not_found("현장 검사 사진")
-        data = _review_bytes(db, item)
+        # Any line photo that was kept can be looked at, also one that nobody can or has to decide.
+        data = _review_bytes(db, dict(item, fieldImageAvailable=True))
     out = BytesIO()
     with Image.open(BytesIO(data)) as source:
         image = ImageOps.exif_transpose(source).convert("RGB")

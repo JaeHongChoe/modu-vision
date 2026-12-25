@@ -252,7 +252,8 @@ def test_schema_exposes_synthesis_parameter_bounds_and_method_metadata(server):
     size = schemas["Synthesis"]["properties"]["size"]["items"]
     assert (size["minimum"], size["maximum"]) == (3, 1024)
     assert {"classes", "createdAt", "folder", "uploadedCount"} <= set(schemas["InspectionStatus"]["required"])
-    assert set(schemas["DiskCategories"]["required"]) == {"photos", "models", "runs", "caches"}
+    assert set(schemas["DiskCategories"]["required"]) == {
+        "photos", "models", "runs", "caches", "linePhotos"}
 
 
 def test_ocr_uses_only_readers_for_transcript_actions(server, installed_optional_task_engines):

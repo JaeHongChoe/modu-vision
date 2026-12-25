@@ -134,7 +134,7 @@ def test_a_copy_has_the_folders_everybody_reads(three, tmp_path, role):
     assert now["admin"] == now["member"] == {1: "NG", 2: "REVIEW", 3: "REVIEW"}
     folder = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        copied = inspection.sorted_copy(root, "사본", folder, project_name="p", unprocessed=0)["copied"]
+        copied = inspection.sorted_copy(root, "사본", folder, project_name="p", unprocessed=0, opened=None)["copied"]
     finally:
         os.close(folder)
     assert copied == {"불합격": 1, "재검": 2}

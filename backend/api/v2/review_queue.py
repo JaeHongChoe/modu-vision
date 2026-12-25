@@ -18,7 +18,7 @@ from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
-from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
+from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
 from . import live_copies, second_check_raise, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
@@ -89,6 +89,8 @@ class ReviewItem(ClaimView):
     secondCheckOn: bool | None = None
     automaticResult: Literal["합격", "불합격", "재검"] | None = None
     reasonText: str | None = None
+    # Why such a record has no photo to show (``line_originals``).
+    originalNote: str | None = None
     # Which line sent such a record. Absent on records from before the sender was stored.
     lineSender: LineSender | None = None
     disagreement: Disagreement | None = None
@@ -685,8 +687,11 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                               else includeClaimed or r["claimedBy"] in (None, user)))
             if summary:
                 groups, counts = _overview(available, user, focus)
-                return dict(items=groups if today else groups[offset:offset + limit], counts=counts)
+                groups = groups if today else groups[offset:offset + limit]
+                line_originals.explain(project, groups)
+                return dict(items=groups, counts=counts)
             items = list(islice(available, offset, offset + limit))
+            line_originals.explain(project, items)
     return dict(items=items,counts=dict(Counter(count_key(r) for r in items)))
 
 
@@ -994,7 +999,9 @@ def _act(project_id, request, body, *, take=False):
     project=routes._project(request)
     user=identity(request)
     asked = body.item
-    with store.project_lock(project), moves.journaled(project), field_reviews.transaction(project, body) as state:
+    # Which photos of the line can be shown does not matter for a claim, and is not looked up under the lock.
+    with (line_inference.without_photos(), store.project_lock(project), moves.journaled(project),
+          field_reviews.transaction(project, body) as state):
         if not take:   # ``take``: the number is the server's own (``second_in_review``)
             require_listed(project, state, request, asked)
         if body.action in ("claim", "release"):

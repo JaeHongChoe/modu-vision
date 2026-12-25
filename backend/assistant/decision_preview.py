@@ -6,7 +6,7 @@ import math
 import os
 import re
 import stat
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from fastapi import HTTPException, Request
@@ -138,7 +138,7 @@ def _check_image(db, target, raw, view):
 
         try:
             # The same comparison the confirmation route makes before a decision.
-            line_inference._review_bytes(db, dict(stored, fieldImageAvailable=True))
+            line_inference.check_photo(db, dict(stored, fieldImageAvailable=True))
         except ApiV2Error:
             raise HTTPException(422, IMAGE) from None
         return
@@ -384,7 +384,7 @@ def require_own_screen(name, args):
 
 def decision_preview(core, user, name, target):
     """Read the human-only context in one snapshot. Nothing here starts a stopped worker."""
-    from backend.api.v2 import access, decision_records, inspection, pass_stops, review_claims, store
+    from backend.api.v2 import access, decision_records, inspection, line_inference, pass_stops, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
@@ -394,7 +394,9 @@ def decision_preview(core, user, name, target):
     try:
         from backend.api.v2 import carried
         carried.require_ready(project)  # as every route of the project: not during the check after an upgrade
-        with store.project_lock(project):
+        # The photo of a line record is read before the lock that every answer to the line takes.
+        look = line_inference.looked_at(project, target["decision_id"]) if name == "confirm_line" else nullcontext()
+        with look, store.project_lock(project):
             state = store.metadata(project)[0]
             access.require_action(access.role(state, user), "inspect")
             line = name == "confirm_line"

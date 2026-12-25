@@ -164,6 +164,16 @@ def _timestamp(value):
     return stamp
 
 
+class BackupWarning(BaseModel):
+    """Line records that wait for a person, were rejected or were decided, and whose kept photo is gone."""
+    kind: Literal["line_photos_missing"]
+    project: str
+    # None: what was kept could not be read, so this is not known.
+    count: int | None = Field(ge=0, strict=True)
+    # The first hundred.
+    decisions: list[str] = Field(max_length=100)
+
+
 class BackupRecord(BaseModel):
     result: Literal["succeeded", "failed", "unconfirmed"]
     kind: Literal["manual", "scheduled", "upgrade"]
@@ -179,6 +189,7 @@ class BackupRecord(BaseModel):
     error: str | None = None
     # Only attached to a known project's photo failure. Never infer a link from an error message.
     photoProjectId: str | None = Field(default=None, strict=True, pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+    warnings: list[BackupWarning] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_attempt(self):
@@ -217,6 +228,7 @@ class RestoreRecord(BaseModel):
     modelFiles: int | None = Field(default=None, ge=0, strict=True)
     # Missing on old archives. These are categories excluded at backup time, never live setup status or paths.
     resetItems: list[Literal["assistant", "service", "subscription", "tls", "webhook"]] | None = None
+    warnings: list[BackupWarning] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_verification(self):

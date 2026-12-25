@@ -29,6 +29,7 @@ import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { LinePhotoView } from './LinePhotoView';
 import { VERDICTS, searchFrom, withConditions, type VerdictChoice } from './recordsAddress';
 
 const PAGE = 50;
@@ -637,6 +638,9 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           closeLabel={count ? L.decisions.closeHistory : L.decisions.closeDetails}
         >
           <ChangeHistory d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
+          {d.source === 'api' && (
+            <LinePhotoView projectId={d.project} decisionId={d.decisionId} name={d.name} />
+          )}
         </Drawer>
       </td>
     </tr>

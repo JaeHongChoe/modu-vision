@@ -63,6 +63,8 @@ export type QueueItem = {
   /** 사진 없는 라인 기록: 라인에 자동으로 답한 판정과 재검이 된 사유 */
   automaticResult?: '합격' | '불합격' | '재검' | null;
   reasonText?: string | null;
+  /** 볼 사진이 없는 라인 기록: 원본을 보관하지 않은 이유 */
+  originalNote?: string | null;
   photoId?: string;
   run?: string;
   claimedBy: string | null;

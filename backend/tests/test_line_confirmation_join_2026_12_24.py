@@ -8,9 +8,10 @@ import json
 import pytest
 
 from backend.api.v2 import carried, decision_records, store
+from backend.tests.line_photos import damage
 from backend.tests.photo_shown import look_line
 from backend.tests.test_crosscheck_verdict import project_of
-from backend.tests.test_record_recovery_2026_12_23 import book, stored
+from backend.tests.test_record_recovery_2026_12_23 import stored
 from backend.tests.test_review_claude_guard_2026_12_22 import line_records  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
@@ -70,9 +71,8 @@ def test_the_second_person_has_no_statement_in_place_of_a_photo_that_was_lost(li
     first_pass(base, decision, True)
     by("member")
     look_line(api, base, decision)
-    with book(project(app, base)) as db:
-        db.execute("update mes.field_images set data=?", (b"no photo",))
     before = stored(project(app, base), decision)
+    damage(project(app, base), before["photoHash"], b"no photo")
     assert said(confirm(base, decision, revision=1, verdict="OK", **WHOLE))[:2] == (422, "photo_not_shown")
     assert said(confirm(base, decision, revision=1, verdict="OK"))[:2] == (422, "part_check_required")
     assert stored(project(app, base), decision) == before

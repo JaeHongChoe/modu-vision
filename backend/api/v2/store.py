@@ -402,28 +402,35 @@ def assign_splits(state: dict) -> bool:
     by_label: Dict[str, List[str]] = {}
     for pid in sorted(labeled):
         by_label.setdefault(state["photos"][pid]["label"], []).append(pid)
-    # Previously assigned photos retain their split. Route identical bytes to the
-    # same split on future imports, even if a user gives a duplicate another label.
+    # Previously assigned photos retain their split. Route identical bytes and the photos of one part to the
+    # same split on future imports, even if a user gives one of them another label.
+    def same(photo):
+        return [(field, photo[field]) for field in ("sha256", "pixelSha256", "groupKey") if photo.get(field)]
     prior = {}
     for pid in sorted(labeled):
         photo = state["photos"][pid]
-        if photo.get("sha256") and photo.get("split") in ratios:
-            prior.setdefault(photo["sha256"], photo["split"])
+        if photo.get("split") in ratios:
+            for key in same(photo):
+                prior.setdefault(key, photo["split"])
     for label, ids in sorted(by_label.items()):
         pending = [pid for pid in ids if state["photos"][pid].get("split") not in ("train", "val", "test")]
         if not pending:
             continue
         random.Random(f"{SPLIT_SEED}:{label}").shuffle(pending)
         counts = {name: sum(state["photos"][pid].get("split") == name for pid in ids) for name in ratios}
+        parts = {state["photos"][pid].get("groupKey") for pid in ids}
         for pid in pending:
             total = sum(counts.values()) + 1
             # The split furthest below its share takes the photo; validation first so a small label gets one.
             order = ["val", "test", "train"]
             best = max((name for name in order if ratios[name] > 0),
                        key=lambda name: (ratios[name] * total - counts[name], -order.index(name)))
-            digest = state["photos"][pid].get("sha256")
-            if digest:
-                best = prior.setdefault(digest, best)
+            keys = same(state["photos"][pid])
+            if len(parts) == 1 and None not in parts:
+                best = "train"  # every photo of this label shows one part: without it the label could not be learned
+            best = next((prior[key] for key in keys if key in prior), best)
+            for key in keys:
+                prior.setdefault(key, best)
             state["photos"][pid]["split"] = best
             counts[best] += 1
             changed = True

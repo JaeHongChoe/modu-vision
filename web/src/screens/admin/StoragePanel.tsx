@@ -21,6 +21,7 @@ import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { BackupCard } from './BackupCard';
+import { LineOriginalsCard } from './LineOriginalsCard';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import {
   diskCapacity,
@@ -33,6 +34,7 @@ import {
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
 import { durationText, record } from '../../messages.record';
+import { lineOriginals } from '../../messages.lineOriginals';
 import { reviewedReindex } from '../../domain/reindex';
 
 const M = lifecycle.disk;
@@ -182,6 +184,7 @@ function ProjectStorage({
         projectName={projectName}
         transfer={retention.isSuccess ? retention.data.originalTransfer : undefined}
       />
+      <LineOriginalsCard key={projectId} projectId={projectId} targetKnown={!!projectName} />
       <RetentionCard projectId={projectId} retention={retention} targetKnown={!!projectName} />
     </>
   );
@@ -204,6 +207,7 @@ function DiskCard({
     [M.photos, b?.photos],
     [M.models, b?.models],
     [M.runs, b?.runs],
+    [lineOriginals.diskRow, b?.linePhotos],
     [M.caches, b?.caches],
   ];
   const complete = rows.every(([, n]) => knownSize(n));

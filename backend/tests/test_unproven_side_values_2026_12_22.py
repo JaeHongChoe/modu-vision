@@ -13,6 +13,7 @@ import json
 import pytest
 
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, store
+from backend.tests import line_photos
 from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import stand_in
@@ -105,8 +106,7 @@ def test_a_statement_that_would_not_be_stored_is_refused_on_every_record(sender,
 def test_a_statement_is_still_stored_when_no_photo_can_be_shown(sender):  # noqa: F811
     api, base, project, infer, _ = sender
     answer = infer("part", capture="unproven").raise_for_status().json()
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("delete from mes.field_images")
+    line_photos.lose_all(project)
     saved = confirm(api, base, answer, "OK", partChecked=True, note=f" {NOTE} ").raise_for_status().json()
     check((saved["verdict"], saved["overrideHistory"][-1].get("note")) == ("재검", NOTE), saved["overrideHistory"])
 

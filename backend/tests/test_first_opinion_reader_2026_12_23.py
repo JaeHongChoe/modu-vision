@@ -188,9 +188,11 @@ def test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page
         assert api.get(base + path).status_code == 200, path
     assert api.get(base + "/decisions?reviewedOnly=true").json()["items"] == []
     access.require_own_line_answer_first(project, state, decision, "admin")    # the route answers for the record itself
-    event = dict(decisionId=decision, reviewer="member", reviewedAt=AFTER, decision="OK")
+    event = dict(run="line", decisionId=decision, decision="OK", trial=False, sorting=False, modelDecision="OK",
+                 reviewer="member", reviewedAt=AFTER, sentBy="member", flagged=False, sentAt=1.)
     shown, = field_learning._withheld(project, [event], state, "admin")
-    assert (shown["reviewer"], shown["reviewedAt"], shown["decision"]) == (None, None, None)
+    # As a proposal of the photo reads that nobody decided (R273). It was three empty values, which no other one has.
+    assert shown == dict(event, decision="REVIEW", reviewer=None, reviewedAt=None, flagged=True)
 
 
 def test_a_stored_answer_that_cannot_be_read_keeps_no_other_photos_statement_back():

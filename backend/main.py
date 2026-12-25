@@ -324,11 +324,12 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, inspection_retention
+            from backend.api.v2 import designation, inspection_retention, line_originals
             # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
             inspection.recover_watches(app)
             inspection_retention.start(app)
+            line_originals.start(app)
             inspection.decision_records.dispatch(app)
             # Away from the delivery loop: a busy inspection or an output folder that does not answer
             # must not hold up the alerts.

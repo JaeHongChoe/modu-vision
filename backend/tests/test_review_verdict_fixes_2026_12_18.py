@@ -22,6 +22,7 @@ from PIL import Image
 
 from backend import team_upgrade_precheck
 from backend.api.v2 import carried, inspection, live_copies
+from backend.tests.line_photos import lose_all
 from backend.tests.photo_shown import keep_line_photo, look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import (
@@ -861,9 +862,9 @@ def test_a_carried_line_pass_from_before_the_upgrade_is_not_left_a_pass_when_its
     assert answer["verdict"] == "합격" and answer["decisionSourceRun"] == run_id(first)
     # What an installation of the earlier version holds: the record names the original inspection, the person
     # and the time of the decision, but nothing tracks it as a repeat.
+    lose_all(project)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("delete from mes.line_copies")
-        db.execute("delete from mes.field_images")
     carried._built.clear()  # the upgraded service starts
     carried.ensure(project)
     # C1: the upgrade itself ends the carried pass, before the original changes.
@@ -1326,9 +1327,9 @@ def test_the_upgrade_follows_withdraws_or_marks_unverified_each_line_pass_of_an_
         answers.append(answer["decisionId"])
     # What an installation of the earlier version holds: nothing follows these passes. Since then the second
     # one's original was reversed, and the third record no longer says who decided its original.
+    lose_all(project)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("delete from mes.line_copies")
-        db.execute("delete from mes.field_images")
         db.execute("delete from mes.carry_lines")
         body = json.loads(db.execute("select body from mes.decisions where id=?", (answers[2],)).fetchone()[0])
         body["carriedDecision"].update(reviewer=None, reviewedAt=None)

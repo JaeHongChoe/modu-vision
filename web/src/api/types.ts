@@ -55,6 +55,7 @@ import type { AlignedCrop, OrientedJudgment, OrientedMetrics } from './oriented'
 import type { PrelabelApi } from './prelabel';
 import type { TrendsApi } from './trends';
 import type { LineResponseApi } from './lineResponse';
+import type { LineOriginalsApi } from './lineOriginals';
 import type { OrganizeApi } from './organize';
 import type { SiteApi } from './site';
 import type { TrainingInsightApi } from './trainingInsight';
@@ -908,6 +909,8 @@ export interface Api {
   readonly trends?: TrendsApi;
   /** 라인 응답 시간과 과부하. 서버가 제공할 때만 있다. */
   readonly lineResponse?: LineResponseApi;
+  /** 사람이 다시 봐야 하는 라인 사진의 원본 보관. 서버가 제공할 때만 있다. */
+  readonly lineOriginals?: LineOriginalsApi;
   smart?: SmartTools;
   /** 라벨 초안 (비슷한 곳, 박스→영역, 확인한 사진으로 만든 초안, 한꺼번에 채택). 서버가 제공할 때만 있다. */
   drafts?: LabelDraftsApi;

@@ -16,6 +16,7 @@ import { common, inspection as I } from '../../messages';
 import { queue as Q } from '../../messages.access';
 import { carryNotice } from '../../messages.inspect';
 import { lineReview as M, reviewFlow as R } from '../../messages.review';
+import { lineOriginals } from '../../messages.lineOriginals';
 import { shortcuts } from '../../messages.workscreen';
 import { usePageTitle } from '../../usePageTitle';
 import { useFitHeight } from '../data/useFitHeight';
@@ -141,7 +142,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const ready = valid && query.isFetchedAfterMount && !!item && item.id === 'line/' + decisionId;
   const revision = item?.revision;
   const noPhoto = item?.photoAvailable === false;
-  const unreadable = noPhoto && item?.photoUnreadable === true;
+  // 이유가 있으면 보관하지 않은(또는 기간이 지나 삭제한) 사진이다. 손상된 사진과 구별해 적는다.
+  const unreadable = noPhoto && item?.photoUnreadable === true && !item.originalNote;
   const noPhotoTitle = unreadable ? M.noPhoto.unreadableTitle : M.noPhoto.title;
   const sender = item?.lineSender;
   const shown = noPhoto || image === 'ready';
@@ -334,6 +336,12 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     <dd>{item.automaticResult || M.noPhoto.unknown}</dd>
                     <dt>{M.noPhoto.reason}</dt>
                     <dd>{item.reasonText || M.noPhoto.unknown}</dd>
+                    {item.originalNote && (
+                      <>
+                        <dt>{lineOriginals.review}</dt>
+                        <dd>{item.originalNote}</dd>
+                      </>
+                    )}
                   </dl>
                 </div>
               ) : image === 'failed' ? (

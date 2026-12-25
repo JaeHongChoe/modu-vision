@@ -11,6 +11,7 @@ import { fakeLabelQuality } from './labelQuality';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
 import { createFakeLineResponse } from './lineResponse';
+import { createFakeLineOriginals } from './lineOriginals';
 import { createFakeAcceleration, sceneFromLocation } from './acceleration';
 import {
   addLabel,
@@ -137,6 +138,8 @@ export interface FakeOptions {
   reviewScene?: string;
   /** 현장 학습·변화 감지 장면 (fake/field.ts) */
   fieldScene?: string;
+  /** 라인 사진 보관 장면 (주소의 `line-photos=`, fake/lineOriginals.ts) */
+  linePhotoScene?: string;
   /** 운영 현황 변화 감지 장면 (fake/driftWatch.ts) */
   watchScene?: string;
   role?: string;
@@ -215,6 +218,7 @@ export function parseFakeOptions(search: string): FakeOptions {
   return {
     reviewScene: new URLSearchParams(search).get('review') ?? '',
     fieldScene: new URLSearchParams(search).get('field') ?? '',
+    linePhotoScene: new URLSearchParams(search).get('line-photos') ?? '',
     watchScene: new URLSearchParams(search).get('watch') ?? '',
     role: new URLSearchParams(search).get('role') ?? 'admin',
     importError: flags.has('import-error'),
@@ -1431,6 +1435,16 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       };
     },
     lineResponse: createFakeLineResponse(opts.fieldScene ?? ''),
+    lineOriginals: createFakeLineOriginals({
+      scene: opts.linePhotoScene ?? '',
+      speedUp: opts.speedUp,
+      isAdmin: () => (opts.role ?? 'admin') === 'admin',
+      photoUrls: (id) => {
+        const photos = rec(id).dataset.photos;
+        return (Array.isArray(photos) ? photos : Object.values(photos)).map((p) => p.url);
+      },
+      reservations,
+    }),
     trends: createFakeTrends({
       scene: opts.fieldScene ?? '',
       speedUp: opts.speedUp,

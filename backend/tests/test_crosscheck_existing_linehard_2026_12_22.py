@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from backend.api.v2 import decision_records, designation, inspection_region, line_inference, store
+from backend.tests import line_photos
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F401
     Unsafe, check, enable_scoring, line, reviewers,
@@ -90,9 +91,7 @@ def test_unreadable_after_scoring_requires_statement(automatic, monkeypatch):
     monkeypatch.setattr(inspection_region, "held", lambda *_: True)
     item = record(project, send("kept").raise_for_status().json())
     assert item["verdict"] == "재검" and item["fieldImageAvailable"] and item["modelVerdict"]
-    with decision_records.connection(store.v2_dir(project)) as db:
-        assert db.execute("delete from mes.field_images where digest=?", (item["photoHash"],)).rowcount == 1
-        db.commit()
+    line_photos.lose(project, item["photoHash"])   # there, or this raises
     url = f"{base}/line-decisions/{item['decisionId']}/confirmation"
     body = dict(revision=0, verdict="OK", visibleMs=800, partChecked=True)
     assert api.put(url, json=dict(body, note=" ")).status_code == 422

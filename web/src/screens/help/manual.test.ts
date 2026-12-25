@@ -450,9 +450,9 @@ describe('화면 안의 사용 설명서', () => {
     expect(new Set([CARDS.lineKeys, CARDS.webhook, CARDS.mail].map(([, a]) => a)).size).toBe(3);
     const existing = [CARDS.lineKeys, CARDS.webhook, CARDS.mail, CARDS.backup];
     expect(new Set(existing.map(([, a]) => a)).size).toBe(4);
-    const storageAndAlerts = [...existing, CARDS.originals, CARDS.retention];
-    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(6);
-    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(7);
+    const storageAndAlerts = [...existing, CARDS.originals, CARDS.retention, CARDS.linePhotos];
+    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(7);
+    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(8);
     // 시험 환경에는 DOM이 없어 F1이 묻는 두 가지(초점이 있는 카드, 포인터가 올라간 카드)만 흉내 낸다
     const card = (help: string) => ({ dataset: { help } });
     const page = (focused: string | null, hovered: string[]) =>

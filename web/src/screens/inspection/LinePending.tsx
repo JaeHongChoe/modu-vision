@@ -103,7 +103,9 @@ export function LinePending({
                         <div title={name}>{name}</div>
                         {item.photoAvailable === false && (
                           <p className="small muted">
-                            {item.photoUnreadable ? M.noPhoto.unreadableTag : M.noPhoto.tag}
+                            {item.photoUnreadable && !item.originalNote
+                              ? M.noPhoto.unreadableTag
+                              : M.noPhoto.tag}
                           </p>
                         )}
                         {item.partId && (

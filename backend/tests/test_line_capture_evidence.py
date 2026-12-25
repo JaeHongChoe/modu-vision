@@ -1,15 +1,18 @@
 """A line photo that nothing ties to its part (``capture`` on the record) is never favourable field evidence."""
 import json
 import time
-from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import calibration, carried, field_learning, store, verdicts
+from backend.api.v2 import calibration, carried, field_learning, line_answers, store, verdicts
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2.errors import ApiV2Error
+from backend.tests.test_api_v2 import png
+from backend.tests.test_crosscheck_lineorig_2026_12_22 import candidate, freeze
 from backend.tests.test_field_evidence import config, say
+from backend.tests.test_line_originals import fresh, line  # noqa: F401  (fixtures)
+from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
 AT = "2026-01-01T00:00:00+00:00"
 
@@ -126,19 +129,68 @@ def test_checked_rejects_of_unproven_photos_say_nothing_about_the_reject_rule(tm
         assert calibration.sampled_rejects(db, "m", 0) == ((0, 0) if capture else (2, 1))
 
 
+def body_of(line, item):
+    with ledger.connection(store.v2_dir(line.project)) as db:
+        return json.loads(db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()[0])
+
+
 @pytest.mark.parametrize("verdict", ["불합격", "재검"])
-def test_an_unproven_photo_is_no_learning_candidate(tmp_path, monkeypatch, verdict):
-    """Named before anything else is looked at, so that a later version that keeps line originals refuses it as well."""
-    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
-    with ledger.connection(tmp_path) as db:
-        for ident, capture in (("a", "unproven"), ("b", None)):
-            ledger.save(db, dict(confirmed(db, ident, "NG", "crack", capture=capture), verdict=verdict))
-    codes = []
-    for ident in ("a", "b"):
-        with pytest.raises(ApiV2Error) as refused:
-            field_learning.record(SimpleNamespace(), ident)
-        codes.append((refused.value.status, refused.value.code))
-    assert codes == [(409, "capture_unproven"), (409, "original_unavailable")]
+def test_an_unproven_photo_is_no_learning_candidate(line, verdict):
+    """Named before anything else is looked at: the original of a line photo is kept, and the sound record beside it is
+    answered by its decision alone."""
+    unproven, sound = line.confirmed(png(71), partId="one"), line.confirmed(png(72), partId="two")
+    with ledger.connection(store.v2_dir(line.project)) as db:
+        for item, capture in ((unproven, {"capture": "unproven"}), (sound, {})):
+            ledger.save(db, dict(body_of(line, item), verdict=verdict, **capture))
+
+    def refused(item):
+        with pytest.raises(ApiV2Error) as answer:
+            field_learning.record(line.project, item["decisionId"])
+        return answer.value.status, answer.value.code
+
+    assert refused(unproven) == (409, "capture_unproven")
+    if verdict == "재검":
+        assert refused(sound) == (409, "line_not_confirmed")
+    else:
+        d, photo, original = field_learning.record(line.project, sound["decisionId"])
+        assert d["decisionId"] == sound["decisionId"] and photo["decision"] == "NG"
+        assert original.read_bytes() == png(72)
+
+
+def taken_back(line, item):
+    """What the server does when the line PC says that the photo is not proven to be the part's."""
+    with ledger.connection(store.v2_dir(line.project)) as db:
+        line_answers.withdraw(db, line.project, body_of(line, item), "capture_unproven", key="-")
+
+
+@pytest.mark.parametrize("path", ["candidates", "holdout"])
+@pytest.mark.parametrize("truth", ["OK", "NG"])
+def test_a_photo_found_unproven_while_it_is_sent_is_refused_under_the_lock(line, monkeypatch, path, truth):
+    """The line PC says so after the record was read and before the project's lock was taken. A reject changes neither
+    its verdict nor its history then: only the mark tells."""
+    item, read = line.confirmed(png(73), truth, partId="one"), field_learning.record
+
+    def then_marked(*args, **kwargs):
+        found = read(*args, **kwargs)
+        taken_back(line, item)
+        return found
+
+    monkeypatch.setattr(field_learning, "record", then_marked)
+    answer = (candidate if path == "candidates" else freeze)(line, item)
+    assert (answer.status_code, answer.json()["code"]) == (409, "capture_unproven"), answer.text
+    after = body_of(line, item)
+    assert after["capture"] == "unproven" and after["verdict"] == ("재검" if truth == "OK" else "불합격")
+    state = store.read_state(line.project)
+    assert not state["photos"] and not state.get("fieldCandidates") and not state.get("fieldHoldout")
+
+
+def test_the_list_names_why_an_unproven_photo_cannot_be_sent(line):
+    """Its original is kept and would open: without its own reason the page would offer it."""
+    unproven, sound = line.confirmed(png(74), partId="one"), line.confirmed(png(75), partId="two")
+    taken_back(line, unproven)
+    rows = line.api.get(line.base + "/field/line-photos").raise_for_status().json()["items"]
+    seen = {row["decision"]["decisionId"]: (row["originalAvailable"], row["originalReason"]) for row in rows}
+    assert seen == {unproven["decisionId"]: (False, field_learning.UNPROVEN), sound["decisionId"]: (True, None)}
 
 
 def test_a_decision_on_an_unproven_photo_is_never_repeated_for_another_part(tmp_path):

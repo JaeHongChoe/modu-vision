@@ -402,11 +402,19 @@ export type BackupRecord = {
   decisions?: number | null;
   error?: string | null;
   photoProjectId?: string | null;
+  warnings?: Array<BackupWarning>;
 };
 
 export type BackupStatus = {
   finishedAt?: string | null;
   schedule: "active" | "inactive" | "unknown";
+};
+
+export type BackupWarning = {
+  kind: "line_photos_missing";
+  project: string;
+  count: number | null;
+  decisions: Array<string>;
 };
 
 export type Body_crop_api_v2_projects__project_id__models__model_id__aligned_crop_post = {
@@ -1128,6 +1136,7 @@ export type DiskCategories = {
   models: number;
   runs: number;
   caches: number;
+  linePhotos: number;
 };
 
 export type DiskReport = {
@@ -1547,6 +1556,7 @@ export type FieldComparison = {
   activeModelId: string;
   candidateId: string;
   items: Array<FieldPrediction>;
+  changedSinceFreeze?: number;
   facts?: {
     [key: string]: FieldAssessment;
   };
@@ -1597,6 +1607,8 @@ export type FieldHoldout = {
   trial: number;
   unverified: number;
   unavailable?: number;
+  changedSinceFreeze?: number;
+  waiting?: Array<WaitingTruth>;
   byDecision: {
     [key: string]: number;
   };
@@ -2493,6 +2505,13 @@ export type LineAnswer = {
   changedAfterFirstReply?: ChangedAfterFirstReply | null;
 };
 
+export type LineCleanupOff = {
+  project: string;
+  records: number;
+  decisions: Array<string>;
+  message: string;
+};
+
 export type LineConfirmation = {
   expectedClaim?: ExpectedReviewClaim | "mine" | null;
   revision: number;
@@ -2570,6 +2589,94 @@ export type LineDecision = {
   overrideHistory: Array<{ [key: string]: unknown }>;
 };
 
+export type LineOriginal = {
+  state: "kept" | "not_kept" | "removed" | "hash_only";
+  reason?: string | null;
+  message?: string | null;
+};
+
+export type LineOriginalCheck = {
+  at: number;
+  ledgerRead: boolean;
+  off?: LineCleanupOff | null;
+  heldPhotos: number;
+  unknownPhotos: number;
+  unknownBytes: number;
+};
+
+export type LineOriginalExpected = {
+  days: number;
+  gigabytes?: number | null;
+  passes: boolean;
+  passDays: number;
+  passGigabytes?: number | null;
+};
+
+export type LineOriginalNotKept = {
+  reason: string;
+  message: string;
+  count: number;
+};
+
+export type LineOriginalSettings = {
+  days: number;
+  gigabytes?: number | null;
+  passes?: boolean;
+  passDays?: number;
+  passGigabytes?: number | null;
+};
+
+export type LineOriginalSettingsChange = {
+  days: number;
+  gigabytes?: number | null;
+  passes?: boolean;
+  passDays?: number;
+  passGigabytes?: number | null;
+  expected?: LineOriginalExpected | null;
+};
+
+export type LineOriginalStatus = {
+  settings: LineOriginalSettings;
+  limitBytes: number;
+  passes: LinePassStatus;
+  usedBytes: number;
+  photos: number;
+  oldestAt: number | null;
+  waitingPhotos: number | null;
+  waitingBytes: number | null;
+  undecidedSoon?: LineUndecidedSoon | null;
+  undecidedRemoved?: Array<LineUndecidedRemoved>;
+  level: "ok" | "near" | "filling" | "full" | "disk_low";
+  recentWanted: number;
+  recentNotKept: Array<LineOriginalNotKept>;
+  recentRemovedForSpace: number;
+  missingPhotos?: number;
+  check?: LineOriginalCheck | null;
+};
+
+export type LinePassStatus = {
+  limitBytes: number;
+  usedBytes: number;
+  photos: number;
+  oldestAt: number | null;
+  recentWanted: number;
+  recentNotKept: Array<LineOriginalNotKept>;
+  recentRemovedForSpace: number;
+  missingPhotos?: number;
+};
+
+export type LinePhoto = {
+  decision: DecisionRecord;
+  originalAvailable: boolean;
+  originalReason?: string | null;
+  holdoutReason?: string | null;
+};
+
+export type LinePhotoPage = {
+  items: Array<LinePhoto>;
+  nextCursor: string | null;
+};
+
 export type LineResponse = {
   state: "none" | "empty" | "ready";
   hours: number;
@@ -2639,6 +2746,18 @@ export type LineSettlement = {
   revision: number;
   verdict: "OK" | "NG";
   reason: string;
+};
+
+export type LineUndecidedRemoved = {
+  kind: "rejected" | "unscored";
+  cause: "expired" | "space";
+  count: number;
+};
+
+export type LineUndecidedSoon = {
+  days: number;
+  rejected: number;
+  unscored: number;
 };
 
 export type MailAttempt = {
@@ -4330,6 +4449,7 @@ export type RestoreRecord = {
   decisions: number;
   modelFiles?: number | null;
   resetItems?: Array<"assistant" | "service" | "subscription" | "tls" | "webhook"> | null;
+  warnings?: Array<BackupWarning>;
 };
 
 export type ResultPhoto = {
@@ -4418,6 +4538,7 @@ export type ReviewItem = {
   secondCheckOn?: boolean | null;
   automaticResult?: "합격" | "불합격" | "재검" | null;
   reasonText?: string | null;
+  originalNote?: string | null;
   lineSender?: LineSender | null;
   disagreement?: Disagreement | null;
   revision?: number | null;
@@ -5126,6 +5247,17 @@ export type WaitingForFieldReview = {
   runId?: string | null;
   rowId?: number | string | null;
   decisionId?: string | null;
+};
+
+export type WaitingTruth = {
+  decisionId: string;
+  name?: string | null;
+  run?: string | null;
+  photoId?: string | null;
+  inspection?: string | null;
+  reason: string;
+  message: string;
+  openable?: boolean;
 };
 
 export type Watch = {
@@ -5970,6 +6102,19 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "GET /api/v2/projects/{project_id}/field/line-photos": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      after?: string;
+      limit?: number;
+    };
+    responses: {
+      "200": LinePhotoPage;
+      "422": HTTPValidationError;
+    };
+  };
   "POST /api/v2/projects/{project_id}/imports": {
     path: {
       project_id: string;
@@ -6695,6 +6840,35 @@ export interface Operations {
     body: LineSettlement;
     responses: {
       "200": LineDecision;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/line-originals": {
+    path: {
+      project_id: string;
+    };
+    responses: {
+      "200": LineOriginalStatus;
+      "422": HTTPValidationError;
+    };
+  };
+  "PUT /api/v2/projects/{project_id}/line-originals/settings": {
+    path: {
+      project_id: string;
+    };
+    body: LineOriginalSettingsChange;
+    responses: {
+      "200": LineOriginalSettings;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/line-originals/{decision_id}": {
+    path: {
+      project_id: string;
+      decision_id: string;
+    };
+    responses: {
+      "200": LineOriginal;
       "422": HTTPValidationError;
     };
   };

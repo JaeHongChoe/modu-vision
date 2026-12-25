@@ -23,6 +23,7 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, live_copies, store
+from backend.tests.line_photos import file_of
 from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
@@ -1479,9 +1480,8 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
     assert automatic["fieldAssignment"] and not automatic.get("fieldImageAvailable") and automatic["verdict"] == "합격"
     bare = {k: v for k, v in photo.items() if k != "fieldImageAvailable"}
     other = png(dot=5)
-    with decision_records.connection(store.v2_dir(project)) as db:
-        # A kept photo whose stored bytes are not the photo that was judged.
-        db.execute("insert into mes.field_images values(?,?)", (hashlib.sha256(other).hexdigest(), png(dot=6)))
+    # A kept photo whose stored bytes are not the photo that was judged.
+    file_of(project, hashlib.sha256(other).hexdigest()).write_bytes(png(dot=6))
     kinds = {
         "photo kept, no field assignment": photo,
         "photo kept, field sample": dict(photo, fieldAssignment=dict(automatic["fieldAssignment"], automaticPass=False)),

@@ -654,6 +654,8 @@ ROUTES = {
     "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
     "alert_mail_failures": "read", "retry_alert_mail": "admin",
     "line_review_photo": "read",
+    "line_original_status": "read", "line_original": "read", "line_original_settings": "admin",
+    "decided_line_photos": "read",
     "confirm_line": "inspect",
     "field_settings": "manage",
     "get_field_settings": "read",
