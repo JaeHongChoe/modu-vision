@@ -885,6 +885,22 @@ export const overview = {
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,
   },
   /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트, 읽을 수 없는 검사 (stopped). 할 일은 서버 문장이 말한다 */
+  /** 지금 결과를 저장할 수 없어 기다리는 검사: 운영 현황과 검사 화면 */
+  waits: {
+    title: {
+      locked: '검사 결과를 저장하지 못하고 있습니다: 검사 파일 사용 중',
+      full: '검사 결과를 저장하지 못하고 있습니다: 서버 저장 공간 부족',
+    },
+  },
+  /** 불합격으로 판정한 사진의 번호에 다른 사진이 저장된 기록: 운영 현황과 검사 화면 */
+  displacedReject: {
+    title: '사진 번호가 다른 사진으로 바뀐 불합격 기록이 있습니다',
+    body: (count: number) =>
+      `검사 파일이 이전 상태로 돌아간 뒤 불합격으로 판정한 사진 ${num(count)}장의 번호에 다른 사진이 저장되었습니다. 이 불합격은 그대로 유지되어, 같은 사진은 어느 검사에서도 합격으로 처리하지 않습니다. 불합격을 해제하려면 그 판정을 한 사람이 같은 사진을 다시 검사하여 합격으로 판정하십시오.`,
+    listLabel: '번호가 바뀐 불합격 사진',
+    item: (name: string | null, run: string | null, photoId: number, at: string) =>
+      `${name ?? '이름을 알 수 없는 사진'}${run ? ` · 검사 ${formatShortId(run)}` : ''} · 사진 ${num(photoId)}번 · ${at} 판정`,
+  },
   stopped: {
     title: {
       project_settings_unreadable: '프로젝트 설정을 읽을 수 없습니다',

@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import unstarted
 from .decision_reasons import DecisionReason
 from .folder_facts import InspectionInput
 from .progress_estimate import InspectionPace
@@ -177,6 +178,12 @@ class InspectionSecondChecks(BaseModel):
     unmatched: int
 
 
+class DisplacedPhoto(BaseModel):
+    photoId: int
+    name: str | None = None
+    at: str
+
+
 class InspectionStatus(BaseModel):
     appliedRegion: AppliedInspectionRegion | None = None
     model_config = ConfigDict(extra="allow")
@@ -233,6 +240,10 @@ class InspectionStatus(BaseModel):
     duplicateFrames: DuplicateFrames | None = None
     # Counted in total, processed and REVIEW too, but never inspected.
     replacedPhotos: ReplacedPhotos | None = None
+    # It cannot store its results for now and goes on by itself (``unstarted.wait``).
+    waitsForFile: unstarted.InspectionWaits | None = None
+    # Photos a person rejected here whose number has another picture now (``carried.displace``). On the page of one inspection.
+    displacedRejects: list[DisplacedPhoto] | None = None
     # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
     pace: InspectionPace | None = None
     archivedAt: str | None = None

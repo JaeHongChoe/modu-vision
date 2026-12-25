@@ -4,6 +4,7 @@ import type {
   DuplicateFrames,
   InspectionInput,
   InspectionModelSwitch,
+  InspectionStatus,
   PassCriterion,
   RegionReview,
   ReplacedPhotos,
@@ -66,6 +67,10 @@ export interface InspectionPace {
 export interface InspectionRun {
   /** 실시간 검사는 가장 최근 묶음에 적용한 규칙입니다. 각 사진은 자신의 접수 시점을 따릅니다. */
   appliedRegion?: AppliedInspectionRegion | null;
+  /** 결과를 지금 저장할 수 없어 기다린다. 저장할 수 있게 되면 서버가 이어서 한다. */
+  waitsForFile?: InspectionStatus['waitsForFile'];
+  /** 사람이 불합격으로 판정한 사진의 번호에 이제 다른 사진이 있다 (검사 하나를 읽을 때만) */
+  displacedRejects?: InspectionStatus['displacedRejects'];
   id: string;
   modelId: string;
   /** 검사 내용에 함께 저장한 이름. 목록의 현재 이름과 다를 수 있다. */

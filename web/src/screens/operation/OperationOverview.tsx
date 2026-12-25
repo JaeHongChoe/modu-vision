@@ -75,6 +75,7 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
+import { DisplacedRejectNotice, WaitingNotice } from './RecordNotices';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
 import { DesignateDialog } from './DesignateDialog';
@@ -738,6 +739,9 @@ function OperationalNotices({
       {current?.unlinkedRejects && (
         <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
       )}
+      {current?.displacedRejects && (
+        <DisplacedRejectNotice projectId={project.id} {...current.displacedRejects} />
+      )}
       <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
       {current?.lineCommissioning && (
         <WarningBox
@@ -926,6 +930,9 @@ function OperationalNotices({
         />
       )}
       {current?.stopped && <StoppedNotice stopped={current.stopped} />}
+      {current?.waitingInspections?.map((waits) => (
+        <WaitingNotice key={waits.reason} waits={waits} inspections={waits.inspections} />
+      ))}
       {current?.passCopyIssues && (
         <PassCopyNotice
           project={project}

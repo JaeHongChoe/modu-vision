@@ -1278,6 +1278,18 @@ export type DismissRequest = {
   dismissed?: boolean;
 };
 
+export type DisplacedReject = {
+  run: string;
+  photoId: number;
+  name: string | null;
+  at: string;
+};
+
+export type DisplacedRejects = {
+  count: number;
+  items: Array<DisplacedReject>;
+};
+
 export type DraftCalibration = {
   photoId: string;
   texts: Array<string>;
@@ -3079,8 +3091,10 @@ export type OperationsStatus = {
   singlePersonLinePasses?: SinglePersonLinePasses | null;
   legacyHistoryHeld?: LegacyHistoryHeld | null;
   unlinkedRejects?: UnlinkedRejects | null;
+  displacedRejects?: DisplacedRejects | null;
   passesChanged?: Array<PassesChanged>;
   stopped?: StoppedProject | null;
+  waitingInspections?: Array<WaitingInspections>;
 };
 
 export type OptimizeFlowRequest = {
@@ -4795,6 +4809,13 @@ export type VersionCreateRequest = {
   name: string;
   note?: string;
   dataset_path?: string | null;
+};
+
+export type WaitingInspections = {
+  since: string;
+  reason: "locked" | "full";
+  message: string;
+  inspections: Array<string>;
 };
 
 export type Watch = {

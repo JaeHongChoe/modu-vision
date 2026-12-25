@@ -385,17 +385,29 @@ def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=Fa
 
 def _new_photo(root, db, name, result):
     """The next number of the inspection. In a file that came back older that can be one of a photo it does not know, which
-    keeps its record, its picture and its number (R277)."""
+    keeps its record, its picture and its number (R277). The project's record knows such a photo once it was judged; one
+    that still waited has nothing but its picture in the folder, so a number whose picture lies there is taken too (R319).
+    A picture that no row names, because the service stopped between the two, costs its number and stays: nobody can tell
+    it from the picture of a photo that waits."""
     number, = db.execute("select coalesce(max(id),0)+1 from photos").fetchone()
-    if any(row[1] == "mes" for row in db.execute("pragma database_list")):
-        number = record_recovery.free_number(db, root.name, number)
+    ledger = _with_ledger(db)
+    while True:
+        if ledger:
+            number = record_recovery.free_number(db, root.name, number)
+        if not os.path.lexists(root / str(number)):
+            break
+        number += 1
     return db.execute("insert into photos(id,name,result) values(?,?,?)", (number, name, result)).lastrowid
+
+
+def _with_ledger(db):
+    return any(row[1] == "mes" for row in db.execute("pragma database_list"))
 
 
 def _admit(root, db, name, data, digest, failure, seen, now, record_skip, *, kept=None):
     """One received photo, waiting for its inspection. The caller commits it together with its arrival. ``kept``: the
     copy that gave no photo, by its name in the folder of the copies (``KEPT_UNUSED``)."""
-    if not _frame(db, name, digest, seen, now, record_skip):
+    if not _frame(root, db, name, digest, seen, now, record_skip):
         result = failure and json.dumps(dict(verdict="REVIEW", processingError=failure, reason=failure,
                                              **(dict(receivedAt=seen, keptFile=kept) if kept else {})))
         pid = _new_photo(root, db, name, result)
@@ -403,15 +415,16 @@ def _admit(root, db, name, data, digest, failure, seen, now, record_skip, *, kep
             try:
                 (root / str(pid)).write_bytes(data)
             except OSError:
-                (root / str(pid)).unlink(missing_ok=True)  # not a part of it: another photo may get this number
+                (root / str(pid)).unlink(missing_ok=True)  # not a part of it: the number is free again
                 raise
         db.execute("insert into snapshots(pid,digest,receivedAt) values(?,?,?)", (pid, digest, seen))
     if data is not None:
         db.execute("update input_activity set last_photo=?", (now,))
 
 
-def _frame(db, name, digest, seen, now, record_skip):
-    """Admit unique bytes only. Journal the skip and alert in the same transaction as the receipt."""
+def _frame(root, db, name, digest, seen, now, record_skip):
+    """Admit unique bytes only. Journal the skip and alert in the same transaction as the receipt. Its number is the next
+    one that the project's record does not know either (``_new_photo``)."""
     original = digest and db.execute(
         "select pid from snapshots where digest=? order by pid limit 1", (digest,)).fetchone()
     previous, length = db.execute("select digest, consecutive from watch_frames").fetchone()
@@ -421,8 +434,10 @@ def _frame(db, name, digest, seen, now, record_skip):
                (digest, length, at if length == 3 else None))
     if not original:
         return False
-    number = db.execute("insert into watch_skips(name,original_pid,at,seen) values(?,?,?,?)",
-                        (name, original[0], at, seen)).lastrowid
+    number, = db.execute("select coalesce(max(id),0)+1 from watch_skips").fetchone()
+    if _with_ledger(db):
+        number = record_recovery.free_skip(db, root.name, number)
+    db.execute("insert into watch_skips(id,name,original_pid,at,seen) values(?,?,?,?,?)", (number, name, original[0], at, seen))
     if record_skip is not None:
         record_skip(number, name, digest, at, length == 3, seen)
     return True

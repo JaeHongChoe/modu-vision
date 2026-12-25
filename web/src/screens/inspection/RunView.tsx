@@ -101,6 +101,7 @@ import { modelTitle } from '../../domain/modelNames';
 import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
 import { ReviewMode } from './ReviewMode';
+import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { useReviewRows, type useRunRows } from './useRunRows';
 import { outputFolderLabel } from './folderNames';
 import { copyResult as CR, runPages as RP, stoppedRun as SR } from '../../messages.inspect';
@@ -183,8 +184,10 @@ function Run({
   const headline = runHeadline(run);
   const emptyFolder = !run.watch && !!run.folder && !run.total;
   const receiving = active && emptyFolder && run.state !== 'stopping';
+  const waits = active ? run.waitsForFile : null;
   const failedIntake = headline === 'failed' && emptyFolder;
   const unprocessed = unprocessedCount(run);
+  const displaced = run.displacedRejects ?? [];
   const lastRows = switches
     ? list.rows.filter((row) => period(row).number === lastPeriod)
     : list.rows;
@@ -285,8 +288,10 @@ function Run({
         <p className="small muted">{runSource(run)}</p>
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory projectId={project.id} run={run} />
-        <PageHeading>{M.runTitle[headline]}</PageHeading>
-        {failedIntake ? (
+        <PageHeading>{M.runTitle[waits && headline === 'running' ? 'waiting' : headline]}</PageHeading>
+        {waits ? (
+          <WaitingNotice waits={waits} />
+        ) : failedIntake ? (
           <div className="stack">
             <p className="warn field-hint" role="alert">
               {M.folderFailed} {run.stopReason || M.folderCheck}
@@ -371,6 +376,13 @@ function Run({
       {!failedIntake && !receiving && (
         <>
           <Summary run={run} unprocessed={unprocessed} />
+          {displaced.length > 0 && (
+            <DisplacedRejectNotice
+              projectId={project.id}
+              count={displaced.length}
+              items={displaced}
+            />
+          )}
           {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
           {pendingStart && (
             <StartBlock

@@ -736,8 +736,11 @@ def finish_stop(request, project, root, recipe):
         try:
             record_stopped(project, root, recipe, without_copy=not first)
             return True
-        except Exception:
-            logging.exception("The photos waiting at the stop were not recorded")
+        except Exception as exc:
+            if unstarted.passing(exc):
+                unstarted.wait(project, root.name, exc)
+            else:
+                logging.exception("The photos waiting at the stop were not recorded")
         if not first and request.app.state.inspection_shutdown.wait(STOP_RETRY_SECONDS):
             return False
         first = False
@@ -840,6 +843,12 @@ def work(request, project, root):
         with connection(root) as db:
             recipe = json.loads(db.execute("select spec from run").fetchone()[0])
             _unread.discard(root)
+            if unstarted.waits(project, jid):   # no photo is judged for nothing: first the file has to take something
+                unstarted.require_room(root)
+                decision_records.begin_run_write(db, root)
+                db.commit()
+                if recipe.get("watch"):
+                    unstarted.stored(project, jid)
             if identity := recipe.pop("folderIdentity", None):
                 _receive_folder(request, db, root, recipe, identity)
             kind = "ocr" if project["task"] == "text_reading" and not recipe.get("watch") else "inspection"
@@ -1170,6 +1179,7 @@ def work(request, project, root):
                     )
                     carried.first_record(project, db, root, recipe, row["id"], data)
                     db.commit()
+                unstarted.stored(project, jid)
         if request.app.state.inspection_shutdown.is_set():
             # Left as it is, running: the photos not judged yet are processed after the next start.
             return
@@ -1180,23 +1190,40 @@ def work(request, project, root):
                 jid, "abort" if ledger().get(jid).state == "stopping" else "complete"
             )
     except Exception as exc:
-        logging.exception("Inspection worker failed")
+        moment = unstarted.passing(exc)   # it is met in every round while it lasts: where the inspection waits, ``wait`` says it
+        if not moment:
+            logging.exception("Inspection worker failed")
         if not recipe and unread(project, root):
+            if moment:
+                unstarted.wait(project, jid, exc)
             _unread.add(root)  # a stop stays open, a live inspection goes on
             again = True
             return
+        if moment and (recipe.get("watch") and not unstarted.waits(project, jid) or ledger().get(jid).state == "stopping"):
+            logging.error("Inspection worker failed", exc_info=exc)
         if recipe.get("watch") and ledger().get(jid).state == "stopping":
             if not finish_stop(request, project, root, recipe):
                 return
         with _guard:
             if ledger().get(jid).state == "stopping":
                 transition(jid, "abort")
+            elif recipe.get("watch") and moment and unstarted.waits(project, jid) and ledger().get(jid).state == "running":
+                unstarted.wait(project, jid, exc)
+                again = True
             elif recipe.get("watch") and ledger().get(jid).state == "running":
-                with connection(root) as db:
-                    watch_schema(db)
-                    db.execute("delete from watch_error")
-                    db.execute("insert into watch_error values(?)", (
-                        exc.message if isinstance(exc, ApiV2Error) else "운영 모델을 불러오거나 검사 입력을 읽을 수 없습니다.",))
+                try:
+                    with connection(root) as db:
+                        watch_schema(db)
+                        db.execute("delete from watch_error")
+                        db.execute("insert into watch_error values(?)", (
+                            exc.message if isinstance(exc, ApiV2Error) else unstarted.STOPPED if moment
+                            else "운영 모델을 불러오거나 검사 입력을 읽을 수 없습니다.",))
+                except sqlite3.OperationalError as also:
+                    if not (moment and unstarted.passing(also)):
+                        raise
+                    unstarted.wait(project, jid, also)   # not even that it stops can be stored: it goes on when it can
+                    again = True
+                    return
                 if owner:
                     owner.close()
                     owner = None
@@ -1205,7 +1232,9 @@ def work(request, project, root):
                 return
             elif shut := unstarted.shut(root, exc):
                 # The file stopped opening or taking writes: no fault of the inspection, which goes on when it is well.
-                if not unstarted.passing(shut):
+                if unstarted.passing(shut):
+                    unstarted.wait(project, jid, shut)
+                else:
                     unstarted.inspection_unreadable(project, jid, shut)
                 again = True
             else:
@@ -1216,6 +1245,8 @@ def work(request, project, root):
         if not released:
             with _guard:
                 _workers.discard(root)
+        if not again:
+            unstarted.waited(project, jid)
         if again:
             launch_later(request, project, root)
 
@@ -2059,6 +2090,8 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             if model_names is not None:
                 model_names[model_id] = name
     recipe.setdefault("modelDisplayName", "학습 모델")
+    if project and state in ("running", "stopping") and (held := unstarted.waits(project, root.name)):
+        recipe["waitsForFile"] = held
     view = dict(
         id=root.name,
         needsReviewCount=blocked,
@@ -2170,8 +2203,11 @@ def list_inspections(project_id: str, request: Request,
 @folder_facts.with_own_output
 def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
-    summary = status(context(request, jid), project=routes._project(request), check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
+    project = routes._project(request)
+    summary = status(context(request, jid), project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
     summary["secondCheckVersion"] = review_claims.inspection_check_version(state, jid)
+    if displaced := carried.displaced_rejects(project, jid):
+        summary["displacedRejects"] = [{key: item[key] for key in ("photoId", "name", "at")} for item in displaced["items"]]
     claims = getattr(request.state, "inspection_claims", None)
     if claims is not None:
         summary["reviewClaims"] = claims

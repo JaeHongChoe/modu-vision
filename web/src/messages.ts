@@ -2733,6 +2733,7 @@ export const inspection = {
   runTitle: {
     accepted: '검사를 시작하는 중입니다',
     running: '검사하는 중입니다',
+    waiting: '검사가 결과를 저장할 수 있을 때까지 기다리는 중입니다',
     stopping: '검사를 중지하는 중입니다',
     done: '검사를 마쳤습니다',
     secondCheck: '첫 판정을 마쳤습니다',

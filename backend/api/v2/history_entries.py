@@ -36,8 +36,15 @@ LAST_ONLY = "lastEntryOnly"   # on a row that was read with the last entry of it
 
 
 def says(value):
-    """A name or a text: not blank."""
-    return isinstance(value, str) and bool(value.strip())
+    """A name or a text: not blank, and one that can be written (half of a surrogate is no character)."""
+    return isinstance(value, str) and bool(value.strip()) and (value.isascii() or _written(value))
+
+
+def _written(value):
+    try:
+        return bool(value.encode())
+    except UnicodeEncodeError:
+        return False
 
 
 # What ``strip`` takes from a text, for SQLite's ``trim``, which takes only spaces by itself.
@@ -209,6 +216,12 @@ def signed(entry):
         return entry["decision"] == "OK"
     return (act["kind"] in (DECIDE, SETTLE) and act["verdict"] == "OK"
             and (entry["decision"] == "OK" or entry["event"] == "settlement"))
+
+
+def answered(answer):
+    """Can some version of the program have written this answer to a region into the record of a photo? Its own number is
+    left aside: the inspection gives the answer another one (``record_recovery.lacked_answers``)."""
+    return isinstance(answer, dict) and _answer(dict(answer, id=1))
 
 
 def _answer(answer):

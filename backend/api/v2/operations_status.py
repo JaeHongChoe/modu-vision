@@ -331,6 +331,20 @@ class UnlinkedRejects(BaseModel):
     items: list[UnlinkedReject]
 
 
+class DisplacedReject(BaseModel):
+    run: str
+    photoId: int
+    name: str | None
+    """지금 이 번호에 있는 사진이 아니라 불합격으로 판정한 사진의 이름. 기록에서 읽을 수 없으면 없다."""
+    at: str
+
+
+class DisplacedRejects(BaseModel):
+    """불합격으로 판정한 사진의 번호에 이제 다른 사진이 있는 기록 (carried.displace). 그 불합격은 같은 사진의 합격을 계속 막는다."""
+    count: int
+    items: list[DisplacedReject]
+
+
 class ChangedRecord(BaseModel):
     decisionId: str
     verdict: Literal["합격", "재검"]
@@ -399,10 +413,13 @@ class OperationsStatus(BaseModel):
     singlePersonLinePasses: SinglePersonLinePasses | None = None
     legacyHistoryHeld: LegacyHistoryHeld | None = None
     unlinkedRejects: UnlinkedRejects | None = None
+    displacedRejects: DisplacedRejects | None = None
     # The newest changes that concerned many records at once.
     passesChanged: list[PassesChanged] = Field(default_factory=list)
     # The project cannot be started or read (nothing else is known then but ``passCopyIssues``), or an inspection cannot.
     stopped: unstarted.StoppedProject | None = None
+    # Inspections that cannot store their results for now and go on by themselves.
+    waitingInspections: list[unstarted.WaitingInspections] = Field(default_factory=list)
 
 
 class InputStoppedNotice(BaseModel):
@@ -611,6 +628,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
     if unstarted.unreadable_inspections(project):
         result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
+    result["waitingInspections"] = unstarted.waiting(project)
     if hasattr(request.app.state, "team_accounts"):
         from .lifecycle import backup_timer_enabled
         result["backupScheduleRequired"] = not backup_timer_enabled()
@@ -624,6 +642,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["singlePersonLinePasses"] = carried.single_passes(project)
         result["legacyHistoryHeld"] = carried.legacy_held(project)
         result["unlinkedRejects"] = carried.unlinked_rejects(project)
+        result["displacedRejects"] = carried.displaced_rejects(project)
         from . import access, live_copies
         # A server path is for those who can go and take the copy out.
         responsible = access.role(state, getattr(request.state, "team_actor", None)) in ("admin", "manager")
