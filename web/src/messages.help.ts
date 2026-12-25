@@ -11,6 +11,7 @@ export const pages = [
   { slug: 'data-organize', title: '자료 정리: 사진 찾기, 태그, 촬영 정보, 스냅샷' },
   { slug: 'inspector', title: '검사 작업자 안내' },
   { slug: 'auto-pass', title: '자동 합격이 열리기까지' },
+  { slug: 'drift-watch', title: '변화 감지와 자동 합격 보류' },
   { slug: 'reports', title: '보고서와 서명' },
   { slug: 'administrator', title: '관리자 안내' },
   { slug: 'limits', title: '가능한 범위와 한계' },
@@ -19,7 +20,10 @@ export const pages = [
   { slug: 'labelling-guide', title: '이름표 기준 안내' },
   { slug: 'glossary', title: '용어집' },
   { slug: 'line-connection', title: '라인 연결' },
+  { slug: 'commissioning', title: '라인 시운전 기록' },
+  { slug: 'line-response', title: '라인 응답 시간' },
   { slug: 'references', title: '설치와 평가 참고 자료' },
+  { slug: 'where-the-model-looked', title: '모델이 본 곳' },
 ] as const;
 export type ManualSlug = (typeof pages)[number]['slug'];
 
@@ -104,7 +108,7 @@ export const firstGuide = {
     },
     labeller: {
       lines: [
-        '오늘의 이름표 확인에서 맡을 사진을 엽니다.',
+        '‘이름표 확인’이 보이면 ‘맡고 확인 시작’을 누릅니다. 목록이 없으면 ‘이어하기’에서 작업할 프로젝트를 엽니다.',
         '불량 정의서의 기준대로 이름표를 붙이고 박스·영역을 그립니다.',
         '제안 확인과 전문가 확인 요청이 오면 같은 기준으로 처리합니다.',
       ],
@@ -112,7 +116,7 @@ export const firstGuide = {
     },
     inspector: {
       lines: [
-        '오늘의 재검 확인에서 맡고 확인 시작을 누릅니다.',
+        '‘재검 확인’이 보이면 ‘맡고 확인 시작’이나 ‘계속 확인’을 누릅니다. 검사 기록이 생기면 프로젝트의 ‘운영’에서 봅니다.',
         '한 장씩 확인에서 F는 불합격, P는 합격으로 확정하고, Z로 방금 선택을 되돌립니다.',
         '표본 확인 사진은 기한 안에 확정합니다. 기한을 넘기면 자동 합격이 보류됩니다.',
       ],
@@ -120,7 +124,7 @@ export const firstGuide = {
     },
     viewer: {
       lines: [
-        '오늘에서 프로젝트를 열어 결과와 검사 기록을 봅니다.',
+        '‘이어하기’에서 프로젝트를 엽니다. 학습을 마치기 전에도 사진과 이름표를 볼 수 있습니다.',
         '결과 확인과 운영 → 검사에서 보고서를 만들고 인쇄하거나 PDF로 저장합니다.',
         '판정이나 설정을 바꿔야 하면 프로젝트 담당자에게 역할 변경을 요청합니다.',
       ],

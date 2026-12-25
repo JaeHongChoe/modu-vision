@@ -201,7 +201,7 @@ for (const role of [
           await expect(todo).toContainText('현재 역할로는 판정을 확정할 수 없습니다.');
           await expect(todo.getByRole('button', { name: /확인 시작/ })).toHaveCount(0);
           const link = todo.getByRole('link', {
-            name: trial ? '재검이 남은 최근 시험 검사 보기' : '재검이 남은 최근 운영 검사 보기',
+            name: trial ? '재검이 남은 최근 비운영 검사 보기' : '재검이 남은 최근 운영 검사 보기',
             exact: true,
           });
           await expect(link).toBeVisible();
@@ -509,14 +509,23 @@ test('미검률과 표본을 함께 바꾸다 충돌하면 두 기준 모두 그
     await quality.audit.fill('90');
     await quality.save.click();
     await expect(quality.card).toContainText('저장했습니다: 표본 확인 비율.');
-    await admin.miss.fill('10');
+    // 기본값 5%보다 느슨한 목표는 입력에서 막히므로 더 엄격한 2%로 충돌을 만든다.
+    await admin.miss.fill('2');
     await admin.audit.fill('20');
-    const blocked = page.waitForResponse((r) => r.status() === 409 && r.url().includes(path));
+    await expect(admin.save).toBeEnabled();
+    const blocked = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().endsWith('/api/v2' + path),
+    );
     await admin.save.click();
-    await blocked;
+    const response = await blocked;
+    expect(response.status()).toBe(409);
+    expect(response.request().postDataJSON()).toMatchObject({
+      missRateTarget: 0.02,
+      fieldSettings: { fieldAuditPercent: 20, expected: { fieldAuditPercent: 5 } },
+    });
     expect((await send(page, path)).value.missRateTarget).toBe(0.05);
     expect((await send(page, path + '/review/field-settings')).value.fieldAuditPercent).toBe(90);
-    await expect(admin.miss).toHaveValue('10');
+    await expect(admin.miss).toHaveValue('2');
     await expect(admin.audit).toHaveValue('20');
     await expect(admin.save).toBeDisabled();
     const refresh = admin.card.getByRole('button', { name: '입력을 지우고 현재 기준 불러오기' });
@@ -525,7 +534,7 @@ test('미검률과 표본을 함께 바꾸다 충돌하면 두 기준 모두 그
     await expect(admin.card).toContainText(
       '현재 기준을 불러오지 못했습니다. 입력은 그대로 남아 있습니다.',
     );
-    await expect(admin.miss).toHaveValue('10');
+    await expect(admin.miss).toHaveValue('2');
     await expect(admin.audit).toHaveValue('20');
     await expect(admin.save).toBeDisabled();
     await refresh.click();

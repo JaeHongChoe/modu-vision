@@ -1,8 +1,8 @@
-import { Fragment, useId, useRef, useState } from 'react';
+import { Fragment, useId, useRef, useState, type ReactNode } from 'react';
 import { registrationHelps } from '../domain/denseReading';
 import { candidateTitle } from '../domain/training';
 import { trainingRunNumber } from '../domain/modelNames';
-import { usePretrainedNeedsText } from './PretrainedPath';
+import { usePretrainedNeedsText, usePretrainedOnServer } from './PretrainedPath';
 import { inspectionNeedsPretrained } from '../messages.weak';
 import { Link, useNavigate } from 'react-router-dom';
 import { common, train, training, result } from '../messages';
@@ -26,6 +26,7 @@ import { result2 } from '../messages.result2';
 import { usePersonName } from '../screens/TeamSession';
 import { Card } from './Card';
 import { pretrainedPath as P } from '../messages.adminSetup';
+import { pretrainedOnServer as onServer } from '../messages.smallrows';
 import { Fold } from './Fold';
 import { SavedEvaluation } from '../screens/result/DeletedModel';
 import { TrainingPages } from './TrainingPages';
@@ -201,8 +202,10 @@ export function DeviceProblemNote({
 /** 사전 학습 파일 없이 처음부터 학습하는 검출·영역 분할: 그 사실과 관리자의 다음 할 일 */
 export function PretrainedMissingNote({
   reason,
+  children,
 }: {
   reason: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled';
+  children?: ReactNode;
 }) {
   const admin = useCanAdminister();
   const advice = usePretrainedNeedsText(inspectionNeedsPretrained, reason);
@@ -219,6 +222,7 @@ export function PretrainedMissingNote({
           </Link>
         </div>
       )}
+      {children}
     </div>
   );
 }
@@ -230,13 +234,23 @@ export function LocationNotice({ counts }: { counts?: { label: string; count: nu
   const short = counts?.filter((item) => item.count < LOCATION_PHOTOS_PER_KIND) ?? [];
   const shortKinds = short.length;
   const shortLine = short.map(({ label, count }) => S.location.count(label, count)).join(' · ');
+  const file = usePretrainedOnServer('detection');
+  const lacksFile = file !== null && file !== 'approved';
   return (
     <div className="warn info location-notice" role="note">
       <b>{S.location.title}</b>
       <dl className="notice-figures">
-        <div>
+        <div className={lacksFile ? 'is-short' : undefined}>
           <dt>{L.figurePretrained}</dt>
-          <dd>{L.figurePretrainedValue}</dd>
+          <dd>
+            {L.figurePretrainedValue}
+            {/* 모자란 상태의 span에는 `.notice-figures .is-short`가 색을 준다 */}
+            {file === 'approved' ? (
+              <div className="small">{onServer.state.approved}</div>
+            ) : (
+              file && <span className="small">{onServer.state[file]}</span>
+            )}
+          </dd>
         </div>
         <div className={shortKinds ? 'is-short' : undefined}>
           <dt>{L.figurePhotos}</dt>

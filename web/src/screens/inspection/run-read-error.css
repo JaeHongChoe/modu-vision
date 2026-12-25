@@ -1,0 +1,65 @@
+/* 읽어 둔 화면 위의 안내. 링크로 연 사진에서는 사진 위에 한 줄을 차지하고 아무것도 가리지 않는다.
+   그 줄의 높이는 어떤 문장이 놓여도 두 줄로 같다. 더 긴 문장은 줄 안에서 스크롤한다. */
+.run-read-notice {
+  margin-bottom: var(--s-3);
+}
+.run-read-notice > [role='alert'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-1) var(--s-1) var(--s-1) var(--s-3);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-wrap: balance;
+  color: var(--review);
+  background: var(--review-bg);
+  border: 1px solid var(--review);
+  border-radius: var(--r-sm);
+}
+.run-read-notice .btn {
+  flex: none;
+}
+.run-read-notice.own-line {
+  --lines: 2;
+  display: flex;
+  height: calc(var(--lines) * 1.4 * var(--fs-sm) + 2 * var(--s-1) + 2px);
+}
+.run-read-notice.own-line > [role='alert'] {
+  flex: 1;
+  min-width: 0;
+}
+.run-read-notice.own-line > [role='alert'] > span {
+  max-height: 100%;
+  overflow-y: auto;
+}
+.run-read-notice.own-line > p {
+  align-self: center;
+  margin: 0;
+  padding-inline: calc(var(--s-3) + 1px);
+}
+@media (max-width: 760px) {
+  .run-read-notice.own-line {
+    --lines: 4;
+  }
+}
+/* 운영 탭의 빈 오른쪽. 높이가 0이라 아래 내용을 밀지 않고, 탭과 내용 사이의 간격을 한 번 더 두지 않는다. */
+.run-read-notice.in-tabs {
+  position: sticky;
+  z-index: 3;
+  height: 0;
+  /* 고정된 탭(51px)과 그 아래 간격 */
+  top: calc(var(--top-h, var(--header-h)) + 51px + var(--s-5));
+  margin-bottom: calc(-1 * var(--s-5));
+}
+.run-read-notice.in-tabs > div {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--s-5) + var(--s-1));
+  max-width: min(640px, 100% - 260px);
+}
+@media (max-width: 760px) {
+  .run-read-notice.in-tabs > div {
+    max-width: 100%;
+  }
+}

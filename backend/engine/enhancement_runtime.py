@@ -6,14 +6,16 @@ from PIL import Image, ImageOps
 
 from . import enhancement_portable
 from .enhancement_assets import sha256
+from .model_files import failed
 
 LEARNED = {"realesrnet", "restoration"}
 
 
 class Processor:
-    def __init__(self, recipe, graph=None):
+    def __init__(self, recipe, graph=None, *, display=False):
         self.recipe = recipe
         self.graph = graph
+        self.display = display
 
     @cached_property
     def session(self):
@@ -28,6 +30,8 @@ class Processor:
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
+        if self.display:
+            return ort.InferenceSession(str(self.graph), options, providers=["CPUExecutionProvider"])
         return session(self.graph, options)
 
     def __call__(self, image):
@@ -39,3 +43,21 @@ class Processor:
 def for_model(root, meta):
     recipe = meta.get("enhancement")
     return Processor(recipe, root / "enhancement.onnx") if recipe else None
+
+
+def from_files(files, meta):
+    """``for_model`` for a model whose bytes are held: the session is open when this returns."""
+    recipe = meta.get("enhancement")
+    if not recipe:
+        return None
+    processor = Processor(recipe, files.root / "enhancement.onnx")
+    if recipe["method"] not in LEARNED:
+        processor.session = None
+    elif files.digests.get("enhancement.onnx") != recipe.get("graphSha256"):
+        processor.session = failed(ValueError("화질 개선 모델 파일이 학습 때와 다릅니다."))
+    else:
+        import onnxruntime as ort
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        processor.session = files.session("enhancement.onnx", options)
+    return processor

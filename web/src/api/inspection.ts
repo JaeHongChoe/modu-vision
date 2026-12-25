@@ -1,13 +1,17 @@
 import type { AnomalyThresholds } from './anomaly';
 import type {
   AppliedInspectionRegion,
+  DuplicateFrames,
+  InspectionInput,
   InspectionModelSwitch,
   PassCriterion,
   RegionReview,
+  ReplacedPhotos,
+  SettlementState,
 } from './generated';
 import type { Reading } from './reading';
 
-export type { RegionReview };
+export type { RegionReview, SettlementState };
 
 /** 폴더 검사 화면 계약. 서버 계약은 docs/rebuild/api-v2.md "확인하고 쓰기 · 검사 레시피". */
 
@@ -21,7 +25,7 @@ export type InspectionState =
   | 'failed'
   | 'needs_review';
 export type InspectionVerdict = 'OK' | 'NG' | 'REVIEW';
-/** inspection: 합격/불합격/재검, sorting: 종류 분류(정상 이름표가 없는 분류기) */
+/** inspection: 합격/불합격/재검, sorting: 종류 분류(양품 이름표가 없는 분류기) */
 export type InspectionMode = 'inspection' | 'sorting';
 
 /** 접수 시점에 고정된 판정 기준 (이전 검사에서 기록되지 않은 값은 null) */
@@ -75,9 +79,13 @@ export interface InspectionRun {
   counts: Record<string, number>;
   /** 종류 분류의 counts.NG 중 처리 불가 사유를 남기고 불합격으로 마감한 사진 */
   closedFailureCount?: number | null;
-  /** 사람이 아직 확정하지 않은 재검 수 */
+  /** 사람을 기다리는 재검 수: 아직 판정하지 않은 사진과 두 번째 사람이 확인하지 않은 합격 */
   reviewCount: number;
-  /** 합계가 그대로여도 다른 사람이 확인한 사진이 있으면 달라지는 검사별 판정 기록 번호 */
+  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
+  unconfirmedPassCount?: number | null;
+  /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
+  handledCount?: number;
+  /** 합계가 그대로여도 다른 사람이 확인하거나 처리 완료로 닫은 기록이 있으면 달라지는 검사별 변경 번호 */
   decisionVersion?: number;
   /** 검사 상세에서 같은 판정에 두 번째 확인이 추가되면 달라지는 이력 번호 */
   secondCheckVersion?: number | null;
@@ -94,6 +102,8 @@ export interface InspectionRun {
   createdAt: string | null;
   /** 서버에 등록된 입력 폴더 이름. 사진을 올린 검사는 null */
   folder: string | null;
+  /** 이 검사를 시작한 입력 폴더 등록에 딸린 복사 폴더의 지금 이름. 서버가 등록 번호로 찾으며, 알 수 없으면 null */
+  ownOutput?: string | null;
   /** 올린 사진 수. 폴더 검사는 null */
   uploadedCount: number | null;
   /** 확정·되돌리기를 보낼 때 함께 보낸다. 검사 기준이 바뀌면 달라진다. */
@@ -104,12 +114,15 @@ export interface InspectionRun {
   watch?: WatchSettings | null;
   modelSwitches?: InspectionModelSwitch[] | null;
   stopReason?: string | null;
-  /** 시험 검사: 운영 모델이 아닌 모델로 한 일회 검사. 결과는 현장 근거가 되지 않는다. */
+  /** 비운영 검사: 운영 모델이 아닌 모델로 한 일회 검사. 결과는 현장 근거가 되지 않는다. */
   trial?: boolean;
   /** 감시: 안정화·재시도·추론을 기다리는 파일 수 */
   queueLength?: number;
   /** 완료 표시 전이라 위 대기열에 들어가지 않은 파일 수. 폴더를 다 읽지 못한 때는 알 수 없다. */
   waitingForMarker?: number | null;
+  duplicateFrames?: DuplicateFrames | null;
+  /** 검사하기 전에 같은 이름의 새 사진으로 바뀐 사진. 재검과 처리한 수에도 들어 있지만 검사한 것은 아니다. */
+  replacedPhotos?: ReplacedPhotos | null;
   /** 진행 중인 검사의 처리 속도와 남은 시간 (서버가 잰 값, backend/api/v2/progress_estimate.py) */
   pace?: InspectionPace | null;
   /** 판정 근거가 달라졌거나 더는 유효하지 않아 사람이 다시 봐야 하는 사진 수 */
@@ -151,8 +164,12 @@ export interface WatchSettings {
 
 export interface InspectionFolders {
   input: string[];
+  /** 입력 폴더마다 경로(관리자에게만), 열 수 있는지, 학습 사진을 가져온 폴더인지. 이전 서버에는 없다. */
+  inputs?: InspectionInput[];
   output: string[];
   outputNames?: Record<string, string>;
+  /** 지금 사본을 넣지 않는 판정별 복사 폴더와 까닭. 모두 넣을 수 있으면 서버가 보내지 않는다. */
+  outputHolds?: Record<string, 'no_answer' | 'unconfirmed' | 'missing' | 'other'>;
 }
 
 /** 결과 확인·검사 시작·패키지에서 사용자가 확인한 모델과 프로젝트 설정. */
@@ -204,7 +221,7 @@ export interface CarriedDecision {
 
 /** 검사한 사진 한 장 (서버 행). 모르는 필드는 비어 있다. */
 export interface InspectionRow extends AnomalyThresholds {
-  /** 감시 중 기준이 바뀌어도 이 사진에 실제로 적용한 모델과 정상 이름표입니다. */
+  /** 감시 중 기준이 바뀌어도 이 사진에 실제로 적용한 모델과 양품 이름표입니다. */
   modelId?: string | null;
   appliedNormalLabel?: string | null;
   heldModelGood?: boolean;
@@ -237,14 +254,55 @@ export interface InspectionRow extends AnomalyThresholds {
   boxes?: InspectionBox[];
   regions?: InspectionBox[];
   heatmapUrl?: string | null;
+  /** 분류: 모델이 본 곳을 묻는 주소 (열 때만 계산한다. 판정·점수·순서와 무관) */
+  explanationUrl?: string | null;
   /** 영역 분할의 예측 마스크 PNG */
   overlayUrl?: string | null;
   /** 이 사진의 확정 기록 번호. 확정·되돌리기를 보낼 때 그대로 보낸다 (성공하면 1 늘어난다). */
   decisionRevision: number;
   /** 두 사람의 판정이 갈려 바로 전 확정이 풀린 재검에만 해당합니다. */
   returnedForDisagreement?: boolean;
+  /**
+   * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
+   * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
+   * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
+   * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때 온다. 그 밖의 재검토에는 없다.
+   */
+  returnedFor?:
+    | 'source_decision_changed'
+    | 'conflicting_decisions'
+    | 'source_decision_waiting'
+    | 'carried_pass_ended'
+    | 'decision_undone'
+    | 'legacy_history'
+    | 'record_behind'
+    | 'settlement_open'
+    | 'region_defect'
+    | 'deleted_inspection_reject'
+    | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
+  /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
+  secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
+  /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
+  settledPassAsks?: boolean;
+  /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
+  handoutStop?: { code: string; message: string } | null;
+  /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */
+  recordedVerdict?: string | null;
+  /**
+   * 요청한 사람이 이 확정을 되돌리면 남는 기록. undo는 자기 확정을 되돌린 기록이고, disagreement는 다른
+   * 사람의 확정에 대한 다른 의견이다 (되돌리지 않으며 사진은 재검 대기가 된다). 확정이 없거나 이전 서버면 비어 있다.
+   */
+  undoRecords?: 'undo' | 'disagreement' | null;
+  /**
+   * 사진이 기다리는 이견: 효력이 남아 있는 판정(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
+   * 사람의 확정을 되돌리려 해 기록된 이견이면 없다). 담당자가 이견 정리로 남길 판정과 사유를 기록한다.
+   */
+  disputedDecision?: string | null;
+  disputedOpinion?: string | null;
+  /** 담당자와 관리자에게만: 정리할 이견이 있는지와 마지막 이견 정리. 이견도 정리도 없으면 없다. */
+  settlement?: SettlementState | null;
   /** 서버가 줄인 사진 (긴 변 256 px) */
   thumbnailUrl?: string;
   /** 크게 볼 사진 (긴 변 2048 px, 원본 그대로) */
@@ -254,6 +312,10 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 사진을 보지 않고 부품을 직접 확인해 합격으로 확정한 기록 (외부 요청만 보낸다) */
+  partCheck?: { by?: string | null; at?: string | null; note: string } | null;
+  /** 사진 없이 남은 기록을 닫은 내용. 판정이 아니며 어떤 비율에도 들어가지 않는다. */
+  handled?: { note: string; by: string; at: string } | null;
   /** 이전 검사의 판정을 근거가 같아 이어받았다면 그 검사의 번호. 직접 판정이면 null */
   decisionSourceRun?: string | null;
   decisionSourcePhotoId?: number | null;
@@ -305,6 +367,11 @@ export interface DecisionGuard {
   policyRevision: string;
   closureReason?: string;
   override?: boolean;
+  /**
+   * 확정을 누른 순간까지 사진이 화면에 다 그려져 보인 시간(ms). 화면이 재서 넣고, 서버가 확정과 같은 기록에
+   * 남긴다. 없으면 잰 값이 없는 확정으로 센다 (API·도우미·이전 화면).
+   */
+  visibleMs?: number;
 }
 
 export interface InspectionRowPage {
@@ -324,7 +391,8 @@ export interface InspectionRowQuery {
   awaitingSecond?: boolean;
   /** 두 사람 확인 대기에서 이 사진 번호 바로 앞까지 읽습니다. */
   before?: number;
-  verdict?: InspectionVerdict;
+  /** HANDLED는 current와 함께 쓴다: 처리 완료로 닫은 기록은 어느 판정의 현재 목록에도 없다. */
+  verdict?: InspectionVerdict | 'HANDLED';
   /** 사람이 내린 확정과 재검토 여부까지 반영한 현재 판정으로 거른다. 기본값은 기계의 원래 판정이다. */
   current?: boolean;
   /** defect: 점수가 없는 사진(사람이 꼭 봐야 함) → defectScore 큰 순 → 번호 순. 기본은 번호 순 */
@@ -339,6 +407,8 @@ export interface InspectionCopy {
   snapshot: string;
   /** 하위 폴더(합격·불합격·재검 또는 종류)마다 복사한 사진 수 */
   copied?: Record<string, number>;
+  /** 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수 */
+  regionHeld?: number;
 }
 
 export const isActiveRun = (s: InspectionState): boolean =>
@@ -350,3 +420,9 @@ export const isInterruptedWatch = (run: InspectionRun): boolean =>
 
 export const isOpenRun = (run: InspectionRun): boolean =>
   isActiveRun(run.state) || isInterruptedWatch(run);
+
+/** 사진이 보인 시간(ms)을 서버가 받는 정수로. 잰 값이 없으면 보내지 않는다 (잰 값이 없는 확정으로 센다). */
+export const shownFor = (ms: number | undefined) =>
+  typeof ms === 'number' && Number.isFinite(ms) && ms >= 0
+    ? Math.min(Math.floor(ms), 86_400_000)
+    : undefined;

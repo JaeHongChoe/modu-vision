@@ -5,7 +5,7 @@ import { keys } from './hooks';
 import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
-import type { ProjectSummary } from './types';
+import { ApiError, type ProjectSummary } from './types';
 import { overview } from '../messages.operation';
 import { reviewQueue } from '../domain/inspection';
 import { fieldNotice, type FieldNotice } from '../domain/fieldNotice';
@@ -39,6 +39,12 @@ export interface HomeState {
   /** 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). 근거가 없는 프로젝트·이전 서버는 없다 */
   held: Map<string, boolean>;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
+  /** 판정별 복사 폴더가 확인되지 않아 사본이 기다리는 프로젝트 (담당자와 관리자에게만) */
+  copyHolds: {
+    projectId: string;
+    name: string;
+    reason: NonNullable<HomeProject['copyFolderHold']>;
+  }[];
   passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
   passReasons: Map<string, string>;
   /** 프로젝트별 마지막 현장 알림 (요약의 latestFieldNotice)과 그 프로젝트를 관리하는가 */
@@ -46,10 +52,13 @@ export interface HomeState {
   /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
   trainingDevice: TrainingDeviceState | null;
   storageWarning?: HomeOverview['storageWarning'];
+  /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트 (서버 요약이 있을 때만) */
+  stoppedProjects?: HomeOverview['stoppedProjects'];
   /** 서버 요약을 읽었다 (held에 없는 프로젝트는 보류가 아니다) */
   summarized: boolean;
   loading: boolean;
   failed: boolean;
+  unreachable: boolean;
   retry: () => void;
 }
 
@@ -63,9 +72,12 @@ function useHomeSummary() {
   const site = useApi().site;
   return useQuery({
     queryKey: ['home'],
-    queryFn: () => (site?.getHome as NonNullable<NonNullable<typeof site>['getHome']>)(),
+    queryFn: ({ signal }) => site!.getHome!(signal),
     enabled: Boolean(site?.getHome),
     staleTime: 0,
+    // 브라우저가 오프라인이어도 구내 서버와 실제로 통신할 수 있는지 확인한다.
+    // 조회를 일시 중지하면 마지막으로 본 자동 합격 표시가 그대로 남는다.
+    networkMode: 'always',
     refetchInterval: 15_000,
     refetchOnWindowFocus: true,
   });
@@ -129,6 +141,17 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const current = summary.isFetchedAfterMount && summary.isSuccess ? summary.data : undefined;
   useProjectChanges(current, summary.dataUpdatedAt);
   const fallback = !site?.getHome;
+  const refresh = summary.refetch;
+  useEffect(() => {
+    if (fallback) return;
+    const check = () => void refresh({ cancelRefetch: false });
+    window.addEventListener('offline', check);
+    window.addEventListener('online', check);
+    return () => {
+      window.removeEventListener('offline', check);
+      window.removeEventListener('online', check);
+    };
+  }, [fallback, refresh]);
   const targets =
     fallback && caps.inspection
       ? (projects ?? [])
@@ -153,6 +176,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const passReasons: HomeState['passReasons'] = new Map();
   const held: HomeState['held'] = new Map();
   const rejectStops: HomeState['rejectStops'] = [];
+  const copyHolds: HomeState['copyHolds'] = [];
   const notices: HomeState['notices'] = [];
   if (!fallback) {
     // 다른 사람이 판정을 마쳤을 수 있습니다. 오늘로 돌아온 뒤 받은 요약만 작업 단추로 씁니다.
@@ -179,6 +203,12 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       if (typeof item.automaticPassHeld === 'boolean')
         held.set(item.projectId, item.automaticPassHeld);
       if (item.automaticRejectHeld) rejectStops.push(item);
+      if (item.copyFolderHold)
+        copyHolds.push({
+          projectId: item.projectId,
+          name: item.name,
+          reason: item.copyFolderHold,
+        });
       const notice = fieldNotice(item.latestFieldNotice);
       if (notice)
         notices.push({
@@ -206,15 +236,18 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       next,
       held,
       rejectStops,
+      copyHolds,
       passAuthority,
       passReasons,
       notices,
       trainingDevice: current?.trainingDevice ?? null,
       storageWarning: current?.storageWarning,
+      stoppedProjects: current?.stoppedProjects,
       summarized: Boolean(current),
       loading: !summary.isFetchedAfterMount || summary.isPending,
       failed: summary.isFetchedAfterMount && summary.isError,
-      retry: () => void summary.refetch(),
+      unreachable: summary.error instanceof ApiError && summary.error.code === 'unreachable',
+      retry: () => void summary.refetch({ cancelRefetch: false }),
     };
   }
   targets.forEach((project, i) => {
@@ -238,6 +271,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     next,
     held,
     rejectStops,
+    copyHolds,
     passAuthority,
     passReasons,
     notices,
@@ -245,6 +279,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     summarized: false,
     loading: results.some((r) => !r.isFetchedAfterMount || r.isPending),
     failed: results.some((r) => r.isFetchedAfterMount && r.isError),
+    unreachable: false,
     retry: () => {
       for (const result of results) if (result.isError) void result.refetch();
     },

@@ -1,4 +1,5 @@
 import { assistantLocal as L } from '../messages.assistantLocal';
+import { projectFieldChange } from './settingsApproval';
 import type { ApprovalItem } from './timeline';
 
 const copy = L.project;
@@ -26,7 +27,7 @@ function value(key: string, v: unknown, next: boolean) {
       const miss = key === 'missRateTarget';
       if (v === null && next) return copy.reset(percent.format(miss ? 0.05 : 0.1));
       if (typeof v !== 'number' || !Number.isFinite(v)) return null;
-      if (v < (miss ? 0.001 : 0) || v > (miss ? 0.5 : 1)) return null;
+      if (v < (miss ? 0.001 : 0) || v > (miss ? 0.05 : 1)) return null;
       return percent.format(v);
     }
     default:
@@ -40,6 +41,13 @@ export function projectChanges(target: ApprovalItem['target']) {
   if (!id || !projectName || !previousProject || typeof previousProject !== 'object') return null;
   const rows: string[] = [];
   for (const [key, proposed] of Object.entries(changes)) {
+    if (key === 'fieldSettings') {
+      const fields = projectFieldChange(previousProject[key], proposed);
+      if (!fields || (!('targetReviewShare' in changes) && !('missRateTarget' in changes)))
+        return null;
+      rows.push(...fields);
+      continue;
+    }
     if (!Object.hasOwn(copy.fields, key) || !Object.hasOwn(previousProject, key)) return null;
     const current = previousProject[key];
     if (key === 'name' && current !== projectName) return null;
