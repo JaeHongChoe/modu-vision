@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from backend.tests.test_api_v2 import create, server, state_of, wait
+from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 from backend.engine.getitune_detection import Detector, MAX_BOXES
 
 
@@ -168,7 +169,7 @@ def test_gpu_input_uses_training_box_scale():
     assert detection_input_size(train, "cuda:0") == 416
 
 
-def test_detection_exports_recall_checkpoint_and_limited_evaluation(tmp_path):
+def test_detection_exports_recall_checkpoint_and_limited_evaluation(unlearned_is_kept, tmp_path):  # noqa: F811
     import os
     import pytest
     from backend.tests.test_getitune_journey import live_daemon

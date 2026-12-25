@@ -18,6 +18,7 @@ from backend.tests.test_api_v2 import (
     png,
     wait as wait_job,
 )
+from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 from backend.tests.test_team_assistant import BASE, session, wait
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -291,7 +292,7 @@ def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path_fact
     assert "형식 규칙을 위반해 불합격" in view["events"][-1]["text"]
 
 
-def test_draft_boxes_wait_for_human_then_train(product_session, monkeypatch):
+def test_draft_boxes_wait_for_human_then_train(product_session, unlearned_is_kept, monkeypatch):  # noqa: F811
     from backend.api.v2 import detection, prelabel, routes, store
 
     session = product_session
