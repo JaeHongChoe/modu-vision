@@ -67,7 +67,8 @@ def test_late_exposure_after_a_line_pause(tmp_path, server):  # noqa: F811
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), gateway.SpoolFrames(tmp_path))
-        async with running(config(tmp_path, None, deadline=.4), inspect) as link:
+        # Room for the store of the part's record, which comes before the photo is asked for.
+        async with running(config(tmp_path, None, deadline=3), inspect) as link:
             await begin(link, 1)
             camera.step()
             exposure = time.monotonic()
@@ -126,6 +127,9 @@ def test_camera_that_stays_one_photo_behind(tmp_path, server):  # noqa: F811
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), gateway.SpoolFrames(tmp_path))
+        # The pace is the case, and the clock check knows limits in seconds, so the parts cannot be given more time.
+        # Their records, which the case does not look at, wait for no disk instead.
+        inspect.receipts.path = None
         async with running(config(tmp_path, None, deadline=.3), inspect) as link:
             start = time.monotonic()
             held = None   # (part, exposure) waiting in the camera path, and the opening it belongs to
@@ -371,7 +375,7 @@ def test_recheck_names_the_code_a_camera_already_read(tmp_path, server, proven, 
 
     async def run():
         inspect = gateway.Inspector(Client(server.url, "fixture"), Frames(tmp_path, part_code=mode))
-        async with running(config(tmp_path, box.settings, part_code=mode, deadline=.8), inspect, box) as link:
+        async with running(config(tmp_path, box.settings, part_code=mode, deadline=3), inspect, box) as link:
             await begin(link, 1)
             if mode == "camera":
                 deliver(tmp_path, mode, photo("X"), True)

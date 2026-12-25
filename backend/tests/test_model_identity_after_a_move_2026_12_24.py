@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import tarfile
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,8 +58,15 @@ def installation(tmp_path_factory):
         state["activeModelId"] = model
     # The bytes, not a copy of the folder: the records inside name this place.
     kept = root.parent / "kept.tar"
-    with tarfile.open(kept, "w") as tar:
-        tar.add(root, arcname=".")
+    for attempt in range(10):
+        try:
+            with tarfile.open(kept, "w") as tar:
+                tar.add(root, arcname=".")
+            break
+        except FileNotFoundError:   # the closed server's threads still end a transaction, and its journal goes
+            if attempt == 9:
+                raise
+            time.sleep(.2)
     shutil.rmtree(root)
     return root, kept, pid, model
 

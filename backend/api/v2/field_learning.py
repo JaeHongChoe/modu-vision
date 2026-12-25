@@ -713,10 +713,8 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     d,photo,file=record(project, body.decisionId, body.decisionRevision,
                         require_revision=bool(getattr(request.state, "team_actor", None)))
     blind, read = getattr(request.state, "blind_reader", None), (d, photo)
-    if decision_records.hidden_review(d, store.metadata(project)[0], blind):
-        # Sent like a photo nobody decided: it is proposed by its current verdict, and by nobody's opinion.
-        photo = dict(photo, decision=None, reviewer=None, reviewedAt=None,
-                     verdict="NG" if photo["decision"] == "NG" else "REVIEW")
+    if hidden := decision_records.hidden_review(d, store.metadata(project)[0], blind):
+        photo = dict(photo, decision=None, reviewer=None, reviewedAt=None)   # sent like a photo nobody decided
         d = dict(d, humanVerdict=None)
     _require_second_person(d, photo, store.metadata(project)[0])
     if inspection.failed(photo) or _closed(d, photo):
@@ -725,11 +723,14 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
     if not body.flagged and not (photo.get("reviewer") and photo.get("verdict") in ("NG","REVIEW")):
         raise ApiV2Error(409, "human_review_required",
                          "검사에서 불합격이나 재검으로 분류한 뒤 사람이 판정한 사진만 바로 보낼 수 있습니다. 그 밖의 사진은 검토 대상으로 표시하십시오.")
-    proposed=_proposed(photo)
+    stored, seen = read
     actor=inspection.actor(request)
     run = "line" if d["source"] == "api" else file.parent.name
-    event=dict(run=run,decisionId=d["decisionId"],decision=proposed,**_origin(d,photo),
-               reviewer=photo.get("reviewer"),reviewedAt=photo.get("reviewedAt"),sentBy=actor,flagged=body.flagged)
+    event=dict(run=run,decisionId=d["decisionId"],decision=_proposed(seen),**_origin(stored,seen),
+               reviewer=seen.get("reviewer"),reviewedAt=seen.get("reviewedAt"),sentBy=actor,flagged=body.flagged)
+    if hidden:
+        event = _undecided(event, stored)
+    proposed = event["decision"]
     part = _part(d)
     pixels = _picture(file)
     looked_up = _looked_up(project, {d["photoHash"]})
@@ -781,22 +782,52 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
             history = item["events"]
             records = _legacy_records(project, history)
             return dict(photoId=pid, proposedLabel=proposed, pendingReview=pending,
-                        provenance=[_restore(e, records) for e in _withheld(project, history, state, blind)])
+                        provenance=_withheld(project, [_restore(e, records) for e in history], state, blind))
+
+
+def _undecided(event, row):
+    """THE ONE SOURCE of what a proposal of a photo says to who must not know that its decision waits (``row``: its record,
+    None when nobody can read it): the current verdict, and nobody's opinion. Without one it could only be sent flagged."""
+    rejected, model = event["decision"] == "NG", event.get("modelDecision")
+    if not rejected and model == "NG" and (row or {}).get("modelVerdict") == "NG":
+        model = None   # the photo reads re-check now, and only a person can have changed the model's reject
+    return dict(event, decision="NG" if rejected else "REVIEW", modelDecision="NG" if rejected else model,
+                reviewer=None, reviewedAt=None, flagged=True)
+
+
+def _tells(event, row):
+    """Is this proposal the decision that waits on its record? One of an earlier decision says nothing about it. Of a
+    record that nobody can read, every proposal that names a person may be."""
+    if row is None or not event.get("reviewer"):
+        return bool(event.get("reviewer"))
+    if row.get("source") == "api":
+        check = row.get("lineSecondCheck") or {}
+        waiting = check.get("first"), check.get("at")
+    else:
+        entry = decision_records.checked_entry(row.get("overrideHistory") or []) or {}
+        waiting = entry.get("actor"), entry.get("at")
+    return (event["reviewer"], event.get("reviewedAt")) == waiting
 
 
 def _withheld(project, events, state, blind):
-    """An earlier proposal of the same photo names who decided it: not to somebody who can still give the second
-    opinion on that decision."""
+    """The proposals of a photo as they would read if the opinion that waits for this reader had not been given (R273)."""
     if not blind:
         return events
     with decision_records.connection(store.v2_dir(project)) as db:
         read = decision_records.record_recovery.readable    # a record nobody can read may be one that waits
-        hidden = {did for did, body in db.execute(
+        rows = {did: read(body) for did, body in db.execute(
             "select id,body from mes.decisions where id in (select value from json_each(?))",
-            (json.dumps([event["decisionId"] for event in events]),))
-            if (record := read(body)) is None or decision_records.hidden_review(record, state, blind)}
-    return [dict(event, reviewer=None, reviewedAt=None, decision=None) if event["decisionId"] in hidden else event
-            for event in events]
+            (json.dumps([event["decisionId"] for event in events]),))}
+    told = []
+    for event in events:
+        did = event["decisionId"]
+        row = rows.get(did)
+        if did in rows and (row is None or decision_records.hidden_review(row, state, blind)) and _tells(event, row):
+            event = _undecided(event, row)
+        # Sent again without a change it is no new proposal (``send_candidate``): so it is here, once two read alike.
+        if not told or {**event, "sentAt": None} != {**told[-1], "sentAt": None}:
+            told.append(event)
+    return told
 
 
 def _counts():
