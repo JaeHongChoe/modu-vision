@@ -43,6 +43,7 @@ export interface MissedFigure {
 export function DecisionStrip({
   project,
   verdict,
+  holdReason,
   missed,
   errorsLink,
   reviewFallback,
@@ -53,6 +54,8 @@ export function DecisionStrip({
 }: {
   project: Project;
   verdict: DecisionVerdict;
+  /** 화면이 이미 아는 보류의 까닭. 예상량이 아직 오지 않았거나 받지 못해도 다른 까닭을 말하지 않는다 */
+  holdReason?: string | null;
   missed: MissedFigure | null;
   errorsLink?: string;
   /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델: 이유를 불량을 찾는 비율이 아니라 그 사실로 말한다 */
@@ -155,7 +158,8 @@ export function DecisionStrip({
                         ? D.verdictWhyNoDefects
                         : hasErrors && verdict === 'ready'
                           ? classReview.reviewed
-                          : verdict === 'held' && neverOpens(forecast?.holdReason)
+                          : verdict === 'held' &&
+                              neverOpens(forecast ? forecast.holdReason : holdReason)
                             ? D.verdictWhyNeverOpens
                             : D.verdictWhy[verdict]}
           </span>

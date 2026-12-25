@@ -207,6 +207,14 @@ async function heldBy(page: Page, id: string, model: string, reason: string) {
   const strip = page.getByTestId('decision-strip');
   await expect(strip).toContainText(result2.decision.verdictWhyNeverOpens, { timeout: 120_000 });
   await atBothSizes(page, `held-${reason}`, strip);
+  // 예상량을 받지 못해도 첫 카드가 근거가 모자란다고 말하지 않는다: 답은 하나다 (S478).
+  const forecastUrl = '**/routing-forecast*';
+  await page.route(forecastUrl, (route) => route.fulfill({ status: 503, body: '{}' }));
+  await page.reload();
+  await expect(strip).toContainText(result2.decision.verdictWhyNeverOpens, { timeout: 120_000 });
+  await expect(strip).not.toContainText(result2.decision.verdictWhy.held);
+  await page.unroute(forecastUrl);
+  await page.reload();
   const main = page.locator('#main');
   await expect(main).toContainText(evidence.summary.held[reason]!);
   await expect(main.getByRole('button', { name: '불량 사진 추가' })).toHaveCount(0);
