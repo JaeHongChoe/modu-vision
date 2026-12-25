@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { join, resolve } from 'node:path';
 import { firstLogin, limitedHome, newUser, projectHeader } from '../src/messages.team';
 
 // 팀을 시작하는 길: 사용자를 추가하면서 프로젝트 역할을 정하고, 처음 로그인한 사람은 방금 입력한
@@ -354,6 +356,16 @@ async function accessFixture(page: Page) {
   const setRole = async (role: string | null) => {
     expect((await send(page, base + '/assignment', 'PUT', { userId, role })).status).toBe(200);
   };
+  /** 이전 버전이 저장한 소유자의 개별 역할. 지금의 경로는 거절하므로 저장된 모양 그대로 쓴다. */
+  const leaveRole = (role: string) =>
+    execFileSync(
+      process.env.MV_TEAM_PYTHON!,
+      [
+        ...['-m', 'web.e2e-team.owner_role_fixture'],
+        ...[join(process.env.MV_TEAM_DATA!, 'projects'), id, userId, role, 'admin'],
+      ],
+      { cwd: resolve('..'), env: { ...process.env, CUDA_VISIBLE_DEVICES: '' } },
+    );
   const memberRole = async () =>
     (await snapshot()).users.find((u: { userId: string }) => u.userId === userId).role;
   return {
@@ -364,6 +376,7 @@ async function accessFixture(page: Page) {
     base,
     snapshot,
     setRole,
+    leaveRole,
     memberRole,
   };
 }
@@ -455,9 +468,14 @@ test('소유권 이전 대화상자를 연 뒤 권한이 바뀌면 이전을 중
 test('개별 역할이 있는 프로젝트 소유자의 권한을 표시하고 관리자 확인 후에만 담당자로 되돌린다', async ({
   page,
 }) => {
-  const { url, base, name, username, userId, memberRole, setRole } = await accessFixture(page);
+  test.skip(!process.env.MV_TEAM_DATA, 'Writes what an earlier version stored; needs the server data.');
+  const { url, base, name, username, userId, memberRole, leaveRole } = await accessFixture(page);
   expect((await send(page, base + '/owner', 'PUT', { userId })).status).toBe(200);
-  await setRole('inspector');
+  const refused = await send(page, base + '/assignment', 'PUT', { userId, role: 'inspector' });
+  expect([refused.status, refused.value.code]).toEqual([409, 'owner_role']);
+  expect(await memberRole()).toBe('manager');
+  leaveRole('inspector');
+  expect(await memberRole()).toBe('inspector');
   await page.goto(url);
   await page.getByRole('searchbox', { name: '이름으로 찾기' }).fill(username);
   const owner = page.getByRole('row').filter({ hasText: '프로젝트 소유자' });

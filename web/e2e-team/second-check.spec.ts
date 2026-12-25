@@ -160,6 +160,8 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     const held = (await send(page, run + '/photos?verdict=REVIEW')).value.items as {
       id: number;
       name: string;
+      verdict: string;
+      decision?: string | null;
       decisionRevision: number;
     }[];
     expect(held.length).toBeGreaterThanOrEqual(3);

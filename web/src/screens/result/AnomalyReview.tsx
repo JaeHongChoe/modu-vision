@@ -734,6 +734,9 @@ function ThresholdCard({
   // 합격이 쉬워지는지는 지금 검사가 쓰는 기준과 견준다. 정한 값이 없으면 자동 값이 지금 기준이다.
   const automatic = automaticPassThreshold(facts);
   const operating = project.reviewThreshold ?? Math.min(current, automatic ?? current);
+  /** 되돌리면 쓰이는 값. 서버가 말한 값이 먼저이고, 없으면 이 결과에서 같은 식으로 계산한 값이다. */
+  const byDefault = project.defaultReviewThreshold ?? automatic;
+  const resetLabel = M.resetAuto(byDefault === null ? null : fmt(byDefault));
   /** 합격이 쉬워지는 값과 자동 값은 한 번 더 확인한 뒤에 저장한다 */
   const request = (threshold: number | null) => {
     if (locked) return;
@@ -747,9 +750,9 @@ function ThresholdCard({
         open={asked !== null}
         onOpenChange={(open) => !open && setAsked(null)}
         title={asked?.threshold === null ? sfResult.looser.resetTitle : sfResult.looser.title}
-        body={looserText(facts, operating, asked?.threshold ?? automatic, digits)}
+        body={looserText(facts, operating, asked?.threshold ?? byDefault, digits)}
         keepLabel={common.cancel}
-        confirmLabel={asked?.threshold === null ? M.resetAuto : sfResult.looser.accept}
+        confirmLabel={asked?.threshold === null ? resetLabel : sfResult.looser.accept}
         onConfirm={() => asked && !locked && submit(asked.threshold)}
       />
       {banded ? (
@@ -856,11 +859,7 @@ function ThresholdCard({
               </Button>
               {(banded || current !== auto) && (
                 <LinkButton disabled={locked} onClick={() => request(null)}>
-                  {M.resetAuto(
-                    project.defaultReviewThreshold == null
-                      ? null
-                      : fmt(project.defaultReviewThreshold),
-                  )}
+                  {resetLabel}
                 </LinkButton>
               )}
             </>
