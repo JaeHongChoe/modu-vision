@@ -1544,17 +1544,17 @@ def decision_response(request, project, rows, limit, format):
                 row.update(reasons=list(before), overrideHistory=[])
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
-            # The keys too are those of a record nobody decided. Before somebody acts an inspection writes its first answer
-            # and an empty ``humanVerdict``, and a line writes neither; both write an empty ``carriedDecision``.
-            waits, of_line = row.get("verdict") == "재검", row.get("source") == "api"
-            keep = {"carriedDecision", *(() if of_line else ("initialVerdict",))} if waits else ()
+            # The keys too are those of a record nobody decided: an empty ``carriedDecision``, and the first answer of an
+            # inspection, which a line writes only once somebody acts.
+            waits = row.get("verdict") == "재검"
             for key in SAID_FIRST:
-                if key not in keep:
+                if not waits or key != "carriedDecision" and (key != "initialVerdict" or row.get("source") == "api"):
                     row.pop(key, None)
             if waits:
                 row["carriedDecision"] = None
-                if of_line:
-                    row.pop("humanVerdict")
+        if blind and row.get("source") == "api":
+            # A line writes this key only once somebody acted. On every record, and at the same place, it tells nothing.
+            row["humanVerdict"] = row.pop("humanVerdict", None)
         assignment = field_evidence.assigned(row)
         if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
             hide_pending_prediction(row)
