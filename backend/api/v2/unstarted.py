@@ -478,8 +478,11 @@ def does_not_open(root):
 
 def shut(root, exc):
     """Why the worker of this inspection ended with ``exc``, when that is only a file that does not open or takes no writes
-    now, or None."""
-    return exc if closed(exc) or passing(exc) else does_not_open(root)
+    now, or None. An error of the drive while it writes is no such thing: the file opens, and an inspection that went on
+    would meet it in every round, together with the comparison of the whole project."""
+    if passing(exc) or closed(exc) and "disk i/o" not in str(exc).lower():
+        return exc
+    return does_not_open(root)
 
 
 def file_error(exc):

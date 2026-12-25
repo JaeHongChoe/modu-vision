@@ -129,9 +129,11 @@ def test_a_file_that_takes_no_writes_for_a_moment(older, monkeypatch, says):  # 
     assert len(raised) == 2 and older.model.judged == list(NAMES)
 
 
-def test_a_damaged_file_still_ends_the_inspection_as_failed(older, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("error", (sqlite3.DatabaseError("database disk image is malformed"),
+                                   sqlite3.OperationalError("disk I/O error")), ids=("damaged", "the drive"))
+def test_an_error_of_a_file_that_opens_still_fails_the_inspection(older, monkeypatch, error):  # noqa: F811
     def ensure(root):
-        raise sqlite3.DatabaseError("database disk image is malformed")
+        raise error
 
     monkeypatch.setattr(inspection_counts, "ensure", ensure)
     older.upload()
