@@ -36,7 +36,7 @@ from test_rtsp import Publisher, RtspServer  # noqa: E402
 
 SUFFIX = str(os.getpid())
 UNITS = {"gateway": f"modu-line-check-{SUFFIX}.service", "collector": f"modu-collector-check-{SUFFIX}.service"}
-INITIAL = [0, 0, 3, 0, 1] + [0] * 8
+INITIAL = [0, 0, 3, 0, 1] + [0] * 10
 
 
 def sh(*args, check=True, env=None):
@@ -146,8 +146,11 @@ def parts(bg, ladder, stub, first, count):
     results = []
     for seq in range(first, first + count):
         entry = bg.run(ladder.cycle(seq, idle_timeout=20), timeout=60)
-        record = stub.by_decision().get(entry["decision"]) if entry["output"] in ("pass", "reject") else None
-        ok = entry["output"] == "pass" and record is not None and record["key"].endswith(f"-{seq}") and record["is_jpeg"]
+        # The model passes every part; no camera proves what it photographed, so the line must recheck it.
+        words = entry["words"] or []
+        record = stub.by_decision().get("".join(f"{w:04x}" for w in words[5:13]))
+        ok = (words[4:5] == [0] and record is not None and record["key"].endswith(f"-{seq}") and record["is_jpeg"]
+              and record["capture"] == "unproven")
         results.append({"seq": seq, "output": entry["output"], "own_frame": ok})
     return results
 
@@ -227,7 +230,7 @@ def main(wheels, work):
             stub.stop()
 
     every = report["steady"] + report["after_collector_sigkill"]["parts"] + report["after_gateway_sigkill"]["parts"]
-    report["ok"] = (report["verify"]["returncode"] == 0 and all(p["output"] == "pass" and p["own_frame"] for p in every)
+    report["ok"] = (report["verify"]["returncode"] == 0 and all(p["output"] == "recheck" and p["own_frame"] for p in every)
                     and report["plc_words_after_stop"][:5] == INITIAL[:5] and not report["left_running"]
                     and set(report["file_modes"].values()) == {"0o600"})
     print(json.dumps(report, ensure_ascii=False, indent=1))

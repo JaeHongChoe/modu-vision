@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
+from backend.tests.photo_shown import keep_line_photo, look, look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line, shade
@@ -61,6 +62,8 @@ def confirmer(api, base, monkeypatch, decision):
     def confirm(person, revision, verdict):
         with monkeypatch.context() as acting:
             acting.setattr(inspection, "actor", lambda request: person)
+            if verdict == "OK":
+                look_line(api, base, decision)
             return api.put(url, json=dict(revision=revision, verdict=verdict))
 
     return confirm
@@ -104,6 +107,7 @@ def test_rv3_2_undoing_an_agreed_line_pass_does_not_bring_back_the_carried_pass_
     must(decide(api, first, summary, 1, "OK", 0).status_code == 200)
     item = carried_line_pass(project, monkeypatch, first, png(dot=0), "line-carried")
     must(item["verdict"] == "합격" and item.get("carriedDecision"), item)
+    keep_line_photo(project, "line-carried", png(dot=0))  # a second person can only agree on the photo
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     confirm = confirmer(api, base, monkeypatch, "line-carried")
     # A rejects the part the line was told to pass.
@@ -308,7 +312,7 @@ def test_rv3_1b_the_restored_pass_is_not_answered_to_a_resend(team, monkeypatch)
 
 def test_rv3_6_after_a_disputed_reject_is_settled_and_the_settlement_undone_a_new_inspection_does_not_pass(
         team, monkeypatch):  # noqa: F811
-    from backend.tests.test_crosscheck_verdict import disagree, passed
+    from backend.tests.test_crosscheck_verdict import passed
 
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -326,7 +330,8 @@ def test_rv3_6_after_a_disputed_reject_is_settled_and_the_settlement_undone_a_ne
     # The administrator rejects the photo; the second person disagrees; the photo waits for a person.
     must(decide(api, first, summary, 1, "NG", 0, override=True).status_code == 200)
     api.headers.update(login(api, "member"))
-    disagree(api, base, vote="OK")
+    # The second person is not told who rejected it: they change a photo that reads as a reject.
+    must(decide(api, first, summary, 1, "OK", 1, override=True).status_code == 200)
     api.headers.update(login(api, "admin"))
     must(photo(api, first)["decision"] is None and photo(api, first)["needsReview"], photo(api, first))
     api.put(base + "/review/settings", json={"secondCheckPercent": 0}).raise_for_status()
@@ -334,6 +339,7 @@ def test_rv3_6_after_a_disputed_reject_is_settled_and_the_settlement_undone_a_ne
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "carol")
         revision = photo(api, first)["decisionRevision"]
+        look(api, first, 1)    # V12: who settles as good has opened the photo
         settled = api.post(f"{first}/photos/1/settlement", json=dict(
             decision="OK", reason="부품을 다시 확인했습니다.", revision=revision,
             policyRevision=summary["policyRevision"]))

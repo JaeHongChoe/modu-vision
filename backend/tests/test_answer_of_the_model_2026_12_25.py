@@ -8,6 +8,7 @@ import time
 import pytest
 
 from backend.api.v2 import decision_records, field_evidence, inspection, model_binding, routes, store
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import photo, run_id
 from backend.tests.test_crosscheck_verdict import decide, terminal
@@ -284,6 +285,8 @@ def test_the_same_on_the_line(sender, monkeypatch, change, word):   # noqa: F811
     assert (given["stream"], given["automaticPass"], given["passWithheld"]) == ("unsampled", False, True)
     assert given.get("filesUnproven", False) is (change != SAME) and "filesUnproven" not in record
     before = counted(project, record)
+    if word == "OK":
+        look_line(api, base, answer["decisionId"])
     said = api.put(base + f"/line-decisions/{answer['decisionId']}/confirmation", json=dict(revision=0, verdict=word))
     said.raise_for_status()
     now = counted(project, record)

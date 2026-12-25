@@ -1509,8 +1509,14 @@ class Runtime:
             return await asyncio.to_thread(r["check_class_change"], name, args)
         if name == "cancel_job":
             return await job_preview.preview(r, base, target)
+        if name == "review_action":
+            decision_preview.require_own_screen(name, args)
         if name in decision_preview.DECISIONS:
-            return await asyncio.to_thread(r["check_decision"], name, target)
+            decided = await asyncio.to_thread(r["check_decision"], name, target)
+            if decided["review"].get("blind"):
+                # The card cannot say that it would replace someone's hidden verdict.
+                reject(409, decision_preview.HIDDEN)
+            return decided
         if name == "revoke_inference_key":
             key = await asyncio.to_thread(r["check_operation"], name, target)
             if not key or key["revoked"]:

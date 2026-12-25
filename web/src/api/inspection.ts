@@ -81,7 +81,7 @@ export interface InspectionRun {
   closedFailureCount?: number | null;
   /** 사람을 기다리는 재검 수: 아직 판정하지 않은 사진과 두 번째 사람이 확인하지 않은 합격 */
   reviewCount: number;
-  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 첫 판정을 가려야 하는 사람에게는 오지 않는다. */
+  /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
   /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
   handledCount?: number;
@@ -168,6 +168,8 @@ export interface InspectionFolders {
   inputs?: InspectionInput[];
   output: string[];
   outputNames?: Record<string, string>;
+  /** 지금 사본을 넣지 않는 판정별 복사 폴더와 까닭. 모두 넣을 수 있으면 서버가 보내지 않는다. */
+  outputHolds?: Record<string, 'no_answer' | 'unconfirmed' | 'missing' | 'other'>;
 }
 
 /** 결과 확인·검사 시작·패키지에서 사용자가 확인한 모델과 프로젝트 설정. */
@@ -280,6 +282,8 @@ export interface InspectionRow extends AnomalyThresholds {
     | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
+  /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
+  secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
   /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
   settledPassAsks?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
@@ -308,6 +312,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 사진을 보지 않고 부품을 직접 확인해 합격으로 확정한 기록 (외부 요청만 보낸다) */
+  partCheck?: { by?: string | null; at?: string | null; note: string } | null;
   /** 사진 없이 남은 기록을 닫은 내용. 판정이 아니며 어떤 비율에도 들어가지 않는다. */
   handled?: { note: string; by: string; at: string } | null;
   /** 이전 검사의 판정을 근거가 같아 이어받았다면 그 검사의 번호. 직접 판정이면 null */

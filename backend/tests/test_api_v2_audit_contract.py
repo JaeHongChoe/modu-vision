@@ -8,6 +8,7 @@ import time
 from PIL import Image
 
 from backend.api.v2 import inspection, routes, store, training_options
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import create, png, server, wait
 from backend.tests.test_api_v2_segmentation import sample
 
@@ -65,6 +66,7 @@ def test_review_undo_is_audited_and_stale_saves_fail(server, monkeypatch):
     payload = dict(decision="OK", policyRevision=token, revision=0)
     assert api.post(run + "/photos/2/decision", json=payload).json()["code"] == "processing_failed"
     assert api.post(path, json=dict(payload, policyRevision="x")).json()["code"] == "policy_changed"
+    look(api, run, 1)
     assert api.post(path, json=payload).json()["decisionRevision"] == 1
     assert api.delete(path, params=dict(revision=1, policyRevision=token)).json()["decisionRevision"] == 2
     assert api.delete(path, params=dict(revision=1, policyRevision=token)).status_code == 409

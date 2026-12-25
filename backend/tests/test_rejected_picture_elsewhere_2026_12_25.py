@@ -277,6 +277,37 @@ def test_a_list_asks_each_photo_of_the_picture_once(people):
     assert asked == {(run_id(run), pid): 1 for pid in range(1, 6)}
 
 
+def test_a_page_of_an_earlier_version_without_the_identity_of_its_pictures(people):
+    """The same memory where the picture of a photo has to be read from the photo itself: two of them on one page ask about X, whose
+    record is read once, and each is told the reason that holds it."""
+    percent(people.first, people.base, 0)
+    names = [("files", (f"part-{place}.png", png(dot=0), "image/png")) for place in range(2)]
+    sent = people.first.post(people.base + "/models/model/inspections/upload", files=names).raise_for_status().json()
+    run, asked, whole = people.base + "/inspections/" + sent["id"], Counter(), carried.second_rejects
+    summary = exits.terminal(people.first, run)
+    for pid in (1, 2):
+        stand.decide(people.first, run, summary, pid, OK, 0, visibleMs=600).raise_for_status()
+    root = inspection.home(people.project) / run_id(run)
+    with inspection.connection(root) as db:
+        db.execute("update evidence set details=json_set(details,'$.pixels',null)")
+        db.commit()
+    with decision_records.connection(store.v2_dir(people.project)) as db:
+        db.execute("update mes.photo_decisions set pixels=null where run=?", (run_id(run),))
+        db.execute("update mes.decisions set body=json_remove(body,'$.pixels') where id in (?,?)", [f"{run_id(run)}-{pid}" for pid in (1, 2)])
+    exits.followed(SimpleNamespace(project=people.project, root=root, run=run))
+    x = rejected_by_the_second(people)
+    percent(people.first, people.base, 0)
+
+    def counted(db, item, state):
+        asked[item["run"], item["pid"]] += 1
+        return whole(db, item, state)
+
+    people.monkeypatch.setattr(carried, "second_rejects", counted)
+    shown = people.first.get(run + "/photos").raise_for_status().json()["items"]
+    assert [(row["decision"], row["reasonCode"]) for row in shown] == [("REVIEW", verdicts.CONFLICT)] * 2
+    assert asked == {(run_id(x), 1): 1}
+
+
 # ------------------------------------------------------------------ X whose record nobody can read (R294)
 
 def first_entry(change):

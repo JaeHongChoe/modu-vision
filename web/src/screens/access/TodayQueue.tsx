@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, type ProjectSummary, type ReviewEntry } from '../../api';
 import type { Action } from '../../api/generated';
-import { expectedClaim, type QueueItem } from '../../api/projectAccess';
+import { expectedClaim, forgetVerdicts, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Segmented } from '../../components/Segmented';
@@ -342,6 +342,9 @@ function QueueBlock({
   const [all, setAll] = useState(false);
   const mutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: Action }) => api.act(id, action),
+    onSuccess: (_data, { id, action }) => {
+      if (action.action === 'claim' && action.item.startsWith('second/')) forgetVerdicts(cache, id);
+    },
     // 맡기를 마친 사진은 바로 엽니다. 오늘로 돌아오면 새 집계를 읽습니다.
     onSettled: (_data, error, { action }) =>
       cache.invalidateQueries({

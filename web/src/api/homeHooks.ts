@@ -39,6 +39,12 @@ export interface HomeState {
   /** 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). 근거가 없는 프로젝트·이전 서버는 없다 */
   held: Map<string, boolean>;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
+  /** 판정별 복사 폴더가 확인되지 않아 사본이 기다리는 프로젝트 (담당자와 관리자에게만) */
+  copyHolds: {
+    projectId: string;
+    name: string;
+    reason: NonNullable<HomeProject['copyFolderHold']>;
+  }[];
   passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
   passReasons: Map<string, string>;
   /** 프로젝트별 마지막 현장 알림 (요약의 latestFieldNotice)과 그 프로젝트를 관리하는가 */
@@ -170,6 +176,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const passReasons: HomeState['passReasons'] = new Map();
   const held: HomeState['held'] = new Map();
   const rejectStops: HomeState['rejectStops'] = [];
+  const copyHolds: HomeState['copyHolds'] = [];
   const notices: HomeState['notices'] = [];
   if (!fallback) {
     // 다른 사람이 판정을 마쳤을 수 있습니다. 오늘로 돌아온 뒤 받은 요약만 작업 단추로 씁니다.
@@ -196,6 +203,12 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       if (typeof item.automaticPassHeld === 'boolean')
         held.set(item.projectId, item.automaticPassHeld);
       if (item.automaticRejectHeld) rejectStops.push(item);
+      if (item.copyFolderHold)
+        copyHolds.push({
+          projectId: item.projectId,
+          name: item.name,
+          reason: item.copyFolderHold,
+        });
       const notice = fieldNotice(item.latestFieldNotice);
       if (notice)
         notices.push({
@@ -223,6 +236,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       next,
       held,
       rejectStops,
+      copyHolds,
       passAuthority,
       passReasons,
       notices,
@@ -257,6 +271,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     next,
     held,
     rejectStops,
+    copyHolds,
     passAuthority,
     passReasons,
     notices,

@@ -1,6 +1,6 @@
 # Report: a pass that waits leaves nowhere as a pass (branch `fx-verdictout-1`, 2026-12-23)
 
-**Head of the code: `b62beb3d3`** (section 29), on the batch head `51d846fe4`. Section 28 ended at `eaf434a54`. Section 27 ended at `6435485c3`. The merge of the batch head `d70dc04fe` is `63c95293f` (section 26). Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
+**Head of the code: `31e4b9dbb`** (section 29), on the batch head `51d846fe4`. Section 28 ended at `eaf434a54`. Section 27 ended at `6435485c3`. The merge of the batch head `d70dc04fe` is `63c95293f` (section 26). Round 3d ended at `21c7fae65` (section 25). Round 3c is `5611de701` (section 24), on top of `81e258836` (section 23); section 22 is about `6d146b756` and section 8 about `c5cbb08de`.
 
 Base: `fx-verdict-6` at `9e123be01`. The outputs table is `waiting-pass-outputs-2026-12-22.md`; it also lists the points left open. Test names without a file are in `backend/tests/test_one_verdict_at_every_exit.py`.
 
@@ -2380,7 +2380,7 @@ X is a photo that people decided, Y another photo of the same picture. The rule 
 
 | Point | Commit | X |
 | --- | --- | --- |
-| R293 | `89e2b594c` | in a trial inspection |
+| R293 | `89e2b594c`, `31e4b9dbb` | in a trial inspection |
 | R294 | `56035790d` | its ledger record is lost or nobody can read it |
 | R281 | `ebabc54b5` | has another picture and the same file name (the rule by name, for a pass of the model) |
 | R295 | `62984abcc` | an earlier version wrote the second person's different opinion as an undo; the catalogue still keeps the answer |
@@ -2396,7 +2396,7 @@ The texts are in `0130bc781`, `1df5ac26b`, `a9531709d`, `5d00f2474` and the comm
 
 ### What each one does
 
-- **R293.** `second_rejects` no longer leaves a trial out: an agreed reject there holds the picture in the field like any other reject. X itself, in its trial, is 재검 at the photo, in the results file and in both folders. Before, the photo and the files said 합격 and only the record said 재검. A pass in a trial whose second person is missing is a re-check there too.
+- **R293.** `second_rejects` no longer leaves a trial out: an agreed reject there holds the picture in the field like any other reject. X itself, in its trial, is 재검 at the photo, in the results file and in both folders. Before, the photo and the files said 합격 and only the record said 재검. A pass in a trial whose second person is missing is a re-check there too. `31e4b9dbb` repairs an error of the first commit, which the hosted run found: in a project whose settings are lost or hold no model, a person's pass in a trial was a re-check at the photo while its record said 합격.
 - **R294.** Where the record of X is lost, damaged, or its history cannot be read, the catalogue is asked alone (`review_claims.answered_against`): any kept answer other than an agreement with a pass holds Y. All damages of the examiner's table, the lost row included, before and after the next start, for a person's pass and for the model's.
 - **R281.** The rule by file name asks `second_rejects` as the rule by picture does, and ends as the rule by name ends: with a later word about the name.
 - **R295, R299.** At a start `carried.enter_differences` enters such an opinion as the dispute it was, with its author and its time. X then has a row in the index. It is not entered on a photo that is 불합격 now.
@@ -2498,4 +2498,29 @@ S476 was not taken out. Its unit cases name both orders.
 
 No assertion of a reviewer's test was changed. `web/src/manualPhrases.test.ts` got one entry: the sentence about the held picture comes from the server (`pass_stops.py`). It had been missing since `b8ff16001`, where I had not run the frontend's tests.
 
-@@RUNS@@
+### Runs
+
+As the coordinator decided, the wide list is not finished on this head. It runs once, on the merged head.
+
+| Where | Head | What | Result |
+| --- | --- | --- | --- |
+| hosted 51764727388 | `31e4b9dbb` | the frontend: types, lint, unit tests, build | passed |
+| hosted 51766352747 | `31e4b9dbb` | the wide list, part 1: 53 files | 1,656 passed, 31 expected failures, 4 skipped, **1 failed**: `test_team_relocation.py::test_installation_round_trip` |
+| hosted 51770944405 | `31e4b9dbb` | part 2: 53 files | 1,777 passed, 23 expected failures, 12 skipped, none failed |
+| | | **part 3: 53 files** | **not run** on this head, except the three files of it that ran on the server (below) |
+| server | `31e4b9dbb` | `test_rejected_picture_elsewhere_2026_12_25.py`: R293, R294, R281, R295, R299, R300, R301, P7 | 59 passed |
+| server | `31e4b9dbb` | `test_unclear_answers_hold_2026_12_25.py`: R296, R297 (part 3) | 62 passed |
+| server | `31e4b9dbb` | `test_second_reject_holds_2026_12_25.py`: R220 (part 3) | 57 passed |
+| server | `31e4b9dbb` | `test_earlier_records_2026_12_24.py`, `test_earlier_forms_2026_12_24.py` (the second is of part 3) | 202 passed |
+| server | `31e4b9dbb` | `test_record_recovery_2026_12_23.py` | 57 passed |
+| server | `31e4b9dbb` | `test_carried_decisions.py` and `test_verdict_enumeration.py` without the cases named `real_stack` or `every_sequence` (part 1 and part 2 hold both files whole) | 133 passed |
+| server | `31e4b9dbb` | the five files `test_review_security_third*`, which the hosted lane leaves out | 17 passed, 2 expected failures |
+| server | the tree of `1e5145d9f`, before the formatting | `web/e2e-team/waiting-pass.spec.ts` with the step of S476, at two sizes | 1 passed |
+| server | see above | one part of each repair out at a time, 22 rounds | the table above |
+| hosted 51751133053 | `89ce1ccfa` | the frontend | failed: the format of two files and the sentence of the manual, both repaired |
+| hosted 51756327689 | `a9531709d` | part 1 | 9 failed: 8 by the error that `31e4b9dbb` repairs (`test_camera_preview_upgrade.py` 6, `test_legacy_decision_projection.py` 2), and the one below |
+
+- **The one failure is older than this round.** `test_team_relocation.py::test_installation_round_trip` stops at line 63: after a restore the model gives no prediction. I ran it on the server on `66aa830b4`, the head before this round: it fails at the same line. It is on the list of known failures and is repaired in the batch (`775563168`).
+- `test_record_recovery_2026_12_23.py::test_a_row_that_becomes_no_text_while_the_server_runs` failed once on the server beside four other runs: a request came without its list. It passed alone twice, in the whole file on `31e4b9dbb`, and in the hosted part 2. I take it for the answer 503 while the project is compared again under load; I did not prove that.
+- Not run: part 3 apart from the files named above, the whole suite, the other browser tests.
+- Nothing ran on the Mac. My processes on the server have ended and my copies there are removed. The output of the tests stays in the project's place for it.

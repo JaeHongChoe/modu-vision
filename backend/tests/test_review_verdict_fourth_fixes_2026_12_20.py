@@ -138,13 +138,15 @@ def test_a_second_person_who_takes_a_disagreement_back_is_asked_again(team, monk
     assert decide(api, run, summary, 1, "OK", 0).status_code == 200
 
     def disagree():
+        # An inspector is offered an ordinary re-check, and the ordinary answer is stored as the second opinion.
         items = [item for item in clients["member"].get(base + "/review", params=dict(limit=500)).json()["items"]
-                 if item["kind"] == "second" and item.get("run") == run_id(run)]
-        assert len(items) == 1, items
-        for step in (dict(action="claim"), dict(action="decide", verdict="NG")):   # blind: their own verdict
-            answer = clients["member"].post(base + "/review/actions", json={"item": items[0]["id"],
-                                                                             "note": "긁힘이 보입니다.", **step})
-            assert answer.status_code == 200, answer.text
+                 if item.get("run") == run_id(run)]
+        assert [item["kind"] for item in items] == ["inspection"], items
+        row = photo(clients["member"], run)
+        # (No memo: a decision on an inspected photo takes none, ``shown.refuse_part``.)
+        answer = decide(clients["member"], run, summary, 1, "NG", row["decisionRevision"])
+        assert answer.status_code == 200, answer.text
+        assert photo(api, run)["disputedOpinion"] == "NG"
 
     disagree()
     shown = photo(clients["member"], run)

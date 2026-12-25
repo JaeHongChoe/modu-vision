@@ -75,6 +75,7 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
+import { LineOriginalsNotice } from './LineOriginalsNotice';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
 import { DesignateDialog } from './DesignateDialog';
@@ -933,6 +934,7 @@ function OperationalNotices({
           onChanged={() => status.refetch()}
         />
       )}
+      <LineOriginalsNotice projectId={project.id} admin={admin} />
       {current?.backupScheduleRequired && (
         <WarningBox
           tone="warn"

@@ -1,4 +1,5 @@
 """Commissioning-only I/O. The PLC alone owns the production trigger and heartbeat."""
+import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 import json
@@ -10,9 +11,11 @@ import time
 
 import line_platform
 
-# Separate request[2] and readback[18] in the supplier's isolated test program.
+# Separate request[2] and readback[24] in the supplier's isolated test program.
 # Never accept operator-specified write addresses.
 PERMIT = 0xC105
+READS = 50   # attempts to read a whole block
+READBACK = 6 + line_platform.STATUS_WORDS   # permit, scan, trigger, heartbeat, unsafe, status image, scan again
 AREAS = {
     "melsec-3e": ("D1000", "D1002"),
     "melsec-3e-ascii": ("D1000", "D1002"),
@@ -35,10 +38,10 @@ class Snapshot:
 
     @classmethod
     def parse(cls, values):
-        if (len(values) != 18 or any(type(w) is not int or not 0 <= w <= 65535 for w in values)
+        if (len(values) != READBACK or any(type(w) is not int or not 0 <= w <= 65535 for w in values)
                 or values[0] != PERMIT):
             raise CheckFailed("PLC 시운전 허가 또는 읽기 영역을 확인하십시오.")
-        return cls(*values[1:5], values[5:])
+        return cls(*values[1:5], values[5:-1])
 
 
 def require_separate_block(config):
@@ -46,16 +49,16 @@ def require_separate_block(config):
     from families import DEFAULTS
     if config.mode not in DEFAULTS:
         return
-    for field, size in (("command", 2), ("status", 13)):
+    for field, size in (("command", line_platform.COMMAND_WORDS), ("status", line_platform.STATUS_WORDS)):
         address = getattr(config, field) or DEFAULTS[config.mode][field]
         if config.mode.startswith("melsec"):
             import melsec
             device, start = melsec.parse_device(address)
-            overlaps = device == "D" and start < 1020 and start + size > 1000
+            overlaps = device == "D" and start < 1002 + READBACK and start + size > 1000
         elif config.mode == "xgt-fenet":
             import xgt
             device, _, start = xgt.parse_address(address)
-            overlaps = device == "D" and start < 2040 and start + size * 2 > 2000
+            overlaps = device == "D" and start < 2004 + 2 * READBACK and start + size * 2 > 2000
         else:
             tag = address.split("[")[0].strip().lower()
             overlaps = tag in ("testrequest", "testreadback")
@@ -67,29 +70,38 @@ class Fixture:
     def __init__(self, link, mode):
         self.link, self.mode = link, mode
 
-    async def read(self):
+    async def _block(self):
         if self.mode == "modbus-client":
-            reply = await self.link.read_holding_registers(1002, count=18, device_id=1)
+            reply = await self.link.read_holding_registers(1002, count=READBACK, device_id=1)
             if reply.isError():
                 raise ConnectionError
             data = reply.registers
         elif self.mode.startswith("melsec"):
             import melsec
             binary = self.link.binary
-            raw = await self.link._exchange(melsec.read_words(*self.link.command, 18, binary=binary))
-            data = melsec.decode_words(raw, 18, binary)
+            raw = await self.link._exchange(melsec.read_words(*self.link.command, READBACK, binary=binary))
+            data = melsec.decode_words(raw, READBACK, binary)
         elif self.mode == "xgt-fenet":
             import xgt
-            raw, = await self.link._exchange(lambda n: xgt.continuous_read(n, self.link.command, 36),
+            raw, = await self.link._exchange(lambda n: xgt.continuous_read(n, self.link.command, 2 * READBACK),
                                              xgt.READ_ACK, xgt.CONTINUOUS, 1)
-            data = list(struct.unpack("<18H", raw))
+            data = list(struct.unpack(f"<{READBACK}H", raw))
         else:
             import enip
-            raw = await self.link.request(enip.read_tag(self.link.command, 18), enip.READ_TAG)
-            kind, *data = struct.unpack("<19H", raw)
+            raw = await self.link.request(enip.read_tag(self.link.command, READBACK), enip.READ_TAG)
+            kind, *data = struct.unpack(f"<{1 + READBACK}H", raw)
             if kind != enip.TYPES["INT"][0]:
                 raise ConnectionError
-        return Snapshot.parse(data)
+        return data
+
+    async def read(self):
+        """A whole readback: the scan number at both ends is the same, so no scan was copied over it."""
+        for _ in range(READS):
+            data = await self._block()
+            if len(data) != READBACK or data[1] == data[-1]:
+                return Snapshot.parse(data)
+            await asyncio.sleep(.002)
+        raise CheckFailed("PLC 시운전 읽기 영역을 한 스캔에 복사하는지 확인하십시오.")
 
     async def request(self, seq, operation):
         if self.mode == "modbus-client":

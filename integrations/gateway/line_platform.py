@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -12,6 +13,9 @@ import tomllib
 from urllib.parse import urlsplit
 
 WINDOWS = os.name == "nt"
+# The size of the two blocks every PLC protocol carries (handshake.py), and the status before any part.
+COMMAND_WORDS, STATUS_WORDS = 9, 18
+IDLE_FRAME = [0, 0, 3, 0, 1] + [0] * 13
 SERVICES = {"gateway": "ModuLine", "collector": "ModuCollector"}
 ADMINISTRATORS = "S-1-5-32-544"
 SYSTEM = "S-1-5-18"
@@ -41,6 +45,28 @@ def config_dir():
 
 def sharing_error(error):
     return getattr(error, "winerror", None) in (5, 32)
+
+
+PRODUCTION = "production"   # the run of every photo that no commissioning run took
+_RUN = re.compile(r"\.run-(production|[0-9a-f]{16})$")
+
+
+def with_run(name, run):
+    """The file name of a photo together with the run it was written in: one rename puts both in place, so neither is
+    ever there without the other. ``run`` None: not known, the name then carries none."""
+    path = Path(without_run(name))
+    return f"{path.stem}.run-{run}{path.suffix}" if run else path.name
+
+
+def run_of(name):
+    """The run a photo waiting in the spool was written in, or None when its name does not say."""
+    found = _RUN.search(Path(name).stem)
+    return found and found.group(1)
+
+
+def without_run(name):
+    path = Path(name)
+    return _RUN.sub("", path.stem) + path.suffix
 
 
 def replace_file(source, target):
@@ -291,9 +317,18 @@ class EndpointError(ValueError):
     """Contains only fixed instructions that can safely be written to the service log."""
 
 
+# A camera server can go on serving an earlier photo under the same number, so no platform takes one.
+PHOTO_ADDRESS = ("HTTP·HTTPS 사진 주소(image)는 사용할 수 없습니다. 이전 사진을 구별할 수 없기 때문입니다. 카메라 수집기와 spool을 "
+                 "사용하거나, 카메라 프로그램이 사진을 이 PC의 폴더에 저장하게 하고 image에 그 파일의 절대 경로를 지정하십시오.")
+
+
+def require_photo_file(image):
+    if image and urlsplit(str(image)).scheme.lower() in ("http", "https"):
+        raise EndpointError(PHOTO_ADDRESS)
+
+
 def require_endpoints(inference_url, image):
-    if image and urlsplit(image).scheme in ("http", "https"):
-        raise EndpointError("Windows에서는 HTTP·HTTPS 사진 주소를 사용할 수 없습니다. 로컬 사진 경로나 스풀을 지정하십시오.")
+    require_photo_file(image)
     if not inference_url or urlsplit(inference_url).scheme != "https":
         raise EndpointError("Windows에서는 검사 서버 주소(inference_url)에 HTTPS를 사용하십시오.")
 
@@ -363,8 +398,13 @@ def require_service_outbox(settings):
     outbox = local_path(settings["outbox"])
     places = [outbox.parent] + [Path(str(outbox) + suffix) for suffix in ("", "-journal", "-wal", "-shm")
                                 if os.path.lexists(str(outbox) + suffix)]
+    if outbox.parent.is_dir():  # queues of later recipients (mqtt_output.OTHER_RECIPIENT)
+        places += [path for path in outbox.parent.iterdir() if path.name.startswith(outbox.name + ".to-")]
     if not all(service_writable(place) for place in places):
         raise PermissionError("MQTT 대기열 폴더와 파일에 게이트웨이 서비스(NT SERVICE\\ModuLine)의 수정 권한을 주십시오.")
+
+
+NO_PHOTO_FOLDER = "사진 폴더가 없습니다: "   # and the folder: the same sentence in every check that asks for it
 
 
 def require_gateway(config):
@@ -390,7 +430,9 @@ def require_gateway(config):
         folder = local_path(config.image).parent
         if "{trigger}" in str(folder):
             raise PermissionError("부품 번호는 파일 이름에만 사용하십시오.")
-        require(folder)
+        if not folder.is_dir():
+            raise PermissionError(f"{NO_PHOTO_FOLDER}{folder}")
+        require(folder, "사진 폴더")
         for child in ("inspected", "discarded"):
             if os.path.lexists(folder / child):
                 require(folder / child)

@@ -1,6 +1,7 @@
 """A person's pass whose decision record holds an entry nobody can read (R7-2): every reader answers what the record
 answers, a re-check with its reason, with the two-person check on and off, and somebody is asked to decide it again."""
 import csv
+import hashlib
 import io
 import json
 import sqlite3
@@ -8,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, history_entries, inspection, line_inference,
-                            live_copies, record_recovery, report_tables, store)
+from backend.api.v2 import (decision_reasons, decision_records, field_evidence, field_reviews, history_entries, inspection, lifecycle, line_inference,
+                            line_originals, live_copies, record_recovery, report_tables, store)
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (floor: fixture)
     KINDS, REJECT, a_round_of_the_loop, floor, ledger_goes,
@@ -20,6 +21,8 @@ from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_field_evidence import config, confirm, inspect as sampled
+from backend.tests.line_photos import file_of, lose
+from backend.tests.photo_shown import look_line
 from backend.tests.test_join_copy_folders_2026_12_23 import confirms_again, shown_elsewhere
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
@@ -522,9 +525,17 @@ WITHDRAWN = dict(reason="source_decision_changed", at="2026-12-10T00:00:00+00:00
                  carriedDecision=dict(sourceRun="a" * 32, decision="OK", reviewer="admin", reviewedAt="2026-12-09T00:00:00+00:00"))
 
 
+@pytest.fixture
+def room(monkeypatch):
+    """The photo of a passed part is kept only while a fifth of the disk is free: the same disk on every machine. Named
+    before ``line``, whose photo is handed over while it is prepared."""
+    line_originals._blocked.clear()
+    monkeypatch.setattr(lifecycle, "capacity", lambda *_: (1000 * 1024**3, 600 * 1024**3, 5 * 1024**3))
+
+
 @pytest.mark.parametrize("other_basis", (dict(fieldImageAvailable=True), dict(sourceDecisionChanged=WITHDRAWN), {}),
                          ids=("a kept photo", "a withdrawn pass", "none"))
-def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only(reviewers, line, other_basis):  # noqa: F811
+def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only(room, reviewers, line, other_basis):  # noqa: F811
     """J3-14: the ledger holds the only record of a line answer, so nothing can write the assignment again. No start drops
     it; the act that does says so. It stays where the record could not be decided any more without it (J4-A)."""
     api, _, base, project = reviewers
@@ -539,12 +550,53 @@ def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only
         _restart(project, upgrade=True, service=True)
         assert ledger(api, base)["line-pass"]["verdict"] == REJECT and decision_records.sample_unreadable(line_record(project))
     revision = len(line_record(project)["overrideHistory"])
+    claimed = "fieldImageAvailable" in other_basis
+    if claimed:   # the photo the record speaks of is gone
+        lose(project, line_record(project)["photoHash"])
+        assert line_record(project)["fieldImageAvailable"] is True and not photo_file(project).exists()
     api.put(url, json=dict(revision=revision, verdict="OK", partChecked=True, note="the part itself")).raise_for_status()
+    if claimed:
+        act = line_record(project)["overrideHistory"][revision]
+        assert (act["photoUnreadable"], act["partChecked"], act["note"]) == (True, True, "the part itself")
     for _ in range(2):
         record = line_record(project)
         assert record["humanVerdict"] == "OK" and (record["fieldAssignment"] is None) == bool(other_basis)
         assert record["overrideHistory"][revision]["act"]["sampleUnreadable"] is True
         assert line_inference.confirmation_basis(record) is not None
+        _restart(project, upgrade=True, service=True)
+
+
+def photo_file(project):
+    return file_of(project, line_record(project)["photoHash"])
+
+
+def test_a_damaged_assignment_of_a_line_record_with_its_photo_is_decided_on_the_photo(room, reviewers, line):  # noqa: F811
+    """The kept photo is the one that was judged: a person decides on it. A statement on the part, which nothing would
+    store, is refused and changes nothing."""
+    api, _, base, project = reviewers
+    url, _ = line
+    percent(api, base, 0)
+    api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        body = dict(line_record(project), fieldImageAvailable=True)
+        del body["fieldAssignment"]["key"]
+        db.execute("update mes.decisions set body=? where id='line-pass'", (json.dumps(body),))
+    _restart(project, upgrade=True, service=True)
+    before = line_record(project)
+    assert hashlib.sha256(photo_file(project).read_bytes()).hexdigest() == before["photoHash"]
+    revision = len(before["overrideHistory"])
+    refused = api.put(url, json=dict(revision=revision, verdict="OK", partChecked=True, note="the part itself"))
+    assert (refused.status_code, refused.json()["code"]) == (422, "part_check_not_available")
+    after = line_record(project)
+    assert ledger(api, base)["line-pass"]["verdict"] == REJECT and len(after["overrideHistory"]) == revision
+    assert decision_records.sample_unreadable(after) and after == before
+    look_line(api, base, "line-pass")
+    api.put(url, json=dict(revision=revision, verdict="OK")).raise_for_status()
+    for _ in range(2):
+        record = line_record(project)
+        act = record["overrideHistory"][revision]
+        assert record["humanVerdict"] == "OK" and record["fieldAssignment"] is None
+        assert act["act"]["sampleUnreadable"] is True and not {"photoUnreadable", "partChecked", "note"} & set(act)
         _restart(project, upgrade=True, service=True)
 
 
