@@ -12,7 +12,7 @@ import pytest
 
 from backend.api.v2 import decision_records, inspection, store
 from backend.tests import test_one_verdict_at_every_exit as exits
-from backend.tests.test_crosscheck_verdict import decide, stored_evaluation_pass, terminal, upload  # noqa: F401
+from backend.tests.test_crosscheck_verdict import decide, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_open_totals_2026_12_23 import report
@@ -55,14 +55,18 @@ OTHERS = {
 }
 
 
-def passed(reviewers, monkeypatch, happen):
-    """An inspector passes the photo, the check is on, first opinions are not shown; then ``happen``."""
+def passed(reviewers, monkeypatch, happen, model="re-check"):
+    """An inspector passes the photo, the check is on, first opinions are not shown; then ``happen``. ``model``: what the
+    model says of the photo."""
+    if model == "good":
+        exits.stand._STORED_EVALUATION_PASSES["on"] = True
+        stand_in(monkeypatch, model_pass)
     case = exits.Case(reviewers, monkeypatch)
     percent(case.api, case.base, 100)
     case.first = exits._person(case, FIRST, "inspector")
     case.run = upload(case.api, case.base, ["part.png"])
     case.summary = terminal(case.api, case.run)
-    decide(case.first, case.run, case.summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    decide(case.first, case.run, case.summary, 1, "OK", 0, override=model == "good", visibleMs=700).raise_for_status()
     case.at = listed(case.api, case.run)[1]["reviewedAt"][:23]
     happen(case)
     return case
@@ -101,16 +105,98 @@ def test_what_the_first_person_said_leaves_at_no_exit(reviewers, monkeypatch, na
     case = passed(reviewers, monkeypatch, {**UNMATCHED_PASSES, **OTHERS}[name])
     if started:
         exits.compared_again(case)
-    found = said_by_the_first(case, case.other)
-    if started:
-        # The inspection ended the pass and names nobody. That the photo had been one is told to everybody, as of every
-        # pass that a person has to decide anew.
-        for exit in ("photos", "rows", "results"):
-            assert found.pop(exit, ["OK"]) in ([exits.PASS], ["OK"]), found
-    assert found == {}
+    assert said_by_the_first(case, case.other) == {}
     # The manager reads all of it as before, and so does the person who said it.
     for reader in (case.api, case.first):
         assert FIRST in json.dumps(said_by_the_first(case, reader)), name
+
+
+def passed_again(revision, body="{"):
+    """The first person takes the pass back and passes again; then one of the three rows is damaged."""
+    def happen(case):
+        case.first.delete(case.run + "/photos/1/decision", params=dict(
+            revision=1, policyRevision=case.summary["policyRevision"])).raise_for_status()
+        decide(case.first, case.run, case.summary, 1, "OK", 2, override=True, visibleMs=700).raise_for_status()
+        set_action(case.project, case.run, 1, revision, body)
+    return happen
+
+
+def content(**said):
+    return lambda case: set_action(case.project, case.run, 1, 1, json.dumps(said))
+
+
+# A comparison ends the pass, and what the photo had been is then the first person's word (R302). Of the two whose action
+# itself cannot be read nobody can say it, so nobody is told.
+ENDED = {
+    "a history row with an odd time": OTHERS["a history row with an odd time"],
+    "a history row without an author": UNMATCHED_PASSES["a history row without an author"],
+    "content carried without a source": content(kind="carried", seq=1),
+    "a settlement on the row of the decision": content(kind="settle", verdict="OK", seq=1),
+    "passed again, the first row damaged": passed_again(1),
+    "passed again, the undo damaged": passed_again(2),
+}
+
+
+def said_then(case, reader):
+    """``당시 판정`` in the list, the rows, the page of the photo and the result file."""
+    found = {}
+    for name, url in dict(photos="/photos", rows="/rows", page="/photos?after=0&limit=1", rechecks="/photos?verdict=REVIEW&current=true").items():
+        row, = reader.get(case.run + url).raise_for_status().json()["items"]
+        assert (row["decision"], row["verdict"]) == (None, "REVIEW") and row["returnedFor"] in decision_records.NOT_MATCHED, row
+        found[name] = row.get("recordedVerdict")
+    line, = csv.DictReader(io.StringIO(reader.get(case.run + "/results.csv").raise_for_status().content.decode("utf-8-sig")))
+    assert line["현재 판정"] == exits.REVIEW, line
+    return {**found, "file": {"": None, exits.PASS: "OK"}[line["당시 판정"]]}
+
+
+@pytest.mark.parametrize("model", ["re-check", "good"])
+@pytest.mark.parametrize("name", ENDED)
+def test_that_the_photo_had_been_a_pass_is_the_word_of_the_first_person(reviewers, monkeypatch, name, model):
+    """The manager and the first person read it. The second person reads it only where it is the model's own word."""
+    case = passed(reviewers, monkeypatch, ENDED[name], model)
+    exits.compared_again(case)
+    told = dict.fromkeys(("photos", "rows", "page", "rechecks", "file"), "OK")
+    untold = dict.fromkeys(told)
+    unread = name in ("content carried without a source", "a settlement on the row of the decision")
+    for reader, tells in ((case.other, False), (case.first, not unread), (case.api, not unread)):
+        assert said_then(case, reader) == (told if tells or model == "good" else untold)
+
+
+# Read by the second person with name, time and the pass after a comparison: the photo was a re-check for another reason (R303).
+SAID_ANOTHER = {
+    "a disagreement on the row of the decision": content(kind="disagree", verdict="OK", via="second", seq=1),
+    "an undo on the row of the decision": content(kind="undo", target=1, seq=1),
+    "passed again, the last row says undo": passed_again(3, '{"kind": "undo", "target": 1, "seq": 3}'),
+    "content carried without a source": ENDED["content carried without a source"],
+}
+
+
+@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("model", ["re-check", "good"])
+@pytest.mark.parametrize("name", SAID_ANOTHER)
+def test_an_action_that_says_another_one_tells_nothing_of_the_first_person(reviewers, monkeypatch, name, model, started):
+    case = passed(reviewers, monkeypatch, SAID_ANOTHER[name], model)
+    if started:
+        exits.compared_again(case)
+    found = said_by_the_first(case, case.other)
+    if model == "good" and started:   # its own word, in the inspection only
+        for exit in ("photos", "rows", "results"):
+            assert found.pop(exit) in (["OK"], [exits.PASS])
+    assert found == {}
+    row = listed(case.api, case.run)[1]
+    assert "OK" not in (row["decision"], row["verdict"]) and UNMATCHED in (row["reasonCode"], row["returnedFor"]), row
+    answer = case.other.post(case.run + "/reports")
+    assert (answer.status_code, answer.json()["code"]) == (403, "blind_second_check"), answer.text
+
+
+def test_a_pass_that_ended_for_another_reason_is_told_to_everybody(reviewers, monkeypatch):
+    """As before: nobody is asked for a second opinion on it, and the first person took it back."""
+    case = passed(reviewers, monkeypatch, lambda case: None)
+    decide(case.first, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    case.first.delete(case.run + "/photos/1/decision", params=dict(
+        revision=2, policyRevision=case.summary["policyRevision"])).raise_for_status()
+    rows = [listed(reader, case.run)[1] for reader in (case.api, case.first, case.other)]
+    assert [(row["returnedFor"], row["recordedVerdict"]) for row in rows] == [("decision_undone", "OK")] * 3
 
 
 @pytest.mark.parametrize("name", UNMATCHED_PASSES)
@@ -149,9 +235,17 @@ def test_no_report_is_handed_to_who_may_decide_the_photo(reviewers, monkeypatch,
     answer = case.other.get(f"{case.base}/report-jobs/{made}/html")
     assert (answer.status_code, answer.json()["code"]) == (403, "blind_second_check"), answer.text
     assert FIRST not in answer.text
-    # The record is whole until a comparison, and then says of an unreadable action that a new decision ends it.
-    assert ("대조할 수 없는 판정" in answer.text) == (started and name == "an action nobody can read"
-                                              or name == "an odd answer of the second person"), answer.text
+    # Until a comparison the record is whole: the inspection says that no second check can end there. (The report that the
+    # manager made wrote the missing rows again from the record: that pass waits like any other.)
+    assert ("대조할 수 없는 판정" in answer.text) == (name != "no history rows") == ("두 사람 확인이 끝나면" not in answer.text), answer.text
+
+
+def test_the_report_of_a_pass_that_waits_names_the_second_check(reviewers, monkeypatch):
+    case = passed(reviewers, monkeypatch, lambda case: None)
+    made = case.api.post(case.run + "/reports").raise_for_status().json()["id"]
+    report(case.api, case.base, case.run)
+    answer = case.other.get(f"{case.base}/report-jobs/{made}/html")
+    assert answer.status_code == 403 and "두 사람 확인이 끝나면 조회할 수 있습니다." in answer.text
 
 
 def test_with_the_check_off_nothing_is_withheld(reviewers, monkeypatch):

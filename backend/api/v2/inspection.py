@@ -2076,6 +2076,9 @@ def attach_second_checks(db, request, jid, items):
                 previousDecision=None, reviewer=None, reviewedAt=None, settlement=None, opinionHidden=True,
                 regionDecisions=decision_records.unanswered_regions(confirmed[pid].get("regionDecisions"), reader))
             confirmed[pid].pop("partCheck", None)    # there only when somebody stated it: an empty one would tell so
+    ended = {row["id"]: row for row in items if row.get("saidPass")}
+    for pid in decision_records.ended_unmatched(db, state, reader, {pid: row.get("returnedFor") for pid, row in ended.items()}):
+        del ended[pid]["saidPass"]   # so it is after a comparison ended the pass; the model's own stays (``pass_stops.put``)
 
 
 PASS_FACTS = """json_extract(e.details, '$.needsReview') as blocked, json_extract(e.details, '$.inputIssue') as issue,
@@ -2117,7 +2120,8 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
     The last step of an answer: whatever else is attached reads the decision as it is recorded.
     A photo that waits for its second person is a re-check like any other for whoever may be that person (``opinionHidden``,
     ``attach_second_checks``): only a pass waits, so the sign that a first opinion waits says what it was. Everything else
-    is the same for every reader: the verdict of now, and that a photo nobody is asked about had been a pass.
+    is the same for every reader: the verdict of now, and that a photo nobody is asked about had been a pass (one that a
+    comparison ended because it cannot be matched is still asked about, ``decision_records.ended_unmatched``).
     ``asked_for``: the list of what waits for a second person was asked for; its photos keep that sign.
     ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
     hidden = {item["id"] for item in items if item.pop("opinionHidden", False)}
@@ -3103,6 +3107,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             statements = decision_records.photo_part_checks(db, {
                 row["id"]: dict(row) for row in batch if row["id"] in part_checked}) if part_checked else {}
             stopped = {}
+            untold = decision_records.ended_unmatched(db, check_state, reader, {
+                row["id"]: row["returned"] for row in batch if row["said_pass"]}) if show_checks else ()
             if stops is not None:
                 with decision_records.connection(root.parent.parent) as stops.ledger:
                     waiting = {pid for pid, outcome in checks.items() if outcome in review_claims.UNCONFIRMED} if show_checks else ()
@@ -3137,7 +3143,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     unconfirmed = (show_checks and item.get("decision") == "OK"
                                    and checks.get(row["id"]) in review_claims.UNCONFIRMED)
                     stop = stopped.get(row["id"])
-                    pass_stops.put(item, blocked or unconfirmed or stop, SAID, ended=blocked and row["said_pass"] and not masked)
+                    pass_stops.put(item, blocked or unconfirmed or stop, SAID, ended=(
+                        blocked and row["said_pass"] and not masked and row["id"] not in untold))
                     current = label("REVIEW" if blocked or unseen else (item.get("decision") or item.get("verdict")))
                     for key in ("verdict", "decision"):
                         if item.get(key) is not None:

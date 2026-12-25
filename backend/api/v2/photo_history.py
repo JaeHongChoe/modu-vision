@@ -17,6 +17,7 @@ always written from ``derive`` and nowhere else.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from itertools import chain, pairwise
 import json
 import logging
 from pathlib import Path
@@ -54,23 +55,58 @@ def _no_number(word):
 _decode = json.JSONDecoder(object_pairs_hook=_once, parse_constant=_no_number).decode
 
 
+def _text(said):
+    return isinstance(said, str)
+
+
+def _number(said):
+    return type(said) is int and 0 <= said < 2**63
+
+
 # What the index calculates with, where an action says it (``null`` says nothing): of any other type it held the index of the
-# whole inspection back.
+# whole inspection back. The word that stood (``_WORD``) is said by row 0, by what an earlier version left (``state``), and by
+# what a repeat or its confirmation names.
+_WORD = dict(decision=_text, disputedDecision=_text, reviewer=_text, reviewedAt=_text, returnedFor=_text, sourceRun=_text,
+             sourcePhotoId=_number)
 _TYPES = dict(
-    seq=lambda said: type(said) is int and 0 <= said < 2**63,
-    target=lambda said: type(said) in (int, str),   # a revision, or ``region@<number>``
-    verdict=lambda said: isinstance(said, str), state=lambda said: isinstance(said, dict))
+    _WORD, seq=_number, target=lambda said: type(said) in (int, str),   # a revision, or ``region@<number>``
+    verdict=_text, state=_WORD, source=_WORD, confirms=_WORD)
 
 
-def _typed(found):
-    return all(right(found[name]) for name, right in _TYPES.items() if name in found and (found[name] is not None or name == "seq"))
+def _typed(found, types=_TYPES):
+    for name, right in types.items():
+        if (said := found.get(name)) is None:
+            if name == "seq" and name in found:
+                return False
+        elif not (isinstance(said, dict) and _typed(said, right) if isinstance(right, dict) else right(said)):
+            return False
+    return True
 
 
-def action(body, revision):
+# Of a row that holds a decision these say that it took one back, returned it, disputed or settled it: no version ever wrote
+# one there, and read as what it says it would take the decision from its second person.
+_NO_DECISION = (verdicts.UNDO, verdicts.RETURN, verdicts.DISAGREE, verdicts.SETTLE)
+
+
+def _belongs(found, revision, decided, base, followed):
+    """Can this action stand beside its row? ``carried`` is the row of a photo that repeats another one: it says no verdict
+    of its own, and it was written beside a row 0 that names what is repeated (``base_of``, ``source``), or, by a start that
+    brought the history back from the ledger, before the action that came after it. The pass that a person gave last has
+    neither."""
+    if found["kind"] == verdicts.CARRIED:
+        source = (base or {}).get("source")
+        named = revision == 1 and isinstance(source, dict) and bool(source.get("sourceRun"))
+        return found.get("verdict") is None and (named or followed)
+    return not (decided and found["kind"] in _NO_DECISION)
+
+
+def action(body, revision, decided=False, base=None, followed=False):
     """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
     where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
     beside row 0, one of ``history_entries.KINDS`` beside any other. What the index calculates with has its type
-    (``_TYPES``). ``body``: the bytes of the text (``read_actions``).
+    (``_TYPES``), and the kind can stand beside its row (``_belongs``). ``body``: the bytes of the text; ``decided``: the row
+    is a ``decision`` that holds one; ``base``: the action beside row 0 of the photo; ``followed``: another one comes after it
+    (``read_actions``).
     A query has no twin of this that could say something else (as ``history_entries.register``)."""
     try:
         found = _decode(body.decode())
@@ -78,16 +114,23 @@ def action(body, revision):
         return None
     kind = found.get("kind") if isinstance(found, dict) else None
     known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
-    return found if known and _typed(found) else None
+    return found if known and _typed(found) and (revision == 0 or _belongs(found, revision, decided, base, followed)) else None
 
 
 def read_actions(db, pids=None):
     """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table."""
-    sql = "select pid,revision,case when typeof(body)='text' then cast(body as blob) end from main.decision_actions"
+    rows = db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone()
+    sql = f"""select a.pid,a.revision,case when typeof(a.body)='text' then cast(a.body as blob) end,
+                     {"d.event='decision' and d.decision is not null" if rows else "0"}
+              from main.decision_actions a {"left join main.decisions d on d.pid=a.pid and d.revision=a.revision" if rows else ""}"""
     if pids is not None:
-        sql += " where pid in (select value from json_each(?))"
-    for pid, revision, body in db.execute(sql, () if pids is None else (json.dumps(list(pids)),)):
-        yield pid, revision, action(body, revision)
+        sql += " where a.pid in (select value from json_each(?))"
+    rows = db.execute(sql + " order by a.pid,a.revision", () if pids is None else (json.dumps(list(pids)),))
+    base = None
+    for (pid, revision, body, decided), after in pairwise(chain(rows, [(None,)])):
+        found = action(body, revision, bool(decided), base, after[0] == pid)
+        yield pid, revision, found
+        base = found if revision == 0 else base if after[0] == pid else None
 
 
 NAMED = 1000   # damaged photos named in the log by one process

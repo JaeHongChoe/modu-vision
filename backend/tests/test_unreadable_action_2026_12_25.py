@@ -15,7 +15,7 @@ from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.photo_shown import look
 from backend.tests.test_carried_decisions import ledger, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import REJECT, REVIEW
-from backend.tests.test_crosscheck_verdict import decide, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
+from backend.tests.test_crosscheck_verdict import decide, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, kept_actions, listed, set_action, undo_photo, written_again
@@ -284,7 +284,7 @@ def test_text_that_is_no_text_cannot_be_read(reviewers, monkeypatch):
 def test_one_definition_says_what_can_be_read():
     kinds = {kind for kinds in history_entries.KINDS.values() for kind in kinds}
     assert photo_history.KINDS == kinds and photo_history.BASE not in kinds
-    for kind in kinds:
+    for kind in kinds - {"carried"}:
         body = json.dumps(dict(kind=kind, note="그대로")).encode()
         assert photo_history.action(body, 1) == dict(kind=kind, note="그대로")
         assert photo_history.action(body, 0) is None
@@ -292,6 +292,20 @@ def test_one_definition_says_what_can_be_read():
     assert photo_history.action(base, 0) == dict(kind="base", known=True) and photo_history.action(base, 1) is None
     assert [name for name, body in BODIES.items() if name != "bytes" and photo_history.action(body.encode(), 1) is not None] == []
     assert photo_history.action(None, 1) is None
+
+
+def test_what_an_action_says_can_stand_beside_its_row():
+    """An undo, a return, a disagreement and a settlement hold no decision of their own row. The row of a repeat stands beside
+    a row 0 that names what is repeated, or before the action it was written for."""
+    said = lambda kind: json.dumps(dict(kind=kind, verdict="OK")).encode()  # noqa: E731
+    beside = {kind for kind in photo_history.KINDS if photo_history.action(said(kind), 1, True) is not None}
+    assert beside == {"decide", "legacy"}
+    repeat = json.dumps(dict(kind="carried")).encode()
+    source = dict(kind="base", source=dict(sourceRun="a" * 32, sourcePhotoId=1))
+    for base, revision, followed, read in ((source, 1, False, True), (source, 2, False, False), (dict(kind="base", source=None), 1, False, False),
+                                           (None, 1, False, False), (None, 1, True, True)):
+        assert (photo_history.action(repeat, revision, True, base, followed) is not None) == read
+        assert photo_history.action(said("carried"), revision, True, base, followed) is None   # it says no verdict of its own
 
 
 @pytest.mark.parametrize("seq", ["x", 1.5, True, None, -1, 2 ** 63, [1], {}])
@@ -316,8 +330,34 @@ def test_what_the_index_calculates_with_has_its_type(name, wrong, right):
             assert photo_history.action(json.dumps({"kind": kind, name: value}).encode(), revision) == {"kind": kind, name: value}
 
 
-# What a row can hold that says something else than the row: those of ``UNTYPED`` cannot be read.
-UNTYPED = ("decide, the verdict no word", "the order number no number", "undo with a target that is a list", "legacy with a state that is a text")
+WORD = dict(decision="NG", disputedDecision="NG", reviewer="admin", reviewedAt="2026-01-01T00:00:00+00:00", returnedFor="decision_undone",
+            sourceRun="a" * 32, sourcePhotoId=1)
+
+
+@pytest.mark.parametrize("name", WORD)
+@pytest.mark.parametrize("where", ["row 0", "source", "state", "confirms"])
+def test_the_word_that_an_action_names_has_its_types(where, name):
+    """Beside row 0, in what an earlier version left, and in what a repeat or its confirmation names."""
+    def read(value):
+        said = {**WORD, name: value}
+        kind, revision = dict([("source", ("base", 0)), ("state", ("legacy", 1)), ("confirms", ("decide", 1))]).get(where, ("base", 0))
+        body = dict(kind=kind, **(said if where == "row 0" else {where: said}))
+        return photo_history.action(json.dumps(body).encode(), revision) == body
+    assert read(WORD[name]) and read(None)
+    for wrong in ([], [1], {}, {"a": 1}, 1.5, 2 ** 70, True, *(("x", -1) if name == "sourcePhotoId" else (5,))):
+        assert not read(wrong), wrong
+
+
+@pytest.mark.parametrize("where", ["source", "confirms", "state"])
+def test_what_names_a_word_is_an_object(where):
+    for wrong in ([], [1], 5, 1.5, True, "x"):
+        assert photo_history.action(json.dumps({"kind": "base", where: wrong}).encode(), 0) is None
+
+
+# What a row can hold that says something else than the row: those of ``AT_ONCE`` cannot be read.
+AT_ONCE = ("decide, the verdict no word", "the order number no number", "undo with a target that is a list", "legacy with a state that is a text",
+           "undo on the row of a decision", "return on the row of a decision", "settle on the row of a decision",
+           "disagree on the row of a decision", "carried without a source")
 CONTENT = {
     "decide without a verdict": dict(kind="decide", seq=1),
     "decide with another verdict": dict(kind="decide", verdict="NG", seq=1),
@@ -335,21 +375,37 @@ CONTENT = {
 }
 
 
-def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewers, monkeypatch):
+# Values inside others that held the index of the whole inspection back; none of these actions can be read.
+STATE = dict(needsReview=True, verdict="REVIEW")
+NESTED = {
+    "disputedDecision an object": dict(kind="legacy", seq=1, state=dict(STATE, disputedDecision={"a": 1})),
+    "disputedDecision a list": dict(kind="legacy", seq=1, state=dict(STATE, disputedDecision=[1])),
+    "reviewedAt an object": dict(kind="legacy", seq=1, state=dict(WORD, disputedDecision=None, reviewedAt={"a": 1})),
+    "sourcePhotoId a list": dict(kind="legacy", seq=1, state=dict(WORD, disputedDecision=None, sourcePhotoId=[1])),
+    "sourceRun an object": dict(kind="legacy", seq=1, state=dict(WORD, disputedDecision=None, sourceRun={"a": 1})),
+    "returnedFor a list": dict(kind="legacy", seq=1, state=dict(STATE, disputedDecision="NG", returnedFor=[1])),
+    "decision a huge number": dict(kind="legacy", seq=1, state=dict(STATE, disputedDecision="NG", decision=2 ** 70)),
+    "a confirmation of a text": dict(kind="decide", verdict="OK", seq=1, confirms="x"),
+    "a confirmation of a list": dict(kind="decide", verdict="OK", seq=1, confirms=dict(sourceRun=[1], sourcePhotoId=1)),
+}
+
+
+@pytest.mark.parametrize("contents, unread", [(CONTENT, AT_ONCE), (NESTED, tuple(NESTED))], ids=["content", "nested"])
+def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewers, monkeypatch, contents, unread):
     """All kinds side by side, and one photo without damage: after a full comparison none of the others is a pass at any
     exit. One order number that is no number held the index of the whole inspection back before."""
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import png
 
     api, _, base, project = reviewers
-    files = [("files", (f"{n}.png", png(dot=n), "image/png")) for n in range(1, len(CONTENT) + 2)]
+    files = [("files", (f"{n}.png", png(dot=n), "image/png")) for n in range(1, len(contents) + 2)]
     run = base + "/inspections/" + api.post(base + "/models/model/inspections/upload", files=files).raise_for_status().json()["id"]
     summary = terminal(api, run)
     whole = len(files)
     for pid in range(1, whole + 1):
         decide(api, run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
-    for pid, said in enumerate(CONTENT.values(), 1):
+    for pid, said in enumerate(contents.values(), 1):
         set_action(project, run, pid, 1, json.dumps(said))
-    assert {[*CONTENT][pid - 1] for pid, row in listed(api, run).items() if pid < whole and row["decision"] == "REVIEW"} == {*UNTYPED}   # at once
+    assert {[*contents][pid - 1] for pid, row in listed(api, run).items() if pid < whole and row["decision"] == "REVIEW"} == {*unread}   # at once
     case = exits.Case(reviewers, monkeypatch)
     case.run = run
     exits.compared_again(case)
@@ -357,16 +413,97 @@ def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewe
         assert db.execute("select run from mes.unread_runs").fetchall() == []
     rows, records = listed(api, run), ledger(api, base)
     words = {pid: row["decision"] or row["verdict"] for pid, row in rows.items()}
-    rejected = [*CONTENT].index("decide with another verdict") + 1   # the action said so: the safe side
+    said_so = "decide with another verdict"   # the action says a reject: the safe side
+    rejected = [*contents].index(said_so) + 1 if said_so in contents else 0
     expected = {pid: "OK" if pid == whole else "NG" if pid == rejected else "REVIEW" for pid in rows}
     assert words == expected, words
     assert {pid: records[f"{run_id(run)}-{pid}"]["verdict"] for pid in rows} == {pid: exits.WORDS[word] for pid, word in expected.items()}
     counts = api.get(run).raise_for_status().json()["counts"]
-    assert (counts.get("OK"), counts.get("NG"), counts.get("REVIEW")) == (1, 1, whole - 2), counts
+    assert (counts.get("OK"), counts.get("NG"), counts.get("REVIEW")) == (1, 1 if rejected else None, whole - (2 if rejected else 1)), counts
     passes = lambda url, **query: api.get(url, params=query).raise_for_status().json()["items"]  # noqa: E731
     assert [row["id"] for row in passes(run + "/photos", verdict="OK", current=True)] == [whole]
     assert [row["decisionId"] for row in passes(base + "/decision-search", verdict="합격")] == [f"{run_id(run)}-{whole}"]
-    assert {rows[[*CONTENT].index(name) + 1]["returnedFor"] for name in UNTYPED} == {UNMATCHED}
+    assert {rows[[*contents].index(name) + 1]["returnedFor"] for name in unread} == {UNMATCHED}
+
+
+# ------------------------------------------------------------------ damage that says another valid action goes past nobody
+
+SAYS = {
+    "an undo of itself": dict(kind="undo", target=1, seq=1),
+    "a return": dict(kind="return", reason="source_changed", seq=1),
+    "a disagreement": dict(kind="disagree", verdict="OK", via="second", seq=1),
+    "a settlement": dict(kind="settle", verdict="OK", seq=1),
+    "a repeat": dict(kind="carried", seq=1),
+}
+
+
+@pytest.mark.parametrize("model", ["re-check", "good"])
+@pytest.mark.parametrize("said", SAYS)
+def test_a_pass_that_waits_is_no_pass_when_its_action_says_something_else(reviewers, monkeypatch, said, model):
+    """Nobody confirmed it. The check left out every row that an undo named, and every repeat: the photo was a pass in its
+    own inspection (R303)."""
+    if model == "good":
+        exits.stand._STORED_EVALUATION_PASSES["on"] = True
+        stand_in(monkeypatch, model_pass)
+    case = exits.Case(reviewers, monkeypatch).by_person() if model == "re-check" else exits.Case(reviewers, monkeypatch)
+    if model == "good":
+        case.run = upload(case.api, case.base, ["part.png"])
+        case.summary = terminal(case.api, case.run)
+        decide(case.api, case.run, case.summary, 1, "OK", 0, override=True, visibleMs=600).raise_for_status()
+    percent(case.api, case.base, 100)
+    set_action(case.project, case.run, 1, 1, json.dumps(SAYS[said]))
+    case.state = "it waits for its second person"
+    here = (exits.photo_list, exits.photo_rows, exits.inspection_file, exits.report, exits.sorted_folder, exits.live_folder,
+            exits.summary_count, exits.pass_filter, exits.notice, exits.followed_copy)
+    for started in (False, True):
+        found = {}
+        for exit in here:
+            case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED if exit is exits.report and not started else None)
+            word = exit(case)
+            found[exit.__name__] = word[0] if isinstance(word, tuple) else word
+        assert found == dict.fromkeys(found, exits.REVIEW), started
+        exits.compared_again(case)
+    assert ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
+    assert listed(case.api, case.run)[1]["returnedFor"] == UNMATCHED
+
+
+def test_a_repeat_of_an_earlier_version_is_read_as_before(reviewers, monkeypatch):
+    """Its first row is written with the next action, beside what it repeats, and an undo brings it back."""
+    case = exits.Case(reviewers, monkeypatch).repeated()
+    decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    acts = kept_actions(case.project, case.run, 1)
+    assert json.loads(acts[1]) == dict(kind="carried")
+    with inspection.connection(case.root) as db:
+        assert photo_history.unreadable(db) == set()
+        read = {revision: said for _, revision, said in photo_history.read_actions(db)}
+        assert read[0]["source"]["sourceRun"] and read[1] == dict(kind="carried")
+        # A start brings the history back from the ledger; what it repeated is not in the inspection any more.
+        for table in ("decisions", "decision_actions"):
+            db.execute(f"delete from {table}")
+        db.execute("update photos set decision=null,reviewer=null,reviewedAt=null")
+        db.commit()
+    exits.compared_again(case)
+    assert json.loads(kept_actions(case.project, case.run, 1)[1])["kind"] == "carried"
+    with inspection.connection(case.root) as db:
+        assert photo_history.unreadable(db) == set()
+    assert not listed(case.api, case.run)[1].get("rejectOnly")
+
+
+def test_a_repeat_whose_region_was_answered_is_read(reviewers, monkeypatch):
+    """Its row is the only one then: an answer to a region has a history of its own."""
+    found = lambda name: dict(held_pass(name), boxes=[dict(x=0, y=0, w=2, h=3, confidence=.4)])  # noqa: E731
+    stand_in(monkeypatch, found)
+    case = exits.Case(reviewers, monkeypatch)
+    for repeats in (False, True):
+        case.run = upload(case.api, case.base, ["part.png"])
+        case.summary = terminal(case.api, case.run)
+        if not repeats:
+            decide(case.api, case.run, case.summary, 1, "NG", 0).raise_for_status()
+    assert listed(case.api, case.run)[1]["decisionSourceRun"]
+    exits.answer_region(case, case.api, "dismiss")
+    with inspection.connection(case.root) as db:
+        assert [said["kind"] for _, _, said in photo_history.read_actions(db)] == ["base", "carried"]
+        assert photo_history.unreadable(db) == set()
 
 
 # ------------------------------------------------------------------ the change mark of an inspection moves with its actions
@@ -426,6 +563,19 @@ def test_an_inspection_of_an_earlier_version_is_not_read_for_the_new_marks(revie
         assert db.execute("select count(*) from sqlite_master where name like 'mark_actions_%'").fetchone()[0] == 3
         assert started_again(case) == []
         db.execute("drop trigger mark_actions_update")
+        db.commit()
+    assert started_again(case) == [run_id(case.run)] and started_again(case) == []
+
+
+def test_a_mark_of_a_later_version_does_not_make_the_inspection_unread(reviewers, monkeypatch):
+    """Its own triggers are asked for by name: one more says nothing against them, and one that is missing is missed."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    with inspection.connection(case.root) as db:
+        db.execute("create trigger mark_later_insert after insert on decisions begin select 1; end")
+        db.commit()
+    assert started_again(case) == [] and started_again(case) == []
+    with inspection.connection(case.root) as db:
+        db.execute("drop trigger mark_photos_delete")
         db.commit()
     assert started_again(case) == [run_id(case.run)] and started_again(case) == []
 

@@ -1282,11 +1282,45 @@ def _names(row, reasons):
 def _ended_unmatched(row, state, reader):
     """The same pass after a comparison found that it cannot be matched and ended it: the photo waits for a decision, and
     the history beside it still says who passed it."""
-    if row.get("source") not in ("run", "watch") or not review_claims.checking(state) or not _names(row, NOT_MATCHED):
-        return False
-    said = next((entry for entry in reversed(row.get("overrideHistory") or [])
-                 if isinstance(entry, dict) and entry.get("decision") == "OK"), None)
+    return (row.get("source") in ("run", "watch") and review_claims.checking(state) and _names(row, NOT_MATCHED)
+            and _passed_by_another(row.get("overrideHistory"), reader))
+
+
+def _passed_by_another(history, reader):
+    said = next((entry for entry in reversed(history or []) if isinstance(entry, dict) and entry.get("decision") == "OK"), None)
     return said is not None and said.get("actor") != reader
+
+
+def ended_unmatched(db, state, reader, reasons):
+    """The same question of photos of an inspection (``db``), whose rows have lost the pass: ``reasons`` is what each of them
+    waits for (``returnedFor``). That it had been a pass is then what the first person said, and is not told to ``reader``."""
+    odd = [pid for pid, reason in reasons.items() if reason in NOT_MATCHED]
+    if not odd or not reader or not state.get("secondCheckBlind", True) or not review_claims.checking(state) or not db.execute(
+            "select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone():
+        return set()
+    histories = {}
+    for pid, decision, actor in db.execute("""select pid,decision,actor from main.decisions
+            where pid in (select value from json_each(?)) order by pid,revision""", (json.dumps(odd),)):
+        histories.setdefault(pid, []).append(dict(decision=decision, actor=actor))
+    return {pid for pid, history in histories.items() if _passed_by_another(history, reader)}
+
+
+def _ends_with_the_second(directory, row, state):
+    """Does the answer of a second person end what this record waits for? The inspection is asked as well: until a comparison
+    the record is whole and knows nothing of an action there that nobody can read."""
+    if row.get("source") == "api" or current_check(row, state) != "pending":
+        return row.get("source") == "api"
+    from . import inspection
+
+    run, pid = row.get("runId"), row.get("rowId")
+    root = directory / "inspections" / run if isinstance(run, str) and re.fullmatch("[a-f0-9]{32}", run) else None
+    if root is None or type(pid) is not int or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
+        return True
+    try:
+        with inspection.connection(root) as db:
+            return (pid, "unmatched") not in list(review_claims.inspection_check_outcomes(db, state, run, [pid]))
+    except (*ODD, sqlite3.Error):
+        return True
 
 
 def require_unmasked_document(project, state, reader):
@@ -1306,7 +1340,7 @@ def require_unmasked_document(project, state, reader):
                                  "있는지 확인할 수 없습니다. 보고서는 프로젝트 담당자에게 요청하십시오.")
             if hidden_review(row := json.loads(raw), state, reader):
                 # One that cannot be matched ends with a new decision, not with a second person's.
-                raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다." if row.get("source") == "api" or current_check(row, state) == "pending" else
+                raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다." if _ends_with_the_second(directory, row, state) else
                                  "두 사람 확인을 대조할 수 없는 판정이 있습니다. 그 사진을 다시 판정한 뒤 조회하거나 프로젝트 담당자에게 요청하십시오.")
 
 

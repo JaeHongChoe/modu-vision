@@ -304,6 +304,10 @@ def mark_schema(db, *, touch=False):
 BUMP = "begin update change_mark set mark=lower(hex(randomblob(12))); end"
 
 
+def _events(table):
+    return {f"mark_{table}_{event}" for event in ("insert", "update", "delete")}
+
+
 def mark_actions(db):
     """The mark moves with what each row of a history means (``photo_history.ACTIONS``) as well. An inspection of an earlier
     version gets this with its next decision, or when it is read again: a start does not read it for that (``_mark``)."""
@@ -348,10 +352,10 @@ def _mark(root, lacks=None):
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
             names = {row[0] for row in db.execute(
                 "select name from sqlite_master where name in ('change_mark','evidence') or name like 'mark!_%' escape '!'")}
-            # All of its triggers. Those of ``mark_actions`` came later: none of them is as good as all.
-            made = {name for name in names if name.startswith("mark_")}
-            later = {name for name in made if name.startswith("mark_actions_")}
-            if ("change_mark" not in names or len(made - later) != (5 if "evidence" in names else 2) or len(later) not in (0, 3)):
+            # All of its triggers, by name: a later version may have added some of its own. Those of ``mark_actions`` came
+            # later: none of them is as good as all.
+            needed = {"change_mark", "mark_photos_update", "mark_photos_delete"} | (_events("evidence") if "evidence" in names else set())
+            if not needed <= names or names & (later := _events("actions")) not in (set(), later):
                 return None
             row = db.execute("select mark from change_mark").fetchone()
             return row[0] if row and not (lacks and lacks(db)) else None
