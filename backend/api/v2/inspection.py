@@ -3248,8 +3248,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
     with closing(sqlite3.connect((root/"run.sqlite").resolve().as_uri()+"?mode=ro",
                                  uri=True, check_same_thread=False, timeout=30)) as db, ExitStack() as opened:
         db.row_factory = sqlite3.Row
-        moment = None
-        if project is not None and json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting":
+        moment, mode = None, json.loads(db.execute("select spec from run").fetchone()[0]).get("mode")
+        if project is not None and mode != "sorting":
             # Before the first row is read: what changes from here on is seen at the end.
             moment = opened.enter_context(leaving.moment(project, run=root.name, read=db, live=live))
         db.execute("begin")

@@ -205,7 +205,7 @@ def holdout_summary(project, state):
 
 def trained_with_field_photos(project, entry):
     """Whether photos from the field were among those this model was trained with. Every candidate of a search is
-    trained with the same photos, so the mark of one is the mark of all: an earlier version set it only for the first."""
+    trained with the same photos, so the mark of one is the mark of all: an earlier version set only the first."""
     return bool(entry.get("usedFieldCandidates")
                 or entry.get("searchId") and search_used_field_photos(project, entry["searchId"]))
 

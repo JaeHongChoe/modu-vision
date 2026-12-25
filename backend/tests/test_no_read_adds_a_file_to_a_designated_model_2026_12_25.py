@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
-from backend.api.v2 import model_binding, model_manifests, model_timing, routes, segmentation, store, training_options
+from backend.api.v2 import (
+    designation, model_binding, model_manifests, model_timing, routes, segmentation, store, training_options)
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import patchcore_runtime, segmentation_runtime
 from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import (  # noqa: F401
@@ -134,6 +135,7 @@ def test_the_pages_say_it_and_a_manager_designates_the_model_again(trainings, mo
     from backend.main import create_app
 
     shown = routes._job_view
+    monkeypatch.setattr(designation, "needs_pretrained_file", lambda *_: False)   # the trainings had no such file
     with designated(trainings, monkeypatch, task) as (project, model, root, evaluation):
         # The engine of these trainings ends at once; to the pages the model is one that was trained to its end.
         monkeypatch.setattr(routes, "_job_view", lambda request, project, job, entry, **more: dict(
