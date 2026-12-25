@@ -66,6 +66,10 @@
 .facts li.bad::before {
   background: var(--fail);
 }
+/* 저장된 평가의 일부만 읽은 결과: 맞힌 수를 합격 색으로 강조하지 않는다 */
+.result-page.is-partial .facts li.ok::before {
+  background: var(--text-3);
+}
 .advice {
   margin-top: var(--s-4);
   display: flex;
@@ -276,6 +280,9 @@ table.cm {
 .cm td.hit {
   background: var(--pass-bg);
   font-weight: 700;
+}
+.result-page.is-partial .cm td.hit {
+  background: none;
 }
 .cm td.miss {
   background: var(--fail-bg);

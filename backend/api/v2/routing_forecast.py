@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, review_claims, routes, store
+from . import designation, field_evidence, inspection_region, missed_evidence, review_claims, routes, store
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -212,7 +212,7 @@ def field_gate(project, model_id, state):
 
 
 def labelled_defects(project, state):
-    from . import missed_evidence, photo_pages
+    from . import photo_pages
     normal = {store.label_key(name) for name in (store.normal_names(state) or [])}
     with photo_pages.connection(project) as db:
         rows = db.execute("select label, count(*) from photos where label is not null group by label").fetchall()
@@ -253,7 +253,7 @@ def forecast(request, project, model_id):
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
-    gate = field_gate(project, model_id, state) or {}
+    gate = missed_evidence.or_unknown(project, model_id, lambda: field_gate(project, model_id, state)) or {}
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.

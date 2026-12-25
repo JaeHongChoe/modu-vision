@@ -14,7 +14,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import access, legacy_inputs, model_manifests, original_input, routes, store
+from . import access, label_names, legacy_inputs, model_manifests, original_input, routes, store
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}/defect-book")
@@ -92,6 +92,17 @@ def class_names(project, state):
     return names(project, state)
 
 
+def definitions(project, state):
+    """The entries by the present name of their label. A rename leaves the entry under the old name until the next change of
+    the book. One whose label no history knows, or whose label has an entry of its own by now, stays where it is."""
+    names, entries = class_names(project, state), dict(state.get("defectBook", {}).get("classes", {}))
+    for cls in sorted(entries.keys() - {*names}):
+        today = label_names.present(state, cls, names)
+        if today in names and today not in entries:
+            entries[today] = entries.pop(cls)
+    return entries
+
+
 def entry_view(project, cls, entry):
     base = f"/api/v2/projects/{project['id']}/defect-book/references/"
     return dict(cls=cls, definition=entry.get("definition", ""), criteria=entry.get("criteria", ""),
@@ -102,7 +113,7 @@ def entry_view(project, cls, entry):
 def book_view(project, state):
     data = state.get("defectBook", {"version": 0, "classes": {}})
     names = class_names(project, state)
-    entries = data.get("classes", {})
+    entries = definitions(project, state)
     return dict(version=data.get("version", 0), updatedBy=data.get("updatedBy"), updatedAt=data.get("updatedAt"),
                 task=project["task"],
                 classes=[entry_view(project, c, entries.get(c, {})) for c in names],
@@ -116,6 +127,12 @@ def touch(state, request, event, **details):
     data.update(version=data.get("version", 0) + 1, updatedBy=who, updatedAt=at)
     access.audit(state, request, event, bookVersion=data["version"], **details)
     return who, at
+
+
+def moved(project, state):
+    """The entries for a change of the book: each is kept under the present name of its label from now on."""
+    entries = book(state)["classes"] = definitions(project, state)
+    return entries
 
 
 def known_class(project, state, cls):
@@ -139,7 +156,7 @@ def edit_defect_class(project_id: str, cls: str, request: Request, body: DefectC
         if body.expectedVersion is not None and body.expectedVersion != version(state):
             raise ApiV2Error(409, "defect_book_changed",
                              "다른 담당자가 불량 정의서를 고쳤습니다. 화면을 새로 고친 뒤 다시 입력하십시오.")
-        entry = book(state)["classes"].setdefault(cls, {"references": []})
+        entry = moved(project, state).setdefault(cls, {"references": []})
         who, at = touch(state, request, "defect_book_text", cls=cls)
         entry.update(definition=body.definition.strip(), criteria=body.criteria.strip(), updatedBy=who, updatedAt=at)
         return book_view(project, state)
@@ -170,7 +187,7 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
         known_class(project, state, cls)
         photo = routes._photo(project, state, body.photoId)
         legacy_inputs.require_readable(photo)
-        entry = book(state)["classes"].setdefault(cls, {"references": []})
+        entry = moved(project, state).setdefault(cls, {"references": []})
         refs = entry.setdefault("references", [])
         if sum(r["kind"] == body.kind for r in refs) >= PER_KIND:
             raise ApiV2Error(409, "too_many_references", f"한 구분에 기준 사진은 {PER_KIND}장까지 둘 수 있습니다.")
@@ -201,7 +218,7 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
 def remove_defect_reference(project_id: str, ref: str, request: Request) -> dict:
     project = routes._project(request)
     with store.transaction(project) as state:
-        for cls, entry in book(state)["classes"].items():
+        for cls, entry in moved(project, state).items():
             refs = entry.get("references", [])
             if any(r["id"] == ref for r in refs):
                 entry["references"] = [r for r in refs if r["id"] != ref]
@@ -221,7 +238,7 @@ def remove_defect_class(project_id: str, cls: str, request: Request) -> dict:
     with store.transaction(project) as state:
         if cls in class_names(project, state):
             raise ApiV2Error(409, "class_in_use", "지금 쓰는 결함 종류의 정의는 삭제할 수 없습니다. 내용을 고치십시오.")
-        entry = book(state)["classes"].pop(cls, None)
+        entry = moved(project, state).pop(cls, None)
         if entry is None:
             raise not_found("결함 종류")
         touch(state, request, "defect_book_class_removed", cls=cls)

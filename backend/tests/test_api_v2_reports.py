@@ -341,10 +341,10 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
     entries = [
-        dict(name="1", truth="A", prediction="A", confidence=.6),
-        dict(name="2", truth="A", prediction="B", confidence=.5999),
-        dict(name="3", truth="B", prediction="A", confidence=.8),
-        dict(name="4", truth="B", prediction="B", confidence=.75),
+        dict(photoId="1", name="1", truth="A", prediction="A", confidence=.6),
+        dict(photoId="2", name="2", truth="A", prediction="B", confidence=.5999),
+        dict(photoId="3", name="3", truth="B", prediction="A", confidence=.8),
+        dict(photoId="4", name="4", truth="B", prediction="B", confidence=.75),
     ]
     matrix = {"labels": ["A", "B"], "cells": [[1, 1], [1, 1]]}
     result = dict(split="val", total=4, correct=2, confusion=matrix, stale=True, mistakes=entries[1:3])

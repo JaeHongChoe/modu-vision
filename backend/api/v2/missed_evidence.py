@@ -34,8 +34,9 @@ from contextvars import ContextVar
 from functools import lru_cache, wraps
 from pathlib import Path
 
-from . import label_names, store
+from . import label_names, result_agreement, store
 from .errors import ApiV2Error, storage_full
+from .result_agreement import answered, photo_of
 
 SUPPORTED = ("classification", "anomaly", "detection", "segmentation")
 TRUTH = ("label", "boxes", "maskClasses", "maskPng", "defectPixels", "labelmeShapes", "reviewed", "reviewedBy",
@@ -74,6 +75,16 @@ def name_it(project, what):
         _named.add((where, what))
         logging.getLogger(__name__).warning("Project %s: %s cannot be interpreted. It is held and everything else goes on",
                                             where, what, exc_info=True)
+
+
+def or_unknown(project, model_id, read, unknown=None):
+    """What ``read`` says of a model, or ``unknown`` if its stored results cannot be interpreted. For a page that has other
+    models or projects to show too: it never fails because of one of them."""
+    try:
+        return read()
+    except (OSError, *ODD):
+        name_it(project, f"a stored result of model {model_id}")
+        return unknown
 
 
 def rows_of(db, table, columns, rest="", values=()):
@@ -162,14 +173,6 @@ def _detector_file(path, changed, size):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def _answered(row):
-    """What the photo showed and what the model said. Without both nobody can tell whether the model missed it."""
-    truth, prediction = row["truth"], row["prediction"]
-    if not (isinstance(truth, str) and truth and isinstance(prediction, str) and prediction):
-        raise ValueError("answer")
-    return truth, prediction
-
-
 def _is_defect(task, row):
     """What the evaluation says about the photo; one that does not say it cannot be read."""
     if task == "detection":
@@ -181,9 +184,27 @@ def _is_defect(task, row):
     return row["defective"]
 
 
-def _found(project, model_id, job, meta, odd):
+def with_photos(project, digest, result):
+    """The stored result with the photo of every row. The one form without them is a patch classification of an earlier
+    version; the training input frozen with the model says which photo has the label and the file name of the row."""
+    if project["task"] == "classification" and result.get("family") == "patch" and not all(
+            photo_of(row) for key in ("photos", "mistakes") for row in result.get(key) or ()):
+        from .patch_family import evaluation_photos
+        return evaluation_photos(project, digest, result)
+    return result
+
+
+def _missed_later(row):
+    """Whether a later evaluation says that the model missed this photo."""
+    if type(row["photoId"]) is not str or type(row.get("missed")) not in (bool, type(None)):
+        raise ValueError("row")
+    return row.get("missed")
+
+
+def _found(project, model_id, job, meta, odd, *, only_form=False):
     """Every photo a stored result counted as defective and the model would have passed. A row, or a whole result, that
-    cannot be interpreted is named in ``odd``; the others are read."""
+    cannot be interpreted, or whose parts contradict each other, is named in ``odd``; the others are read. ``only_form``:
+    the caller wants ``odd``, which depends neither on the good label nor on the photos of the training."""
     from . import verdict
     from .anomaly import verdict as distance_verdict
 
@@ -199,12 +220,14 @@ def _found(project, model_id, job, meta, odd):
             except ODD:
                 odd.append(what)
                 continue
-            if fact:
+            if fact and isinstance(fact["photo"], str):
                 yield fact
+            elif fact:
+                odd.append(what)  # A missed defect, and nobody can say of which photo.
 
     task = project["task"]
     trained = job.get("manifestDigest")
-    state = frozen_state(project, trained)
+    state = None if only_form else frozen_state(project, trained)
     # The good class the model was trained with, if it had one, and the one of today: what the result page counts as a
     # miss under today's good label is a miss, whichever class was good before (R169).
     readings = [names for names in (store.normal_names(roles) for roles in (state, meta) if roles is not None)
@@ -232,11 +255,18 @@ def _found(project, model_id, job, meta, odd):
         if task == "detection":
             source = f"cutoff:{result.get('confidenceThreshold')}"
         facts = dict(common, source=source, cutoff=result.get("confidenceThreshold", result.get("threshold")))
+        try:
+            result = with_photos(project, trained, result)
+            result_agreement.check(task, result)
+        except (ApiV2Error, OSError, *ODD):
+            odd.append(source)
 
         def mistake(row):
-            pid = row.get("photoId") or (row.get("photo") or {}).get("id")
+            pid = photo_of(row)
             if task == "classification":
-                truth, prediction = _answered(row)
+                if result_agreement.unanswered(result, row):
+                    return None
+                truth, prediction = answered(row)
                 for names in readings:
                     if normal(names, prediction, truth) == {prediction}:
                         return dict(facts, photo=pid, label=truth, good=sorted({*names, prediction}))
@@ -267,9 +297,10 @@ def _found(project, model_id, job, meta, odd):
                 if at_cutoff == "OK":
                     return dict(facts, photo=row.get("photoId"), source=f"cutoff:{cutoff}", cutoff=cutoff)
 
-        yield from each(source, lambda: result.get("mistakes"), mistake)
+        if not (only_form and task == "classification"):  # ``check`` has asked each of them.
+            yield from each(source, lambda: result.get("mistakes"), mistake)
         if task == "classification":
-            yield from each(source, lambda: result.get("predictionRows"), lambda row: _answered(row) and None)
+            yield from each(source, lambda: result.get("predictionRows"), lambda row: answered(row) and None)
         if task == "classification" and state is not None:
             yield from each(source, flagged, passed)
         yield from each(source, lambda: result.get("photos"), judged)
@@ -292,14 +323,94 @@ def _found(project, model_id, job, meta, odd):
         evaluations = []
     for index, item in enumerate(evaluations):
         def evaluated(row):
-            if row.get("missed") is True:
+            if _missed_later(row):
                 return dict(common, photo=row.get("photoId"), source=f"evaluation:{item.get('id') or index}",
                             manifest=item.get("manifestDigest") or trained, cutoff=None)
 
         yield from each(f"evaluation {index + 1}", lambda: (item.get("metrics") or {}).get("photos"), evaluated)
 
 
-UNREAD_KINDS = ("training", "reevaluation", "comparison")  # The first one has the model's own detector files too.
+UNREAD_KINDS = ("training", "reevaluation", "comparison")  # The first one has the model's own files too.
+
+
+def _number(value, *, missing=False):
+    if not (missing and value is None or type(value) in (int, float)):
+        raise ValueError("number")
+    return value
+
+
+def _counted(classes):
+    for name in classes:
+        for key in ("found", "missed"):
+            _number(classes[name][key])
+
+
+def _photo_rows(task, rows):
+    for row in rows:
+        _is_defect(task, row)
+        if row["split"] not in ("train", "val", "test"):
+            raise ValueError("split")
+        _number(row["score"], missing=True)
+        if task == "segmentation" and "perClass" in row:
+            _counted(row["perClass"])
+            result_agreement.segmented(row)
+
+
+def _detector_scores(task, result):
+    _counted(result.get("perClass") or {})
+    for _, score, overflow in result.get("validationScores") or ():
+        _number(score, missing=True)
+        _number(overflow, missing=True)
+
+
+def _class_scores(task, rows):
+    for truth, prediction, score in rows:
+        answered(dict(truth=truth, prediction=prediction))
+        _number(score)
+
+
+# What the training leaves beside the model, and what every reader of such a file relies on.
+OWN_FILES = {"validation_scores.json": _class_scores, "segmentation-results.json": _photo_rows,
+             "anomaly-results.json": _photo_rows, "patch-results.json": _photo_rows,
+             **dict.fromkeys(DETECTION_FILES, _detector_scores)}
+
+
+def _own_files(project, model_id, odd):
+    """Name in ``odd`` each result file of the model that its readers could not use. A file that is not there is not named."""
+    root = Path(project.get("models_dir") or "") / model_id
+    for name, check in OWN_FILES.items():
+        path = root / name
+        try:
+            if path.is_file() and not path.is_symlink():
+                info = path.stat()
+                check("patch" if name.startswith("patch") else project["task"],
+                      _detector_file(str(path), info.st_mtime_ns, info.st_size))
+        except (OSError, *ODD):
+            odd.append(name)
+
+
+def evaluation_shown(project, item, *, rows=True):
+    """A later evaluation of a model as the pages show it, or None if it cannot be read. One whose misses can be counted
+    and whose photos cannot be shown is shown without them. ``rows=False`` leaves the photos to the caller: ``unreadable``
+    has asked each of them already, and a line asks that for every part."""
+    from .inspection_region import history_record
+    from .response_models import ManifestEvaluation
+    try:
+        shown = history_record(project, item)
+        metrics = shown["metrics"]
+        alone = dict(shown, metrics=dict(metrics, photos=None)) if isinstance(metrics, dict) else shown
+        ManifestEvaluation.model_validate(alone)
+        if not rows or alone is shown:
+            return shown
+        for row in metrics.get("photos") or ():
+            _missed_later(row)
+    except (OSError, *ODD):
+        return None
+    try:
+        ManifestEvaluation.model_validate(shown)
+        return shown
+    except ODD:
+        return alone
 
 
 def unreadable(project, model_id, entry):
@@ -310,11 +421,17 @@ def unreadable(project, model_id, entry):
         return []
     odd = []
     try:
-        # Whether a row can be read depends neither on the good label nor on the photos of the training.
-        for _ in _found(project, model_id, dict(entry, manifestDigest=None), {}, odd):
+        for _ in _found(project, model_id, entry, {}, odd, only_form=True):
             pass
+        if entry.get("resultSummary") and not entry.get("deletedAt"):  # The only result of some older models.
+            for _ in _found(dict(project, models_dir=None), model_id, dict(
+                    frozenResults=entry["resultSummary"], manifestDigest=entry.get("manifestDigest")), {}, odd, only_form=True):
+                pass
     except (OSError, *ODD):
         odd.append("training")
+    _own_files(project, model_id, odd)
+    if "evaluations" not in odd:
+        odd.extend("evaluation" for item in entry.get("evaluations") or () if evaluation_shown(project, item, rows=False) is None)
     kinds = {"reevaluation" if name.startswith("evaluation") else "comparison" if name == "comparisonScores" else "training"
              for name in odd}
     return [kind for kind in UNREAD_KINDS if kind in kinds]
@@ -322,8 +439,12 @@ def unreadable(project, model_id, entry):
 
 def readable_rows(project, result):
     """The stored result without the rows that cannot be interpreted, for a page that shows the others."""
-    checks = dict(mistakes=_answered if project["task"] == "classification" else dict.keys,
-                  photos=lambda row: _is_defect(project["task"], row))
+    def named(row):
+        if project["task"] in ("detection", "segmentation") and not isinstance(row["photoId"], str):
+            raise ValueError("photo")  # Its page draws the marks of the photo.
+
+    checks = dict(mistakes=answered if project["task"] == "classification" else named,
+                  photos=lambda row: (named(row), _is_defect(project["task"], row)))
 
     def kept(rows, check):
         for row in rows if isinstance(rows, list) else ():
@@ -463,6 +584,9 @@ def _read(db, project, meta, jobs, raw, ahead, leave=False, failed=None):
             name_it(project, f"the results of model {model_id}")  # Not marked as read: every reading tries it again.
             continue
         body = (raw or {}).get(model_id) or json.dumps(job)
+        if project["task"] == "classification" and any(
+                isinstance(job.get(key), dict) and job[key].get("family") == "patch" for key in RESULTS):
+            body += "with_photos"  # Earlier versions marked these as read and passed over every row.
         digest = hashlib.blake2b(body.encode(), digest_size=16).hexdigest()
         stored, stamp = stamps.get(model_id, ""), f"{digest}|{outside}"
         if stored.partition("|")[0] == digest and (leave or _covers(project, stored, outside)
@@ -1104,10 +1228,6 @@ def trainable(project, state):
     return dict(state, photos=photos) if len(photos) < len(state["photos"]) else state
 
 
-def _photo_of(row):
-    return row.get("photoId") or (row.get("photo") or {}).get("id")
-
-
 def still_missed(project, model_id, photo_ids, good=None):
     """Those of the photos that this model passed in the evaluation stored with it, and that nobody has settled since.
     ``good``: only what counts as passed under these names of the good label."""
@@ -1147,9 +1267,10 @@ def keep_misses(project, state, model_id, entry, facts, assessment=None):
     rows = {}
     for result in (entry.get(key) for key in ("evaluation", "frozenResults", "resultSummary")):
         if isinstance(result, dict) and result.get("split") == facts.get("split"):
+            result = with_photos(project, entry.get("manifestDigest"), result)
             for row in (row for key in ("predictionRows", "mistakes", "photos") for row in result.get(key) or ()):
-                if isinstance(row, dict) and row.get("truth") and row.get("prediction") and _photo_of(row):
-                    rows.setdefault(_photo_of(row), row)
+                if isinstance(row, dict) and row.get("truth") and row.get("prediction") and photo_of(row):
+                    rows.setdefault(photo_of(row), row)
     good = project_normal_classes({row[key] for row in rows.values() for key in ("truth", "prediction")}, state)
     unseen = {pid for pid, row in rows.items() if row["truth"] in good or row["prediction"] not in good}
     trained = {store.label_key(name) for name in store.normal_names(state) or ()} if state.get("rolesOfTraining") else None
@@ -1177,9 +1298,9 @@ def mistake_kinds(project, model_id, entry, live, mistakes):
     names = project_normal_classes(classes, live) or (project_normal_classes(classes, trained) if trained else None)
     if not names:
         return mistakes
-    missed = still_missed(project, model_id, {_photo_of(row) for row in mistakes})
+    missed = still_missed(project, model_id, {photo_of(row) for row in mistakes})
     kinds = {(False, True): "missed", (True, False): "falseAlarm"}
-    return [dict(row, kind="missed" if _photo_of(row) in missed else
+    return [dict(row, kind="missed" if photo_of(row) in missed else
                  kinds.get((row.get("truth") in names, row.get("prediction") in names), "other"))
             for row in mistakes]
 

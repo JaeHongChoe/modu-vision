@@ -180,6 +180,8 @@ function GenericResultScreen() {
         name={data.modelDisplayName}
       />
     );
+  // 학습할 때의 평가를 다 읽지 못하면 아래의 수치와 목록은 읽은 사진만 센 것이다. 성적처럼 보이지 않게 한다.
+  const partial = data.unreadResults?.includes('training') ?? false;
   const view = data.patch ? (
     <PatchReview project={project.data} facts={data.patch} />
   ) : data.segmentation ? (
@@ -189,13 +191,16 @@ function GenericResultScreen() {
       evidence={data.passEvidence}
     />
   ) : data.anomaly ? (
-    <AnomalyReview project={project.data} facts={data.anomaly} />
+    <AnomalyReview project={project.data} facts={data.anomaly} partial={partial} />
   ) : (
     <ReviewView key="review" project={project.data} results={data} />
   );
   // 결과 아래 "결과가 만족스럽지 않으면": 고급 학습·화질 개선으로 가는 입구 하나
   return (
-    <div key={data.selection?.modelId} className="result-page">
+    <div
+      key={data.selection?.modelId}
+      className={partial ? 'result-page is-partial' : 'result-page'}
+    >
       {project.data.sample && (
         <p className="quiet-line result-sample">
           {H.sampleGuide.result}

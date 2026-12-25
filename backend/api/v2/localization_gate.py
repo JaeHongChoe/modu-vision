@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from backend.engine.training_recipes import PINNED_WEIGHTS
-from . import field_evidence, store
+from . import field_evidence, missed_evidence, store
 
 
 def limited_photos(evaluation):
@@ -83,6 +83,14 @@ def validation_recall(task, result, counts):
 
 
 def current(project, model_id, state):
+    """The permission by the evaluation stored with the model. One that cannot be read shows nothing: automatic pass stays
+    held, and the project, its list and an inspection go on without its numbers."""
+    counts = missed_evidence.or_unknown(project, model_id, lambda: stored_counts(project, model_id, state))
+    facts = policy(project, model_id, state, counts or {})
+    return dict(facts, reason="model_evidence_unavailable", reviewAllNormal=True) if counts is None else facts
+
+
+def stored_counts(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
     if project["task"] == "detection":
         path = root / "detection_evaluation.json"
@@ -93,7 +101,8 @@ def current(project, model_id, state):
     else:
         path = root / "segmentation-results.json"
         counts = segmentation_counts(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
-    return policy(project, model_id, state, counts)
+    sufficient_localization(counts)  # The policy counts them; they must be numbers.
+    return counts
 
 
 def recall_first_sorting(scores):

@@ -45,7 +45,9 @@ CALLERS = {
         api/v2/inspection_region.py:_normal_changed
         api/v2/label_names.py:keep_aliases
         api/v2/label_names.py:names_of
+        api/v2/label_names.py:others
         api/v2/label_names.py:present
+        api/v2/label_names.py:theirs
         api/v2/missed_evidence.py:require_all_read
         api/v2/report_tables.py:model_rows
         api/v2/routes.py:_delete_label

@@ -1093,3 +1093,181 @@ On the final code head 7c2d2d870. The commit of this report changes only this fi
 - The points of sections 16 and 19 stand.
 
 **Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.
+
+## 21. After the examination of 96871077b: R264, R263, R262, S1, S4 and S471
+
+Five commits on 96871077b, in the order of the task, and this report. Nothing was merged. Not in this round: S5 (row S472).
+
+### R264. One damaged stored result takes no page away
+
+A list never fails because of the stored result of one item. The page says "unknown" for the missed defects of that model, its automatic pass stays held, and every other model keeps its numbers and can be chosen. The errors that count as "damaged" are the five of `missed_evidence.ODD` and a file that cannot be read; nothing was widened to `Exception`. One helper, `missed_evidence.or_unknown`, stands at every reader, and the service log names the model once.
+
+The table is from one survey that ran on both heads: 79 kinds of damage over the four kinds of task, each with the whole model and with the damaged model in operation, and every GET route that needs no further identifier.
+
+| Route, page | 96871077b, one damaged result | Now |
+| --- | --- | --- |
+| `GET /projects` (start page) | 500 with that model in operation, for all projects; 502 or 500 for a detector whose file is cut | 200, every project |
+| `GET /projects/{id}`, `GET /home`, `GET …/review/settings`, `GET …/operations-status` | 500 with that model in operation | 200, automatic pass held |
+| `GET …/models` (list of models) | 500, also when another model is in operation | 200; `놓친 불량 미측정` for the damaged model, the others keep their numbers. Its row still says `오분류 N장` where the stored total and the stored number of right answers can be read |
+| `GET …/models/{id}/designation-preview` (choice) of the damaged model | 500 | 200, `results_unreadable`, a reason is asked |
+| the same of a **whole** model, while the damaged one is in operation | 500 | 200, its own numbers; the current model is "unknown" |
+| `PUT …/models/{id}/active` | 500 for the damaged model | 422 `reason_required` without a reason, 200 with one |
+| `GET …/models/{id}/results` (result page, and the report of the model that is made from it) | 500, or 502 for a cut detector file | 200 with `unreadResults` and the rows that can be read; 409 `results_unreadable` with a sentence where nothing of it can be read |
+| `GET …/routing-forecast`, `…/evaluation-charts` | 500 or 502 | 200, or the same 409; no figures of the damaged part |
+| `GET …/models/{id}/evaluations` (**S2**) | 500 with one damaged later evaluation | 200 with the evaluations that can be read; `unreadResults` of the results names `reevaluation` |
+| `GET …/inspection-region` | 500 when the list of later evaluations is a number | 200 |
+| `DELETE …/models/{other}` (**S3**) | the model is deleted, the answer is an error, the cleaning does not run | 200, the cleaning runs, and every input that the damaged model may need is kept |
+| `GET …/storage` | 200 | 200; the cleaning that it offers no longer fails |
+
+**The three things that nobody had checked**
+
+- *The records page with S2.* `기록` of a model (`ModelRecord.tsx`) reads two routes: `…/evaluations` and the changes of the input. The first failed, so the page had no history at all. Now it lists the evaluations that can be read. The notice at the top of the result page names the later evaluation; in the list of models the row says `미측정`, and the opened row does not say that one evaluation is missing. Case: `test_the_page_of_later_evaluations_shows_those_that_can_be_read`.
+- *A model held for its input format.* It could arise: both branches gave the numbers of a damaged result. They ask `unreadable` now. Case: `test_a_model_held_for_its_input_format_is_asked_too`. (A held segmentation model showed no count before either: the count is derived from its cut-off, and nothing is derived for a held model.)
+- *A looser criterion on a damaged model.* It is saved (a detector refuses it with 502, because it must be evaluated first), and automatic pass stays held. Case: `test_another_criterion_on_a_damaged_model_leaves_automatic_pass_held`.
+
+**Tests.** `test_damaged_results_pages_2026_12_25.py`, 108 cases, on two finished models with the files that the product writes (`stored_result_models.py`). On 96871077b 98 of the first 107 fail; the last case came later and was not run there. It holds the one mild form of S2: a later evaluation whose misses can be counted, while another field of a photo does not fit, keeps its line and its numbers and is shown without its photos.
+
+### R263. A name that the history knows exactly for one label is that label's
+
+The rule is in one place, `label_names.theirs`: every name that the log, today's list or the good label's own list knows for another label. `others` (a rename, a new label, an import) and `folded` (the name of a folder, of a restored photo, of a typed label; called by `store.canonical_label`) ask it before any spelling is compared.
+
+| Act | 96871077b | Now |
+| --- | --- | --- |
+| 양품 → the name of its twin, directly, by one or by two other names | taken; the misses of the twin became good answers | 409 `label_name_used` |
+| the same after the twin was deleted | taken | 409 `label_name_used` |
+| Folders read again, or an import, with the twin's name | photos of the twin went into the good label | 409 `label_source_name_used`, with today's name of the twin |
+| One photo with a typed label | the same | 409 `label_name_used` |
+| An excluded photo of a deleted twin comes back | as a good photo | under its own name |
+| A label takes back its own earlier name, exactly or in another spelling that no other label has or had | allowed | allowed |
+| A project without twins | | unchanged, the existing cases word for word |
+
+A deletion of a label that has a twin now writes the twin into the log as well (`[twin, twin]`). A log of an earlier version with such a deletion does not say this, and cannot be told from a label that came back; there the two names stay as they are.
+
+**Tests.** `test_label_twins_2026_12_25.py`, 35 cases, 24 random sequences of acts among them. On 96871077b 12 fail. The examiner's files `test_ex_t.py` and `test_ex_e.py`, unchanged, on this head: the ten random sequences are all clean, the rename back to the twin's name is refused, and folder, import and photo are refused with the two codes above. Ten cases of these files fail on both heads for a reason in the scripts themselves: `test_verdict_names` (9, a database that the script closed) and `test_more[one row without photo, one whole]` (a `KeyError` when the script reads its own damaged row).
+
+**By reading, the published version** (origin/main 888996cf5) has no log of names and allows the same rename. Proposed for `docs/manual/limits.md`, section 3, item 4: `모양이 같아 보이는 두 이름표(대소문자나 한글 저장 방식만 다른 이름)가 있던 프로젝트에서 이전 버전으로 한 이름표에 다른 이름표의 이름을 준 경우에도 같습니다. 두 이름표의 평가 결과는 다시 나눌 수 없습니다.` A project where it already happened is not repaired.
+
+### R262. A stored result whose parts do not tell the same is unknown
+
+New file `backend/api/v2/result_agreement.py`: `check(task, result)` compares the facts that a result holds twice. `unreadable` asks it, so the criterion, the choice, the list, the result page and the report follow. Misses that were recorded before the damage stay in the record, and a repaired result gives its number back.
+
+| Kind | Held twice | Compared | Since when written together |
+| --- | --- | --- | --- |
+| Classification | wrong answers: `confusion` and `mistakes`; `total` and `correct` | pair by pair of classes, so a class outside the table differs too; `total` = `correct` + wrong rows; every wrong row names its photo | from the first version of `/api/v2`; never cut |
+| Detection | missed and false boxes: `perClass` and `mistakes`; photos without a found defect; `validationScores` and the counts | per class; the number of such photos is not more than the rows with a missed box; each of these rows names its photo | from the first version |
+| Segmentation | `perClass`, regions and `defective` of a photo; the totals; `verdictAtThreshold` and the score; `validationRecall` and `passEvidence` | all of them; each defective photo is named | from the first version, a field that an older result does not have is not asked |
+| Anomaly | `verdictAtThreshold` and the score; the counts of the calibration and of the test, and the rows | all of them, by the product's own functions `verdict` and `counts` | from the first version |
+| Patch classification | table, `photos` and `mistakes`; `total`, `missed`, `falseRejects` | table and rows pair by pair, by label and file name; the counts | from the first version |
+| … of an earlier version, without the number of the photo | the same | the same; the photo comes from the frozen training input by label and file name (`patch_family.evaluation_photos`, the one lookup). Not found, found twice, or no input: unknown | results stored before this commit |
+| … a photo that the engine could not process | `total` and the table | such a row is left out of the pairs, and their number must be exactly `total` minus the table. Only `prediction` and `score` empty with REVIEW, and only in the patch family | since 2026-12-01 |
+| Patch detection and segmentation | `photos` and the counts | the counts; each defective photo is named | from the first version |
+
+*Not compared, on purpose:* `predictionRows` of a classification, which `classification_assessment` replays with rules of its own; `falsePasses` of a detector, where the re-check band makes a difference legitimate; later evaluations and comparisons, which hold no such fact twice.
+
+**History and corpus.** I read the writers of each kind through the history. The corpus holds no stored result of a model. So I let the real engines of the tests train and evaluate, and checked every result they stored (18 models, 7 test files, every kind in the table). None is "unknown", and both frozen results of the patch classification name their photos. Two forms contradicted the ruling, and you decided both: the patch rows without the number of the photo, and the rows without an answer. **The second was a fault of my last round:** at 96871077b such a result was already "unknown". It gives its numbers again.
+
+**What an installation sees after the update.** Models of the patch classification that passed a defect show and keep that miss now. Proposed for the update notes: `이전 버전에서 학습한 패치 분류 모델은 저장된 평가에서 놓친 불량이 이제 놓친 불량 기록에 포함됩니다. 업데이트 뒤 모델 목록과 운영 모델 지정 화면의 놓친 불량 수가 늘어날 수 있습니다.` Automatic pass stays held for this family.
+
+**Cost** of `unreadable` for one model with 4,000 wrong rows, on the development server: 0.57 ms (0.5 ms before; one pass over the rows fell away). Patch classification: 2.2 ms with the stored number; 9 ms by label and file name with a frozen input of 4,000 photos and 16 ms with 10,000, because the frozen input is read each time. New results have the number.
+
+With later evaluations and comparisons, by the examiner's own script (one model, median):
+
+| Later evaluations / comparisons | 96871077b | Now |
+| --- | --- | --- |
+| 5 / 0 | 1.7 ms | 2.4 ms |
+| 50 / 0 | 16.9 ms | 20.5 ms |
+| 0 / 10 | about 80 ms (the examiner's figure) | 32.5 ms |
+| 0 / 100 | not measured | 391 ms |
+
+On the way my own check of S2 had made the second row 339 ms. The criterion of a line asks this for every part, so I repaired it: the schema of the photos is checked only where the evaluation is shown.
+
+**Tests.** `test_result_agreement_2026_12_25.py`, 44 cases. On 96871077b 39 fail; one of them only because the new file is not there.
+
+**A small point, not built:** the result page of a patch model does not say that N photos could not be evaluated. It counts them as `재검` and shows `–` for the score. Another small one: `restore_candidates` in `patch_family.py` still looks photos up by an older key; it concerns artifacts older than 2026-12-03 only.
+
+#### Changed fixtures
+
+By the ruling of point 3. In each the stored result now has the rows that the product writes beside its table; no expected number changed.
+
+| File | What was stored | Now |
+| --- | --- | --- |
+| `test_label_names_2026_12_25.py` (the measured model), `test_label_twins_2026_12_25.py` (new), the withheld file of the names, `test_v2_model_manifests.py` (saved result with two passed defects) | a table with wrong answers, no list | table and rows |
+| `test_held_out_replay_fallback.py` (`_evaluation` and the "fixed results" case), `test_review_firstuser_2026_12_19.py` (`_entry`) | a table with wrong answers and an empty list | table and rows |
+| `test_v2_evaluation_charts.py` (the seeded classifier, the case before the hold) | the same | the rows of its own predictions |
+| `test_unreadable_results_2026_12_25.py` (`write`, without misses) | `correct` two lower than the table says | `correct` counted from the rows |
+| `test_operating_model.py`, five places | tables without rows; a detector that missed a defect without a row; segmentations with a count and no photos, or photos without a number; anomaly photos without a number | rows, photos and numbers |
+| `test_api_v2_reports.py`, the four rows of the classification report | rows without the number of the photo | with it |
+| `web/e2e-http/evaluation_fixture.py` | tables without rows; a detector and a segmentation without their counts by class; an anomaly whose test counts had no test photos, and a good photo with a high score that was called good | the product's form; the anomaly has no test photos and says so |
+| `web/e2e-http/evaluation_charts_fixture.py`, `open_gate_fixture.py` | an empty list beside a table with wrong answers | the rows |
+
+New help for tests: `backend/tests/stored_answers.py` writes a table and its rows together.
+
+### S1, S4
+
+- **S1.** `label-names.spec.ts` pressed `재색인` while the card was still pushed down by parts above it that arrive later. It waits for them now. 20 repeats of its four cases, both sizes: 80 of 80 pass on the development server.
+- **S4.** Where a part of the evaluation cannot be read, the list of wrong answers says `저장된 평가의 일부를 읽을 수 없어 오판정한 사진을 모두 확인할 수 없습니다. 오판정이 없다는 뜻이 아닙니다.`, or, with some rows, `… 목록이 완전하지 않습니다. 오판정한 사진이 더 있을 수 있습니다.` An anomaly says `읽을 수 있는 시험 불량 1장 중 1장 검출`. The notice at the top says that the list and the figures below are not complete, and the green marks and cells are neutral on such a page.
+
+**Looked at** at full size at 1366x768 and 1920x1080: the result page of a classification and of an anomaly with a damaged row, the list of wrong answers on the first, the list of models and the choice of the operating model (these two at 1366x768 only this round; they did not change since the last look at both sizes), and the defect book after a rename and a deletion, with its dialog. All sentences are whole, nothing covers them, and the marks beside right answers are grey. Not looked at: the opened row of the list of models with a damaged later evaluation, and a report of a damaged model.
+
+### S471. The entry of the defect book follows its label
+
+`defect_book.definitions` reads each entry under today's name of its label (`label_names.present`), and the next change of the book moves it. An entry whose label no history knows, or whose label has an entry of its own by now, stays an orphan. The lead of the orphans says `지금 쓰지 않는 종류의 정의입니다.`, because a renamed label is none of them any more.
+
+### Changed expectations of existing tests
+
+| Test | Before | Now | Why |
+| --- | --- | --- | --- |
+| `test_label_quality.py::test_defect_book` | after a rename the entry is an orphan | it stands under the new name, and is moved at the next change; one whose label nobody knows is an orphan | S471 |
+| `test_good_label_readers_2026_12_24.py`, the list of callers | 47 callers | two more, `label_names.py:others` and `:theirs`, under "reads or keeps the name of the good label, no photo" | R263. The test asks for an answer for every new caller; no answer changed |
+
+The manual, `labelling-guide.md` line 205, says the same (S471). Beyond the fixtures above nothing else changed in an existing test.
+
+### Runs
+
+On the final code head deaa04010. The commit of this report changes only this file.
+
+| Run | What | Failed | Passed |
+| --- | --- | --- | --- |
+| hosted 51729009163, `mvg pytest` | 140 files: those of section 20, the new ones, and those that a text search found around stored results | none | 4,354, and 62 skipped |
+| hosted 51732779226, `mvg web` | types, lint, unit tests, build | none | all steps |
+| hosted 51733732643, `mvg http` | 27 files: the 24 of section 20, `operation-samples`, `line-review`, `operation-reentry` | none | 175 |
+| hosted 51737793134, `mvg assistant` | all five files, first run | none | 43 |
+| hosted 51739393160, `mvg browser` | the 8 of section 20 | none | 51 |
+| hosted 51739862726, `mvg team` | `good-label`, `label-confirmation` | none | 2 |
+| development server | the withheld file of the names | none | 4 |
+| development server | the two security test files that are in no hosted run | none | 6, and 1 expected failure |
+| development server | both generators of the API types | no difference | 2 files |
+| development server | the examiner's `test_ex_e.py` and `test_ex_d.py` (without the cost case) | 1: `test_more[one row without photo, one whole]`, see R263 | 55 |
+| development server | the examiner's `test_ex_t.py` without `test_verdict_names` | none | 12 |
+
+The 20 repeats of `label-names` and the examiner's nine `test_verdict_names` ran on an earlier head of this round, not on the final one.
+
+*Before that, on the way* (all on the development server):
+
+| Run | Result |
+| --- | --- |
+| the new files on 96871077b | `test_result_agreement` 39 failed, 5 passed; `test_damaged_results_pages` 98 failed, 9 passed; `test_label_twins` 12 failed, 23 passed |
+| the backend files of the last round on the first state of the code | failures in fixtures whose parts contradicted each other, and in stand-ins of my new files; each is in the table of fixtures or in a new file |
+| `evaluation-figures` with the new rule | detection, segmentation and anomaly failed because of the fixture; see the table |
+| the real engines | 18 models of 7 test files, no result "unknown" |
+| the survey of routes on this code | 79 kinds of damage, two states of operation, no 500 |
+
+*Not run:* the whole backend suite on this head (yours), and the page files that are not named above. One segmentation case with a real engine was skipped, because it needs a graphics card.
+
+### Open
+
+- **A model whose frozen training input is gone** still stops the cleaning after another model is deleted: `model_manifests.collect` raises `FileNotFoundError`, the model is deleted, the answer is an error, and nothing is cleaned. It was so at 96871077b. I left it, because it is a missing input and not a stored result, and because without that input nobody can say which originals the model needs. A possible repair: skip only the removal of originals.
+- The row of the list of models still says `오분류 1장` beside `놓친 불량 미측정`. Both are true, but a reader may ask.
+- The two proposed sentences, for `limits.md` and for the update notes, are not in any file yet.
+
+### At the merge
+
+- `designation.py`: two lines only, the condition in `summarize` (401) and the errors in `stored_pass_facts` (972).
+- `training_options.py`: `compare` (the kept comparisons), `project_models` (three calls through `or_unknown`), and the errors in `held_out_problem`, `recorded_test_evidence` and `recorded_summary`.
+- One to three lines each: `home_summary.py`, `inspection.py`, `inspection_region.py`, `photo_work.py`, `report_cover.py`, `report_tables.py`, `routing_forecast.py`.
+- **A new reader of a stored result** calls `missed_evidence.or_unknown(project, model, lambda: …)`, and does not catch errors by a list of its own.
+- **A new or changed test fixture** with a table of wrong answers needs the rows as well (`stored_answers.py`); otherwise its model is "unknown". A branch that brings such a fixture will show it at the merge as `놓친 불량 미측정`, or as `results_unreadable`.
+- `labelling-guide.md`, line 205: one sentence changed.
+- The points of sections 16, 19 and 20 stand.
+
+**Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.

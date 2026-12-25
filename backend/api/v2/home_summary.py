@@ -117,7 +117,7 @@ def should_retrain(project, model_id, *, approval_missing=False):
         return True
     if project["task"] == "detection":
         result = saved("detection_evaluation.json")
-        counts = (result or {}).get("perClass")
+        counts = result.get("perClass") if isinstance(result, dict) else None
     else:
         # The engine saves the photo rows as a list; the result screen reads the same rows.
         rows = saved("segmentation-results.json")

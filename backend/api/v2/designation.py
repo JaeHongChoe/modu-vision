@@ -398,7 +398,7 @@ def summarize(project, state, result) -> dict | None:
     confusion = result.get("confusion")
     if isinstance(confusion, dict) and confusion.get("labels") and confusion.get("cells"):
         labels, cells = confusion["labels"], confusion["cells"]
-        if (not isinstance(labels, list) or not all(isinstance(label, str) for label in labels)
+        if (not isinstance(labels, list) or not isinstance(cells, list) or not all(isinstance(label, str) for label in labels)
                 or len(set(labels)) != len(labels) or len(cells) != len(labels)
                 or any(not isinstance(row, list) or len(row) != len(labels)
                        or any(type(n) is not int or n < 0 for n in row) for row in cells)):
@@ -969,7 +969,7 @@ def stored_pass_facts(project, state, model_id):
         comparable = [item for item in (facts, test) if item]
         return keep_misses(project, state, model_id, entry,
                            max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None))
-    except (ApiV2Error, OSError, TypeError, ValueError, KeyError):
+    except (ApiV2Error, OSError, *missed_evidence.ODD):
         return None
 
 

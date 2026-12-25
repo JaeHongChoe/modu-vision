@@ -2,6 +2,7 @@ import pytest
 
 from backend.api.v2 import model_manifests as manifests
 from backend.api.v2 import store
+from backend.tests.stored_answers import classified
 
 
 def test_input_changes_separate_repartitioned_photos_from_changed_labels(tmp_path):
@@ -552,7 +553,7 @@ def test_project_list_uses_pinned_roles_even_after_switch_from_sorting(tmp_path,
     store.init_project(project)
     model = "job_" + "a" * 32
     (tmp_path / "models" / model).mkdir(parents=True)
-    saved = dict(split="test", total=3, correct=1, confusion=dict(labels=["원형", "흠"], cells=[[1, 0], [2, 0]]))
+    saved = classified(["원형", "흠"], [[1, 0], [2, 0]])
     with store.transaction(project) as state:
         state.update(labels=["원형", "흠"], normal_label=None, explicit_roles=True)
         digest = manifests.freeze(project, state, {})

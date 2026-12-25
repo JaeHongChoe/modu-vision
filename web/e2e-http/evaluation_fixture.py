@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import routes, store
 from backend.main import create_app
+from backend.tests.stored_answers import classified, found_or_lost, lost_box
 
 MODEL = "job_browser_saved_evaluation"
 PEER = "job_92dc0d"
@@ -35,12 +36,12 @@ def evaluation(method, cohort, model=MODEL):
         labels = ["OK", "NG"] if method == "binary" else ["OK", "scratch", "crack"]
         cells = [[0] * len(labels) for _ in labels]
         cells[0][0], cells[1][0], cells[1][1] = 2-defects, misses, defects-misses
-        result["confusion"] = dict(labels=labels, cells=cells)
-        return result
+        return dict(result, **classified(labels, cells, "val"))
     if method == "detection":
-        return dict(result, totalPhotos=2, defectivePhotos=defects,
-                    photosWithMatchedDefect=defects-misses, perClass={})
-    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i else .2 if misses else .8,
+        return dict(result, totalPhotos=2, defectivePhotos=defects, mistakes=[lost_box("photo-0")] * misses,
+                    photosWithMatchedDefect=defects-misses,
+                    perClass={"scratch": dict(found=defects-misses, missed=misses, false=0)})
+    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i or not defects else .2 if misses else .8,
                  defective=bool(defects and not i), label="defect" if defects and not i else "good",
                  verdict="REVIEW", verdictAtThreshold="OK" if i or misses or not defects else "NG",
                  perClass={}, missedRegions=[], falseRegions=[], originalUrl=None, heatmapUrl=None, polygons=[])
@@ -49,19 +50,16 @@ def evaluation(method, cohort, model=MODEL):
         # The approval gate checks the target counts of every validation photo,
         # including explicit zeroes on good photos, and the recorded split sizes.
         for row in rows:
-            target = row["defective"]
-            row["perClass"] = {"scratch": dict(found=int(target and not misses), missed=int(target and misses), false=0)}
-            if not target:
-                row["score"] = .1
+            row.update(found_or_lost(row["defective"], misses))
         return dict(result, photos=rows, threshold=.5, splitCounts={"val": len(rows), "test": 0},
                     validationRecall={"photo": {"total": defects, "hit": defects-misses}},
-                    perClass={}, passEvidence=dict(allowAutomaticPass=False,
+                    perClass={"scratch": dict(found=defects-misses, missed=misses, false=0, pixelIoU=None)}, passEvidence=dict(allowAutomaticPass=False,
                         defectiveValidationPhotos=defects, falsePasses=misses,
                         zeroMissUpper95AtFixedThreshold=None))
     counts = dict(good=2-defects, defects=defects, missedDefects=misses, flaggedGood=0, processingFailures=0)
-    return dict(result, threshold=.5, photos=rows, independent=counts, calibrationAtThreshold=counts,
+    return dict(result, threshold=.5, photos=rows, independent=dict.fromkeys(counts, 0), calibrationAtThreshold=counts,
                 calibration=dict(counts, threshold=.5, warning=None),
-                independentParts=dict(counts, missRateUpper95=None), reason=None, autoOkOverride=None)
+                independentParts=dict(dict.fromkeys(counts, 0), missRateUpper95=None), reason=None, autoOkOverride=None)
 
 
 def seed(project_dir, method, second=False):
@@ -171,12 +169,20 @@ def upgrade_normal_roles(project_dir):
     return dict(pending=ids["legacy"], recorded=ids["zero"])
 
 
-def seed_unread_results(project_dir):
-    """The stored rows of the wrong answers are damaged: how many defects the model passed is unknown."""
-    pid = seed(project_dir, "binary")["missed"]
+def seed_unread_results(project_dir, method="binary"):
+    """One stored row is damaged: how many defects the model passed is unknown."""
+    pid = seed(project_dir, method)["zero" if method == "anomaly" else "missed"]
     folder, = Path(project_dir).glob(f"*-{pid}")
-    with store.edit_job(_load_project_unfenced(folder), MODEL) as entry:
-        entry["frozenResults"]["mistakes"] = [None]
+    project = _load_project_unfenced(folder)
+    with store.edit_job(project, MODEL) as entry:
+        if method == "anomaly":  # The page still shows the defect of the test that it can read as detected.
+            result = entry["frozenResults"]
+            photos = result["photos"]
+            photos += [dict(photos[0], photoId="test-0", name="test-0.png", split="test"), None]
+            result["independent"] = dict(result["independent"], defects=1)
+            (Path(project["models_dir"]) / MODEL / "anomaly-results.json").write_text(json.dumps(photos), encoding="utf-8")
+        else:
+            entry["frozenResults"]["mistakes"] = [None]
     return pid
 
 
@@ -186,6 +192,6 @@ if __name__ == "__main__":
     elif sys.argv[2] == "prior-approval":
         print(seed_prior_approval(sys.argv[1]))
     elif sys.argv[2] == "unread-results":
-        print(seed_unread_results(sys.argv[1]))
+        print(seed_unread_results(sys.argv[1], *sys.argv[3:]))
     else:
         print(json.dumps(seed(sys.argv[1], sys.argv[2], "--second" in sys.argv)))

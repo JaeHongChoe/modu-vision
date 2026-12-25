@@ -287,6 +287,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           <div>
             <WrongList
               missingErrors={!!classErrors && !R.wrong.length}
+              partial={R.unreadResults?.includes('training')}
               original={original}
               wrong={R.wrong}
               task={task}
@@ -502,6 +503,7 @@ const WRONG_PAGE = 24;
 /** 오판정 사진: 놓친 불량 → 과검출 → 그 밖 순서. 사진을 누르면 크게 본다. */
 function WrongList({
   missingErrors,
+  partial = false,
   original,
   wrong,
   task,
@@ -514,6 +516,7 @@ function WrongList({
 }: {
   canEdit: boolean;
   missingErrors: boolean;
+  partial?: boolean;
   issue: { id: string; message: string } | null;
   original?: string;
   wrong: WrongPhoto[];
@@ -542,9 +545,14 @@ function WrongList({
     <>
       <h2>
         {original && <>{original} · </>}
-        {M.wrongTitle} <span className="count">{common.photoCount(wrong.length)}</span>
+        {M.wrongTitle}{' '}
+        {!(partial && !wrong.length) && (
+          <span className="count">{common.photoCount(wrong.length)}</span>
+        )}
       </h2>
-      {missingErrors ? (
+      {partial ? (
+        <p className="warn-text section-lead">{M.wrongPartial(wrong.length)}</p>
+      ) : missingErrors ? (
         <p className="warn-text section-lead">{classReview.unavailable}</p>
       ) : wrong.length === 0 ? (
         <p className="muted section-lead">{original ? M.noWrongOriginal(original) : M.noWrong}</p>

@@ -118,7 +118,11 @@ for (const [width, height] of SIZES)
     writeFileSync(join(stored, 'new.png'), blobPhoto(51).buffer);
     await page.goto(`/admin/storage?project=${id}#originals-title`);
     const card = page.locator('[aria-labelledby="originals-title"]');
-    await card.getByRole('button', { name: '재색인', exact: true }).click();
+    const start = card.getByRole('button', { name: '재색인', exact: true });
+    await expect(start).toBeVisible();
+    // 카드 위의 저장 공간과 백업 이력은 따로 도착해 카드를 아래로 민다. 모두 도착한 뒤에 누른다.
+    await expect(page.locator('[data-storage-panel] .state-block')).toHaveCount(0);
+    await start.click();
     const refusal = card.getByRole('alert');
     await expect(refusal).toContainText(wanted('재색인을 다시 선택하십시오'));
     await expect(refusal).toBeInViewport({ ratio: 1 });

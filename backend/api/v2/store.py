@@ -213,7 +213,8 @@ def find_label(state: dict, label: str) -> Optional[str]:
 
 
 def canonical_label(state: dict, label: str) -> str:
-    return find_label(state, label) or label
+    from .label_names import folded
+    return folded(state, label)
 
 
 def normal_label(state: dict) -> Optional[str]:
