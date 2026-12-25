@@ -93,7 +93,8 @@ SHOWN = [path for path in miss_counts(designation.DesignationPreview) if path[0]
 def test_the_walk_finds_every_record_of_a_miss():
     assert {path[:-1] for path in SHOWN} == {
         ("passCriterion", "facts"), ("passCriterion", "regionEvaluation"), ("candidate",), ("candidateTest",),
-        ("candidateField",), ("candidateTraining",), ("candidateTraining", "evaluation")}
+        ("candidateField",), ("candidateTraining",), ("candidateTraining", "evaluation"),
+        ("candidateLaterResults", "evaluation"), ("candidateLaterResults", "comparison")}
 
 
 @pytest.mark.parametrize("path", SHOWN, ids=".".join)

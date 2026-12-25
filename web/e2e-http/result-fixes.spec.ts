@@ -159,6 +159,10 @@ for (const [width, height] of SIZES)
             review: 9,
           },
           candidateEvaluationFiles: OTHER_FILES,
+          candidateLaterResults: {
+            evaluation: { split: 'test', evaluatedAt: '2026-12-24T17:00:00+00:00', missed: 2 },
+            comparison: { split: 'test', missed: 0, misclassifiedDefects: 1 },
+          },
           currentReevaluation: {
             status: 'affected',
             photos: 12,
@@ -185,6 +189,9 @@ for (const [width, height] of SIZES)
     const whole = async () => {
       for (const item of step) await expect(item).toBeInViewport({ ratio: 1 });
     };
+    await expect(dialog.getByTestId('designation-later-results')).toContainText(
+      '모델 비교 기록에서 불량을 양품으로 오분류 1장',
+    );
     await whole();
     await shot(page, `designate-longest-${width}`);
     // 자세히를 펼쳐 끝까지 내려도 같은 자리에 있다
@@ -261,6 +268,64 @@ for (const [width, height] of SIZES)
     await look('noted', '표시한 평가가 지금의 모델 파일로 한 것인지는 확인할 수 없습니다.', false);
     files = { ...OTHER_FILES, reevaluatedAt: '2026-12-25T02:00:00+00:00' };
     await look('again', '다시 평가한 기록에 있습니다.', false);
+  });
+
+// 저장한 검출 평가는 불량 사진 5장 중 3장에서만 위치를 찾는다. 검사할 수 없다는 판단은 서버가 계산한 그대로다.
+// 이 묶음에는 승인된 사전 학습 파일이 없으므로 그 기록만 바꿔, 모델 자신의 이유만 남긴다.
+for (const [width, height] of SIZES)
+  test(`검사할 수 없는 모델은 지정 단추 대신 이유를 보인다 (${width})`, async ({ page }) => {
+    const { detection: id } = JSON.parse(await fixture('evaluation_charts_fixture')) as {
+      detection: string;
+    };
+    const approved = { pretrainedRequired: false, pretrainedWeights: { used: true, reason: null } };
+    await page.route(
+      (url) =>
+        /\/(designation-preview|results)$/.test(url.pathname) ||
+        url.pathname.endsWith(`/projects/${id}/models`),
+      async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({
+          response,
+          json: body.items
+            ? { ...body, items: body.items.map((item: object) => ({ ...item, ...approved })) }
+            : { ...body, ...approved },
+        });
+      },
+    );
+    await page.setViewportSize({ width, height });
+    const why = '불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다.';
+    const designate = page.getByRole('button', { name: '운영 모델로 지정…' });
+
+    await page.goto(`/p/${id}/result`);
+    const strip = page.getByTestId('decision-strip');
+    await expect(strip).toContainText('이 모델로 검사하지 마십시오');
+    await expect(strip).toContainText(why);
+    const bar = page.locator('.usebar');
+    await bar.locator('details').first().locator('summary').first().click();
+    await expect(bar.locator('details[open]').first()).toBeVisible();
+    await expect(designate).toHaveCount(0);
+    await bar.scrollIntoViewIfNeeded();
+    await shot(page, `may-not-inspect-result-${width}`);
+
+    await page.goto(`/p/${id}/operate/model`);
+    await expect(designate).toHaveCount(0);
+    await page.getByRole('button', { name: '지정 제한 확인…' }).first().click();
+    const dialog = page.getByRole('alertdialog');
+    const verdict = dialog.locator('.dd-verdict');
+    await expect(verdict).toHaveText(
+      `이 모델로 검사하지 마십시오. ${why} 그래서 운영 모델로 지정할 수 없습니다.`,
+    );
+    await expect(verdict).toBeInViewport({ ratio: 1 });
+    await expect(
+      dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+    ).toBeDisabled();
+    await expect(dialog).not.toContainText('지정하려면');
+    await shot(page, `may-not-inspect-dialog-${width}`);
+
+    await page.goto(`/p/${id}/operate`);
+    await expect(page.getByText('운영 모델로 지정할 수 있는 모델이 없습니다')).toBeVisible();
+    await shot(page, `may-not-inspect-operate-${width}`);
   });
 
 // 1000: 1366 화면에서 도우미를 열었을 때 남는 폭

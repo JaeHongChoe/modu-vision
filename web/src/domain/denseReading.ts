@@ -73,6 +73,11 @@ export interface DenseInput {
   validationGood?: number;
   validationRecall?: { photo?: RecallCount | null; object?: RecallCount | null } | null;
   pretrainedRequired?: boolean;
+  /**
+   * 서버가 이 모델로 검사하지 못하게 하는 이유. null이면 허용한다. 운영 모델 지정도 같은 답으로 거절한다.
+   * undefined(가짜 서버)일 때만 아래의 insufficientLocalization과 사진 비율로 이 화면이 판단한다.
+   */
+  inspectionRefusal?: { reason: 'box_limit' | 'few_located' | 'few_photos' } | null;
   pretrainedWeights?: { used: boolean; reason?: string | null } | null;
   /** 이전 서버: 학습 설정의 pretrained (false면 사전 학습 없이) */
   legacyPretrained?: unknown;
@@ -158,12 +163,17 @@ export function denseReading(input: DenseInput): DenseReading | null {
         : null;
   const pretrained = recordedPretraining(input);
   const rate = object?.rate ?? null;
+  const refusal = input.inspectionRefusal;
   const recall =
     rate === null
       ? null
       : object!.hit === 0
         ? 'zero'
-        : input.insufficientLocalization === true
+        : (
+              refusal === undefined
+                ? input.insufficientLocalization === true
+                : refusal?.reason === 'few_located'
+            )
           ? 'low'
           : null;
   const scratch = pretrained !== null && pretrained !== 'used';
@@ -185,7 +195,10 @@ export function denseReading(input: DenseInput): DenseReading | null {
     unreliable.push({ kind: 'falseMarks', count: falseMarks, noisy });
   if (input.validationGood === 0) unreliable.push({ kind: 'noGood' });
 
-  const photoWeak = !!photo && photo.total > 0 && (photo.rate ?? 0) < PHOTO_LOCATION_TARGET;
+  const photoWeak =
+    refusal === undefined
+      ? !!photo && photo.total > 0 && (photo.rate ?? 0) < PHOTO_LOCATION_TARGET
+      : refusal?.reason === 'few_photos';
   const objectWeak = !!object && object.total > 0 && (object.rate ?? 0) < RELIABLE;
   const next: NextStep | null =
     pretrained === 'approval_missing'

@@ -583,7 +583,7 @@ function StateActions({
       )}
       {!item.inputFormatBlocked && !designated && onActive && (
         <Button size="sm" onClick={onActive}>
-          {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
+          {pretrainingBlocks(item) || item.inspectionRefusal ? O.checkRestriction : O.designate}
         </Button>
       )}
       {!expanded && editor.draft && (

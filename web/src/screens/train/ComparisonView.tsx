@@ -289,7 +289,9 @@ export function ComparisonView({
                           onClick={() => item && onDesignate(item)}
                           disabled={!item}
                         >
-                          {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
+                          {pretrainingBlocks(item) || item?.inspectionRefusal
+                            ? O.checkRestriction
+                            : O.designate}
                         </Button>
                       )}
                   </td>

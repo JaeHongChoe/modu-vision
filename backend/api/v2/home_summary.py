@@ -87,10 +87,6 @@ class HomeSummary(BaseModel):
     stoppedProjects: list[unstarted.StoppedProject] = []
 
 
-# The result screen says not to inspect with a spatial model whose validation photos were mostly not located.
-PHOTO_LOCATION_TARGET = .7
-
-
 def should_retrain(project, model_id, *, approval_missing=False):
     """Whether the result screen tells the user not to inspect with this detection or segmentation model.
 
@@ -100,45 +96,19 @@ def should_retrain(project, model_id, *, approval_missing=False):
     if project.get("task") not in ("detection", "segmentation") or not project.get("models_dir"):
         return False
     from backend.engine.training_recipes import recorded_pretrained_status
-    from .localization_gate import segmentation_counts, sufficient_localization, validation_recall
+    from .localization_gate import recorded_refusal
 
-    def saved(name):
-        path = Path(project["models_dir"]) / model_id / name
-        if not path.is_file() or path.is_symlink():
-            return None
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-
-    status = recorded_pretrained_status(saved("model_meta.json") or {}) or {}
+    meta = Path(project["models_dir"]) / model_id / "model_meta.json"
+    try:
+        status = recorded_pretrained_status(json.loads(meta.read_text(encoding="utf-8"))
+                                            if meta.is_file() and not meta.is_symlink() else {}) or {}
+    except (OSError, ValueError):
+        status = {}
     if status.get("used") is not False and approval_missing:
         return True
     if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
         return True
-    if project["task"] == "detection":
-        result = saved("detection_evaluation.json")
-        counts = (result or {}).get("perClass")
-    else:
-        # The engine saves the photo rows as a list; the result screen reads the same rows.
-        rows = saved("segmentation-results.json")
-        result = {"photos": rows} if isinstance(rows, list) and rows else None
-        counts = None
-    try:
-        if project["task"] == "segmentation" and result:
-            counts = segmentation_counts(rows)
-        if not isinstance(counts, dict) or not counts:
-            return False
-        recall = validation_recall(project["task"], result, counts)
-    except (KeyError, TypeError, AttributeError):
-        return False
-    if recall is None:
-        return True
-    located = recall["object"]
-    if located["total"] and (located["hit"] == 0 or not sufficient_localization(counts)):
-        return True
-    photo = recall.get("photo")
-    return bool(photo and photo.get("total") and (photo.get("rate") or 0) < PHOTO_LOCATION_TARGET)
+    return recorded_refusal(project, model_id) is not None
 
 
 def review_queue(runs):

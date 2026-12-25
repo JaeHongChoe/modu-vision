@@ -1213,6 +1213,16 @@ type HomeProject = {
 
 `GET /models/{id}/designation-preview`의 `candidateEvaluationFiles`와 `GET /models/{id}/results`의 `evaluationFiles`는 지금의 파일로 한 평가임을 확인했으면 없다. `status`는 `other`(다른 파일의 평가), `unrecorded`(기록 없음), `noted`(이전 버전의 모델: 이 버전을 처음 시작할 때의 파일을 기록했고 평가할 때의 파일은 모른다)이다. `reevaluatedAt`은 지금 파일로 한 완전한 재평가의 시각이다. `other`와 `unrecorded`는 `reevaluatedAt`이 없으면 다른 경고가 없을 때 `warning: "evaluation_other_files"`, `"evaluation_files_unrecorded"`가 되고 사유가 필요하다. 창을 연 뒤에 파일이 바뀌었으면 지정을 409 `designation_changed`로 거절한다.
 
+### 지정할 모델이 놓친 불량
+
+`designation.known_misses`가 지정 창이 보이는 놓친 불량을 모두 세고, 하나라도 있으면 사유가 필요하다. 학습 뒤에 저장한 결과(`evaluations`의 다시 평가, `comparisonScores`의 모델 비교)는 `later_results.misses`가 지금의 이름표와 검사 영역으로 다시 센다. 가장 새것만이 아니라 모든 결과를 읽고, 놓친 불량이 있으면 종류마다 가장 많은 결과 하나를 `candidateLaterResults`에 준다. 그 뒤에 양품으로 바로잡은 사진은 세지 않는다. 다른 검사 영역으로 한 결과는 읽지 않는다. 사진이나 입력 기록이 없으면 기록된 대로 센다.
+
+### 검사할 수 없는 모델
+
+`localization_gate.inspection_refusal`이 "이 모델로 검사할 수 있는가"의 답 하나다. 검출·분할 모델의 저장된 평가만 보고 `{reason, message}` 또는 null을 돌려준다. `few_located`(검증에 표시한 불량 위치의 10% 이하만 찾음), `few_photos`(불량 사진 가운데 위치를 하나라도 찾은 사진이 70% 미만), `box_limit`(박스 한도를 넘어 재지 못함)이다. 같은 답이 `GET /models/{id}/results`, `GET /models`의 각 항목, `GET /models/{id}/designation-preview`에 `inspectionRefusal`로 나온다. 결과 확인, 폴더 검사와 실시간 검사의 시작 화면, 첫 화면의 다음 할 일이 이 답을 쓴다.
+
+`PUT /models/{id}/active`는 이 답이 있으면 사유와 관계없이 409 `model_may_not_inspect`로 거절한다(`details.reason`). 이전 운영 모델로 되돌리는 요청도 같다. 승인된 사전 학습 파일이 없으면 `pretrained_required`가 먼저다. 이미 운영 중인 모델의 지정은 거두지 않는다. 모델 목록은 저장된 파일만 읽으므로, 지금의 판정 기준으로 저장한 평가가 없으면 null이다. 검사 접수 API는 이 답을 묻지 않는다.
+
 ### 모델이 본 곳과 사진의 내용
 
 지도는 답을 낼 때 기록한 모델 파일로만 만든다. 검사는 `load`가 돌려준 `digest`를 사진 기록의 `mapModel`에, 평가와 재평가는 `modelFiles`에 남긴다. 조회할 때 `matches`로 비교하며 다르면 `reasonCode: "model_files_changed"`, 기록이 없으면 `"unrecorded"`다. 저장 평가에 기록이 없거나 파일이 바뀌었으면, 지금 파일로 잰 완전한 재평가가 같은 영역에서 같은 답을 낸 사진만 지도를 만들고 답이 다르면 `"answer_changed"`다.

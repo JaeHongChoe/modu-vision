@@ -10,9 +10,9 @@ for (const [scene, missed, locations] of [
   ['dense-poor', 1, 16],
   ['dense-moderate', 0, 3],
 ] as const) {
-  test(`저장 평가에서 놓친 불량 ${missed}장과 위치를 찾지 못한 불량 ${locations}장을 구분하고 지정 사유를 요구한다`, async ({
-    page,
-  }) => {
+  test(`저장 평가에서 놓친 불량 ${missed}장과 위치를 찾지 못한 불량 ${locations}장을 구분하고 ${
+    scene === 'dense-poor' ? '지정 단추를 두지 않는다' : '지정 사유를 요구한다'
+  }`, async ({ page }) => {
     await page.goto(`/p/sample-detection/result?fake=fast&record=${scene},saved-evaluation`);
     const label = `위치를 찾지 못한 불량 사진 ${locations}장`;
     const figure = strip(page).locator('[data-figure="miss"]');
@@ -24,8 +24,11 @@ for (const [scene, missed, locations] of [
     if (scene === 'dense-poor') {
       await expect(strip(page).locator('[data-verdict="improve"]')).toBeVisible();
       await expect(bar.getByRole('button', { name: /검사 시작/ })).toHaveCount(0);
-      await expect(designate).toBeHidden();
+      // 검사할 수 없는 모델은 지정할 수도 없다: 접힌 곳에도 지정 단추가 없다
       await bar.getByText('운영 모델과 평가 기록 보기').click();
+      await expect(bar.locator('details[open]').first()).toBeVisible();
+      await expect(designate).toHaveCount(0);
+      return;
     }
     await designate.click();
     const dialog = page.getByRole('alertdialog');

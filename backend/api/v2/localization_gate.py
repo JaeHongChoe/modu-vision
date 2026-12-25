@@ -36,6 +36,81 @@ def sufficient_localization(counts):
     return found > total * .1
 
 
+# A model that located a defect in fewer of the validation photos that hold one does not inspect.
+PHOTO_LOCATION_TARGET = .7
+
+FEW_FOUND = "이 모델로 검사하지 마십시오. 불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다."
+REFUSALS = {
+    "box_limit": "이 모델로 검사하지 마십시오. 박스 수가 한도를 넘은 사진이 있어 불량을 찾는 비율을 확인하지 못했습니다.",
+    "few_located": FEW_FOUND,
+    "few_photos": FEW_FOUND,
+}
+
+
+def inspection_refusal(task, result):
+    """THE ONE ANSWER to "may a model with this evaluation inspect": None, or why not (``reason``, ``message``).
+
+    The result page and both start screens say what this says, the home card leads to a new training by it, and a
+    designation is refused by it. Only the weakness of the model itself is asked here: a missing approval of the
+    pretrained file has its own answer (``designation.needs_pretrained_file``). A result without a measured defect gives
+    no refusal."""
+    if task not in ("detection", "segmentation") or not isinstance(result, dict) or result.get("family") == "patch":
+        return None
+    try:
+        if task == "detection":
+            if incomplete(result):
+                return dict(reason="box_limit", message=REFUSALS["box_limit"])
+            counts = result.get("perClass")
+        else:
+            counts = segmentation_counts(result["photos"]) if result.get("photos") else None
+        # An earlier record can hold the summary without the rows it was counted from.
+        recall = validation_recall(task, result, counts) if counts else result.get("validationRecall")
+        found, total = recall["object"]["hit"], recall["object"]["total"]
+        photos = recall.get("photo") or {}
+        if not total:
+            return None
+        if not sufficient_localization({"all": dict(found=found, missed=total - found)}):
+            reason = "few_located"
+        elif photos.get("total") and photos["hit"] / photos["total"] < PHOTO_LOCATION_TARGET:
+            reason = "few_photos"
+        else:
+            return None
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+    return dict(reason=reason, message=REFUSALS[reason])
+
+
+def recorded_refusal(project, model_id, state=None):
+    """``inspection_refusal`` from the saved evaluation files only, for the pages that never run a model.
+
+    ``state``: answer for the review threshold in force, and None when no saved evaluation was made at it."""
+    task = project.get("task")
+    if task not in ("detection", "segmentation") or not project.get("models_dir"):
+        return None
+
+    def saved(name):
+        path = Path(project["models_dir"]) / model_id / name
+        if not path.is_file() or path.is_symlink():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    if task == "segmentation":
+        # The engine saves the photo rows as a list; the result screen reads the same rows.
+        rows = saved("segmentation-results.json")
+        return inspection_refusal(task, dict(photos=rows)) if isinstance(rows, list) else None
+    override = store.review_threshold(state) if state and state.get("review_threshold") is not None else None
+    if override is None:
+        return inspection_refusal(task, saved("detection_evaluation.json"))
+    for name in ("detection_evaluation.json", "detection_evaluation_override.json"):
+        result = saved(name)
+        if isinstance(result, dict) and result.get("confidenceThreshold") == override:
+            return inspection_refusal(task, result)
+    return None
+
+
 def policy(project, model_id, state, counts):
     reason = "miss_bound_exceeded" if sufficient_localization(counts) else "insufficient_localization"
     meta = {}

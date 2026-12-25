@@ -41,7 +41,8 @@ def model_from_before(project, *, turned=(), region=None):
             [("test", row) for row in TEST] + [("val", row) for row in VALIDATION]):
         pid = f"p_{index:032x}"
         data = photo_bytes(index, 6 if (split, index) in turned else 1 if index % 2 else None)
-        photo = dict(file=f"photo-{index}.jpg", label=truth, split=split, sha256=hashlib.sha256(data).hexdigest())
+        photo = dict(file=f"photo-{index}.jpg", name=f"photo-{index}.jpg", label=truth, split=split,
+                     sha256=hashlib.sha256(data).hexdigest())
         path = store.photo_path(project, photo)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)

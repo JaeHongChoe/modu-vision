@@ -52,7 +52,7 @@ export function ModelNote({
   readiness?: {
     lead: string;
     caution: boolean;
-    /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 지정은 자세히 안의 보조 단추로만 둔다 */
+    /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 이 모델의 지정 단추는 두지 않는다 */
     forbidden?: boolean;
     action: ReactNode;
     secondary: ReactNode;
@@ -85,6 +85,9 @@ export function ModelNote({
   const usedBlocked = pretrainedBlocked || pretrainingBlocks(used);
   const newerBlocked = pretrainingBlocks(newer);
   const inspection = inspectionNotice !== undefined;
+  // 검사할 수 없는 모델은 지정도 서버가 거절한다. 단추를 두지 않고 그 이유를 말한다.
+  const usedRefusal = used?.inspectionRefusal?.message;
+  const newerRefusal = newer?.inspectionRefusal?.message;
   if (models.isLoading) return <>{inspectionNotice}</>;
   if (models.isError)
     return (
@@ -114,8 +117,10 @@ export function ModelNote({
     (i) => i.id !== target?.id && !i.inputFormatBlocked && !pretrainingBlocks(i),
   );
   const canOffer = !activeId || newer !== undefined;
-  const canStart = canOffer && canOperate && !blocked;
   const forbidden = readiness?.forbidden ?? false;
+  const refusal = activeId ? newerRefusal : usedRefusal;
+  const refused = !!refusal || (!activeId && forbidden);
+  const canStart = canOffer && canOperate && !blocked && !refused;
   // 승인된 사전 학습 파일 없이 학습해 운영 모델로 지정할 수 없는 모델: 평가 숫자가 좋아도 이 줄은 폴더 검사를 권하지 않는다.
   // "운영 검사에 사용할 수 없습니다" 바로 아래에 검사 시작 단추가 놓이지 않게, 관리자에게 갈 곳(파일 등록)만 둔다.
   const unusable = canOffer && blocked;
@@ -131,13 +136,15 @@ export function ModelNote({
             : usedAdvice
           : !canOperate
             ? M.designationLimited
-            : newer
-              ? AB.newerDesignation
-              : readiness?.caution
-                ? sorting
-                  ? readiness.lead
-                  : AB.checkBeforeDesignation(readiness.lead)
-                : AB.canDesignate;
+            : refusal
+              ? refusal
+              : newer
+                ? AB.newerDesignation
+                : readiness?.caution
+                  ? sorting
+                    ? readiness.lead
+                    : AB.checkBeforeDesignation(readiness.lead)
+                  : AB.canDesignate;
   const wasSorting = newer && recordedSorting(newer);
   const newerMissed =
     newer &&
@@ -172,7 +179,7 @@ export function ModelNote({
               <p>
                 {M.newer} {modelTitle(newer, catalogue)}
                 <span className="muted"> · {T.modelNumber(modelNumber(newer.id))}</span>{' '}
-                {!readiness && canOperate && !newerBlocked && (
+                {!readiness && canOperate && !newerBlocked && !newerRefusal && (
                   <Button size="sm" onClick={() => setDesignating(newer.id)}>
                     {M.designate}
                   </Button>
@@ -180,7 +187,7 @@ export function ModelNote({
                 {list}
               </p>
               {!canOperate && <p>{M.designationLimited}</p>}
-              <p className="muted">{newerBlocked ? newerAdvice : M.newerNote}</p>
+              <p className="muted">{newerBlocked ? newerAdvice : (newerRefusal ?? M.newerNote)}</p>
             </>
           )}
         </div>
@@ -198,7 +205,7 @@ export function ModelNote({
               </>
             )}
             {usedId === project.latestAutoModelId ? M.autoSelected : M.latest}{' '}
-            {!readiness && canOperate && !usedBlocked && (
+            {!readiness && canOperate && !usedBlocked && !usedRefusal && (
               <Button size="sm" onClick={() => setDesignating(usedId)}>
                 {M.designate}
               </Button>
@@ -208,7 +215,9 @@ export function ModelNote({
           {!canOperate && <p>{M.designationLimited}</p>}
           {!pretrainedBlocked && !(inspection && usedBlocked) && (
             <p className="muted">
-              {usedBlocked ? usedAdvice : sorting ? M.sorting.noOperating : M.noneNote}
+              {usedBlocked
+                ? usedAdvice
+                : (usedRefusal ?? (sorting ? M.sorting.noOperating : M.noneNote))}
             </p>
           )}
         </div>

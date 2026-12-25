@@ -1223,6 +1223,7 @@ export type DesignationPreview = {
   candidateMisses?: KnownMisses | null;
   candidateTest?: ValidationFacts | null;
   currentTest?: ValidationFacts | null;
+  candidateLaterResults?: LaterResults | null;
   candidateHeldOut?: HeldOutReplay | null;
   candidateReevaluation?: EvaluationRequired | null;
   currentReevaluation?: EvaluationRequired | null;
@@ -1231,6 +1232,7 @@ export type DesignationPreview = {
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
+  inspectionRefusal?: InspectionRefusal | null;
 };
 
 export type Destination = {
@@ -2334,6 +2336,11 @@ export type InspectionReceipt = {
   trial?: boolean;
 };
 
+export type InspectionRefusal = {
+  reason: "box_limit" | "few_located" | "few_photos";
+  message: string;
+};
+
 export type InspectionRegionState = {
   supported: boolean;
   region: RegionRecord;
@@ -2587,6 +2594,18 @@ export type LastSettlement = {
   by: string | null;
   at: string | null;
   disputedSince: boolean;
+};
+
+export type LaterResult = {
+  split?: "val" | "test" | null;
+  evaluatedAt?: string | null;
+  missed: number;
+  misclassifiedDefects?: number;
+};
+
+export type LaterResults = {
+  evaluation?: LaterResult | null;
+  comparison?: LaterResult | null;
 };
 
 export type LeaseRequest = {

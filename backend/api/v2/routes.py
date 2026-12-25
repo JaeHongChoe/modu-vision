@@ -2818,7 +2818,9 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     state, counts = store.metadata(project)
     facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
     if project["task"] in ("detection", "segmentation"):
-        result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
+        from .localization_gate import inspection_refusal
+        result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id),
+                      inspectionRefusal=inspection_refusal(project["task"], result))
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)

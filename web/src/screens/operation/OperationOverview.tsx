@@ -184,19 +184,31 @@ export function OperationOverview({ project }: { project: Project }) {
   const pretrainedMissing =
     items.length > 0 &&
     items.every((model) => model.inputFormatBlocked || pretrainingBlocks(model));
+  // 검사할 수 없는 모델은 지정할 수도 없다: 지정하라고 권하지 않는다
+  const noneAllowed =
+    items.length > 0 &&
+    items.every(
+      (model) =>
+        model.inputFormatBlocked || pretrainingBlocks(model) || Boolean(model.inspectionRefusal),
+    );
   const chooseOther =
     !pretrainedMissing &&
-    pretrainingBlocks(latest) &&
+    (pretrainingBlocks(latest) || !!latest?.inspectionRefusal) &&
+    !noneAllowed &&
     (!project.access || project.access.canDesignate);
   const noOperatingHint = pretrainedMissing
     ? needsPretrained
-    : chooseOther
-      ? M.noOperating.other
-      : !project.access || project.access.canDesignate
-        ? project.classificationMode === 'sorting'
-          ? O.sorting.designate
-          : M.noOperating.body
-        : M.noOperating.bodyLimited;
+    : noneAllowed
+      ? M.noOperating.noneAllowed
+      : chooseOther
+        ? latest?.inspectionRefusal
+          ? M.noOperating.otherWeak
+          : M.noOperating.other
+        : !project.access || project.access.canDesignate
+          ? project.classificationMode === 'sorting'
+            ? O.sorting.designate
+            : M.noOperating.body
+          : M.noOperating.bodyLimited;
 
   const storageNotice = useStorageReadNotice(project.id);
   const head = (
@@ -285,7 +297,7 @@ export function OperationOverview({ project }: { project: Project }) {
         <div role="status">
           <WarningBox
             tone="warn"
-            title={pretrainedMissing ? M.noOperating.blockedTitle : M.noOperating.title}
+            title={noneAllowed ? M.noOperating.blockedTitle : M.noOperating.title}
             body={noOperatingHint}
           >
             <Button

@@ -12,7 +12,12 @@ import type {
   TrainingFailure,
   TrainingLabelChecks,
 } from '../generated';
-import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
+import type {
+  EffectiveAccess,
+  InputIssueSample,
+  InputIssues,
+  InspectionRefusal,
+} from '../generated';
 import type { AnomalyReadiness } from '../anomaly';
 import type { Box, DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../types';
 import type { AlignmentVerdict, OrientedMetrics } from '../oriented';
@@ -293,6 +298,8 @@ export interface DetectionEvaluation {
   } | null;
   /** 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버는 없다 */
   pretrainedRequired?: boolean;
+  /** 검출·분할: 이 모델로 검사할 수 없는 이유 (서버 localization_gate.inspection_refusal). null이면 검사할 수 있다 */
+  inspectionRefusal?: InspectionRefusal | null;
   pretrainedWeights?: PretrainedWeights | null;
   mistakes: {
     photoId: string;

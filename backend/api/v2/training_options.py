@@ -1543,6 +1543,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                         search_metrics[child] = candidate["validation"]
     from backend.engine.training_recipes import recorded_pretrained_status
     from .display_names import display_zone, model_reference
+    from .localization_gate import recorded_refusal
 
     zone = display_zone(request)
     ordered = sorted(state["jobs"].items(), key=lambda item: item[1].get("created_at", 0), reverse=True)
@@ -1590,6 +1591,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 trainingOptions=recorded_options(meta),
                 pretrainedWeights=recorded_pretrained_status(meta) if project["task"] in ("detection", "segmentation") else None,
                 pretrainedRequired=designation.needs_pretrained_file(project, model),
+                inspectionRefusal=recorded_refusal(project, model, state),
                 splitCounts=entry.get("splitCounts"),
                 **({"inputFormatBlocked": True} if entry.get("inputFormatBlocked") else {}),
                 canReevaluate=not entry.get("inputFormatBlocked") and model_manifests.can_reevaluate(project, entry),

@@ -194,7 +194,8 @@ function Body({
     stale ||
     preview.alreadyDesignated ||
     preview.fieldComparisonRequired ||
-    preview.pretrainedRequired;
+    preview.pretrainedRequired ||
+    !!preview.inspectionRefusal;
   const needsReason = preview.reasonRequired && !blocked;
   const missing = needsReason && !reasonGiven(reason);
   const title = preview.rollback ? M.dialog.rollbackTitle : M.dialog.title;
@@ -269,7 +270,13 @@ function Body({
   const filesWarning =
     preview.warning === 'evaluation_other_files' ||
     preview.warning === 'evaluation_files_unrecorded';
+  // 검사할 수 없는 모델은 서버가 지정을 거절한다. 다른 경고 대신 그 이유를 말한다 (사전 학습 승인은 아래에서 따로 말한다).
+  const refusal =
+    !preview.pretrainedRequired && preview.inspectionRefusal
+      ? `${preview.inspectionRefusal.message} ${M.dialog.notDesignated}`
+      : null;
   const verdictTone =
+    refusal ||
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
@@ -283,23 +290,25 @@ function Body({
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
         ? 'held'
         : 'ok';
-  const verdictTitle = sortOnlyWarning
-    ? needsReason
-      ? M.sorting.check
-      : null
-    : preview.warning === 'missed_defects'
-      ? missedTitle
-      : preview.warning === 'missed_locations'
-        ? M.dialog.warnLocationsTitle
-        : filesChanged
-          ? M.dialog.filesChangedTitle
-          : notUpright
-            ? M.dialog.notUprightTitle
-            : filesWarning && files
-              ? record.evaluationFilesTitle(files)
-              : preview.warning === 'no_defect_comparison'
-                ? noneTitle
-                : null;
+  const verdictTitle = refusal
+    ? null
+    : sortOnlyWarning
+      ? needsReason
+        ? M.sorting.check
+        : null
+      : preview.warning === 'missed_defects'
+        ? missedTitle
+        : preview.warning === 'missed_locations'
+          ? M.dialog.warnLocationsTitle
+          : filesChanged
+            ? M.dialog.filesChangedTitle
+            : notUpright
+              ? M.dialog.notUprightTitle
+              : filesWarning && files
+                ? record.evaluationFilesTitle(files)
+                : preview.warning === 'no_defect_comparison'
+                  ? noneTitle
+                  : null;
   const candidateLocations = preview.candidateMisses?.missedLocations ?? 0;
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
   const missedSummary =
@@ -307,47 +316,49 @@ function Body({
     !differentCandidate &&
     !fieldMiss &&
     !classificationErrors;
-  const verdictLine = sortOnlyWarning
-    ? blocked
-      ? null
-      : M.sorting.explain
-    : preview.warning === 'missed_defects'
-      ? differentCandidate
-        ? sorting
-          ? M.dialog.sortingTraining
-          : M.dialog.roleWarning
-        : fieldMiss
-          ? null
-          : classificationErrors
-            ? M.dialog.wrongGood
-            : R2.verdictMissed(candidateMissed, needsReason)
-      : preview.warning === 'missed_locations'
-        ? R2.verdictLocations(candidateLocations)
-        : heldOutWarning || filesChanged
-          ? filesChanged
-            ? M.dialog.filesChanged
-            : heldOut
-          : notUpright && again
-            ? `${record.reevaluateWhy(again)} ${M.dialog.notUprightReason}`
-            : filesWarning && files
-              ? record.evaluationFiles(files)
-              : preview.warning === 'no_defect_comparison'
-                ? failed
-                  ? noneBody
-                  : R2.verdictNone
-                : sorting || (preview.candidateTest?.missed ?? 0) > 0
-                  ? null
-                  : changed
-                    ? regionHold
-                      ? null
-                      : region.status.checkArea
-                    : holdNotice
-                      ? null
-                      : forecast.isFetching
-                        ? region.status.loading
-                        : forecast.isError
-                          ? region.status.failed
-                          : R2.verdictOk;
+  const verdictLine = refusal
+    ? refusal
+    : sortOnlyWarning
+      ? blocked
+        ? null
+        : M.sorting.explain
+      : preview.warning === 'missed_defects'
+        ? differentCandidate
+          ? sorting
+            ? M.dialog.sortingTraining
+            : M.dialog.roleWarning
+          : fieldMiss
+            ? null
+            : classificationErrors
+              ? M.dialog.wrongGood
+              : R2.verdictMissed(candidateMissed, needsReason)
+        : preview.warning === 'missed_locations'
+          ? R2.verdictLocations(candidateLocations)
+          : heldOutWarning || filesChanged
+            ? filesChanged
+              ? M.dialog.filesChanged
+              : heldOut
+            : notUpright && again
+              ? `${record.reevaluateWhy(again)} ${M.dialog.notUprightReason}`
+              : filesWarning && files
+                ? record.evaluationFiles(files)
+                : preview.warning === 'no_defect_comparison'
+                  ? failed
+                    ? noneBody
+                    : R2.verdictNone
+                  : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                    ? null
+                    : changed
+                      ? regionHold
+                        ? null
+                        : region.status.checkArea
+                      : holdNotice
+                        ? null
+                        : forecast.isFetching
+                          ? region.status.loading
+                          : forecast.isError
+                            ? region.status.failed
+                            : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -547,6 +558,12 @@ function Body({
           <strong>{M.dialog.colCandidate}</strong> · {M.dialog.fieldResult(fieldResult)}
         </p>
       )}
+      {preview.candidateLaterResults && (
+        <p className="small candidate-risk" role="note" data-testid="designation-later-results">
+          <strong>{M.dialog.colCandidate}</strong> ·{' '}
+          {M.dialog.laterResults(preview.candidateLaterResults)}
+        </p>
+      )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
       {locations && <p className="small muted">{MC.locationsNote}</p>}
       {heldOut && !heldOutWarning && (
@@ -587,19 +604,19 @@ function Body({
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
           {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
-          {holdNotice && (
+          {!refusal && holdNotice && (
             <>
               {' '}
               <strong>{holdNotice}</strong>
             </>
           )}
-          {regionHold && (
+          {!refusal && regionHold && (
             <>
               {' '}
               <strong>{region.status.hold[regionHold]}</strong>
             </>
           )}
-          {held && !holdNotice && !regionHold && (
+          {!refusal && held && !holdNotice && !regionHold && (
             <>
               {' '}
               <strong>{R2.verdictHeld}</strong>
@@ -765,7 +782,9 @@ function Body({
               projectId={projectId}
               modelId={preview.modelId}
               variant="dialog"
-              designationBlocked={preview.pretrainedRequired ? pretrainedAdvice : undefined}
+              designationBlocked={
+                preview.pretrainedRequired ? pretrainedAdvice : (refusal ?? undefined)
+              }
             />
           )}
         </div>

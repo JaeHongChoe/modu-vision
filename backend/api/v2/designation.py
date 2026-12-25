@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import evaluation_orientation, inspection_region, model_binding, store
+from . import evaluation_orientation, inspection_region, later_results, model_binding, store
 from .errors import ApiV2Error
 from .model_kind import active_model, project_model_kind
 
@@ -155,6 +155,12 @@ class DesignationPhotoCounts(BaseModel):
     overcalls: int
 
 
+class InspectionRefusal(BaseModel):
+    """Why a model may not inspect, by its own evaluation (``localization_gate.inspection_refusal``)."""
+    reason: Literal["box_limit", "few_located", "few_photos"]
+    message: str
+
+
 class DesignationPreview(BaseModel):
     candidatePhotos: list[DesignationPhotoCounts] | None = None
     currentPhotos: list[DesignationPhotoCounts] | None = None
@@ -179,6 +185,8 @@ class DesignationPreview(BaseModel):
     """Every miss that is known of the candidate, whichever record it comes from (``known_misses``)."""
     candidateTest: ValidationFacts | None = None
     currentTest: ValidationFacts | None = None
+    candidateLaterResults: later_results.LaterResults | None = None
+    """Set when an evaluation or a comparison that was stored after the training holds a miss under today's labels."""
     candidateHeldOut: HeldOutReplay | None = None
     candidateReevaluation: evaluation_orientation.EvaluationRequired | None = None
     """The candidate's stored evaluation is not given: it did not measure what inspection judges."""
@@ -189,6 +197,8 @@ class DesignationPreview(BaseModel):
     reasonRequired: bool
     fieldComparisonRequired: bool
     pretrainedRequired: bool = False
+    inspectionRefusal: InspectionRefusal | None = None
+    """Set when the candidate may not inspect, by its own evaluation: it cannot be designated either."""
 
 
 class Designation(BaseModel):
@@ -595,6 +605,22 @@ def validation_facts(request, project, state, model_id, photo_counts=None) -> di
         return None
 
 
+def inspection_refusal(request, project, model_id):
+    """What the result page of this model says about inspecting with it (``localization_gate.inspection_refusal``)."""
+    if project["task"] not in ("detection", "segmentation"):
+        return None
+    from . import routes
+    import logging
+    try:
+        return routes.model_results(project["id"], model_id, request).get("inspectionRefusal")
+    except ApiV2Error:
+        return None
+    except Exception:
+        # As with the validation counts: what cannot be read asks for a reason, it is not a finding against the model.
+        logging.getLogger(__name__).warning("The evaluation of %s could not be read", model_id, exc_info=True)
+        return None
+
+
 def warning_for(facts) -> str | None:
     if not facts or not facts.get("defects"):
         return "no_defect_comparison"
@@ -615,8 +641,8 @@ def known_misses(preview, listed=None):
     """THE ONE ANSWER to "is a miss known of this model": the numbers the dialog shows, and why a reason is required.
 
     It reads every record of ``preview`` that is about the candidate, at any depth: the stored validation and test, the
-    comparison on line photos, the training record, the evaluation behind the pass rule and the newest evaluation under
-    today's labels and region. ``listed``: the figures of the model list, which the dialog shows as well."""
+    comparison on line photos, the training record, the evaluation behind the pass rule, the newest evaluation under
+    today's labels and region, and every later evaluation and stored comparison (``later_results``). ``listed``: the figures of the model list, which the dialog shows as well."""
     found = dict(missed=0, misclassifiedDefects=0, missedLocations=0)
 
     def read(value):
@@ -675,6 +701,8 @@ PRETRAINED_REQUIRED = (
     "승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. "
     "관리자에게 파일 설치와 사전 학습 설정 확인을 요청한 뒤 다시 학습하십시오."
 )
+
+NOT_DESIGNATED = "그래서 운영 모델로 지정할 수 없습니다."
 
 
 def needs_pretrained_file(project, model_id):
@@ -774,6 +802,8 @@ def _preview(request, project, model_id):
     criterion = projected_criterion(project, state, model_id)
     records = dict(passCriterion=criterion, candidate=candidate, candidateField=candidate_field,
                    candidateTraining=training, candidateTest=candidate_test)
+    if later := later_results.misses(project, state, model_id):
+        records["candidateLaterResults"] = later
     # The figures of an evaluation that does not stand are not given, so the list's are not asked about either.
     listed = None if again else _listed_metrics(request, project, state, model_id)
     misses = known_misses(records, listed)
@@ -818,7 +848,8 @@ def _preview(request, project, model_id):
         **({"currentReevaluation": current_again} if current_again else {}),
         **({"candidateEvaluationFiles": files} if files else {}),
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
-        pretrainedRequired=needs_pretrained_file(project, model_id))
+        pretrainedRequired=needs_pretrained_file(project, model_id),
+        inspectionRefusal=inspection_refusal(request, project, model_id))
 
 
 @router.get("/models/{model_id}/designation-preview", response_model=DesignationPreview, response_model_exclude_unset=True,
@@ -856,6 +887,9 @@ def designate(request, project, model_id, body: Designation | None):
         raise ApiV2Error(409, "already_designated", "이미 운영 모델입니다.")
     if preview.get("pretrainedRequired"):
         raise ApiV2Error(409, "pretrained_required", PRETRAINED_REQUIRED)
+    if refusal := preview.get("inspectionRefusal"):
+        raise ApiV2Error(409, "model_may_not_inspect", f"{refusal['message']} {NOT_DESIGNATED}",
+                         details={"reason": refusal["reason"]})
     if preview["fieldComparisonRequired"]:
         raise ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
     reason = (body.reason or "").strip() or None

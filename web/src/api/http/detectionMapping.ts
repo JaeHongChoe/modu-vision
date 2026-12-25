@@ -65,6 +65,7 @@ export function detectionResults(
     validationGood: e.recallFirstSorting?.good,
     pretrainedWeights: e.pretrainedWeights,
     pretrainedRequired: e.pretrainedRequired,
+    inspectionRefusal: e.inspectionRefusal,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),

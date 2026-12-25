@@ -6,6 +6,7 @@ import type {
   FieldAssessment,
   Designation as ServerDesignation,
   DesignationPreview as ServerPreview,
+  InspectionRefusal,
   PassCriterion,
   RegionEvaluation,
 } from './generated';
@@ -95,6 +96,7 @@ export interface DesignationPreview extends Pick<
   | 'candidateTraining'
   | 'currentTraining'
   | 'candidateHeldOut'
+  | 'candidateLaterResults'
   | 'candidateReevaluation'
   | 'candidateEvaluationFiles'
   | 'currentReevaluation'
@@ -115,6 +117,8 @@ export interface DesignationPreview extends Pick<
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
+  /** 검출·분할: 이 모델로 검사할 수 없는 이유 (서버 localization_gate.inspection_refusal). null이면 검사할 수 있다 */
+  inspectionRefusal?: InspectionRefusal | null;
 }
 
 /** 확인 창을 열 때의 운영 모델·양품 이름표·검사 영역. 그 사이에 바뀌었으면 서버가 거절한다. */

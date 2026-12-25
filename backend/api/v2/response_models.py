@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
-from .designation import PassCriterion, ValidationFacts
+from .designation import InspectionRefusal, PassCriterion, ValidationFacts
 from .evaluation_orientation import EvaluationOrientation
 from .model_binding import EvaluationFilesNotice
 from .inspection_contract import PatchCandidate
@@ -617,6 +617,8 @@ class ModelResultsResponse(Extensible):
     evaluationFiles: EvaluationFilesNotice | None = None
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
+    inspectionRefusal: InspectionRefusal | None = None
+    """Detection and segmentation: set when this model may not inspect and cannot be designated."""
     inputFormatBlocked: bool = False
     currentLabels: dict[str, CorrectionTarget | None] | None = None
     evaluationFacts: ValidationFacts | None = None
@@ -793,6 +795,8 @@ class ComparedPhotoResult(BaseModel):
 class ModelResponse(BaseModel):
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
+    inspectionRefusal: InspectionRefusal | None = None
+    """Detection and segmentation: set when this model may not inspect and cannot be designated."""
     inputFormatBlocked: bool = False
     currentClassificationMode: Literal["sorting", "inspection"] | None = None
     """How this model would inspect now, without scoring its held-out photos."""

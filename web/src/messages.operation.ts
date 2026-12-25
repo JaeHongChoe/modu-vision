@@ -5,9 +5,9 @@
  */
 import type { ReentryEvidence } from './api/generated';
 import type { DesignationOrigin, ValidationFacts } from './api/designation';
-import type { FieldAssessment } from './api/generated';
+import type { FieldAssessment, LaterResults } from './api/generated';
 import { particle } from './domain/josa';
-import { formatShortId } from './domain/format';
+import { formatDateTime, formatShortId } from './domain/format';
 import { num } from './domain/num';
 import { classReview } from './messages.routing';
 
@@ -94,6 +94,8 @@ export const operation = {
     '운영 모델이 아니며, 이 화면의 숫자는 운영 모델의 것입니다. 지정 확인 창에서 두 모델의 평가 결과를 견줄 수 있습니다.',
   dialog: {
     title: '운영 모델 지정',
+    /** 검사할 수 없는 모델: 서버의 이유 문장 뒤에 붙인다 */
+    notDesignated: '그래서 운영 모델로 지정할 수 없습니다.',
     rollbackTitle: '이전 모델로 되돌리기',
     loading: '평가 결과를 불러오는 중…',
     failed: '지정 전 확인 내용을 불러오지 못했습니다.',
@@ -171,6 +173,20 @@ export const operation = {
     reasonMissing: '지정 사유를 두 글자 이상 적으십시오.',
     separateField:
       '고정한 사진과 시험·검증 사진은 따로 평가합니다. 불량을 놓친 사진을 확인하십시오.',
+    /** 학습한 뒤에 저장한 결과의 놓친 불량. 종류마다 가장 많은 결과 하나다 (서버 later_results.py) */
+    laterResults: ({ evaluation, comparison }: LaterResults) =>
+      [
+        evaluation &&
+          `다시 평가한 기록${evaluation.evaluatedAt ? `(${formatDateTime(evaluation.evaluatedAt)})` : ''}에서 놓친 불량 ${num(evaluation.missed)}장`,
+        comparison &&
+          `모델 비교 기록에서 ${
+            comparison.missed
+              ? `놓친 불량 ${num(comparison.missed)}장`
+              : `불량을 양품으로 오분류 ${num(comparison.misclassifiedDefects ?? 0)}장`
+          }`,
+      ]
+        .filter(Boolean)
+        .join(' · ') + '. 현재 이름표로 센 수입니다.',
     fieldResult: ({
       defects,
       missed,
@@ -389,6 +405,11 @@ export const overview = {
     blockedTitle: '운영 모델로 지정할 수 있는 모델이 없습니다',
     other:
       '최근에 학습한 모델은 사전 학습 파일의 운영 승인 요건을 충족하지 않습니다. 모델 목록에서 다른 모델의 평가 결과와 지정 제한을 확인하십시오.',
+    otherWeak:
+      '최근에 학습한 모델은 불량을 찾는 비율이 낮아 검사에 쓰거나 운영 모델로 지정할 수 없습니다. 모델 목록에서 다른 모델의 평가 결과와 지정 제한을 확인하십시오.',
+    /** 모든 모델이 검사에 쓸 수 없다: 이유가 모델마다 다를 수 있어 결과 확인으로 이끈다 */
+    noneAllowed:
+      '학습한 모델은 모두 검사에 쓸 수 없습니다. 결과 확인에서 모델마다 이유를 확인하고, 불량 사진과 표시를 보강한 뒤 다시 학습하십시오.',
     body: '결과 확인에서 검증 결과를 확인한 뒤 운영 모델로 지정하십시오. 지정하기 전에 하는 검사는 비운영 검사로 기록되며 자동 합격 근거가 되지 않습니다.',
     bodyLimited:
       '운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다. 지정하면 이곳에 운영 상태와 할 일이 표시됩니다.',

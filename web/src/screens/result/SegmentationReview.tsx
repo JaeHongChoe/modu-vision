@@ -201,6 +201,7 @@ export function segmentationReading(facts: SegmentationResults, holdReason?: str
     validationGood: facts.recallFirstSorting?.good,
     pretrainedWeights: facts.pretrainedWeights,
     pretrainedRequired: facts.pretrainedRequired,
+    inspectionRefusal: facts.inspectionRefusal,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),

@@ -1,6 +1,6 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
-import type { ModelTiming, TrainingFailure } from './generated';
+import type { InspectionRefusal, ModelTiming, TrainingFailure } from './generated';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
 
@@ -149,6 +149,8 @@ export interface ModelListItem {
   legacyModel?: boolean;
   /** 사전 학습 사용 여부와 별개로 운영 승인 기록을 확인하지 못한 경우입니다. */
   pretrainedRequired?: boolean;
+  /** 검출·분할: 이 모델로 검사할 수 없는 이유 (서버 localization_gate.inspection_refusal). null이면 검사할 수 있다 */
+  inspectionRefusal?: InspectionRefusal | null;
   /** 검출·영역 분할: 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버·다른 작업은 없다 */
   pretrainedWeights?: {
     used: boolean;
