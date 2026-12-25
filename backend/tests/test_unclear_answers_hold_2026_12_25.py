@@ -115,7 +115,8 @@ def test_the_corpus_has_both_columns():
 
 
 def settled(record):
-    """A manager ended the dispute since, and two people stand behind the pass: it is one, with the check on as well."""
+    """A manager ended the dispute since. Where two people stand behind the pass it is one with the check on as well; the rows of
+    one version do not say that they do (``test_second_reject_holds``), and wait then."""
     return any(entry.get("event") == "settlement" for entry in record["ledger"]["overrideHistory"])
 
 
@@ -128,17 +129,18 @@ def entered(record, key):
 
 @pytest.mark.parametrize("how", DAMAGE)
 def test_a_disagreement_with_a_pass_that_nobody_can_read(how):
-    found = Counter()
+    found, passed = Counter(), 0
     for name, record, key in DISAGREED:
         state = damaged(record, key, DAMAGE[how])
         off, on = (reading(record, with_check(state, check)) for check in (OFF, ON))
         assert off == on, (name, record["told"])
         if settled(record):
-            assert off == (PASS, None, False), (name, record["told"])
+            assert off == reading(record, with_check(state_of(record), ON)), (name, record["told"])
+            passed += off == (PASS, None, False)
             continue
         assert off[0] == REVIEW and off[2], (name, record["told"])
         found[off[1][0]] += 1
-    assert found[UNMATCHED] and not found.keys() - {UNMATCHED, PENDING, verdicts.CONFLICT}
+    assert passed and found[UNMATCHED] and not found.keys() - {UNMATCHED, PENDING, verdicts.CONFLICT}
 
 
 @pytest.mark.parametrize("how", FORMS)
@@ -163,6 +165,19 @@ def test_an_agreement_with_a_reject_that_nobody_can_read(how):
         assert off == on == (REVIEW, [PENDING], True), (name, record["told"])
 
 
+@pytest.mark.parametrize("how", FORMS)
+def test_an_agreement_with_a_reject_in_a_form_that_no_version_wrote(how):
+    asked = 0
+    for name, record, key in AGREED:
+        if "verdict" in state_of(record)["reviewResults"][key]:
+            continue
+        state = damaged(record, key, FORMS[how])
+        off, on = (reading(record, with_check(state, check)) for check in (OFF, ON))
+        assert off == on == (REVIEW, [PENDING], True), (name, record["told"])
+        asked += 1
+    assert asked
+
+
 @pytest.mark.parametrize("column", (DISAGREED, AGREED), ids=("disagreed", "agreed"))
 def test_every_other_question_about_the_record_says_the_same(column):
     """Evidence for automatic passes, the same picture elsewhere, the photos that wait."""
@@ -183,7 +198,7 @@ def test_every_other_question_about_the_record_says_the_same(column):
 
 def test_every_answer_of_the_corpus_is_read_and_no_photo_changes():
     """2,398 answers against passing, all accepted: no photo of the corpus has an answer that says nothing."""
-    against, trials = Counter(), 0
+    against = Counter()
     for name in FILES:
         for record in corpus(name):
             if is_line(record):
@@ -194,11 +209,24 @@ def test_every_answer_of_the_corpus_is_read_and_no_photo_changes():
             for check in (state["secondCheckPercent"], OFF, ON):
                 assert decision_records.unclear_answer(row, with_check(state, check)) is None, name
             for _, event, answer, _, _ in opinions._kept(events, run, 1, state["reviewResults"]):
-                trials += review_claims.earlier_trial_agreement(answer, trial)
                 if (event["verdict"], answer["action"]) in (("NG", "agree"), ("OK", "disagree")):
                     against[answer["action"]] += record["count"]
     assert against == dict(agree=1034, disagree=1364) and sum(against.values()) == 2398
-    assert trials   # an agreement about a trial inspection proves nothing, and it is known
+
+
+def test_an_agreement_about_a_real_trial_is_known():
+    """In the form that the versions until 2026-12-19 gave it. It proves nothing toward a pass, and a trial hands none out."""
+    asked = 0
+    for name, record, key in AGREED:
+        if state_of(record)["reviewResults"][key].keys() != review_claims.EARLIER_ANSWERS[1]:
+            continue
+        state = with_check(damaged(record, key, FORMS["the form of a trial inspection"]), OFF)
+        assert decision_records.unclear_answer(dict(record["ledger"], trial=True), state) is None, name
+        assert decision_records.unclear_answer(record["ledger"], state) == PENDING, name
+        state["reviewResults"][key]["who"] = " "
+        assert decision_records.unclear_answer(dict(record["ledger"], trial=True), state) == PENDING, name
+        asked += 1
+    assert asked
 
 
 def test_with_the_check_on_nothing_new_is_asked(monkeypatch):
