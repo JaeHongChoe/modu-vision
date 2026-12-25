@@ -324,7 +324,6 @@ test('샘플은 사전 학습 파일이 있든 없든 자동 학습이 모델로
     training.singleBaseline[fromNothing ? 'from_nothing' : 'others_from_nothing'],
   );
   await expect(why).toBeVisible({ timeout: 60_000 });
-  await why.scrollIntoViewIfNeeded();
-  await capture(page, 'sample-single');
+  await capture(page, 'sample-single', why);
   await expect(page.getByText(training.singleBaseline.other)).toHaveCount(0);
 });

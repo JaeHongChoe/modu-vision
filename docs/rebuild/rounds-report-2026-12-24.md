@@ -462,6 +462,7 @@ A model without a cutoff has a threshold of 100%. A photo it calls good with a c
 | 학습 실패, 할 일 보기 and 오늘, for an administrator (S484) | "먼저 관리자에게 파일 설치를 요청하십시오. 관리자는 ‘고급 학습’의 모델 목록에서 …" | "먼저 배포 안내서에 따라 이 파일을 설치하십시오. ‘고급 학습’의 모델 목록에서 설치 상태를 확인할 수 있습니다." |
 | the same, for a member | "먼저 관리자에게 파일 설치를 요청하십시오." | "먼저 관리자에게 이 파일의 설치를 요청하십시오." |
 | 고급 학습, a short length typed (S485) | "… 회차만 학습하면 대개 모델 없이 끝납니다." | "사전 학습 파일 없이 n회차만 학습하면 모델 없이 끝날 수 있습니다. 최대 회차를 m 이상으로 정하거나 비워 두십시오." |
+| 학습, before a start from nothing (S485, the same claim) | "이 학습은 짧으면 모델 없이 끝나기 쉬우므로 학습 강도를 고르지 않습니다. …" | "이 학습은 짧으면 모델 없이 끝날 수 있으므로 학습 강도를 고르지 않습니다. …" |
 
 `limits.md` says in point 7 of its first section that earlier models are not judged by the new check. For the update notes I propose: "학습이 끝날 때 모델이 양품과 불량을 가려내는지 확인합니다. 업데이트 전에 학습한 모델은 이 확인을 거치지 않았으며, 다시 평가해도 확인하지 않습니다."
 
