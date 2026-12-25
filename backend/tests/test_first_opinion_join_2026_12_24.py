@@ -109,8 +109,39 @@ def test_a_second_opinion_on_a_line_record_claims_nothing_beside_an_entry_nobody
 
     record = second(odd) if damaged else second()
     entry = record["overrideHistory"][-1]
+    if damaged:
+        # Changed as ruled on 2026-12-24 (round 3c, J6-6): the entry nobody can read is a word of nobody against passing, so
+        # the first person's good waits for nobody's second opinion any more. The good given now is a disagreement with
+        # that word, which only a manager settles. It is no second opinion and says nothing of the first one.
+        assert (entry["event"], entry["act"]["target"], entry["opinion"], entry["decision"]) == ("disagreement", 1, "OK", None), entry
+        assert "secondCheck" not in entry and "firstOpinionHidden" not in entry, entry
+        assert (record["verdict"], record["humanVerdict"]) == ("재검", None)
+        assert shown()["verdict"] == "재검" and not shown().get("secondOpinionBasis")
+        return
     assert entry["secondCheck"] == "agreed" and entry["firstOpinionHidden"] is not damaged, entry
     assert shown()["secondOpinionBasis"] == ("readable" if damaged else "hidden")
+
+
+@pytest.mark.parametrize("damaged", [False, True], ids=["every entry can be read", "an entry nobody can read"])
+def test_the_same_where_a_second_opinion_is_still_asked_for_behind_such_an_entry(agreed, damaged):
+    """An undo in the form of an earlier version stands as that version stored it, and nothing before it is opened again
+    (``verdicts.LEGACY``). A pass given after it waits for its second person, also when an entry before it cannot be read. The
+    earlier words are the second person's own, so only that entry decides what can be said of the first opinion."""
+    second, _, shown = agreed
+    own = dict(actor="member", at="2026-12-01T00:00:00+00:00")
+
+    def odd(row):
+        entry, = row["overrideHistory"]
+        row["overrideHistory"] = [7 if damaged else dict(own, revision=1, previous=None, decision="OK"),
+                                  dict(own, revision=2, event="undo", previous="OK", decision=None), dict(entry, revision=3)]
+        row["legacyState"] = dict(revision=2, state=dict(verdict="재검", reasons=["held"], humanVerdict=None, lineSecondCheck=None))
+
+    record = second(odd)
+    entry = record["overrideHistory"][-1]
+    assert entry["secondCheck"] == "agreed" and entry["firstOpinionHidden"] is not damaged, entry
+    assert shown()["secondOpinionBasis"] == ("readable" if damaged else "hidden")
+    if damaged:
+        assert shown()["verdict"] == "재검"   # the word of nobody still stands against the pass of both
 
 
 def test_what_an_entry_says_of_the_first_opinion_counts_only_where_the_entry_is_taken(agreed):
