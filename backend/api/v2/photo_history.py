@@ -54,11 +54,21 @@ def _no_number(word):
 _decode = json.JSONDecoder(object_pairs_hook=_once, parse_constant=_no_number).decode
 
 
+# What the index calculates with, where an action says it (``null`` says nothing): of any other type it held the index of the
+# whole inspection back.
+_TYPES = dict(seq=lambda said: type(said) is int and 0 <= said < 2**63, target=lambda said: type(said) is int,
+              verdict=lambda said: isinstance(said, str), state=lambda said: isinstance(said, dict))
+
+
+def _typed(found):
+    return all(right(found[name]) for name, right in _TYPES.items() if name in found and (found[name] is not None or name == "seq"))
+
+
 def action(body, revision):
     """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
     where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
-    beside row 0, one of ``history_entries.KINDS`` beside any other. Its place in the order of the decisions (``seq``), where
-    it says one, is a number that the index can keep. ``body``: the bytes of the text (``read_actions``).
+    beside row 0, one of ``history_entries.KINDS`` beside any other. What the index calculates with has its type
+    (``_TYPES``). ``body``: the bytes of the text (``read_actions``).
     A query has no twin of this that could say something else (as ``history_entries.register``)."""
     try:
         found = _decode(body.decode())
@@ -66,7 +76,7 @@ def action(body, revision):
         return None
     kind = found.get("kind") if isinstance(found, dict) else None
     known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
-    return found if known and ("seq" not in found or type(found["seq"]) is int and 0 <= found["seq"] < 2**63) else None
+    return found if known and _typed(found) else None
 
 
 def read_actions(db, pids=None):

@@ -303,7 +303,21 @@ def test_an_order_number_that_is_none_cannot_be_read(seq):
     assert photo_history.action(json.dumps(said).encode(), 1) == said   # an earlier version wrote none
 
 
-# What a row can hold that says something else than the row: all can be read but the last.
+@pytest.mark.parametrize("name, wrong, right", [
+    ("target", ([], [1], {"a": 1}, 1.5, "1", True), (1, 0, None)),
+    ("verdict", ([], ["OK"], {"a": 1}, 5, 2 ** 70, True), ("OK", "scratch", None)),
+    ("state", ([], [1], 5, 1.5, True, "x"), ({}, {"decision": "OK"}, None)),
+])
+def test_what_the_index_calculates_with_has_its_type(name, wrong, right):
+    for kind, revision in (("base", 0), ("decide", 1), ("undo", 2), ("legacy", 1)):
+        for value in wrong:
+            assert photo_history.action(json.dumps({"kind": kind, name: value}).encode(), revision) is None, value
+        for value in right:
+            assert photo_history.action(json.dumps({"kind": kind, name: value}).encode(), revision) == {"kind": kind, name: value}
+
+
+# What a row can hold that says something else than the row: those of ``UNTYPED`` cannot be read.
+UNTYPED = ("decide, the verdict no word", "the order number no number", "undo with a target that is a list", "legacy with a state that is a text")
 CONTENT = {
     "decide without a verdict": dict(kind="decide", seq=1),
     "decide with another verdict": dict(kind="decide", verdict="NG", seq=1),
@@ -315,12 +329,15 @@ CONTENT = {
     "carried without a source": dict(kind="carried", seq=1),
     "legacy without a state": dict(kind="legacy", seq=1),
     "the order number no number": dict(kind="decide", verdict="OK", seq="x"),
+    # More that held the index back, found by a wrong type in each field of each kind.
+    "undo with a target that is a list": dict(kind="undo", target=[1], seq=1),
+    "legacy with a state that is a text": dict(kind="legacy", state="x"),
 }
 
 
 def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewers, monkeypatch):
-    """Ten kinds side by side, and one photo without damage: after a full comparison none of the ten is a pass at any exit.
-    One order number that is no number held the index of the whole inspection back before."""
+    """All kinds side by side, and one photo without damage: after a full comparison none of the others is a pass at any
+    exit. One order number that is no number held the index of the whole inspection back before."""
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import png
 
     api, _, base, project = reviewers
@@ -332,8 +349,7 @@ def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewe
         decide(api, run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
     for pid, said in enumerate(CONTENT.values(), 1):
         set_action(project, run, pid, 1, json.dumps(said))
-    last = whole - 1
-    assert listed(api, run)[last]["decision"] == "REVIEW"   # at once, as every action nobody can read
+    assert {[*CONTENT][pid - 1] for pid, row in listed(api, run).items() if pid < whole and row["decision"] == "REVIEW"} == {*UNTYPED}   # at once
     case = exits.Case(reviewers, monkeypatch)
     case.run = run
     exits.compared_again(case)
@@ -346,11 +362,11 @@ def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewe
     assert words == expected, words
     assert {pid: records[f"{run_id(run)}-{pid}"]["verdict"] for pid in rows} == {pid: exits.WORDS[word] for pid, word in expected.items()}
     counts = api.get(run).raise_for_status().json()["counts"]
-    assert (counts.get("OK"), counts.get("NG"), counts.get("REVIEW")) == (1, 1, last - 1), counts
+    assert (counts.get("OK"), counts.get("NG"), counts.get("REVIEW")) == (1, 1, whole - 2), counts
     passes = lambda url, **query: api.get(url, params=query).raise_for_status().json()["items"]  # noqa: E731
     assert [row["id"] for row in passes(run + "/photos", verdict="OK", current=True)] == [whole]
     assert [row["decisionId"] for row in passes(base + "/decision-search", verdict="합격")] == [f"{run_id(run)}-{whole}"]
-    assert rows[last]["returnedFor"] == UNMATCHED
+    assert {rows[[*CONTENT].index(name) + 1]["returnedFor"] for name in UNTYPED} == {UNMATCHED}
 
 
 # ------------------------------------------------------------------ the change mark of an inspection moves with its actions
