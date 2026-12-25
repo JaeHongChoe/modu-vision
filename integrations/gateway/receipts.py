@@ -21,9 +21,11 @@ import json
 import logging
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import sqlite3
 import threading
 import time
+import weakref
 
 from handshake import RESULT_TAKEN
 from modu_line import Decision
@@ -102,6 +104,13 @@ def message(part, written, received, kind):
     return (f"PLC가 받은 결과({received})가 보낸 결과({(written or [RECHECK])[-1]})와 다릅니다. PLC 프로그램과 배선을 점검하십시오.")
 
 
+def _stores(work):
+    """The writer thread. It ends with the ``Receipts`` it writes for, which only work that is still to be done keeps alive."""
+    while (receipts := work.get()) is not None:
+        receipts._write()
+        del receipts
+
+
 class Receipts:
     KEEP = 10000     # ended rows without a difference; differences are never deleted
     RETRY = 1.0      # after a failed write
@@ -117,13 +126,19 @@ class Receipts:
         self.ending = 0                    # ended parts that are not stored yet
         self.last = 0, 0                   # session and occurrence of the newest part on file
         self.held = None                   # part, session, occurrence and received result of the newest stored end
-        self.writer = self.reporter = None
+        self.writer = self.reporter = None   # the threads, while they have something to do
         self.different = self.as_pass = 0  # in this run of the gateway
         self.failed = None
         self.opened = None                 # the part an earlier run left open (startup)
         self.newest = None                 # the record of the last registered part: only the PLC can still hold it
         self.rejects = []                  # rejects not in the outbox yet, or not returned by `fresh`
         self.recent = deque(maxlen=64)     # the records of the last parts of this process
+        # One thread for as long as this object lives: the start of a thread can stand on a busy processor (0.16 s were
+        # seen), and what is stored is handed over on the PLC cycle.
+        self.work = SimpleQueue()
+        self.thread = threading.Thread(target=_stores, args=(self.work,), daemon=True, name="receipts")
+        self.thread.start()
+        weakref.finalize(self, self.work.put, None)
 
     # ------------------------------------------------------------------ the file
 
@@ -355,8 +370,8 @@ class Receipts:
         """Called with ``lock`` held."""
         self.queue.append(item)
         if self.writer is None:
-            self.writer = threading.Thread(target=self._write, daemon=True, name="receipts")
-            self.writer.start()
+            self.writer = self.thread
+            self.work.put(self)
 
     def _write(self):
         while True:

@@ -321,13 +321,13 @@ def test_hardware_frame_of_an_expired_part_is_not_taken_for_the_next(line):
     """Part 1 closed without its frame; the frame arrives while part 2 is armed."""
     source, collector = make(line, "hardware")
     source.warm(time.monotonic() - .1)
-    run_for(collector, .02)
+    handle_all(collector, source)
     first = arm(line, 1, "run-1-1", deadline=.05)
     run_for(collector, .06)
     second = arm(line, 2, "run-1-2")
     source.queue.append(Frame(arrived=second + .01, jpeg=b"frame-old", pixel_format="JPEG",
                               device_seconds=first + .01 - LAG - EPOCH))
-    run_for(collector, .05)
+    handle_all(collector, source)
     assert not list(line.glob("run-1-2.*"))
     assert collector.counts["too_early"] == 1
 
