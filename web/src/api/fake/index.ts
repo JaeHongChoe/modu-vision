@@ -201,6 +201,7 @@ export interface FakeOptions {
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   csv-refused 검사 결과 파일을 만드는 동안 합격 여부가 바뀌어 서버가 내려받기를 거절한다
+   *   results-checking 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 작업이 3초 걸린다
    *   files-changed 지정한 뒤에 운영 모델의 파일이 바뀌어 다시 지정할 때까지 판정하지 않는다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
    */
@@ -1970,8 +1971,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return jobSnapshot(j);
     },
 
-    async getResults(projectId) {
+    async getResults(projectId, onWait) {
       if (opts.slow) await sleep(600);
+      if (opts.record?.includes('results-checking')) {
+        onWait?.('evaluating');
+        await sleep(3000);
+      }
       const r = rec(projectId);
       if (training.isPatch(projectId))
         return {
@@ -2040,6 +2045,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
+      if (opts.record?.includes('region-lost')) results.regionLostInTraining = true;
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
@@ -2766,8 +2772,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       await sleep(40 / opts.speedUp);
       if (scene.has('csv-refused'))
         throw new ApiError(
-          'results_changing',
-          '파일을 만드는 동안 합격 여부가 바뀌어 내려받기를 중단했습니다. 잠시 후 다시 시도하십시오.',
+          'changed_while_written',
+          '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 잠시 후 다시 내려받으십시오.',
         );
       return {
         blob: new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),

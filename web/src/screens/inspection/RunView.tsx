@@ -26,6 +26,7 @@ import {
   useInspectionUrls,
   useModels,
   useTrainingCatalogue,
+  type DownloadedFile,
   type InspectionRow,
   type InspectionRun,
   type Project,
@@ -1155,7 +1156,9 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
     `${run.processed}:${run.reviewCount}:${run.state}`,
   );
   const api = useApi();
-  const csv = useFileDownload((_: void) => api.downloadInspectionCsv(project.id, run.id));
+  const csv = useFileDownload<void, DownloadedFile>(() =>
+    api.downloadInspectionCsv(project.id, run.id),
+  );
   const active = isOpenRun(run);
   const empty = !active && run.processed === 0;
   const csvName = useMemo(
@@ -1186,7 +1189,7 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
             aria-busy={csv.isPending}
             onClick={(event) => {
               event.preventDefault();
-              if (!csv.isPending) csv.mutate(undefined);
+              if (!csv.isPending) csv.mutate();
             }}
           >
             {csv.isPending ? M.csvReceiving : M.csv}

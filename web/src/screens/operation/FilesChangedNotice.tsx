@@ -14,7 +14,7 @@ type Operating = {
   id: string;
   activeModelId?: string | null;
   modelFilesChangedAt?: string | null;
-  access?: { canDesignate: boolean };
+  access?: { canDesignate?: boolean | undefined } | undefined;
 };
 
 /** 지정한 뒤에 파일이 바뀐 운영 모델은 다시 지정할 때까지 아무 사진도 판정하지 않는다. */

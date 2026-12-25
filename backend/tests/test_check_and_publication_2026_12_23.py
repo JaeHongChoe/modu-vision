@@ -102,11 +102,12 @@ def test_a_report_is_written_again_only_when_what_it_says_changed(reviewers, mon
 def test_a_report_is_issued_although_the_settings_keep_changing(reviewers, monkeypatch):  # noqa: F811
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
+    percent(api, base, 100)
     write, writes, waiting = report_files.write_xlsx, [], []
 
     def written(*args):
         writes.append(True)
-        thread = threading.Thread(target=lambda n=len(writes): percent(api, base, 100 if n % 2 else 0))
+        thread = threading.Thread(target=lambda n=len(writes): percent(api, base, 0 if n % 2 else 100))
         thread.start()
         thread.join(3)
         waiting.append(thread.is_alive())
@@ -115,7 +116,7 @@ def test_a_report_is_issued_although_the_settings_keep_changing(reviewers, monke
     monkeypatch.setattr(report_files, "write_xlsx", written)
     job = finished(api, base, api.post(run + "/reports").raise_for_status().json())
     assert job["state"] == "completed"
-    # The last attempt keeps the project's lock: the fourth change waits until the report is issued.
-    assert waiting == [False, False, False, True]
-    assert current(api, job) == "재검"   # written while the check was on (after the third change)
+    # The last attempt keeps the project's lock: the third change waits until the report is issued.
+    assert waiting == [False, False, True]
+    assert current(api, job) == "재검"   # written while the check was on (after the second change)
     until(lambda: store.metadata(project)[0].get("secondCheckPercent") == 0, 30)

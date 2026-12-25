@@ -31,8 +31,7 @@ import './acceleration.css';
 
 const runtimeName = (id: string) => X.runtimes.name[id] ?? id;
 /** 한 장도 비교하지 못한 확인. 잰 뒤에 기준을 충족하지 못한 것과 다르다. */
-const notCompared = (report: CheckReport) =>
-  report.state === 'refused' && !report.counts?.compared;
+const notCompared = (report: CheckReport) => report.state === 'refused' && !report.counts?.compared;
 const checkLabel = (report: CheckReport) =>
   notCompared(report)
     ? X.report.state.not_compared
@@ -272,13 +271,7 @@ function Body({
         )}
       </Card>
 
-      {shown && (
-        <Report
-          key={shown.id}
-          report={shown}
-          sorting={isSorting(shown, sorting)}
-        />
-      )}
+      {shown && <Report key={shown.id} report={shown} sorting={isSorting(shown, sorting)} />}
 
       <History view={view} shown={shown?.id ?? null} onShow={setSelected} />
 
@@ -314,7 +307,7 @@ function Latest({
   const [reason] = report.reasons ?? [];
   const compared = report.counts?.compared ?? 0;
   return (
-    <Card pad className="row between accel-latest" data-testid="accel-latest">
+    <Card pad className="row between" data-testid="accel-latest">
       <p role="status">
         <b>{X.latest(runtimeName(report.runtime))}</b>{' '}
         <span className={`pill ${checkTone(report)}`}>{checkLabel(report)}</span>{' '}

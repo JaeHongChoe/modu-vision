@@ -174,6 +174,12 @@ export class Http {
     return this.json<T>(path);
   }
 
+  /** 응답 상태와 본문을 함께 받는다 (서버가 오래 걸리는 확인을 202로 작업에 넘기는 조회). */
+  async getWithStatus<T>(path: string): Promise<{ status: number; data: T }> {
+    const res = await this.send(path, {});
+    return { status: res.status, data: (await res.json()) as T };
+  }
+
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */
   async postWithStatus<T>(path: string, body?: unknown): Promise<{ status: number; data: T }> {
     const res = await this.send(path, {

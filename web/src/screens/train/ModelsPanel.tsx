@@ -665,6 +665,7 @@ function ModelRow({
   group,
   support,
   designated,
+  stopped,
   latest,
   checked,
   pickRef,
@@ -715,6 +716,7 @@ function ModelRow({
             editor={editor}
             item={item}
             designated={designated}
+            stopped={stopped}
             latest={latest}
             expanded={expanded}
             onToggle={onToggle}

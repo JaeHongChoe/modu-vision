@@ -161,6 +161,9 @@ def original(project, photo):
     return data if digest_bytes(data) == photo["sha256"] else None
 
 
+_painted = {}  # both files of a painted copy with their stamps, and what it was painted with -> the answer
+
+
 def frozen_difference(project, photo, path, region, *, upright=False):
     """Whether the frozen file at ``path`` is the photo that its manifest names: None, or what is not as it was,
     "photo" or "original". ``region``: the one of that manifest (``APPLIED``), never the project's of today.
@@ -175,6 +178,14 @@ def frozen_difference(project, photo, path, region, *, upright=False):
 
     if not upright and (not region or not geometry.has_mask(region)):
         return None if store.sha256_file(path) == photo["sha256"] else "photo"
+    # Painting again takes tens of milliseconds a photo: the answer is kept while this server runs, until the manifest
+    # names another photo or region, the folder is another one, or one of the two files is not the same file any more.
+    source = object_path(project, photo["sha256"])
+    key = str(path), _stamp(path), str(source), _stamp(source), encoded(region)
+    if key in _painted:
+        return _painted[key]
+    if len(_painted) > 50_000:
+        _painted.clear()
     data = original(project, photo)
     if data is None:
         return "original"
@@ -185,7 +196,8 @@ def frozen_difference(project, photo, path, region, *, upright=False):
                     and image.tobytes() == painted.tobytes())
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         same = False
-    return None if same else "photo"
+    _painted[key] = None if same else "photo"
+    return _painted[key]
 
 
 def recorded_photos(project, model_id):
@@ -210,7 +222,17 @@ def recorded_photos(project, model_id):
             "학습 입력 기록이 없거나 손상되어 평가하지 않았습니다. 다시 학습하십시오.") from None
 
 
+MANY = 100     # a painted copy takes about 40 ms, so this many take 4 s
 _refused = {}  # (project folder, model) -> the files of the photo that was refused with their stamps, and why
+
+
+def many(project, entry):
+    """Whether so many photos may have to be compared for an evaluation of this model that no page waits for it."""
+    try:
+        photos = read(project, entry["manifestDigest"])["state"]["photos"].values()
+        return sum(bool(photo.get("split")) for photo in photos) > MANY
+    except (ApiV2Error, OSError, ValueError, KeyError, AttributeError):
+        return False   # the evaluation itself says what is wrong with the record
 
 
 def prove(project, model_id, pictures, listed=None):
@@ -256,10 +278,10 @@ def prove(project, model_id, pictures, listed=None):
 
 def _stamp(path):
     try:
-        found = path.stat()
+        found = Path(path).stat()
     except OSError:
         return None
-    return found.st_ino, found.st_size, found.st_mtime_ns
+    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
 
 
 def _refuse(key, name, changed, *files):

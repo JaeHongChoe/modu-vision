@@ -15,7 +15,7 @@ import { FormError } from '../../components/FormError';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useId } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';

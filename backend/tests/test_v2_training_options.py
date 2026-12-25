@@ -441,14 +441,14 @@ def test_assistant_receives_search_winner_and_candidate_metrics():
 @pytest.mark.parametrize("automatic", [False, True])
 def test_box_limit_retains_elapsed_time_without_ranking_or_clearing_a_hold(tmp_path, monkeypatch, automatic):
     from PIL import Image
-    from backend.api.v2 import model_manifests, model_timing, routes, search_jobs
+    from backend.api.v2 import model_manifests, model_timing, routes, search_jobs, store
     from backend.engine import patch_runtime
 
     project = dict(task="detection", project_dir=tmp_path, models_dir=tmp_path)
-    photo = dict(name="a.png", split="val", sha256="digest", label=None, boxes=[dict(cls="pit")])
-    state = dict(photos={"a": photo}, jobs={"m": {}})
     source = tmp_path / "a.png"
     Image.new("RGB", (64, 64)).save(source)
+    photo = dict(name="a.png", split="val", sha256=store.sha256_file(source), label=None, boxes=[dict(cls="pit")])
+    state = dict(photos={"a": photo}, jobs={"m": {}})
     monkeypatch.setattr(model_manifests, "object_path", lambda *_: source)
     monkeypatch.setattr(model_timing, "record_comparison", lambda *args: {"medianMs": 3.5})
     monkeypatch.setattr(patch_runtime, "load", lambda *_: object())

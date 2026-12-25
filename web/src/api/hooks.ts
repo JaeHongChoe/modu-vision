@@ -71,6 +71,7 @@ export const keys = {
   plan: (id: string, speed: Speed) => ['plan', id, speed] as const,
   job: (id: string) => ['job', id] as const,
   results: (id: string) => ['results', id] as const,
+  resultsChecking: (id: string) => ['results-checking', id] as const,
   samples: (id: string) => ['samples', id] as const,
   catalogue: (id: string) => ['catalogue', id] as const,
   models: (id: string) => ['models', id] as const,
@@ -720,11 +721,25 @@ export function useCancelTraining(projectId: string) {
 /* ---------- 결과 ---------- */
 export function useResults(projectId: string, enabled = true) {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: keys.results(projectId),
-    queryFn: () => api.getResults(projectId),
+    queryFn: () => {
+      const checking = (now: boolean) => qc.setQueryData(keys.resultsChecking(projectId), now);
+      return api.getResults(projectId, () => checking(true)).finally(() => checking(false));
+    },
     enabled,
   });
+}
+
+/** 서버가 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 중인가 (사진이 많은 모델을 처음 열 때) */
+export function useResultsChecking(projectId: string) {
+  return useQuery({
+    queryKey: keys.resultsChecking(projectId),
+    queryFn: () => false,
+    enabled: false,
+    initialData: false,
+  }).data;
 }
 
 export function useResolveWrongPhoto(projectId: string) {

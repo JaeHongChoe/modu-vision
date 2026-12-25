@@ -116,7 +116,7 @@ for (const size of SIZES) {
 
       await start('csv-refused');
       await link.click();
-      const refusal = page.getByRole('alert').filter({ hasText: '내려받기를 중단했습니다' });
+      const refusal = page.getByRole('alert').filter({ hasText: '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다' });
       await expect(refusal).toBeInViewport();
       await shot(page, 's469-refused');
 
@@ -129,6 +129,16 @@ for (const size of SIZES) {
       await expect(link).toBeVisible();
       await expect(page.locator('.outputs').getByRole('alert')).toHaveCount(0);
       await shot(page, 's469-received');
+    });
+
+    test('결과를 내기 전에 사진을 비교하는 동안 그 사실을 알린다', async ({ page }) => {
+      await page.goto('/p/recent-screw/result?fake=fast&record=results-checking');
+      const state = page.getByRole('status').filter({ hasText: '결과를 확인하고 있습니다' });
+      await expect(state).toBeInViewport();
+      await expect(state).toContainText('화면을 닫아도 확인은 계속됩니다');
+      await shot(page, 'r232-checking');
+      await expect(state).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     });
 
     test('동등성 확인의 진행과 결과는 첫 화면에 있다', async ({ page }) => {

@@ -281,7 +281,7 @@ class PhotosDeleted(LabelsChanged):
 class EvaluationPending(BaseModel):
     id: str
     projectId: str
-    kind: Literal["comparison","reevaluation"]
+    kind: Literal["comparison","reevaluation","results"]
     state: Literal["running"]
     stage: Literal["waiting", "evaluating"]
 
@@ -612,6 +612,8 @@ class ModelResultsResponse(Extensible):
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inputFormatBlocked: bool = False
+    regionLostInTraining: bool = False
+    """Its search hid a part of the photos, but this candidate was trained with the photos as they are."""
     currentLabels: dict[str, CorrectionTarget | None] | None = None
     evaluationFacts: ValidationFacts | None = None
     recallFirstSorting: RecallFirstSorting | None = None

@@ -9,9 +9,11 @@ import {
   useModels,
   useProject,
   useResults,
+  useResultsChecking,
 } from '../../api';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
+import { regionLostInTraining } from '../../messages.region';
 import { PageHeading } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
 import { canTrain } from '../../domain/resumeStep';
@@ -70,6 +72,7 @@ function GenericResultScreen() {
   const apply = sub === 'package';
   // 모델 패키지는 결과(학습 평가)를 읽지 않는다. 학습 직후가 아니어도 열 수 있어야 한다.
   const results = useResults(projectId, !apply);
+  const checking = useResultsChecking(projectId);
   const qc = useQueryClient();
   const models = useModels(projectId, !apply && !!results.data?.selection);
   const markStep = useMarkStep(projectId);
@@ -152,7 +155,7 @@ function GenericResultScreen() {
     (project.isFetching && !project.isFetchedAfterMount) ||
     (results.isFetching && !results.isFetchedAfterMount);
   if (!project.data || (!apply && (!results.data || opening)))
-    return <LoadingBlock text={M.loading} />;
+    return <LoadingBlock text={checking ? M.checking : M.loading} />;
 
   if (sub === 'package') return <PackageScreen project={project.data} />;
   const data = results.data;
@@ -201,6 +204,11 @@ function GenericResultScreen() {
           <Link className="link" to="/">
             {H.sampleGuide.home}
           </Link>
+        </p>
+      )}
+      {data.regionLostInTraining && (
+        <p className="warn" role="status" data-testid="region-lost">
+          {regionLostInTraining}
         </p>
       )}
       <div className="result-context">

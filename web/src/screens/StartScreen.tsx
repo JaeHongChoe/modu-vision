@@ -177,9 +177,9 @@ export function StartScreen() {
         ) : null,
       )}
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
-      {projects.data
-        ?.filter(operatingStopped)
-        .map((project) => <FilesChangedLine key={project.id} project={project} />)}
+      {projects.data?.filter(operatingStopped).map((project) => (
+        <FilesChangedLine key={project.id} project={project} />
+      ))}
       {queue.rejectStops.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{calibration.noticeTitle}</Pill>

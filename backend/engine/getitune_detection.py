@@ -85,10 +85,11 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
-    def saved_evaluation(self, override=None, *, finish=False):
+    def saved_evaluation(self, override=None, *, finish=False, make=True):
         """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
         written once, before the model is designated, and never again while the model is the operating one. For
-        another threshold setting the counts that decide are kept in the project record (``model_binding``)."""
+        another threshold setting the counts that decide are kept in the project record (``model_binding``).
+        ``make=False``: None instead of a new evaluation."""
         from backend.api.v2 import model_binding, store
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
@@ -112,6 +113,8 @@ class Detector:
         if path.is_file():
             if saved := valid(path.read_text(encoding="utf-8")):
                 return saved
+        if not make:
+            return None
         result = self.evaluate(cutoff)
         if own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name):
             return result

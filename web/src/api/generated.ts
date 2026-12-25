@@ -1395,7 +1395,7 @@ export type EvaluationCharts = {
 export type EvaluationPending = {
   id: string;
   projectId: string;
-  kind: "comparison" | "reevaluation";
+  kind: "comparison" | "reevaluation" | "results";
   state: "running";
   stage: "waiting" | "evaluating";
 };
@@ -3867,6 +3867,7 @@ export type ProjectResponse = {
   latestSearchId: string | null;
   latestPrelabelJobId: string | null;
   activeModelId: string | null;
+  modelFilesChangedAt?: string | null;
   latestModelId: string | null;
   coverUrl: string | null;
   normalLabel?: string | null;
@@ -5005,6 +5006,17 @@ export type TrendDay = {
 
 export type Tune = {
   epochs?: number;
+};
+
+export type UnjudgedPhoto = {
+  id: number;
+  name: string;
+};
+
+export type UnjudgedPhotos = {
+  items: Array<UnjudgedPhoto>;
+  nextCursor: number | null;
+  total?: number | null;
 };
 
 export type UnlinkedReject = {
@@ -6371,6 +6383,20 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "GET /api/v2/projects/{project_id}/inspections/{jid}/unjudged": {
+    path: {
+      project_id: string;
+      jid: string;
+    };
+    query: {
+      after?: number;
+      limit?: number;
+    };
+    responses: {
+      "200": UnjudgedPhotos;
+      "422": HTTPValidationError;
+    };
+  };
   "POST /api/v2/projects/{project_id}/inspections/{jid}/watch/{action}": {
     path: {
       project_id: string;
@@ -7204,6 +7230,7 @@ export interface Operations {
     };
     responses: {
       "200": OCRModelResults | ModelResultsResponse;
+      "202": EvaluationPending;
       "422": HTTPValidationError;
     };
   };

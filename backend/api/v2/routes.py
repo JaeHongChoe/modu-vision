@@ -2115,7 +2115,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     search_manifest = state["jobs"][search_id].get("manifestDigest") if search_id else None
     if search_manifest:
         recorded = model_manifests.read(project, search_manifest)["state"]
-        state = dict(recorded, jobs=state["jobs"],
+        state = dict(inspection_region.training_state(recorded), jobs=state["jobs"],
                      frozenTrainingSplits={p["sha256"]: p["split"] for p in recorded["photos"].values() if p.get("split")})
     if any(p.get("sha256") in state.get("fieldHoldout",{}) for p in state["photos"].values()):
         raise ApiV2Error(409,"holdout_overlap","학습 사진과 평가 사진이 겹칩니다.")
@@ -2478,7 +2478,11 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
             # Evaluate once while the data is exactly the training data, before any later photo change can
             # make the engine refuse (results keep this copy; see _evaluate).
             try:
-                _evaluate(request, project, job_id)
+                if model_manifests.many(project, entry):
+                    from . import evaluation_jobs
+                    evaluation_jobs.results(request, project, job_id, lambda: _evaluate(request, project, job_id))
+                else:
+                    _evaluate(request, project, job_id)
             except ApiV2Error as exc:
                 logging.getLogger(__name__).warning("v2 evaluation of %s at completion failed: %s", job_id, exc.message)
         model_timing.after_training(request, project, job_id, entry, view["state"])
@@ -2705,9 +2709,39 @@ def _validation_policy(model, state, *, scores=None):
     return dict(facts, counts=opened, heldCounts=held)
 
 
-@router.get("/projects/{project_id}/models/{model_id}/results",
-            responses=output.json_response(OCRModelResults | output.ModelResultsResponse),
+def _evaluation_is_kept(project, model_id, entry):
+    if project["task"] != "detection":
+        return "frozenResults" in entry
+    # The boxes are counted again for every threshold of the project.
+    from backend.engine.getitune_detection import Detector
+    threshold = store.metadata(project)[0].get("review_threshold")
+    try:
+        return ("frozenResults" in entry
+                and Detector(project, model_id).saved_evaluation(threshold, make=False) is not None)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+@router.get("/projects/{project_id}/models/{model_id}/results", name="model_results",
+            responses=output.json_response(OCRModelResults | output.ModelResultsResponse)
+            | output.json_response(output.EvaluationPending, 202),
             openapi_extra=policy('read'))
+def read_model_results(project_id: str, model_id: str, request: Request, includeCurrentLabels: bool = False):
+    """202 with a job when many photos have to be compared or evaluated first. Ask again when that job is done."""
+    project = _project(request)
+    if project["task"] in ("classification", "detection", "anomaly", "segmentation"):
+        entry = require_model_kind(project, model_id, kind="managed")
+        if (not (entry.get("deletedAt") or entry.get("inputFormatBlocked") or entry.get("enhancementFit")
+                 or approval_revision.previewing.get())
+                and not _evaluation_is_kept(project, model_id, entry) and model_manifests.many(project, entry)):
+            from . import evaluation_jobs
+            pending = evaluation_jobs.results(request, project, model_id,
+                                              lambda: model_results(project_id, model_id, request))
+            if pending is not None:
+                return pending
+    return model_results(project_id, model_id, request, includeCurrentLabels)
+
+
 def model_results(project_id: str, model_id: str, request: Request, includeCurrentLabels: bool = False):
     project = _project(request)
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
@@ -2799,6 +2833,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
+    if inspection_region.lost_in_search(project, entry):
+        result = dict(result, regionLostInTraining=True)
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)

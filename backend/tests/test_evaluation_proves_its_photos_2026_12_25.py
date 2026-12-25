@@ -83,6 +83,7 @@ def trainings(tmp_path_factory):
         app.state.device_preference = "cpu"
         for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
             patch.setenv(engine, str(stopping_engine(folder)))
+        patch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
         with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
             pid = create(api, "평가 사진 확인", "classification" if task == "patch" else task)
             photos_of(api, pid, task, folder)

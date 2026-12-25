@@ -66,10 +66,26 @@ def evaluation_photos(project, digest, result):
     return dict(result, photos=rows)
 
 
+def compare_ahead(project, root, model_id):
+    """The test photos that ``results`` is about to evaluate, compared before it takes the lock of the project: other
+    requests of the project do not wait for the comparison. It is asked again under the lock."""
+    from .training_options import split_digest
+
+    state = model_manifests.model_state(project, model_id)
+    job = state["jobs"][model_id]
+    if (job.get("manifestDigest") and job.get("validationOnly") and split_digest(state) == job.get("splitDigest")
+            and job["splitCounts"].get("test")
+            and not any(row["split"] == "test" for row in read(root, "patch-results.json"))):
+        with model_manifests.refusing():
+            recipe = training_files.recipe(project["project_dir"], read(root, "getitune-input.json"), ("test",))
+            patch_runtime.prove_rows(root, recipe, recipe["rows"])
+
+
 def results(project, model_id):
     from .training_options import split_digest
 
     root = Path(project["models_dir"]) / model_id
+    compare_ahead(project, root, model_id)
     with store.project_lock(project):
         state = model_manifests.model_state(project, model_id)
         job = state["jobs"][model_id]

@@ -754,6 +754,39 @@ def applied(state):
     return state.get(KEY)
 
 
+def training_state(recorded):
+    """The state of a frozen manifest as a state that a training starts from.
+
+    A manifest keeps the region of its photos under ``APPLIED`` and a project keeps its own under ``KEY``, which is
+    what a training reads. Whoever starts from a manifest again asks here, so that the region is not lost."""
+    state = {key: value for key, value in recorded.items() if key != APPLIED}
+    if recorded.get(APPLIED):
+        state[KEY] = recorded[APPLIED]
+    return state
+
+
+def lost_in_search(project, entry):
+    """Whether this model was trained with photos that show what its search had hidden: an earlier version gave the
+    region only to the first candidate. The record of its training says so itself, no region, so the comparison of its
+    photos with that record finds nothing. Its search says which region there was."""
+    from . import model_manifests
+    if not entry.get("searchId") or not entry.get("manifestDigest"):
+        return False
+    try:
+        if model_manifests.read(project, entry["manifestDigest"])["state"].get(APPLIED):
+            return False
+        search = store.job_entry(project, entry["searchId"])
+        if not search.get("manifestDigest"):
+            return False   # each candidate of such a search read the project itself
+    except (ApiV2Error, OSError, ValueError, KeyError):
+        return False       # the evaluation says what is wrong with the record
+    try:
+        region = model_manifests.read(project, search["manifestDigest"])["state"].get(APPLIED)
+    except (ApiV2Error, OSError, ValueError, KeyError):
+        region = (search.get("policy") or {}).get(KEY)   # the first candidate was deleted, and its record with it
+    return geometry.has_mask(region or {})
+
+
 def place_photo(original, dest, region):
     """Put one training photo into a staged training input: masked when the region masks pixels."""
     if region and geometry.has_mask(region):

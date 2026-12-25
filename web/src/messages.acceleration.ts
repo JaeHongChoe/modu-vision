@@ -63,7 +63,8 @@ export const acceleration = {
   loadFailed: '가속 실행 상태를 불러오지 못했습니다.',
   latest: (runtime: string) => `최근 확인 · ${runtime}`,
   showLatest: '결과 자세히 보기',
-  readOnly: '보기 전용입니다. 동등성 확인은 이 프로젝트의 담당자, 팀원 또는 관리자가 시작할 수 있습니다.',
+  readOnly:
+    '보기 전용입니다. 동등성 확인은 이 프로젝트의 담당자, 팀원 또는 관리자가 시작할 수 있습니다.',
   unsupported: {
     unsupported_task:
       '이 검사 유형은 가속 실행을 지원하지 않습니다. 양품/불량 분류, 이상 영역 찾기, 불량 위치 검출, 불량 영역 분할 모델에서 사용할 수 있습니다.',

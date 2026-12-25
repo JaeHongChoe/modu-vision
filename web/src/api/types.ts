@@ -668,6 +668,8 @@ export interface Results {
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
   inputFormatBlocked?: boolean;
+  /** true: 후보를 비교하는 학습에서 검사 영역의 가림이 이 모델에 적용되지 않았다 */
+  regionLostInTraining?: boolean;
   modelDisplayName?: string | null;
   evaluationFacts?: ValidationFacts | null;
   /** 분류: 결과 응답의 validationPolicy에서 읽은 자동 합격의 근거 (지금 목표 기준) */
@@ -1078,7 +1080,8 @@ export interface Api {
   /** 학습 자료와 지금 사진·이름표의 차이. 서버가 제공할 때만 있다. */
   getInputChanges?(projectId: string): Promise<InputChange[]>;
 
-  getResults(projectId: string): Promise<Results>;
+  /** 처음 여는 큰 모델은 서버가 사진을 확인하고 평가하는 동안 onWait로 알린다. */
+  getResults(projectId: string, onWait?: (stage: EvaluationStage) => void): Promise<Results>;
   getDeletedModelSummary?(projectId: string, modelId: string): Promise<DeletedModelSummary>;
   resolveWrongPhoto(
     projectId: string,

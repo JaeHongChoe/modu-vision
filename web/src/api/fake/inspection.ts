@@ -1000,9 +1000,7 @@ export class FakeInspections {
   /** 접수했으나 판정하지 않은 사진 (서버처럼 100장씩) */
   unjudged(projectId: string, runId: string, after: number): UnjudgedPhotos {
     const run = this.get(projectId, runId);
-    const left = run.names
-      .map((name, index) => ({ id: index + 1, name }))
-      .slice(run.processed);
+    const left = run.names.map((name, index) => ({ id: index + 1, name })).slice(run.processed);
     const items = left.filter((photo) => photo.id > after);
     return {
       items: items.slice(0, 100),
