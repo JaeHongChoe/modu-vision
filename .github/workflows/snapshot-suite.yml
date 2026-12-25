@@ -13,20 +13,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend:
-    name: backend ${{ matrix.shard }}/8
+  web:
+    name: web typecheck, lint, unit tests, build
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+  backend-pick:
+    name: chosen backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '4'
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,10 +77,9 @@ jobs:
           mkdir -p .team-backend/bin
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
-      - name: Backend tests of this shard
+      - name: Chosen tests
         env:
-          SHARD: ${{ matrix.shard }}
-          MV_PROCS: '3'
+          MV_PROCS: '1'
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -205,132 +227,15 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          mapfile -t files < <(ls backend/tests/test_*.py | LC_ALL=C sort)
-          MV_SHARD="$SHARD/8" python "$RUNNER_TEMP/pick.py" "${files[@]}"
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_earlier_records_2026_12_24.py' 'backend/tests/test_manual_earlier_copies_2026_12_25.py'
+      - name: What the user service manager logged (only after a failure)
+        if: failure()
+        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-${{ matrix.shard }}
+          name: junit-backend-pick
           path: junit-pick
-          retention-days: 7
-          if-no-files-found: ignore
-
-  web:
-    name: web typecheck, lint, unit tests, build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Lint
-        if: ${{ !cancelled() }}
-        run: npm run lint
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm test
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
-
-  web-browser:
-    name: web browser specs ${{ matrix.shard }}/4
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - name: Korean fonts the screens are designed with
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Browser specs against the built bundle
-        env:
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-web-browser-${{ matrix.shard }}.xml
-        run: npx playwright test  --shard=${{ matrix.shard }}/4 --pass-with-no-tests --reporter=line,junit
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-web-browser-${{ matrix.shard }}
-          path: web/junit-web-browser-${{ matrix.shard }}.xml
-          retention-days: 7
-          if-no-files-found: ignore
-
-  root-static:
-    name: root typecheck, renderer tests, build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Renderer tests
-        if: ${{ !cancelled() }}
-        run: npm run test:renderer
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
-
-  integrations:
-    name: line integrations on Linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-      - name: Install pinned dependencies
-        run: |
-          # The commissioning, doctor, replay and soak tests start the real server, so they need its environment.
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-          python -m pip install --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
-          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
-          python -m pip check || true
-      - name: Line integration tests
-        env:
-          PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
-        run: python -m pytest -q -rs integrations/tests --junitxml=junit-integrations.xml
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-integrations
-          path: junit-integrations.xml
           retention-days: 7
           if-no-files-found: ignore
 

@@ -4,6 +4,7 @@ The files of the passes are compared for no more than a twentieth of the time. A
 questions (``live_copies._rests_on``), so a reason by which they can say re-check for many passes at once does not wait for
 that. ``pass_stops.REASONS`` says of every reason which kind it is; each of that kind has a case here."""
 import json
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -276,6 +277,37 @@ def test_a_pass_that_a_person_gave_since_the_comparison_leaves_as_well(line, mon
     decide(api, run, api.get(run).json(), 1, "OK", 0, visibleMs=600).raise_for_status()
     until(lambda: len(list((out / copies.PASS).glob("*.png"))) == 1)
     an_unlinked_reject(SimpleNamespace(ledger=lambda: decision_records.connection(store.v2_dir(project))))
+    again(project)
+    assert not list((out / copies.PASS).glob("*.png")) and len(list((out / copies.REVIEW).glob("*.png"))) == 1
+
+
+@pytest.mark.parametrize("broken", ["question", "comparison"])
+def test_a_round_that_breaks_off_forgets_no_pass_that_entered(line, monkeypatch, broken):  # noqa: F811
+    """The ledger is busy once, in the first round of a hold. The next round asks for the file again, and it leaves then."""
+    api, project, run, share, *_ = line
+    stand_in(monkeypatch, held_pass)
+    (share / "in" / "part.png").write_bytes(shade(200))
+    out, key = share / "out", str(store.v2_dir(project))
+    until(lambda: len(list((out / copies.REVIEW).glob("*.png"))) == 1)
+    stop_watch(api, run)
+    far_from_due(project)
+    decide(api, run, api.get(run).json(), 1, "OK", 0, visibleMs=600).raise_for_status()
+    until(lambda: len(list((out / copies.PASS).glob("*.png"))) == 1)
+    an_unlinked_reject(SimpleNamespace(ledger=lambda: decision_records.connection(store.v2_dir(project))))
+    holder, name = (pass_stops, "ended_together") if broken == "question" else (copies, "_compare")
+    real, raised = getattr(holder, name), []
+
+    def busy(*args, **kwargs):
+        if raised:
+            return real(*args, **kwargs)
+        raised.append(1)
+        copies._entered.setdefault(key, set()).add(("another", 1))   # it enters in this very moment
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(holder, name, busy)
+    again(project)
+    assert raised and len(list((out / copies.PASS).glob("*.png"))) == 1
+    assert copies._entered[key] == {(run.split("/")[-1], 1), ("another", 1)}
     again(project)
     assert not list((out / copies.PASS).glob("*.png")) and len(list((out / copies.REVIEW).glob("*.png"))) == 1
 

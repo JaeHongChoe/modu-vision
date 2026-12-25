@@ -2935,7 +2935,8 @@ def _lies(project, db, root, row, place, now):
         output, inside = row["output"], row["inside"] if place == row["label"] else None
     row.update(label=place, published=1, stage=None, entering=0, output=output, inside=inside, leaves=None, leftAt=None)
     if place == PASS and project is not None:
-        _entered.setdefault(str(store.v2_dir(project)), set()).add((row["run"], row["pid"]))
+        with _guard:
+            _entered.setdefault(str(store.v2_dir(project)), set()).add((row["run"], row["pid"]))
     _put(db, row, place, now)
     db.execute(f"update mes.live_copy_returns set leaves=null,leftAt=null where {_ROW} and leaves is not null", _key(row))
     _found_goes(project, db, row, place, now, seen.pop("other", None))
@@ -3241,7 +3242,11 @@ def _name_folders(project):
 
 def _folder_unsaid(copy, opened, output, inside):
     """Is the output folder one that this file may have been put in, while its record does not say which one that was? (A version
-    of one day recorded the number of the folder and not that of its drive.) ``inside``: its pass folder."""
+    of one day recorded the number of the folder and not that of its drive.) ``inside``: its pass folder.
+
+    A LIMIT: when a whole output folder was copied to another place and the copy is registered under the name, the files of the
+    copy hold the photos and are taken for the ones that were put in. The files in the old folder are followed no longer: they
+    stay in its pass folder and nobody is told. The manual says that the old folder is to be removed or put away."""
     return not (copy["output"] or "").partition(":")[0] and _original(copy, opened, output, inside) is None
 
 
@@ -3843,28 +3848,36 @@ def _rests_on(project, state):
 def _ended_together(project, state, db):
     """Why the passes of a kind that stood are none now (``pass_stops.ended_together``). The kinds are those of the last
     comparison and of what came on the list since: only these rows are read. What such a new pass says is an answer too, unless
-    its file lies in another folder than the pass folder: while a hold lasts every new photo is one, and none has to leave."""
+    its file lies in another folder than the pass folder: while a hold lasts every new photo is one, and none has to leave.
+    The photos that entered the pass folder are asked for again until they are known to stand: also after a question, or the
+    comparison that follows it, that raised."""
     from . import pass_stops
 
     key = str(store.v2_dir(project))
     after, standing, left = _kinds.get(key, _NO_KINDS)
-    entered = _entered.pop(key, set())
-    stops, ended = pass_stops.Stops(project, state, db, kept=_evidence.setdefault(key, {})), set()
-    listed = f"""select c.rowid,c.run,c.pid,coalesce(d.body,''),c.label is null or c.label='{PASS}' or c.entering
-                from mes.copy_files c
-                left join mes.decisions d on d.id=c.run||'-'||c.pid where c.depends=1 and """
-    rows = db.execute(listed + "c.rowid>? order by c.rowid", (after,)).fetchall()
-    new = rows[-1][0] if rows else after
-    for photo in entered:
-        rows += db.execute(listed + "c.run=? and c.pid=?", photo).fetchall()
-    for _, run, pid, body, inside in rows:
-        now = verdict_now(project, db, state, run, pid, stops=stops, body=body)
-        if inside and now.label != PASS and pass_stops.REASONS.get(now.why, pass_stops.EVERY) == pass_stops.EVERY:
-            ended.add(("new", now.why))
-    ended.update(pass_stops.ended_together(stops, standing))
-    if not ended:
-        _kinds[key] = new, {**stops.standing, **standing}, left
-    return tuple(sorted(ended))
+    with _guard:
+        entered = again = _entered.pop(key, set())
+    try:
+        stops, ended = pass_stops.Stops(project, state, db, kept=_evidence.setdefault(key, {})), set()
+        listed = f"""select c.rowid,c.run,c.pid,coalesce(d.body,''),c.label is null or c.label='{PASS}' or c.entering
+                    from mes.copy_files c
+                    left join mes.decisions d on d.id=c.run||'-'||c.pid where c.depends=1 and """
+        rows = db.execute(listed + "c.rowid>? order by c.rowid", (after,)).fetchall()
+        new = rows[-1][0] if rows else after
+        for photo in entered:
+            rows += db.execute(listed + "c.run=? and c.pid=?", photo).fetchall()
+        for _, run, pid, body, inside in rows:
+            now = verdict_now(project, db, state, run, pid, stops=stops, body=body)
+            if inside and now.label != PASS and pass_stops.REASONS.get(now.why, pass_stops.EVERY) == pass_stops.EVERY:
+                ended.add(("new", now.why))
+        ended.update(pass_stops.ended_together(stops, standing))
+        if not ended:
+            _kinds[key], again = (new, {**stops.standing, **standing}, left), ()
+        return tuple(sorted(ended))
+    finally:
+        if again:
+            with _guard:   # beside those that entered meanwhile
+                _entered.setdefault(key, set()).update(again)
 
 
 def _carry_out(project, retry):
