@@ -74,7 +74,7 @@ from pixels import FORMATS, to_jpeg
 _GATEWAY = str(Path(__file__).resolve().parents[1] / "gateway")
 if _GATEWAY not in sys.path:
     sys.path.append(_GATEWAY)
-from line_platform import replace_file, spool_lock, with_run  # noqa: E402
+from line_platform import replace_file, sharing_error, spool_lock, with_run  # noqa: E402
 from sources import (CameraLost, FfmpegSource, GenicamSource, environment_password, onvif_stream_uri,  # noqa: E402
                      with_credentials)
 
@@ -144,8 +144,12 @@ class Spool:
 
         The gateway withdraws a token under the same lock before it confirms the part, so a file
         either is in place before that confirmation or is never written. Returns True if written.
+        False also when another program holds the file (Windows): that costs this part its photo, not the
+        parts after it theirs.
         """
         temporary = self.folder / f".{name}.tmp"
+        if temporary.exists():   # left by an earlier frame of the part, and perhaps still held
+            temporary = self.folder / f".{name}.{time.monotonic_ns()}.tmp"
         if isinstance(data, str):
             temporary.write_text(data, encoding="utf-8")
         else:
@@ -154,11 +158,19 @@ class Spool:
         try:
             with spool_lock(self.folder, LOCK_SECONDS) as held:
                 if held and self._still_armed(armed):
-                    os.replace(temporary, self.folder / name)
+                    replace_file(temporary, self.folder / name)
                     placed = True
+        except PermissionError as error:
+            if not sharing_error(error):
+                raise
+            LOG.warning("%s not placed, another program holds it (%s)", temporary.name, _number(error))
         finally:
             if not placed:
-                temporary.unlink(missing_ok=True)
+                try:
+                    temporary.unlink(missing_ok=True)
+                except PermissionError as error:
+                    if not sharing_error(error):
+                        raise
         return placed
 
     def deliver(self, armed, jpeg):
@@ -228,7 +240,11 @@ class Spool:
         name = with_run(f"{armed.token if armed else 'none'}-{time.monotonic_ns()}.jpg", run)
         temporary = folder / f".{name}.tmp"
         temporary.write_bytes(jpeg)
-        os.replace(temporary, folder / name)
+        replace_file(temporary, folder / name)   # when it fails the temporary file is the only copy: it stays
+
+
+def _number(error):
+    return f"{type(error).__name__} {getattr(error, 'winerror', None) or getattr(error, 'errno', None) or error}"
 
 
 def mirror(folder, armed, jpeg):
@@ -401,7 +417,8 @@ class Collector:
         self.last_frame = time.monotonic()
         self.last_checked = time.monotonic()
         self.counts = {"frames": 0, "delivered": 0, "ambiguous": 0, "no_part": 0, "too_early": 0,
-                       "unsteady": 0, "reconnects": 0, "late_parts": 0, "retriggers": 0, "extra": 0, "untimed": 0, "unattributed": 0}
+                       "unsteady": 0, "reconnects": 0, "late_parts": 0, "retriggers": 0, "extra": 0, "untimed": 0, "unattributed": 0,
+                       "not_kept": 0}   # photos without a part that did not get into unattributed/
         self.camera = "down"
         self.last_error = None
         self.status_written = 0.0
@@ -528,7 +545,9 @@ class Collector:
             self.spool.unattributed(armed, _jpeg(frame), self.run_id if captured > self.run_since + self.clock.agree else None)
             self.counts["unattributed"] += 1
         except (OSError, ValueError) as error:
-            LOG.warning("photo without a part not kept (%s)", type(error).__name__)
+            self.counts["not_kept"] += 1
+            LOG.warning("photo without a part not kept: %s (%s)",
+                        Path(getattr(error, "filename", None) or "").name or "no file", _number(error))
 
     def _handle(self, frame):
         self.counts["frames"] += 1

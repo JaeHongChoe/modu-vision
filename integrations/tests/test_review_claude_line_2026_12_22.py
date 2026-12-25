@@ -791,7 +791,7 @@ def test_retry_keeps_the_first_deadline():
     require(took < .7 and decision.verdict != "합격", (round(took, 2), decision.verdict, len(seen)))
 
 
-@pytest.mark.parametrize("wait,verdict", [(0, "합격"), (5, "재검")])
+@pytest.mark.parametrize("wait,verdict", [(0, "불합격"), (5, "재검")])
 def test_an_address_that_does_not_answer_takes_no_more_than_the_time_of_the_call(monkeypatch, wait, verdict):
     """A name with two addresses, of which the first one is silent: ``localhost`` on Windows, where a refused
     connection takes two seconds. The second address is still asked in time, and the server hears how much is left."""
@@ -802,7 +802,7 @@ def test_an_address_that_does_not_answer_takes_no_more_than_the_time_of_the_call
                 raise TimeoutError
             super().connect(address)
 
-    with answering([wait]) as (url, seen):
+    with answering([wait], "불합격") as (url, seen):
         monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kw: [
             (socket.AF_INET, socket.SOCK_STREAM, 0, "", (address, port)) for address in ("192.0.2.1", "127.0.0.1")])
         monkeypatch.setattr(socket, "socket", Socket)

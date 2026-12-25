@@ -7,10 +7,12 @@ ffmpeg).
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
+import errno
 import os
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
 import random
 import threading
 import time
@@ -170,6 +172,15 @@ def disarm(spool_dir):
 def run_for(collector, seconds):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
+        collector.step(wait=.002)
+
+
+def handle_all(collector, source, seconds=10):
+    """Until the collector has dealt with every frame. A disk can stand for most of a second in one write (seen on
+    Windows: 0.93 s); the frames behind it wait in the camera's queue and are not lost, they are only late."""
+    end = time.monotonic() + seconds
+    while source.queue:
+        assert time.monotonic() < end, f"{len(source.queue)} frames still wait"
         collector.step(wait=.002)
 
 
@@ -442,15 +453,119 @@ def test_a_photo_without_a_part_carries_the_run_it_was_taken_in(line):
     publish("production")
     source, collector = make(line, "hardware")
     source.warm(time.monotonic() + .1)
-    run_for(collector, .15)
+    handle_all(collector, source)
     assert runs() == ["production"] * 5
     old = time.monotonic()
     publish("a" * 16)
     collector.step()
     source.shot(time.monotonic(), lag=time.monotonic() - old + LAG)
     source.shot(time.monotonic() + .05)
-    run_for(collector, .1)
+    handle_all(collector, source)
     assert runs() == ["None", "a" * 16] + ["production"] * 5
+
+
+class Reader:
+    """Another program (a virus scanner, a backup) opens the photo while it still has its temporary name, in the folder
+    ``where``. Windows refuses to rename or remove a file that is open like this. It lets go after the first refusal,
+    or with ``stays`` only when `close` is called."""
+
+    def __init__(self, monkeypatch, where, stays):
+        self.held, self.refused, self.renamed = [], [], []
+        write, replace = Path.write_bytes, os.replace
+
+        def written(path, data):
+            count = write(path, data)
+            if path.parent == where and ".jpg" in path.name and not self.refused:
+                self.held.append(open(path, "rb"))
+            return count
+
+        def rename(source, target):
+            try:
+                replace(source, target)
+                self.renamed.append(Path(target))
+            except PermissionError:
+                self.refused.append(Path(source))
+                if not stays:
+                    self.close()
+                raise
+
+        monkeypatch.setattr(Path, "write_bytes", written)
+        monkeypatch.setattr(os, "replace", rename)
+
+    def close(self):
+        while self.held:
+            self.held.pop().close()
+
+
+on_windows = pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename a file that is open")
+
+
+def _in_production(line, **values):
+    (line / "armed.json").write_text(json.dumps({"part": 0, "token": None, "run": "production", **values}), encoding="utf-8")
+
+
+@on_windows
+@pytest.mark.parametrize("place", ["of the part", "without a part"])
+def test_a_photo_that_is_read_for_a_moment_keeps_its_name(line, monkeypatch, caplog, place):
+    _in_production(line)
+    source, collector = make(line, "hardware")
+    source.warm(time.monotonic() + .1)
+    handle_all(collector, source)
+    before = set((line / "unattributed").iterdir())
+    reader = Reader(monkeypatch, line if place == "of the part" else line / "unattributed", False)
+    now = time.monotonic()
+    if place == "of the part":
+        _in_production(line, part=7, token="run-1-7", armedAt=now, deadlineAt=now + 5)
+    source.shot(now + .03, label="read")
+    handle_all(collector, source)
+    found = [line / "run-1-7.jpg"] if place == "of the part" else list(set((line / "unattributed").iterdir()) - before)
+    assert reader.refused and [path.read_bytes() for path in found] == [b"frame-read"]
+    if place == "of the part":
+        assert json.loads((line / "run-1-7.source").read_text(encoding="utf-8"))["run"] == "production"
+    else:
+        assert line_platform.run_of(found[0].name) == "production"
+    assert not list(line.rglob(".*.jpg*")) and collector.counts["not_kept"] == 0
+    assert not caplog.records
+
+
+@on_windows
+def test_a_photo_without_a_part_that_stays_open_is_counted_and_its_only_copy_named(line, tmp_path, monkeypatch, caplog):
+    _in_production(line)
+    source, collector = make(line, "hardware", status_file=tmp_path / "status.json")
+    reader = Reader(monkeypatch, line / "unattributed", True)
+    source.shot(time.monotonic(), label="held")
+    source.shot(time.monotonic(), label="next")
+    handle_all(collector, source)
+    reader.close()
+    collector.write_status(force=True)
+    [left] = (line / "unattributed").glob(".*")
+    assert left.read_bytes() == b"frame-held"
+    [message] = [record.getMessage() for record in caplog.records]
+    assert left.name in message and message.endswith("(PermissionError 32)")
+    status = json.loads((tmp_path / "status.json").read_text(encoding="utf-8"))
+    assert (status["not_kept"], status["unattributed"]) == (1, 1)
+    assert [path.read_bytes() for path in (line / "unattributed").glob("[!.]*")] == [b"frame-next"]
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EACCES], ids=["full disk", "missing rights"])
+def test_a_disk_that_refuses_the_photo_of_a_part_is_an_error_as_before(line, monkeypatch, number):
+    """Only a file another program holds is dealt with like a part that closed."""
+    source, collector = make(line, "hardware")
+    source.warm(time.monotonic() + .1)
+    handle_all(collector, source)
+    at, replace = arm(line, 7, "run-1-7"), os.replace
+
+    def refusing(source, target):
+        if Path(target).name == "run-1-7.jpg":
+            raise OSError(number, "refused")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", refusing)
+    source.shot(at + .02, label="ours")
+    with pytest.raises(OSError) as error:
+        handle_all(collector, source)
+    assert error.value.errno == number
+    assert not list(line.glob("*.jpg")) and not list(line.glob(".run-1-7*")) and collector.counts["delivered"] == 0
 
 
 def test_software_trigger_fires_once_and_ignores_older_frames(line):

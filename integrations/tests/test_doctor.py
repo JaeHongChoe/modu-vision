@@ -1138,3 +1138,7 @@ def test_the_running_collector_reports_missing_timestamps_and_the_clock_check(li
     site.collector(trigger="hardware", timestamps=True, clockVerified=True)
     rows, _ = site.check(monkeypatch)
     assert rows["camera"][0] == "warn" and "camera_clock_unverified" not in rows["camera"][1]
+    assert "보관하지 못했습니다" not in rows["camera"][1]
+    site.collector(trigger="hardware", timestamps=True, clockVerified=True, not_kept=2)
+    rows, _ = site.check(monkeypatch)
+    _expect(rows, "camera", "warn", "부품을 알 수 없는 사진 2장을 보관하지 못했습니다")
