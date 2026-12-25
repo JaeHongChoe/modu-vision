@@ -190,6 +190,9 @@ class Stops:
         self._known, self._reads, self._ahead = {}, {}, {}
         self.standing, self._kept_evidence = {}, kept
         self.pictures, self.names = set(), set()   # of the passes that a word elsewhere could end (``_rejected``)
+        # What ``_rejected`` found out about the other photos of a picture. It is filled while passes are asked about, so it is
+        # no answer to compare at the end (``once``, ``asked_again``).
+        self.others = {}
 
     @property
     def unread(self):
@@ -607,7 +610,7 @@ def _rejected(stops, given):
     (that says nothing against the part)."""
     from . import carried, inspection
 
-    deleted, known = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)), stops.once("asked", dict)
+    deleted, known = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)), stops.others
     if given.source == LINE:
         # The picture as the record kept it. The model's own pass is held by a reject of the same file name as well, as a
         # new request is; a person has looked at this photo.
