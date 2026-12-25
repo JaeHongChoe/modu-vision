@@ -62,7 +62,7 @@ def write(project, bad, damage=None, *, misses=True):
     cells = [[MANY, 0], [2, 2] if misses else [0, 4]]
     result = dict(split="test", total=len(listed), confusion=dict(labels=["OK", "NG"], cells=cells), mistakes=wrong)
     with store.edit_job(project, MODEL) as entry:
-        entry.update(evaluation=dict(result, predictionRows=listed), frozenResults=dict(result, modelId=MODEL, correct=MANY + 2))
+        entry.update(evaluation=dict(result, predictionRows=listed), frozenResults=dict(result, modelId=MODEL, correct=len(listed) - len(wrong)))
         if damage:
             damage(entry, bad[:2])
 

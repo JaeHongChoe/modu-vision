@@ -57,7 +57,16 @@ import { PassEvidencePanel } from './PassEvidence';
 const PHOTO_PAGE = 24;
 
 /** 4. 확인하고 쓰기 — 양품 사진으로 이상 영역 찾기. 분류 결과 화면과 같은 배치: 요약 → 사진 → 기준·판정. */
-export function AnomalyReview({ project, facts }: { project: Project; facts: AnomalyResults }) {
+export function AnomalyReview({
+  project,
+  facts,
+  partial = false,
+}: {
+  project: Project;
+  facts: AnomalyResults;
+  /** 저장된 평가의 일부를 읽지 못했다. 수치는 읽은 사진만 센 것이다. */
+  partial?: boolean;
+}) {
   usePageTitle(app.steps.result, project.name);
   const { fmt, digits } = useAnomalyScore(facts);
   // 근거는 지금 목표로 다시 판단한 프로젝트의 값을 쓴다 (같은 모델일 때). 결과의 값은 학습 때 목표의 것이다.
@@ -80,7 +89,12 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
       : facts.evaluationFacts?.defects;
   return (
     <section className="screen anomaly-review">
-      <AnomalySummary project={project} facts={facts} threshold={fmt(facts.threshold)} />
+      <AnomalySummary
+        project={project}
+        facts={facts}
+        threshold={fmt(facts.threshold)}
+        partial={partial}
+      />
       <DecisionStrip
         project={project}
         verdict={decisionVerdict({
@@ -189,18 +203,20 @@ function AnomalySummary({
   facts,
   threshold,
   embedded = false,
+  partial = false,
 }: {
   project: Project;
   facts: AnomalyResults;
   threshold: string;
   embedded?: boolean;
+  partial?: boolean;
 }) {
   const t = scoredAnomalyCounts(facts.independent, facts.photos);
   const caught = t.defects - t.missedDefects;
   const passedGood = t.good - t.flaggedGood;
   const headline =
     t.defects > 0
-      ? M.headline(t.defects, caught)
+      ? (partial ? M.headlinePartial : M.headline)(t.defects, caught)
       : t.good > 0
         ? M.headlineUnverified(t.good)
         : M.headlineNoTest;

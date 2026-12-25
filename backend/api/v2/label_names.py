@@ -4,9 +4,11 @@ Stored evaluations, models and kept records name classes as the labels were call
 what happened to the names since: ``[old, new]`` a rename, ``[name, None]`` a deletion, ``[None, name]`` a new label with
 a name that was in use before. A name that such a record knows for one label is never given to another, so a name says
 whose it was, and a rename alone changes no count, no miss and no verdict (R186). ``store.label_key`` says whether two
-names are the same; where two labels of an old project look the same, the exact spelling says which one is meant."""
+names are the same; where two labels of an old project look the same, the exact spelling says which one is meant: a name
+known exactly for one label is that label's before any other spelling is compared (``theirs``)."""
 import json
 import sqlite3
+from collections import Counter
 from pathlib import Path
 
 from backend.contracts.josa import josa, particle
@@ -32,13 +34,15 @@ def history(state):
         if new is None:
             gone.add(old)
             continue
-        deleted = store.named(gone, new)
         if old is None:  # The deleted label is back, with its names.
+            deleted = store.named(gone, new)
             names = [] if deleted is None else [deleted, *take(deleted)]
         else:
+            deleted = new
+            back = old if old in earlier else store.named(gone, old)
             names = [old, *take(old)]
             earlier.pop(new, None)
-            gone.discard(store.named(gone, old))
+            gone.discard(back)
         gone.discard(deleted)
         for others in earlier.values():
             if new in others:
@@ -78,7 +82,9 @@ def present(state, name, labels=None):
     good = store.normal_label(state)
     owners = [(label, label) for label in (*labels, good) if label]
     owners += [(alias, good) for alias in state.get("normal_aliases") or []]
-    owners += [(earlier, label) for label, names in history(state)[0].items() for earlier in names]
+    earlier, gone = history(state)
+    owners += [(name, name) for name in gone]  # A deleted label stays apart from one that only looks like it.
+    owners += [(old, label) for label, names in earlier.items() for old in names]
     return next((label for known, label in owners if known == name),
                 next((label for known, label in owners if store.same_label(known, name)), name))
 
@@ -147,16 +153,53 @@ def proposed(project, state, db):
     return found | {item["pendingLabel"] for item in verdicts if item.get("pendingSorting")}
 
 
+def theirs(state, label=None, new=()):
+    """Every name that the log, the list of today or the good label's own list knows for another label than ``label``. A
+    deleted label is one too, but for a new label (None): that may be the deleted one, back under its last name. ``new``:
+    names that the act in progress has listed already."""
+    earlier, gone = history(state)
+    good, found = store.normal_label(state), set()
+    for other in {*store.all_labels(state), *earlier, *gone, good} - {label, None, *new}:
+        found.update(earlier.get(other, ()), (state.get("normal_aliases") or ()) if other == good else ())
+        if label is not None or other not in gone:
+            found.add(other)
+    return found
+
+
+def folded(state, name):
+    """The label that a name from outside means: one with exactly this name, or else one whose name is the same in another
+    spelling. A name that another label had exactly in this spelling is not folded into the one that only looks like it."""
+    found = store.find_label(state, name)
+    return name if found is None or name in theirs(state, found) else found
+
+
 def others(project, state, names, label=None, db=None):
     """Those of the names that were another label's: ``label`` is the one being renamed, None is a new one. A label may
-    take back its own earlier name. Where no history says whose a known name was, it was another's."""
+    take back its own earlier name, and that name in another spelling if no other label has or had it in any. Where no
+    history says whose a known name was, it was another's."""
     def keys(values):
         return {store.label_key(value) for value in values}
 
-    own = keys(history(state)[1] if label is None else names_of(state, label))
-    names = [name for name in names if store.label_key(name) not in own]
-    taken = keys([*(state.get("normal_aliases") or []), *known(project, state, db)]) if names else ()
-    return [name for name in names if store.label_key(name) in taken]
+    earlier, gone = history(state)
+    good, elsewhere = store.normal_label(state), theirs(state, label, names if label is None else ())
+    if label is None:
+        own, standing = gone, keys(set(store.all_labels(state)) - set(names))
+        shared = {key for key, n in Counter(map(store.label_key, gone)).items() if n > 1} | keys(elsewhere)
+    else:
+        own, standing = {label, *earlier.get(label, ())}, set()
+        own.update((state.get("normal_aliases") or ()) if label == good else ())
+        shared = keys(elsewhere)
+    mine, found, open_ = keys(own), [], []
+    for name in names:
+        key = store.label_key(name)
+        if key in standing and name in {*elsewhere, *gone}:
+            found.append(name)  # It looks like a label that is there, and was another's.
+        elif name not in own and key in mine and key in shared:
+            found.append(name)
+        elif key not in mine:
+            open_.append(name)
+    taken = keys([*(state.get("normal_aliases") or []), *known(project, state, db)]) if open_ else ()
+    return [name for name in names if name in found or name in open_ and store.label_key(name) in taken]
 
 
 def refuse_other(project, state, names, label=None, db=None):

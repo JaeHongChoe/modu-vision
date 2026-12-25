@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 
-from . import inspection, inspection_region, model_manifests, response_models as output, routes, store, verdict
+from . import inspection, inspection_region, missed_evidence, model_manifests, response_models as output, routes, store, verdict
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
@@ -291,12 +291,19 @@ def charts(request, project, model_id):
         set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold))
     photos = _Photos(project, model_id, entry)
     if project["task"] == "classification":
-        preview, missing = _classification(project, model_id, entry, state, photos)
+        preview, missing = missed_evidence.or_unknown(
+            project, model_id, lambda: _classification(project, model_id, entry, state, photos), (None, "no_validation_scores"))
     elif project["task"] == "detection":
         if (Path(project["models_dir"]) / model_id / "patch.onnx").is_file():
             preview, missing = None, "unsupported_model"
         else:
-            preview, missing = _detection(request, project, model_id, state, photos)
+            try:
+                preview, missing = missed_evidence.or_unknown(
+                    project, model_id, lambda: _detection(request, project, model_id, state, photos), (None, "no_validation_scores"))
+            except ApiV2Error as exc:
+                if exc.code != "engine_error" or not missed_evidence.unreadable(project, model_id, entry):
+                    raise
+                preview, missing = None, "no_validation_scores"
     if preview:
         facts = inspection.run_policy(project, model_id, state) or {}
         # Unknown hold state is shown as held: the screen must never promise a pass the server would not give.
@@ -314,7 +321,8 @@ def charts(request, project, model_id):
                     counts["reviewDefect"] = counts["defects"] - counts["missed"]
                     counts["review"] = counts["reviewGood"] + counts["reviewDefect"]
                     counts["rejected"] = 0
-    confusion = _confusion(entry, photos) if project["task"] == "classification" else None
+    confusion = (missed_evidence.or_unknown(project, model_id, lambda: _confusion(entry, photos))
+                 if project["task"] == "classification" else None)
     return dict(modelId=model_id, preview=preview, previewUnavailable=None if preview else missing,
                 confusion=confusion, photos=photos.refs)
 

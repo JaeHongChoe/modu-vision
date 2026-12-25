@@ -675,7 +675,10 @@ def compare(request, project, models, split=None, policy_snapshot=None):
         if project.get("models_dir") and (Path(project["models_dir"]) / model / "patch.onnx").is_file():
             # Older patch comparisons only kept the highest local score.
             cache_key += "-patch-photo"
-        cached = job.get("comparisonScores", {}).get(cache_key)
+        kept = job.get("comparisonScores", {})
+        cached = kept.get(cache_key) if isinstance(kept, dict) else None
+        if not isinstance(cached, dict):
+            cached = None
         if at_saved_criterion and cached and cached.get("classificationCriterion") != criterion:
             cached = None
         if project["task"] == "detection" and cached and cached.get("reviewThresholdOverride") != override:
@@ -687,8 +690,9 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                 cached["reviewThresholdOverride"] = override
             if at_saved_criterion:
                 cached["classificationCriterion"] = criterion
-            with store.edit_job(project,model) as entry:
-                entry.setdefault("comparisonScores", {})[cache_key] = cached
+            if isinstance(kept, dict):  # A damaged record of earlier comparisons stays as it is, and is named with the model.
+                with store.edit_job(project,model) as entry:
+                    entry.setdefault("comparisonScores", {})[cache_key] = cached
         if at_saved_criterion:
             cached = _classification_comparison_facts(project, model, state, cohort, normal, cached)
         metrics.append(cached)
@@ -1461,7 +1465,9 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             if meta_file.is_file() and not meta_file.is_symlink()
             else {}
         )
-        metrics = recorded_metrics(project, folder, entry)
+        # What cannot be read of one model is unknown in its own row. The other rows do not depend on it.
+        metrics = missed_evidence.or_unknown(project, model, lambda: recorded_metrics(project, folder, entry),
+                                             {"val": None, "test": None})
         # This column is the record made at training, unlike the current-role replay in reports.
         recorded_state = recorded_role_state(project, entry, facts_state)
         # An unreadable snapshot falls back to empty photos. Never infer a past role from today's project.
@@ -1472,8 +1478,8 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
         if project["task"] == "classification" and recorded_mode != "sorting":
             from . import classification_assessment
             # Use the saved project criterion with the good label recorded for this column.
-            assessment = classification_assessment.read(project, facts_state, model, entry,
-                                                        recorded_roles=recorded_state)
+            assessment = missed_evidence.or_unknown(project, model, lambda: classification_assessment.read(
+                project, facts_state, model, entry, recorded_roles=recorded_state))
         replayed = assessment and not assessment.unavailable(entry)
         kept = lambda split: missed_evidence.keep_misses(  # noqa: E731
             project, recorded_state, model, entry, assessment.facts(split), assessment)
@@ -1521,7 +1527,8 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 if scores and len(scores) == metric["total"] and not metric.get("failed") and metric.get("wrong") is None:
                     metric["wrong"] = sum(truth != pred for truth, pred, _ in scores)
         if project["task"] == "detection":
-            metrics["val"] = detector_history(entry, folder, metrics["val"])
+            metrics["val"] = missed_evidence.or_unknown(
+                project, model, lambda: detector_history(entry, folder, metrics["val"]))
         items.append(
             dict(
                 id=model,
@@ -1642,7 +1649,7 @@ def held_out_problem(project, folder, entry, state):
     try:
         assessment = classification_assessment.read(project, state, folder.name, entry)
         return assessment.unavailable(entry) if assessment else None
-    except (ApiV2Error, OSError, ValueError, KeyError):
+    except (ApiV2Error, OSError, *missed_evidence.ODD):
         return None
 
 
@@ -1666,7 +1673,7 @@ def recorded_test_evidence(project, folder, entry, state):
             return None, problem
         facts = designation.test_facts(project, state, saved)
         return missed_evidence.keep_misses(project, state, folder.name, entry, facts), problem
-    except (ApiV2Error, OSError, ValueError, KeyError):
+    except (ApiV2Error, OSError, *missed_evidence.ODD):
         return None, problem
 
 
@@ -1675,7 +1682,8 @@ def recorded_summary(request, project, folder, entry, state):
     from . import designation
 
     if entry.get("inputFormatBlocked"):
-        return designation.summarize(project, state, entry.get("frozenResults") or {})
+        return None if missed_evidence.unreadable(project, folder.name, entry) else (
+            designation.summarize(project, state, entry.get("frozenResults") or {}))
     if project["task"] in ("detection", "segmentation") and not (folder / "patch-results.json").is_file():
         # Their recall is derived when the results are read, so read them the same way.
         return designation.validation_facts(request, project, state, folder.name)
@@ -1683,7 +1691,7 @@ def recorded_summary(request, project, folder, entry, state):
         saved = _saved_results(project, folder, entry)
         facts = designation.summarize(project, state, saved) if saved else None
         return missed_evidence.keep_misses(project, state, folder.name, entry, facts)
-    except (ApiV2Error, OSError, ValueError, KeyError):
+    except (ApiV2Error, OSError, *missed_evidence.ODD):
         return None
 
 

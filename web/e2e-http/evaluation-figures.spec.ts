@@ -40,6 +40,9 @@ for (const [width, height] of [
     await expect(
       page.getByText(/학습할 때의 평가에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지/),
     ).toBeVisible();
+    // 읽지 못한 행이 있으므로 오판정이 없다고 말하지 않는다.
+    await expect(page.getByText(/오판정이 없다는 뜻이 아닙니다\.$/)).toBeVisible();
+    await expect(page.getByText(/오판정한 사진이 없습니다|모두 맞혔습니다/)).toHaveCount(0);
     await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
     await look('unread-result');
 
@@ -68,6 +71,27 @@ for (const [width, height] of [
       dialog.getByText(/서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오/),
     ).toBeVisible();
     await look('unread-choice-details');
+  });
+
+for (const [width, height] of [
+  [1366, 768],
+  [1920, 1080],
+] as const)
+  test(`이상 탐지의 읽을 수 없는 평가는 읽은 사진만 센 수로 표시한다 (${width})`, async ({ page }) => {
+    const id = (await fixture('evaluation_fixture', 'unread-results', 'anomaly')).trim();
+    await page.setViewportSize({ width, height });
+    await page.goto(`/p/${id}/result`);
+    await expect(
+      page.getByText('저장된 평가 결과를 읽을 수 없습니다', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/목록과 수치에는 읽을 수 있는 사진만 있어/)).toBeVisible();
+    await expect(page.getByText('읽을 수 있는 시험 불량 1장 중 1장 검출').first()).toBeVisible();
+    await expect(page.getByText('시험 불량 1장 중 1장 검출', { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+    if (process.env.MV_CAPTURE_DIR)
+      await page.screenshot({
+        path: join(process.env.MV_CAPTURE_DIR, `unread-anomaly-${width}.png`),
+      });
   });
 
 test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정하고 자동 기록은 이력에서 확인한다', async ({

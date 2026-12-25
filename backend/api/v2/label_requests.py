@@ -527,8 +527,8 @@ def checked_proposal(project, state, photo, proposal, missed=False):
         if label not in ("good", "defect") or label == "good" and photo.get("labelmeShapes"):
             raise ApiV2Error(422, "invalid_role", "위치를 표시한 사진은 불량으로 지정하십시오.")
     else:
-        label = store.find_label(state, store.clean_label(proposal.label))
-        if label is None:
+        label = store.canonical_label(state, store.clean_label(proposal.label))
+        if label not in store.all_labels(state):
             raise ApiV2Error(422, "label_missing", "제안할 이름표가 없습니다. 이름표를 먼저 추가하십시오.")
     if label == photo.get("label") and not (missed and is_good(project, state, photo)):
         raise ApiV2Error(422, "proposal_unchanged", "지금 이름표와 같습니다. 다른 이름표를 고르십시오.")

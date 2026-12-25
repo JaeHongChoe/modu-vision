@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import designation, field_evidence, inspection, store
 from backend.api.v2 import verdict as rule
+from backend.tests.stored_answers import classified
 
 from .evaluation_charts_fixture import project_of
 
@@ -34,7 +35,7 @@ def open_gate(project_dir, project_id, model):
             cells = [[0] * len(labels) for _ in labels]
             for i, name in enumerate(labels):
                 cells[i][i] = 10 if name in normal else 40
-            saved.update(split="val", confusion=dict(labels=labels, cells=cells))
+            saved.update(classified(labels, cells, "val"))
             # The classification read model replays the model's own validation scores, so they say the same.
             scores = [[name, name, .99] for i, name in enumerate(labels) for _ in range(cells[i][i])]
             (Path(project["models_dir"]) / model / "validation_scores.json").write_text(

@@ -362,9 +362,8 @@ def _restore_record(project, state, photo) -> list[str]:
     added = []
     photo.update(missed_evidence.renamed(state, photo))
     if task == "classification" and photo.get("label") is not None:
-        label = store.find_label(state, photo["label"])
-        if label is None:
-            label = photo["label"]
+        label = store.canonical_label(state, photo["label"])
+        if label not in store.all_labels(state):
             state.setdefault("labels", []).append(label)
             added.append(label)
         photo["label"] = label

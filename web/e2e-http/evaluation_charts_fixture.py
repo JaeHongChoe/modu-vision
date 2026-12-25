@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import model_manifests, store
+from backend.api.v2 import model_manifests, routes, store
 from backend.main import create_app
 
 from .evaluation_fixture import MODEL, PEER
@@ -80,10 +80,9 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
     (root / "validation_scores.json").write_text(json.dumps(rows))
     (root / "getitune-input.json").write_text(json.dumps({"rows": val}))
     correct = sum(cells[i][i] for i in range(len(labels)))
-    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, mistakes=[], usedForSelection=True,
+    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, usedForSelection=True,
                   confusion=dict(labels=labels, cells=cells))
     if held_out:
-        from backend.api.v2 import routes
         test = []
         for item in predictions:
             label = item["truth"]
@@ -93,10 +92,11 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
             test.append(dict(item, photoId=photo["id"], name=photo["file"]))
         test[-2]["confidence"], test[-1]["confidence"] = .94, .53
         predictions = test
-        result.update(split="test", usedForSelection=False, mistakes=[
-            dict(row, photo=routes._photo_view(project, state, row["photoId"]),
-                 summary=f"정답 {row['truth']}, 모델 판정 {row['prediction']} (확신도 {row['confidence']:.0%})")
-            for row in test if row["truth"] != row["prediction"]])
+        result.update(split="test", usedForSelection=False)
+    result["mistakes"] = [
+        dict(row, photo=routes._photo_view(project, state, row["photoId"]),
+             summary=f"정답 {row['truth']}, 모델 판정 {row['prediction']} (확신도 {row['confidence']:.0%})")
+        for row in predictions if row["truth"] != row["prediction"]]
     with store.transaction(project) as current:
         current["normal_label"] = "OK"
         # The forecast replays the current inspection policy on these exact validation photos.
@@ -109,6 +109,7 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
                       frozenResults=result, splitCounts=dict(val=len(val), test=len(test_ids), train=0),
                       evaluation=dict(split=result["split"], usedForSelection=not held_out,
                                       total=len(rows), correct=correct, predictionRows=predictions,
+                                      mistakes=result["mistakes"],
                                       confusion=dict(labels=labels, cells=cells)))
         if paired:
             # Identical saved answers should still expose mistakes when neither verdict differs.

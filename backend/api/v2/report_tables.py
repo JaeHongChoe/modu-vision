@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, decision_records, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, inspection, inspection_region, missed_evidence, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
 from .access import person_formatter
 from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
@@ -366,7 +366,10 @@ def model_rows(request, project, model_id):
         policy["passCriterion"] = criterion
         if criterion["rule"] == "held":
             policy["automaticPassSuspended"] = True
-    rows, policy_known = rows_for_model(project,model_id,result,entry,state,policy) if not entry.get("deletedAt") and (entry.get("manifestDigest") or project["task"] != "detection") else ([],False)
+    rows, policy_known = [], False
+    if not entry.get("deletedAt") and (entry.get("manifestDigest") or project["task"] != "detection"):
+        rows, policy_known = missed_evidence.or_unknown(
+            project, model_id, lambda: rows_for_model(project,model_id,result,entry,state,policy), (rows, policy_known))
     if replay and entry.get("manifestDigest") and policy.get("reviewThreshold") is None:
         rows = [dict(row, verdict=None) for row in rows]
         policy_known = False

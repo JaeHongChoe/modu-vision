@@ -56,17 +56,17 @@ def evaluation_photos(project, digest, result):
                 continue  # Never scored by the engine; a later photo may have the same name.
             key = (photo.get("label"), photo.get("file"))
             by_label[key] = pid if key not in by_label else None
-    rows = []
-    for row in result["photos"]:
+
+    def found(row):
         pid = row.get("photoId") or by_label.get((row.get("truth"), row["name"]))
         source = photos.get(pid)
         if not source or source.get("file") != row["name"] or (
             project["task"] == "classification" and source.get("label") != row.get("truth")
         ):
-            rows.append(dict(row, photoId=None))
-            continue
-        rows.append(dict(row, photoId=pid, width=source.get("width"), height=source.get("height")))
-    return dict(result, photos=rows)
+            return dict(row, photoId=None)
+        return dict(row, photoId=pid, width=source.get("width"), height=source.get("height"))
+
+    return dict(result, **{key: list(map(found, result[key])) for key in ("photos", "mistakes") if result.get(key)})
 
 
 def results(project, model_id):
@@ -122,17 +122,12 @@ def results(project, model_id):
             ]
             for t in labels
         ]
-        mistakes = []
-        for row in photos:
-            if row["truth"] != row["prediction"]:
-                pid = job.get("photos", {}).get(row["truth"] + "/" + row["name"])
-                mistakes.append(
-                    dict(
-                        **row,
-                        photoId=pid,
-                        summary=f"정답 {row['truth']}, 예측 {row['prediction']}",
-                    )
-                )
+        photos = evaluation_photos(project, job["manifestDigest"], dict(photos=photos))["photos"]
+        mistakes = [
+            dict(row, summary=f"정답 {row['truth']}, 예측 {row['prediction']}")
+            for row in photos
+            if row["truth"] != row["prediction"]
+        ]
         extra.update(
             confusion=dict(labels=labels, cells=cells),
             correct=sum(cells[i][i] for i in range(len(labels))),

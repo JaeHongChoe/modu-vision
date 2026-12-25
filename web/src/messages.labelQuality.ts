@@ -197,7 +197,7 @@ export const book = {
   removed: '기준 사진을 삭제했습니다.',
   perKind: (max: number) => `구분마다 ${num(max)}장까지`,
   orphans: '지금 없는 종류의 정의',
-  orphansLead: '이름을 바꾸거나 지운 종류의 정의입니다. 필요한 내용을 옮긴 뒤 삭제하십시오.',
+  orphansLead: '지금 쓰지 않는 종류의 정의입니다. 필요한 내용을 옮긴 뒤 삭제하십시오.',
   removeClass: (cls: string) => `‘${cls}’ 정의 삭제`,
   search: '사진 이름으로 찾기',
   tag: '태그',

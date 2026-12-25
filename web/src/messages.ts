@@ -919,7 +919,7 @@ const unreadResults = {
 
 export const result = {
   unreadResults: (parts: readonly (keyof typeof unreadResults)[]) =>
-    `${parts.map((part) => unreadResults[part]).join(', ')}에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다. 읽을 수 있는 사진만 아래에 표시합니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.`,
+    `${parts.map((part) => unreadResults[part]).join(', ')}에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다. 아래의 목록과 수치에는 읽을 수 있는 사진만 있어 완전하지 않습니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.`,
   inputHold: {
     tag: '사용 중지',
     title: '학습·평가 사진의 형식 문제로 모델 사용을 중지했습니다',
@@ -983,6 +983,10 @@ export const result = {
   noWrong: '평가한 사진을 모두 맞혔습니다.',
   noWrongOriginal: (scope: string) =>
     `${scope} 기준으로 오판정한 사진이 없습니다. 현재 조건의 평가 상태는 화면 위에서 확인하십시오.`,
+  wrongPartial: (shown: number) =>
+    shown
+      ? '저장된 평가의 일부를 읽을 수 없어 목록이 완전하지 않습니다. 오판정한 사진이 더 있을 수 있습니다.'
+      : '저장된 평가의 일부를 읽을 수 없어 오판정한 사진을 모두 확인할 수 없습니다. 오판정이 없다는 뜻이 아닙니다.',
   groupTitle: {
     missed: '불량을 양품으로 오분류',
     falseAlarm: '양품을 불량으로 오분류',
@@ -2109,6 +2113,8 @@ export const anomaly = {
   eyebrowDone: '학습 완료',
   headline: (defects: number, caught: number) =>
     `시험 불량 ${num(defects)}장 중 ${num(caught)}장 검출`,
+  headlinePartial: (defects: number, caught: number) =>
+    `읽을 수 있는 시험 불량 ${num(defects)}장 중 ${num(caught)}장 검출`,
   /** 불량 시험이 0장. 양품 합격을 성적처럼 보이지 않고, 자동 합격 알약과 같은 말(불량 검증 없음)을 쓴다 */
   headlineUnverified: (good: number) => `불량 검증 없음 · 시험 양품 ${num(good)}장만 확인`,
   headlineNoTest: '시험 사진 없음',

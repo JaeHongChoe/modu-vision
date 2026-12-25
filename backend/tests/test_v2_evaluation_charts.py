@@ -12,6 +12,7 @@ import pytest
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import routes, store, verdict
+from backend.tests.stored_answers import classified
 from backend.tests.test_api_v2 import create, no_server_paths, server  # noqa: F401
 
 MODEL = "job_charts_fixture"
@@ -61,6 +62,7 @@ def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
         store.add_job(state, MODEL, "training", last_state="done", frozenSource=str(source),
                       photos={f"{truth}/photo-{i}.png": PIDS[i] for i, (truth, _, _) in enumerate(scores)},
                       evaluation=dict(split="test", predictionRows=prediction_rows,
+                                      mistakes=[row for row in prediction_rows if row["truth"] != row["prediction"]],
                                       confusion=dict(labels=["NG", "OK"], cells=[[2, 1], [1, 3]])))
 
 
@@ -86,12 +88,11 @@ def test_classification_pre_hold_counts_are_shared_across_surfaces(seeded):
     with store.transaction(project) as state:
         entry = state["jobs"][MODEL]
         entry["splitCounts"] = dict(train=12, val=4, test=4)
-        entry["evaluation"] = dict(split="test", total=4, correct=2, usedForSelection=False,
-                                    confusion=dict(labels=["NG", "OK"], cells=[[1, 2], [0, 1]]),
+        entry["evaluation"] = dict(classified(["NG", "OK"], [[1, 2], [0, 1]]), usedForSelection=False,
                                     predictionRows=[dict(photoId=PIDS[10+i], name=f"test-{i}.png", truth=t,
                                                          prediction=p, confidence=c) for i, (t, p, c) in enumerate(test)])
         entry["frozenResults"] = dict(modelId=MODEL, split="test", total=4, correct=2,
-                                      confusion=entry["evaluation"]["confusion"], mistakes=[],
+                                      confusion=entry["evaluation"]["confusion"], mistakes=entry["evaluation"]["mistakes"],
                                       validationPolicy=dict(counts=dict(missed=0)))
         store.add_job(state, "search", "search", last_state="done",
                       candidates=[dict(jobId=MODEL, validation=dict(total=4, wrong=2, missed=2))])

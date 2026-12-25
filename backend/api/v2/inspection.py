@@ -38,7 +38,7 @@ from backend.engine.job_store import UnknownJob, ledger
 from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
-from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
+from . import anomaly, calibration, designation, missed_evidence, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
 from .errors import ApiV2Error, not_found
 from .inspection_contract import (
     InspectionCopy, InspectionFolders, InspectionList, InspectionPage, InspectionPhoto,
@@ -1473,7 +1473,7 @@ def category(item, mode):
 def run_policy(project, model_id, state):
     try:
         return policy_view(project, model_id, state)
-    except (ApiV2Error, OSError, ValueError, KeyError, RuntimeError):
+    except (ApiV2Error, OSError, RuntimeError, *missed_evidence.ODD):
         logging.getLogger(__name__).warning("Inspection model policy is unavailable", exc_info=True)
         return None
 

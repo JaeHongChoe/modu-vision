@@ -10,6 +10,7 @@ from backend.api.v2 import (
     decision_records, designation, inspection, missed_evidence, moves, store, training_options,
 )
 from backend.assistant.write_preview import LABEL_UNAVAILABLE, preview as write_preview
+from backend.tests.stored_answers import classified
 from backend.tests.test_api_v2 import folder_drop, move_photos, photos, png, relabel, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_verdict import (
     DESIGNATED, decide, goodbad, held_pass, project_of, stand_in, terminal, upload,
@@ -69,8 +70,7 @@ def measured(bare):
     (root / "model_meta.json").write_text(json.dumps(dict(classes=LABELS)), encoding="utf-8")
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
-        state["jobs"][MODEL]["frozenResults"] = dict(split="test", total=160, confusion=dict(
-            labels=LABELS, cells=[[100, 0, 0], [2, 28, 0], [0, 0, 30]]))
+        state["jobs"][MODEL]["frozenResults"] = classified(LABELS, [[100, 0, 0], [2, 28, 0], [0, 0, 30]])
         state.update(activeModelId=MODEL, designationHistory=[dict(DESIGNATED, modelId=MODEL)])
     return bare
 

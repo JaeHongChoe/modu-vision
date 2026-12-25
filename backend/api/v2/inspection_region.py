@@ -272,7 +272,7 @@ def evaluated(project, model_id, entry=None):
     found = {}
     digests = [entry.get("manifestDigest")] + [
         e.get("manifestDigest") for e in (entry.get("evaluations") or []) if isinstance(e, dict)
-    ]
+    ] if isinstance(entry.get("evaluations") or [], list) else [entry.get("manifestDigest")]
     if not entry.get("manifestDigest"):
         found[geometry.WHOLE_PHOTO] = 0
     for digest in digests:
