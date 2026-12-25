@@ -7,7 +7,7 @@ import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
 import { ApiError, type ProjectSummary } from './types';
 import { overview } from '../messages.operation';
-import { reviewQueue } from '../domain/inspection';
+import { reviewQueue, waitsToStore } from '../domain/inspection';
 import { fieldNotice, type FieldNotice } from '../domain/fieldNotice';
 
 /** 서버 요약이 없을 때 첫 화면이 재검을 묻는 프로젝트 수의 상한. 최근 프로젝트부터 본다. */
@@ -47,6 +47,8 @@ export interface HomeState {
   }[];
   passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
   passReasons: Map<string, string>;
+  /** 결과를 지금 저장할 수 없어 기다리는 검사가 있는 프로젝트 */
+  waiting: Set<string>;
   /** 프로젝트별 마지막 현장 알림 (요약의 latestFieldNotice)과 그 프로젝트를 관리하는가 */
   notices: { projectId: string; notice: FieldNotice; manager: boolean }[];
   /** 설정된 GPU를 쓸 수 없어 학습을 시작할 수 없다 (서버 요약이 있을 때만) */
@@ -178,6 +180,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const rejectStops: HomeState['rejectStops'] = [];
   const copyHolds: HomeState['copyHolds'] = [];
   const notices: HomeState['notices'] = [];
+  const waiting: HomeState['waiting'] = new Set();
   if (!fallback) {
     // 다른 사람이 판정을 마쳤을 수 있습니다. 오늘로 돌아온 뒤 받은 요약만 작업 단추로 씁니다.
     for (const item of current?.items ?? []) {
@@ -199,6 +202,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
         .filter(Boolean)
         .join(' · ');
       if (passBasis) passReasons.set(item.projectId, passBasis);
+      if (item.waitsToStore) waiting.add(item.projectId);
       if (item.passAuthority) passAuthority.set(item.projectId, item.passAuthority);
       if (typeof item.automaticPassHeld === 'boolean')
         held.set(item.projectId, item.automaticPassHeld);
@@ -239,6 +243,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       copyHolds,
       passAuthority,
       passReasons,
+      waiting,
       notices,
       trainingDevice: current?.trainingDevice ?? null,
       storageWarning: current?.storageWarning,
@@ -253,6 +258,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   targets.forEach((project, i) => {
     const result = results[i];
     if (!result?.isFetchedAfterMount || !result.isSuccess) return;
+    if (result.data.some(waitsToStore)) waiting.add(project.id);
     const { first: latest, total, trialCount, runs } = reviewQueue(result.data);
     if (latest)
       entries.push({
@@ -274,6 +280,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     copyHolds,
     passAuthority,
     passReasons,
+    waiting,
     notices,
     trainingDevice: null,
     summarized: false,

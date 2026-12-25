@@ -47,6 +47,13 @@ def told(older):  # noqa: F811
     return here.get("waitsForFile"), all_of_them
 
 
+def at_home(older):  # noqa: F811
+    """Does the first page say of the project that an inspection waits?"""
+    project, = [item for item in older.client.get("/api/v2/home").raise_for_status().json()["items"]
+                if older.part.base.endswith("/" + item["projectId"])]
+    return project["waitsToStore"]
+
+
 @pytest.fixture
 def rounds(monkeypatch):
     """Every start of a worker of an inspection, with a short wait between two of them."""
@@ -74,12 +81,14 @@ def test_it_says_that_it_waits_and_judges_nothing_for_nothing(begun, rounds, mon
         until(lambda: len(rounds) >= first + (2 if happens is locked else 6), 150)   # a busy file is waited for in each
         assert begun.model.judged == judged and judged.count("two.png") == 1
         assert told(begun) == (here, listed) and begun.state() == "running"   # since the same moment
+        assert at_home(begun) is True
         assert caplog.text.count(LOG) == 1 and "Inspection worker failed" not in caplog.text
     finally:
         over()
     whole(begun)
     assert begun.model.judged[len(judged):] == ["two.png", "three.png", "four.png"]
     assert told(begun) == (None, []) and caplog.text.count("can store its results again") == 1
+    assert at_home(begun) is None
 
 
 def test_a_stop_that_cannot_be_stored_says_so_too(begun, rounds, monkeypatch, caplog):  # noqa: F811

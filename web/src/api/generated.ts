@@ -1844,6 +1844,7 @@ export type HomeProject = {
   latestInputNotice?: InputStoppedNotice | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  waitsToStore?: boolean | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
 };
 

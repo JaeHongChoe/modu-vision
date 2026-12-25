@@ -70,6 +70,7 @@ class HomeProject(BaseModel):
     latestInputNotice: operations_status.InputStoppedNotice | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
+    waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
     copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
         None, description="for whoever manages the project: copies wait because the output folder they are for is not "
                           "confirmed as the registered one")
@@ -270,7 +271,8 @@ def summarize(project, actor=None):
         from . import live_copies
         why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
         hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
-    return dict(copyFolderHold=hold, trialReviewCount=trials, automaticPassHeld=held, automaticRejectHeld=reject_held,
+    return dict(copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
+                trialReviewCount=trials, automaticPassHeld=held, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,

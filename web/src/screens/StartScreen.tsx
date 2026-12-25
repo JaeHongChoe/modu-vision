@@ -46,7 +46,7 @@ import { failureReason } from '../domain/trainingFailure';
 import { canTrain, nextStep, opensTrial, orderTrainingAlerts } from '../domain/resumeStep';
 import { startJoin } from '../messages.sfStart';
 import { seesNoProject } from '../domain/startJoin';
-import { common, start as M } from '../messages';
+import { common, inspection, start as M } from '../messages';
 import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
@@ -254,6 +254,7 @@ export function StartScreen() {
           held={queue.held}
           passAuthority={queue.passAuthority}
           passReasons={queue.passReasons}
+          waiting={queue.waiting}
           listed={listed}
           passShown={new Set(passRows.map((p) => p.id))}
         />
@@ -619,6 +620,7 @@ function ResumeBlock({
   held,
   passAuthority,
   passReasons,
+  waiting,
   listed,
   passShown,
 }: {
@@ -630,6 +632,7 @@ function ResumeBlock({
   held: ReadonlyMap<string, boolean>;
   passAuthority: HomeState['passAuthority'];
   passReasons: HomeState['passReasons'];
+  waiting: HomeState['waiting'];
   /** 위 확인 목록에 이미 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
   listed: ReadonlySet<string>;
   /** 자동 합격 줄에 이미 나온 프로젝트: 이어하기 줄에서 자동 합격 상태를 되풀이하지 않는다 */
@@ -757,7 +760,13 @@ function ResumeBlock({
                     className="recent-open"
                     aria-label={H.resume.openAria(
                       r.name,
-                      unconfirmed(r) ? `${H.passUnknown}. ${action(r)}` : action(r),
+                      [
+                        unconfirmed(r) && H.passUnknown,
+                        !summaryFailed && waiting.has(r.id) && inspection.waitingState,
+                        action(r),
+                      ]
+                        .filter(Boolean)
+                        .join('. '),
                     )}
                     onClick={() => navigate(nextStep(r, next).path)}
                   >
@@ -793,6 +802,9 @@ function ResumeBlock({
                       </span>
                     </span>
                     <span className="next">
+                      {!summaryFailed && waiting.has(r.id) && (
+                        <Pill tone="warn">{inspection.waitingState}</Pill>
+                      )}
                       {!summaryFailed && opensTrial(r, next) && (
                         <Pill tone="warn">{O.trial.tag}</Pill>
                       )}
