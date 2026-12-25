@@ -36,7 +36,6 @@ class ResourceLeases:
                     except sqlite3.OperationalError as exc:
                         if 'duplicate column' not in str(exc):raise
             conn.execute('CREATE TABLE IF NOT EXISTS devices(host TEXT NOT NULL,selector TEXT NOT NULL,uuid TEXT NOT NULL,parent_uuid TEXT,memory_mb INTEGER NOT NULL,PRIMARY KEY(host,selector))')
-            conn.execute('CREATE TABLE IF NOT EXISTS gpu_settings(id INTEGER PRIMARY KEY, settings TEXT NOT NULL)')
 
 
     @contextmanager

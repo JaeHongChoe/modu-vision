@@ -43,9 +43,17 @@ def inventory(leases):
 
 
 def settings(db, gpu_count):
-    # The table is made with the store (shared_scheduler.ResourceLeases), not by whoever reads the settings first.
-    row = db.execute("select settings from gpu_settings where id=1").fetchone()
+    """The stored settings, or what holds without any. An earlier version of the app may share this database, so neither
+    opening the store nor reading makes the table: the first ``save_settings`` does."""
+    made = db.execute("select 1 from sqlite_master where type='table' and name='gpu_settings'").fetchone()
+    row = db.execute("select settings from gpu_settings where id=1").fetchone() if made else None
     return json.loads(row[0]) if row else dict(allowedGpuIndices=None, maxConcurrentJobs=gpu_count)
+
+
+def save_settings(db, text):
+    """Stores the settings, in the transaction in which the caller compared them with what was read."""
+    db.execute("create table if not exists gpu_settings(id integer primary key, settings text not null)")
+    db.execute("insert or replace into gpu_settings values(1,?)", (text,))
 
 
 def claim(pool, job, resources):

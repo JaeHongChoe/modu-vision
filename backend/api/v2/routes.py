@@ -3682,7 +3682,7 @@ def set_gpu_settings(request: Request, body: GPUSettings):
             previous = [saved["allowedGpuIndices"], saved["maxConcurrentJobs"]]
             if expected != json.dumps(previous, separators=(",", ":")):
                 raise ApiV2Error(409, "gpu_settings_changed", "다른 곳에서 GPU 설정을 바꿨습니다. 저장된 설정을 다시 확인하십시오.")
-        db.execute("insert or replace into gpu_settings values(1,?)", (body.model_dump_json(),))
+        gpu_pool.save_settings(db, body.model_dump_json())
     return dict(current, **body.model_dump())
 
 
