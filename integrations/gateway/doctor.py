@@ -523,7 +523,7 @@ def spool_check(ctx):
     if config.spool is None:
         folder = photo_folder(config)
         if not folder.is_dir():
-            return "fail", f"사진 폴더가 없습니다: {folder}"
+            return "fail", f"{line_platform.NO_PHOTO_FOLDER}{folder}"
         if not os.access(folder, os.W_OK | os.X_OK):
             return "fail", f"이 계정이 사진 폴더의 파일을 옮길 수 없습니다: {folder}"
         status = _status_file(config.status_file, ctx.now)
