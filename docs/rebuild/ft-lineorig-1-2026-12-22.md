@@ -1153,8 +1153,16 @@ read-only. Nothing is written except by ``mark_image_writes``, and every stateme
 | 개발 서버 `look3` | `b1bd3fdc3` | 22절과 23절의 새 시험 | 52 | 0 | 0 | 0 |
 | 개발 서버 `t17` | `e66fa06a8` | 25절이 닿는 파일 여덟 | 223 | 1 (준비. `ffe7a9ed1`에서 고침) | 0 | 0 |
 | 개발 서버 `t18` | `ffe7a9ed1` | `test_line_photos_and_first_opinions` | 8 | 0 | 0 | 0 |
+| hosted 51735214350 | `575929cb2` | 웹의 형 검사, 린트, 단위 시험, 빌드 | 통과 | | | |
+| hosted 51736020344 | `575929cb2` | 판정에 관한 34개 파일. 출구 시험 전체와 `test_unmatched_records` 포함 | 1817 | 0 | 53 | 0 |
+| 개발 서버 `t20` | `575929cb2` | 바뀐 것을 읽는 나머지 79개 파일 | 3605 | 0 | 46 | 15 |
+| 개발 서버 `t19` | `575929cb2` | `integrations/tests` 전체 | 994 | 4 (아래) | 0 | 61 |
 
 개발 서버의 `t14`에서 출구 시험(`test_one_verdict_at_every_exit.py`) 전체는 3000초 안에 끝나지 않았습니다. 그래서 hosted에서 돌렸습니다.
+
+`t19`의 네 실패는 `test_crosscheck_line_2026_12_20.py`의 `test_latest_for_part_after_wrong_echo`(두 경우), `test_two_different_codes_same_octets`, `test_late_answer_and_old_spool_do_not_pass`입니다. 이 시험들은 저장을 포함해 부품 하나에 0.5초를 줍니다. 그때 서버의 부하는 24였습니다. 따로 다시 돌렸을 때는 하나가 통과하고 셋이 실패했습니다(`t21`). `integrations` 폴더는 라인 브랜치의 `d07d3f67f`와 글자까지 같습니다.
+
+hosted 51724783464는 149개 파일을 80분 돌리다 결과 없이 끝났습니다. 제가 이어서 건 실행이 취소했습니다. 그 파일들은 `t16`, `t17`, `look3`, 51736020344, `t20`에 나누어 다시 돌렸습니다.
 
 ### 본 화면
 
