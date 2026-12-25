@@ -57,7 +57,8 @@ _decode = json.JSONDecoder(object_pairs_hook=_once, parse_constant=_no_number).d
 def action(body, revision):
     """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
     where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
-    beside row 0, one of ``history_entries.KINDS`` beside any other. ``body``: the bytes of the text (``read_actions``).
+    beside row 0, one of ``history_entries.KINDS`` beside any other. Its place in the order of the decisions (``seq``), where
+    it says one, is a number that the index can keep. ``body``: the bytes of the text (``read_actions``).
     A query has no twin of this that could say something else (as ``history_entries.register``)."""
     try:
         found = _decode(body.decode())
@@ -65,7 +66,7 @@ def action(body, revision):
         return None
     kind = found.get("kind") if isinstance(found, dict) else None
     known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
-    return found if known else None
+    return found if known and ("seq" not in found or type(found["seq"]) is int and 0 <= found["seq"] < 2**63) else None
 
 
 def read_actions(db, pids=None):
@@ -101,8 +102,11 @@ def unreadable(db, pids=None, tables=None):
 
 
 def schema(db):
+    from .carried import mark_actions
+
     db.execute(HISTORY)
     db.execute(ACTIONS)
+    mark_actions(db)
 
 
 def _tables(db):

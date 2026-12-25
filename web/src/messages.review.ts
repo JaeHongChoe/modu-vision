@@ -178,6 +178,8 @@ export const reviewFlow = {
   agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
   overturned: '모델 판단과 다르게 확정',
   remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
+  /** 사람이 할 판정은 끝났지만 목록에는 아직 재검인 사진(두 번째 확인을 기다리는 합격 등)이 있다. */
+  decidedRechecks: (n: number) => `확정할 재검 없음 · 재검 ${num(n)}장`,
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
   doneTitle: '재검 사진을 모두 확정했습니다',

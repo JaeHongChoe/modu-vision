@@ -2125,7 +2125,10 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
         if item["id"] not in hidden:
             continue
         if item["decision"] == "OK":
-            code = item.get("reason") or item.get("processingError")   # the model's, as ``inspection_reason`` gives it
+            # The model's reason, as ``inspection_reason`` gives it. That the record cannot be matched names nobody, and says
+            # why only a reject is taken (``rejectOnly``).
+            code = (pass_stops.UNMATCHED if item.get("secondCheck") == "unmatched"
+                    else item.get("reason") or item.get("processingError"))
             item.update(decision=None, verdict="REVIEW", undoRecords=None, reasonCode=code,
                         reasonMessage=reason_message(code, item.get("fieldAssignment")) if code else None)
             item.pop("settledPassAsks", None)   # an ordinary re-check, whose buttons they have
@@ -3114,8 +3117,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     item.update(prediction="표본 확인" if task == "classification" else None, confidence=None, score=None)
                 count = inspection_prediction(item, task) if task in SPATIAL_COLUMNS else None
                 blocked = bool(row["blocked"])
-                masked = (not sorting and reader and show_checks and checks.get(row["id"]) == "pending"
-                          and row["reviewer"] != reader)
+                masked = (not sorting and reader and show_checks and row["reviewer"] != reader
+                          and review_claims.withheld(checks.get(row["id"]), row["decision"]))
                 if masked:   # what the first person said, and that they did; the verdict of now is the same for all
                     item.update(reviewer=None, reviewedAt=None)
                     if item["decision"] == "OK":
@@ -3143,7 +3146,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                 hold_reason = (reason_message(reason) if blocked else
                                None if sorting else reason_message(
                                    pass_stops.UNMATCHED if checks.get(row["id"]) == "unmatched" else pass_stops.SECOND_PERSON
-                                   ) if unconfirmed else
+                                   ) if unconfirmed or unseen and checks.get(row["id"]) == "unmatched" else
                                stop["message"] if stop else None)
                 if row["model_issue"] and not blocked and item.get("decision"):
                     item["reason"] = reason_message("legacy_model_reviewed")

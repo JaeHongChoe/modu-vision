@@ -343,12 +343,25 @@ def unconfirmed_passes(db, state, run_id, photo_ids=None):
     return held | {row[0] for row in db.execute(f"select id from photos where decision='OK' and id in ({marks})", tuple(waiting))}
 
 
+def withheld(outcome, decision):
+    """Is what the first person said kept from whoever may decide second: a confirmation that waits, and a pass whose check
+    cannot be matched, which a person has to decide again (``decision_records.hidden_review`` says it of a record)?"""
+    return outcome == "pending" or outcome == "unmatched" and decision == "OK"
+
+
 def hidden_checks(db, state, run_id, reader, photo_ids=None):
-    """Pending confirmations by someone else. The caller holds the run snapshot."""
+    """The confirmations by someone else that are kept from ``reader`` (``withheld``). The caller holds the run snapshot."""
     if not reader or state.get("secondCheckBlind", True) is False:
         return set()
-    return {pid for pid, outcome in inspection_check_outcomes(
-        db, state, run_id, photo_ids, exclude_actor=reader) if outcome == "pending"}
+    found = dict(inspection_check_outcomes(db, state, run_id, photo_ids, exclude_actor=reader))
+    # Of a check that cannot be matched the history does not always say whose it is: the photo does.
+    from .inspection_counts import decided_columns
+
+    odd = [pid for pid, outcome in found.items() if outcome == "unmatched"] if decided_columns(db) else []
+    said = {row[0]: tuple(row)[1:] for row in db.execute(
+        "select id,decision,reviewer from main.photos where id in (select value from json_each(?))", (json.dumps(odd),))} if odd else {}
+    return {pid for pid, outcome in found.items() if withheld(outcome, said.get(pid, (None,))[0])
+            and (outcome == "pending" or said[pid][1] != reader)}
 
 
 def _ledger(db):

@@ -1265,8 +1265,28 @@ def hidden_review(row, state, reader):
         return check.get("state") == "pending" and check.get("first") != reader
     # The person whose decision waits is the one who made the decision that stands (``checked_entry``): after an
     # undo that is not the undo's author.
-    return bool(row.get("humanVerdict") and current_check(row, state) == "pending"
-                and checked_entry(row.get("overrideHistory") or []).get("actor") != reader)
+    if row.get("humanVerdict"):
+        said = checked_entry(row.get("overrideHistory") or [])
+        return (review_claims.withheld(current_check(row, state), row["humanVerdict"])
+                and (said.get("actor") if isinstance(said, dict) else None) != reader)
+    return _ended_unmatched(row, state, reader)
+
+
+NOT_MATCHED = (record_recovery.UNMATCHED, record_recovery.BEHIND)   # why a comparison ends a pass that it cannot match
+
+
+def _names(row, reasons):
+    return isinstance(row.get("reasons"), list) and any(reason in row["reasons"] for reason in reasons)
+
+
+def _ended_unmatched(row, state, reader):
+    """The same pass after a comparison found that it cannot be matched and ended it: the photo waits for a decision, and
+    the history beside it still says who passed it."""
+    if row.get("source") not in ("run", "watch") or not review_claims.checking(state) or not _names(row, NOT_MATCHED):
+        return False
+    said = next((entry for entry in reversed(row.get("overrideHistory") or [])
+                 if isinstance(entry, dict) and entry.get("decision") == "OK"), None)
+    return said is not None and said.get("actor") != reader
 
 
 def require_unmasked_document(project, state, reader):
@@ -1278,13 +1298,16 @@ def require_unmasked_document(project, state, reader):
     with connection(directory) as db:
         for (raw,) in db.execute("""select body from (select case when json_valid(body) then body end as body from mes.decisions)
                 where body is null or json_extract(body,'$.lineSecondCheck.state')='pending'
-                or (? and json_extract(body,'$.humanVerdict') is not null)""",
-                (review_claims.checking(state),)):
+                or (? and (json_extract(body,'$.humanVerdict') is not null or exists(
+                    select 1 from json_each(body,'$.reasons') where value in (?,?))))""",
+                (review_claims.checking(state), *NOT_MATCHED)):
             if raw is None:
                 raise ApiV2Error(403, "decision_unreadable", "읽을 수 없는 판정 기록이 있어 두 사람 확인을 기다리는 판정이 들어 "
                                  "있는지 확인할 수 없습니다. 보고서는 프로젝트 담당자에게 요청하십시오.")
-            if hidden_review(json.loads(raw), state, reader):
-                raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다.")
+            if hidden_review(row := json.loads(raw), state, reader):
+                # One that cannot be matched ends with a new decision, not with a second person's.
+                raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다." if row.get("source") == "api" or current_check(row, state) == "pending" else
+                                 "두 사람 확인을 대조할 수 없는 판정이 있습니다. 그 사진을 다시 판정한 뒤 조회하거나 프로젝트 담당자에게 요청하십시오.")
 
 
 # What a record keeps once somebody acted on it: it tells a possible second person what was said, or that something was.
@@ -1358,7 +1381,8 @@ def decision_response(request, project, rows, limit, format):
             entries = row.get("overrideHistory") or []
             row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
-                row.update(reasons=list(before), overrideHistory=[])
+                # That the record cannot be matched names nobody: the photo says it to everybody too.
+                row.update(reasons=row["reasons"] if _names(row, NOT_MATCHED) else list(before), overrideHistory=[])
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
             for key in SAID_FIRST:

@@ -133,6 +133,22 @@ describe('해석할 수 없는 항목이 있는 사진', () => {
     expect(buttons.filter((b) => b.includes(M.decideNg) || b.includes('되돌리기'))).toEqual([]);
   });
 
+  it('목록이 재검으로 보이는 동안 머리글이 남은 재검이 없다고 말하지 않는다', () => {
+    const heading = (row: InspectionRow) =>
+      /(남은 재검|확정할 재검)[^<]*?(없음( · 재검 \d+장)?|\d+장)/.exec(shown(row).text)?.[0];
+    for (const [, state] of STATES)
+      expect(heading(photo({ ...state, rejectOnly: true, undoRecords: null }))).toBe(
+        RF.remaining(1),
+      );
+    const said = { decision: 'REVIEW', recordedVerdict: 'OK', reviewer: 'a' } as const;
+    // 기록을 대조할 수 없는 합격은 다시 판정해야 끝난다.
+    expect(heading(photo({ ...said, settledPassAsks: true }))).toBe(RF.remaining(1));
+    // 두 번째 확인만 남은 합격은 이 사람이 할 일이 아니지만 목록에는 재검이다.
+    expect(heading(photo({ ...said, secondCheck: 'pending' }))).toBe('확정할 재검 없음 · 재검 1장');
+    for (const decision of ['OK', 'NG'])
+      expect(heading(photo({ decision, reviewer: 'a' }))).toBe('남은 재검 없음');
+  });
+
   it('다른 사진에는 전과 같이 합격과 되돌리기를 둔다', () => {
     const waits = shown(photo({}));
     expect(waits.buttons.some((b) => b.startsWith(M.decideOk))).toBe(true);

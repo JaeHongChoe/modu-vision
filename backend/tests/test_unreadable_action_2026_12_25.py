@@ -294,6 +294,169 @@ def test_one_definition_says_what_can_be_read():
     assert photo_history.action(None, 1) is None
 
 
+@pytest.mark.parametrize("seq", ["x", 1.5, True, None, -1, 2 ** 63, [1], {}])
+def test_an_order_number_that_is_none_cannot_be_read(seq):
+    said = dict(kind="decide", verdict="OK")
+    assert photo_history.action(json.dumps(dict(said, seq=seq)).encode(), 1) is None
+    for number in (0, 7, 2 ** 63 - 1):
+        assert photo_history.action(json.dumps(dict(said, seq=number)).encode(), 1) == dict(said, seq=number)
+    assert photo_history.action(json.dumps(said).encode(), 1) == said   # an earlier version wrote none
+
+
+# What a row can hold that says something else than the row: all can be read but the last.
+CONTENT = {
+    "decide without a verdict": dict(kind="decide", seq=1),
+    "decide with another verdict": dict(kind="decide", verdict="NG", seq=1),
+    "decide, the verdict no word": dict(kind="decide", verdict=5, seq=1),
+    "undo on the row of a decision": dict(kind="undo", target=1, seq=1),
+    "return on the row of a decision": dict(kind="return", reason="source_changed", seq=1),
+    "settle on the row of a decision": dict(kind="settle", verdict="OK", seq=1),
+    "disagree on the row of a decision": dict(kind="disagree", verdict="OK", via="second", seq=1),
+    "carried without a source": dict(kind="carried", seq=1),
+    "legacy without a state": dict(kind="legacy", seq=1),
+    "the order number no number": dict(kind="decide", verdict="OK", seq="x"),
+}
+
+
+def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewers, monkeypatch):
+    """Ten kinds side by side, and one photo without damage: after a full comparison none of the ten is a pass at any exit.
+    One order number that is no number held the index of the whole inspection back before."""
+    from backend.tests.test_crosscheck_verdict_second_2026_12_19 import png
+
+    api, _, base, project = reviewers
+    files = [("files", (f"{n}.png", png(dot=n), "image/png")) for n in range(1, len(CONTENT) + 2)]
+    run = base + "/inspections/" + api.post(base + "/models/model/inspections/upload", files=files).raise_for_status().json()["id"]
+    summary = terminal(api, run)
+    whole = len(files)
+    for pid in range(1, whole + 1):
+        decide(api, run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
+    for pid, said in enumerate(CONTENT.values(), 1):
+        set_action(project, run, pid, 1, json.dumps(said))
+    last = whole - 1
+    assert listed(api, run)[last]["decision"] == "REVIEW"   # at once, as every action nobody can read
+    case = exits.Case(reviewers, monkeypatch)
+    case.run = run
+    exits.compared_again(case)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        assert db.execute("select run from mes.unread_runs").fetchall() == []
+    rows, records = listed(api, run), ledger(api, base)
+    words = {pid: row["decision"] or row["verdict"] for pid, row in rows.items()}
+    rejected = [*CONTENT].index("decide with another verdict") + 1   # the action said so: the safe side
+    expected = {pid: "OK" if pid == whole else "NG" if pid == rejected else "REVIEW" for pid in rows}
+    assert words == expected, words
+    assert {pid: records[f"{run_id(run)}-{pid}"]["verdict"] for pid in rows} == {pid: exits.WORDS[word] for pid, word in expected.items()}
+    counts = api.get(run).raise_for_status().json()["counts"]
+    assert (counts.get("OK"), counts.get("NG"), counts.get("REVIEW")) == (1, 1, last - 1), counts
+    passes = lambda url, **query: api.get(url, params=query).raise_for_status().json()["items"]  # noqa: E731
+    assert [row["id"] for row in passes(run + "/photos", verdict="OK", current=True)] == [whole]
+    assert [row["decisionId"] for row in passes(base + "/decision-search", verdict="합격")] == [f"{run_id(run)}-{whole}"]
+    assert rows[last]["returnedFor"] == UNMATCHED
+
+
+# ------------------------------------------------------------------ the change mark of an inspection moves with its actions
+
+def started_again(case):
+    """An ordinary start. Returns the inspections that it read again."""
+    read, reread = [], carried._reread
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(carried, "_reread", lambda project, root, state: read.append(root.name) or reread(project, root, state))
+        carried._built.clear()
+        case.api.get(case.base + "/operations-status").raise_for_status()
+        assert carried.idle(30)
+    return read
+
+
+def marks(case):
+    """``(the mark of the inspection, the mark that the ledger noted)``."""
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        noted = db.execute("select mark from mes.carry_runs where run=?", (run_id(case.run),)).fetchone()[0]
+    return carried._mark(case.root), noted
+
+
+def as_an_earlier_version_left_it(case):
+    with inspection.connection(case.root) as db:
+        for event in ("insert", "update", "delete"):
+            db.execute(f"drop trigger mark_actions_{event}")
+        db.commit()
+
+
+def test_the_ledger_follows_the_mark_of_every_decision_the_product_records(reviewers, monkeypatch):
+    """The mark moves with the action inside the one transaction, and the ledger notes it there: a start reads nothing."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    seen = [marks(case)]
+    for act in (lambda: undo_photo(case.api, case, 1), lambda: decide(case.other, case.run, case.summary, 1, "NG", 2),
+                lambda: decide(case.api, case.run, case.summary, 1, "OK", 3, override=True, visibleMs=600)):
+        act().raise_for_status()
+        seen.append(marks(case))
+    assert all(now and now == noted for now, noted in seen) and len(set(seen)) == len(seen), seen
+    assert started_again(case) == []
+
+
+def test_an_action_changed_through_the_database_is_found_at_an_ordinary_start(reviewers, monkeypatch):
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    set_action(case.project, case.run, 1, 1, json.dumps(CONTENT["decide without a verdict"]), damage=False)
+    assert started_again(case) == [run_id(case.run)]
+    assert listed(case.api, case.run)[1]["decision"] is None and ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
+    assert started_again(case) == []
+
+
+def test_an_inspection_of_an_earlier_version_is_not_read_for_the_new_marks(reviewers, monkeypatch):
+    """It gets them with its next decision. Some of them without the others say that something else was at the file."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    as_an_earlier_version_left_it(case)
+    assert started_again(case) == []
+    undo_photo(case.api, case, 1).raise_for_status()
+    with inspection.connection(case.root) as db:
+        assert db.execute("select count(*) from sqlite_master where name like 'mark_actions_%'").fetchone()[0] == 3
+        assert started_again(case) == []
+        db.execute("drop trigger mark_actions_update")
+        db.commit()
+    assert started_again(case) == [run_id(case.run)] and started_again(case) == []
+
+
+def updated(case, _):
+    """The first start of a version with another index."""
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        db.execute("update mes.carry_index set version=?", (carried.VERSION - 1,))
+    assert started_again(case) == [run_id(case.run)]
+    return case
+
+
+def restored(case, folder):
+    """A backup of the damaged data, restored to a new folder and started there, with the commands of the product."""
+    from fastapi.testclient import TestClient
+
+    from backend.team_restore import backup, restore
+    from backend.team_server import make_app
+    from backend.tests.test_team_server import ORIGIN, login
+
+    home = store.v2_dir(case.project).parent
+    data = home.parents[1]
+    backup(data, folder / "backup.tar.gz")
+    restore(folder / "restored", folder / "backup.tar.gz")
+    carried._built.clear()
+    there = copy.copy(case)
+    there.api = TestClient(make_app(folder / "restored", data / "dist", ORIGIN), base_url=ORIGIN)
+    there.api.headers.update(login(there.api, "admin"))
+    there.project = dict(case.project, project_dir=str(folder / "restored" / home.relative_to(data)))
+    there.api.get(case.base + "/operations-status").raise_for_status()
+    assert carried.idle(30)
+    return there
+
+
+@pytest.mark.parametrize("read_again", [updated, restored])
+@pytest.mark.parametrize("body", ["{", json.dumps(CONTENT["decide without a verdict"])], ids=["unreadable", "readable"])
+def test_a_damaged_file_is_found_when_the_inspection_is_read_again_in_full(reviewers, monkeypatch, tmp_path_factory, body, read_again):
+    """The limit that the manual names (``limits.md``): damage of the file moves no mark, so an ordinary start leaves the
+    record as it is. An action nobody can read is a re-check in its inspection at once all the same."""
+    case = exits.Case(reviewers, monkeypatch).by_person()
+    set_action(case.project, case.run, 1, 1, body)
+    assert started_again(case) == [] and ledger(case.api, case.base)[case.id]["verdict"] == exits.PASS
+    assert listed(case.api, case.run)[1]["decision"] == ("REVIEW" if body == "{" else "OK")
+    case = read_again(case, tmp_path_factory.mktemp("elsewhere"))
+    assert listed(case.api, case.run)[1]["decision"] is None and ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
+
+
 def test_an_ordinary_history_has_no_action_that_cannot_be_read(reviewers, monkeypatch):
     """Every kind of act the routes store on a photo and on its regions is read."""
     case = exits.Case(reviewers, monkeypatch).by_person_with_region()

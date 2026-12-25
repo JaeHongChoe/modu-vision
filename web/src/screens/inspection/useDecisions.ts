@@ -6,7 +6,14 @@ import {
   type InspectionRow,
   type InspectionRun,
 } from '../../api';
-import { canOverride, canUndo, isCarried, isPending, rowVerdict } from '../../domain/inspection';
+import {
+  asksDecision,
+  canOverride,
+  canUndo,
+  isCarried,
+  isPending,
+  rowVerdict,
+} from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -187,7 +194,7 @@ export function useDecisions(
       const request = ++order.current;
       setLast(null);
       setClaimed((c) => new Set(c).add(row.id));
-      const wasPending = isPending(row);
+      const wasPending = asksDecision(row);
       if (wasPending) setInFlight((s) => new Set(s).add(row.id));
       // mutate()에 넘긴 콜백은 연달아 누르면 마지막 요청에서만 불린다(react-query v5). 빠르게 확정하는 동안
       // 앞선 확정의 기록·남은 수 정리가 빠지지 않도록 요청마다 끝나는 약속(promise)으로 받는다.
@@ -205,7 +212,7 @@ export function useDecisions(
         })
         .then(
           (recorded) => {
-            settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
+            settle(row.id, wasPending && !asksDecision(recorded) ? -1 : 0);
             // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
             const stored = storedAs(recorded, choice.decision);
             if (stored === 'disagreement')
@@ -247,7 +254,7 @@ export function useDecisions(
         },
         {
           onSuccess: (restored) => {
-            settle(row.id, isPending(restored) && !isPending(row) ? 1 : 0);
+            settle(row.id, asksDecision(restored) && !asksDecision(row) ? 1 : 0);
             release(row.id);
             setSaved((m) => {
               const next = new Map(m);

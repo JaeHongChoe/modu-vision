@@ -397,10 +397,14 @@ def test_a_photo_says_that_somebody_rejected_it_before_and_never_who(reviewers):
     assert all(set(row["rejectedBefore"] for row in (rows[pid],)) <= {True, False} for pid in rows)
 
 
-def set_action(project, run, pid, revision, body):
-    """What the inspection's file keeps beside one row of a photo's history, as no version of the program writes it."""
+def set_action(project, run, pid, revision, body, *, damage=True):
+    """What the inspection's file keeps beside one row of a photo's history, as no version of the program writes it. ``damage``:
+    of the file, which moves no change mark; otherwise the row is changed through the database, which moves it."""
     with inspection.connection(inspection.home(project) / run_id(run)) as db:
+        mark = db.execute("select mark from change_mark").fetchone()[0]
         assert db.execute("update decision_actions set body=? where pid=? and revision=?", (body, pid, revision)).rowcount == 1
+        if damage:
+            db.execute("update change_mark set mark=?", (mark,))
 
 
 def test_a_reject_counts_as_one_before_whatever_its_action_says(reviewers):  # noqa: F811

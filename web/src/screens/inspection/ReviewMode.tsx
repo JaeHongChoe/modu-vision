@@ -56,6 +56,7 @@ import { Readings } from '../reading/Readings';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
+  asksDecision,
   canDecide,
   canUndo,
   decisionWord,
@@ -272,7 +273,9 @@ export function ReviewMode({
   const otherClaim = !!row && otherClaims.has(row.id);
   const locked = otherClaim || !!more?.syncError;
   const lastLocked = !!last && (otherClaims.has(last.rowId) || !!more?.syncError);
-  const loadedRemaining = rows.filter((r) => isPending(r) && !claimed.has(r.id)).length;
+  // 목록이 재검으로 보이는 사진을 센다. 방금 확정한 사진은 목록을 다시 읽기 전이라도 서버가 돌려준 행으로 본다.
+  const current = rows.map((r) => latestRow(r, saved));
+  const loadedRemaining = current.filter((r) => asksDecision(r) && !claimed.has(r.id)).length;
   const hasMore = more?.hasMore ?? false;
   const position = reviewPosition(at, rows.length, hasMore, more?.total, prepended);
   // 아직 읽지 않은 쪽이 있으면 읽은 줄만 세면 적게 보이므로 서버가 센 재검 수를 쓴다
@@ -285,6 +288,14 @@ export function ReviewMode({
     inFlight,
     events,
   });
+  const rechecks =
+    hasMore || more?.includesPending === false
+      ? run.reviewCount
+      : current.filter(
+          (r) =>
+            (!claimed.has(r.id) || saved.has(r.id)) &&
+            rowVerdict(r, run.mode === 'sorting').tone === 'recheck',
+        ).length;
   const loadMore = more?.loadMore;
   // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)
   // 바로 읽는다. 빠르게 확정하면 기록 요청이 서버에 줄을 서므로, 끝에 가까워서야 읽으면 그 요청이 줄 뒤에서
@@ -727,7 +738,9 @@ export function ReviewMode({
         </div>
         <div className="row">
           {!check && !more?.syncError && (remaining > 0 || (!sorting && !inFlight && !undoing)) && (
-            <span className="review-remaining">{RF.remaining(remaining)}</span>
+            <span className="review-remaining">
+              {remaining === 0 && rechecks > 0 ? RF.decidedRechecks(rechecks) : RF.remaining(remaining)}
+            </span>
           )}
           {!check && inFlight > 0 && (
             <span className="small muted" role="status">
