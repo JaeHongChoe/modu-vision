@@ -248,9 +248,8 @@ class Stops:
     def _in_a_trial(self, photo, waiting):
         """A trial inspection hands nothing out, and nothing that changed since stops a pass there. What people say about the
         photo itself is asked all the same, as its record and the count of its inspection say it: a person's pass whose
-        second person is missing, or that a second person's answer holds, is a re-check there too."""
-        if self.unread:
-            return UNREADABLE
+        second person is missing, or that a second person's answer holds, is a re-check there too. Settings that are lost
+        hold it no more than its record (``reason``)."""
         return SECOND_PERSON if waiting else self._asked(lambda: _answered(self, photo)[1])
 
     def _first(self, given, to_line=False):
