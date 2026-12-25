@@ -140,9 +140,12 @@ describe('문장', () => {
     expect(prelabelEvidence(row, 15)).toBe('이 기준에서는 표시할 제안이 없습니다.');
     const chosen = { ...row, threshold: 0.3, pointingRecall: 13 / 15 };
     expect(prelabelEvidence(chosen, 15)).toBe('불량 15개 중 13개 위치를 찾았습니다.');
-    expect(prelabelEvidence(chosen)).toBe('불량 위치를 찾은 비율 86.67%');
+    expect(prelabelEvidence(chosen)).toBe('불량 위치를 찾은 비율 86.6%');
     expect(prelabelEvidence({ ...chosen, pointingRecall: 0.581 }, 15)).toBe(
       '불량 위치를 찾은 비율 58.1%',
+    );
+    expect(prelabelEvidence({ ...chosen, pointingRecall: 0.99996 })).toBe(
+      '불량 위치를 찾은 비율 99.9%',
     );
     expect(prelabelWorkload({ ...chosen, falsePerPhoto: 0.0002 })).toContain('평균 0.01개 미만');
     expect(
@@ -157,7 +160,7 @@ describe('문장', () => {
         medianProposals: 3,
         p90Proposals: 35,
       }),
-    ).toBe('불량 위치를 찾은 비율 58% · 사진당 제안 중앙값 3개, 상위 10% 사진 35개');
+    ).toBe('불량 위치를 찾은 비율 58.1% · 사진당 제안 중앙값 3개, 상위 10% 사진 35개');
   });
   it('같은 안내는 한 번만 표시하고 면적이 다른 큰 박스의 경고는 유지한다', () => {
     const repeated = { code: 'possible_missing_label' };

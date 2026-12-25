@@ -1,6 +1,8 @@
 import json
 import pytest
 from backend.engine import ocr_runtime as engine
+from backend.tests.photo_shown import look
+from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import server, create, png
 
 
@@ -98,6 +100,19 @@ def test_enhancement_can_crop_sparse_text():
     assert trimmed.min() < 30
 
 
+def test_reader_catalogue_distinguishes_installed_reader_and_training(server, monkeypatch, tmp_path, provision_ocr):
+    import sys
+
+    _, api = server
+    prefix = "/api/v2/projects/" + create(api, "문자 읽기", "text_reading")
+    for path, available in ((tmp_path / "missing", False), (tmp_path, False), (sys.executable, True)):
+        monkeypatch.setenv("MODU_OCR_TRAIN_PYTHON", str(path))
+        mobile, large = api.get(prefix + "/training/catalogue").json()["models"]
+        assert mobile["engineAvailable"] is True
+        assert mobile["trainable"] is available
+        assert large["trainable"] is False
+
+
 def test_reader_api(server, monkeypatch, tmp_path, provision_ocr):
     _, api = server
     monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
@@ -180,6 +195,7 @@ def test_reader_api(server, monkeypatch, tmp_path, provision_ocr):
     folders = tmp_path / "folders.json"
     folders.write_text(json.dumps({"input": {"camera": str(source)}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(folders))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(source))
     monkeypatch.setattr(engine, "recognize", lambda *args: ("A", [0.5]))
     submission = api.post(model + "/inspections/folder", json={"folder": "camera"})
     assert submission.status_code == 202, submission.text
@@ -395,7 +411,7 @@ def test_installed_reader_inspects_new_serials(server, tmp_path, monkeypatch):
         return output.getvalue()
 
     _, api = server
-    api.post("/api/v2/server/inspection-folders", json={"name": "일련번호", "input": str(folder)}).raise_for_status()
+    admin_client(api.app).post("/api/v2/server/inspection-folders", json={"name": "일련번호", "input": str(folder)}).raise_for_status()
     base = "/api/v2/projects/" + create(api, task="text_reading")
     api.post(base + "/imports", files={"files": ("reference.png", marking("SN-000000"))}).raise_for_status()
     reference, = api.get(base + "/photos").json()["items"]
@@ -417,4 +433,5 @@ def test_installed_reader_inspects_new_serials(server, tmp_path, monkeypatch):
     print(f"Serial exact match: {exact}/{len(rows)}")
     assert exact >= 10
     first = run + f"/photos/{rows[0]['id']}/decision"
+    look(api, run, rows[0]["id"])
     assert api.post(first, json={"decision": "OK"}).json()["decision"] == "OK"
