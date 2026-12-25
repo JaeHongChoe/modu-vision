@@ -7,11 +7,17 @@ carries its index as blocks along the top edge, and the publisher logs the monot
 made each frame. The collector reads the stream with the same ffmpeg program (FFmpeg's own
 H.264 and MJPEG decoders in libavcodec, LGPL) and delivers frames to the spool.
 
-For every delivered frame the test decodes the index and checks that the frame was made at
-or after the moment its part was armed: a frame from before arming would show the previous
-part. That is checked while the stream runs steadily, while the publisher stalls, while the
-network between collector and server is cut or reset, and while the RTSP server is killed
-and restarted.
+These tests assert two rules. Every delivered frame was made after its part was armed: an earlier one would show
+the previous part. And no part photographed by such a free-running camera is ever passed: the model here passes
+everything; the gateway's own code takes each delivered frame from the spool and must answer recheck with the
+reason `capture_unproven`. Both are checked while the stream runs steadily,
+while the publisher stalls, while the network between collector and server is cut or reset, and while the
+RTSP server is killed and restarted. The tests also check that parts are served again after each fault and
+that no frame is delivered for two parts.
+
+The delay of the stream changes from one connection to the next and can be longer than `settle` (RL16). The collector
+gives a frame to a part only when it can show for the present connection that the frame was made late enough
+(collector.Connection), so the first rule holds whatever the delay is. The delays are printed as information.
 
 The tests run when MODU_MEDIAMTX names the mediamtx program and MODU_FFMPEG an ffmpeg with
 the libopenh264 encoder.
@@ -33,7 +39,9 @@ from PIL import Image
 import pytest
 
 from collector import Collector, Spool
+from gateway import Inspector, Part, Refused, SpoolFrames
 from linesim import FaultProxy
+from modu_line import Decision
 from rtsp_publisher import read_stamp
 from sources import FfmpegSource
 
@@ -76,7 +84,7 @@ class RtspServer:
             "rtsp: true\nrtspTransports: [tcp]\nrtspEncryption: \"no\"\n"
             f"rtspAddress: 127.0.0.1:{self.port}\n"
             "rtmp: false\nhls: false\nwebrtc: false\nsrt: false\nmoq: false\n"
-            "paths:\n  cam:\n    source: publisher\n")
+            "paths:\n  cam:\n    source: publisher\n", encoding="utf-8")
 
     def start(self):
         log = (self.folder / "mediamtx.log").open("ab")
@@ -101,7 +109,7 @@ class Publisher:
     def made(self):
         times = {}
         try:
-            for line in self.log.read_text().splitlines():
+            for line in self.log.read_text(encoding="utf-8").splitlines():
                 index, at = line.split()
                 times[int(index)] = float(at)
         except FileNotFoundError:
@@ -165,35 +173,41 @@ class Background:
         self.loop.close()
 
 
+class PassingModel:
+    """The line server with a model that passes every photo. It ignores the reason the gateway sends."""
+
+    def __init__(self):
+        self.photo = None
+
+    def inspect_bytes(self, data, name, *, part_id=None, **_):
+        self.photo = data
+        return Decision("합격", ["OK"], [], "ab" * 16, part_id)
+
+
 class Line:
-    """Plays the gateway's side of the spool handshake and keeps what happened to every part."""
+    """Runs the gateway's own handshake, photo intake and answer for one part after another."""
 
     def __init__(self, folder):
-        self.folder = Path(folder) / "spool"
-        self.folder.mkdir()
-        self.spool = Spool(self.folder)
+        self.spool = Spool(Path(folder) / "spool")
+        self.model = PassingModel()
+        self.gateway = Inspector(self.model, SpoolFrames(self.spool.folder))
+        self.gateway.frames.startup()
         self.parts = []
         self.run_id = os.urandom(4).hex()
-        self._publish({"part": 0, "token": None})
-
-    def _publish(self, payload):
-        temporary = self.folder / ".armed.json.tmp"
-        temporary.write_text(json.dumps(payload))
-        os.replace(temporary, self.folder / "armed.json")
 
     def part(self, hold=2.5):
         seq = len(self.parts) + 1
-        token = f"{self.run_id}-{seq}-{seq}"
-        armed_at = time.monotonic()
-        self._publish({"part": seq, "token": token, "armedAt": armed_at, "deadlineAt": armed_at + hold})
-        frame = self.folder / f"{token}.jpg"
-        while time.monotonic() < armed_at + hold and not frame.exists():
-            time.sleep(.01)
-        self._publish({"part": 0, "token": None})
-        jpeg = frame.read_bytes() if frame.exists() else None
-        frame.unlink(missing_ok=True)
-        ambiguous = (self.folder / f"{token}.ambiguous").exists()
-        record = {"seq": seq, "armed_at": armed_at, "jpeg": jpeg, "ambiguous": ambiguous,
+        part = Part(seq, f"{self.run_id}-{seq}-{seq}", time.monotonic() + hold)
+        self.model.photo = decision = None
+        self.gateway.arm(part)
+        try:
+            decision = self.gateway(part)
+        except Refused:
+            pass  # no frame in time, or none that can be shown to be of this part: the gateway answers recheck
+        ambiguous = self.gateway.frames.ambiguous(part)
+        self.gateway.close(part)
+        jpeg = self.model.photo
+        record = {"seq": seq, "armed_at": part.armed_at, "jpeg": jpeg, "ambiguous": ambiguous, "decision": decision,
                   "index": index_of(jpeg) if jpeg else None, "closed_at": time.monotonic()}
         self.parts.append(record)
         return record
@@ -231,7 +245,8 @@ def start_collector(rig, url):
 
 
 def audit(line, publisher, source):
-    """Every delivered frame was made at or after its part was armed, and no frame went to two parts."""
+    """Every delivered frame was made at or after its part was armed, no part was passed, and no frame went to two
+    parts. The delays are measured, not asserted."""
     made = publisher.made()
     delivered = [p for p in line.parts if p["jpeg"] is not None]
     for part in delivered:
@@ -241,38 +256,58 @@ def audit(line, publisher, source):
             f"part {part['seq']}: frame {part['index']} was made {part['armed_at'] - made[part['index']]:.3f} s "
             "before the part was armed")
         assert not part["ambiguous"]
+        assert part["decision"].verdict == "재검", f"part {part['seq']} was passed on a free-running camera"
+        assert part["decision"].reasons == ["capture_unproven", "OK"]
     indices = [p["index"] for p in delivered]
     assert indices == sorted(set(indices)), "a frame was delivered for two parts or out of order"
     latency = [arrived - made[index] for arrived, index in source.seen if index in made]
     unreadable = sum(1 for _, index in source.seen if index is None)
-    # What taking the first frame to arrive `settle` after arming would have done: count the
-    # parts it would have given a frame made before the part was armed.
-    naive_wrong = 0
-    for part in line.parts:
-        first = next((index for arrived, index in source.seen
-                      if part["armed_at"] + SETTLE <= arrived <= part["closed_at"] and index in made), None)
-        if first is not None and made[first] < part["armed_at"]:
-            naive_wrong += 1
     return {"delivered": len(delivered), "parts": len(line.parts), "frames": len(source.seen),
             "unreadable": unreadable, "latency_p50": statistics.median(latency) if latency else None,
-            "latency_max": max(latency) if latency else None, "naive_wrong": naive_wrong}
+            "latency_max": max(latency) if latency else None}
 
 
 CODECS = ["h264", "mjpeg"]
 
 
 @pytest.mark.parametrize("rig", CODECS, indirect=True)
-def test_every_part_gets_a_frame_made_after_it_was_armed(rig):
+def test_steady_stream_serves_every_part_and_passes_none(rig):
     line, collector, source = start_collector(rig, rig["server"].url())
     for _ in range(30):
-        line.part()
+        line.part(hold=6)   # near the default deadline: opening an H.264 stream takes seconds, and every part waits as long
         time.sleep(.15)
     result = audit(line, rig["publisher"], source)
     print("rtsp steady", rig["codec"], result, collector.counts)
     assert result["delivered"] == 30
     assert result["unreadable"] == 0
-    # The settle time must cover the whole path from making a frame to receiving it.
-    assert result["latency_max"] < SETTLE
+
+
+@pytest.mark.parametrize("rig", CODECS, indirect=True)
+def test_stream_delay_is_recorded_for_several_connections(rig, record_property):
+    """Information only: the time from making a frame to its arrival, for each of three connections. It is
+    printed and stored in the test report. Nothing is asserted about its size."""
+    line, collector, source = start_collector(rig, rig["server"].url())
+    connections = []
+    for n in range(3):
+        if n:
+            reconnects = collector.counts["reconnects"]
+            source.close()   # the collector finds the stream gone and connects again
+            end = time.monotonic() + 20
+            while time.monotonic() < end and not (collector.counts["reconnects"] > reconnects and collector.camera == "up"
+                                                  and collector.frames_since_open >= FPS):
+                time.sleep(.02)
+            assert collector.counts["reconnects"] > reconnects and collector.frames_since_open >= FPS
+        first = len(source.seen)
+        end = time.monotonic() + 10
+        while time.monotonic() < end and len(source.seen) < first + 2 * FPS:
+            time.sleep(.02)
+        made = rig["publisher"].made()
+        delays = [arrived - made[index] for arrived, index in source.seen[first:] if index in made]
+        assert delays, "no frame arrived"
+        connections.append({"smallest": round(min(delays), 3), "median": round(statistics.median(delays), 3),
+                            "largest": round(max(delays), 3)})
+    record_property("stream_delay_seconds", json.dumps(connections))
+    print("rtsp stream delay", rig["codec"], connections)
 
 
 @pytest.mark.parametrize("rig", CODECS, indirect=True)
@@ -301,7 +336,15 @@ def test_network_cut_and_reset_between_camera_and_collector(rig):
     with Background() as loop:
         proxy = loop.run(FaultProxy(rig["server"].port).start())
         line, collector, source = start_collector(rig, rig["server"].url(proxy.port))
-        reconnects = collector.counts["reconnects"]
+        # A part that a slowly opened stream cannot serve in time has the collector open it again. The faults have to
+        # hit a connection that stays, else nothing on it can be late.
+        for _ in range(12):
+            reconnects = collector.counts["reconnects"]
+            line.part()
+            if line.part(hold=6)["jpeg"] is not None and collector.counts["reconnects"] == reconnects:
+                break
+        else:
+            pytest.fail("no connection stayed and served a part")
         # A short one-way hold (TCP keeps the frames and delivers them late, in a burst), longer
         # one-way and two-way partitions (the reader gives up and reconnects), and a reset.
         for fault, seconds in (("down", 1.0), ("down", 2.5), ("both", 2.5), ("reset", 0)):
@@ -314,17 +357,19 @@ def test_network_cut_and_reset_between_camera_and_collector(rig):
             healer.start()
             line.part(hold=seconds + 1.5)  # armed during the fault, still armed when it heals
             healer.join()
-            for _ in range(10):
-                line.part(hold=5)
+            # While a new connection cannot show the time of a photo, a part is answered at once: ten of them can be
+            # over before it can. So the return is bounded by the time ten parts may take, and every fault has to end in it.
+            healed, served = time.monotonic(), []
+            while len(served) < 10 or not all(served[-4:]):
+                assert time.monotonic() < healed + 50, f"no parts served again after {fault} {seconds}: {served}"
+                served.append(line.part(hold=5)["jpeg"] is not None)
                 time.sleep(.1)
+            print("rtsp back", rig["codec"], fault, seconds, len(served), round(time.monotonic() - healed, 1))
         loop.run(proxy.stop())
     result = audit(line, rig["publisher"], source)
     print("rtsp partition", rig["codec"], result, collector.counts)
     assert collector.counts["reconnects"] > reconnects
-    # The short hold really delivered frames late; arrival time alone would have handed an old
-    # frame to a newer part, the frame timestamps did not.
-    assert result["latency_max"] > .6
-    assert result["naive_wrong"] > 0
+    assert result["latency_max"] > .6  # the short hold really delivered frames late
     assert all(p["jpeg"] is not None for p in line.parts[-4:])
 
 

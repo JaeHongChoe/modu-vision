@@ -120,7 +120,7 @@ describe('zip 읽기', () => {
     ).toEqual({ revision: 3, masked: true, evaluated: true });
   });
 
-  it('정상 이름표가 바뀐 패키지는 평가를 보류하고 과거의 놓침을 지금의 수치로 읽지 않는다', () => {
+  it('양품 이름표가 바뀐 패키지는 평가를 보류하고 과거의 놓침을 지금의 수치로 읽지 않는다', () => {
     const approvalBlockedBy = 'inspection_region_normal_changed';
     const { region } = contractOf({
       inspectionRegion: { revision: 1, evaluated: false, approvalBlockedBy },
