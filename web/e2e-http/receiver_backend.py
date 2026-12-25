@@ -33,6 +33,17 @@ def plan_every_candidate():
         not (plan and project["name"].endswith("(여러 후보)")) and ask(request, project, state, plan))
 
 
+def keep_unlearned_detectors():
+    """A detector trained from nothing learns nothing in the time a test has. global-setup.ts leaves the check of the
+    finished training out for detection; this leaves out the same check where candidates are compared. Whether there are
+    several depends on the split, which follows the random ids of the photos. Only the score of a detector says whether
+    its places suffice."""
+    from backend.api.v2 import search_jobs
+
+    ask = search_jobs.learned_nothing
+    search_jobs.learned_nothing = lambda metrics: "sufficientLocalization" not in metrics and ask(metrics)
+
+
 def allow_receiver(url):
     original = webhook_transport.destination
     webhook_transport.destination = lambda target: (
@@ -64,6 +75,7 @@ if __name__ == "__main__":
 
         allow_saved_model()
         plan_every_candidate()
+        keep_unlearned_detectors()
         root = Path(os.environ["MV_RECEIVER_DIR"])
         cert, key = root / "receiver.crt", root / "receiver.key"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",

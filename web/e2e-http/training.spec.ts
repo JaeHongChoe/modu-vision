@@ -58,7 +58,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   // 기본 버튼으로 첫 모델 (정상/불량)
   await page.goto('/');
   await page.locator('.taskcard').getByText('양품/불량 분류', { exact: true }).click();
-  await page.getByLabel('프로젝트 이름').fill('e2e 고급 학습');
+  await page.getByLabel('프로젝트 이름').fill('e2e 고급 학습 (여러 후보)');
   await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   const projectId = /\/p\/([^/]+)\//.exec(page.url())?.[1] as string;

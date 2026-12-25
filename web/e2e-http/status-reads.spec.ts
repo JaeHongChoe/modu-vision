@@ -33,7 +33,7 @@ test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회
   page,
 }) => {
   test.setTimeout(900_000);
-  const id = await classification('장치 대기 확인');
+  const id = await classification('장치 대기 확인 (여러 후보)');
   await page.goto(`/p/${id}/train`);
   await pickStrength(page, '빠르게');
   let mode = 'wait';
@@ -373,7 +373,7 @@ test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 �
     if (request.method() === 'POST' && /\/training(\/search)?$/.test(request.url()))
       starts.push(request.url());
   });
-  await expect(page.getByRole('button', { name: /새 학습 시작 \(보통\)/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^새 학습 시작/ })).toBeEnabled();
   await page.getByRole('button', { name: '후보 시험 설정 확인' }).click();
   await expect(page).toHaveURL(/\/train\/advanced\/search$/);
   await expect(main.getByRole('heading', { name: '후보 시험을 중지했습니다' })).toBeVisible();
@@ -386,7 +386,7 @@ test('종류 분류 후보를 자동으로 고르면 오분류와 검증 사진 
   page,
 }) => {
   test.setTimeout(420_000);
-  const id = await classification('종류 분류 후보 선택');
+  const id = await classification('종류 분류 후보 선택 (여러 후보)');
   await api(`/projects/${id}`, { normalLabel: null }, 'PATCH');
   const train = `/p/${id}/train`;
   await page.goto(train);

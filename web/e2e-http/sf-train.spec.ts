@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import type { ModelList } from '../src/api/training';
 import type { MeasuredTimes, ModelTimingStatus } from '../src/api/trainingInsight';
-import { writeFolder } from './images';
+import { colourImage, writeFolder } from './images';
 import { confirmScratchStart } from './site-helpers';
 
 /**
@@ -49,20 +49,22 @@ async function project(page: Page, name: string, seed: number) {
   const id = /\/p\/([^/]+)\//.exec(page.url())?.[1] as string;
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '폴더 선택' }).click();
-  await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량'], false, seed));
-  await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  await (
+    await chooser
+  ).setFiles(writeFolder(work, 160, ['정상', '불량'], false, seed, colourImage));
+  await expect(page.getByText(/사진 320장을 가져왔습니다/)).toBeVisible({ timeout: 120_000 });
   await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
   return id;
 }
 
-/** 사전 학습 파일 없이도 서버의 CPU로 학습하는 모델. 1회차만 학습한다. */
+/** 사전 학습 파일 없이도 서버의 CPU로 학습하는 모델. 배운 것이 없으면 모델이 남지 않으므로 5회차를 학습한다. */
 const card = (page: Page) => page.locator('.model-card[title*="efficientnet_b0"]');
 async function trainOnce(page: Page) {
   const main = page.locator('#main');
   await confirmScratchStart(page);
   await card(page).click();
   await main.getByText('학습 설정 바꾸기').click();
-  await main.getByLabel('최대 회차').fill('1');
+  await main.getByLabel('최대 회차').fill('5');
   await main.getByLabel('입력 크기', { exact: true }).selectOption('128');
   await main.getByLabel('한 번에 보는 사진 수').fill('4');
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
