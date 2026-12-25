@@ -2,6 +2,7 @@ import { JudgeError } from './JudgeError';
 import { useResultModel } from './useResultModel';
 import { permission } from '../../messages.access';
 import { denseReading } from '../../domain/denseReading';
+import { heldReason } from '../../domain/heldReason';
 import { DenseReadingView } from './DenseReading';
 import { weak as W } from '../../messages.weak';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -1086,6 +1087,7 @@ function JudgeResultView({
             {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
           </p>
         )}
+        {heldReason(p.reason) && <p className="small">{heldReason(p.reason)}</p>}
         <JudgmentNotice judged={result} project={project} blocked={blocked} />
       </div>
       <JudgmentPhoto

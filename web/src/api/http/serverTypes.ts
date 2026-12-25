@@ -220,7 +220,9 @@ export interface ServerEvaluation {
 }
 
 export interface ServerJudgment {
+  /** 모델은 합격으로 보았으나 자동 합격이 보류된 사진 */
   heldModelGood?: boolean;
+  reason?: string | null;
   modelId: string;
   name: string;
   prediction: string;
@@ -316,6 +318,7 @@ export interface DetectionJudgment {
   height: number;
   boxes: EvaluationBox[];
   verdict: 'OK' | 'NG' | 'REVIEW';
+  heldModelGood?: boolean;
   reason?: string | null;
   truncated?: boolean;
   /** 회전 박스 모델만 */

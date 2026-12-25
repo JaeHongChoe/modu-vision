@@ -647,6 +647,79 @@ def resume_inspections(app, request, project):
             unstarted.inspection_unreadable(project, root.name, exc)
 
 
+def hold_pass(result, project, recipe, state, field_config):
+    """Hold a photo that the model finds good where ``state`` allows this model no automatic pass, and say why.
+
+    Every inspected photo and the single photo (``judge_single``) are asked here, so that they give one answer."""
+    from . import field_evidence
+    if result.get("verdict") != "OK":
+        return
+    model_id = recipe["modelId"]
+    reentry = designation.reentry_at(state, model_id)
+    if (field_config or reentry is not None) and not result.get("fieldAssignment"):
+        result.update(verdict="REVIEW", reason=field_evidence.REENTRY_REASON if reentry is not None else "pass_candidate_held")
+    elif recipe.get("trial"):
+        result.update(verdict="REVIEW", reason="trial_run")
+    elif state.get("activeModelId") and state["activeModelId"] != model_id:
+        result.update(verdict="REVIEW", reason="model_not_designated")
+    else:
+        criterion = designation.pass_criterion(state, model_id, designation.stored_pass_facts(project, state, model_id))
+        result["passCriterion"] = criterion
+        if criterion["rule"] == "held":
+            result.update(verdict="REVIEW", reason="pass_candidate_held", heldModelGood=True)
+        elif inspection_region.run_held(project, recipe, state):
+            result.update(verdict="REVIEW", reason=inspection_region.CHANGED_REASON, heldModelGood=True)
+
+
+def hold_for_drift(result, inherited_pass=False):
+    from . import field_evidence
+    if not failed(result) and (inherited_pass or result.get("verdict") == "OK" or result.get("reason") == "pass_candidate_held"):
+        result.update(verdict="REVIEW", reason=field_evidence.DRIFT_HOLD,
+                      heldModelGood=bool(result.get("heldModelGood") or result.get("verdict") == "OK"))
+
+
+def explain_hold(result, recipe):
+    # Some engines return only the raw and held verdicts. Resolve the hold before
+    # choosing the review reason so the row and the run's held count agree.
+    result["heldModelGood"] = held_model_good(result, recipe)
+    if result.get("verdict") == "REVIEW" and not result.get("reason") and not failed(result):
+        # Every photo sent to a person carries its own reason.
+        result["reason"] = "pass_candidate_held" if result.get("heldModelGood") else "low_confidence"
+    if "failThreshold" in result:
+        result["reason"] = anomaly.review_reason(result)
+
+
+def judge_single(project, model_id, result, received_at):
+    """Answer a photo that nobody keeps as an inspection started now would: never a pass where that one holds it, and with
+    its reason. It draws no sample, records nothing and asks for no person's word on the same photo."""
+    from . import drift_watch, field_evidence
+    if failed(result) or result.get("verdict") not in ("OK", "REVIEW"):
+        return result
+    if designation.HISTORY not in store.metadata(project)[0]:
+        designation.migrate(project)
+    recipe = freeze_policy(project, model_id)
+    state = store.metadata(project)[0]  # after the evaluation was read: a hold placed meanwhile counts
+    recipe["trial"] = model_id != model_kind.active_model(project, dict(state, jobs={model_id: store.job_entry(project, model_id)}))
+    drift_held = drift_watch.overlaps(state, model_id, received_at)
+    policy = recipe["policy"] or {}
+    config = None if recipe["trial"] else policy.get("fieldConfig")
+    if config and field_evidence.score_valid(result, recipe):
+        assignment = field_evidence.undrawn(project, config, state, field_evidence.would_pass(result, recipe), drift_held)
+        result.update(field_evidence.route(result["verdict"], assignment) or {}, fieldAssignment=assignment)
+    hold_pass(result, project, recipe, state, config)
+    if state.get("normalLabelRequired"):
+        result.update(verdict="REVIEW", reason="normal_label_required", heldModelGood=False)
+    if drift_held:
+        hold_for_drift(result)
+    pass_invariant.enforce(result, project["task"])
+    if result["verdict"] == "OK" and policy.get("automaticPassSuspended") is not False:
+        result.update(verdict="REVIEW", reason="pass_candidate_held", heldModelGood=True)  # as the line does
+    explain_hold(result, recipe)
+    for name in ("fieldAssignment", "passCriterion"):
+        result.pop(name, None)
+    return result
+
+
 def work(request, project, root):
     jid = root.name
     owner = None
@@ -812,7 +885,6 @@ def work(request, project, root):
                         datetime.fromisoformat(recipe["createdAt"]).timestamp() if recipe.get("createdAt") else 0.)
                     result["receivedAt"] = received_at
                     drift_held = drift_watch.overlaps(current_state, recipe["modelId"], received_at)
-                    reentry = designation.reentry_at(current_state, recipe["modelId"])
                     crossed = not recipe.get("trial") and crossed_designation(current_state, recipe)
                     role_changed = crossed_normal_role(current_state, recipe)
                     missing_label = current_state.get("normalLabelRequired") or recipe["policyState"].get("normalLabelRequired")
@@ -851,23 +923,7 @@ def work(request, project, root):
                     if not recipe.get("trial"):
                         # Automatic rejection held for this model (calibration.py): the reject goes to a person.
                         calibration.hold_reject(result, db, current_state, recipe["modelId"])
-                    if (field_config or reentry is not None) and not result.get("fieldAssignment") and result.get("verdict") == "OK":
-                        result.update(verdict="REVIEW", reason=field_evidence.REENTRY_REASON if reentry is not None else "pass_candidate_held")
-                    if (current_state.get("activeModelId") and current_state["activeModelId"] != recipe["modelId"]
-                            and not recipe.get("trial") and result.get("verdict") == "OK"):
-                        result.update(verdict="REVIEW", reason="model_not_designated")
-                    if result.get("verdict") == "OK" and not recipe.get("trial"):
-                        criterion = designation.pass_criterion(
-                            current_state, recipe["modelId"],
-                            designation.stored_pass_facts(project, current_state, recipe["modelId"]),
-                        )
-                        result["passCriterion"] = criterion
-                        if criterion["rule"] == "held":
-                            result.update(verdict="REVIEW", reason="pass_candidate_held", heldModelGood=True)
-                        elif inspection_region.run_held(project, recipe, current_state):
-                            result.update(verdict="REVIEW", reason=inspection_region.CHANGED_REASON, heldModelGood=True)
-                    if recipe.get("trial") and result.get("verdict") == "OK":
-                        result.update(verdict="REVIEW", reason="trial_run")
+                    hold_pass(result, project, recipe, current_state, field_config)
                     if missing_label:
                         if not failed(result):
                             result.update(verdict="REVIEW", reason="normal_label_required", heldModelGood=False)
@@ -888,10 +944,7 @@ def work(request, project, root):
                         inherited_pass = decided and word["kind"] == "carry" and word["decision"] == "OK"
                         if inherited_pass:
                             prior = decided = None
-                        if not failed(result) and (inherited_pass or result.get("verdict") == "OK"
-                                                   or result.get("reason") == "pass_candidate_held"):
-                            result.update(verdict="REVIEW", reason=field_evidence.DRIFT_HOLD,
-                                          heldModelGood=bool(result.get("heldModelGood") or result.get("verdict") == "OK"))
+                        hold_for_drift(result, inherited_pass)
                     if prior:
                         # Holds and reviewed regions follow the earlier inspection. A deletion after the
                         # initial history read still invalidates what it would have passed on.
@@ -913,14 +966,7 @@ def work(request, project, root):
                             details.get("needsReview") or details.get("sourceRun"))
                     if details:
                         carry.write(db, row["id"], details)
-                    # Some engines return only the raw and held verdicts. Resolve the hold before
-                    # choosing the review reason so the row and the run's held count agree.
-                    result["heldModelGood"] = held_model_good(result, recipe)
-                    if result.get("verdict") == "REVIEW" and not result.get("reason") and not failed(result):
-                        # Every photo sent to a person carries its own reason.
-                        result["reason"] = "pass_candidate_held" if result.get("heldModelGood") else "low_confidence"
-                    if "failThreshold" in result:
-                        result["reason"] = anomaly.review_reason(result)
+                    explain_hold(result, recipe)
                     result["defectScore"] = defect_score(result, recipe)
                     if details and details.get("sourceRun"):
                         # A carried decision adds no review work to the hold.

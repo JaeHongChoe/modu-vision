@@ -64,44 +64,59 @@ class Site:
 
     def doors(self):
         """What each door says of a photo that the network calls good."""
-        api, model, names = self.api, f"{self.base}/models/{MODEL}", dict(재검="REVIEW", 합격="OK", 불합격="NG")
+        return {door: verdict for door, (verdict, _) in self.answers().items()}
 
-        def counted(run):
-            told, = terminal(api, f"{self.base}/inspections/{run.raise_for_status().json()['id']}")["counts"].items()
-            return told[0]
+    def answers(self):
+        """The verdict and the reason of each door, or the refusal of a door that takes no photo for this model."""
+        api, model, names = self.api, f"{self.base}/models/{MODEL}", dict(재검="REVIEW", 합격="OK", 불합격="NG")
+        refusal = lambda sent: ("refused", sent.json()["code"])  # noqa: E731
+
+        def told(run):
+            row, = api.get(run + "/photos").raise_for_status().json()["items"]
+            return row["verdict"], row.get("reason")
+
+        def finished(sent):
+            run = f"{self.base}/inspections/{sent.raise_for_status().json()['id']}"
+            terminal(api, run)
+            return told(run)
 
         def folder():
             path = self.inbox / "folder.png"
             path.write_bytes(self.picture())
             try:
-                return counted(api.post(model + "/inspections/folder", json=dict(folder="cam")))
+                return finished(api.post(model + "/inspections/folder", json=dict(folder="cam")))
             finally:
                 path.unlink()
 
         def live():
-            sent = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1)).raise_for_status()
-            run, path = f"{self.base}/inspections/{sent.json()['id']}", self.inbox / "live.png"
+            sent = api.post(model + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+            if sent.status_code == 409:
+                return refusal(sent)
+            run, path = f"{self.base}/inspections/{sent.raise_for_status().json()['id']}", self.inbox / "live.png"
             path.write_bytes(self.picture())
             until(lambda: api.get(run).json().get("processed") == 1, 60)
-            told, = api.get(run).json()["counts"]
+            answer = told(run)
             api.post(run + "/cancel")
             until(lambda: not inspection._workers, 60)
             path.unlink()
-            return told
+            return answer
 
         key = api.post(self.base + "/inference-keys", json=dict(name="라인")).raise_for_status().json()["key"]
 
         def line(address):
             sent = api.line().post(f"{self.base}/models/{address}/infer", files=dict(file=("part.png", self.picture(), "image/png")),
                                    headers=dict(Authorization="Bearer " + key))
-            return names[sent.raise_for_status().json()["verdict"]]
+            if sent.status_code == 409:
+                return refusal(sent)
+            answer = sent.raise_for_status().json()
+            return names[answer["verdict"]], answer["reasons"][0]
 
         def single():
             sent = api.post(model + "/predict", files=dict(file=("part.png", self.picture(), "image/png")))
-            told = sent.raise_for_status().json()
-            return "REVIEW" if told.get("automaticPassSuspended") and told["verdict"] == "OK" else told["verdict"]
+            answer = sent.raise_for_status().json()
+            return answer["verdict"], answer.get("reason")
 
-        upload = counted(api.post(model + "/inspections/upload", files=[("files", ("part.png", self.picture(), "image/png"))]))
+        upload = finished(api.post(model + "/inspections/upload", files=[("files", ("part.png", self.picture(), "image/png"))]))
         return dict(zip(DOORS, (upload, folder(), live(), line("operating"), line(MODEL), single())))
 
 

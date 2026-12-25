@@ -25,6 +25,7 @@ import { Card } from '../../components/Card';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
 import { ResultHero } from '../../components/ResultHero';
+import { heldReason } from '../../domain/heldReason';
 import { percent, readerResultPath } from '../../domain/reading';
 import { heroes } from '../../messages.review';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
@@ -267,7 +268,14 @@ function ReadPhoto({
             <VerdictWord verdict={result.verdict} />
           </div>
           {url && <img className="read-preview" src={result.originalUrl || url} alt={name} />}
-          {result.reason && <p className="small">{R.reasons[result.reason] ?? R.reasonUnknown}</p>}
+          {result.reason && (
+            <p className="small">
+              {R.reasons[result.reason] ??
+                (result.heldModelGood
+                  ? [R.held, heldReason(result.reason)].filter(Boolean).join(' ')
+                  : R.reasonUnknown)}
+            </p>
+          )}
           <Readings readings={result.readings} thresholds={rec.regions.map((r) => r.threshold)} />
         </div>
       )}

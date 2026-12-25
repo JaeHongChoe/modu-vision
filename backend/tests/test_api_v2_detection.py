@@ -106,7 +106,7 @@ def test_cpu_journey(daemon, tmp_path):
     if judged["boxes"]:
         assert judged["verdict"] in ("NG", "REVIEW"), judged
     else:
-        assert (judged["verdict"], judged["reason"]) == ("REVIEW", "unverified_empty_detection"), judged
+        assert (judged["verdict"], judged["reason"]) == ("REVIEW", "pass_candidate_held"), judged
     from backend.tests.inspection_checks import verify_inspection_package
     verify_inspection_package(api,base,job["modelId"], tmp_path, judged,files[0][1][1])
     job = api.post(base + "/training", json={"speed": "precise", "confirmations": ["pretrained_required"]}).json()

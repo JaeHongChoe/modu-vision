@@ -3078,7 +3078,6 @@ def _model_results(request, project, model_id):
 @router.post("/projects/{project_id}/models/{model_id}/predict", responses=output.json_response(output.PredictionResponse), openapi_extra=policy('upload', upload='file'))
 async def predict(project_id: str, model_id: str, request: Request, explain: bool = False):
     """Multipart with one image in ``file``."""
-    from . import drift_watch
     received_at = time.time()
     project = _project(request)
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
@@ -3109,9 +3108,9 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
                 result.setdefault(key, value)
         except (OSError, ValueError, SyntaxError):
             logging.getLogger(__name__).exception("Prediction preview unavailable")
-    if result.get("verdict") == "OK" and drift_watch.overlaps(
-            (await run_in_threadpool(store.metadata, project))[0], model_id, received_at):
-        result.update(verdict="REVIEW", reason="drift_hold", heldModelGood=True)
+    if project["task"] != "image_enhancement":
+        from . import inspection
+        result = await run_in_threadpool(inspection.judge_single, project, model_id, result, received_at)
     return dict(result, processingMs=round((time.monotonic() - started) * 1000, 2))
 
 

@@ -151,12 +151,10 @@ def test_reader_api(server, monkeypatch, tmp_path, provision_ocr):
     assert api.put(transcript, json={"texts": ["B"], "revision": 0}).status_code == 409
     assert api.get(transcript).json()["accepted"] == ["A"]
     assert api.get(model + "/results").json()["threshold"] == 0.50
-    assert (
-        api.post(model + "/predict", files={"file": ("lot.png", png())}).json()[
-            "verdict"
-        ]
-        == "OK"
-    )
+    # The reading matches the rule. An inspection passes no photo of a reader by itself, so this door does not either.
+    read = api.post(model + "/predict", files={"file": ("lot.png", png())}).json()
+    assert [row["verdict"] for row in read["readings"]] == ["OK"]
+    assert (read["verdict"], read["reason"], read["heldModelGood"]) == ("REVIEW", "pass_candidate_held", True)
     assert (
         api.post(model + "/predict", files={"file": ("bad.jpg", b"broken")}).json()[
             "verdict"

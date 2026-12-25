@@ -553,6 +553,17 @@ def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, ph
                 **({"sampled": sampled} if sampled is not None else {}))
 
 
+def undrawn(project, config, state, would_pass, drift_held=False):
+    """What ``assign`` finds for a photo that nobody keeps: the gate now, without a sample, a bundle or a record."""
+    from . import decision_records, store
+    config = current_controls(config, state, enforce_designation=True)
+    config["driftHeld"] = drift_held or config["driftHeld"]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        gate = permission(config, read(db, config["key"]))
+    return dict(stream="unsampled", suspended=gate["reviewAllNormal"], reason=gate["reason"], wouldPass=would_pass,
+                passAuthority=authority(gate))
+
+
 def reject_sampled(key, digest, percent):
     """Whether a reject of this photo, made while automatic pass is held, is sampled for a person.
 

@@ -39,6 +39,7 @@ import {
   type AnomalyGroup,
   type ThresholdRange,
 } from '../../domain/anomaly';
+import { heldReason } from '../../domain/heldReason';
 import { TASKS } from '../../domain/tasks';
 import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
@@ -1003,9 +1004,8 @@ function AnomalyJudge({ project, fmt }: { project: Project; fmt: (n: number) => 
               prediction.score !== null &&
               prediction.threshold !== null &&
               prediction.score < (prediction.passThreshold ?? prediction.threshold) &&
-              prediction.reason &&
-              prediction.reason !== 'model_evidence_unavailable' && (
-                <p className="small muted">{M.reasons[prediction.reason]}</p>
+              heldReason(prediction.reason) && (
+                <p className="small muted">{heldReason(prediction.reason)}</p>
               )}
             {prediction.autoOkOverride && (
               <p className="small muted">

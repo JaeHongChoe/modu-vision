@@ -6,6 +6,7 @@ import type { CorrectionTarget } from '../generated';
 import { result, server as M } from '../../messages';
 import { trainingState as S } from '../../messages.trainingState';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
+import { heldReason } from '../../domain/heldReason';
 import { confidencePercent } from '../../domain/num';
 import { roundFraction } from '../../domain/progress';
 import { modelInputBlocked, setupTask } from '../../domain/tasks';
@@ -625,7 +626,13 @@ export function judgmentFromServer(
       verdict: M.judgeVerdictReview,
       tone: 'recheck',
       confidence,
-      reason: `${base} ${j.heldModelGood ? M.judgeHeld : M.judgeReview}`,
+      reason: [
+        base,
+        j.heldModelGood ? M.judgeHeld : null,
+        heldReason(j.reason) || (j.heldModelGood ? null : M.judgeReview),
+      ]
+        .filter(Boolean)
+        .join(' '),
       seconds,
     };
   const text = j.verdict === 'OK' ? M.judgeVerdictOk : M.judgeVerdictBad;

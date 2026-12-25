@@ -61,6 +61,7 @@ import type {
   SegmentationReadiness,
   SegmentationResults,
 } from '../segmentation';
+import { heldReason } from '../../domain/heldReason';
 import { readPackage } from '../../domain/zip';
 import { SAMPLE_PROJECT_NAME } from '../../messages.home';
 import { evidence } from '../../messages.evidence';
@@ -1627,7 +1628,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           ...measurement,
           verdict: A.verdict[j.verdict],
           tone: j.verdict === 'OK' ? 'ok' : j.verdict === 'NG' ? 'bad' : 'recheck',
-          reason: j.reason ? (P.reasons[j.reason] ?? '') : '',
+          reason: j.reason ? (P.reasons[j.reason] ?? heldReason(j.reason)) : '',
         };
       if ('overlayUrl' in j)
         return {

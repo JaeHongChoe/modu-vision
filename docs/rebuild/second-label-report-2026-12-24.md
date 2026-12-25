@@ -1271,3 +1271,170 @@ The 20 repeats of `label-names` and the examiner's nine `test_verdict_names` ran
 - The points of sections 16, 19 and 20 stand.
 
 **Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.
+
+## 22. After the examination of 148fd4f4f: R305, R264, S4 of a detector, the line's cost, and the small points
+
+Eight commits on 148fd4f4f and this report. Two are for R305, one each for R264, the page of the detector, the case of the line request and the small points; the last two complete fixtures. The code head is 1636dcc78. Nothing was merged. The keeping of the answer for R306 (a) is in the commit of R264, because it is a part of the new file; the commit of the line holds its case.
+
+### R305. A deleted label keeps its names
+
+**Choice.** The rename to the last name of a deleted label is taken, and the names are kept apart. A refusal of that step alone would not protect a project whose log already holds it, and the log of an earlier version may. Where a stored result, a settled miss or another record still knows the name, the rename is refused as before (409 `label_name_used`). `label_names.history` returns the deleted label with all its earlier names, also after another label took its last one. The last step of the chain is therefore 409.
+
+*A consequence:* the earlier names of such a deleted label can no longer be taken by any label. The answer names no way out except another name.
+
+| Case (`test_names_of_deleted_labels_2026_12_25.py`, 10 cases) | 148fd4f4f | Now |
+| --- | --- | --- |
+| the examiner's chain; the same with the storage forms exchanged; by way of two names | last rename 200, criterion met, 합격 at six doors | 409, criterion held, 재검 at six doors |
+| an evaluation made while the twin was called "x", then the chain | its answers for "x" read as the good label's | they stay answers of the deleted label; criterion held, six doors 재검 |
+| seed 34 of the examiner's 50 sequences (`test_label_twins_2026_12_25.py`) | fails | passes |
+
+**Random sequences.** Deletion followed by reuse of the name is a step of them now. Of my 24 sequences 5 meet it (seeds 2, 5, 6, 21 and 23); with the rules of 148fd4f4f seeds 5 and 23 fail.
+
+**Can the good label be changed to another label after an evaluation?** Yes, by one route: `PATCH /projects/{id}` with `normalLabel` (the settings of the project use it). It refuses with 422 `ambiguous_label` while two labels look alike, and with 409 `good_label_waiting` while a miss is not settled. After both are cleared it answers 200, and the stored answers do not become good answers: in the case the criterion stays held with its two misses, and the six doors give 불합격, because the network still answers with the old name. One case covers all of it.
+
+### R264. One checked reading of a stored result
+
+New file `backend/api/v2/stored_results.py`. It describes the form of every field that a reader takes, once, and it asks `result_agreement` whether the parts agree. The readers take what it returns:
+
+| Call | Gives |
+| --- | --- |
+| `unread` | which kinds of result of a model have a damaged part |
+| `row` | the row of the job without the damaged parts |
+| `file`, `described` | one result file, or the file that describes the model; `Unread` (409 `results_unreadable`) if it is damaged |
+| `detector` | the evaluation of a detector at a cut-off |
+| `summary`, `latest`, `comparison` | the parts that single readers need |
+
+The catch lists of the readers are gone, and the wrapper `_named_when_unread` too. `or_unknown` catches `Unread` and nothing else, so a fault of the code is a 500 again and not "unreadable". `missed_evidence.ODD` is still there for other things than results: the rows of the record of missed defects and of the label requests in the database, and a job whose whole row is no object.
+
+**The larger surveys found faults that the first ones did not.** With 8 damages for each kind of task everything passed. With 60 an empty `{}` failed, with 100 two more places: a later evaluation without `metrics`, and the forecast of a detector whose frozen list or policy is damaged. Each has a case of its own now.
+
+| Case (`test_one_checked_reading_2026_12_25.py`, 146 cases) | 148fd4f4f, by the examiner | Now |
+| --- | --- | --- |
+| `validationScores` with a row that is no triple | `GET /home` 500 | 200, "unknown" |
+| `split` of another form, frozen or in the file, four kinds of task | `GET /home` or the whole list of models 500 | 200, the whole model keeps its numbers |
+| 23 kinds in the file of a detector; `frozenResults: null` | result, forecast and chart 500 or 502 | 200, or 409 with a sentence |
+| later evaluations: a number, null, `[5]`, `[5, a whole one]`, damaged `metrics`, none | missed photos 500 | 200; the whole one can be opened; 404 where there is none |
+| `POST …/evaluations` (s1) | 500 | an answer with a code (4xx, or 502 where the engine cannot evaluate), never 500, and the row of the model is unchanged |
+| `POST …/predict` with a cut file (s1) | 500 or 502 | 200 with 재검, or 409; never 합격 |
+| a file of many "[" (s2) | 500 | 200, "unknown" |
+| **survey:** every GET route, those with a further identifier included, for the damaged and for the whole model | | no answer of 500 or above |
+
+The survey takes 8 damages for each kind of task and each state of operation in the ordinary run (`RESULT_SURVEY` sets another number). On this code I ran it with 100 for each of the eight combinations: no answer of 500 or above.
+
+**The files that describe a model** (`model_meta.json`, `patchcore-input.json`) are no results. But a damaged one of an anomaly model gave everybody a 500 on the start page and on the list of models as well, so the readers that feed these pages take them from the same place now, and they are part of the survey. For anomaly and segmentation a cut file, `[]`, `{}` and `5` give no failure on any GET route. **For a classifier and a detector it is open, see below.**
+
+**Left as they are, on purpose:** `_detection_threshold_previews` (its guard compares numbers, not forms), `designation.validation_facts` (it logs and answers "unknown"), `model_manifests._evaluation_inputs`, `inspection_region.assessment` and `evaluated`, and `inspection.run_policy`, which holds automatic pass for any error of the policy.
+
+### S4. No good word on the page of a damaged detector
+
+- `놓친 불량` says `최소 0장` without green, and in place of the green sentence stands `저장된 평가의 일부를 읽을 수 없어 이 기준에서 놓치는 불량이 없는지 확인할 수 없습니다.`
+- The list has no count when it is empty and says that this does not mean that there is no error. With some rows it says that the list is not complete.
+- The pictures showed two more places that my checks had not: the card `무엇을 놓치는가` still said `평가에서 놓친 불량 없음`, and a link offered the cut-off with no missed defect. Both are gone on such a page. The heading begins with `읽을 수 있는 사진 기준 ·`, on the page of a segmentation too.
+- If the detector's own file is damaged, the preview says why it shows nothing (`previewUnavailable: "results_unreadable"`).
+
+**Looked at** at full size, each at 1366x768 and 1920x1080: a detector with a damaged list (`unread-detector-top`, `-preview`, `-list`), one with a damaged file (`unread-detector-file`), the opened row of a model with a damaged later evaluation (`unread-later-row`), a damaged segmentation (`unread-segmentation`) and a damaged anomaly (`unread-anomaly`). The sentences are whole, nothing covers them, and nothing on these pages is green except the pass zone of the score chart, which is the colour of the zone. The pictures are outside the repository. Not looked at: the report as a document; its card and table are compared by a case.
+
+### R306. The line's cost
+
+**(a)** A line request asks "unreadable" once, and the next one does not ask. The answer is kept with the identity of what it was read from: the counter that SQLite raises with every commit to the catalogue, and inode, time and size of each result file. Case: `test_a_line_request_asks_once_and_the_next_one_does_not_ask`; it also damages the file afterwards, and the very next request sees it.
+
+One line request over HTTP on the development server, comparisons of 4,000 photos each. Median of 8 requests in ms, two runs; the two heads took turns, and each kind of task had a process of its own.
+
+| Kept comparisons | Classification: 148fd4f4f | now | Detection: 148fd4f4f | now |
+| --- | --- | --- | --- | --- |
+| none | 229, 213 | 244, 233 | 168, 187 | 175, 181 |
+| 10 | 499, 460 | 453, 423 | 337, 466 | 355, 320 |
+| 100 | 3,648, 3,728 | 2,609, 3,391 | 2,655, 3,396 | 2,343, 2,163 |
+| of it "unreadable", with 100 | 857, 897 (asked twice) | 0 | 519, 417 (once) | 0 |
+| "unreadable" in the first request after a change, with 100 | | 111, 108 | | 113, 118 |
+
+The gain with 100 is not steady for a classification. In an earlier pair of runs, where both kinds shared one process, it was 3,738 and 3,629 ms before and 3,689 and 3,548 ms after; in a third pair 3,740 and 3,690 before and 2,656 and 2,627 after. The question itself is gone in all of them. What varies is the reading of the record, point (b), which is most of the rest. So with 100 comparisons a request still takes 2 to 3.5 seconds.
+
+**(b)** Not one place, so I left it. The whole record of the model is read 11 times in a request of a classification and 9 times in one of a detector:
+
+| Place | Reads |
+| --- | --- |
+| `model_kind.require_model_kind` | 4 |
+| `designation.stored_pass_facts` | 2 (detector 1) |
+| `inspection_region.pass_context` | 2 (detector 1) |
+| `line_inference.prepare_line_model`, `inspection.policy_view`, `display_names.model_reference` | 1 each |
+| `store.read_state` (all jobs, classification only) | 1 more |
+
+Each read takes about 150 ms with 100 comparisons of 4,000 photos, together 1.5 to 1.9 s. They stand in seven files, and `line_inference.py` is one that I am not to change.
+
+**(c)** Nothing states a limit. But the key of a kept comparison (`training_options.compare`) is made only of the split, the task and version numbers of the product, and a comparison with the same key replaces the older one. So a model has about three or four per version of the product, and the keys of older versions stay. 100 are not reached by ordinary use.
+
+### The small points
+
+- **s3.** The opened row of a model says `현재 이름표로 다시 평가한 결과가 있으나 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.` (new field `unreadResults` of a row in `GET …/models`).
+- **s4.** The card and the table of the report take `평가 사진` from one function (`report_cover.evaluated_photos`): the stored total, or `알 수 없음`. `과검출` is `미측정` in both.
+- **s5.** The second line of the anomaly page has the words of the first, and no green mark.
+- **s6.** The sentence, not the comparison: `limits.md`, section 3, item 6. The comparison is not cheap, because the frozen copy holds no scores, and the re-check band makes a difference legitimate.
+
+### Changed expectation of an existing test
+
+| Test | Before | Now | Why |
+| --- | --- | --- | --- |
+| `test_unreadable_results_2026_12_25.py::test_the_own_file_of_a_detector_that_cannot_be_read_holds_it`, a detector file that is `{}` | whole, 0 missed | "unknown", held | the product never writes an empty result, and the chart answered it with a 500 |
+
+### Changed fixtures of existing tests
+
+No expected number changed.
+
+| File | Before | Now | Why |
+| --- | --- | --- | --- |
+| `test_v2_evaluation_charts.py`, `seed_detector` | counts by class, totals and an empty list that contradicted the scores | one defect not found, with its row; the counts follow the scores | such a result is "unknown" now |
+| `test_home_retrain.py` | counts without the rows; rows of photos without number and score; no folder of the project | with them; every expected answer is the same | the same |
+| `test_project_roles.py` (one fixture), `test_v2_model_manifests.py` (two later evaluations) | a later evaluation without label, time, person and coverage | all fields, by the new helper `stored_answers.reevaluated` | the list of later evaluations could not show such a one before either |
+| `test_v2_model_manifests.py` (two comparisons) | a scored comparison without `splitDigest` | with it | a kept comparison that no page can show is scored again |
+| `test_crosscheck_explain_2026_12_20.py` (`saved_result`), `test_missed_count_surfaces.py`, `test_polish_safety.py` | rows of answers without the true label | with it | the product writes both |
+| `test_crosscheck_labelask_2026_12_22.py` | a stand-in for a detector without `evaluation_file` | with it | new method of `Detector` |
+| `stored_result_models.py` | the signature of the labels for a detector only | for a segmentation too | the product writes it |
+| `web/e2e-http/evaluation_charts_fixture.py`, the detector | two missed boxes in the table, an empty list | a row for each | its evaluation counts as damaged, and the page shows no chart of a damaged file |
+| `web/e2e-http/evaluation_fixture.py` | | a damaged detector (a new command) and a damaged segmentation | the new page cases |
+
+### Runs
+
+| Run | Head | What | Failed | Passed |
+| --- | --- | --- | --- | --- |
+| hosted 51777772972, `mvg pytest` | d00ad1943 | 195 files: the 140 of section 21 and 55 that write or read stored results | none | 5,303, with 2 expected failures and 79 skipped |
+| hosted 51783328408, `mvg web` | d00ad1943 | types, lint, unit tests, build | none | all steps |
+| hosted 51790681214, `mvg http` | 1636dcc78 | the 27 files of section 21 | none | 177 |
+| hosted 51787646149, `mvg assistant` | d00ad1943 | all five files, first run | none | 43 |
+| hosted 51788660607, `mvg browser` | d00ad1943 | the 8 of section 21 | none | 51 |
+| hosted 51789061653, `mvg team` | d00ad1943 | `good-label`, `label-confirmation` | none | 2 |
+| development server | d00ad1943 | the withheld file of the names and the two security files that are in no hosted run | none | 10, and 1 expected failure |
+| development server | d00ad1943 | the survey with 100 damages for each of eight combinations | none | 8 |
+| development server | d00ad1943 | the examiner's `test_ex_chain.py` and `test_ex_fuzz.py`; no chain ends with a met criterion | none | 32 and 13 |
+| development server | d00ad1943 | both generators of the API types | no difference | 2 files |
+| development server | 32f43de05 | the examiner's `test_ex_survey.py`, `_more`, `_harm`, `_point`, `_d`, `_e`, `_t` | 10 known faults of the scripts: nine `test_verdict_names`, and `test_more[one row without photo, one whole]` | 12, 4, 8 (two files), 56 (two files), 12 |
+
+1636dcc78 differs from d00ad1943 in one page fixture only. In the examiner's survey every 500 or 502 is `…/package`, which fails there without damage too, or comes from a damaged `model_meta.json` of a classifier or a detector (see "Open"). The probe took its list of files from `stored_results`, which has that file; the earlier list did not.
+
+*Before that, on the way:*
+
+| Run | Result |
+| --- | --- |
+| hosted 51772032979, the same 195 files on 32f43de05 | 15 failed and 1,255 errors, 4,033 passed. All of the errors come from one fixture of `test_project_roles.py`. Each of these is in the table of fixtures, or is solved by the reuse of the loaded detector (`test_crosscheck_mutation_2026_12_17.py`) |
+| hosted 51783719742, `mvg http` on d00ad1943 | 2 failed, 175 passed: the detector of `evaluation-charts`, see the table |
+| the new cases on the code of 148fd4f4f | names: 5 failed, 5 passed; the fixed sequence of the twins fails. The cases of `test_one_checked_reading` were not run there; the examiner's table shows that head |
+
+*Not run:* the whole backend suite (yours), and the page files that are not named. No merged tree was tried.
+
+### Open
+
+- **A damaged `model_meta.json` of a classifier or a detector still gives everybody a 500**: with that model in operation on the start page and the list of projects, for a classifier on the list of models as well, and 500 or 502 on the pages of the model itself. It is no stored result. The engine loads this file together with the weights, in `Classifier` and `Detector`, and the API creates a classifier at 26 places. By reading, it was so before this round; the surveys of the earlier rounds did not damage this file. A repair is one checked loading of a model for the API, with the forms of these files by kind; I did not begin it here, because it is larger than the point and needs its own fixtures. My survey leaves this file out for these two kinds.
+- **One door is looser than the others.** Seen on the way, older than this round, not changed: with a held criterion a model whose evidence from the field is confirmed passes a part as **single photo** (`POST …/predict`), while upload, named folder, live and line give 재검. `_predict_model` asks `_field_policy` only, not `stored_pass_facts`. Your ruling, please.
+- The whole record is read 9 to 11 times per line request, see R306 (b).
+- `limits.md`, section 3, item 4: the sentence proposed in section 21 is not in the file yet.
+
+### At the merge
+
+- **A new reader of a stored result** takes it from `stored_results` (`row`, `file`, `described`, `detector`, `comparison`) and catches nothing itself. On a page with other models or projects it is wrapped in `missed_evidence.or_unknown`. This replaces the advice of section 21. The readers that the examiner names on other branches (`model_files.stored`, `inspection_refusal`, `recorded_refusal`, `later_results.misses`, `evaluation_notice`, `recorded_metrics` for the start page) each need it.
+- **A new field of a stored result** that a reader takes gets its form in `stored_results.py`. Without one it is given on unchecked.
+- Gone or moved: `missed_evidence.OWN_FILES` and `DETECTION_FILES` are in `stored_results`; `evaluation_shown`, `readable_rows` and `_named_when_unread` are gone.
+- `store.job_entry` returns a `JobRow`, a `dict` that knows the state of the catalogue it was read from. `edit_job` still gives a plain `dict`.
+- Fixtures: a stored result whose parts contradict each other, or whose photos have no number, is "unknown", as in section 21. New is the strictness of the form: a number where a text belongs counts as damaged.
+- Small hunks in files that others hold as well: `designation.py`, `inspection.py`, `localization_gate.py`, `home_summary.py`, `report_tables.py`, `report_cover.py`, `training_options.py`, `routes.py`, `response_models.py`, `ResultScreen.tsx`, `ReviewView.tsx`, `SegmentationReview.tsx`, `messages.ts`, `limits.md` (one item).
+
+**Processes.** Every process I started has ended, on this computer and on the development server; my working copy there is removed.

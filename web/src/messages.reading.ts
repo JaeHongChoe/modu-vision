@@ -277,6 +277,7 @@ export const reading = {
         '사진 크기가 참조 사진과 달라 고정 영역을 쓸 수 없어 재검으로 보냈습니다.',
       ocr_engine_error: '문자 읽기 엔진이 사진을 처리하지 못해 재검으로 보냈습니다.',
     } as Record<string, string>,
+    held: '읽은 글자는 모두 규칙에 맞지만 자동 합격이 보류되어 재검으로 판정했습니다. 작업자가 다시 확인하십시오.',
     reasonUnknown: '확인이 필요한 사진이어서 재검으로 보냈습니다.',
     transcriptTitle: '전사 확인',
     transcriptLead:
