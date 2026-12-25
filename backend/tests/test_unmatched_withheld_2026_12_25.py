@@ -42,7 +42,7 @@ def odd_answer(case):
 # The pass cannot be matched: what is wrong, and whether the photo still holds the pass after the comparison.
 UNMATCHED_PASSES = {
     "an action nobody can read": lambda case: set_action(case.project, case.run, 1, 1, "{"),
-    "a readable action with wrong content": lambda case: set_action(case.project, case.run, 1, 1, '{"kind": "decide", "seq": 1}'),
+    "an action without the word of its row": lambda case: set_action(case.project, case.run, 1, 1, '{"kind": "decide", "seq": 1}'),
     "no history rows": in_the_run("delete from decisions;delete from decision_actions"),
     "a history row without an author": in_the_run("update decisions set actor=''"),
     "an entry of the record without its action": lambda case: case.record(lambda row: row["overrideHistory"][0].update(act=None)),
@@ -207,9 +207,6 @@ def test_the_photo_is_a_re_check_for_the_second_person_with_the_reason(reviewers
     """Before the comparison: 재검 for every reader, with the reason that names nobody, and a decision ends it."""
     case = passed(reviewers, monkeypatch, UNMATCHED_PASSES[name])
     row = listed(case.other, case.run)[1]
-    if name == "a readable action with wrong content":
-        assert (row["decision"], row["verdict"]) == (None, "REVIEW") and row["reasonCode"] != UNMATCHED   # it waits until a start
-        return
     assert (row["decision"], row["verdict"], row["reasonCode"]) == (None, "REVIEW", UNMATCHED), row
     line, = csv.DictReader(io.StringIO(case.other.get(case.run + "/results.csv").content.decode("utf-8-sig")))
     assert line["현재 판정"] == exits.REVIEW and line["재검토 사유"] == row["reasonMessage"] and not line["두 사람 확인"], line
