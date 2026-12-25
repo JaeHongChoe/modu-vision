@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from backend.engine import model_files
 from backend.engine.training_recipes import PINNED_WEIGHTS
 from . import field_evidence, store
 
@@ -39,9 +40,8 @@ def policy(project, model_id, state, counts):
     reason = "miss_bound_exceeded" if sufficient_localization(counts) else "insufficient_localization"
     meta = {}
     if project.get("models_dir"):
-        path = Path(project["models_dir"]) / model_id / "model_meta.json"
-        if path.is_file() and not path.is_symlink():
-            meta = json.loads(path.read_text(encoding="utf-8"))
+        text = model_files.stored(Path(project["models_dir"]) / model_id / "model_meta.json")
+        meta = {} if text is None else json.loads(text)
     # YOLOX-S counts once its pinned file is approved; the automatic setting uses it then (dense_auto).
     approved = PINNED_WEIGHTS.get(meta.get("recipe"))
     initialized = bool(approved and meta.get("pretrained") and meta.get("initialWeightsSha256") == approved[1])
@@ -85,14 +85,13 @@ def validation_recall(task, result, counts):
 def current(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
     if project["task"] == "detection":
-        path = root / "detection_evaluation.json"
         counts = {}
-        if path.is_file() and not path.is_symlink():
+        if model_files.stored(root / "detection_evaluation.json") is not None:
             from backend.engine.getitune_detection import Detector
             counts = detection_counts(Detector(project, model_id).saved_evaluation(state.get("review_threshold")))
     else:
-        path = root / "segmentation-results.json"
-        counts = segmentation_counts(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
+        text = model_files.stored(root / "segmentation-results.json")
+        counts = {} if text is None else segmentation_counts(json.loads(text))
     return policy(project, model_id, state, counts)
 
 

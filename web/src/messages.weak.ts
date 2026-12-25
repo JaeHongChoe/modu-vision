@@ -1,4 +1,5 @@
 import { PHOTO_LOCATION_TARGET, RELIABLE } from './domain/denseReading';
+import { foundText as pct } from './domain/resultDecision';
 import { thresholdPercent } from './domain/thresholdText';
 import { num } from './domain/num';
 /**
@@ -28,8 +29,6 @@ const ko = (n: number) => n.toLocaleString('ko-KR');
 const eul = (unit: string) => (unit === '곳' ? '을' : '를');
 /** 내부 평가의 규모 가운데 이 프로젝트에 가장 가까운 것 */
 const studySize = (photos: number) => [50, 100, 300].find((size) => photos <= size) ?? 1000;
-const pct = (hit: number, total: number) =>
-  total > 0 ? `${Math.round((hit / total) * 100)}%` : '–';
 
 export const weak = {
   approvalMissing:

@@ -7,6 +7,7 @@ import pytest
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import decision_records, inspection, store
 from backend.tests.test_api_v2 import create, png, server, wait
+from backend.tests.test_operating_model import stand_in_weights
 
 
 def test_proposal_dedup_and_holdout_refusals(server):
@@ -181,6 +182,7 @@ def _exercise_comparison(server, monkeypatch, slow, held):
         digest = model_manifests.freeze(project, state, {})
         store.add_job(state,"candidate","training",usedFieldCandidates=True,last_state="done", manifestDigest=digest)
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
+    stand_in_weights(project, "candidate")
     release = threading.Event()
     if slow:
         from backend.api.v2 import evaluation_jobs
