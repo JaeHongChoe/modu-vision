@@ -903,7 +903,6 @@ def decisions(project_id: str, request: Request,
               format: Literal["json","csv","jsonl"] = "json",
               reviewedOnly: bool = False, newestFirst: bool = False):
     project = routes._project(request)
-    directory = store.v2_dir(project)
     lower, upper = parse_bound(start), parse_bound(end)
     if lower and upper and lower >= upper:
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦어야 합니다.")
@@ -926,7 +925,8 @@ def decisions(project_id: str, request: Request,
                         "json_extract(body,'$.overrideHistory[#-1].event') is not 'undo'",
                         "nullif(json_extract(body,'$.overrideHistory[#-1].decision'),'') is not null"))
         order = "coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at)"
-    with reading(directory) as db:
+
+    def read(db):
         if after:
             cursor = db.execute(f"select {order},id from mes.decisions where id=?",(after,)).fetchone()
             if not cursor:
@@ -935,11 +935,11 @@ def decisions(project_id: str, request: Request,
             filters.append(f"({order},id) {comparison} (?,?)")
             args.extend(cursor)
         where = " where " + " and ".join(filters) if filters else ""
-        bodies = [row[0] for row in db.execute(
+        return [(json.loads(body), body) for (body,) in db.execute(
             "select body from mes.decisions" + where + f" order by {order}{direction},id{direction} limit ?",
             (*args,limit+1))]
-    rows = [json.loads(body) for body in bodies]
-    if reviewedOnly and format == "json":
+
+    def reserved(rows):
         from . import photo_pages
         # Look up only the visible page by digest. The freeze transaction checks
         # these sets again in case another operator imported a photo meanwhile.
@@ -955,7 +955,8 @@ def decisions(project_id: str, request: Request,
                     row["reservedTraining"] = digest in training or db.execute(
                         "SELECT 1 FROM photos WHERE digest=? LIMIT 1", (digest,)
                     ).fetchone() is not None
-    return decision_answer(request, project, rows, limit, format, bodies)
+
+    return decision_answer(request, project, read, limit, format, shown=reserved if reviewedOnly else None)
 
 
 _uninterpreted = set()   # the records named in the log by this process
@@ -1340,12 +1341,18 @@ def stands_now(project, state, db, record):
     return _held_now(row, stop)
 
 
-def decision_answer(request, project, rows, limit, format, bodies=()):
-    """The page, or the file. ``bodies``: the text of ``rows`` as the ledger keeps it. A file is complete, and compared
-    once more with it, before its first byte is sent."""
+def decision_answer(request, project, read, limit, format, *, shown=None):
+    """The page, or the file, of the records that ``read(ledger)`` gives, each with its text as the ledger keeps it.
+    ``shown``: what a page adds to them. A file is complete, and compared once more with those texts, before its first
+    byte is sent. Only this function reads, so nothing of a file is read before the moment it is compared with."""
     if format == "json":
+        with reading(store.v2_dir(project)) as db:
+            rows = [row for row, _ in read(db)]
+        if shown:
+            shown(rows)
         return decision_response(request, project, rows, limit, format)
-    with leaving.moment(project, records=dict(zip((row["decisionId"] for row in rows[:limit]), bodies))) as moment:
+    with leaving.moment(project) as moment:
+        rows = moment.of_records(read, limit)
         response = decision_response(request, project, rows, limit, format, moment)
         if not moment.holds():
             raise leaving.Changed

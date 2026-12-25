@@ -2046,6 +2046,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
       if (opts.record?.includes('region-lost')) results.regionLostInTraining = true;
+      if (opts.record?.includes('uncompared')) results.designatedUncompared = true;
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
@@ -2773,7 +2774,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       if (scene.has('csv-refused'))
         throw new ApiError(
           'changed_while_written',
-          '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 잠시 후 다시 내려받으십시오.',
+          '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 진행 중인 판정이 끝난 뒤 다시 내려받으십시오.',
         );
       return {
         blob: new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),

@@ -3248,9 +3248,15 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
     with closing(sqlite3.connect((root/"run.sqlite").resolve().as_uri()+"?mode=ro",
                                  uri=True, check_same_thread=False, timeout=30)) as db, ExitStack() as opened:
         db.row_factory = sqlite3.Row
+        moment = None
+        if project is not None and json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting":
+            # Before the first row is read: what changes from here on is seen at the end.
+            moment = opened.enter_context(leaving.moment(project, run=root.name, read=db, live=live))
         db.execute("begin")
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
         check_state = review_claims.read_after(project, check_state)   # after the records (R6-26)
+        if moment and check_state is not None:
+            moment.checks = check_state
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
         if not sorting:
@@ -3264,10 +3270,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         if show_checks:
             header.append("두 사람 확인")
         stops = None
-        if project is not None and not sorting:
+        if moment:
             # Every verdict of a row is the one of now; why a pass is none any more is named beside it.
-            moment = opened.enter_context(
-                leaving.moment(project, run=root.name, read=db, live=live, checks=check_state))
             stops = moment.stops
             header.append(stops.heading)
         periods = InspectionPeriods(db, spec, zone)

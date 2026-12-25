@@ -1292,14 +1292,25 @@ from threading import Lock
 _evidence_lock = Lock()
 
 
-def finish_evidence(project, root, task):
-    from threading import Event
-    from . import store
+def finish_evidence(project, root, task, *, designating=False):
+    """Make the stored evaluation of a model that has none yet, one that won a search.
 
-    if not root or not (root / "validation-only.json").is_file():
+    Never for a model whose identity is recorded: the evaluation is one of the files of that identity, so a model
+    without it is not the one that was designated. The reader is told so. ``designating``: a manager designates the
+    model, and the identity is taken after this."""
+    from threading import Event
+    from . import model_binding, store
+
+    name = f"{task}-results.json"
+    if not root or (root / name).is_file():
         return
     with _evidence_lock:
-        if (root / f"{task}-results.json").is_file():
+        if (root / name).is_file():
+            return
+        unfinished = (root / "validation-only.json").is_file()
+        if not designating:
+            model_binding.require_evidence(project, root.name, name, unfinished)
+        if not unfinished:
             return
         if task == "segmentation":
             from backend.engine.segmentation_runtime import evaluate

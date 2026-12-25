@@ -45,7 +45,7 @@ for (const size of SIZES) {
           notice(page).getByRole('button', { name: '운영 모델 다시 지정…' }),
           name,
         ).toBeInViewport();
-        await expect(page.locator('.pill.ok', { hasText: '운영 중' }), name).toHaveCount(0);
+        await expect(page.locator('.pill.ok', { hasText: '운영 ' }), name).toHaveCount(0);
         await shot(page, `s425-${name}`);
       }
 
@@ -116,7 +116,9 @@ for (const size of SIZES) {
 
       await start('csv-refused');
       await link.click();
-      const refusal = page.getByRole('alert').filter({ hasText: '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다' });
+      const refusal = page.getByRole('alert').filter({
+        hasText: '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다',
+      });
       await expect(refusal).toBeInViewport();
       await shot(page, 's469-refused');
 

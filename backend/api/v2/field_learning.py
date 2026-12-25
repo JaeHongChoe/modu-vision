@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
-from . import (decision_records, evaluation_jobs, inspection, model_manifests, photo_pages, receiving, response_models,
-               routes, store)
+from . import (decision_records, designation, evaluation_jobs, inspection, model_manifests, photo_pages, receiving,
+               response_models, routes, store)
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
 from .original_input import require_original
@@ -201,6 +201,42 @@ def holdout_summary(project, state):
     return dict(count=len(frozen), frozenAt=state.get("fieldFrozenAt"), trial=trials,
                 unavailable=sum(not _available(project, digest) for digest in frozen),
                 unverified=unknown, byDecision=by_decision)
+
+
+def trained_with_field_photos(project, entry):
+    """Whether photos from the field were among those this model was trained with. Every candidate of a search is
+    trained with the same photos, so the mark of one is the mark of all: an earlier version set it only for the first."""
+    return bool(entry.get("usedFieldCandidates")
+                or entry.get("searchId") and search_used_field_photos(project, entry["searchId"]))
+
+
+def search_used_field_photos(project, search_id):
+    """The same for a whole search. Yes when the record of the search or of one of its candidates is gone."""
+    try:
+        started = [row["jobId"] for row in store.job_entry(project, search_id)["candidates"] if row.get("jobId")]
+        return any([store.job_entry(project, jid).get("usedFieldCandidates") for jid in started])
+    except (ApiV2Error, KeyError, TypeError):
+        return True
+
+
+def designated_uncompared(project, state, model_id):
+    """Whether the operating model was trained with photos from the field and took the place of another without the
+    comparison on the fixed photos that is asked today. It stays in operation. A later comparison settles it."""
+    if state.get("activeModelId") != model_id:
+        return False
+    for entry in reversed(designation.history(state)):
+        if entry["modelId"] != model_id or entry.get("candidateField"):
+            return False
+        if entry.get("previousModelId") != model_id:   # it was not merely designated again
+            break
+    else:
+        return False
+    if entry.get("previousModelId") is None:
+        return False
+    if any(report.get("activeModelId") == model_id and (measured := (report.get("facts") or {}).get(model_id))
+           and not measured["unavailable"] for report in state.get("fieldComparisons", {}).values()):
+        return False
+    return trained_with_field_photos(project, store.job_entry(project, model_id))
 
 
 def annotate_pending(project, state, items, photos):

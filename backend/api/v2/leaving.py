@@ -21,7 +21,7 @@ from .errors import ApiV2Error
 
 TRIES = 3
 BLOCK = 1024 * 1024
-MESSAGE = "파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 잠시 후 다시 내려받으십시오."
+MESSAGE = "파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 진행 중인 판정이 끝난 뒤 다시 내려받으십시오."
 
 
 class Changed(Exception):
@@ -89,26 +89,40 @@ def _answers(state, ours):
 class Moment:
     """What the passes of one file rest on, as it was when the file was begun.
 
-    ``run``: the file is about one inspection, and ``read`` a connection that holds the copy of it the file is written
-    from. ``live``: that inspection still goes on, so new photos are no difference. ``records``: the file is about these
-    records of the ledger, ``{decision: its text}``. ``checks``: the settings the second persons' answers were taken
-    from, where they were read before."""
+    ``run``: the file is about one inspection, and ``read`` the connection it is written from. The read transaction of
+    that connection begins after the moment and ends in ``holds``, because no thread opens a second connection to a
+    database file while it holds a read transaction on it: a writer that waits for the first keeps the second out, and
+    all three wait until one gives up. So what the passes ask of the inspection's own file is asked here, before.
+    ``live``: that inspection still goes on, so new photos are no difference. Without ``run`` the file is about
+    records of the ledger, which are read through the moment (``of_records``) and by nobody before it. ``checks``:
+    the settings the second persons' answers were taken from, where they were read after the moment."""
 
-    def __init__(self, project, ledger, *, run=None, read=None, live=False, records=None, checks=None):
+    def __init__(self, project, ledger, *, run=None, read=None, live=False):
         from . import pass_stops
 
-        self.project, self.ledger, self.run, self.live, self.records = project, ledger, run, live, records
+        self.project, self.ledger, self.run, self.live, self.records = project, ledger, run, live, {}
         self.version = self._version()
         self.top = self._top()
         self.disputes = self._disputes()
         self.state = store.metadata(project)[0]
-        self.checks = self.state if checks is None else checks
+        self.checks = self.state
         self.stops = pass_stops.Stops(project, self.state, ledger)
+        self.read = read
         if run is not None:
             self.inspection = self._inspection(read)
+            self.stops.ask_inspection(run)
             self.ours = lambda record: record.startswith(run + "-")
         else:
-            self.ours = records.__contains__
+            self.ours = lambda record: record in self.records
+
+    def of_records(self, read, limit):
+        """The records this file is about: ``read(ledger)`` gives ``[(record, its text)]``, the first ``limit`` of which
+        the file will hold. They are read here, after the version of the ledger that they are compared with."""
+        found = read(self.ledger)
+        if self.ledger.in_transaction:
+            self.ledger.commit()
+        self.records = {record["decisionId"]: text for record, text in found[:limit]}
+        return [record for record, _ in found]
 
     def _version(self):
         return self.ledger.execute("pragma mes.data_version").fetchone()[0]
@@ -134,6 +148,8 @@ class Moment:
         """Is everything that decides a pass of this file still as it was when the file was begun?"""
         from . import review_claims
 
+        if self.read is not None:
+            self.read.commit()   # every row is written: the reader of the file ends before anything is opened again
         state = store.metadata(self.project)[0]
         if _settings(state) != _settings(self.state) or _answers(state, self.ours) != _answers(self.checks, self.ours):
             return False

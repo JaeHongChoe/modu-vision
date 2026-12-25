@@ -614,6 +614,9 @@ class ModelResultsResponse(Extensible):
     inputFormatBlocked: bool = False
     regionLostInTraining: bool = False
     """Its search hid a part of the photos, but this candidate was trained with the photos as they are."""
+    designatedUncompared: bool = False
+    """The operating model was trained with photos from the field and designated without the comparison on the fixed
+    photos."""
     currentLabels: dict[str, CorrectionTarget | None] | None = None
     evaluationFacts: ValidationFacts | None = None
     recallFirstSorting: RecallFirstSorting | None = None

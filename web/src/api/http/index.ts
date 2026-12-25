@@ -1440,14 +1440,26 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         throw new ApiError('model_deleted', friendlyMessage('model_deleted', ''));
       // 평가를 읽는 사이 운영 지정이나 최신 후보가 바뀌었는지 목록 전체를 기다리지 않고 확인합니다.
       await latestModel(projectId, selection, R.modelChanged);
-      const { evaluationFacts, inputFormatBlocked, modelDisplayName, regionLostInTraining } =
-        raw as Pick<
-          Results,
-          'evaluationFacts' | 'inputFormatBlocked' | 'modelDisplayName' | 'regionLostInTraining'
-        >;
-      const lost = regionLostInTraining ? { regionLostInTraining } : {};
+      const {
+        evaluationFacts,
+        inputFormatBlocked,
+        modelDisplayName,
+        regionLostInTraining,
+        designatedUncompared,
+      } = raw as Pick<
+        Results,
+        | 'evaluationFacts'
+        | 'inputFormatBlocked'
+        | 'modelDisplayName'
+        | 'regionLostInTraining'
+        | 'designatedUncompared'
+      >;
+      const said = {
+        ...(regionLostInTraining ? { regionLostInTraining } : {}),
+        ...(designatedUncompared ? { designatedUncompared } : {}),
+      };
       const empty = {
-        ...lost,
+        ...said,
         selection,
         score: null,
         headline: { before: '', highlight: '', after: '' },
@@ -1484,7 +1496,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           (raw as { operatingEvidence?: unknown }).operatingEvidence,
         );
         return {
-          ...lost,
+          ...said,
           selection,
           ...detectionResults(ev, dataset, passEvidence?.reason, (m) => ({
             id: m.photoId,
@@ -1563,7 +1575,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       }
       return {
         ...resultsFromServer(raw as ServerEvaluation, photoUrl, {}, canExport),
-        ...lost,
+        ...said,
         selection,
         evaluationFacts,
       };

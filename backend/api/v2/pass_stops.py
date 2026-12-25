@@ -262,6 +262,11 @@ class Stops:
             self._known[key] = read()
         return self._known[key]
 
+    def ask_inspection(self, run):
+        """Ask now what a pass of this inspection asks of its file, which opens the file (``carried.follows``): for a
+        caller that will hold a read transaction on it while the passes are asked about. The answer is kept."""
+        self._asked(lambda: _inspection(self, run))
+
     def asked_again(self, state, ledger):
         """Once more, at the end of what leaves the system (``leaving``): is the answer to all that was asked once for
         its passes still the same? The files of the model are among it, whoever changed them. ``state`` and

@@ -288,7 +288,7 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
                 facts = _anomaly_data(project,model_id)[2]
                 roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
             except ApiV2Error as exc:
-                if exc.code not in ("photo_integrity", "manifest_integrity"):
+                if exc.code not in ("photo_integrity", "manifest_integrity", model_binding.REASON):
                     raise  # no evaluation, so no policy: the results page of the model says which photo it is
     if project["task"] == "classification":
         # A cleared role already has a revision in older projects. An explicit null can also
@@ -2191,12 +2191,17 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     config._search_child_id = job_id
     config._on_reserved = lambda link: training_preparation.forward_cancel(project, job_id, link.store)
     fresh = {"jobs": {}}
+    from . import field_learning
+    # A manifest does not say which photos came from the field. The candidates of a search share their photos.
+    from_field = field_learning.search_used_field_photos(project, search_id) if search_manifest else any(
+        p.get("sha256") in state.get("fieldCandidates", {}) and p.get("split") == "train"
+        for p in state["photos"].values())
     splits = {p["sha256"]: p["split"] for p in state["photos"].values() if p.get("sha256") and p.get("split")}
     # Which photo each trained file was: results find a wrong photo by this id even after it is moved.
     photos_at_start = {f"{store.photo_folder(p)}/{p['file']}": pid for pid, p in state["photos"].items() if p["label"]}
     store.add_job(fresh, job_id, "training", speed=speed, photos=photos_at_start, manifestDigest=digest, frozenSource=str(source),
                   driftBaseline=baseline,
-                  usedFieldCandidates=any(p.get("sha256") in state.get("fieldCandidates",{}) and p.get("split")=="train" for p in state["photos"].values()),
+                  usedFieldCandidates=from_field,
                   splitDigest=training_options.split_digest(state), validationOnly=validation_only, searchId=search_id,
                   splitCounts={k:sum(p.get("split")==k for p in state["photos"].values()) for k in ("train","val","test")},
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values()
@@ -2835,6 +2840,9 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     if inspection_region.lost_in_search(project, entry):
         result = dict(result, regionLostInTraining=True)
+    from . import field_learning
+    if field_learning.designated_uncompared(project, state, model_id):
+        result = dict(result, designatedUncompared=True)
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)

@@ -670,6 +670,8 @@ export interface Results {
   inputFormatBlocked?: boolean;
   /** true: 후보를 비교하는 학습에서 검사 영역의 가림이 이 모델에 적용되지 않았다 */
   regionLostInTraining?: boolean;
+  /** true: 현장 사진으로 학습한 운영 모델을 고정한 평가 사진 비교 없이 지정했다 */
+  designatedUncompared?: boolean;
   modelDisplayName?: string | null;
   evaluationFacts?: ValidationFacts | null;
   /** 분류: 결과 응답의 validationPolicy에서 읽은 자동 합격의 근거 (지금 목표 기준) */

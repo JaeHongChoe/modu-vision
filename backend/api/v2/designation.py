@@ -683,13 +683,14 @@ def _preview(request, project, model_id):
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
     field_required = False
-    if current and current != model_id and (entry.get("usedFieldCandidates") or candidate_field):
-        from .field_learning import holdout_summary
+    from .field_learning import holdout_summary, trained_with_field_photos
+    from_field = bool(current) and current != model_id and trained_with_field_photos(project, entry)
+    if current and current != model_id and (from_field or candidate_field):
         holdout = holdout_summary(project, state)
         if not holdout or holdout["unavailable"] or holdout["unverified"]:
             candidate_field = None
             field_required = True
-        elif entry.get("usedFieldCandidates"):
+        elif from_field:
             field_required = bool(comparison.get("activeModelId") != current or not candidate_field
                                   or candidate_field["unavailable"] or candidate_field["total"] != holdout["count"])
     warning = warning_for(candidate)

@@ -7,7 +7,8 @@ import { api, call, fixture, trainFast, until, upload } from './site-helpers';
 
 const REFUSED = {
   code: 'changed_while_written',
-  message: '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 잠시 후 다시 내려받으십시오.',
+  message:
+    '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 진행 중인 판정이 끝난 뒤 다시 내려받으십시오.',
 };
 const ROWS = 90_000;
 
@@ -80,7 +81,9 @@ async function refusedThenLarge(
     expect(file.suggestedFilename()).toBe(filename);
     expect((await readFile(await file.path())).length).toBe(large.length);
   });
-  console.log(`${name}: ${(large.length / 1e6).toFixed(1)} MB, longest pause ${pause.toFixed(0)} ms`);
+  console.log(
+    `${name}: ${(large.length / 1e6).toFixed(1)} MB, longest pause ${pause.toFixed(0)} ms`,
+  );
   expect(pause).toBeLessThan(1000);
   await expect(said).toHaveCount(0);
   await expect(button).toBeEnabled();

@@ -3,6 +3,7 @@ model of an earlier version that was not says so.
 
 The stand-in engine ends at once. The search is told that the training went well, so that it goes on to the next
 candidate, which reads the state that the search keeps in the manifest of the first."""
+import base64
 import io
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from PIL import Image
 import pytest
 
 from backend.api.v2 import inspection_region, model_manifests, routes, search_jobs, store, training_options
+from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.api.v2.region_geometry import FILL
 from backend.tests.test_api_v2 import create, wait
 from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import mask_the_right_edge, photos_of
@@ -36,6 +38,19 @@ def defects(api, pid):
         files.append(("files", (f"d{number}.png", out.getvalue(), "image/png")))
     job = api.post(f"/api/v2/projects/{pid}/imports", files=files, data=dict(label="defect"))
     assert wait(api, pid, job.json()["id"])["state"] == "done"
+
+
+def half_without_a_defect(project):
+    """The automatic search asks for photos with and without a defect in the validation."""
+    with store.transaction(project) as state:
+        for photo in state["photos"].values():
+            if int(photo["name"].split(".")[0]) >= 10:
+                photo["boxes"] = []
+                if project["task"] == "segmentation":
+                    empty = io.BytesIO()
+                    Image.new("L", (photo["width"], photo["height"])).save(empty, "PNG")
+                    photo.update(maskPng=base64.b64encode(empty.getvalue()).decode("ascii"), defectPixels={})
+                    photo.pop("labelmeShapes", None)
 
 
 def score(request, project, models, split, policy):
@@ -73,6 +88,8 @@ def searched(tmp_path, monkeypatch, task, way, *, region=True, settle=lambda pro
         if region:
             mask_the_right_edge(api, pid)
         project = opened(tmp_path, pid)
+        if task in ("detection", "segmentation"):
+            half_without_a_defect(project)
         settle(project)
         confirmed = dict(confirmations=["pretrained_required"])
         started = api.post(f"/api/v2/projects/{pid}/training", json=dict(candidateBudget=2, **confirmed)) \
@@ -117,19 +134,22 @@ def test_every_candidate_is_trained_with_the_painted_photos(tmp_path, monkeypatc
         assert not inspection_region.lost_in_search(found.project, entry)
 
 
-def with_every_setting(project):
+def with_every_setting(project, *, enhanced=True):
     """What a training reads of the project beside the photos and the region."""
     with store.transaction(project) as state:
         state.update(missRateTarget=.02, targetReviewShare=.2, fieldFrozenAt=1.0, passRuleRevision=3)
-        if project["task"] != "anomaly":
-            state["enhancementRecipe"] = dict(name="밝기", method="illumination", gamma=.5)
+        if enhanced and project["task"] != "anomaly":
+            state["enhancementRecipe"] = EnhancementRecipe(name="밝기", method="illumination", gamma=.5).resolved()
 
 
 @pytest.mark.parametrize("region", [True, False])
 @pytest.mark.parametrize("way", WAYS)
 @pytest.mark.parametrize("task", TASKS)
 def test_the_candidates_differ_in_their_options_only(tmp_path, monkeypatch, task, way, region):
-    found = searched(tmp_path, monkeypatch, task, way, region=region, settle=with_every_setting)
+    # The second plan of an automatic segmentation makes synthetic defects, which no enhancement goes with.
+    enhanced = (task, way) != ("segmentation", "automatic")
+    found = searched(tmp_path, monkeypatch, task, way, region=region,
+                     settle=lambda project: with_every_setting(project, enhanced=enhanced))
     (_, first), (_, second) = found.candidates
     assert manifest(found, first) == manifest(found, second)
     for key in RECORDED:

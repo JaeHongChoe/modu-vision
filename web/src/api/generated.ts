@@ -2831,6 +2831,8 @@ export type ModelResponse = {
 export type ModelResultsResponse = {
   pretrainedRequired?: boolean;
   inputFormatBlocked?: boolean;
+  regionLostInTraining?: boolean;
+  designatedUncompared?: boolean;
   currentLabels?: {
     [key: string]: CorrectionTarget | null;
   } | null;

@@ -247,7 +247,7 @@ export function ModelNote({
   );
   return (
     <>
-      <FilesChangedNotice project={project} />
+      {!record && <FilesChangedNotice project={project} />}
       {readiness ? (
         <div className="model-note stack">
           {newer && canOperate && (

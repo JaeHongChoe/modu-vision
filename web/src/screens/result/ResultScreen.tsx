@@ -13,6 +13,7 @@ import {
 } from '../../api';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
+import { operation } from '../../messages.operation';
 import { regionLostInTraining } from '../../messages.region';
 import { PageHeading } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
@@ -27,6 +28,8 @@ import { PackageScreen } from './PackageScreen';
 import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult } from '../operation/paths';
 import { matchesResultModel } from './useResultModel';
+import { FilesChangedNotice } from '../operation/FilesChangedNotice';
+import { operatePath } from '../operation/paths';
 import { ResultModelLine, ResultRegion } from './ResultModelLine';
 import { ResultReports } from './ReportButton';
 import { PatchReview } from './PatchReview';
@@ -203,6 +206,15 @@ function GenericResultScreen() {
           {H.sampleGuide.result}
           <Link className="link" to="/">
             {H.sampleGuide.home}
+          </Link>
+        </p>
+      )}
+      <FilesChangedNotice project={project.data} />
+      {data.designatedUncompared && (
+        <p className="warn" role="status" data-testid="designated-uncompared">
+          {operation.designatedUncompared.text}{' '}
+          <Link to={operatePath(project.data.id, 'model/field')}>
+            {operation.designatedUncompared.link}
           </Link>
         </p>
       )}
