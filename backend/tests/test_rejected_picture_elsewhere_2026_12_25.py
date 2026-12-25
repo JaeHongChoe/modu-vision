@@ -8,7 +8,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, inspection, line_inference, opinions, pass_stops, review_claims, store, verdicts
+from backend.api.v2 import (
+    carried,
+    decision_records,
+    inspection,
+    line_inference,
+    opinions,
+    pass_stops,
+    record_recovery,
+    review_claims,
+    store,
+    verdicts,
+)
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_api_v2 import png
@@ -16,10 +27,10 @@ from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
 from backend.tests.test_crosscheck_verdict import stand_in, stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers, undo  # noqa: F401  (fixture)
-from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
+from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, receipt
 from backend.tests.test_earlier_records_2026_12_24 import FILES, PASS, REJECT, REVIEW, corpus, inspected, is_line, photo_now, state_of
 from backend.tests.test_join_fixes_2026_12_23 import third_manager
-from backend.tests.test_record_recovery_2026_12_23 import damage_live, stored
+from backend.tests.test_record_recovery_2026_12_23 import damage_live, lose, stored
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_settlement_2026_12_20 import settle
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent, second_person
@@ -527,6 +538,33 @@ def test_an_agreed_reject_that_the_first_person_took_back_holds_the_picture(peop
         assert [every_exit(people, run)[0] for run in (x, y, by_model)] == [PASS] * 3
 
 
+@pytest.mark.parametrize("index", ("the index knows it", "the index lost it too"))
+@pytest.mark.parametrize("check", (0, 100))
+def test_an_agreed_reject_taken_back_holds_the_picture_without_its_inspection(people, check, index):
+    """R301 at its third place: the file of the inspection is gone, and the ledger's record speaks for the photo
+    (``record_recovery.without_photo``)."""
+    model_passes(people)
+    by_model = picture(people)
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    stand_in(people.monkeypatch, exits.held_pass)
+    x = taken_back(people, NG)
+    stand._STORED_EVALUATION_PASSES["on"] = True
+    file = receipt(people.project, x)
+    file.rename(file.with_name("saved.sqlite"))
+    if index == "the index lost it too":
+        lose(people.project, run_id(x) + "-1", row=False, index=True)
+    _restart(people.project, upgrade=True, service=True)
+    percent(people.first, people.base, check)
+    y = picture(people)
+    says(people, "first", y, OK)
+    if check:
+        second_person(people.second, people.base, y, OK)
+    assert [every_exit(people, run) for run in (y, by_model)] == [(REVIEW, verdicts.CONFLICT)] * 2
+    file.with_name("saved.sqlite").rename(file)
+    _restart(people.project, upgrade=True, service=True)
+    assert shows(people, x)["decision"] is None and every_exit(people, y) == (REVIEW, verdicts.CONFLICT)
+
+
 def test_a_reject_taken_back_with_which_the_second_person_disagreed_gets_nothing_new(people, monkeypatch):
     """The other side of R301. That disagreement is a dispute in the history, which holds the picture as before; the agreement
     with a reject that R301 asks for is not there."""
@@ -674,3 +712,25 @@ def test_the_rows_a_rebuild_adds_for_the_corpus(tmp_path):
                 beside[held(*before[:2], state), held(*now[:2], state), row[6]] += record["count"]
     assert added == {REVIEW: 2428, REJECT: 637} and agreed == {REVIEW: 21, REJECT: 4}
     assert beside == {(False, True, 0): 3090}
+
+
+def test_the_ledger_alone_holds_the_picture_for_an_agreed_reject(tmp_path):
+    """R301 where the inspection and the index are lost: 136 photos of the corpus get the row of a held photo from their record and
+    the kept agreement, with which every one of them is a re-check or a reject. Without the settings they get what they got."""
+    held = Counter()
+    with decision_records.preview_connection(tmp_path) as db:
+        for name in FILES:
+            for record in corpus(name):
+                row, state = record["ledger"], state_of(record)
+                if is_line(record):
+                    continue
+                db.execute("delete from mes.decisions")
+                db.execute("insert into mes.decisions(id,at,body) values(?,?,?)", (row["decisionId"], row["time"], json.dumps(row)))
+                run = row["decisionId"].rpartition("-")[0]
+                before, now = (record_recovery.without_photo(db, tmp_path / run, (), None, known)[:2] for known in ({}, state))
+                if now != before:
+                    (own,), disputes = now
+                    assert before == ([], []) and (own[4], disputes) == (carried.HELD_WORD, [own[:2]]), (name, record["told"])
+                    assert opinions.agreed_reject_counts(row, state) and photo_now(record)[0] != PASS, (name, record["told"])
+                    held[row.get("humanVerdict")] += record["count"]
+    assert held == {OK: 84, None: 52}

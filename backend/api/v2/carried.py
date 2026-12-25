@@ -2508,7 +2508,7 @@ def _reread(project, root, state, differ=()):
         changed = changed or caught or bool(written or again)
         if "id" in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
             here = {row[0] for row in db.execute("select id from main.photos where result is not null or decision is not null")}
-            kept = record_recovery.without_photo(db, root, here, lambda item: _save(db, project, item))
+            kept = record_recovery.without_photo(db, root, here, lambda item: _save(db, project, item), state)
             own, disputes = own + kept[0], disputes + kept[1]
             unlinked.update(kept[2])
         record_recovery.note_unlinked(db, root.name, unlinked)
@@ -2694,7 +2694,7 @@ def _recheck(project, deleted, gone, unchanged=(), unreadable=(), words=()):
         for run in sorted(set(unreadable) - set(deleted)):
             # What the ledger knows of its rejects weighs on, also where the index lost them; its passes are held.
             db.execute("insert into mes.unread_runs values(?,?)", (run, record_recovery.now()))
-            own, disputes, unlinked = record_recovery.without_photo(db, store.v2_dir(project) / "inspections" / run, (), None)
+            own, disputes, unlinked = record_recovery.without_photo(db, store.v2_dir(project) / "inspections" / run, (), None, state)
             db.executemany("insert or replace into mes.photo_decisions values(?,?,?,?,?,?,?,?,?)", own)
             db.executemany("insert or ignore into mes.photo_disputes values(?,?)", disputes)
             record_recovery.note_unlinked(db, run, unlinked)

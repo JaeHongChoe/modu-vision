@@ -1064,9 +1064,14 @@ def reject_agreed(row, state):
     own mind only. While the two-person check is on the pass waits for its second person anyway; switched off, nothing else
     asks. It ends as every defect opinion does: the second person says good, or two others have since.
     ``state``: the project's catalogue state, or a function that reads it."""
+    return _persons_pass(row) and agreed_reject_left(row, state)
+
+
+def agreed_reject_left(row, state):
+    """The question of ``reject_agreed`` whatever stands on the inspected photo now, asked of its record alone. While the
+    inspection can be read it says so itself (``carried.agreed_left``)."""
     history = row.get("overrideHistory")
-    if not _persons_pass(row) or not isinstance(history, list) or not any(
-            isinstance(entry, dict) and entry.get("decision") == "NG" for entry in history):
+    if not isinstance(history, list) or not any(isinstance(entry, dict) and entry.get("decision") == "NG" for entry in history):
         return False
     from . import opinions
 
