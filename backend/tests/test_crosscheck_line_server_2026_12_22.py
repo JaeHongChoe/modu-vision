@@ -7,8 +7,12 @@ import time
 import pytest
 
 from backend.api.v2 import decision_records, designation, line_inference, store
-from backend.tests.test_api_v2 import png
+from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import goodbad
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
+from backend.tests.test_line_answers_2026_12_22 import outputs, sender  # noqa: F401  (fixture)
+from backend.tests.test_line_prerequisites_2026_12_22 import own_pass  # noqa: F401  (fixture)
+from backend.tests.test_operating_model import named_files
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
@@ -45,8 +49,8 @@ def line_site(team, monkeypatch):
     return send, project, keys
 
 
-def good(*args):
-    return dict(verdict="합격", modelVerdict="OK", reasons=["OK"])
+def good(request, project, model_id, *args):
+    return dict(verdict="합격", modelVerdict="OK", reasons=["OK"], **named_files(project, model_id))
 
 
 def bad(*args):
@@ -63,7 +67,7 @@ def test_expired_before_commit(line_site, monkeypatch):
 
     def slow(*args):
         time.sleep(.05)
-        return good()
+        return good(*args)
 
     monkeypatch.setattr(line_inference, "evaluate", slow)
     answer = send("expired", remainingMs=1).raise_for_status().json()
@@ -148,6 +152,51 @@ def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
     assert completed.is_set()
     require(any(m.get("modelVerdict") == "NG" for m in ledger(project)),
             [(m["verdict"], m.get("modelVerdict")) for m in ledger(project)])
+
+
+def test_a_pass_the_ledger_holds_never_leaves_also_as_the_first_answer(line_site, monkeypatch):
+    """R85: a reject that nobody can link to its photo holds every pass of the project. The line hears the same word."""
+    send, project, _ = line_site
+    monkeypatch.setattr(line_inference, "evaluate", good)
+    assert send("before").raise_for_status().json()["verdict"] == "합격"
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("insert into mes.unlinked_words values(?,?,1,'other.png','picture','2026-12-23T00:00:00+00:00')",
+                   ("f" * 32 + "-1", "f" * 32))
+    first = send("after", part="Q", image=1).raise_for_status().json()
+    assert (first["verdict"], first["reasons"]) == ("재검", ["unlinked_reject"]) and first["changedAfterFirstReply"] is None
+    # The line was told of the first pass. Of the second it was told a re-check from the start, so nothing changed after it.
+    for request, part, image, told in (("before", "P", 0, "합격"), ("after", "Q", 1, None)):
+        again = send(request, part=part, image=image).raise_for_status().json()
+        assert (again["verdict"], again["reasons"], again["partId"]) == ("재검", ["unlinked_reject"], part)
+        assert (again["changedAfterFirstReply"] or {}).get("firstVerdict") == told
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("delete from mes.unlinked_words")
+    # The line was told a re-check for this part, and hears no pass for it again without a person (``keep_refusal``), also when
+    # the reason has gone. The ledger keeps what was answered first.
+    third = send("before").raise_for_status().json()
+    assert (third["verdict"], third["reasons"]) == ("재검", ["unlinked_reject"])
+    kept, = [row for row in ledger(project) if row["decisionId"] == third["decisionId"]]
+    assert (kept["verdict"], kept["passStopped"]["reason"]) == ("합격", "unlinked_reject")
+
+
+@finding("R211, open: every exit says re-check for a pass that the line was refused later, and the work list reads the stored word, "
+         "so nobody is asked to end it")
+def test_a_pass_the_line_was_refused_later_is_in_somebodys_work_list(sender):  # noqa: F811
+    api, base, project, infer, _ = sender
+
+    def asked(answer):
+        rows = api.get(base + "/review?limit=500").raise_for_status().json()["items"]
+        return any(row["id"].endswith(answer["decisionId"]) for row in rows)
+
+    assert asked(infer("held", capture="unproven").raise_for_status().json())   # a stored re-check of the same line is
+    first = infer("part").raise_for_status().json()
+    assert first["verdict"] == "합격" and not asked(first)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("insert into mes.unlinked_words values(?,?,1,'other.png','picture','2026-12-23T00:00:00+00:00')",
+                   ("f" * 32 + "-1", "f" * 32))
+    assert infer("part").raise_for_status().json()["verdict"] == "재검"
+    assert outputs(api, base, first["decisionId"]) == ("재검", "재검")
+    require(asked(first), "in nobody's list")
 
 
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):

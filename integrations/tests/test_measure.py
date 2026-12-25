@@ -4,8 +4,9 @@ The whole line runs on loopback: the gateway as its own process, the PLC end of 
 protocol (our simulator, or a pymodbus / asyncua client when the gateway is the server), the
 camera stand-in writing one frame per armed token into the spool, and the inference stub
 answering at once. So the numbers are the gateway's own cycle (PLC poll, spool handshake,
-HTTP round trip, status publish, ladder read) without model time. Every pass or reject the
-ladder consumes is audited against the stub's record of that frame.
+HTTP round trip, status publish, ladder read) without model time. This is the gateway as shipped: a
+reject reaches the PLC as a reject, a pass of the model as a recheck. Every reject the ladder consumes is
+audited against the stub's record of that frame, every recheck must carry that record's decision number.
 
 MODU_MEASURE_SECONDS sets the run length per protocol (default 2 s, so the normal suite
 exercises the path); the ledger's measurement used 120 and the soak 7200. MODU_MEASURE_OUT
@@ -22,7 +23,7 @@ import time
 
 import pytest
 
-from linesim import MODES, Ladder, Line, audit
+from linesim import MODES, Ladder, Line, audit, decision_of
 
 AUDIT_EVERY = 500
 
@@ -49,7 +50,7 @@ def test_latency_throughput_and_soak(mode, tmp_path):
             await line.warm()
             load_before = os.getloadavg() if hasattr(os, "getloadavg") else ()
             latencies, wrong, lost = [], [], []
-            cycles = passes = rejects = inspections = 0
+            cycles = rechecks = rejects = inspections = 0
             keys = set()
             started = time.monotonic()
             n = 0
@@ -59,12 +60,14 @@ def test_latency_throughput_and_soak(mode, tmp_path):
                 wants[seq] = "reject" if rng.random() < .2 else "pass"
                 entry = await line.ladder.cycle(seq)
                 cycles += 1
-                if entry["output"] == wants[seq]:
+                record = line.stub.by_decision().get(decision_of(entry["words"])) or {}
+                if (entry["output"] == {"pass": "recheck", "reject": "reject"}[wants[seq]] and entry["words"][4] == 0
+                        and record.get("model") == {"pass": "합격", "reject": "불합격"}[wants[seq]]):
                     latencies.append(entry["finished"] - entry["raised"])
-                    passes += entry["output"] == "pass"
+                    rechecks += entry["output"] == "recheck"
                     rejects += entry["output"] == "reject"
                 else:
-                    # No fault is injected, so anything but the model's own verdict is a lost part.
+                    # No fault is injected, so anything but this part's own inspection is a lost part.
                     lost.append((seq, entry["output"], entry["words"]))
                 if len(line.ladder.outputs) >= AUDIT_EVERY:
                     wrong += audit(line.ladder.outputs, line.stub, line.camera)
@@ -83,7 +86,7 @@ def test_latency_throughput_and_soak(mode, tmp_path):
             load_after = os.getloadavg() if hasattr(os, "getloadavg") else ()
             log = line.gateway.lines()
         return {
-            "mode": mode, "seconds": round(elapsed, 1), "cycles": cycles, "passes": passes, "rejects": rejects,
+            "mode": mode, "seconds": round(elapsed, 1), "cycles": cycles, "rechecks": rechecks, "rejects": rejects,
             "lost": len(lost), "wrong": len(wrong), "inspections": inspections, "distinct_keys": len(keys),
             "p50_ms": round(percentile(latencies, .50) * 1000, 2), "p95_ms": round(percentile(latencies, .95) * 1000, 2),
             "p99_ms": round(percentile(latencies, .99) * 1000, 2), "max_ms": round(max(latencies) * 1000, 2),
@@ -116,7 +119,7 @@ def test_simulator_stops_when_modbus_translates_heartbeat_cancellation():
         writing = asyncio.Event()
 
         class End:
-            async def write(self, seq, beat):
+            async def write(self, *words):
                 writing.set()
                 try:
                     await asyncio.Event().wait()

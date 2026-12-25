@@ -485,6 +485,7 @@ def test_a_change_of_a_line_record_is_noted_once_and_only_when_it_is_written(sen
 
     one = [first["decisionId"]]
     assert noted(lambda: vote(api, base, first, "NG").raise_for_status()) == one
+    own = recorded(project, first)["fieldAssignment"]["key"]
     damage(project, first, "no key")
     with decision_records.connection(store.v2_dir(project)) as db:
         rule = json.dumps(["model", "a rule of before"])
@@ -492,7 +493,7 @@ def test_a_change_of_a_line_record_is_noted_once_and_only_when_it_is_written(sen
     recounted, recount = [], field_evidence.recount_withdrawals
     monkeypatch.setattr(field_evidence, "recount_withdrawals", lambda db, rules: (recounted.append(set(rules)), recount(db, rules)))
     assert noted(lambda: vote(api, base, first, "OK", 1).raise_for_status()) == one
-    assert recounted == [{rule}]
+    assert recounted == [{rule, own}]
     assert recorded(project, first)["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
 
     def looked_at():

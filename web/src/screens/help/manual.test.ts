@@ -122,7 +122,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(installer.trim().split('\n').at(-1)).toMatch(/설치를 마쳤습니다.*HTTPS.*deploy\/run/);
   });
 
-  it('가속 안내는 양쪽 처리 실패와 분류 변경, 속도 저하, 재확인 거절을 구분한다', () => {
+  it('가속 안내는 양쪽 처리 실패와 분류 변경, 속도 저하, 이전 측정을 구분한다', () => {
     const section = read('administrator').split('### 검사 실행 가속')[1]?.split('\n##')[0] ?? '';
     const steps = parseMarkdown(section).find((block) => block.kind === 'list');
     expect(steps?.ordered).toBe(true);
@@ -137,7 +137,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(reasons).toContainEqual(expect.stringMatching(/90% 미만/));
     expect(reasons?.some((reason) => reason.includes('엄격해진'))).toBe(false);
     expect(section).toMatch(/1배 미만.*느렸/);
-    expect(section).toMatch(/재확인.*거절.*기준 실행/);
+    expect(section).toMatch(/측정 결과를 판정에 쓰지 않습니다/);
+    expect(section).toMatch(/재확인.*충족하지 못하면.*이전 측정/);
     expect(section).toMatch(/CPU.*GPU용 실행 프로그램.*CPU용 실행 환경/);
   });
 
@@ -424,7 +425,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(read('limits')).toContain('실제 장비에서 사용할 수 있는지는 현장에서 별도로 확인');
     expect(read('limits')).not.toContain('암시적 입출력은 제공하지 않습니다');
     const guide = readFileSync(join(MANUAL, '../rebuild/line-gateway.md'), 'utf8');
-    const install = guide.split('## 연결과 설치')[1]!.split('## PLC 주소표')[0]!;
+    const install = guide.split('## 연결과 설치')[1]!.split('## PLC 주소와 신호 순서')[0]!;
     expect(install).toContain('(../manual/line-connection.md#2-설치)');
     expect(install).toContain('(../manual/line-connection.md#5-점검-명령)');
     expect(install).not.toContain('pip install');
@@ -1469,7 +1470,7 @@ describe('화면 안의 사용 설명서', () => {
           : [
               'MODU_FFMPEG',
               'MODU_MEDIAMTX',
-              'test_every_part_gets_a_frame_made_after_it_was_armed',
+              'test_steady_stream_serves_every_part_and_passes_none',
             ];
       for (const label of labels) {
         expect(program).toContain(label);

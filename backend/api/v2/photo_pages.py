@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
 
 from . import legacy_inputs, review_claims, store
@@ -60,6 +61,56 @@ def next_revision(db, body):
     return body[REVISION]
 
 
+def complete(db):
+    """Whether every table exists and the first row is in. `pending_jobs` is the last thing SCHEMA creates."""
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='pending_jobs'").fetchone()
+                and db.execute("SELECT 1 FROM meta").fetchone())
+
+
+WAIT_SECONDS = 30
+
+
+def upgrade(db, done, make, script=""):
+    """Carry out a step of the catalogue's creation or upgrade in one transaction, unless another connection has.
+
+    It never takes the project lock. The order is project lock, ledger, catalogue: whoever opens the catalogue may
+    hold the ledger already, and the owner of the project lock may be waiting for that ledger, or for a thread that
+    opens the catalogue. The transaction alone keeps two connections apart. Whoever holds it may be past this step
+    and wait for the ledger too, so the step is looked at again between short waits.
+    """
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not done():
+        db.execute("PRAGMA busy_timeout=50")
+        try:
+            db.executescript("BEGIN IMMEDIATE;" + script)
+        except sqlite3.OperationalError as error:
+            if db.in_transaction or "locked" not in str(error) or time.monotonic() > deadline:
+                raise
+            continue
+        finally:
+            db.execute(f"PRAGMA busy_timeout={WAIT_SECONDS * 1000}")
+        with db:
+            if not done():
+                make()
+        return
+
+
+def create(db, project):
+    """Create and fill the catalogue in one transaction, so that nobody ever opens part of one.
+
+    Versions that created it statement by statement left part of one behind when the process stopped in between.
+    Such a catalogue is completed here, and one from before the revision triggers gets them. An existing first row
+    is never replaced.
+    """
+    def done():
+        return complete(db) and db.execute("SELECT 1 FROM sqlite_master WHERE name='meta_revision'").fetchone()
+
+    def fill():
+        replace(db, project, store.read_legacy(project))
+
+    upgrade(db, done, fill, SCHEMA + REVISION_SCHEMA)
+
+
 @contextmanager
 def preview_connection(project):
     """Use a read-only catalogue, with missing work tables local to this connection."""
@@ -69,7 +120,7 @@ def preview_connection(project):
     try:
         store.register_search(db)
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "meta" not in tables:
+        if not complete(db):
             if path.exists():
                 raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
             db.executescript(SCHEMA)
@@ -90,20 +141,12 @@ def connection(project):
         with preview_connection(project) as db:
             yield db
         return
-    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
+    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=WAIT_SECONDS)
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
-            db.executescript(SCHEMA)
-        if not db.execute("SELECT 1 FROM meta").fetchone():
-            with store.project_lock(project):
-                if not db.execute("SELECT 1 FROM meta").fetchone():
-                    replace(db, project, store.read_legacy(project))
-                    db.commit()
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='meta_revision'").fetchone():
-            db.executescript(REVISION_SCHEMA)
+        create(db, project)
         legacy_inputs.ensure_index(db, project)
         if project.get("task") == "detection":
-            ensure_reviewed_boxes(db, project)
+            ensure_reviewed_boxes(db)
         store.register_search(db)
         try:
             yield db
@@ -116,7 +159,7 @@ def connection(project):
         db.close()
 
 
-def ensure_reviewed_boxes(db, project):
+def ensure_reviewed_boxes(db):
     """Repair earlier imports that counted unreviewed boxes toward training."""
     from .detection import readiness_counts
 
@@ -124,12 +167,7 @@ def ensure_reviewed_boxes(db, project):
         return db.execute("""SELECT 1 FROM meta WHERE json_type(counts, '$.reviewedBoxesPerClass') IS NULL
                               AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
 
-    if not needs_recount():
-        return
-    with store.project_lock(project), db:
-        db.execute("BEGIN IMMEDIATE")
-        if not needs_recount():
-            return
+    def recount():
         counts = json.loads(db.execute("SELECT counts FROM meta").fetchone()[0])
         reviewed = dict.fromkeys(counts["boxesPerClass"], 0)
         reviewed.update(db.execute("""
@@ -141,6 +179,8 @@ def ensure_reviewed_boxes(db, project):
         counts["reviewedBoxesPerClass"] = reviewed
         counts.update(readiness_counts(counts["reviewed"], reviewed))
         db.execute("UPDATE meta SET counts=?", (json.dumps(counts),))
+
+    upgrade(db, lambda: not needs_recount(), recount)
 
 
 def insert_photos(db, photos):

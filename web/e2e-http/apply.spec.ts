@@ -823,11 +823,12 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   // 이 화면에는 판정 기준을 고르는 막대가 없다
   await expect(page.getByRole('slider')).toHaveCount(0);
   await page.getByRole('radio', { name: '서버 폴더' }).check();
-  await expect(page.getByLabel('서버에 등록된 입력 폴더')).toHaveValue('라인 1 입고');
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   const trial = '비운영 검사 · 현장 판정 아님';
   await expect(page.locator('.footbar')).toContainText(trial);
   await shot(page, 'inspect-1-start');
   await page.getByRole('radio', { name: '서버 폴더' }).check();
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
   const runId = /inspect\/([^/]+)$/.exec(page.url())?.[1] as string;
@@ -1109,11 +1110,15 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(lines.find((l) => l.includes('broken.png'))).toContain('사진을 열 수 없습니다.');
 
   // 판정별 폴더로 복사: 보관 폴더에 새 하위 폴더가 생기고 합격·불합격·재검으로 나뉜다
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await page.getByRole('button', { name: '복사', exact: true }).click();
   const copyLine = page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' });
   await expect(copyLine).toContainText('모두 41장');
   await expect(copyLine).not.toContainText(/[0-9a-f]{32}/);
-  const snapshots = readdirSync(inspectOut()).filter((d) => !d.startsWith('.'));
+  // 등록한 결과 폴더에는 서버가 넣은 확인 파일이 함께 있다
+  const written = readdirSync(inspectOut()).filter((d) => !d.startsWith('.'));
+  expect(written).toContain('modu-vision-folder.txt');
+  const snapshots = written.filter((d) => d !== 'modu-vision-folder.txt');
   expect(snapshots).toHaveLength(1);
   // 사람이 여는 폴더: 프로젝트_검사 시각_검사 이름_복사 시각 (32자 식별자가 아니다)
   expect(snapshots[0]).toMatch(
@@ -1138,6 +1143,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   // 중지: 사진이 많은 폴더를 검사하다 멈추면 처리한 사진까지만 남는다
   writeInspectionPhotos(inspectIn(), 1500, false);
   await page.getByRole('radio', { name: '서버 폴더' }).check();
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
   const runId2 = /inspect\/([^/]+)$/.exec(page.url())?.[1] as string;

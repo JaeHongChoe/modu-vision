@@ -26,7 +26,8 @@ import uuid
 import anyio
 from fastapi.concurrency import run_in_threadpool
 
-from . import carried, decision_records, store, verdicts
+from backend import line_timing
+from . import carried, decision_records, field_evidence, store, verdicts
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
@@ -174,9 +175,9 @@ def finish(decision_id, delivered):
                            ("verdict", "reasons", "decisionSourceRun", "carriedDecision", "regionDecisions")
                            if name in item})
         _drop_notice(db, entry)
-        # Without a person's decision the evidence is the same as when the record was first written. With one, a reject of
-        # a part that did leave as a pass counts as a miss.
-        decision_records.save(db, stored, evidence=acted)
+        # The candidate that waited for a person is a pass that waits for nobody. A reject of a part that did leave as a pass
+        # counts as a miss.
+        decision_records.save(db, stored)
         if entry.get("original") and not acted:
             # The part goes on because of a person's decision. Should that decision change, this record is found again:
             # it stops counting as a pass and a person is asked to check the part. That includes a change made since.
@@ -222,6 +223,13 @@ async def _gone(receive):
     return message.get("type") == "http.disconnect"
 
 
+def _still_no_pass(db, stored):
+    """What the device said of the photo joins a record that is no pass. Its verdict stays, and a person may still decide it. A
+    defect a person found is no evidence for the part any more (``field_evidence.word``)."""
+    db.execute("update mes.decisions set body=json_set(body,'$.capture','unproven') where id=?", (stored["decisionId"],))
+    field_evidence.recount_record(db, stored)
+
+
 def mark_unproven(project, key, decision_id, *, data=None):
     """A resend is the first to say that the photo of an answered request is not proven to be this part's: the record is no
     pass at any exit from now on, and later resends know it too. A person's pass stays in the history as theirs."""
@@ -229,8 +237,7 @@ def mark_unproven(project, key, decision_id, *, data=None):
         db.execute("update mes.line_requests set decision=json_set(decision,'$.capture','unproven') where key=?", (key,))
         stored["capture"] = "unproven"
         if stored.get("verdict") != "합격":
-            # Nothing changes now; a person may still pass it.
-            db.execute("update mes.decisions set body=json_set(body,'$.capture','unproven') where id=?", (decision_id,))
+            _still_no_pass(db, stored)
         elif stored.get("overrideHistory"):
             out, _ = carried.derive_line(db, stored, task=project.get("task"))
             carried.store_line(db, project, stored, out, alert=False, decided=False)
@@ -334,7 +341,7 @@ def withdraw(db, project, stored, reason, *, key):
         db.execute("update mes.line_requests set capture='unproven',decision=json_set(decision,'$.capture','unproven') where key=?",
                    (key,))
         if stored["verdict"] != "합격":
-            db.execute("update mes.decisions set body=json_set(body,'$.capture','unproven') where id=?", (stored["decisionId"],))
+            _still_no_pass(db, stored)
     if stored.get("answerState") == UNCONFIRMED:
         # The confirmation is still on its way: it must find that the device has answered it already.
         stored["answerState"] = NOT_DELIVERED
@@ -386,6 +393,7 @@ def _conflict(message="같은 키로 다른 검사 요청을 보냈습니다."):
     raise ApiV2Error(409, "idempotency_conflict", message)
 
 
+@line_timing.finds_stored
 def take_request(project, key, fingerprint, line_key, *, owner, decision_id, unproven, only_key):
     """The stored answer of this request key, or the key is taken for a photo that is judged now. A request key belongs to
     the line key that used it first: another device is refused, whatever it sends. A stored answer of a version that kept
@@ -460,7 +468,7 @@ def schema(db):
 
 # What a scored photo says, without the answer that was made of it.
 _LATE = ("modelVerdict", "modelWouldPass", "prediction", "score", "regions", "alignment", "upright", "modelVersion",
-         "policy", "policyVersion")
+         "modelFingerprint", "policy", "policyVersion")
 
 
 def is_reject(scored):
@@ -527,6 +535,7 @@ def finding_of(db, key):
     return db.execute("select fingerprint,line_key,decision from mes.line_findings where key=? order by at limit 1", (key,)).fetchone()
 
 
+@line_timing.finds_stored
 def found(project, key):
     """The scored item of that reject, or None. It answers the request; the photo is not evaluated again."""
     with decision_records.connection(store.v2_dir(project)) as db:

@@ -216,9 +216,18 @@ def looks_like_label_studio(value):
     return False
 
 
+def label_xml(raw):
+    """No label format declares entities. One declared text, repeated, makes a small file fill the memory. The parser
+    also reads UTF-16; every other encoding it accepts writes these characters as ASCII does."""
+    text = raw.replace(b"\0", b"") if b"\0" in raw else raw
+    if b"<!DOCTYPE" in text or b"<!ENTITY" in text:
+        raise ValueError("label XML with a document type")
+    return ElementTree.fromstring(raw)
+
+
 def looks_like_cvat(raw):
     try:
-        root = ElementTree.fromstring(raw)
+        root = label_xml(raw)
     except ElementTree.ParseError:
         return False
     return root.tag == "annotations" and any(child.tag in ("version", "meta", "image", "track") for child in root)
@@ -485,7 +494,7 @@ def load_rows(entries, images, format):
                 if format == "coco":
                     coco(current, raw, images, rows, unmatched)
                     continue
-                doc = ElementTree.fromstring(raw) if format == "voc" else None
+                doc = label_xml(raw) if format == "voc" else None
                 if doc is not None and doc.tag != "annotation":
                     raise ValueError("invalid VOC root")
                 name = paired(current, images, voc_name=doc.findtext("filename") if doc is not None else None)
@@ -916,7 +925,9 @@ def server_entries(request, project, folder, *, preview=False):
 
     with inspection_folders.label_input(request, project, folder, preview=preview) as (root_fd, revision):
         entries = []
+        own = inspection_folders.own_folders(request)
         for directory, dirs, files, fd in os.fwalk(".", dir_fd=root_fd, follow_symlinks=False, onerror=unavailable):
+            own.refuse(fd)
             dirs[:] = sorted(d for d in dirs if not d.startswith("."))
             for name in sorted(files):
                 if name.startswith("."):
@@ -1023,7 +1034,10 @@ async def execute(project, options, stage, operation, *, folder_request=None):
     else:
         receiving.advance(project, jid, stage, "waiting")
     try:
-        result = await operation(jid)
+        try:
+            result = await operation(jid)
+        finally:    # also after an error that came when the photos were stored
+            await run_in_threadpool(inspection_folders.record_import, folder_request, project, options, jid)
     except BaseException:
         if receiving.view(project, jid):
             receiving.finish(project,jid,False)

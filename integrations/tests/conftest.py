@@ -21,8 +21,17 @@ if os.name == "nt":
     # The inspection server and its fixtures run on Linux.
     collect_ignore = ["test_replay.py", "test_soak.py"]
 
-    def pytest_terminal_summary(terminalreporter):
-        terminalreporter.line("NOT COLLECTED " + ", ".join(collect_ignore) + ": they run the inspection server, "
-                              "whose packages a Windows line PC does not carry")
 else:
     from backend.conftest import *  # isolate backend stores for the HTTP integration test
+
+
+def pytest_terminal_summary(terminalreporter):
+    if os.name == "nt":
+        terminalreporter.line("NOT COLLECTED " + ", ".join(collect_ignore) + ": they run the inspection server, "
+                              "whose packages a Windows line PC does not carry")
+    again = [w for w in terminalreporter.stats.get("warnings", ()) if "attempt made again" in str(w.message)]
+    terminalreporter.line(f"FAULT MATRIX ATTEMPTS MADE AGAIN: {len(again)} (each with its seconds in the warnings above)")
+    again = [str(w.message) for w in terminalreporter.stats.get("warnings", ()) if "commissioning made again: " in str(w.message)]
+    terminalreporter.line(f"COMMISSIONING RUNS MADE AGAIN: {len(again)}")
+    for text in again:
+        terminalreporter.line("  " + text.split("commissioning made again: ")[1].splitlines()[0])

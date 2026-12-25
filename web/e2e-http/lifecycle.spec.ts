@@ -79,6 +79,22 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
     180_000,
   );
 
+  // 검사 목록: 번호를 눌러도 ‘열기’와 같은 검사가 열린다
+  await page.goto(`/p/${id}/operate/inspect`);
+  const listed = page.locator('.run-list .run-item');
+  await listed.getByRole('link', { name: `검사 번호 ${run.id.slice(0, 6)}`, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/operate/inspect/${run.id}$`));
+  // 사진만 여는 창의 제목은 파일 이름이다
+  await page.goto(`/p/${id}/operate/inspect/${run.id}`);
+  await page.getByText('chk-0.png', { exact: true }).first().click();
+  const opening = page.waitForEvent('popup');
+  await page.getByRole('link', { name: /^새 창에서 사진 보기/ }).click();
+  const photo = await opening;
+  await expect(photo).toHaveTitle('chk-0.png');
+  await expect(photo.locator('img')).toHaveCount(1);
+  expect(new URL(photo.url()).searchParams.get('size')).toBe('2560');
+  await photo.close();
+
   // 모델 삭제: 보관하지 않은 검사가 참조하면 이유와 함께 거절한다
   await page.goto(`/p/${id}/operate/model`);
   const table = page.getByRole('table', { name: '완료한 모델' });
@@ -261,6 +277,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   await expect(gone).toContainText('비운영 검사');
   await expect(gone).not.toContainText(/남은 재검|재검 대기/);
   await expect(gone.getByRole('button', { name: /열기/ })).toBeDisabled();
+  await expect(gone.getByRole('link')).toHaveCount(0);
   await shot(page, 'lifecycle-4-archive-filter');
 
   // 관리 화면: 서버의 저장 공간과 같은 값, 자동 정리 설정

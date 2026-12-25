@@ -22,6 +22,8 @@ import doctor
 import gateway
 import line_platform as platform
 import windows_service as host
+from linesim import HeldTrigger
+from modu_line import Decision
 from test_doctor import line_pc, pki, servers  # noqa: F401  (fixtures)
 
 INTEGRATIONS = Path(__file__).resolve().parents[1]
@@ -209,32 +211,30 @@ def test_the_part_frame_is_taken_after_a_short_sharing_violation(tmp_path, monke
 
 
 def test_the_not_ready_frame_is_written_even_when_closing_a_part_fails():
-    writes = []
+    closed = []
 
-    class Link:
-        heartbeat = 0
-
+    class Link(HeldTrigger):
         async def read(self):
-            self.heartbeat += 1
-            if self.heartbeat > 12:
+            if self.beat > 60:
                 raise ConnectionError("PLC gone")
-            return int(self.heartbeat >= 3), self.heartbeat
-
-        async def write(self, words):
-            writes.append(words)
+            return await super().read()
 
     class Inspector:
         def __call__(self, part):
-            return SimpleNamespace(verdict="합격", decision_id="0123456789abcdef0123456789abcdef")
+            return Decision("합격", [], [], "0123456789abcdef0123456789abcdef")
 
         def close(self, part):
+            closed.append(part.seq)
             raise sharing_violation()
 
+    link = Link()
     config = SimpleNamespace(mode="test", poll=.01, watchdog=1, deadline=4)
     try:
-        asyncio.run(gateway.serve(Link(), config, Inspector()))
+        asyncio.run(gateway.serve(link, config, Inspector()))
     except Exception:
         pass
+    writes = link.frames
+    assert closed == [1]
     assert all(words[2] != 1 for words in writes), "a pass reached the PLC"  # the safe part, holds today
     assert writes[-1] == gateway.INITIAL, writes[-1]
 

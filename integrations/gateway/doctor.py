@@ -26,7 +26,6 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPConnection, HTTPSConnection
 import errno
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -120,6 +119,20 @@ def _status_file(path, now):
     return data
 
 
+def _old_status(path, now):
+    """A sentence when the gateway's status file is there but too old to be used. None otherwise."""
+    try:
+        age = now() - float(json.loads(Path(path).read_text(encoding="utf-8"))["updatedAt"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if abs(age) <= FRESH_SECONDS:
+        return None
+    since = f"{age:.0f}초" if age < 120 else f"{age / 60:.0f}분" if age < 7200 else f"{age / 3600:.0f}시간"
+    return (f"게이트웨이 상태 파일이 {since} 전의 것이어서 쓰지 않았습니다. 게이트웨이를 멈춘 상태라면 정상입니다. 실행 중이라면 다른 프로그램이 "
+            "이 파일을 열어 두었거나 라인 PC의 디스크가 느린 것입니다. 상태 폴더를 바이러스 검사와 백업에서 제외하십시오. 부품 판정은 이 "
+            "파일과 관계없이 계속됩니다.")
+
+
 @check("config")
 def config_check(ctx):
     if line_platform.WINDOWS:
@@ -133,6 +146,9 @@ def config_check(ctx):
             line_platform.require_config(ctx.site_path)
             if ctx.camera_path is not None:
                 line_platform.require_config(ctx.camera_path)
+    except PermissionError as error:
+        return "fail", str(error)   # which file or folder the path rule refuses
+    try:
         ctx.site = tomllib.loads(ctx.site_path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         return "fail", f"설정 파일을 읽지 못했습니다: {type(error).__name__}"
@@ -140,6 +156,8 @@ def config_check(ctx):
     from gateway import Config
     try:
         ctx.config = Config(**ctx.site)
+    except line_platform.EndpointError as error:
+        return "fail", str(error)
     except (TypeError, ValueError) as error:
         return "fail", f"설정 값이 올바르지 않습니다: {error}"
     if ctx.camera_path is not None:
@@ -277,7 +295,7 @@ def line_key_check(ctx):
         # The server treated the request as a screen request: the path is not a line address.
         return "fail", "라인 주소의 경로가 올바르지 않습니다. /api/v2/projects/<프로젝트>/models/<모델>/infer 형식인지 확인하십시오."
     if status == 401:
-        return "fail", "서버가 라인 키를 거부했습니다. 폐기되었거나 다른 프로젝트의 키입니다."
+        return "fail", "서버가 라인 키를 거부했습니다. 회수되었거나 다른 프로젝트의 키입니다."
     if status == 429:
         return "warn", "요청이 너무 많아 서버가 잠시 거절했습니다. 1분 뒤 다시 확인하십시오."
     if status == 404:
@@ -389,6 +407,77 @@ def _before_start(config):
     return "pass", note
 
 
+def spool_trouble(status, config):
+    """A sentence when a file of the spool could not be changed for the last part, or kept the gateway's PLC cycle
+    standing long enough to stop its heartbeat or to use up the part's time. None otherwise."""
+    spool = status.get("spool") or {}
+    if spool.get("part") is None or spool["part"] != status.get("lastPart"):
+        return None
+    if spool.get("error"):
+        return (f"마지막 부품에서 게이트웨이가 스풀 파일을 바꾸지 못했습니다({spool['error']}). 게이트웨이 서비스 계정에 스풀 폴더의 "
+                "쓰기 권한이 있는지, 다른 프로그램이 이 파일을 열어 두지 않는지 확인하십시오.")
+    hold = spool.get("hold")
+    if not isinstance(hold, (int, float)) or hold < min(config.watchdog, config.deadline) / 2:
+        return None
+    return (f"마지막 부품에서 게이트웨이가 스풀 파일 작업에 {hold:.1f}초 동안 멈춰 있었습니다. 그동안 게이트웨이 하트비트와 "
+            "부품 처리가 함께 멈춥니다. 라인 PC의 디스크 상태와 스풀 폴더의 백신 검사 설정을 확인하십시오.")
+
+
+def store_trouble(status, config):
+    """A sentence when the last part spent the larger part of its time waiting for its own record on disk, long enough
+    to run out of time or to miss the PLC's heartbeat. None otherwise."""
+    stores = status.get("stores") or {}
+    if stores.get("part") is None or stores["part"] != status.get("lastPart"):
+        return None
+    record, result, seconds = (stores.get(name) or 0 for name in ("record", "result", "seconds"))
+    waited = record + result
+    if waited <= seconds / 2 or waited < min(config.watchdog, config.deadline) / 2:
+        return None
+    return (f"마지막 부품은 {seconds:.1f}초 가운데 {waited:.1f}초를 라인 PC의 디스크 저장에 썼습니다(부품 기록 {record:.1f}초 · 판정 결과 "
+            f"{result:.1f}초). "
+            + ("게이트웨이는 부품 기록을 저장한 뒤에만 사진을 요청합니다. " if record >= result else
+               "게이트웨이는 판정 결과의 저장을 부품의 기한까지 기다립니다. 기한이 되면 불합격은 저장 전이라도 PLC에 내보내고, 그 밖의 판정은 "
+               "재검이 됩니다. ")
+            + "라인 PC의 디스크 상태와 스풀 폴더의 백신 검사 설정을 확인하십시오.")
+
+
+def cycle_trouble(status, config):
+    """A sentence when the gateway's PLC cycle stood during the last part, long enough to stop its heartbeat or to use up
+    the part's time. The disk with the records of the parts cannot do that: the cycle does not wait for it."""
+    cycle = status.get("cycle") or {}
+    if cycle.get("part") is None or cycle["part"] != status.get("lastPart"):
+        return None
+    seconds = cycle.get("seconds") or 0
+    if seconds < min(config.watchdog, config.deadline) / 2:
+        return None
+    return (f"마지막 부품에서 게이트웨이의 PLC 주기가 {seconds:.1f}초 동안 멈춰 있었습니다. 그동안 게이트웨이 하트비트와 부품 처리가 함께 "
+            "멈춥니다. 라인 PC의 부하와 절전 설정, PLC 통신 상태를 확인하십시오.")
+
+
+def time_trouble(status, config):
+    """What on the line PC took the time of the last part, as one text, or None."""
+    return " ".join(filter(None, (cycle_trouble(status, config), store_trouble(status, config)))) or None
+
+
+def received(config):
+    """What the PLC says it took differs from what the gateway answered (receipts.py), as one text, or None."""
+    _path(HERE)
+    from receipts import differences
+    found = differences(photo_folder(config))
+    if not found or not found["count"]:
+        return None
+    parts = ", ".join(map(str, found["passed"][:20])) + (" 등" if len(found["passed"]) > 20 else "")
+    return (f"PLC가 받은 결과가 게이트웨이가 보낸 결과와 다른 부품이 {found['count']}건 있습니다. {found['last']}"
+            + (f" 합격으로 처리된 부품 {len(found['passed'])}건의 번호: {parts}." if found["passed"] else "")
+            + ("" if found["told"] else " 이 사실을 서버에 아직 알리지 못했습니다.")
+            + " 확인을 마치면 점검 명령에 --received-checked를 붙여 실행하십시오. 그 전에는 같은 종류를 다시 알리지 않습니다.")
+
+
+def photo_folder(config):
+    from gateway import TemplateFrames
+    return Path(config.spool) if config.spool else TemplateFrames(config.image, config.deadline).folder
+
+
 @check("plc")
 def plc_check(ctx):
     config = ctx.config
@@ -401,10 +490,40 @@ def plc_check(ctx):
             return "fail", "게이트웨이가 시운전 모드로 실행 중입니다. 게이트웨이 서비스를 다시 시작하십시오."
         if not status.get("connected"):
             return "fail", f"게이트웨이가 PLC와 연결되지 않았습니다: {status.get('linkError') or '연결 끊김'}"
-        age = status.get("heartbeatAge")
+        age, stood = status.get("heartbeatAge"), spool_trouble(status, config) or time_trouble(status, config)
         if age is None or age >= config.watchdog:
-            return "fail", "PLC 하트비트가 바뀌지 않습니다. PLC 프로그램의 하트비트 증가를 확인하십시오."
-        return "pass", f"게이트웨이가 PLC와 연결되어 있고 하트비트가 {age:.1f}초 전에 바뀌었습니다."
+            # While the gateway stands it does not read the PLC's heartbeat either: name its own stop first.
+            return "fail", ((f"{stood} " if stood else "")
+                            + "PLC 하트비트가 바뀌지 않습니다. PLC 프로그램의 하트비트 증가를 확인하십시오.")
+        if status.get("marksMissing"):
+            return "fail", ("PLC가 명령 워드를 바꾸면서 시작 표시와 완료 표시를 바꾸지 않습니다. 이 명령은 처리하지 않습니다. PLC "
+                            "프로그램을 명령 9워드, 상태 18워드의 예제에 맞추십시오.")
+        detail = f"게이트웨이가 PLC와 연결되어 있고 하트비트가 {age:.1f}초 전에 바뀌었습니다."
+        if status.get("receiptsFailed"):
+            return "fail", (f"PLC가 받은 결과를 라인 PC에 저장하지 못해 다음 부품을 받지 않습니다({status['receiptsFailed']}). 스풀이 있는 "
+                            "디스크의 여유 공간과 폴더 권한을 확인하십시오.")
+        found = received(config)
+        if found:
+            return "fail", f"{detail} {found}"
+        if stood:
+            return "warn", f"{detail} {stood}"
+        if status.get("receivedUnknown"):
+            return "warn", (f"{detail} 시작한 뒤 PLC가 무엇을 받았는지 확인하지 못한 부품이 {status['receivedUnknown']}건 있습니다. PLC 프로그램이 "
+                            "결과를 정한 스캔에 단계 3과 받은 결과를 함께 쓰고 대기 응답까지 유지하는지 확인하십시오.")
+        if status.get("rejectsAsRecheck"):
+            return "warn", (f"{detail} 시작한 뒤 불합격을 보냈으나 PLC가 재검으로 정한 부품이 {status['rejectsAsRecheck']}건 있습니다. PLC의 부품 "
+                            "타이머가 먼저 끝났으면 정상이며, 되풀이되면 부품 타이머와 PLC 프로그램을 확인하십시오.")
+        return "pass", detail
+    state, detail = _without_status(config)
+    old = _old_status(config.status_file, ctx.now)
+    return state, " ".join(filter(None, (old, detail)))
+
+
+def _without_status(config):
+    """The `plc` check when no running gateway tells its state."""
+    found = received(config)
+    if found:
+        return "fail", found
     if config.mode in SERVER_ROLE:
         return _before_start(config)
     _path(HERE)
@@ -422,18 +541,58 @@ def plc_check(ctx):
     return "pass", f"PLC 명령 워드를 읽었습니다: 부품 번호 {words[0]}, 하트비트 {words[1]}"
 
 
-def _loopback_photo(image):
-    url = urlsplit(image)
-    if url.scheme != "http" or not url.hostname:
-        return False
-    host = url.hostname.rstrip(".")
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_loopback or bool(getattr(address, "ipv4_mapped", None) and address.ipv4_mapped.is_loopback)
+# One fact about this version, not about the site: it is shown wherever photos come from.
+NO_PASS = (" 이 버전은 라인에서 합격을 내보내지 않습니다. 사진이 어느 트리거의 부품을 촬영한 것인지 증명하는 카메라가 아직 없으므로, "
+           "모델이 합격으로 본 부품은 재검입니다(사유 capture_unproven 또는 line_pass_not_released). 불합격은 그대로 PLC에 전달됩니다.")
+FILE_PHOTOS = ("사진 폴더에 쓸 수 있습니다. 카메라는 PLC가 '준비'를 받은 뒤에 촬영하고 저장해야 합니다. 그 전에 저장된 사진은 이 부품에 "
+               "사용하지 않고 따로 검사합니다.")
+
+
+def _refused(folder, status=None):
+    """What the server does not take, as a text or None, and how many photos and reports were put aside."""
+    _path(HERE)
+    from refusals import PHOTO, records
+    found, status, texts = records(folder), status or {}, []
+    photos = sum(record["kind"] == PHOTO for record in found)
+    if found:
+        reasons = ", ".join(sorted({record["reason"] for record in found})[:5])
+        texts.append(f"서버가 거절해 더 보내지 않는 사진 {photos}장, 전달 실패 보고 {len(found) - photos}건이 있습니다(사유 {reasons}). 사진은 "
+                     "unattributed 폴더에 그대로 있고 검사되지 않았습니다. 원인을 고친 뒤 점검 명령에 --send-again을 붙여 실행하면 다시 "
+                     "보냅니다. 고칠 수 없으면 사진을 사람이 확인하십시오.")
+    if status.get("sendingStopped"):
+        texts.append(f"서버가 라인 키를 거절해 부품 번호 없는 사진과 보고를 보내지 않습니다(사유 {status['sendingStopped']}). 라인 키를 확인해 "
+                     "key.env를 고치고 게이트웨이를 다시 시작하십시오.")
+    return " ".join(texts) or None, photos
+
+
+def _waiting(folder, status):
+    """What the gateway still owes the server, and rejects that no PLC and no part number got."""
+    def photos(name):
+        try:
+            return sum(entry.name.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"))
+                       for entry in os.scandir(folder / name))
+        except OSError:
+            return 0
+
+    apart, old, status = photos("unattributed") - _refused(folder)[1], photos("discarded"), status or {}
+    held = photos("held")
+    if status.get("sendingDelayed") and (apart or status.get("undelivered")):
+        yield f"마지막 전송이 실패해 간격을 두고 다시 보냅니다(사유 {status['sendingDelayed']})."
+    if apart > 0:
+        yield (f"서버가 아직 받지 못했거나 어느 부품인지 확인되지 않은 사진 {apart}장이 unattributed 폴더에서 검사를 기다립니다. "
+               "게이트웨이가 부품 사이에 검사합니다. 시운전 중에는 운영 사진이 시운전이 끝날 때까지 기다립니다. 줄지 않으면 검사 서버 연결을 확인하십시오.")
+    if held:
+        yield (f"운영 중에 찍혔는지 시운전 중에 찍혔는지 알 수 없는 사진 {held}장이 held 폴더에 있습니다. 자동으로 검사하지 않으므로 "
+               "사람이 사진을 확인한 뒤 옮기거나 삭제하십시오.")
+    if old:
+        yield (f"이전 버전이 남긴 사진 {old}장이 discarded 폴더에 있습니다. 서버가 받았는지 알 수 없고 자동으로 검사하거나 지우지 "
+               "않으므로, 확인한 뒤 옮기거나 삭제하십시오.")
+    if status.get("undelivered"):
+        yield (f"PLC에 전달하지 않은 합격 {status['undelivered']}건을 서버에 아직 알리지 못했습니다. 서버 기록에는 합격으로 남아 있으므로 "
+               "서버 연결과 버전을 확인하십시오.")
+    if status.get("unattributedRejects"):
+        yield (f"부품을 알 수 없는 사진에서 불합격이 {status['unattributedRejects']}건 나왔습니다. PLC에는 전달되지 않습니다. 서버의 "
+               "결정 기록에서 부품 번호가 없는 불합격을 확인하십시오.")
 
 
 @check("spool")
@@ -442,9 +601,14 @@ def spool_check(ctx):
     if config is None:
         return "skip", "설정을 먼저 고치십시오."
     if config.spool is None:
-        if not line_platform.WINDOWS and _loopback_photo(config.image):
-            return "warn", "루프백 HTTP 사진 주소입니다. 다른 계정이 사진 서버를 대신할 수 있으므로 보호된 스풀을 사용하십시오."
-        return "skip", "카메라 수집기 대신 사진 경로(image)를 씁니다."
+        folder = photo_folder(config)
+        if not folder.is_dir():
+            return "fail", f"{line_platform.NO_PHOTO_FOLDER}{folder}"
+        if not os.access(folder, os.W_OK | os.X_OK):
+            return "fail", f"이 계정이 사진 폴더의 파일을 옮길 수 없습니다: {folder}"
+        status = _status_file(config.status_file, ctx.now)
+        refused, waiting = _refused(folder, status)[0], list(_waiting(folder, status))
+        return ("fail", " ".join([refused, *waiting])) if refused else ("warn", " ".join([FILE_PHOTOS + NO_PASS, *waiting]))
     folder = Path(config.spool)
     if not folder.is_dir():
         return "fail", f"스풀 폴더가 없습니다: {folder}"
@@ -457,7 +621,11 @@ def spool_check(ctx):
         return "fail", "이 계정이 스풀 폴더에 쓸 수 없습니다."
     if ctx.camera is not None and Path(ctx.camera["spool"]) != folder:
         return "fail", "게이트웨이와 카메라 수집기의 스풀 폴더가 다릅니다."
-    return "pass", "스풀 폴더에 쓸 수 있습니다."
+    status = _status_file(config.status_file, ctx.now)
+    refused, waiting = _refused(folder, status)[0], list(_waiting(folder, status))
+    if refused:
+        return "fail", " ".join([refused, *waiting])
+    return "warn" if waiting else "pass", " ".join(["스풀 폴더에 쓸 수 있습니다.", *waiting])
 
 
 @check("camera")
@@ -480,6 +648,11 @@ def _hardware_trigger(settings):
 
 
 def _camera_check(ctx, settings, path):
+    state, detail = _camera_state(ctx, settings, path)
+    return ("warn", detail + NO_PASS) if state == "pass" else (state, detail)
+
+
+def _camera_state(ctx, settings, path):
     status = _status_file(path, ctx.now)
     if status is not None:
         if status.get("camera") != "up":
@@ -489,6 +662,8 @@ def _camera_check(ctx, settings, path):
         detail = f"카메라 수집기가 동작 중입니다(사진 {status.get('frames', 0)}장, 전달 {status.get('delivered', 0)}건)."
         if status.get("trigger") in ("hardware", "software") and not status.get("clockVerified"):
             detail += " 카메라 시각 확인 전이므로 다음 부품 몇 개는 재검입니다(사유 camera_clock_unverified)."
+        if status.get("not_kept"):
+            detail += f" 부품을 알 수 없는 사진 {status['not_kept']}장을 보관하지 못했습니다. 수집기 로그를 확인하십시오."
         return "pass", detail
     values = ctx.camera_values
     if line_platform.WINDOWS:
@@ -621,6 +796,10 @@ def mqtt_check(ctx):
     if isinstance(lost, int) and lost > 0:
         return "warn", (f"실행 중인 게이트웨이가 시작 후 MQTT 알림 {lost}건을 저장하지 못했습니다. "
                         "해당 부품은 PLC 기록과 대조하고 게이트웨이 로그와 디스크를 확인하십시오.")
+    others = state.get("otherRecipients")
+    if isinstance(others, int) and others > 0:
+        return "warn", (f"MQTT 수신처를 바꾸기 전의 알림 {others}건이 이전 대기열에 남아 있습니다. 새 수신처로는 보내지 않습니다. "
+                        "해당 부품은 PLC 기록과 대조하거나 이전 수신처로 되돌려 전송을 마치십시오.")
     return "pass", "MQTT 대기열과 브로커 인증을 확인했습니다. 메시지는 발행하지 않았습니다."
 
 
@@ -662,6 +841,10 @@ def main(argv):
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--camera-env", type=Path, help="default: camera.env next to the key file")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--received-checked", action="store_true",
+                        help="PLC가 받은 결과의 차이를 모두 확인했습니다. 다음 차이는 다시 알립니다.")
+    parser.add_argument("--send-again", action="store_true",
+                        help="서버가 거절한 사진과 보고를 다시 보냅니다. 원인을 고친 뒤에 쓰십시오.")
     if line_platform.WINDOWS:
         parser.add_argument("--before-start", action="store_true", help="Windows 서비스 상태 점검만 생략합니다.")
     args = parser.parse_args(argv)
@@ -672,6 +855,18 @@ def main(argv):
     except (OSError, ValueError, KeyError):
         rows, failed = [("config", "fail", "Windows 빠른 시작을 끄고 설정 경로와 레지스트리 조회 권한을 확인하십시오.")], True
     else:
+        if args.received_checked or args.send_again:
+            if config_check(ctx)[0] == "fail":   # it reads the settings; nothing is changed for a site that is not right
+                print("설정이 올바르지 않아 --received-checked와 --send-again을 실행하지 않았습니다.", file=sys.stderr)
+            else:
+                _path(HERE)
+                from receipts import acknowledge
+                from refusals import send_again
+                folder = photo_folder(ctx.config)
+                if args.received_checked:
+                    print(f"받은 결과의 차이 {acknowledge(folder)}건을 확인한 것으로 기록했습니다.", file=sys.stderr)
+                if args.send_again:
+                    print(f"거절된 {send_again(folder)}건을 다시 보냅니다.", file=sys.stderr)
         rows, failed = run(ctx, services=line_platform.WINDOWS and not args.before_start)
     if args.json:
         print(json.dumps([{"check": n, "status": s, "detail": d} for n, s, d in rows], ensure_ascii=False))
