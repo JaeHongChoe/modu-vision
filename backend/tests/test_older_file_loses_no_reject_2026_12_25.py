@@ -41,7 +41,15 @@ def again(older, value):  # noqa: F811
 
 
 def said_of(older, run):  # noqa: F811
-    page, = older.client.get(run + "/photos").json()["items"]
+    def answered():
+        """The answer, or None while the records are compared after a start: a request is told then to come back."""
+        got = older.client.get(run + "/photos")
+        assert got.status_code == 200 or (got.status_code, got.json()["code"]) == (503, carried.CHECK_RUNNING), got.text
+        return got.json() if got.status_code == 200 else None
+
+    told = []
+    until(lambda: told.append(answered()) or told[-1], 30)
+    page, = told[-1]["items"]
     said, = [item["verdict"] for item in older.client.get(older.part.base + "/decisions?limit=200").json()["items"]
              if item["decisionId"].startswith(run_id(run))]
     return said, page["decision"] or page["verdict"]
