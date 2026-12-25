@@ -1,6 +1,12 @@
 import { permission } from '../../messages.access';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { useApi, useModels, useProject, useTrainingCatalogue, type Project } from '../../api';
+import {
+  useApi,
+  useOperatingModels,
+  useProject,
+  useTrainingCatalogue,
+  type Project,
+} from '../../api';
 import { MovedTo } from '../../components/MovedTo';
 import { PageHeading } from '../../components/PageHeading';
 import { hasTrainedModel, modelInputBlocked } from '../../domain/tasks';
@@ -25,6 +31,7 @@ import { ModelsPanel } from '../train/ModelsPanel';
 import { DesignationHistory } from './DesignationHistory';
 import { OperationOverview } from './OperationOverview';
 import { TrendsScreen } from './TrendsScreen';
+import { LineResponseScreen } from './LineResponseScreen';
 import { supportsCalibration } from '../../domain/tasks';
 import { operatePath } from './paths';
 
@@ -39,7 +46,8 @@ const PART: Record<Tab, string> = {
 
 /** 주소 → 묶음. 변화 감지는 현황, 현장에서 배운 것·모델 패키지는 모델에 속한다. */
 function tabOf(sub: string): Tab | null {
-  if (sub === '' || sub === 'drift' || sub === 'trends') return 'overview';
+  if (sub === '' || sub === 'drift' || sub === 'trends' || sub === 'line-response')
+    return 'overview';
   if (sub === 'inspect' || sub.startsWith('inspect/')) return 'inspect';
   if (
     sub === 'model' ||
@@ -62,7 +70,7 @@ function tabOf(sub: string): Tab | null {
 export function OperationScreen() {
   const { projectId = '', '*': sub = '' } = useParams();
   const { search } = useLocation();
-  const project = useProject(projectId);
+  const project = useProject(projectId, { watchModels: sub === 'model' });
   const field = useApi().field;
   const tab = tabOf(sub);
   if (project.error)
@@ -89,6 +97,8 @@ export function OperationScreen() {
       <DriftScreen key={projectId} id={projectId} />
     ) : sub === 'trends' ? (
       <TrendsScreen key={projectId} project={p} />
+    ) : sub === 'line-response' ? (
+      <LineResponseScreen key={projectId} project={p} />
     ) : tab === 'overview' ? (
       <OperationOverview project={p} />
     ) : tab === 'inspect' ? (
@@ -137,7 +147,7 @@ export function OperationScreen() {
  */
 function ModelView({ project, operate }: { project: Project; operate: boolean }) {
   usePageTitle(OM.title, project.name);
-  const models = useModels(project.id, operate);
+  const models = useOperatingModels(project, operate);
   const catalogue = useTrainingCatalogue(project.id, operate);
   const canDesignate = operate && (!project.access || !!project.access.canDesignate);
   const lead = canDesignate ? OM.lead : operate ? OM.compareLead : OM.historyLead;

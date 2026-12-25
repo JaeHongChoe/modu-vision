@@ -3,6 +3,7 @@ import { describeStep } from './describe';
 import { emptyTimeline, foldEvents, type StepItem } from './timeline';
 import { call, ok } from './testEvents';
 import { announcements } from './announce';
+import { screenPath } from './sync';
 
 const summary = (result: Record<string, unknown>) => {
   const timeline = foldEvents(emptyTimeline(), [
@@ -12,7 +13,90 @@ const summary = (result: Record<string, unknown>) => {
   return describeStep(timeline.items[0] as StepItem, timeline);
 };
 
+const comparison = (models: unknown[], extra: Record<string, unknown> = {}) => {
+  const timeline = foldEvents(emptyTimeline(), [
+    call('compare_models'),
+    ok('compare_models', { total: 8, split: 'test', models, ...extra }),
+  ]);
+  const step = timeline.items[0] as StepItem;
+  return { ...describeStep(step, timeline), path: screenPath('demo', 'operate/model', step) };
+};
+
+it('비교한 모델만 다시 선택하고 시험 사진 사용과 정답 차이를 알린다', () => {
+  const card = comparison(
+    [
+      { modelId: 'job_100001', total: 8, wrong: 4, review: 8 },
+      { modelId: 'job_100003', total: 8, wrong: null, review: 1 },
+    ],
+    { rankingAllowed: false, differentLabelPhotos: 2 },
+  );
+  expect(card.path).toBe('/p/demo/operate/model?compare=job_100001,job_100003');
+  expect(card.lines[0]).toContain('시험 사진 8장');
+  expect(card.lines[1]).toContain('순위를 매기지 않습니다');
+  expect(card.lines[2]).toBe('모델 번호 100001 · 오분류 4장 · 재검 8장');
+  expect(card.lines[3]).toBe('모델 번호 100003 · 재검 1장');
+  expect(card.lines[4]).toContain('독립적인 최종 성능 근거');
+  expect(card.warningLines).toEqual([1, 2, 4]);
+});
+
+it('비교할 때 모델이 틀린 불량과 저장한 판정 기준에서 놓친 불량을 함께 경고한다', () => {
+  const shared = { total: 8, wrong: 4, review: 8, defects: 4, missed: 0 };
+  const card = comparison([
+    { modelId: 'job_100001', ...shared, misclassifiedDefects: 4 },
+    { modelId: 'job_100002', ...shared, misclassifiedDefects: 2, missed: 1, review: 7 },
+    { modelId: 'job_100003', ...shared, misclassifiedDefects: null },
+    { modelId: 'job_100004', ...shared, misclassifiedDefects: 5 },
+  ]);
+  expect(card.lines[1]).toContain(
+    '시험 불량 사진 4장 중 불량을 양품으로 오분류 4장 · 저장한 판정 기준에서 놓친 불량 0장',
+  );
+  expect(card.lines[1]).toContain('모두 재검으로 보냅니다');
+  expect(card.lines[2]).toContain(
+    '불량을 양품으로 오분류 2장 · 저장한 판정 기준에서 놓친 불량 1장',
+  );
+  expect(card.lines[2]).not.toContain('모두 재검으로 보냅니다');
+  for (const line of card.lines.slice(3, 5)) {
+    expect(line).toContain('불량을 양품으로 오분류 미측정');
+    expect(line).not.toContain('놓친 불량 0장');
+  }
+  expect(card.warningLines).toEqual([1, 2, 3, 4, 5]);
+});
+
+it('비교에 쓴 모델 수나 번호가 잘못되면 목록으로만 안내한다', () => {
+  for (const ids of [
+    ['one'],
+    ['a', 'a'],
+    ['a', '?b'],
+    ['a', null],
+    ['a', 'b', 'c', 'd', 'e', 'f'],
+  ]) {
+    const card = comparison(ids.map((modelId) => ({ modelId })));
+    expect(card.path).toBe('/p/demo/operate/model');
+    expect(card.warningLines).toEqual([0]);
+  }
+});
+
 describe('도우미에 표시한 저장 평가', () => {
+  it('모두 재검으로 돌렸어도 오분류를 먼저 경고하고 두 수를 함께 읽는다', () => {
+    const facts = { defects: 4, total: 8, missed: 0, misclassifiedDefects: 4, split: 'test' };
+    const result = summary({ evaluationFacts: facts });
+    expect(result.warningLines).toEqual([0]);
+    expect(result.lines[0]).toContain(
+      '시험 불량 사진 4장 중 불량을 양품으로 오분류 4장 · 저장한 판정 기준에서 놓친 불량 0장',
+    );
+    const timeline = foldEvents(emptyTimeline(), [
+      call('model_results'),
+      ok('model_results', { evaluationFacts: facts }),
+    ]);
+    const spoken = announcements({}, timeline).messages.join(' ');
+    expect(spoken).toContain(result.lines[0]);
+    expect(spoken).toContain('오분류한 불량을 모두 재검으로 보냅니다.');
+    expect(spoken).not.toContain('놓친 불량 없음');
+    for (const errors of [-1, 5, 1.5, true]) {
+      const lines = summary({ evaluationFacts: { ...facts, misclassifiedDefects: errors } }).lines;
+      expect(lines.join(' ')).not.toContain('놓친 불량 0장');
+    }
+  });
   it('정답률을 읽기 전에 평가한 불량 사진 수와 놓친 불량을 같은 기준으로 재확인한다', () => {
     const result = summary({
       total: 4,

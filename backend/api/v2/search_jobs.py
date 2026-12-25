@@ -75,7 +75,7 @@ def view(project, jid, entry, history_seconds=None):
     )
 
 
-def submit(request, project, candidates, budget, *, automatic=False):
+def submit(request, project, candidates, budget, *, automatic=False, confirmations=None):
     from . import routes
 
     jid = "search_" + uuid4().hex
@@ -131,6 +131,9 @@ def submit(request, project, candidates, budget, *, automatic=False):
                 for candidate in candidates:
                     require_class_weights(project["task"], counts, candidate)
                     require_synthesis_catalogue(db, candidate)
+        if confirmations is not None:
+            # A manual search asks what a single training asks, after the options are known to be valid.
+            routes.search_gate(project, candidates, confirmations)
         if automatic:
             from . import automatic_training, training_options
             routes._finalize_imports(request, project)
@@ -158,7 +161,7 @@ def submit(request, project, candidates, budget, *, automatic=False):
                 meta, _ = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
-                for k in ("normal_label", "review_threshold", "autoOkOverride")
+                for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
             }
             entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
             save(project, jid, entry)
@@ -413,7 +416,7 @@ def recover(app):
             continue
         try:
             resumable = recover_project(directory, resume=True)
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover searches in %s", directory)
             continue
         if not resumable:

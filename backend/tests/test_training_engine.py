@@ -145,6 +145,7 @@ def test_engine_rejects_escaped_labels_and_source_edits_and_marks_orphan(tmp_pat
 
 
 def test_failed_label_revision_keeps_old_preparation_and_cooperative_rest_cancel(tmp_path):
+    import threading
     import torch
     import time
     from backend.main import create_app
@@ -162,8 +163,11 @@ def test_failed_label_revision_keeps_old_preparation_and_cooperative_rest_cancel
     app=create_app(project_dir=str(tmp_path/'projects'));api=TestClient(app,headers={'X-Vision-Token':app.state.api_token})
     accepted=api.post('/api/engine/train',json={'output_dir':output,'background':True,'epochs_per_trial':500,'config':{'image_size':64,'batch_size':2}})
     assert accepted.status_code==200,accepted.text
-    run_id=accepted.json()['run_id'];params={'output_dir':output,'run_id':run_id};deadline=time.monotonic()+10
-    while time.monotonic()<deadline:
+    run_id=accepted.json()['run_id'];params={'output_dir':output,'run_id':run_id}
+    # Wait on the run's own thread, not on a time: on a loaded machine the first epoch and the cooperative stop
+    # can each take longer than a fixed wait, and the run is still correctly 'stopping' until its thread ends.
+    worker,=[thread for thread in threading.enumerate() if thread.name==f'engine-{run_id[:8]}']
+    while worker.is_alive():
         status=api.get('/api/engine/status',params=params).json()
         if status.get('search',{}).get('trials',[{}]) and status.get('search',{}).get('trials',[{}])[-1].get('progress',{}).get('epoch',0)>0:break
         time.sleep(.01)
@@ -171,10 +175,8 @@ def test_failed_label_revision_keeps_old_preparation_and_cooperative_rest_cancel
     with pytest.raises(ValueError,match='already been started'):engine.execute_run(output,run_id)
     cancelled=api.post('/api/engine/cancel',json=params)
     assert cancelled.status_code==200,cancelled.text
-    while time.monotonic()<deadline:
-        status=api.get('/api/engine/status',params=params).json()
-        if status['status'] not in {'running','queued','stopping'}:break
-        time.sleep(.01)
+    worker.join(300);assert not worker.is_alive(),'the cancelled run did not stop'
+    status=api.get('/api/engine/status',params=params).json()
     assert status['status']=='cancelled' and status['winner'] is None and not status['artifacts'],status
 
 def test_engine_rest_search_config_reuse_and_invalid_controls(tmp_path):

@@ -113,7 +113,7 @@ describe('영역 분할 어댑터', () => {
     const s = fakeServer((k) =>
       k.startsWith('PUT')
         ? {
-            photo: { ...segPhoto('a'), revision: 4 },
+            photo: { ...segPhoto('a'), revision: 4, defectPixels: { 균열: 9 } },
             counts: { ...segCounts, reviewed: 2 },
           }
         : {},
@@ -139,6 +139,7 @@ describe('영역 분할 어댑터', () => {
       body: edit,
     });
     expect(r.mask.revision).toBe(4);
+    expect(r.mask.defectPixels).toEqual({ 균열: 9 });
     expect(r.readiness.reviewed).toBe(2);
   });
 
@@ -326,7 +327,7 @@ describe('폴더 검사 어댑터', () => {
     ]);
   });
 
-  it('같은 모델도 시험 검사에서 운영 모델로 바뀌면 다시 확인하고, 확인한 시점으로만 접수한다', async () => {
+  it('같은 모델도 비운영 검사에서 운영 모델로 바뀌면 다시 확인하고, 확인한 시점으로만 접수한다', async () => {
     const submitted: (string | null)[] = [];
     const s = fakeServer((key, init) => {
       if (key.startsWith('POST')) {
@@ -386,6 +387,30 @@ describe('폴더 검사 어댑터', () => {
     );
   });
 
+  it('확정 본문에는 사진이 화면에 보인 시간을 정수 밀리초로 넣고, 잴 수 없으면 뺀다', async () => {
+    const s = fakeServer(() => ({}));
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const policyRevision = 'a'.repeat(64);
+    await api.decideInspection('p1', 'r1', 7, 'OK', {
+      revision: 0,
+      policyRevision,
+      visibleMs: 1234.7,
+    });
+    await api.decideInspection('p1', 'r1', 8, 'NG', {
+      revision: 0,
+      policyRevision,
+      visibleMs: NaN,
+    });
+    await api.decideInspection('p1', 'r1', 9, 'NG', { revision: 0, policyRevision, visibleMs: -5 });
+    await api.decideInspection('p1', 'r1', 10, 'NG', { revision: 0, policyRevision });
+    expect(s.calls.map((c) => (c.body as { visibleMs?: number }).visibleMs)).toEqual([
+      1234,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it('재검 확정·중지·복사는 서버 경로로 보낸다', async () => {
     const s = fakeServer(() => ({}));
     const api = createHttpApi({ fetch: s.fetchImpl });
@@ -403,6 +428,52 @@ describe('폴더 검사 어댑터', () => {
     // 확정은 행의 기록 번호와 검사 기준 번호를 함께 보낸다 (오래된 저장은 서버가 409로 거절한다).
     expect(s.calls[0]?.body).toEqual({ decision: 'NG', revision: 0, policyRevision });
     expect(s.calls[3]?.body).toEqual({ folder: '검사 보관' });
+  });
+
+  it('확정을 차례로 보내며 먼저 보낸 판정이 지연되거나 거절돼도 사진 조회와 뒤의 확정이 막히지 않는다', async () => {
+    const sent: number[] = [];
+    const guards: unknown[] = [];
+    const release = new Map<number, (response: Response) => void>();
+    const started = new Map<number, () => void>();
+    const photos = Array.from({ length: 9 }, (_, i) => i + 1);
+    const arrival = photos.map((row) => new Promise<void>((resolve) => started.set(row, resolve)));
+    const fetch = (async (input, init) => {
+      const match = /\/photos\/(\d+)\/decision$/.exec(String(input));
+      if (!match) return Response.json({ items: [], nextCursor: null });
+      const row = Number(match[1]);
+      sent.push(row);
+      started.get(row)!();
+      guards.push(JSON.parse(String(init?.body)));
+      return new Promise<Response>((resolve) => release.set(row, resolve));
+    }) as typeof globalThis.fetch;
+    const api = createHttpApi({ fetch });
+    const guard = { revision: 2, policyRevision: 'a'.repeat(64) };
+    const results = Promise.allSettled(
+      photos.map((id) => api.decideInspection('p1', 'r1', id, id % 2 ? 'NG' : 'OK', guard)),
+    );
+    const original = { ...guard };
+    guard.revision++;
+    guard.policyRevision = 'b'.repeat(64);
+    const finish = (id: number) => release.get(id)!(Response.json({ id }));
+    expect(sent).toEqual(photos.slice(0, 4));
+    // 아직 한 장도 저장되지 않았지만 다음 사진 쪽은 막히지 않는다.
+    await expect(api.listInspectionRows('p1', 'r1')).resolves.toMatchObject({ items: [] });
+    release.get(2)!(
+      Response.json({ code: 'revision_conflict', message: '확인 필요' }, { status: 409 }),
+    );
+    await arrival[4];
+    expect(sent).toEqual(photos.slice(0, 5));
+    // 첫 사진은 끝까지 대기시킨다. 응답 순서와 관계없이 요청 본문·순서·대상은 고정된다.
+    for (const id of photos.slice(2)) {
+      await arrival[id - 1];
+      finish(id);
+    }
+    finish(1);
+    const settled = await results;
+    expect(sent).toEqual(photos);
+    expect(guards).toEqual(photos.map((id) => ({ ...original, decision: id % 2 ? 'NG' : 'OK' })));
+    expect(settled[1]).toMatchObject({ status: 'rejected', reason: { code: 'revision_conflict' } });
+    expect(settled.filter((r) => r.status === 'fulfilled')).toHaveLength(8);
   });
 
   it('이미 확정된 재검은 formal 문장과 code를 그대로 알린다', async () => {
@@ -429,10 +500,7 @@ describe('폴더 검사 어댑터', () => {
     expect(api.inspectionImageUrl('p1', 'r1', 4, false)).toBe(
       '/api/v2/projects/p1/inspections/r1/photos/4/image',
     );
-    const zone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    expect(api.inspectionCsvUrl('p1', 'r1')).toBe(
-      `/api/v2/projects/p1/inspections/r1/results.csv?timeZone=${zone}`,
-    );
+    expect(api.inspectionCsvUrl('p1', 'r1')).toBe(`/api/v2/projects/p1/inspections/r1/results.csv`);
   });
 });
 
