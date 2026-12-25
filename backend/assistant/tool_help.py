@@ -124,7 +124,7 @@ AREAS = {
         "list_inspections": "List inspection runs and their current states.",
         "inspection_status": "Get counts, progress, and the state of a single inspection run. reviewCount already contains "
                              "unconfirmedPassCount, the passes that wait for a second person; never add secondChecks to it. "
-                             "A person who can still decide second does not receive those two fields.",
+                             "A person who decides photos and manages nothing does not receive those two fields.",
         "list_pass_copies": "List pass copies that need a person, and copies that wait to be moved to the folder of their verdict; page with offset.",
         "operations_status": "Show operating-model mismatches and latest photo arrivals for watches and line keys.",
         "acceleration_status": "Show the accelerated runtimes this server can measure. None gives a verdict.",
@@ -186,7 +186,7 @@ AREAS = {
         "review_settings": "After approval, turn the two-person check on (secondCheckPercent 100) or off (0). No other value is accepted. Turning it off makes a pass that waited one person's final pass; it is recorded as the manager's act.",
         "flag_expert": "Flag one photo for expert review with a reason after approval.",
         "disagreements": "List second-review disagreements and their item IDs.",
-        "review_action": "After approval, claim or release an item or record the user’s explicit review decision. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
+        "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
         "label_queue": "Rank photos for labelling given a model and optional comparison model.",
         "label_quality": "Summarise blind second-label agreement per defect class, rejection reasons and each labeller's workload.",
         "defect_book": "Read the project's defect definitions, criteria and reference photo list per class.",

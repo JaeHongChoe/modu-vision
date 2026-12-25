@@ -34,6 +34,11 @@ def submit(client, rid, card, approve=True):
 def test_every_write_requires_fresh_delivery_of_the_complete_individual_card(tool):
     event = dict(type="approval", requestId="first", tool=tool, target={"project_id": "a"},
                  writeValues={"tool": tool, "count": 1, "rows": [{"path": "project_id", "value": "a"}]})
+    # A real card of these two always names its verdict. A pass also needs its time on screen, tested elsewhere.
+    if tool == "confirm_line":
+        event["target"].update(verdict="NG")
+    if tool == "review_inspection":
+        event["target"].update(decision="NG", closureReason=None, review={"mode": "inspection"})
     run = dict(id="run", session_hash="uploader", pending_event=event)
     attachment = None
     if tool in approval_delivery.ATTACHMENTS:
@@ -116,6 +121,34 @@ def test_another_session_must_receive_this_whole_card_before_approving(session):
         submit(peer, rid, card).raise_for_status()
     assert wait(client, rid, "done", "failed")["state"] == "done"
     assert client.get(path).json()["name"] == "변경 후"
+
+
+def test_a_card_shown_before_a_restart_cannot_be_approved_after_it(session):  # noqa: F811
+    """Which session received a card is kept in memory only. A restart loses it, and nothing may then count as seen."""
+    from backend.assistant.runtime import Runtime
+
+    app, client = session
+    path, rid, view = ordinary(session)
+    card, runtime = view["events"][-1], app.state.assistant
+    assert runtime.tasks[rid]["pending_delivery"].sessions  # this session received the card
+    before = runtime.tasks.pop(rid)  # what the memory loses
+    try:
+        assert not Runtime(runtime.core, runtime.folder).tasks  # what the start does with the stored runs
+        after = client.get(f"{BASE}/runs/{rid}/events").json()
+        assert after["state"] == "interrupted" and after["events"][-1]["type"] == "final"
+        refused = submit(client, rid, card)
+        assert refused.status_code in (404, 409), refused.text
+        assert not any(e["type"] == "decision" for e in stored(app, rid))
+        assert client.get(path).json()["name"] == "변경 전"
+        # The same work asked again brings a new card, and that one has to be received before it is approved.
+        _, again, asked = ordinary(session)
+        fresh = asked["events"][-1]
+        assert fresh["requestId"] != card["requestId"]
+        with second_window(client) as peer:
+            assert submit(peer, again, dict(fresh, requestId=card["requestId"])).status_code == 409
+            assert submit(peer, again, fresh).status_code == 409
+    finally:
+        runtime.tasks[rid] = before
 
 
 @pytest.mark.parametrize("missing", ["target", "writeValues", "row"])

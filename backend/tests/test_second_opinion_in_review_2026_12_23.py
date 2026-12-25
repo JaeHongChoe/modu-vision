@@ -12,6 +12,7 @@ from backend.api.v2 import decision_records, store
 from backend.api.v2.errors import ApiV2Error
 from backend.assistant.decision_preview import decision_preview
 from backend.tests.test_carried_decisions import run_id
+from backend.tests.photo_shown import look
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
@@ -44,9 +45,19 @@ class Waiting:
     def key(self, pid):
         return f"second/inspection/{run_id(self.run)}-{pid}/1"
 
+    def make(self, role):
+        """The second person's role in the project from now on."""
+        member = next(user["id"] for user in self.api.app.state.accounts.users() if user["username"] == "member")
+        self.api.put(self.base + "/access/assignment", json=dict(userId=member, role=role)).raise_for_status()
+
+    def act(self, api, item, action, **more):
+        return api.post(self.base + "/review/actions", json=dict(item=item, action=action, **more))
+
     def from_the_list(self, word):
+        if word == "OK":
+            look(self.other, self.run, LIST)   # a pass is given on the photo that was opened
         for step in (dict(action="claim"), dict(action="decide", verdict=word, visibleMs=600)):
-            self.other.post(self.base + "/review/actions", json=dict(item=self.key(LIST), **step)).raise_for_status()
+            self.act(self.other, self.key(LIST), **step).raise_for_status()
 
     def in_the_review(self, word, revision=1, **more):
         return decide(self.other, self.run, self.summary, REVIEW, word, revision, **{"visibleMs": 600, **more})
@@ -78,6 +89,10 @@ def waiting(reviewers, monkeypatch):  # noqa: F811
 @pytest.mark.parametrize("first,word", [("OK", "OK"), ("OK", "NG"), ("NG", "NG"), ("NG", "OK")])
 def test_the_decision_in_the_review_is_the_second_opinion(first, word, reviewers, monkeypatch):  # noqa: F811
     case = Waiting(reviewers, monkeypatch, first)
+    if first == "OK":
+        # Only who is told that a pass waits finds it in the list of second checks; an inspector finds an ordinary
+        # re-check (``test_an_inspector_finds_an_unknown_item_under_the_number_of_a_waiting_pass``).
+        case.make("manager")
     case.from_the_list(word)
     answer = case.in_the_review(word)
     assert answer.status_code == 200, answer.text
@@ -106,12 +121,12 @@ def test_the_photo_that_waits_looks_like_one_nobody_decided(waiting):
 
 def test_what_is_refused_leaves_nothing_behind(waiting, monkeypatch):
     before = waiting.left(REVIEW)
-    refused = [waiting.in_the_review("OK", visibleMs=100), waiting.in_the_review("OK", revision=5),
-               waiting.in_the_review("maybe"), decide(waiting.other, waiting.run, dict(policyRevision="0" * 64), REVIEW, "OK", 1),
+    refused = [waiting.in_the_review("OK", seen=False), waiting.in_the_review("OK", visibleMs=100),
+               waiting.in_the_review("OK", revision=5), waiting.in_the_review("maybe"), decide(waiting.other, waiting.run, dict(policyRevision="0" * 64), REVIEW, "OK", 1),
                decide(waiting.api, waiting.run, waiting.summary, REVIEW, "OK", 1)]   # the first person is not the second one
     assert [(answer.status_code, answer.json()["code"]) for answer in refused] == [
-        (422, "pass_too_fast"), (409, "revision_conflict"), (422, "invalid_decision"), (409, "policy_changed"),
-        (409, "already_decided")]
+        (422, "photo_not_shown"), (422, "pass_too_fast"), (409, "revision_conflict"), (422, "invalid_decision"),
+        (409, "policy_changed"), (409, "already_decided")]
 
     def changed(db, item):
         assert item["decisionId"].endswith("-2") and db.execute("select 1 from mes.decisions").fetchone()
@@ -162,3 +177,54 @@ def test_the_card_of_the_assistant_is_the_card_of_any_recheck(word, waiting):
         return {key: value for key, value in view.items() if key not in ("photoName", "revision", "blind", "reviewAfterUndo")}
 
     assert card(REVIEW, 1) == card(NOBODY, 0)
+
+
+ACTIONS = [dict(action="claim"), dict(action="release"), dict(action="takeover"), dict(action="resolve", note="확인했습니다."),
+           dict(action="agree"), dict(action="disagree", note="긁힘이 보입니다."), dict(action="decide", verdict="OK", visibleMs=600),
+           dict(action="decide", verdict="NG", visibleMs=600), dict(action="decide"),
+           dict(action="claim", expectedClaim=dict(claimedBy="someone", claimedAt="2026-12-20T00:00:00Z"))]
+
+
+@pytest.mark.parametrize("held", ["by nobody", "by the person", "by a colleague"])
+def test_an_inspector_finds_an_unknown_item_under_the_number_of_a_waiting_pass(waiting, held):
+    """Every action that takes an item, by a number of kind second that the person's own list does not give: a first
+    pass waits (photo 2), nobody decided (photo 3), no such photo, no such inspection. One answer, word for word, also
+    while the photo is taken."""
+    look(waiting.other, waiting.run, REVIEW)
+    if held != "by nobody":
+        who, item = ((waiting.other, f"inspection/{run_id(waiting.run)}-{REVIEW}") if held == "by the person"
+                     else (waiting.api, None))
+        if item:
+            waiting.act(who, item, "claim").raise_for_status()   # by the number their list gives
+        else:
+            with store.transaction(waiting.project) as state:
+                from backend.api.v2 import review_claims
+                state.setdefault("reviewClaims", {})[waiting.key(REVIEW)] = dict(
+                    owner="colleague", at=review_claims.utc_now().isoformat())
+    before = waiting.left(REVIEW)
+    numbers = [waiting.key(REVIEW), waiting.key(NOBODY), waiting.key(99), "second/inspection/never-1/1"]
+    for step in ACTIONS:
+        answers = [waiting.act(waiting.other, number, **step) for number in numbers]
+        told = {(answer.status_code, answer.content) for answer in answers}
+        assert len(told) == 1, (step, told)
+        assert (answers[0].status_code, answers[0].json()["code"]) == (404, "not_found"), (step, answers[0].text)
+    assert waiting.left(REVIEW) == before
+
+
+@pytest.mark.parametrize("role", ["manager", "inspector"])
+def test_who_is_told_still_works_by_the_number_of_the_list(role, reviewers, monkeypatch):  # noqa: F811
+    """A manager on a pass that waits, an inspector on a reject to confirm: the number is in their own list, and it is
+    taken, given back, taken again and decided by it."""
+    case = Waiting(reviewers, monkeypatch, "OK" if role == "manager" else "NG")
+    case.make(role)
+    listed = [item["id"] for item in case.other.get(case.base + "/review?kind=second").raise_for_status().json()["items"]]
+    assert sorted(listed) == [case.key(LIST), case.key(REVIEW)]
+    word = "OK" if role == "manager" else "NG"
+    look(case.other, case.run, LIST)
+    for step in (dict(action="claim"), dict(action="release"), dict(action="claim"),
+                 dict(action="decide", verdict=word, visibleMs=600)):
+        answer = case.act(case.other, case.key(LIST), **step)
+        assert (answer.status_code, answer.json()["item"]) == (200, case.key(LIST)), answer.text
+    assert case.photos(case.api)[LIST]["secondCheck"] == "agreed"
+    # A number their list does not give is unknown to them as well.
+    assert case.act(case.other, case.key(NOBODY), "claim").status_code == 404

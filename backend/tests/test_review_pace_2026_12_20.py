@@ -2,8 +2,9 @@
 
 - A decision may report ``visibleMs``. It is kept in the decision history (``decision_actions``) in the same
   transaction as the decision, and the ledger record shows it on the history event.
-- A pass reported under 0.4 s is refused (422 ``pass_too_fast``); a reject under 0.4 s is accepted; a decision
-  without the value is accepted and counted as unmeasured.
+- A pass is asked for two things: the server's own record that the photo was sent to that account at least 0.4 s
+  earlier (422 ``photo_not_shown`` otherwise), and no reported time under 0.4 s (422 ``pass_too_fast``). A reject needs
+  neither. A decision without the value is accepted and counted as unmeasured.
 - ``/review-pace`` counts, per reviewer and period, decisions under one second and unmeasured ones (managers).
 - The second person of an inspection check does not get the first decision while the check is blind (the
   default) and sends their own verdict (``decide``); the server records it as agreeing or disagreeing.
@@ -34,6 +35,7 @@ from backend.tests.test_crosscheck_verdict import (
     model_pass,
     upload,
 )
+from backend.tests.photo_shown import look
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
@@ -84,22 +86,27 @@ def as_person(monkeypatch, person):
     monkeypatch.setattr(review_queue, "identity", lambda request: person)
 
 
-def test_a_hasty_pass_is_refused_a_hasty_reject_accepted_and_the_value_kept_with_the_decision(server, monkeypatch):  # noqa: F811
+def test_a_pass_needs_the_photo_served_and_no_hasty_time_a_reject_neither_and_the_time_is_kept(server, monkeypatch):  # noqa: F811
     app, api = server
     pid, base, run, summary, rows = held_run(app, api, monkeypatch, "표시 시간 기록", ["a.png", "b.png", "c.png"])
     project = project_of(app, pid)
     a, b, c = (rows[n]["id"] for n in ("a.png", "b.png", "c.png"))
     as_person(monkeypatch, "검사자")
 
-    refused = decide(api, run, summary, a, "OK", 0, visibleMs=399)
+    api.get(f"{run}/photos/{a}/image")  # sent this moment
+    refused = decide(api, run, summary, a, "OK", 0, visibleMs=5000, seen=False)
     assert refused.status_code == 422, refused.text
-    assert refused.json()["code"] == "pass_too_fast"
+    assert refused.json()["code"] == "photo_not_shown"
     assert "0.4초" in refused.json()["message"]
     assert actions(project, run, a) == [] or all(rev == 0 for rev, _ in actions(project, run, a))
 
-    assert decide(api, run, summary, a, "OK", 0, visibleMs=400).status_code == 200
+    look(api, run, a, c)
+    hasty = decide(api, run, summary, a, "OK", 0, visibleMs=390, seen=False)   # sent long ago, drawn for too short a time
+    assert (hasty.status_code, hasty.json()["code"]) == (422, "pass_too_fast"), hasty.text
+    assert actions(project, run, a) == [] or all(rev == 0 for rev, _ in actions(project, run, a))
+    assert decide(api, run, summary, a, "OK", 0, visibleMs=400, seen=False).status_code == 200
     assert decide(api, run, summary, b, "NG", 0, visibleMs=120).status_code == 200
-    assert decide(api, run, summary, c, "OK", 0).status_code == 200
+    assert decide(api, run, summary, c, "OK", 0, seen=False).status_code == 200
 
     shown = {row: [body.get("visibleMs") for rev, body in actions(project, run, row) if rev > 0] for row in (a, b, c)}
     assert shown == {a: [400], b: [120], c: [None]}
@@ -139,10 +146,15 @@ def test_a_line_record_takes_the_same_rule_and_is_counted_with_the_photos(team, 
     assert line_history(project) == []
     # A reject under 0.4 s is the safe side and is kept.
     assert confirm("bob", 0, "NG", visibleMs=150).status_code == 200
+    # A reported time does not stand for the photo or for a check of the part.
+    unseen = confirm("alice", 1, "OK", visibleMs=5000)
+    assert unseen.status_code == 422 and unseen.json()["code"] == "part_check_required", unseen.text
+    assert len(line_history(project)) == 1
     # This record's photo was not kept: a pass states that the part itself was checked. Over bob's reject that
     # stands it is a disagreement (verdicts rule 2), which is a decision of alice's for the counts.
     passed = confirm("alice", 1, "OK", visibleMs=450, partChecked=True, note="부품을 직접 확인했습니다.")
     assert passed.status_code == 200, passed.text
+    assert passed.json()["verdict"] == "재검", passed.text   # no second person is asked about a disagreement
     # A third person rejects as well: a decision of theirs.
     assert confirm("carol", 2, "NG", visibleMs=2500).status_code == 200
     history = line_history(project)
@@ -199,7 +211,10 @@ def test_a_blind_second_check_hides_the_first_decision_and_takes_the_persons_own
     assert act(api, base, item, "claim").status_code == 200
     blocked = act(api, base, item, "agree")
     assert blocked.status_code == 409 and blocked.json()["code"] == "blind_second_check"
-    # A pass under 0.4 s is refused here too; a verdict other than a pass or a reject is refused.
+    # A pass on a photo this person was not sent is refused; so is a verdict other than a pass or a reject.
+    unseen = act(api, base, item, "decide", verdict="OK", visibleMs=3000)
+    assert unseen.status_code == 422 and unseen.json()["code"] == "photo_not_shown"
+    look(api, run, a)   # and one reported under 0.4 s is refused here too, with the photo open
     hasty = act(api, base, item, "decide", verdict="OK", visibleMs=300)
     assert hasty.status_code == 422 and hasty.json()["code"] == "pass_too_fast"
     assert act(api, base, item, "decide", verdict="REVIEW").status_code == 422
@@ -215,6 +230,7 @@ def test_a_blind_second_check_hides_the_first_decision_and_takes_the_persons_own
     as_person(monkeypatch, second)
     item = second_item(api, base)
     assert act(api, base, item, "claim").status_code == 200
+    look(api, run, b)
     other = act(api, base, item, "decide", verdict="OK", visibleMs=1500, note="먼지로 보입니다.")
     assert other.status_code == 200, other.text
     result = store.read_state(project)["reviewResults"][item["id"]]
@@ -295,10 +311,11 @@ def test_an_upgraded_and_a_restored_installation_keep_what_was_measured(tmp_path
         # A new decision on the restored site keeps the derived record in step with the history.
         summary2 = api2.get(run).json()
         assert [e.get("visibleMs") for e in record(project2)[b]["overrideHistory"]] == [None]
-        changed = decide(api2, run, summary2, a, "OK", 1, visibleMs=1200, override=True)
+        look(api2, run, a, b)
+        changed = decide(api2, run, summary2, a, "OK", 1, visibleMs=1200, override=True, seen=False)
         assert changed.status_code == 200, changed.text
         # The older photo is derived again from its history: the earlier action stays unmeasured.
-        changed = decide(api2, run, summary2, b, "OK", 1, visibleMs=1500, override=True)
+        changed = decide(api2, run, summary2, b, "OK", 1, visibleMs=1500, override=True, seen=False)
         assert changed.status_code == 200, changed.text
         ledger = record(project2)
         assert [e.get("visibleMs") for e in ledger[a]["overrideHistory"]] == [650, 1200]
@@ -320,9 +337,11 @@ def test_blind_reader_and_manager_get_the_same_verdicts_and_the_manager_who_said
     for username in ("member", "admin"):
         api.headers.update(login(api, username))
         manager = username == "admin"
-        for suffix in ("/photos", "/rows?awaitingSecond=true", "/photos?changedAfter=0"):
+        for suffix in ("/photos", "/photos?changedAfter=0"):
             row, = api.get(run + suffix).json()["items"]
             assert row["decision"] == "NG" and bool(row["reviewer"]) == bool(row["reviewedAt"]) == manager
+        listed = api.get(run + "/rows?awaitingSecond=true")   # a list for managers and administrators
+        assert listed.status_code == (200 if manager else 403)
         lookup = api.get(base + "/decision-search", params={"verdict": "불합격"})
         assert len(lookup.json()["items"]) == 1
         row, = api.get(base + "/decisions").json()["items"]

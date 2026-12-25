@@ -8,6 +8,7 @@ import type {
   Flag,
   LabelRejection,
   LineConfirmation,
+  LineConfirmed,
   LineDecision,
   PassCopyRef,
   ReviewGroup,
@@ -15,6 +16,7 @@ import type {
   ReviewQueueView,
   backend__api__v2__review_queue__Settings as CheckSettings,
 } from './generated';
+import type { QueryClient } from '@tanstack/react-query';
 import { permission, settings } from '../messages.access';
 import { ApiError } from './types';
 import type { Http } from './http/client';
@@ -46,6 +48,8 @@ export type QueueItem = {
   partId?: string | null;
   /** 사진을 보관하지 않았거나 보관한 사진을 읽을 수 없는 라인 기록이면 false. 부품을 직접 확인하고 판정한다. */
   photoAvailable?: boolean | null;
+  /** 사진이 없는 라인 기록: 프로젝트가 두 사람 확인을 사용한다 (모든 기록과 모든 사람에게 같은 값) */
+  secondCheckOn?: boolean | null;
   /** 보관한 사진을 읽을 수 없는 기록이면 true */
   photoUnreadable?: boolean | null;
   /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */
@@ -78,7 +82,7 @@ export type QueueItem = {
   firstReviewer?: string;
   source?: 'photo' | 'inspection';
   decision?: string;
-  /** 앞선 판정을 보지 않는 두 사람 확인: 서버가 첫 판정(decision)을 보내지 않는다. 판정을 직접 고른다. */
+  /** 첫 확인자의 이름과 의견(firstReviewer·decision)을 보내지 않은 두 사람 확인. 판정을 직접 고른다. */
   blind?: boolean;
   /** 이미 모두에게 불합격인 사진을 두 번째 사람이 확인하는 일. 재검이 아니므로 오늘에 따로 모은다. */
   confirmsReject?: boolean;
@@ -95,6 +99,17 @@ export function expectedClaim(item: Pick<QueueItem, 'claimedBy' | 'claimedAt'>) 
   return item.claimedBy && item.claimedAt
     ? { claimedBy: item.claimedBy, claimedAt: item.claimedAt }
     : ('mine' as const);
+}
+
+/**
+ * 두 번째 확인을 맡는 동안에는 담당자에게도 첫 확인자의 이름과 의견을 보내지 않는다. 맡기 전에 받아 둔 이 프로젝트의 화면 자료를
+ * 버려, 이어서 여는 화면이 서버의 답을 다시 읽게 한다.
+ */
+export function forgetVerdicts(cache: QueryClient, id: string) {
+  cache.removeQueries({
+    type: 'inactive',
+    predicate: ({ queryKey }) => queryKey[0] !== 'review-queue' && queryKey.includes(id),
+  });
 }
 
 export type TodayReview = {
@@ -151,9 +166,17 @@ export interface ProjectAccessApi {
   raisePreview?(id: string, percent: number): Promise<RaisePreview>;
   /** 기간 안의 사람별 판정 수와 1초 안의 판정·측정하지 않은 판정 수 (담당자·관리자). start 포함, end 제외 */
   reviewPace?(id: string, start: string, end: string): Promise<ReviewPacePage>;
-  disagreements(
-    id: string,
-  ): Promise<{ items: { who: string; firstReviewer: string; note: string; at: string }[] }>;
+  disagreements(id: string): Promise<{
+    items: {
+      who: string;
+      firstReviewer: string;
+      note: string;
+      at: string;
+      source?: string;
+      /** 의견을 저장할 때까지 첫 확인자의 이름과 의견을 이 계정에 표시하지 않았는가 (저장하지 않은 이전 의견은 없음) */
+      firstOpinionHidden?: boolean;
+    }[];
+  }>;
   /** includeClaimed는 다른 사람이 맡은 항목을 포함하며 claimedOnly는 맡은 항목만 받는다. 둘 다 관리 권한이 필요하다. */
   queue(
     id: string,
@@ -173,7 +196,7 @@ export interface ProjectAccessApi {
   startCheck?(
     id: string,
   ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
-  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineDecision>;
+  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineConfirmed>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
   settleLine?(
     id: string,
@@ -348,7 +371,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
     linePhotoUrl: (id, decisionId) => http.url(line(id, decisionId) + '/photo'),
     startCheck: (id) => http.get(base(id) + '/start-check'),
     confirmLine: (id, decisionId, body) =>
-      put<LineDecision>(line(id, decisionId) + '/confirmation', body),
+      put<LineConfirmed>(line(id, decisionId) + '/confirmation', body),
     settleLine: (id, decisionId, body) =>
       put<LineDecision>(line(id, decisionId) + '/settlement', body),
   };

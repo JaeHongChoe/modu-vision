@@ -1240,14 +1240,16 @@ it('두 사람 확인 중지와 불합격 표본이 줄어드는 범위를 구�
     previousSettings: { ...target.previousSettings, secondCheckBlind: true },
     nextSettings: { ...requested, secondCheckBlind: true },
   };
-  expect(roleChange('review_settings', masked)).toContain('앞선 판정 가림 → 앞선 판정 가림');
+  expect(roleChange('review_settings', masked)).toContain(
+    '첫 확인자의 이름과 의견 표시 안 함 → 첫 확인자의 이름과 의견 표시 안 함',
+  );
   const reveal = { ...masked, nextSettings: { ...requested, secondCheckBlind: false } };
   expect(roleChange('review_settings', reveal)).toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const explicit = roleChange('review_settings', {
     ...reveal,
     requestedSettings: reveal.nextSettings,
   });
-  expect(explicit).toContain('앞선 판정 가림 → 앞선 판정 표시');
+  expect(explicit).toContain('첫 확인자의 이름과 의견 표시 안 함 → 첫 확인자의 이름과 의견 표시');
   expect(explicit).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   const unchangedRate = roleChange('review_settings', { ...target, otherSamplePercent: 99 });
   expect(unchangedRate).toContain('두 번째 확인을 중지합니다.');

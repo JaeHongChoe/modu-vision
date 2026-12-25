@@ -23,8 +23,8 @@ CASES = {
     ),
     "review_settings": (
         # C3 (adjusted by the worker): the check is off (0) or every pass (100); 88 is refused with 422.
-        "/review/settings", dict(secondCheckPercent=100, secondCheckBlind=True),
-        dict(secondCheckPercent=0), dict(secondCheckPercent=0, secondCheckBlind=True),
+        "/review/settings", dict(secondCheckPercent=100, secondCheckBlind=True, partCheckAllowed=True),
+        dict(secondCheckPercent=0), dict(secondCheckPercent=0, secondCheckBlind=True, partCheckAllowed=True),
     ),
     "drift_thresholds": (
         "/drift/thresholds",
@@ -94,7 +94,7 @@ def check_settings_approval(session, monkeypatch, tool, when, *, change_mask=Fal
     elif tool == "review_settings":
         assert target["otherSamplePercent"] == 5
         rows = {row["path"]: row for row in notice["writeValues"]["rows"]}
-        assert rows["body.secondCheckBlind"]["label"] == "첫 판정 가리기"
+        assert rows["body.secondCheckBlind"]["label"] == "첫 확인자의 이름과 의견 표시 안 함"
         assert rows["body.secondCheckBlind"]["value"] == "사용"
     if tool == "drift_thresholds":
         assert target["defaultedThresholds"] == []
@@ -154,7 +154,7 @@ def check_settings_approval(session, monkeypatch, tool, when, *, change_mask=Fal
         assert failure["tool"] == tool
         assert failure["status"] == 412 and failure["reason"] == "assistant_settings_changed"
         if change_mask:
-            assert "첫 판정 가리기" in failure["text"]
+            assert "첫 확인자의 이름과 의견 표시 안 함" in failure["text"]
         assert scripted.calls == [tool]
         assert writes == ([pid] if when == "writing" else [])
         assert current() == initial
