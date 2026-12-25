@@ -424,6 +424,30 @@ def test_the_tool_waits_a_moment_for_what_the_gateway_says_of_a_part_that_got_no
     assert asyncio.run(run.last_word(2, 8)) is None and asyncio.run(run.last_word(3, 7)) is None
 
 
+def test_the_status_of_a_part_is_handed_over_in_the_turn_that_closes_it(tmp_path, monkeypatch):
+    """Not up to a second later: the commissioning tool waits 2 s for it, and the gateway may just have stood."""
+    config = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path / "spool"),
+                            poll=.01, watchdog=2, deadline=5)
+    health, handed = gateway.Health(None, config.mode), []
+    monkeypatch.setattr(health, "flush", lambda force=False: handed.append((health.data["lastPart"], force)))
+
+    async def run():
+        link = PlcLink()
+        task = asyncio.create_task(gateway.serve(link, config, lambda part: verdict(part.seq), health=health))
+        try:
+            for seq in (1, 2, 3):
+                await answer(link, seq)
+                await until(lambda: health.data["lastPart"] == seq and handed[-1][0] == seq)
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+    asyncio.run(run())
+    for seq in (1, 2, 3):
+        told = [force for part, force in handed if part == seq]
+        assert told[0] and not any(told[1:]), (seq, told)   # once, and then once a second as before
+
+
 @pytest.mark.parametrize("stores, excused", [("0.444+0.310", False), ("0.600+0.399", False), ("0.600+0.400", True)])
 def test_an_attempt_is_repeated_only_for_a_store_that_can_have_made_the_part_late(tmp_path, stores, excused):
     line = Line("modbus-server", tmp_path, deadline=3.0)

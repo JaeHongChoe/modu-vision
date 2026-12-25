@@ -12,6 +12,7 @@ import signal
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,6 +25,58 @@ FIRST_JUDGED = commission.CLOCK_TRIGGER + 5   # the fifth camera clock cycle: th
 
 
 on_posix = pytest.mark.skipif(os.name == "nt", reason="stops the gateway's process with a signal")
+
+
+@on_posix
+def test_a_gateway_that_stood_past_the_watchdog_in_the_heartbeat_step_is_named_in_the_record(tmp_path, monkeypatch):
+    """The step stops the PLC's heartbeat with the trigger. A gateway that stands from before the trigger until the watchdog
+    is over never begins the part: it can say nothing of it, and nobody may name the disk for it."""
+    started = []
+    start, trigger = test_commission.GatewayProcess.start, commission.Run.trigger
+
+    def noted(self, *args):
+        started.append(self)
+        return start(self, *args)
+    monkeypatch.setattr(test_commission.GatewayProcess, "start", noted)
+
+    async def run():
+        async with setup(tmp_path / "station", "modbus-server") as (station, plc, _, _):
+            write, held = plc.end.write, {}
+
+            async def beating(*command):
+                if held:   # the gateway has seen the last beat before it stands
+                    command = (command[0], held.setdefault("beat", command[1]), *command[2:])
+                await write(*command)
+            plc.end.write = beating
+
+            async def standing(self, seq, operation):
+                if seq != 4:
+                    return await trigger(self, seq, operation)
+                held["on"] = True
+                await asyncio.sleep(.3)
+                process = started[-1].process
+                process.send_signal(signal.SIGSTOP)
+                try:
+                    begun = await trigger(self, seq, operation)
+                    await asyncio.sleep(2.2)
+                finally:
+                    process.send_signal(signal.SIGCONT)
+                return begun
+            monkeypatch.setattr(commission.Run, "trigger", standing)
+            restore = station.restore
+
+            async def restored():
+                held.clear()
+                await restore()
+            station.restore = restored
+            report = await station.run(tmp_path / "report")
+            return report, plc.results
+    report, results = asyncio.run(run())
+    log = (tmp_path / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace")
+    detail = report.loss.detail
+    assert not report.passed and report.loss.status == "fail" and report.restore.status == "pass" and 1 not in results, (detail, log)
+    assert " part=4 token=" not in log, log
+    assert "하트비트 감시 시간(2초) 안에 이 상태를 알리지 못했습니다" in detail and "디스크에 기록한 뒤에만" not in detail, (detail, log)
 
 
 @on_posix
@@ -54,6 +107,26 @@ def test_a_gateway_that_stood_past_the_part_is_named_in_the_record(tmp_path, mon
     log = (tmp_path / "station" / "gateway.log").read_text(encoding="utf-8", errors="replace")
     assert stopped and not report.passed and report.parts[1].status == "fail" and report.restore.status == "pass", (detail, log)
     assert re.search(r"게이트웨이의 PLC 주기가 6\.\d초 동안 멈춰 있었습니다", detail) and "디스크" not in detail, (detail, log)
+
+
+def test_the_time_limit_of_the_tool_never_cuts_a_read_short():
+    """What a read that was cancelled leaves on the connection is the answer the next exchange gets."""
+    ended, frame = [], SimpleNamespace(unsafe=0, words=[0] * 18)
+
+    async def read():
+        try:
+            await asyncio.sleep(.05)
+            ended.append("answered")
+        except asyncio.CancelledError:
+            ended.append("cut")
+            raise
+        return frame
+    run = object.__new__(commission.Run)
+    run.window_error, run.plc = None, SimpleNamespace(read=read)
+    begun = time.monotonic()
+    with pytest.raises(TimeoutError):
+        asyncio.run(run.wait(lambda s: False, .12))
+    assert set(ended) == {"answered"} and time.monotonic() - begun >= .12
 
 
 def hold_records(folder):

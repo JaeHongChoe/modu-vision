@@ -1379,6 +1379,7 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
     hold, refused = 0.0, None
     # The longest time from one turn of this cycle to the next for the current part, whatever it stood for.
     stood, turn = 0.0, clock()
+    closed = health.data["parts"]   # how many the status file has been told of
 
     def timed(step, target):
         nonlocal hold, refused
@@ -1846,7 +1847,9 @@ async def serve(link, config, inspect_one, *, health=None, publisher=None, memor
             hand_over()
             if publisher is not None:
                 health.update(mqtt=publisher.status())
-            turned = health.data.get("live") != live   # connected, heartbeat found or lost: the file says so at once
+            # Connected, heartbeat found or lost, a part closed: the file says so at once. The commissioning tool waits for it.
+            turned = health.data.get("live") != live or health.data["parts"] != closed
+            closed = health.data["parts"]
             health.update(live=live, trigger=command.seq if command.raised else 0, heartbeatAge=round(clock() - changed, 3),
                           error=status[4], marksMissing=read.unmarked, plcProgram=command.program,
                           receivedDifferent=receipts.different, receivedAsPass=receipts.as_pass,

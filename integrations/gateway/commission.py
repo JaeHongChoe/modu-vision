@@ -281,16 +281,20 @@ class Run:
         self.mqtt_ms += elapsed(waiting)
 
     async def wait(self, match, timeout=15):
-        async with asyncio.timeout(timeout):
-            while True:
-                if self.window_error:
-                    raise CheckFailed("서버의 시운전 기간을 연장하지 못했습니다.")
-                frame = await self.plc.read()
-                if frame.unsafe:
-                    raise CheckFailed(f"PLC가 금지된 결과를 감지했습니다. {words(frame.words)}")
-                if match(frame):
-                    return frame
-                await asyncio.sleep(.005)
+        """The first frame that matches. The time is looked at between two reads: one that is cut short leaves its answer on
+        the connection, and the next exchange, for instance the one that lowers the trigger, takes it for its own."""
+        until = time.monotonic() + timeout
+        while True:
+            if self.window_error:
+                raise CheckFailed("서버의 시운전 기간을 연장하지 못했습니다.")
+            frame = await self.plc.read()
+            if frame.unsafe:
+                raise CheckFailed(f"PLC가 금지된 결과를 감지했습니다. {words(frame.words)}")
+            if match(frame):
+                return frame
+            if time.monotonic() >= until:
+                raise TimeoutError
+            await asyncio.sleep(.005)
 
     async def idle(self):
         if self.requested:
@@ -517,6 +521,10 @@ class Run:
                                    self.ctx.config.deadline)
         except TimeoutError:
             took = doctor.time_trouble(await self.last_word(seq, earlier) or {}, self.ctx.config)
+            if not took and not restart and (await self.plc.read()).words[4] == E_SYNC:
+                # The gateway may not even have begun the part: then its status says nothing of it.
+                took = (f"게이트웨이가 PLC 하트비트 감시 시간({self.ctx.config.watchdog:g}초) 안에 이 상태를 알리지 못했습니다. 이 항목은 "
+                        "트리거와 함께 PLC 하트비트를 멈춥니다. 라인 PC의 부하와 디스크 상태, PLC 통신 상태를 확인하십시오.")
             raise CheckFailed("검사 중 상태(준비 1)가 되지 않아 이 항목을 시험하지 못했습니다. "
                               + (took or "게이트웨이는 부품을 디스크에 기록한 뒤에만 이 상태를 알립니다. 라인 PC의 디스크 상태와 스풀 "
                                            "폴더의 백신 검사 설정을 확인하십시오.")) from None
