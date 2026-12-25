@@ -272,6 +272,8 @@ for (const [width, height] of SIZES)
     await look('noted', '표시한 평가가 지금의 모델 파일로 한 것인지는 확인할 수 없습니다.', false);
     files = { ...OTHER_FILES, reevaluatedAt: '2026-12-25T02:00:00+00:00' };
     await look('again', '다시 평가한 기록에 있습니다.', false);
+    // 화면이 막 보낸 요청의 답을 기다리지 않고 끝낸다.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
 // 저장한 검출 평가는 불량 사진 5장 중 3장에서만 위치를 찾는다. 검사할 수 없다는 판단은 서버가 계산한 그대로다.
@@ -326,6 +328,8 @@ for (const [width, height] of SIZES)
     await page.goto(`/p/${id}/operate`);
     await expect(page.getByText('운영 모델로 지정할 수 있는 모델이 없습니다')).toBeVisible();
     await shot(page, `may-not-inspect-operate-${width}`);
+    // 화면이 막 보낸 요청의 답을 기다리지 않고 끝낸다.
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
 // 1000: 1366 화면에서 도우미를 열었을 때 남는 폭
