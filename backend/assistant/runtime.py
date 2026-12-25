@@ -1011,9 +1011,13 @@ class Runtime:
         if download:
             from urllib.parse import urlencode
 
-            async with r["client"].stream(op["method"], path, params=args, **kw) as response:
-                if not response.is_success:
-                    reject(response.status_code)
+            while True:
+                async with r["client"].stream(op["method"], path, params=args, **kw) as response:
+                    if not response.is_success:
+                        reject(response.status_code)
+                    if response.status_code != 202:
+                        break
+                await asyncio.sleep(3)   # a job makes the evaluation that the file needs: it is no file yet
             query = urlencode(args)
             self.event(r, "result", op["title"],
                        result={"downloadUrl": path + ("?" + query if query else "")},

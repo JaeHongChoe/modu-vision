@@ -3,6 +3,7 @@ happens in a job, beside the evaluation, and what was compared is not compared a
 import json
 from pathlib import Path
 import threading
+import time
 
 from fastapi.testclient import TestClient
 import pytest
@@ -42,6 +43,7 @@ def nobody_looked(trained, monkeypatch):
     whole = api.get(f"{base}/models/{model}/results").json()
     with store.edit_job(project, model) as entry:
         entry.pop("evaluation"), entry.pop("frozenResults")
+    evaluation_jobs._failed.clear()   # another case lets the evaluation of this model fail
     monkeypatch.setattr(model_manifests, "MANY", 0)
     monkeypatch.setattr(evaluation_jobs, "RESULTS_WAIT_SECONDS", .05)
     return api, project, base, model, whole
@@ -50,14 +52,14 @@ def nobody_looked(trained, monkeypatch):
 @pytest.fixture
 def held(monkeypatch):
     """The evaluation of the engine waits for this event."""
-    go, asked, engine = threading.Event(), [], routes._evaluate
+    go, asked, engine = threading.Event(), [], routes._evaluate_classes
 
     def evaluate(*args, **more):
         asked.append(args)
         assert go.wait(20)
         return engine(*args, **more)
 
-    monkeypatch.setattr(routes, "_evaluate", evaluate)
+    monkeypatch.setattr(routes, "_evaluate_classes", evaluate)
     yield go, asked
     go.set()
 
@@ -99,7 +101,7 @@ def test_a_refusal_keeps_its_sentence(nobody_looked, monkeypatch, ends):
         assert go.wait(20)
         raise ApiV2Error(409, "photo_integrity", SAID)
 
-    monkeypatch.setattr(routes, "_evaluate", evaluate)
+    monkeypatch.setattr(routes, "_evaluate_classes", evaluate)
     if ends == "soon":
         go.set()
         monkeypatch.setattr(evaluation_jobs, "RESULTS_WAIT_SECONDS", 60)
@@ -130,7 +132,11 @@ def test_the_progress_page_does_not_wait_for_the_first_evaluation(nobody_looked,
     go, asked = held
     with store.edit_job(project, model) as entry:
         entry["last_state"] = "running"
-    assert api.get(f"{base}/jobs/{model}").json()["state"] == "done" and len(asked) == 1
+    assert api.get(f"{base}/jobs/{model}").json()["state"] == "done"
+    deadline = time.monotonic() + 10
+    while not asked and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert len(asked) == 1
     pending = api.get(f"{base}/models/{model}/results")   # joins the evaluation that is already running
     assert pending.status_code == 202 and len(asked) == 1
     go.set()

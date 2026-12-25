@@ -382,3 +382,20 @@ def test_a_reject_of_a_photo_as_the_comparison_begins_is_in_the_file(reviewers, 
         at_the_beginning_of_the_moment(patch, reject, after=after)
         found = words_of(case, form, "part.png")
     assert found == words_of(case, form, "part.png") == "불합격"
+
+
+def test_the_file_of_an_inspection_is_not_opened_again_among_its_rows(reviewers, monkeypatch):  # noqa: F811
+    """A second connection beside the read transaction waits for a writer, up to a quarter of a second for each file.
+    What the passes ask of the file of their inspection is asked before that transaction and used by the first one."""
+    case = judged(exits.Case(reviewers, monkeypatch), 3)
+    url, asked, follows, begun = FILES["inspection"](case), [], carried.follows, leaving.Moment.__init__
+    assert verdicts_of(case.api.get(url), "inspection") == [exits.PASS] * 3
+
+    def moment(self, *args, **kwargs):
+        begun(self, *args, **kwargs)
+        asked.append("the rows")
+
+    monkeypatch.setattr(leaving.Moment, "__init__", moment)
+    monkeypatch.setattr(carried, "follows", lambda *args, **more: asked.append("asked") or follows(*args, **more))
+    assert verdicts_of(case.api.get(url), "inspection") == [exits.PASS] * 3
+    assert asked == ["asked", "the rows", "asked"]   # the last one compares, when every row is written

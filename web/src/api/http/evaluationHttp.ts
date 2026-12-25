@@ -1,49 +1,13 @@
 import type {
   EvaluationPending,
   InputChanges,
-  JobResponse,
   ManifestEvaluation,
   MissedEvaluationPage,
 } from '../generated';
-import { friendlyMessage } from '../errors';
-import { record as M } from '../../messages.record';
-import {
-  ApiError,
-  type EvaluationApi,
-  type EvaluationStage,
-  type InputChange,
-  type Reevaluation,
-} from '../types';
-import type { Http } from './client';
+import type { EvaluationApi, EvaluationStage, InputChange, Reevaluation } from '../types';
+import { finished, type Http } from './client';
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-const stageOf = (stage: string | null | undefined): EvaluationStage =>
-  stage === 'evaluating' ? 'evaluating' : 'waiting';
-
-/** 202로 넘겨받은 작업이 끝날 때까지 조회한다. 실패하면 서버가 말한 이유로 ApiError를 던진다. */
-async function finished(
-  http: Http,
-  projectId: string,
-  pending: EvaluationPending,
-  pollMs: number,
-  onWait?: (stage: EvaluationStage) => void,
-): Promise<JobResponse> {
-  onWait?.(stageOf(pending.stage));
-  for (;;) {
-    await sleep(pollMs);
-    const job = await http.get<JobResponse>(
-      `${base(projectId)}/jobs/${encodeURIComponent(pending.id)}`,
-    );
-    if (job.state === 'done' && job.result) return job;
-    if (job.state === 'failed' || job.state === 'stopped') {
-      const code = job.code ?? 'evaluation_failed';
-      throw new ApiError(code, friendlyMessage(code, job.error ?? M.evaluationFailed));
-    }
-    onWait?.(stageOf(job.stage));
-  }
-}
 
 /**
  * 비교·다시 평가 요청. 서버는 20초 안에 끝나면 바로 결과를, 넘기면 202와 작업 번호를 준다.
@@ -59,34 +23,19 @@ export async function settleEvaluation<T>(
 ): Promise<T> {
   const first = await http.postWithStatus<T | EvaluationPending>(path, body);
   if (first.status !== 202) return first.data as T;
-  const job = await finished(http, projectId, first.data as EvaluationPending, pollMs, onWait);
+  const job = await finished(http.jobs, projectId, first.data as EvaluationPending, pollMs, onWait);
   return job.result as T;
 }
 
-/**
- * 학습 결과 조회. 사진이 많은 모델을 처음 열면 서버가 사진을 학습 당시 기록과 비교하고 평가하는 일을
- * 작업으로 넘긴다(202). 작업이 끝나면 저장된 결과를 다시 읽는다. 작업이 실패했을 때도 한 번 다시 읽는다:
- * 어느 사진이 달라졌는지는 그 응답에 있고, 서버는 이미 비교한 사진을 다시 비교하지 않는다.
- */
-export async function settledResults<T>(
+/** 학습 결과 조회. 서버가 평가를 작업으로 넘기면(202) 끝날 때까지 기다리며 단계를 알린다. */
+export function settledResults<T>(
   http: Http,
   projectId: string,
   path: string,
   pollMs: number,
   onWait?: (stage: EvaluationStage) => void,
 ): Promise<T> {
-  let failure: ApiError | null = null;
-  for (;;) {
-    const answer = await http.getWithStatus<T | EvaluationPending>(path);
-    if (answer.status !== 202) return answer.data as T;
-    if (failure) throw failure;
-    try {
-      await finished(http, projectId, answer.data as EvaluationPending, pollMs, onWait);
-    } catch (e) {
-      if (!(e instanceof ApiError)) throw e;
-      failure = e;
-    }
-  }
+  return http.settled<T>(path, { projectId, pollMs, ...(onWait ? { onWait } : {}) });
 }
 
 export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {

@@ -18,6 +18,9 @@ from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.engine.getitune_portable import detect, iou, rect, MAX_BOXES
 
 
+OWN_EVALUATION = "detection_evaluation.json"   # at the threshold of the model itself
+
+
 class Detector:
     files = None  # model_files.ModelFiles once bound
 
@@ -85,16 +88,19 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
-    def saved_evaluation(self, override=None, *, finish=False, make=True):
+    def saved_evaluation(self, override=None, *, finish=False):
         """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
         written once, before the model is designated, and never again while the model is the operating one. For
         another threshold setting the counts that decide are kept in the project record (``model_binding``).
-        ``make=False``: None instead of a new evaluation."""
-        from backend.api.v2 import model_binding, store
+
+        An operating model that lost this file is not the one that was designated, and every reader is told so. One
+        whose identity was recorded without it keeps the evaluation outside its folder (``evaluation_jobs.keep``)."""
+        from backend.api.v2 import evaluation_jobs, model_binding, store
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
         own = cutoff == detection_threshold(self.meta)
-        path = self.root / ("detection_evaluation.json" if own else "detection_evaluation_override.json")
+        stored = self.root / OWN_EVALUATION
+        path = stored if own else self.root / "detection_evaluation_override.json"
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
 
@@ -110,21 +116,43 @@ class Detector:
                     countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept
-        if path.is_file():
-            if saved := valid(path.read_text(encoding="utf-8")):
+        if not finish and not stored.is_file():
+            model_binding.require_evidence(self.project, self.root.name, OWN_EVALUATION, False)
+
+        def beside():
+            """Whether the evaluation must not become a file of the model."""
+            return own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+
+        def have():
+            if path.is_file() and (saved := valid(path.read_text(encoding="utf-8"))):
                 return saved
-        if not make:
-            return None
-        result = self.evaluate(cutoff)
-        if own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name):
-            return result
+            return evaluation_jobs.kept(self.project, self.root.name, cutoff) if beside() else None
+
+        def make():
+            result = self.evaluate(cutoff)
+            if beside():
+                evaluation_jobs.keep(self.project, self.root.name, cutoff, result)
+                return result
+            return self._write(path, result, valid if own else None)
+
+        def job():
+            """The results of a project with a threshold of its own read two evaluations. One job makes both."""
+            for each in cutoffs:
+                self.saved_evaluation(each)
+
+        setting = store.metadata(self.project)[0].get("review_threshold")
+        cutoffs = sorted({cutoff, detection_threshold(self.meta), detection_threshold(self.meta, setting)})
+        return evaluation_jobs.evaluated(self.project, self.root.name, tuple(cutoffs), have, make, job=job)
+
+    def _write(self, path, result, valid):
+        """``valid``: another reader may have finished the same evaluation first, and that one is kept."""
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(result, stream, ensure_ascii=False)
-            if own:
+            if valid:
                 try:
-                    os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
+                    os.link(temporary, path)
                     return result
                 except FileExistsError:
                     if saved := valid(path.read_text(encoding="utf-8")):

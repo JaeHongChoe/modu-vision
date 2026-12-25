@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, review_claims, routes, store
+from . import designation, field_evidence, inspection_region, response_models as output, review_claims, routes, store
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -335,7 +335,8 @@ def forecast(request, project, model_id):
     return out
 
 
-@router.get("/models/{model_id}/routing-forecast", response_model=RoutingForecast, openapi_extra=policy("read"))
+@router.get("/models/{model_id}/routing-forecast", response_model=RoutingForecast,
+            responses=output.json_response(output.EvaluationPending, 202), openapi_extra=policy("read"))
 def routing_forecast(project_id: str, model_id: str, request: Request):
     """With the current setting, how many photos per day go to a person, and what automatic pass still needs."""
     project = routes._project(request)

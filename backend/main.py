@@ -439,6 +439,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     from backend.engine.shared_accounts import AccountStore
     app.state.accounts=AccountStore(Path(shared_auth_dir)/'accounts.sqlite') if shared_auth_dir else None
     from backend.engine.migration_guard import ProjectMaintenanceMiddleware
+    from backend.api.v2.evaluation_jobs import PageRequests
+    app.add_middleware(PageRequests)
     app.add_middleware(ProjectMaintenanceMiddleware, project_app=app)
     app.add_middleware(ProjectStorageScopeMiddleware, project_app=app)
     app.add_middleware(ProjectContextMiddleware, project_app=app)

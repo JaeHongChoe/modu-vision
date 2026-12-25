@@ -1398,6 +1398,7 @@ export type EvaluationPending = {
   kind: "comparison" | "reevaluation" | "results";
   state: "running";
   stage: "waiting" | "evaluating";
+  modelId?: string | null;
 };
 
 export type ExampleCheck = {
@@ -6901,6 +6902,7 @@ export interface Operations {
     };
     responses: {
       "200": DesignationPreview;
+      "202": EvaluationPending;
       "422": HTTPValidationError;
     };
   };
@@ -6922,6 +6924,7 @@ export interface Operations {
     };
     responses: {
       "200": EvaluationCharts;
+      "202": EvaluationPending;
       "422": HTTPValidationError;
     };
   };
@@ -7148,6 +7151,7 @@ export interface Operations {
     };
     responses: {
       "200": Blob;
+      "202": EvaluationPending;
       "422": HTTPValidationError;
     };
   };
@@ -7243,6 +7247,7 @@ export interface Operations {
     };
     responses: {
       "200": RoutingForecast;
+      "202": EvaluationPending;
       "422": HTTPValidationError;
     };
   };

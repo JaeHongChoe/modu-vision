@@ -18,7 +18,7 @@ from backend.engine.dense_backbones import BACKBONES
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
 from backend.engine.training_recipes import SOURCES
 from backend.assistant.catalogue import policy
-from backend.api.v2.errors import ApiV2Error
+from backend.api.v2.errors import ApiV2Error, NotKnownYet
 from . import response_models as output
 from . import designation
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
@@ -1298,20 +1298,28 @@ def finish_evidence(project, root, task, *, designating=False):
     Never for a model whose identity is recorded: the evaluation is one of the files of that identity, so a model
     without it is not the one that was designated. The reader is told so. ``designating``: a manager designates the
     model, and the identity is taken after this."""
-    from threading import Event
-    from . import model_binding, store
+    from . import evaluation_jobs, model_binding
 
     name = f"{task}-results.json"
     if not root or (root / name).is_file():
         return
+    unfinished = (root / "validation-only.json").is_file()
+    if not designating:
+        model_binding.require_evidence(project, root.name, name, unfinished)
+    if unfinished:
+        evaluation_jobs.evaluated(project, root.name, name, lambda: (root / name).is_file() or None,
+                                  lambda: _make_evidence(project, root, task, name, designating))
+
+
+def _make_evidence(project, root, task, name, designating):
+    from threading import Event
+    from . import model_binding, store
+
     with _evidence_lock:
         if (root / name).is_file():
             return
-        unfinished = (root / "validation-only.json").is_file()
-        if not designating:
-            model_binding.require_evidence(project, root.name, name, unfinished)
-        if not unfinished:
-            return
+        if not designating:   # designated meanwhile
+            model_binding.require_evidence(project, root.name, name, True)
         if task == "segmentation":
             from backend.engine.segmentation_runtime import evaluate
 
@@ -1722,13 +1730,17 @@ def recorded_test_evidence(project, folder, entry, state):
 
 def recorded_summary(request, project, folder, entry, state):
     """The missed-defect counts the result screen and the designation dialog show for this model."""
-    from . import designation
+    from . import designation, evaluation_jobs
 
     if entry.get("inputFormatBlocked"):
         return designation.summarize(project, state, entry.get("frozenResults") or {})
     if project["task"] in ("detection", "segmentation") and not (folder / "patch-results.json").is_file():
         # Their recall is derived when the results are read, so read them the same way.
-        return designation.validation_facts(request, project, state, folder.name)
+        with evaluation_jobs.only_looking():
+            try:
+                return designation.validation_facts(request, project, state, folder.name)
+            except NotKnownYet:
+                return None
     try:
         saved = _saved_results(project, folder, entry)
         return designation.summarize(project, state, saved) if saved else None

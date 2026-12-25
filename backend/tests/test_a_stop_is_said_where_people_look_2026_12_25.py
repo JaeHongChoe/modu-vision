@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from backend.api.v2 import model_binding
+from backend.api.v2 import inspection, model_binding
 from backend.tests.test_api_v2 import installed_optional_task_engines, server  # noqa: F401
 from backend.tests.test_crosscheck_paths import shade, until, watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict import model_pass, stand_in
@@ -35,6 +35,28 @@ def test_a_model_whose_files_changed_is_not_shown_as_operating(server, operating
     assert accepted.status_code == 200, accepted.text
     since, row = shown()
     assert since is None and row["automaticPassHeld"] == before["automaticPassHeld"]
+
+
+def test_a_stopped_model_holds_the_passes_on_the_first_page(server, operating, monkeypatch):  # noqa: F811
+    """Its evaluation opened the automatic pass. No photo passes while the model judges none."""
+    _, api = server
+    project, model_id, root = operating
+    monkeypatch.setattr(inspection, "run_policy", lambda *_: dict(
+        automaticPassSuspended=False, automaticRejectHeld=False, normalLabel="OK", verified=True,
+        passCriterion=dict(reason="verified", minimumDefects=30, rule="stored_evaluation"),
+        fieldConfig=dict(key="none", target=.05)))
+
+    def said():
+        row, = (item for item in api.get("/api/v2/home").json()["items"] if item["projectId"] == project["id"])
+        return row["automaticPassHeld"], row["passAuthority"], row["passReason"]
+
+    model_binding.load(project, model_id)
+    assert said() == (False, "verified", "verified")
+    (root / "model_meta.json").write_text(
+        json.dumps(json.loads((root / "model_meta.json").read_text(encoding="utf-8")), indent=9), encoding="utf-8")
+    with pytest.raises(model_binding.Changed):
+        model_binding.load(project, model_id)
+    assert said() == (True, None, None)
 
 
 def test_a_stopped_inspection_names_the_photos_it_did_not_judge(watching, monkeypatch):  # noqa: F811

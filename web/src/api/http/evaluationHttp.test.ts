@@ -123,6 +123,51 @@ describe('비교와 다시 평가의 202', () => {
     ).rejects.toBeInstanceOf(ApiError);
     expect(s.calls).toHaveLength(3);
   });
+  it('끝난 작업 뒤에 같은 모델이 다시 202이면 평가하지 못한 것으로 끝낸다', async () => {
+    let jobs = 0;
+    const s = server((k) =>
+      k.includes('/jobs/')
+        ? { body: { state: 'done', result: { modelId: 'm' } } }
+        : {
+            status: 202,
+            body: { id: `eval_${++jobs}`, state: 'running', stage: 'waiting', modelId: 'm' },
+          },
+    );
+    await expect(
+      settledResults(new Http({ fetch: s.fetchImpl }), 'p1', '/projects/p1/models/m/results', 1),
+    ).rejects.toMatchObject({ code: 'evaluation_failed', message: '평가하지 못했습니다.' });
+    expect(s.calls).toHaveLength(3);
+  });
+  it('어느 조회든 작업을 기다리고, 모델 두 개의 평가는 차례로 기다린다', async () => {
+    const models = ['now', 'next'];
+    const s = server((k) => {
+      if (k.includes('/jobs/')) return { body: { state: 'done', result: {} } };
+      const modelId = models.shift();
+      return modelId
+        ? {
+            status: 202,
+            body: {
+              id: `eval_${modelId}`,
+              projectId: 'p1',
+              state: 'running',
+              stage: 'waiting',
+              modelId,
+            },
+          }
+        : { body: { warning: null } };
+    });
+    const path = '/projects/p1/models/next/designation-preview';
+    await expect(new Http({ fetch: s.fetchImpl, pollMs: 1 }).get(path)).resolves.toEqual({
+      warning: null,
+    });
+    expect(s.calls).toEqual([
+      `GET ${path}`,
+      'GET /projects/p1/jobs/eval_now',
+      `GET ${path}`,
+      'GET /projects/p1/jobs/eval_next',
+      `GET ${path}`,
+    ]);
+  });
   it('고정한 사진의 비교도 작업 번호를 받은 뒤 결과까지 기다린다', async () => {
     const result = {
       activeModelId: 'a',

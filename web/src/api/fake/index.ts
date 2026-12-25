@@ -51,6 +51,7 @@ import {
 import { trainingState } from '../../messages.trainingState';
 import { friendlyMessage } from '../errors';
 import { createFakePrelabel } from './prelabel';
+import { changedWhileWritten } from './line';
 import { createFakeSite } from './site';
 import { createFakeOrganize } from './organize';
 import { createFakeSetup } from './setup';
@@ -201,6 +202,8 @@ export interface FakeOptions {
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   csv-refused 검사 결과 파일을 만드는 동안 합격 여부가 바뀌어 서버가 내려받기를 거절한다
+   *   decisions-refused 판정 기록 파일을 만드는 동안 판정이 바뀌어 서버가 내려받기를 거절한다
+   *   normal-unknown 검사한 사진에 적용한 양품 이름표를 확인할 수 없다
    *   results-checking 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 작업이 3초 걸린다
    *   files-changed 지정한 뒤에 운영 모델의 파일이 바뀌어 다시 지정할 때까지 판정하지 않는다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
@@ -2728,7 +2731,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return inspections.cancel(projectId, runId);
     },
     async listInspectionRows(projectId, runId, query) {
-      return inspections.rows(projectId, runId, query ?? {});
+      const page = inspections.rows(projectId, runId, query ?? {});
+      if (!scene.has('normal-unknown')) return page;
+      const earlier = { modelId: 'earlier-model', appliedNormalLabel: null };
+      return { ...page, items: page.items.map((row) => ({ ...row, ...earlier })) };
     },
     async decideInspection(projectId, runId, rowId, decision, guard) {
       await sleep(80 / opts.speedUp);
@@ -2771,11 +2777,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
     async downloadInspectionCsv(projectId, runId) {
       await sleep(40 / opts.speedUp);
-      if (scene.has('csv-refused'))
-        throw new ApiError(
-          'changed_while_written',
-          '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 진행 중인 판정이 끝난 뒤 다시 내려받으십시오.',
-        );
+      if (scene.has('csv-refused')) throw changedWhileWritten();
       return {
         blob: new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),
         filename: '검사 결과.csv',
@@ -2896,6 +2898,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     {
       speedUp: opts.speedUp,
       today: scene.has('today'),
+      exportRefused: scene.has('decisions-refused'),
       reservations,
       ...(api.trends ? { search: api.trends.search } : {}),
       startWatch: (id, watch) => {

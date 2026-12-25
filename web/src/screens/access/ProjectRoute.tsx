@@ -67,6 +67,7 @@ import {
 import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult, operatePath } from '../operation/paths';
 import { matchesResultModel, useResultModel } from '../result/useResultModel';
+import { ModelNotices } from '../result/ModelNotices';
 import { ResultModelLine, ResultRegion } from '../result/ResultModelLine';
 import { modelInputBlocked } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from '../result/DeletedModel';
@@ -375,6 +376,7 @@ function ResultView({ project }: { project: Project }) {
           </p>
         ) : usedId && q.data ? (
           <>
+            <ModelNotices project={project} results={q.data} />
             <ResultModelLine project={project} />
             {showEvidence && evidence && (
               <PassEvidencePanel project={project} evidence={evidence} />

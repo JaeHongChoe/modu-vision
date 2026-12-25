@@ -223,16 +223,16 @@ def recorded_photos(project, model_id):
 
 
 MANY = 100     # a painted copy takes about 40 ms, so this many take 4 s
-_refused = {}  # (project folder, model) -> the files of the photo that was refused with their stamps, and why
+_refused = {}  # (project folder, model, the photos it evaluates) -> the files of the one that was refused, and why
 
 
-def many(project, entry):
-    """Whether so many photos may have to be compared for an evaluation of this model that no page waits for it."""
+def compared(project, entry):
+    """How many photos may have to be compared for an evaluation of this model. A page waits for ``MANY`` at most."""
     try:
         photos = read(project, entry["manifestDigest"])["state"]["photos"].values()
-        return sum(bool(photo.get("split")) for photo in photos) > MANY
-    except (ApiV2Error, OSError, ValueError, KeyError, AttributeError):
-        return False   # the evaluation itself says what is wrong with the record
+        return sum(bool(photo.get("split")) for photo in photos)
+    except (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0   # the evaluation itself says what is wrong with the record
 
 
 def prove(project, model_id, pictures, listed=None):
@@ -242,7 +242,8 @@ def prove(project, model_id, pictures, listed=None):
     ``pictures``: (file, photo id, name) as the list of the model holds them, an id of None for a list without ids.
     ``listed``: the digests of that list by file. They are all there is for a model from before the manifests, and a
     picture without any digest cannot be compared: such a model is evaluated as before."""
-    key = str(project["project_dir"]), model_id
+    # An evaluation is refused for its own photos only: the calibration of the pre-labels reads the training photos too.
+    key = str(project["project_dir"]), model_id, digest_bytes(encoded([str(path) for path, *_ in pictures]))
     if key in _refused:
         seen, changed = _refused[key]
         if seen == {file: _stamp(file) for file in seen}:
@@ -286,6 +287,8 @@ def _stamp(path):
 
 def _refuse(key, name, changed, *files):
     """Kept until one of the files is another one: a line asks for a missing evaluation with every photo."""
+    if len(_refused) > 1_000:
+        _refused.clear()
     _refused[key] = {file: _stamp(file) for file in files}, (name, changed)
     raise training_files.ChangedPicture(name, changed)
 

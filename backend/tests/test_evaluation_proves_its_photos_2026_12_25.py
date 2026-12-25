@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from backend.api.v2 import inspection_region, model_manifests, prelabel, routes, segmentation, store, training_options
+from backend.api.v2 import detection, inspection_region, model_manifests, prelabel, routes, segmentation, store
+from backend.api.v2 import training_options
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import patch_runtime, patchcore_runtime, segmentation_runtime
 from backend.engine.getitune_detection import Detector
@@ -68,6 +69,13 @@ def mask_the_right_edge(api, pid):
         outsideReason="배경")).raise_for_status()
 
 
+def splits_by_number(photos, assigned=None, *, masks=False):
+    """The product divides the photos by ids that differ from run to run. Here both sorts of photo, those stored
+    upright and those stored on their side, are always among the ones that are evaluated."""
+    for pid, photo in photos:
+        photo["split"] = assigned[pid] if assigned else "val" if int(photo["name"].split(".")[0]) >= 15 else "train"
+
+
 @pytest.fixture(scope="module")
 def trainings(tmp_path_factory):
     """(task, region) -> the project and the id of its model, made once for all cases."""
@@ -84,6 +92,7 @@ def trainings(tmp_path_factory):
         for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
             patch.setenv(engine, str(stopping_engine(folder)))
         patch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
+        patch.setattr(detection, "assign_splits", splits_by_number)   # the masks of segmentation ask it as well
         with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
             pid = create(api, "평가 사진 확인", "classification" if task == "patch" else task)
             photos_of(api, pid, task, folder)
@@ -419,6 +428,25 @@ def test_a_photo_that_was_refused_is_asked_first_the_next_time(trainings, monkey
         refused(project, model, DetectionEvaluation, monkeypatch, file, photo, "photo")
         assert not compared
     assert DetectionEvaluation.run(project, model, monkeypatch) and compared
+
+
+@pytest.mark.parametrize("region", REGIONS)
+@pytest.mark.parametrize("first", ["calibration", "evaluation"])
+@pytest.mark.parametrize("split", ["train", "val"])
+def test_an_evaluation_is_refused_only_for_a_photo_it_evaluates(trainings, monkeypatch, split, first, region):
+    """The calibration reads the training photos as well. The answer to neither depends on which was asked first."""
+    project, model = trainings("detection", region)
+    file, _ = listed(Path(project["models_dir"]) / model, (split,))[0]
+    asked = [Calibration, DetectionEvaluation]
+    with left_as_it_was(file):
+        replaced(file, png(shade=9))
+        for reader in (asked if first == "calibration" else asked[::-1]) * 2:
+            if reader is DetectionEvaluation and split == "train":
+                assert reader.run(project, model, monkeypatch)
+                continue
+            with pytest.raises(MissingPicture) as ended:
+                reader.run(project, model, monkeypatch)
+            assert ended.value.code == "photo_integrity"
 
 
 @contextmanager

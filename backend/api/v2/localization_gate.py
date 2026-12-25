@@ -92,8 +92,31 @@ def measured_counts(detector, threshold):
         return {}
 
 
+def make_for_a_page(project, model_id, root):
+    """A page does not say that a model finds too little while a job still evaluates it: ``NotKnownYet``. Without an
+    evaluation and without a job that makes one there are no counts, and those open no pass."""
+    from backend.engine.getitune_detection import Detector
+    from . import evaluation_jobs, training_options
+    from .errors import ApiV2Error, NotKnownYet
+
+    if not evaluation_jobs.in_a_job(project, model_id):
+        return
+    try:
+        if project["task"] == "detection":
+            Detector(project, model_id).saved_evaluation()
+        else:
+            training_options.finish_evidence(project, root, "segmentation")
+    except NotKnownYet:
+        raise
+    except (ApiV2Error, OSError, ValueError, RuntimeError):
+        pass   # the results page of the model says what is wrong with it
+
+
 def current(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
+    name = "detection_evaluation.json" if project["task"] == "detection" else "segmentation-results.json"
+    if model_files.stored(root / name) is None:
+        make_for_a_page(project, model_id, root)
     if project["task"] == "detection":
         counts = {}
         if model_files.stored(root / "detection_evaluation.json") is not None:

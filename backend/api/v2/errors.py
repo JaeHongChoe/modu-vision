@@ -25,6 +25,15 @@ class ApiV2Error(Exception):
         self.details = details
 
 
+class NotKnownYet(ApiV2Error):
+    """A page asked for an evaluation that a job is making (``evaluation_jobs.evaluated``). ``work``: that job, or None
+    for a reader that shows a state only. No reader may take it for an answer about the model."""
+
+    def __init__(self, work):
+        super().__init__(202, "results_pending", "결과를 확인하고 있습니다.")
+        self.work = work
+
+
 def not_found(what: str = "요청한 항목") -> ApiV2Error:
     return ApiV2Error(404, "not_found", f"{josa(what, '을/를')} 이 프로젝트에서 찾을 수 없습니다.")
 
@@ -81,10 +90,13 @@ def storage_full(exc: Exception, project_dir=None) -> bool:
 def install_error_handlers(app) -> None:
     """ApiV2Error anywhere, plus request validation and HTTPException on /api/v2 paths only; other paths keep
     FastAPI's default bodies, so the old routes answer exactly as before."""
+    from fastapi.concurrency import run_in_threadpool
     from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 
     @app.exception_handler(ApiV2Error)
     async def _v2_error(request: Request, exc: ApiV2Error):
+        if isinstance(exc, NotKnownYet) and exc.work:
+            return await run_in_threadpool(exc.work.receipt)
         body = {"code": exc.code, "message": exc.message}
         if exc.details is not None:
             body["details"] = exc.details

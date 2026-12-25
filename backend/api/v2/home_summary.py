@@ -14,8 +14,8 @@ from pydantic import BaseModel
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, inspection, model_binding, photo_pages, routes, store
-from .errors import ApiV2Error
+from . import access, evaluation_jobs, inspection, model_binding, photo_pages, routes, store
+from .errors import ApiV2Error, NotKnownYet
 from . import operations_status, unstarted
 
 router = APIRouter()
@@ -221,7 +221,11 @@ def summarize(project, actor=None):
         policy_state = dict(state, photos={}, labels=sorted(
             set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold
         ))
-        facts = inspection.run_policy(project, designated, policy_state) or {}
+        with evaluation_jobs.only_looking():
+            try:
+                facts = inspection.run_policy(project, designated, policy_state) or {}
+            except NotKnownYet:
+                facts = {}   # neither held nor open: the page says nothing of it
         held = facts.get("automaticPassSuspended")
         reject_held = facts.get("automaticRejectHeld")
         criterion = facts.get("passCriterion") or {}

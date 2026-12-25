@@ -36,8 +36,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.assistant.catalogue import policy
-from backend.api.v2 import anomaly, detection, durations, import_files, moves, photo_pages, receiving, segmentation, store, training_options, search_jobs
-from backend.api.v2.errors import ApiV2Error, from_http, not_available, not_found
+from backend.api.v2 import anomaly, detection, durations, evaluation_jobs, import_files, moves, photo_pages, receiving
+from backend.api.v2 import segmentation, store, training_options, search_jobs
+from backend.api.v2.errors import ApiV2Error, NotKnownYet, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
 from . import duplicate_labels, field_settings
@@ -271,7 +272,9 @@ def _latest_model(state, *, kind="inspection"):
 
 
 def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
-    """Project-level controls describe the operating model or, before designation, the latest selected model."""
+    """Project-level controls describe the operating model or, before designation, the latest selected model.
+
+    Without ``validationPolicy`` nothing is known of the model yet: no page takes that for a model that may pass."""
     roles = {"normalLabel": store.normal_label(state), "reviewThreshold": store.review_threshold(state)}
     if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
         roles["missRateTarget"] = store.miss_rate_target(state)
@@ -285,8 +288,11 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         roles["reviewThreshold"] = state.get("review_threshold")
         if model_id:
             try:
-                facts = _anomaly_data(project,model_id)[2]
+                with evaluation_jobs.only_looking():
+                    facts = _anomaly_data(project,model_id)[2]
                 roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
+            except NotKnownYet:
+                pass
             except ApiV2Error as exc:
                 if exc.code not in ("photo_integrity", "manifest_integrity", model_binding.REASON):
                     raise  # no evaluation, so no policy: the results page of the model says which photo it is
@@ -309,9 +315,13 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         if model_id:
             from . import localization_gate
             # A threshold edit already checked the selected evaluation under this project lock.
-            gate = (localization_gate.current(project, model_id, state) if detector_counts is None
-                    else localization_gate.policy(project, model_id, state, detector_counts))
-            roles["validationPolicy"] = dict(gate, modelId=model_id)
+            try:
+                with evaluation_jobs.only_looking():
+                    gate = (localization_gate.current(project, model_id, state) if detector_counts is None
+                            else localization_gate.policy(project, model_id, state, detector_counts))
+                roles["validationPolicy"] = dict(gate, modelId=model_id)
+            except NotKnownYet:
+                gate = localization_gate.policy(project, model_id, state, {})   # for its threshold only
             if project["task"] == "detection":
                 roles["reviewThreshold"] = gate["threshold"]
     if active and (policy := roles.get("validationPolicy")):
@@ -2483,11 +2493,9 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
             # Evaluate once while the data is exactly the training data, before any later photo change can
             # make the engine refuse (results keep this copy; see _evaluate).
             try:
-                if model_manifests.many(project, entry):
-                    from . import evaluation_jobs
-                    evaluation_jobs.results(request, project, job_id, lambda: _evaluate(request, project, job_id))
-                else:
-                    _evaluate(request, project, job_id)
+                _evaluate(request, project, job_id)
+            except NotKnownYet:
+                pass   # a job makes it: this page asks for the state of the training only
             except ApiV2Error as exc:
                 logging.getLogger(__name__).warning("v2 evaluation of %s at completion failed: %s", job_id, exc.message)
         model_timing.after_training(request, project, job_id, entry, view["state"])
@@ -2498,7 +2506,6 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
 def get_job(project_id: str, job_id: str, request: Request):
     project = _project(request)
     if job_id.startswith("eval_"):
-        from . import evaluation_jobs
         return evaluation_jobs.status(project,job_id)
     pending = receiving.view(project, job_id)
     if pending and pending["stage"] not in ("committing", "interrupted"):
@@ -2587,7 +2594,6 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     The engine evaluates a model only while the source still holds the data it was trained on: after a photo is
     moved, added or removed it refuses (404, "데이터가 바뀌었습니다"). The kept copy lets results keep showing what the
     model got wrong, by photo id, after such a change. Raises ApiV2Error from the engine."""
-    from backend.api.routes_evaluation import _matches_source_dataset, run_or_load_evaluation
     from backend.engine.getitune_runtime import classifier
     if project["task"] == "detection":
         from backend.engine.getitune_detection import Detector
@@ -2601,13 +2607,26 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     search = store.job_entry(project, entry["searchId"]) if model and entry.get("validationOnly") and entry.get("searchId") else {}
     held_out = bool(model and search.get("automatic") and (search.get("selectedModelId") == model_id
                                                            or search.get("last_state") in search_jobs.TERMINAL))
-    kept = entry.get("evaluation")
-    # A candidate opened while its search was still comparing kept a validation-only evaluation.
-    if kept is not None and not (held_out and not kept.get("heldOut") and kept.get("split") == "val"):
-        return kept
-    source = entry.get("frozenSource")
-    if not source:
+
+    def have():
+        kept = store.job_entry(project, model_id).get("evaluation")
+        # A candidate opened while its search was still comparing kept a validation-only evaluation.
+        return None if kept and held_out and not kept.get("heldOut") and kept.get("split") == "val" else kept
+
+    if have() is None and not entry.get("frozenSource"):
         raise ApiV2Error(409, "model_stale", "학습 입력 기록과 저장된 평가가 없습니다.")
+
+    def make():
+        return _evaluate_classes(request, project, model_id, model, entry, search, held_out)
+
+    return evaluation_jobs.evaluated(project, model_id, "held out" if held_out else "own", have, make)
+
+
+def _evaluate_classes(request, project, model_id, model, entry, search, held_out):
+    """Make the evaluation of a classification model and keep it with the project record."""
+    from backend.api.routes_evaluation import _matches_source_dataset, run_or_load_evaluation
+
+    source = entry["frozenSource"]
     if held_out:
         # Candidate fits saw only train/val. Once the search has chosen, the winner and every other finished
         # candidate are evaluated on the same immutable held-out photos as a normally trained model.
@@ -2714,37 +2733,13 @@ def _validation_policy(model, state, *, scores=None):
     return dict(facts, counts=opened, heldCounts=held)
 
 
-def _evaluation_is_kept(project, model_id, entry):
-    if project["task"] != "detection":
-        return "frozenResults" in entry
-    # The boxes are counted again for every threshold of the project.
-    from backend.engine.getitune_detection import Detector
-    threshold = store.metadata(project)[0].get("review_threshold")
-    try:
-        return ("frozenResults" in entry
-                and Detector(project, model_id).saved_evaluation(threshold, make=False) is not None)
-    except (OSError, ValueError, RuntimeError):
-        return False
-
-
 @router.get("/projects/{project_id}/models/{model_id}/results", name="model_results",
             responses=output.json_response(OCRModelResults | output.ModelResultsResponse)
             | output.json_response(output.EvaluationPending, 202),
             openapi_extra=policy('read'))
 def read_model_results(project_id: str, model_id: str, request: Request, includeCurrentLabels: bool = False):
     """202 with a job when many photos have to be compared or evaluated first. Ask again when that job is done."""
-    project = _project(request)
-    if project["task"] in ("classification", "detection", "anomaly", "segmentation"):
-        entry = require_model_kind(project, model_id, kind="managed")
-        if (not (entry.get("deletedAt") or entry.get("inputFormatBlocked") or entry.get("enhancementFit")
-                 or approval_revision.previewing.get())
-                and not _evaluation_is_kept(project, model_id, entry) and model_manifests.many(project, entry)):
-            from . import evaluation_jobs
-            pending = evaluation_jobs.results(request, project, model_id,
-                                              lambda: model_results(project_id, model_id, request))
-            if pending is not None:
-                return pending
-    return model_results(project_id, model_id, request, includeCurrentLabels)
+    return evaluation_jobs.answered(lambda: model_results(project_id, model_id, request, includeCurrentLabels))
 
 
 def model_results(project_id: str, model_id: str, request: Request, includeCurrentLabels: bool = False):
@@ -3741,7 +3736,6 @@ def _photo_reindex(request, *, preview):
 def reevaluate(project_id: str, model_id: str, request: Request,
                expectedRegionRevision: int | None = Query(None, ge=0)):
     project = _project(request)
-    from . import evaluation_jobs
     return evaluation_jobs.run(project, "reevaluation", _reevaluate, request, project, model_id,
                                expectedRegionRevision)
 

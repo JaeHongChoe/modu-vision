@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import PassCriterion, ValidationFacts
+from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
@@ -276,14 +277,6 @@ class LabelsChanged(Extensible):
 class PhotosDeleted(LabelsChanged):
     inputChanges: list[InputChanges] | None = None
     deleted: list[str]
-
-
-class EvaluationPending(BaseModel):
-    id: str
-    projectId: str
-    kind: Literal["comparison","reevaluation","results"]
-    state: Literal["running"]
-    stage: Literal["waiting", "evaluating"]
 
 
 class NamedPhoto(BaseModel):

@@ -148,6 +148,7 @@ function Body({
   /** 비교할 지금 운영 모델. 같은 모델을 다시 지정할 때는 비교할 모델이 없다. */
   const other = preview.currentModelId === preview.modelId ? null : preview.currentModelId;
   const again = !preview.alreadyDesignated && preview.currentModelId === preview.modelId;
+  const candidate = again ? M.label : M.dialog.colCandidate;
   const compared = other ? [candidateModel, currentModel] : [candidateModel];
   const comparisonNote =
     !other || modelsQuery.isLoading
@@ -393,7 +394,7 @@ function Body({
               <tr>
                 <th scope="col">{M.dialog.colItem}</th>
                 <th scope="col" className="num">
-                  {M.dialog.colCandidate}
+                  {candidate}
                 </th>
                 {other && (
                   <th scope="col" className="num">
@@ -552,7 +553,7 @@ function Body({
 
       {fieldResult && (
         <p className={fieldMiss ? 'small candidate-risk' : 'small'}>
-          <strong>{M.dialog.colCandidate}</strong> · {M.dialog.fieldResult(fieldResult)}
+          <strong>{candidate}</strong> · {M.dialog.fieldResult(fieldResult)}
         </p>
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
@@ -689,7 +690,7 @@ function Body({
                       return (
                         missed != null && (
                           <li key={`${index}-${split}`}>
-                            {index ? M.dialog.colCurrent : M.dialog.colCandidate} ·{' '}
+                            {index ? M.dialog.colCurrent : candidate} ·{' '}
                             {M.dialog.splitMissed(split, missed)}
                           </li>
                         )

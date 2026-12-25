@@ -434,6 +434,8 @@ def purge_files(project, model_id):
             cached.unlink(missing_ok=True)
     except OSError as exc:
         raise ApiV2Error(503, "artifact_cleanup_pending", "모델 파일 삭제를 마치지 못했습니다. 다시 시도하십시오.") from exc
+    from . import evaluation_jobs
+    evaluation_jobs.forget(project, model_id)
     remove_tree(path)
 
 

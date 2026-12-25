@@ -725,8 +725,21 @@ export function useResults(projectId: string, enabled = true) {
   return useQuery({
     queryKey: keys.results(projectId),
     queryFn: () => {
+      let checked = false;
       const checking = (now: boolean) => qc.setQueryData(keys.resultsChecking(projectId), now);
-      return api.getResults(projectId, () => checking(true)).finally(() => checking(false));
+      return api
+        .getResults(projectId, () => {
+          checked = true;
+          checking(true);
+        })
+        .finally(() => {
+          checking(false);
+          if (!checked) return;
+          // 확인하는 동안 프로젝트와 모델 목록은 이 모델에 대해 아무 말도 하지 않는다.
+          refreshProject(qc, projectId);
+          void qc.invalidateQueries({ queryKey: keys.catalogue(projectId) });
+          void qc.invalidateQueries({ queryKey: ['evaluationCharts', projectId] });
+        });
     },
     enabled,
   });

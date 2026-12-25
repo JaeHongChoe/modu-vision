@@ -24,7 +24,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
 from . import inspection_region, model_binding, store
-from .errors import ApiV2Error
+from .errors import ApiV2Error, NotKnownYet
+from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, project_model_kind
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -558,7 +559,9 @@ def _preview_photo_counts(project, state, model_id, result):
     return counts
 
 
-def validation_facts(request, project, state, model_id, photo_counts=None) -> dict | None:
+def validation_facts(request, project, state, model_id, photo_counts=None, *, designating=False) -> dict | None:
+    """``designating``: a manager is about to designate this model. A photo of its evaluation that is not the one of
+    the training refuses that by name: nothing measured the model, and a reason does not replace it."""
     from . import routes
     import logging
     try:
@@ -572,7 +575,11 @@ def validation_facts(request, project, state, model_id, photo_counts=None) -> di
                 # Incomplete legacy rows must not hide any recorded misses or change the reason requirement.
                 pass
         return result.get("evaluationFacts")
-    except ApiV2Error:
+    except NotKnownYet:
+        raise   # not the same as a model without an evaluation: a manager decides on these counts
+    except ApiV2Error as exc:
+        if designating and isinstance(exc.details, dict) and exc.details.get("evaluationPhoto"):
+            raise
         return None
     except Exception:
         # Unknown validation counts only make the designation ask for a reason; they never block it.
@@ -667,7 +674,7 @@ def _preview(request, project, model_id):
     from .training_options import held_out_problem, recorded_test_facts
 
     def facts_for(mid, photos):
-        facts = validation_facts(request, project, state, mid, photos)
+        facts = validation_facts(request, project, state, mid, photos, designating=mid == model_id)
         folder = trusted_job_dir(mid, project_models_dir=project["models_dir"])
         # Opening the first preview may have recorded the candidate's held-out results.
         entry = store.job_entry(project, mid) if folder else state["jobs"].get(mid, {})
@@ -733,11 +740,12 @@ def _preview(request, project, model_id):
 
 
 @router.get("/models/{model_id}/designation-preview", response_model=DesignationPreview, response_model_exclude_unset=True,
-            openapi_extra=policy("read"))
+            responses={202: {"model": EvaluationPending}}, openapi_extra=policy("read"))
 def designation_preview(project_id: str, model_id: str, request: Request):
     """What designating this model changes, and its recorded validation next to the current model's."""
-    from . import routes
-    return _preview(request, routes._project(request), model_id)[2]
+    from . import evaluation_jobs, routes
+    project = routes._project(request)
+    return evaluation_jobs.answered(lambda: _preview(request, project, model_id)[2])
 
 
 def _check_revision(state, normal, region):

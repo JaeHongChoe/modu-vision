@@ -324,7 +324,8 @@ def charts(request, project, model_id):
                 confusion=confusion, photos=photos.refs)
 
 
-@router.get("/evaluation-charts", responses=output.json_response(EvaluationCharts), openapi_extra=policy("read"))
+@router.get("/evaluation-charts", openapi_extra=policy("read"), responses=output.json_response(EvaluationCharts)
+            | output.json_response(output.EvaluationPending, 202))
 def evaluation_charts(project_id: str, model_id: str, request: Request):
     """Validation score distribution with counts at each threshold, and the photos behind each confusion cell."""
     return charts(request, routes._project(request), model_id)
