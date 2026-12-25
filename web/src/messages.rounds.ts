@@ -14,6 +14,8 @@ export const rounds = {
     lead: '학습 설정은 사진 수에 맞춰 서버가 지정합니다. 시작하기 전에 아래 내용을 확인하십시오.',
     cause: {
       file_missing: (model: string) => `이 서버에는 ‘${model}’ 모델의 사전 학습 파일이 없습니다.`,
+      environment_missing: (model: string) =>
+        `이 서버에는 ‘${model}’ 모델의 학습 환경이 설치되어 있지 않습니다.`,
       server_disabled: () => '이 서버는 사전 학습 가중치를 쓰지 않도록 설정되어 있습니다.',
       disabled: () => '사전 학습 가중치를 쓰지 않도록 선택했습니다.',
     },
@@ -23,6 +25,10 @@ export const rounds = {
       file_missing: {
         member: '먼저 관리자에게 이 파일의 설치를 요청하십시오.',
         admin: '먼저 배포 안내서에 따라 이 파일을 설치하십시오.',
+      },
+      environment_missing: {
+        member: '먼저 관리자에게 이 모델의 학습 환경 설치를 요청하십시오.',
+        admin: '먼저 배포 안내서에 따라 이 모델의 학습 환경을 설치하십시오.',
       },
       server_disabled: {
         member: '먼저 관리자에게 서버의 사전 학습 설정 확인을 요청하십시오.',

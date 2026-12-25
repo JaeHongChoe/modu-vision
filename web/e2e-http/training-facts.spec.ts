@@ -71,7 +71,7 @@ async function project(name: string, labels: string[], each = 24) {
 }
 
 type Estimate = {
-  fromNothing: { reason: 'file_missing' | 'server_disabled' | 'disabled'; rounds: number } | null;
+  fromNothing: { reason: keyof typeof rounds.scratch.cause; rounds: number } | null;
 };
 const fromNothing = async (id: string) =>
   (await api<Estimate>(`/projects/${id}/training/estimate?speed=fast`)).fromNothing;
@@ -160,7 +160,10 @@ test('고급 학습: 모든 모델에 파일 상태가 있고, 가중치를 끄�
 
   // 이 서버는 가중치를 쓰지 않도록 띄워, 이 모델은 처음부터 학습한다.
   const main = page.locator('#main');
-  await page.locator('.model-card', { hasText: '분류 경량형' }).click();
+  await page
+    .locator('.model-card')
+    .filter({ has: page.locator('b', { hasText: '분류 경량형' }) })
+    .click();
   await main.getByText('학습 설정 바꾸기').click();
   const short = page.getByTestId('short-scratch');
   await expect(short).toHaveCount(0);
@@ -185,6 +188,8 @@ test('불량 위치 검출: 파일 없이 시작하기 전에 잰 결과를 말�
   const boards = notice.getByText(trainingState.location.boards);
   await expect(boards).toBeVisible();
   await atBothSizes(page, 'detection-details', boards);
+  const oneLabel = notice.getByText(trainingState.location.oneLabel);
+  await atBothSizes(page, 'detection-one-label', oneLabel);
 });
 
 /** 결과 화면이 보류의 까닭을 말하고 불량 사진을 더 넣으라고 하지 않는다. */

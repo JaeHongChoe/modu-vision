@@ -17,6 +17,7 @@ def server_of(monkeypatch):
         monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: device)
         monkeypatch.setattr(routes, "_pretrained", lambda task: file)
         monkeypatch.setattr(training_options, "frozen_available", lambda: False)
+        monkeypatch.setattr(training_options, "available", lambda model: False)
         return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     return make
 
@@ -123,6 +124,10 @@ def test_the_page_names_the_file_that_would_change_the_training(server_of, monke
     for state in (photos(24), photos(24, ("양품", "긁힘", "찍힘"))):
         facts = routes._scratch_facts(request, PROJECT, state, "fast")
         assert (facts["reason"], facts["model"]) == ("file_missing", "frozen_resnet18")
+    # With the file but without the environment that reads it, nobody has to look for a file.
+    with monkeypatch.context() as patch:
+        patch.setattr(training_options, "available", lambda model: model == "resnet18.a1_in1k")
+        assert routes._scratch_facts(request, PROJECT, photos(24), "fast")["reason"] == "environment_missing"
     # Above its number of photos the other model is the default, with a file of its own.
     monkeypatch.setattr(training_options, "FROZEN_MAX_TRAIN_PHOTOS", 10)
     facts = routes._scratch_facts(request, PROJECT, photos(24), "fast")

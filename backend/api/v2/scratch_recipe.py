@@ -69,6 +69,7 @@ def facts(state, defaults, options=None):
             and photos <= training_options.FROZEN_MAX_TRAIN_PHOTOS)
     reason = ("disabled" if defaults.get("pretrained")
               else "server_disabled" if not fast and os.environ.get("MODU_GETITUNE_PRETRAINED") == "0"
+              else "environment_missing" if fast and training_options.available("resnet18.a1_in1k")
               else "file_missing")
     model = "frozen_resnet18" if fast else options.get("model", MODELS[0])
     return dict(reason=reason, model=model, photos=photos, batchSize=batch, rounds=length,

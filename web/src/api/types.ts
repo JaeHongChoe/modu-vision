@@ -460,7 +460,7 @@ export interface DuplicateConflicts {
 }
 
 export interface TrainingFromNothing {
-  reason: 'file_missing' | 'disabled' | 'server_disabled';
+  reason: 'file_missing' | 'environment_missing' | 'disabled' | 'server_disabled';
   /** 파일이 있으면 학습이 달라지는 모델 */
   model: string;
   photos: number;

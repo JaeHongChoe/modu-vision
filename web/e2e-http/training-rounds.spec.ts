@@ -79,7 +79,8 @@ test('남길 회차가 없는 학습은 실패로 끝나고, 학습 화면과 �
 }) => {
   test.setTimeout(900_000);
   const id = await project('배울 것이 없는 사진', true);
-  expect((await train(id, {})).state).toBe('failed');
+  // 회차를 비워 두면 100단계를 채우므로 우연히 가려낼 수 있다. 직접 넣은 짧은 회차는 그대로 남는다.
+  expect((await train(id, { epochs: 5 })).state).toBe('failed');
   const { reason } = rounds.failure;
   // 할 일은 서버가 사전 학습 파일을 썼는지에 따라 고른다. 이 서버의 이 학습은 가중치를 끄고 시작했다.
   const run = (

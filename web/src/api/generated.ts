@@ -4933,7 +4933,7 @@ export type TrainingFailure = {
 };
 
 export type TrainingFromNothing = {
-  reason: "file_missing" | "disabled" | "server_disabled";
+  reason: "file_missing" | "environment_missing" | "disabled" | "server_disabled";
   model: string;
   photos: number;
   batchSize: number;

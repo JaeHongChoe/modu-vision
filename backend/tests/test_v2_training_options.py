@@ -8,7 +8,7 @@ from backend.api.v2 import training_options as opts
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
-from backend.tests.test_getitune_journey import live_daemon
+from backend.tests.test_getitune_journey import live_daemon, unlearned_is_kept
 
 
 @pytest.mark.parametrize(
@@ -285,7 +285,7 @@ def test_advanced_journey(tmp_path):
 
 
 @pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
-def test_other_models(tmp_path, task):
+def test_other_models(tmp_path, task, unlearned_is_kept):
     import requests
     from backend.tests.test_api_v2_segmentation import sample
     from backend.tests.test_api_v2_patchcore import upload
@@ -296,7 +296,7 @@ def test_other_models(tmp_path, task):
         and not os.getenv("MODU_ANOMALY_WEIGHTS")
     ):
         pytest.skip("isolated engines and approved weights required")
-    with live_daemon(tmp_path) as start:
+    with live_daemon(tmp_path, setup=unlearned_is_kept) as start:
         api, _ = start()
         project = create(api, task, task)
         base = f"/api/v2/projects/{project}"

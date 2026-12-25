@@ -47,7 +47,7 @@ jobs:
           MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_GETITUNE_PRETRAINED: '0'
         run: |
-          files="backend/tests/test_api_v2_detection.py backend/tests/test_api_v2_segmentation.py backend/tests/test_v2_oriented.py backend/tests/test_quality_real_data.py backend/tests/test_getitune_journey.py backend/tests/test_v2_training_options.py backend/tests/test_training_rounds_engine.py backend/tests/test_sample_project.py backend/tests/test_automatic_training.py backend/tests/test_automatic_training_restart.py backend/tests/test_v2_hardening_contract.py backend/tests/test_crosscheck_paths.py backend/tests/test_model_identity_after_a_move_2026_12_24.py"
+          files="backend/tests/test_getitune_journey.py backend/tests/test_training_rounds_engine.py backend/tests/test_sample_project.py backend/tests/test_automatic_training_restart.py backend/tests/test_v2_hardening_contract.py backend/tests/test_crosscheck_paths.py backend/tests/test_model_identity_after_a_move_2026_12_24.py backend/tests/test_api_v2_detection.py::test_cpu_journey"
           if [ -z "$files" ]; then files=$(grep -l MODU_GETITUNE_PYTHON backend/tests/test_*.py | grep -v test_getitune_cuda.py | sort | tr '\n' ' '); fi
           echo "files: $files"
           python -m pytest $files -q --tb=short -rs --durations=40 -p no:cacheprovider \

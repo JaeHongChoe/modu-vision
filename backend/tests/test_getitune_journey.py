@@ -58,6 +58,33 @@ def live_daemon(tmp_path, *, setup=None):
                 child.wait(timeout=60)
 
 
+# Loaded by the training child only, as in test_acceptance_gpu_loss.py.
+KEEP_UNLEARNED = """
+import os
+if os.environ.get("MODU_VISION_LOCAL_WORKER_TOKEN"):
+    try:
+        import backend.engine.finished_model as finished
+    except ImportError:
+        pass  # the separate interpreter of the engine
+    else:
+        finished.require_learned = lambda *args, **kwargs: None
+"""
+
+
+@pytest.fixture
+def unlearned_is_kept(tmp_path, monkeypatch):
+    """A detector that starts from nothing learns nothing in the time a test has on a processor, and the product keeps
+    no such model (R100; test_finished_model.py). The journeys that ask for this fixture are about everything after the
+    training, so their child leaves that check out. The value is the same for the choice among candidates: the
+    ``setup`` of a server that runs a search."""
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(KEEP_UNLEARNED, encoding="utf-8")
+    repo = str(Path(__file__).parents[2])
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(site), repo, os.environ.get("PYTHONPATH")])))
+    return "from backend.api.v2 import search_jobs; search_jobs.learned_nothing = lambda metrics: False"
+
+
 def trained(api, project, job):
     """Wait for a real CPU training to end. It takes under a minute on an idle machine; on a loaded one the
     quiet stages (engine start, evaluation and export) alone have taken a minute each, so the deadline is ten

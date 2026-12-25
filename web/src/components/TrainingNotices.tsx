@@ -284,6 +284,7 @@ export function LocationNotice({ counts }: { counts?: { label: string; count: nu
             {shortKinds ? ` ${S.location.perKind(shortKinds)}` : ''}
           </li>
           <li>{S.location.boards}</li>
+          <li>{S.location.oneLabel}</li>
           {shortKinds > 3 && <li>{shortLine}</li>}
           {shortKinds > 0 && <li>{S.location.countHint}</li>}
           <li>{S.location.guard}</li>

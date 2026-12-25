@@ -361,7 +361,7 @@ class DesignationBlocker(BaseModel):
 
 class TrainingFromNothing(BaseModel):
     """A classification training that starts without a pretrained file and without an earlier model."""
-    reason: Literal["file_missing", "disabled", "server_disabled"]
+    reason: Literal["file_missing", "environment_missing", "disabled", "server_disabled"]
     model: str
     """The model whose pretrained file would change this for the project."""
     photos: int
