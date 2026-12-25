@@ -12,7 +12,7 @@ import { boxIou } from './labelAgreement';
 import { serverEnvelope } from './rotated';
 import { prelabel as M } from '../messages.site';
 import { prelabelPanel as P } from '../messages.editor';
-import { scorePercentText } from './thresholdText';
+import { foundText } from './resultDecision';
 
 /** 사진 찾기의 필터와 관계없이 서버에서 전체 프로젝트에 적용하는 조건과 맞춘다. */
 export function prelabelTargetCount(
@@ -32,7 +32,7 @@ export function prelabelEvidence(row: PrelabelBudgetRow, truthBoxes?: number): s
   const found = row.pointingRecall * total;
   if (total > 0 && Number.isInteger(total) && Math.abs(found - Math.round(found)) < 1e-7)
     return P.found(total, Math.round(found));
-  return P.fraction(scorePercentText(row.pointingRecall));
+  return P.fraction(foundText(row.pointingRecall, 1));
 }
 
 export function prelabelWorkload(row: PrelabelBudgetRow): string {
@@ -122,12 +122,10 @@ export function pixelBox(b: Box, size: { width: number; height: number }): Pixel
   };
 }
 
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-
 export function budgetRowText(row: PrelabelBudgetRow): string {
   return row.threshold === null
     ? M.budgetNoProposals()
-    : M.budgetRow(pct(row.pointingRecall), row.medianProposals, row.p90Proposals);
+    : M.budgetRow(foundText(row.pointingRecall, 1), row.medianProposals, row.p90Proposals);
 }
 
 export function calibrationStatement(c: PrelabelCalibration): string | null {

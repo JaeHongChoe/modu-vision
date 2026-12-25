@@ -22,8 +22,10 @@ import { gpu as G } from '../../messages.line';
 import { DeviceProblemNote } from '../../components/TrainingNotices';
 import { gpuSetup as S } from '../../messages.adminSetup';
 import { QueueReservations } from './QueueReservations';
+import { useSettingsAnchor } from './useSettingsAnchor';
 import { formatShortId } from '../../domain/format';
 import { trainingGpus } from '../../domain/trainingGpus';
+import { serverQueueTitle } from '../../messages.sfStart';
 
 const mib = (n: number) => (n > 0 && n < 1024 ? G.memoryUnit(n) : `${(n / 1024).toFixed(1)} GiB`);
 const visible = (device: GPUDevice) => device.logicalIndex != null;
@@ -224,6 +226,7 @@ function SettingsCard({
 }) {
   const admin = useCanAdminister();
   const save = useSetGpuSettings();
+  useSettingsAnchor('gpu-settings', true);
   const [draft, setDraft] = useState<Draft | null>(null);
   const { settings, devices } = inventory;
   const current = draft ?? {
@@ -264,7 +267,7 @@ function SettingsCard({
   const pinned = inventory.training?.preference.match(/^cuda:(\d+)$/)?.[1];
   return (
     <Card pad className="stack" aria-labelledby="gpu-settings">
-      <h2 id="gpu-settings" className="h3">
+      <h2 id="gpu-settings" className="h3" tabIndex={-1}>
         {G.settingsTitle}
       </h2>
       {!admin && <p role="status">{G.forbidden}</p>}
@@ -448,7 +451,7 @@ function QueueCard({
   return (
     <Card pad className="stack" aria-labelledby="gpu-queue">
       <h2 id="gpu-queue" className="h3">
-        {G.queueTitle}
+        {serverQueueTitle}
       </h2>
       <p className="small muted">{G.queueLead}</p>
       {query.isPending && <LoadingBlock text={G.queueLoading} />}

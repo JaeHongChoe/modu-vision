@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from backend.contracts.josa import josa
 
+import logging
 from typing import Any, Optional
 
 from fastapi import HTTPException, Request
@@ -22,6 +23,18 @@ class ApiV2Error(Exception):
         super().__init__(message)
         self.status, self.code, self.message = status, code, message
         self.details = details
+
+
+class NotKnownYet(ApiV2Error):
+    """A page asked for an evaluation that a job is making (``evaluation_jobs.evaluated``). ``work``: that job, or None
+    for a reader that shows a state only. No reader may take it for an answer about the model.
+
+    ``failed``: for a reader that shows a state only, the error of the last job when that one failed. The passes of the
+    model are held then, also while the next job runs."""
+
+    def __init__(self, work, failed=None):
+        super().__init__(202, "results_pending", "결과를 확인하고 있습니다.")
+        self.work, self.failed = work, failed
 
 
 def not_found(what: str = "요청한 항목") -> ApiV2Error:
@@ -80,10 +93,13 @@ def storage_full(exc: Exception, project_dir=None) -> bool:
 def install_error_handlers(app) -> None:
     """ApiV2Error anywhere, plus request validation and HTTPException on /api/v2 paths only; other paths keep
     FastAPI's default bodies, so the old routes answer exactly as before."""
+    from fastapi.concurrency import run_in_threadpool
     from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 
     @app.exception_handler(ApiV2Error)
     async def _v2_error(request: Request, exc: ApiV2Error):
+        if isinstance(exc, NotKnownYet) and exc.work:
+            return await run_in_threadpool(exc.work.receipt)
         body = {"code": exc.code, "message": exc.message}
         if exc.details is not None:
             body["details"] = exc.details
@@ -104,14 +120,20 @@ def install_error_handlers(app) -> None:
         """A write that ran out of space part-way answers like the free-space check (507), not as a server fault;
         the catalogue transaction was rolled back, so nothing changed. Every other error is raised on as before.
         SQLite reports a page that found no room as SQLITE_FULL, but a write-ahead log or shared-memory file that
-        could not grow as an I/O error: that one counts as the same shortage only while the volume is out of room."""
+        could not grow as an I/O error: that one counts as the same shortage only while the volume is out of room.
+        A file that is damaged or does not open is answered with who has to do what (503)."""
         if not _is_v2(request) or not storage_full(exc, getattr(request.app.state, "project_dir", None)):
+            from .unstarted import damage, file_error
+            if _is_v2(request) and isinstance(exc, sqlite3.Error) and damage(exc):
+                logging.getLogger(__name__).error("A stored file cannot be read (%s)", request.url.path, exc_info=exc)
+                return await _v2_error(request, file_error(exc))
             raise exc
         from .lifecycle import DISK_MESSAGE
         return JSONResponse({"code": "disk_nearly_full", "message": DISK_MESSAGE}, status_code=507)
 
     app.add_exception_handler(OSError, _disk_full)
-    app.add_exception_handler(sqlite3.OperationalError, _disk_full)
+    for error in (sqlite3.OperationalError, sqlite3.DatabaseError):   # the assistant asks for the first by its name
+        app.add_exception_handler(error, _disk_full)
 
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
