@@ -406,7 +406,7 @@ def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch,
     def registered(*args, **kwargs):
         fd = os.open(tmp_path, os.O_RDONLY)
         try:
-            yield tmp_path, fd
+            yield inspection.registry.OpenedFolder((tmp_path, fd))
         finally:
             os.close(fd)
 

@@ -263,6 +263,7 @@ def test_a_move_that_outlasts_its_request_is_shown_as_waiting_until_it_is_on_rec
 def test_a_retry_while_the_earlier_move_is_still_ending_does_not_finish_it(sorted_pass, slow_drive, monkeypatch):  # noqa: F811
     api, project, run, share, _, _, copy = sorted_pass
     reached, go = slow_drive
+    limit = live_copies.MOVE_SECONDS
     monkeypatch.setattr(live_copies, "MOVE_SECONDS", .3)
     reject(api, run, project)
     assert reached.wait(10) and not copy.exists()
@@ -271,6 +272,8 @@ def test_a_retry_while_the_earlier_move_is_still_ending_does_not_finish_it(sorte
     assert status_of_copy(project) == ("failed", "timeout") and shown(api, run)["waiting"] == 1
     go.set()
     until(lambda: not any(thread.is_alive() for thread in live_copies._stuck.values()))
+    # The short limit is for the drive that does not end the move. One that does may take longer on a busy machine.
+    monkeypatch.setattr(live_copies, "MOVE_SECONDS", limit)
     live_copies.settle(project, retry=True, wait=None)
     assert status_of_copy(project) == ("moved", "already_there") and shown(api, run) is None
     assert not copy.exists() and len(list((share / "out" / "불합격").glob("*.png"))) == 1

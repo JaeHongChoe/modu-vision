@@ -1,0 +1,41 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { expect, it } from 'vitest';
+import { ApiProvider, keys, type InspectionRun, type Project } from '../../api';
+import { createFakeApi } from '../../api/fake';
+import { LimitedRuns } from './ProjectRoute';
+
+it('검사 목록의 이름과 번호는 ‘열기’와 같은 검사로 가는 링크다', () => {
+  const qc = new QueryClient();
+  qc.setQueryData<InspectionRun[]>(
+    [...keys.inspections('p1'), 'available'],
+    [
+      {
+        id: 'run-1',
+        createdAt: '2026-12-24T01:00:00+00:00',
+        state: 'completed',
+        processed: 3,
+        total: 3,
+        reviewCount: 0,
+        counts: {},
+      } as unknown as InspectionRun,
+    ],
+  );
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <ApiProvider api={createFakeApi()}>
+        <MemoryRouter>
+          <LimitedRuns project={{ id: 'p1', name: '예', access: null } as unknown as Project} />
+        </MemoryRouter>
+      </ApiProvider>
+    </QueryClientProvider>,
+  );
+  const links = [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g)].filter((m) =>
+    m[1]!.includes('/operate/inspect/'),
+  );
+  expect(links.map((m) => m[1])).toEqual(Array(2).fill('/p/p1/operate/inspect/run-1'));
+  const name = links[0]![2]!.replace(/<[^>]+>/g, '');
+  expect(name).toMatch(/ 검사 · 검사 번호 run-1$/);
+  expect(html).toMatch(/<th scope="row"><a /);
+});

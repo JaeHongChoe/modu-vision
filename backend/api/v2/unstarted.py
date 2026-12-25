@@ -476,6 +476,12 @@ def does_not_open(root):
     return sqlite3.OperationalError("unable to open database file")
 
 
+def shut(root, exc):
+    """Why the worker of this inspection ended with ``exc``, when that is only a file that does not open or takes no writes
+    now, or None."""
+    return exc if closed(exc) or passing(exc) else does_not_open(root)
+
+
 def file_error(exc):
     """The answer of a request that met a file which is damaged or does not open (``errors.install_error_handlers``)."""
     return ApiV2Error(503, FILE, "기록 파일을 읽을 수 없습니다. 관리자가 파일의 권한을 확인하거나 백업에서 복원해야 합니다.")
@@ -529,15 +535,21 @@ def inspections_again(app, project):
     if late:
         live_copies.starting(project)
     if back:
+        taken = []
         with _guard:
             for run in back:
-                for known in (_inspections, _waiting):
-                    known.get(key, {}).pop(run, None)
+                taken += [(known, run, known[key].pop(run)) for known in (_inspections, _waiting) if run in known.get(key, {})]
                 _looked.pop(str(home / run), None)
-        for run in back:
-            carried.ask_again(store.v2_dir(project), run)
-        live_copies.starting(project)
-        inspection.resume_inspections(app, inspection.project_request(app, whole), whole)
+        try:
+            for run in back:
+                carried.ask_again(store.v2_dir(project), run)
+            live_copies.starting(project)
+            inspection.resume_inspections(app, inspection.project_request(app, whole), whole)
+        except Exception:
+            with _guard:   # nobody else would try again: the next round does
+                for known, run, kept in taken:
+                    known.setdefault(key, {}).setdefault(run, kept)
+            raise
 
 
 def _reads_again(root, *, closed_before):

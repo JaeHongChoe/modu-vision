@@ -1931,10 +1931,27 @@ export type InspectionDevice = {
 
 export type InspectionFolders = {
   input: Array<string>;
+  inputs?: Array<InspectionInput>;
   output: Array<string>;
   outputNames?: {
     [key: string]: string;
   };
+};
+
+export type InspectionInput = {
+  name: string;
+  path: string | null;
+  unreadable: boolean;
+  training: boolean | null;
+  output: boolean;
+};
+
+export type InspectionInputPhotos = {
+  photos: number | null;
+  photosMore: boolean;
+  tooMany: boolean;
+  countedAt: string;
+  unreadable: boolean;
 };
 
 export type InspectionList = {
@@ -2076,6 +2093,7 @@ export type InspectionStatus = {
   policyRevision: string;
   createdAt: string | null;
   folder: string | null;
+  ownOutput?: string | null;
   uploadedCount: number | null;
   classes: Array<string>;
   policy?: { [key: string]: unknown } | null;
@@ -2539,6 +2557,66 @@ export type LineDecision = {
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   overrideHistory: Array<{ [key: string]: unknown }>;
+};
+
+export type LineResponse = {
+  state: "none" | "empty" | "ready";
+  hours: number;
+  start: string;
+  end: string;
+  timeZone: string;
+  assumedSeconds: number;
+  withoutDeadline: number;
+  retentionDays: number;
+  retentionRows: number;
+  keyLimitPerMinute: number;
+  minimumMedian: number;
+  minimumP95: number;
+  incomplete: Array<LineResponseGap>;
+  commissioning: number;
+  totals: LineResponseCounts | null;
+  lines: Array<LineResponseKey>;
+};
+
+export type LineResponseCounts = {
+  requests: number | null;
+  judged: number;
+  late: number;
+  busy: number;
+  timeout: number;
+  resent: number;
+  limited: number;
+  failed: number;
+  timed: number;
+  medianMs: number | null;
+  p95Ms: number | null;
+  maxMs: number | null;
+  spacingMs: number | null;
+};
+
+export type LineResponseGap = {
+  start: string;
+  end: string;
+  reason: "start" | "expired" | "unwritten" | "cut" | "stopped" | "clock" | "writing";
+};
+
+export type LineResponseKey = {
+  requests: number | null;
+  judged: number;
+  late: number;
+  busy: number;
+  timeout: number;
+  resent: number;
+  limited: number;
+  failed: number;
+  timed: number;
+  medianMs: number | null;
+  p95Ms: number | null;
+  maxMs: number | null;
+  spacingMs: number | null;
+  keyId: string;
+  keyName: string | null;
+  cycleMs: number | null;
 };
 
 export type LineSender = {
@@ -5963,6 +6041,18 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "GET /api/v2/projects/{project_id}/inspection-folders/photos": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      folder: string;
+    };
+    responses: {
+      "200": InspectionInputPhotos;
+      "422": HTTPValidationError;
+    };
+  };
   "GET /api/v2/projects/{project_id}/inspection-region": {
     path: {
       project_id: string;
@@ -6582,6 +6672,20 @@ export interface Operations {
     body: LineSettlement;
     responses: {
       "200": LineDecision;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/line-response": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      hours?: number;
+      assumedSeconds?: number;
+      format?: "json" | "csv";
+    };
+    responses: {
+      "200": LineResponse | string;
       "422": HTTPValidationError;
     };
   };

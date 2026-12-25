@@ -162,6 +162,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   const startRun = async () => {
     await page.goto(`/p/${id}/operate/inspect`);
     await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
     const start = page.getByRole('button', { name: '검사 시작', exact: true });
     // 이 시험의 작은 학습은 서버가 위치 부족으로 판단할 수 있다. 그런 모델은 화면이 검사 시작을 막고 이유를 말하므로
     // 그것을 확인한 뒤, 이 시험의 대상(이어받은 판정)을 위해 같은 폴더 검사를 서버 API로 직접 시작한다.
@@ -245,6 +246,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   await openFolds(page);
   await expect(page.getByText(/재검토가 필요한 사진 1장을 다시 판정하기 전에는/)).toBeVisible();
   await expect(page.getByText(/확정 전이어서 재검 폴더로 복사됩니다/)).toHaveCount(0);
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await expect(page.getByRole('button', { name: '복사', exact: true })).toBeDisabled();
   await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
   // 이어받은 판정: 흐린 한 줄(누가·언제), 출처 검사는 title
@@ -338,6 +340,7 @@ test('이전 판정을 근거가 같으면 이어받고, 사진이 바뀌면 재
   );
   await page.getByRole('button', { name: '목록으로' }).click();
   await openFolds(page);
+  await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await expect(page.getByRole('button', { name: '복사', exact: true })).toBeEnabled();
   const remaining = await api<Run & { reviewCount: number }>(
     `/projects/${id}/inspections/${second}`,

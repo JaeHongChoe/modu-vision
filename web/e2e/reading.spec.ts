@@ -182,6 +182,7 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
   // 같은 리더를 폴더 검사에서 쓴다: 영역별 읽은 글자와 문자별 점수
   await page.getByRole('button', { name: '폴더 검사', exact: true }).click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
   await page.getByRole('button', { name: '확인 시작' }).click();

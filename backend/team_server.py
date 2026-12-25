@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import time
 import getpass
+import logging
 import os
 import secrets
 import sqlite3
@@ -23,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
-from backend import credential_admission
+from backend import credential_admission, line_timing
 from backend.credential_admission import FailureWindow
 from backend.engine.shared_accounts import (DEVICE_COOKIE_SECONDS, AccountError, AccountStore, SessionUnavailable,
                                             device_cookie)
@@ -113,6 +114,18 @@ def account_error(status, code, message, **details):
     return JSONResponse(dict(code=code, message=message, details=details), status)
 
 
+async def beside(step, *args):
+    """Run a step of the measuring at the start or the stop of the server. Whatever becomes of it, the server starts
+    and serves, and its stop goes on to what follows."""
+    try:
+        await asyncio.to_thread(step, *args)
+    except Exception:
+        logging.exception("Line response notes: %s failed", getattr(step, "__name__", "a step"))
+
+
+LINE_INFER = re.compile(r"/api/v2/projects/([0-9a-f]{8})/models/[^/]+/infer")
+
+
 class TeamAccess:
     def __init__(self, app, core, accounts, origin, policy):
         self.app, self.core, self.accounts, self.origin, self.policy = app, core, accounts, origin, policy
@@ -125,6 +138,14 @@ class TeamAccess:
         self.line_checks = FailureWindow(per_peer=120, total=960, reserve=10)
 
     async def __call__(self, scope, receive, send):
+        line = scope['type'] == 'http' and scope['method'] == 'POST' and LINE_INFER.fullmatch(scope['path'])
+        try:
+            return await self._answer(scope, receive, send)
+        finally:
+            if line:  # also when the request was broken off: what has no note is marked
+                line_timing.ended(scope.get('state') or {}, self.core.state.project_dir, line.group(1))
+
+    async def _answer(self, scope, receive, send):
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
         request = Request(scope)
@@ -205,6 +226,11 @@ class TeamAccess:
                 request.state.line_received_monotonic = time.monotonic()  # what is left of the part's time counts from here
                 request.state.line_received_at = time.time()
                 request.state.line_connection = receive  # whether the device is still there when its answer is sent
+                if path.endswith("/infer"):
+                    try:
+                        send = line_timing.observe(request, send, self.core.state.project_dir, line.group(1))
+                    except Exception:  # measuring never stands between the line and its answer
+                        pass
                 from backend.api.v2.line_keys import authorize
                 auth = request.headers.get("authorization", "")
                 if not auth.startswith("Bearer "):
@@ -222,6 +248,11 @@ class TeamAccess:
                         raise
                     self.line_checks.success(peer, ticket)
                     return await reject(429)
+                if path.endswith("/infer"):
+                    try:
+                        line_timing.admit(request, status, kid)
+                    except Exception:
+                        pass
                 if status != 401:
                     self.line_checks.success(peer, ticket)
                 if status != 200:
@@ -407,9 +438,11 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     @asynccontextmanager
     async def lifespan(app):
         async with core.router.lifespan_context(core):
+            await beside(line_timing.start, core.state.project_dir)
             try:
                 yield
             finally:
+                await beside(line_timing.stop, core.state.project_dir)
                 await app.state.assistant.close()
                 from backend.api.routes_training import training_job_manager
                 training_job_manager.abort_all()

@@ -12,6 +12,7 @@ from typing import Literal
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from . import record_recovery
 from .errors import ApiV2Error
 from .watch_intake import FileChanged, UndecodablePhoto, digest_now, secure, signature, snapshot
 
@@ -353,7 +354,7 @@ def _admit_superseded(root, db, now, byte_limit, may_admit, record_skip, *, with
             result = dict(verdict="REVIEW", processingError=reason, reason=reason, receivedAt=row["seen"])
             if reason != STOPPED_WITHOUT_COPY:
                 result["replacedAt"] = row["at"]
-            pid = db.execute("insert into photos(name,result) values(?,?)", (row["name"], json.dumps(result))).lastrowid
+            pid = _new_photo(root, db, row["name"], json.dumps(result))
             db.execute("insert into snapshots(pid,digest,receivedAt) values(?,null,?)", (pid, row["seen"]))
             if reason != STOPPED_WITHOUT_COPY:
                 db.execute("insert into watch_replaced(pid,name,received,replaced,cause) values(?,?,?,?,?)",
@@ -382,13 +383,22 @@ def admit_stopped(root, db, options, byte_limit, record_skip, *, without_copy=Fa
     _admit_superseded(root, db, now, byte_limit, None, record_skip, without_copy=without_copy)
 
 
+def _new_photo(root, db, name, result):
+    """The next number of the inspection. In a file that came back older that can be one of a photo it does not know, which
+    keeps its record, its picture and its number (R277)."""
+    number, = db.execute("select coalesce(max(id),0)+1 from photos").fetchone()
+    if any(row[1] == "mes" for row in db.execute("pragma database_list")):
+        number = record_recovery.free_number(db, root.name, number)
+    return db.execute("insert into photos(id,name,result) values(?,?,?)", (number, name, result)).lastrowid
+
+
 def _admit(root, db, name, data, digest, failure, seen, now, record_skip, *, kept=None):
     """One received photo, waiting for its inspection. The caller commits it together with its arrival. ``kept``: the
     copy that gave no photo, by its name in the folder of the copies (``KEPT_UNUSED``)."""
     if not _frame(db, name, digest, seen, now, record_skip):
         result = failure and json.dumps(dict(verdict="REVIEW", processingError=failure, reason=failure,
                                              **(dict(receivedAt=seen, keptFile=kept) if kept else {})))
-        pid = db.execute("insert into photos(name,result) values(?,?)", (name, result)).lastrowid
+        pid = _new_photo(root, db, name, result)
         if data is not None:
             try:
                 (root / str(pid)).write_bytes(data)
