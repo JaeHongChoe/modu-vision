@@ -264,7 +264,7 @@ def verify_upgrade(snapshot, report):
             assert before["normalLabel"] is None and now["normalLabel"] == "OK"
             assert now["passCriterionHistory"][:-1] == before["passCriterionHistory"]
             origin, approval, reason = now["passCriterionHistory"][-1]
-            assert origin == "upgrade" and approval is None and "정상 이름표" in reason and "OK" in reason
+            assert origin == "upgrade" and approval is None and "양품 이름표" in reason and "OK" in reason
         if key == "operating":
             assert now["passCriterionHistory"][:-1] == before["passCriterionHistory"]
             assert now["passCriterionHistory"][-1][:2] == ["upgrade", False]

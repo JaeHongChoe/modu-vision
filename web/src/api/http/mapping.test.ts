@@ -76,13 +76,36 @@ describe('ids', () => {
 });
 
 describe('프로젝트', () => {
+  it.each(['queued', 'running', 'stopping'] as const)(
+    '후보 작업 사이에도 오늘은 자동 학습 진행을 안내한다 (%s)',
+    (state) => {
+      const p = project({
+        photoCount: 24,
+        lastTraining: {
+          id: 'search-1',
+          kind: 'automatic',
+          state,
+          createdAt: null,
+          finishedAt: null,
+          durationSeconds: null,
+          createdBy: null,
+        },
+      });
+      expect(summaryFromServer(p, 'goodbad', null)).toMatchObject({
+        resumeAt: 'train',
+        statusText: expect.stringContaining('모델 학습 중'),
+        badge: { text: '학습 중' },
+      });
+    },
+  );
+
   it('설치의 작업 기록과 맞지 않는 검사 수를 오늘과 운영에서 함께 읽는다', () => {
     const saved = project({ unlinkedInspections: 3 });
     expect(projectFromServer(saved, 'goodbad').unlinkedInspections).toBe(3);
     expect(summaryFromServer(saved, 'goodbad', null).unlinkedInspections).toBe(3);
     expect(summaryFromServer(project(), 'goodbad', null).unlinkedInspections).toBeUndefined();
   });
-  it('갱신 때 정상 이름표를 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
+  it('갱신 때 양품 이름표를 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
     const saved = project({ normalLabel: null, normalLabelRequired: true, photoCount: 12 });
     expect(projectFromServer(saved, 'goodbad').normalLabelRequired).toBe(true);
     expect(summaryFromServer(saved, 'goodbad', null).task).toBe('goodbad');
@@ -325,10 +348,14 @@ describe('만들기 작업', () => {
     expect(t.preparation).toBeUndefined();
   });
   it('끝남과 실패', () => {
+    expect(
+      trainingJobFromServer(job({ state: 'running', stage: 'finishing', epoch: 44, epochs: 50 })),
+    ).toMatchObject({ stage: 3, round: 44, totalRounds: 50 });
     expect(trainingJobFromServer(job({ state: 'done', epoch: 4 }))).toMatchObject({
       status: 'done',
       stage: 4,
       stageFraction: 1,
+      round: 4,
     });
     const f = trainingJobFromServer(job({ state: 'failed', error: '메모리가 모자라요' }));
     expect(f).toMatchObject({ status: 'failed', error: '메모리가 모자라요' });

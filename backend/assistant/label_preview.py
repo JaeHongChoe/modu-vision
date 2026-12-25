@@ -1,8 +1,5 @@
 """Carry the server's label preview to human approval without disclosing file or class names."""
 
-import json
-import os
-from pathlib import Path
 import sqlite3
 
 from fastapi import HTTPException, Request
@@ -15,32 +12,28 @@ INVALID_LABEL_OPTIONS = "이름표의 파일 형식과 확인 상태를 다시 �
 STALE_LABEL_PREVIEW = "이름표 미리보기와 적용할 자료가 다릅니다. 같은 자료와 확인 상태로 다시 미리 보십시오."
 
 
-LABEL_FOLDER_UNAVAILABLE = "이름표를 가져올 서버 폴더를 확인할 수 없습니다. 사진과 이름표 파일을 직접 첨부하십시오."
+LABEL_FOLDER_UNAVAILABLE = "이름표를 가져올 서버 폴더를 확인할 수 없습니다. 등록이 해제됐거나 폴더가 바뀌었는지 확인한 뒤 다시 미리 보십시오."
 
 
-def check_label_folder(core, name):
-    """Require a live, accessible registration pointing to the same label source.
-
-    The folder exchange currently resolves the installation file. Never use a
-    deleted or remapped registration, or expose a path or inode to the caller.
-    """
+def check_label_folder(core, user, project_id, name):
+    """Keep the import route's source revision private to this run."""
     from backend.api.v2.errors import ApiV2Error
-    from backend.api.v2.folder_labels import FolderLabels
-    from backend.api.v2.inspection_folders import registered, registry
+    from backend.api.v2.inspection_folders import label_input
+    from backend.api.v2.label_exchange import require_label_task
 
+    request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+    project = core.state.context_registry.local_project(project_id, request)
     try:
-        request = Request({"type": "http", "app": core})
-        with registry(request) as db, registered(request, "input", name, db=db) as (path, fd):
-            config = Path(os.environ["MODU_INSPECTION_FOLDERS"])
-            expected = json.loads(config.read_text(encoding="utf-8"))["input"][name]
-            if Path(expected) != path:
-                raise ValueError
-            info = os.fstat(fd)
-            row = db.execute("select * from folders where name=?", (name,)).fetchone()
-            if "name" in FolderLabels(db).issues(row):
-                raise HTTPException(409, AMBIGUOUS_FOLDER)
-            return row["id"], info.st_dev, info.st_ino
-    except (ApiV2Error, KeyError, ValueError, TypeError, OSError, sqlite3.Error):
+        require_label_task(project)
+        with label_input(request, project, name, preview=True) as (_, revision):
+            return revision
+    except ApiV2Error as exc:
+        if exc.code == "folder_ambiguous":
+            raise HTTPException(409, AMBIGUOUS_FOLDER) from None
+        if exc.status == 403 or exc.code == "unsupported_task":
+            raise HTTPException(exc.status, exc.message) from None
+        raise HTTPException(409, LABEL_FOLDER_UNAVAILABLE) from None
+    except (KeyError, ValueError, TypeError, OSError, sqlite3.Error):
         raise HTTPException(409, LABEL_FOLDER_UNAVAILABLE) from None
 
 
@@ -70,7 +63,7 @@ def validated_options(name, value):
 
 def _scope(project, options):
     return (project, options["format"], options["folder"], options["reviewed"],
-            options["firstCornerAtHead"], options["mapping"])
+            options["firstCornerAtHead"], options["mapping"], options["reviewEmpty"], options["duplicatePolicy"])
 
 
 def label_result(run, options, raw):
