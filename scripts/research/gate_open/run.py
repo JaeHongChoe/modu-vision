@@ -47,7 +47,8 @@ def keep(server, args, stem, model):
     shutil.rmtree(target, ignore_errors=True)   # of an earlier, incomplete attempt at the same run
     done = subprocess.run([os.environ["MODU_ANOMALY_PYTHON"], "-B", str(Path(__file__).with_name("keep.py")), str(recipes[0]),
                            str(args.plan), str(target), *([str(args.limit)] if args.limit else []),
-                           *(["--like", str(plain)] if stem != plain.name and plain.is_dir() else [])], capture_output=True, text=True)
+                           *(["--like", str(plain)] if stem != plain.name and plain.is_dir() else [])], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
     if done.returncode:
         return dict(failed=done.stderr[-600:])
     return json.loads(done.stdout.strip().splitlines()[-1])

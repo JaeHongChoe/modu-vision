@@ -215,8 +215,10 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     decision = sent["decisionId"]
     assert sent["verdict"] == "재검"
     url = f"{base}/line-decisions/{decision}/confirmation"
+    by("member")
     item, = queued(decision)
     assert item["originalUrl"] and "photoAvailable" not in item and api.get(item["originalUrl"]).status_code == 200
+    by("admin")
     # The kept bytes are damaged (the same size: nothing but reading them tells).
     digest = stored(decision)["photoHash"]
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -244,15 +246,17 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     by("admin")
     item, = queued(decision)
     assert item["photoUnreadable"] is True
-    assert confirm(decision, 1, "OK").status_code == 422  # the second person states it too
-    agreed = api.put(url, json=dict(revision=1, verdict="OK", **statement))
-    assert agreed.status_code == 200 and agreed.json()["verdict"] == "합격", agreed.text
-    # Audit: both decisions say that the photo could not be read and carry the statement. The list and the CSV show it.
+    # The photo cannot be shown to the second person, and a statement does not take its place.
+    for stated in (dict(), statement):
+        second = api.put(url, json=dict(revision=1, verdict="OK", **stated))
+        assert second.status_code == 422, second.text
+        assert second.json()["code"] == ("photo_not_shown" if stated else "part_check_required"), second.text
+    # Audit: the decision says that the photo could not be read and carries the statement. The list and the CSV show it.
     events = stored(decision)["overrideHistory"]
     assert [(event["actor"], event["photoUnreadable"], event["partChecked"], event["note"]) for event in events] == [
-        ("member", True, True, statement["note"]), ("admin", True, True, statement["note"])]
+        ("member", True, True, statement["note"])]
     verdict, _, csv_verdict, _ = listed(api, base, decision)
-    assert (verdict, csv_verdict) == ("합격", "합격")
+    assert (verdict, csv_verdict) == ("재검", "재검")
     shown, = [row for row in api.get(base + "/decisions", params=dict(limit=1000)).json()["items"] if row["decisionId"] == decision]
     assert shown["partCheck"]["note"] == statement["note"]
 

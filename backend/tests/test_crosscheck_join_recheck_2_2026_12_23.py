@@ -71,11 +71,20 @@ def test_one_assignment_with_a_damaged_key(plant):
     check(not failures, failures)
 
 
+def take(plant, run):
+    """The second person takes the waiting pass by the number their list gives: an ordinary re-check. The claim is kept
+    under the number of the second check, which they are not told."""
+    listed = [i["id"] for i in plant.second.get(plant.base + "/review").raise_for_status().json()["items"]]
+    assert f"inspection/{key(run)}" in listed and not any(i.startswith("second/") for i in listed), listed
+    plant.second.post(plant.base + "/review/actions",
+                      json=dict(item=f"inspection/{key(run)}", action="claim")).raise_for_status()
+
+
 def test_claim_with_no_time(plant):
     percent(plant.manager, plant.base, 100)
     run = inspected(plant, ("first", "OK"))
     item = f"second/inspection/{key(run)}/1"
-    plant.second.post(plant.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    take(plant, run)
     assert pages(plant) == {}
     with store.transaction(plant.project) as state:
         del state["reviewClaims"][item]["at"]
@@ -422,7 +431,7 @@ def test_one_odd_claim_during_first_start(plant):
     percent(plant.manager, plant.base, 100)
     run = inspected(plant, ("first", "OK"))
     item = f"second/inspection/{key(run)}/1"
-    plant.second.post(plant.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    take(plant, run)
     with store.transaction(plant.project) as state:
         state["reviewClaims"][item]["at"] = "unknown"
     decision_records._sure.clear()

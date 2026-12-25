@@ -23,6 +23,7 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, live_copies, store
+from backend.tests.photo_shown import look, look_line
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -717,6 +718,7 @@ def test_disagreement_with_a_reject_does_not_restore_the_models_automatic_pass(s
     # identified person says good too does the photo leave review; a plain undo of the settlement returns it there.
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "manager")
+        look(api, run, 1)    # V12: who settles as good has opened the photo
         assert api.post(f"{run}/photos/1/settlement", json=dict(
             decision="OK", reason="부품을 다시 확인했습니다.", revision=row["decisionRevision"],
             policyRevision=summary["policyRevision"])).status_code == 200
@@ -1138,6 +1140,7 @@ def test_a_line_resend_names_the_part_after_a_persons_reject_and_after_its_undo(
     assert undone.status_code == 200 and undone.json()["partId"] == "부품 7", undone.text
     third = send().json()
     assert third["verdict"] == "재검" and third["partId"] == "부품 7"
+    look_line(api, base, answer["decisionId"])
     passed_by_hand = api.put(confirmation, json={"revision": 2, "verdict": "OK"})
     assert passed_by_hand.status_code == 200, passed_by_hand.text
     fourth = send().json()
@@ -1175,7 +1178,10 @@ def two_people(team, monkeypatch):  # noqa: F811
         api.headers.update(login(api, name))
 
     def confirm(decision, revision, verdict):
-        return api.put(f"{base}/line-decisions/{decision}/confirmation", json={"revision": revision, "verdict": verdict})
+        if verdict == "OK":
+            look_line(api, base, decision)
+        return api.put(f"{base}/line-decisions/{decision}/confirmation",
+                       json={"revision": revision, "verdict": verdict})
 
     def queued(decision):
         return [item for item in api.get(base + "/review").json()["items"] if item["id"] == "line/" + decision]
@@ -1554,6 +1560,7 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
                 assert refused.status_code == 422 and refused.json()["code"] == "part_check_required", refused.text
                 assert refused.json()["message"] == (
                     line_inference.PART_CHECK_UNREADABLE if unreadable else line_inference.PART_CHECK)
+        look_line(api, base, decision)
         accepted = api.put(url, json=dict(revision=0, verdict=verdict, **(statement if needed else {})))
         assert accepted.status_code in (200, 404, 409), accepted.text
         answers[name, verdict] = (accepted.status_code == 200,
@@ -1646,15 +1653,18 @@ def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_per
             return refused.detail
 
     decision = send("k-1")["decisionId"]
-    # The card is offered to either person, and approving it runs the route as that person.
-    assert card("admin", decision, 0, "OK")["mode"] == "line" and card("member", decision, 0, "OK")["mode"] == "line"
+    # The card is offered to the manager, and approving it runs the route as that person. An inspector, who must not
+    # learn a first pass, gets one refusal for every line photo in re-check, whether or not a pass is waiting.
+    assert card("admin", decision, 0, "OK")["mode"] == "line"
+    for verdict in ("OK", "NG", None):
+        assert card("member", decision, 0, verdict) == decision_preview.RECHECK
     saved = confirm(decision, 0, "OK")
     assert saved.json()["verdict"] == "재검" and saved.json()["reasons"] == ["second_check_pending"]
     assert stored(decision)["lineSecondCheck"]["first"] == "admin"
     # Now it waits. The same person cannot pass it again, and no one can give the second confirmation here.
     assert card("admin", decision, 1, "OK") == decision_preview.WAITING
     for verdict in ("OK", "NG", None):
-        assert card("member", decision, 1, verdict) == decision_preview.WAITING
+        assert card("member", decision, 1, verdict) == decision_preview.RECHECK
     # Its author may still reject it or take it back through the assistant, as on the screen.
     assert card("admin", decision, 1, "NG")["previous"] == "OK"
     assert card("admin", decision, 1, None)["initial"] == "REVIEW"
@@ -1664,7 +1674,8 @@ def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_per
     assert len(queued(decision)) == 1
     assert confirm(decision, 1, "OK").json()["verdict"] == "합격"
 
-    # A record without a kept photo: the statement that the part was checked does not replace the second person.
+    # A record without a kept photo: a first person may state that the part was checked. Nobody can be shown the
+    # photo a second time, so no statement confirms it: a second person can only reject it.
     by("admin")
     other = send("k-2", dot=1)["decisionId"]
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -1682,7 +1693,12 @@ def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_per
     by("member")
     waiting, = queued(other)
     assert waiting["photoAvailable"] is False and waiting["reason"] == "source_decision_changed"
-    assert api.put(path, json=dict(revision=1, verdict="OK")).json()["code"] == "part_check_required"
-    second = api.put(path, json=dict(revision=1, verdict="OK", **statement))
-    assert second.status_code == 200 and second.json()["verdict"] == "합격", second.text
-    assert [event.get("partChecked") for event in stored(other)["overrideHistory"]] == [True, True]
+    for stated in (dict(), statement):
+        second = api.put(path, json=dict(revision=1, verdict="OK", **stated))
+        assert second.status_code == 422, second.text
+        # Without a statement the refusal is the one every record without a photo gets: it tells nothing.
+        assert second.json()["code"] == ("photo_not_shown" if stated else "part_check_required"), second.text
+    assert [event.get("partChecked") for event in stored(other)["overrideHistory"]] == [True]
+    assert stored(other)["lineSecondCheck"]["state"] == "pending" and stored(other)["verdict"] == "재검"
+    rejected = api.put(path, json=dict(revision=1, verdict="NG"))
+    assert rejected.status_code == 200 and rejected.json()["verdict"] != "합격", rejected.text

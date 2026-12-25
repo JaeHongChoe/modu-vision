@@ -48,7 +48,7 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
         current.decisionSourceRun
       )
         return null;
-      return { outcome: current.secondCheck };
+      return { outcome: current.secondCheck, basis: current.secondOpinionBasis };
     },
   });
   if (q.isPending) return RF.checkingSecond;
@@ -66,7 +66,7 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
   if (!check) return RF.savedNote;
   return (
     <>
-      <strong>{secondCheckText(check)}</strong>
+      <strong>{secondCheckText(check, q.data.basis)}</strong>
       {check === 'pending' && <> · {RF.savedTeam}</>}
       {check === 'agreed' && <> · {RF.agreedTeam}</>}
       {(check === 'disagreed' || check === 'unmatched') && <> · {M.secondCheckAsk}</>}
@@ -179,7 +179,7 @@ function PendingPhotos({ projectId, run }: Props) {
                     <th scope="row">{row.name}</th>
                     <td>
                       {row.decision == null ? (
-                        '앞선 판정 가림'
+                        RF.answerFirst
                       ) : (
                         <>
                           <VerdictBadge tone={verdict.tone}>{verdict.text}</VerdictBadge>

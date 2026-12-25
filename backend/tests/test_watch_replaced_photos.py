@@ -715,6 +715,7 @@ def test_a_photo_that_waited_at_the_stop_can_be_judged_by_a_person(tmp_path, tmp
     from backend.api.v2 import inspection
     from backend.main import create_app
     from backend.tests.test_api_v2 import create
+    from backend.tests.photo_shown import look
     from backend.tests.test_operating_model import mark_designated
 
     folder = tmp_path_factory.mktemp("share") / "in"
@@ -751,6 +752,7 @@ def test_a_photo_that_waited_at_the_stop_can_be_judged_by_a_person(tmp_path, tmp
         assert [row["reason"] for row in rows] == ["stopped_before_inspection"] * 2
         assert all(row["reasonMessage"].startswith("검사 전에 중지되었습니다") for row in rows)
         assert {row["verdict"] for row in api.get(base + "/decisions").json()["items"]} == {"재검"}
+        look(api, run, *(row["id"] for row in rows))   # a pass needs the photo on this account's screen (``shown``)
         for row, decision in zip(rows, ("OK", "NG"), strict=True):
             assert api.get(run + f"/photos/{row['id']}/image").status_code == 200
             decided = api.post(run + f"/photos/{row['id']}/decision", json=dict(

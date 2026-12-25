@@ -48,6 +48,17 @@ async function upload(page: Page, path: string, name: string, data: string) {
   );
 }
 
+/** 사진을 화면에서 여는 것과 같게 받아 본다. 합격은 이 계정이 사진을 열어 본 뒤에만 기록된다. */
+async function look(page: Page, photo: string) {
+  const status = await page.evaluate(async (path) => {
+    const response = await fetch(`/api/v2${path}/image?view=${Date.now()}`);
+    await response.arrayBuffer();
+    return response.status;
+  }, photo);
+  expect(status).toBe(200);
+  await page.waitForTimeout(600);
+}
+
 async function login(page: Page, username: string, password: string) {
   await page.goto('/');
   await page.getByLabel('로그인 아이디').fill(username);
@@ -129,6 +140,9 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         policyRevision,
         override: revision > 0,
       });
+    const unseen = await decide('OK', 0);
+    expect([unseen.status, unseen.value.code]).toEqual([422, 'photo_not_shown']);
+    await look(page, run + '/photos/1');
     expect((await decide('OK', 0)).status).toBe(200);
 
     const row = page.locator('[data-inspection-row="1"]');
@@ -169,6 +183,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         kind: string;
       }[];
       const item = items.find((entry) => entry.kind === 'second')!.id;
+      await look(second, run + '/photos/1');
       for (const action of ['claim', 'agree'])
         expect(
           (await send(second, project + '/review/actions', 'POST', { item, action })).status,
@@ -223,6 +238,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       const runs: string[] = [];
       for (const seed of [3200, 3300]) {
         const { next, policyRevision } = await inspected(seed);
+        await look(page, next + '/photos/1');
         const first = await send(page, next + '/photos/1/decision', 'POST', {
           decision: 'OK',
           revision: 0,
@@ -278,6 +294,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         expect(rejected.status).toBe(200);
         const query = new URLSearchParams({ revision: '1', policyRevision });
         expect((await send(second, `${photo}/decision?${query}`, 'DELETE')).status).toBe(200);
+        await look(page, photo);
         const outcome = await send(page, photo + '/settlement', 'POST', {
           ...body,
           revision: 2,

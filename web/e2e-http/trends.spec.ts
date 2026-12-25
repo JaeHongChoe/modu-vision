@@ -3,11 +3,13 @@ import { partImage } from './images';
 import {
   api,
   call,
+  openPhotos,
   requirePassCandidates,
   switchableRoute,
   trainFast,
   unrouteSettled,
   until,
+  upload,
   uploadGoodAndBad,
 } from './site-helpers';
 
@@ -163,6 +165,10 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   const info = await api<{ policyRevision: string }>(run);
   const review = (await api<{ items: Row[] }>(`${run}/photos?verdict=REVIEW&limit=100`)).items;
   const decided = review.slice(0, Math.max(0, review.length - 1));
+  await openPhotos(
+    run,
+    decided.map((r) => r.id),
+  );
   for (const [k, r] of decided.entries())
     await api(`${run}/photos/${r.id}/decision`, {
       decision: k % 2 === 0 ? 'NG' : 'OK',
