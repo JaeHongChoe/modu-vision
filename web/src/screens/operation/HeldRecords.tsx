@@ -4,7 +4,7 @@ import { useDecisionSearch } from '../../api/trendsHooks';
 import { Button } from '../../components/Button';
 import { Segmented } from '../../components/Segmented';
 import { RetryNotice } from '../../components/StateMessage';
-import { formatEventTime, formatStamp, parseDay } from '../../domain/format';
+import { operationBound, operationStamp } from '../../domain/operationTime';
 import { modelNumber } from '../../domain/modelNames';
 import { line } from '../../messages.line';
 import { search, trends } from '../../messages.trends';
@@ -32,6 +32,7 @@ function photoHash(value: string | null, full: boolean) {
 
 interface Scope {
   projectId: string;
+  timeZone: string;
   modelId: string;
   start: string;
   end: string;
@@ -52,6 +53,7 @@ export function HeldRecords(scope: Scope) {
             key={JSON.stringify([
               scope.projectId,
               scope.modelId,
+              scope.timeZone,
               scope.start,
               scope.end,
               scope.hasMisses,
@@ -76,6 +78,7 @@ type Filter = 'missed' | 'all';
 
 function Records({
   projectId,
+  timeZone,
   modelId,
   start,
   end,
@@ -104,6 +107,7 @@ function Records({
       <Page
         key={filter}
         projectId={projectId}
+        timeZone={timeZone}
         modelId={modelId}
         start={start}
         end={end}
@@ -116,6 +120,7 @@ function Records({
 
 interface PageProps {
   projectId: string;
+  timeZone: string;
   modelId: string;
   start: string;
   end: string;
@@ -124,19 +129,18 @@ interface PageProps {
 }
 
 function conditions(
-  { modelId, start, end, missesOnly }: PageProps,
+  { modelId, start, end, missesOnly, timeZone }: PageProps,
   after?: string,
 ): DecisionSearchQuery | null {
-  const first = parseDay(start);
-  const until = parseDay(end);
-  if (!modelId || !first || !until || first > until) return null;
-  // 브라우저의 다음 날 자정. 시계를 맞추는 날에는 만 하루가 24시간이 아닐 수 있다.
-  until.setDate(until.getDate() + 1);
+  const first = operationBound(start, false, timeZone);
+  const until = operationBound(end, true, timeZone);
+  if (!modelId || !first || !until || first >= until) return null;
   return {
     held: true,
     modelId,
-    start: first.toISOString(),
-    end: until.toISOString(),
+    timeZone,
+    start: first,
+    end: until,
     verdict: missesOnly ? '불합격' : undefined,
     after,
     limit: LIMIT,
@@ -151,7 +155,7 @@ function inScope(page: DecisionSearchPage, scope: PageProps, cursors: string[]) 
     (!page.nextCursor ||
       (!cursors.includes(page.nextCursor) && page.nextCursor === page.items.at(-1)?.decisionId)) &&
     page.items.every((d) => {
-      const day = formatStamp(d.time)?.slice(0, 10);
+      const day = operationStamp(d.time, scope.timeZone)?.slice(0, 10);
       return (
         typeof d.decisionId === 'string' &&
         d.decisionId.trim() !== '' &&
@@ -200,7 +204,7 @@ function Page(scope: PageProps) {
   const paginate = cursors.length > 0 || !!next;
   const hasHash = data.items.some((d) => isPhotoHash(d.photoHash));
   const hashLabel = !hasHash ? D.photo : fullHash ? H.wholeHash : H.hashPrefix;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = scope.timeZone;
   return (
     <>
       {(paginate || hasHash) && (
@@ -260,7 +264,7 @@ function Page(scope: PageProps) {
           <tbody>
             {data.items.map((d) => (
               <tr key={d.decisionId}>
-                <td className="mono">{formatEventTime(d.time)}</td>
+                <td className="mono">{operationStamp(d.time, zone, true)}</td>
                 <td>
                   <bdi>{d.name}</bdi>
                 </td>

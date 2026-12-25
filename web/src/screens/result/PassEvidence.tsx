@@ -2,7 +2,7 @@ import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ApiError, useAnomalyChange, useProject, type Project } from '../../api';
-import type { PassEvidence } from '../../api/passEvidence';
+import type { CutoffRemedy, PassEvidence } from '../../api/passEvidence';
 import type { SuspensionReason } from '../../api/anomaly';
 import { Button } from '../../components/Button';
 import { TypedConfirmDialog } from '../../components/Dialogs';
@@ -23,9 +23,9 @@ import {
   percentText,
   type EvidenceState,
 } from '../../domain/passEvidence';
-import { evidence as M, evidenceTime } from '../../messages.evidence';
+import { evidence as M, evidenceTime, holdAdvice } from '../../messages.evidence';
 import { overview } from '../../messages.operation';
-import { holdAction, storedFirst } from '../../domain/nextStep';
+import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
 import { useFieldNotice } from '../../api/homeHooks';
 
@@ -349,7 +349,7 @@ function EvidenceDetails({
         e.reason &&
         !(designationBlocked && e.reason === 'scratch_initialization') &&
         state !== 'open' &&
-        state !== 'unverified' && <p>{M.reason[e.reason] ?? M.reason.other}</p>
+        state !== 'unverified' && <p>{holdAdvice(e.reason, e.remedy)}</p>
       )}
       <ReentryDetails evidence={e} />
       {ff && (
@@ -639,7 +639,8 @@ function ProjectHeldFromDetail({
 }
 
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string): string {
+export function refusalReason(reason: string, remedy?: CutoffRemedy): string {
+  if (neverOpens(reason)) return `${M.summary.held[reason]} ${holdAdvice(reason, remedy)}`;
   const refusal = M.actions.releaseRefused;
   if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];
   const why = Object.hasOwn(M.reason, reason) ? M.reason[reason] : null;
@@ -669,12 +670,16 @@ export function AutoPassRelease({ project }: { project: Project }) {
   const trial = !project.activeModelId;
   // 서버가 받는 사유는 작업마다 다르다 (routes.py의 자동 합격 승인): 분류는 근거 부족만, 검출·분할은
   // 허용하지 않고, 이상 영역은 근거 부족과 사전 학습 없이 학습한 모델을 받는다. 받지 않는 사유에는 단추 대신 이유를 말한다.
-  const accepted = releaseReasons(project.task);
+  const accepted = releaseReasons();
   const reasonOk = e.reason !== null && accepted.includes(e.reason);
   const releasable =
     state === 'held' && reasonOk && e.modelId !== null && e.threshold !== null && selected;
   const notReleasable =
-    state === 'held' && !reasonOk && e.reason !== null ? refusalReason(e.reason) : null;
+    state === 'held' && !reasonOk && e.reason !== null
+      ? project.task === 'anomaly'
+        ? M.actions.noException
+        : refusalReason(e.reason, e.remedy)
+      : null;
   const revision =
     e.releaseRevision ??
     JSON.stringify([
@@ -861,9 +866,10 @@ export function AutoPassRelease({ project }: { project: Project }) {
   );
 }
 
-/** 먼저 허용을 서버가 받는 보류 사유 (backend/api/v2/routes.py의 자동 합격 승인과 같다) */
-export function releaseReasons(task: Project['task']): string[] {
-  if (task === 'location' || task === 'segmentation') return [];
-  if (task === 'anomaly') return ['miss_bound_exceeded', 'scratch_initialization'];
-  return ['miss_bound_exceeded'];
+/**
+ * 먼저 허용을 서버가 받는 보류 사유. 없다: 이유가 miss_bound_exceeded인 결과는 어떤 유형에서도 담당자의 허용으로
+ * 합격이 되지 않고, 분류·검출·분할의 다른 보류 사유도 허용으로 풀 수 없다 (backend/api/v2/exception_policy.py).
+ */
+export function releaseReasons(): string[] {
+  return [];
 }

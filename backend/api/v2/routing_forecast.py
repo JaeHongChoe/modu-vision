@@ -17,7 +17,9 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, routes, store
+from . import designation, field_evidence, inspection_region, review_claims, routes, store
+from .classification_gate import cutoff_remedy
+from .verdict import NO_CUTOFF_FAMILY
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -73,6 +75,7 @@ class StoredEvidence(BaseModel):
     split: str | None = None
     defects: int
     missed: int
+    misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
     minimum: int
@@ -94,8 +97,11 @@ class RoutingForecast(BaseModel):
     modelId: str
     held: bool
     holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
-                        "normal_label_changed", "redesignation_confirmation_required"] | None = None
+                        "normal_label_changed", "redesignation_confirmation_required", "trained_from_nothing",
+                        "model_without_pass_cutoff", "more_than_two_labels"] | None = None
     """A stop or prerequisite that a successful stored comparison cannot clear."""
+    remedy: Literal["fast_classifier"] | None = None
+    """What would open the pass of a model that never derives a cutoff; null where no other training would."""
     auditPercent: int
     basis: Literal["random_within_training"] = "random_within_training"
     """How far the evaluation photos stand for later production: they were drawn at random from the photos the
@@ -177,7 +183,8 @@ def daily_volume(project, now=None):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None
-    current = now or datetime.now().astimezone()
+    from .operation_time import server_zone
+    current = now or datetime.now(server_zone())
     zone = current.tzinfo or timezone.utc
     first = current.date() - timedelta(days=RECENT_DAYS - 1)
     after = current.date() + timedelta(days=1)
@@ -241,7 +248,7 @@ def forecast(request, project, model_id):
     from . import calibration
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
-    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), state.get("secondCheckPercent", 0))
+    percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
     result, model_state, _, applied, rows, known = model_rows(request, project, model_id)
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
@@ -251,14 +258,15 @@ def forecast(request, project, model_id):
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
     hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, "normal_label_changed",
-                                             "unverifiable_inputs", field_evidence.REENTRY_REASON)
+                                             "unverifiable_inputs", *sorted(NO_CUTOFF_FAMILY),
+                                             field_evidence.REENTRY_REASON)
                         if reason in reasons), None)
     if not hold_reason and designation.would_reenter(state, model_id) and applied.get("mode") != "sorting":
         hold_reason = field_evidence.REENTRY_REASON
     if hold_reason:
         held = True
-        out.update(held=True, holdReason=hold_reason)
-        if "normal_label_changed" in reasons:
+        out.update(held=True, holdReason=hold_reason, remedy=cutoff_remedy(hold_reason, state))
+        if "normal_label_changed" in reasons or gate.get("normalLabelChanged"):
             # A new normal role invalidates the old cutoff and the cohort counts used to justify it.
             return out
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "OK" else row for row in rows]
@@ -283,28 +291,29 @@ def forecast(request, project, model_id):
             # No score can bypass review. This is a policy guarantee, not an estimate from a small sample.
             counts.update(personShareLow=1., personShareHigh=1.)
         out["evaluation"] = counts
-        from .operation_trends import zone_of
-        recent = daily_volume(project, datetime.now(zone_of(request))) if request is not None else daily_volume(project)
+        recent = daily_volume(project)
         photos, days = recent if recent else (EXAMPLE_DAILY_PHOTOS, 0)
         out["daily"] = dict(photos=photos, toPerson=round(photos * counts["personShare"]),
                             toPersonLow=round(photos * counts["personShareLow"]) if counts["personShareLow"] is not None else None,
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
     facts = designation.stored_pass_facts(project, state, model_id)
-    minimum = state.get("autoPassMinimumDefects", designation.DEFAULT_DEFECT_MINIMUM)
+    minimum = designation.minimum_defects(state)
     defects = facts["defects"] if facts else 0
     missed = facts["missed"] if facts else 0
     located = (facts.get("missedLocations") if facts else None) or 0
+    class_errors = (facts or {}).get("misclassifiedDefects")
     out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
+                         **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
                          **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
                          minimum=minimum, needed=max(0, minimum - defects),
-                         met=bool(facts) and not missed and not located and defects >= minimum)
+                         met=bool(facts) and not designation.has_misses(facts) and defects >= minimum)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or
     # segmentation model opens by its stored evaluation alone, so confirming rejects is not offered as a way there.
     if "additionalZeroMissDefectsNeeded" in gate:
         needed = gate.get("additionalZeroMissDefectsNeeded")
         out["field"] = dict(confirmed=int(gate.get("independentDefects") or 0), missed=int(gate.get("independentMisses") or 0),
-                            needed=needed, target=float(gate.get("missRateTarget", state.get("missRateTarget", .05))),
+                            needed=needed, target=float(gate.get("missRateTarget", store.miss_rate_target(state))),
                             waiting=bool((gate.get("fieldEvidence") or {}).get("waitingForReview")),
                             deletedReview=bool((gate.get("fieldEvidence") or {}).get("deletedReview")),
                             met=bool(gate.get("verified")))
@@ -317,7 +326,7 @@ def forecast(request, project, model_id):
         # Current-rule counts alone cannot clear these holds.
         return out
     if not out["stored"]["met"]:
-        if missed or located:
+        if missed or located or class_errors:
             out["fastest"].append("retrain_without_misses")
         if out["stored"]["needed"]:
             out["fastest"].append("add_defects_and_retrain")

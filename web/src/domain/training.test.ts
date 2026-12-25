@@ -35,7 +35,31 @@ import {
   comparisonTestCount,
   unreportedTestCount,
   fieldCandidateStatus,
+  shortScratch,
 } from './training';
+
+describe('사전 학습 없이 시작하면서 직접 넣은 회차', () => {
+  const scratch = { photos: 32, rounds: 50, batchSize: 16, minimumSteps: 100 };
+  it('서버의 최소 단계보다 짧을 때만 필요한 회차를 말한다', () => {
+    expect(shortScratch({ epochs: 12 }, scratch)).toEqual({ epochs: 12, needed: 50 });
+    expect(shortScratch({ epochs: 50 }, scratch)).toBeNull();
+    expect(shortScratch({}, scratch)).toBeNull();
+    // 배치를 줄이면 한 회차의 단계가 늘어난다.
+    expect(shortScratch({ epochs: 12, batchSize: 4 }, scratch)).toEqual({ epochs: 12, needed: 13 });
+    expect(shortScratch({ epochs: 13, batchSize: 4 }, scratch)).toBeNull();
+  });
+  it('직접 정한 분할 비율이면 이름표가 있는 사진 수로 다시 센다', () => {
+    const labels = [
+      { id: 'a', name: '양품', photoIds: [], count: 40 },
+      { id: 'b', name: '불량', photoIds: [], count: 40 },
+    ];
+    const dataset = { kind: 'classification', labels } as never;
+    expect(shortScratch({ epochs: 30, splitRatios: [0.5, 0.25, 0.25] }, scratch, dataset)).toEqual({
+      epochs: 30,
+      needed: 34,
+    });
+  });
+});
 
 it('중지 중 취소한 후보가 있어도 완료한 수와 진행률을 부풀리지 않는다', () => {
   const cancelled = { options: {}, state: 'cancelled' as const, jobId: null };
@@ -112,7 +136,7 @@ it('시험 후보는 훈련할 수 있는 일반 모델을 고르고 같은 기�
   expect(nextSearchChoice([base], [first, second])).toEqual(first);
   expect(nextSearchChoice([{ ...base, model: 'patch_only' }], []).model).toBe('patch_only');
 });
-it('분류를 처음 고른 방법과 관계없이 지금의 정상 이름표가 다음 학습 방식을 정한다', () => {
+it('분류를 처음 고른 방법과 관계없이 지금의 양품 이름표가 다음 학습 방식을 정한다', () => {
   for (const task of ['kinds', 'goodbad'] as const) {
     expect(trainingTask({ task, normalLabel: null })).toBe('kinds');
     expect(trainingTask({ task, normalLabel: null, legacyNormalLabels: ['정상'] })).toBe('goodbad');
@@ -413,7 +437,7 @@ describe('비교', () => {
     ]);
     expect(rows.map((r) => r.modelId)).toEqual(['c', 'd', 'b', 'a']);
   });
-  it('정상 이름표가 없는 분류는 오분류가 첫 기준이다', () => {
+  it('양품 이름표가 없는 분류는 오분류가 첫 기준이다', () => {
     expect(
       sortComparison([m('a', null, 0, 0, 4), m('b', null, 0, 0, 1)]).map((r) => r.modelId),
     ).toEqual(['b', 'a']);
@@ -547,6 +571,20 @@ describe('서버가 기록한 평가 요약과 기본값', () => {
     );
     expect(metricLine('val', null)).toBeNull();
     expect(metricLine('val', { total: null })).toBeNull();
+  });
+
+  it('다시 계산하지 못한 시험 사진 기록은 저장된 놓친 불량을 그대로 두고 그 사실을 붙인다', async () => {
+    const { metricLine } = await import('./training');
+    const line = metricLine('test', { total: 4, missed: 2, wrong: 2, notRecomputed: 1 });
+    expect(line).toBe(
+      '시험 4장: 놓친 불량 2장 · 오분류 2장 · 저장된 기록(사진 1장을 대조하지 못해 다시 계산하지 못함)',
+    );
+    expect(line).not.toContain('미측정');
+    const { operation } = await import('../messages.operation');
+    // 서버가 지정을 거절할 때 쓰는 문장과 같다 (backend/tests/test_held_out_replay_fallback.py).
+    expect(operation.dialog.heldOutNotRecomputed(4, 1)).toBe(
+      '시험 사진 4장 중 1장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.',
+    );
   });
 
   it('위치를 찾지 못한 불량 사진은 미검과 다른 이름으로 따로 센다 (검출·분할)', async () => {

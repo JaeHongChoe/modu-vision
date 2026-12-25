@@ -12,6 +12,7 @@ import psutil
 import pytest
 import requests
 
+from backend.tests.learnable_photos import SMALL_RECIPE, coloured, imported_learnable
 from backend.tests.test_api_v2 import create, imported, png, wait
 
 ENGINE = os.environ.get("MODU_GETITUNE_PYTHON")
@@ -57,6 +58,42 @@ def live_daemon(tmp_path, *, setup=None):
                 child.wait(timeout=60)
 
 
+# ``setup`` of live_daemon for journeys that need several candidates: the plan of a server that also has the file of the
+# EfficientNet model. This one does not, so those candidates start from nothing and train their one length.
+EVERY_CANDIDATE = """
+from backend.api.v2 import automatic_training as _plan
+_ask = _plan.from_nothing
+_plan.from_nothing = lambda request, project, state, plan=None: plan is None and _ask(request, project, state)
+"""
+
+
+# Loaded by the training child only, as in test_acceptance_gpu_loss.py.
+KEEP_UNLEARNED = """
+import os
+if os.environ.get("MODU_VISION_LOCAL_WORKER_TOKEN"):
+    try:
+        import backend.engine.finished_model as finished
+    except ImportError:
+        pass  # the separate interpreter of the engine
+    else:
+        finished.require_learned = lambda *args, **kwargs: None
+"""
+
+
+@pytest.fixture
+def unlearned_is_kept(tmp_path, monkeypatch):
+    """A detector that starts from nothing learns nothing in the time a test has on a processor, and the product keeps
+    no such model (R100; test_finished_model.py). The journeys that ask for this fixture are about everything after the
+    training, so their child leaves that check out. The value is the same for the choice among candidates: the
+    ``setup`` of a server that runs a search."""
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(KEEP_UNLEARNED, encoding="utf-8")
+    repo = str(Path(__file__).parents[2])
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(site), repo, os.environ.get("PYTHONPATH")])))
+    return "from backend.api.v2 import search_jobs; search_jobs.learned_nothing = lambda metrics: False"
+
+
 def trained(api, project, job):
     """Wait for a real CPU training to end. It takes under a minute on an idle machine; on a loaded one the
     quiet stages (engine start, evaluation and export) alone have taken a minute each, so the deadline is ten
@@ -75,9 +112,9 @@ def daemon(tmp_path):
 def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     api, first = daemon()
     project = create(api)
-    imported(api, project, per_label=16)
+    imported_learnable(api, project)
     base = f"/api/v2/projects/{project}"
-    job = api.post(base + "/training", json={"speed": "fast", "advanced": {"model": "efficientnet_b0"}}).json()["id"]
+    job = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE}).json()["id"]
     started = wait(api, project, job, condition=lambda s: s["stage"] == "training")
     assert started["state"] == "running"
     journal_path, = tmp_path.glob(f"projects/*/models/{job}/local_job.json")
@@ -101,10 +138,14 @@ def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     assert sum(row["split"] == "test" for row in explanation_rows) == test_count
     first_row = explanation_rows[0]
     assert api.get(first_row["originalUrl"]).headers["content-type"] == "image/png"
-    response = api.get(first_row["heatmapUrl"])
-    assert response.status_code in (200, 422), response.text if response.status_code != 200 else ""
-    if response.status_code == 422:
-        assert response.json()["code"] == "explanation_unavailable"
+    status = api.get(first_row["explanationUrl"])
+    assert status.status_code == 200, status.text
+    status = status.json()
+    if status["available"]:
+        assert status["method"] == "reciprocam"
+        assert api.get(status["mapUrl"]).headers["content-type"] == "image/png"
+    else:
+        assert status["reasonCode"] in ("no_evidence", "time_limit", "busy") and status["reason"]
     explained = api.post(f"{base}/models/{job}/predict?explain=true",
                          files={"file": ("new.png", png(), "image/png")}).json()
     for key in ("prediction", "confidence", "verdict"):
@@ -217,7 +258,16 @@ def test_one_button_frozen_results_and_pass_gate(daemon):
     result = api.get(endpoint+"/results").json()
     assert result["trainingOptions"]["model"]=="frozen_resnet18"
     assert result["trainingOptions"]["trainingSeconds"] > 0
-    assert not result.get("explanationPhotos")
+    # The fast classifier's map is read from its stored graph: no retraining and no extra export.
+    explained = result["explanationPhotos"]
+    assert explained and {row["split"] for row in explained} <= {"val", "test"}
+    first = api.get(explained[0]["explanationUrl"]).json()
+    assert first["method"] == "class_activation"
+    assert first["available"] or first["reasonCode"] == "no_evidence", first
+    if first["available"]:
+        response = api.get(first["mapUrl"])
+        assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+        assert api.get(explained[0]["explanationUrl"]).json() == dict(first, milliseconds=None)
     policy = result["validationPolicy"]
     assert policy["reviewAllNormal"] and policy["missRateTarget"]==.05
     assert 0 < policy["independentDefects"] < 59
@@ -226,24 +276,24 @@ def test_one_button_frozen_results_and_pass_gate(daemon):
     predicted = api.post(endpoint+"/predict",files={"file":("new.png",png(),"image/png")}).json()
     assert predicted["verdict"] in ("NG","REVIEW")
     if policy["reason"]=="miss_bound_exceeded":
+        # No manager release turns this candidate into a pass; the server refuses it and nothing about the model changes.
         revision = api.get(base).json()["validationPolicy"]["releaseRevision"]
         response = api.put(endpoint+"/auto-ok", headers={"If-Match":revision}, json={"enabled":True,"writtenReason":"평가 기록을 검토했습니다.","reason":policy["reason"],
                                                       "threshold":policy["effectiveThreshold"]})
-        assert response.status_code==200, response.text
-        audit = response.json()["validationPolicy"]["autoOkOverride"]
+        assert response.status_code==409 and response.json()["code"]=="exception_miss_bound_exceeded", response.text
         operating = result["operatingEvidence"]
         assert operating["independentDefects"] == 0 and operating["status"] == "held"
-        assert audit["missRateUpper95"] == operating["missRateUpper95"] is None and audit["actor"]
-        assert api.get(endpoint+"/results").json()["operatingEvidence"]["status"] == "manager_release"
+        assert api.get(endpoint+"/results").json()["operatingEvidence"]["status"] == "held"
     assert api.get(endpoint+"/results").json()["validationPolicy"]==policy
 
 @pytest.mark.skipif(not ENGINE or not Path(ENGINE).is_file(), reason="Isolated GetiTune interpreter required")
-def test_live_model_replacement_remains_safe_across_restart(tmp_path, monkeypatch):
-    folder = tmp_path / "input"
+def test_live_model_replacement_remains_safe_across_restart(tmp_path, tmp_path_factory, monkeypatch):
+    folder = tmp_path_factory.mktemp("share") / "input"
     folder.mkdir()
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"camera": str(folder)}}))
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
     gate = tmp_path / "gate"
     entered = tmp_path / "entered"
     setup = f"""
@@ -270,11 +320,11 @@ routes._predict = predict
     with live_daemon(tmp_path, setup=setup) as start:
         api, process = start()
         project = create(api)
-        imported(api, project, per_label=16)
+        imported_learnable(api, project)
         base = f"/api/v2/projects/{project}"
 
         def train_candidate():
-            response = api.post(base + "/training", json={"speed": "fast", "advanced": {"model": "efficientnet_b0"}})
+            response = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE})
             response.raise_for_status()
             job = trained(api, project, response.json()["id"])
             assert job["state"] == "done", job
@@ -285,7 +335,7 @@ routes._predict = predict
 
         def photo(name, color):
             stage = folder / "photo.tmp"
-            stage.write_bytes(png(color))
+            stage.write_bytes(coloured("OK", 100 + color))  # good parts the training never saw
             stage.rename(folder / name)
 
         first, second = train_candidate(), train_candidate()

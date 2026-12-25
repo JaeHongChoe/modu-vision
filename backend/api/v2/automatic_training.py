@@ -2,6 +2,33 @@
 from . import anomaly, detection, store, training_options as options
 from .verdict import project_normal_classes
 
+# What a classification compares its one-button training with. Each of them is a training of the EfficientNet model: the
+# fast classifier has no setting of its own that could differ.
+FURTHER_CLASSIFICATION = (dict(augmentation="strong"), dict(inputSize=320), dict(augmentation="none"))
+
+
+def from_nothing(request, project, state, plan=None):
+    """Would this candidate start without learned weights? ``None`` asks it of the one-button training itself."""
+    from . import routes
+
+    return bool(routes._scratch_facts(request, project, state, "fast", plan))
+
+
+def further(request, project, state):
+    """The candidates beside the one-button training of a classification. None of them starts from nothing: that takes
+    many times as long, and its model could be chosen although it can never pass a photo by itself."""
+    if from_nothing(request, project, state):
+        return []  # from nothing there is one setting (scratch_recipe), so there is nothing to compare it with
+    plans = [options.Advanced(**chosen) for chosen in FURTHER_CLASSIFICATION]
+    return [plan for plan in plans if not from_nothing(request, project, state, plan)]
+
+
+def single_reason(request, project, state):
+    """Why an automatic training of this classification trains one model at every strength, or None."""
+    if project["task"] != "classification" or further(request, project, state):
+        return None
+    return "from_nothing" if from_nothing(request, project, state) else "others_from_nothing"
+
 
 def candidates(request, project, budget):
     from . import routes
@@ -59,14 +86,16 @@ def candidates(request, project, budget):
         plans.extend([options.Advanced(inputMode="tile"), options.Advanced(inputSize=384, inputMode="whole"),
                       options.Advanced(inputSize=384, inputMode="combined")])
     else:
-        plans.extend([options.Advanced(augmentation="strong"), options.Advanced(inputSize=320),
-                      options.Advanced(augmentation="none")])
+        plans.extend(further(request, project, state))
     return plans[:budget]
 
 
-def winner(rows):
-    """Compare identical validation photos. Keep the baseline on ties or missing evidence."""
-    baseline = rows[0]
+def winner(rows, *, baseline=True):
+    """Compare identical validation photos. Keep the baseline on ties or missing evidence.
+
+    ``baseline`` is False when the first candidate of the plan left no model or learned nothing. Then nothing has to
+    be improved on in every count: the candidate with the fewest missed defects is chosen, and the first of equals."""
+    has_baseline, baseline = baseline, rows[0]
     reference = baseline["validation"]
     keys = ["missed", "flaggedGood"] if reference.get("missed") is not None else []
     if reference.get("wrong") is not None:
@@ -87,7 +116,8 @@ def winner(rows):
                 or any(scores.get(k) is None for k in keys)):
             continue
         candidate_rank = rank(scores)
-        if candidate_rank < best_rank and all(a <= b for a, b in zip(candidate_rank, baseline_rank)):
+        if candidate_rank < best_rank and (not has_baseline
+                                           or all(a <= b for a, b in zip(candidate_rank, baseline_rank))):
             best, best_rank = row, candidate_rank
     return best
 

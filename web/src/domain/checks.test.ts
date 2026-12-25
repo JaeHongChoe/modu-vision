@@ -2,6 +2,7 @@ import type { SegmentationDataset } from '../api';
 import { describe, expect, it } from 'vitest';
 import {
   classificationReadiness,
+  fewestPhotos,
   synthesisEntry,
   classificationWarnings,
   labelImbalance,
@@ -45,6 +46,16 @@ describe('classificationReadiness', () => {
   });
 });
 
+describe('fewestPhotos', () => {
+  it('기준보다 적은 이름표 가운데 가장 적은 것을 찾고, 빈 이름표와 충분한 이름표는 넘긴다', () => {
+    const least = (counts: Record<string, number>) =>
+      fewestPhotos(datasetWithCounts(counts), 40)?.name ?? null;
+    expect(least({ 양품: 80, 긁힘: 39, 찍힘: 24 })).toBe('찍힘');
+    expect(least({ 양품: 40, 불량: 40 })).toBeNull();
+    expect(least({ 양품: 80, 불량: 0 })).toBeNull();
+  });
+});
+
 describe('classificationWarnings', () => {
   it('문제가 없으면 "준비 완료" 하나만 낸다', () => {
     const w = classificationWarnings(datasetWithCounts({ 양품: 20, 불량: 25 }));
@@ -68,7 +79,7 @@ describe('classificationWarnings', () => {
     expect(w[0]?.body).toContain("'양품' 406장, '불량' 32장으로 약 13배 차이입니다.");
     expect(w[0]?.body).toContain('불량을 양품으로 판정하기 쉬운 모델이 됩니다');
     expect(w[0]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
-    // 정상 이름표를 모르면 불량이라고 단정하지 않는다
+    // 양품 이름표를 모르면 불량이라고 단정하지 않는다
     expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을 놓치기 쉬운 모델");
     // 적은 이름표의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
     expect(classificationWarnings(datasetWithCounts({ 양품: 60, 불량: 10 }))[1]?.action).toBe(

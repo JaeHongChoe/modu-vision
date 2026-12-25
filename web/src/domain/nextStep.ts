@@ -39,6 +39,7 @@ const FIELD_REASONS = new Set([
  * - 현장 근거 부족(miss_bound_exceeded 등)과 표본 기한 초과는 모든 작업에서 검사 결과 확인이다.
  *   자동 합격은 합격선을 고정한 뒤 현장에서 확인한 불량으로만 열리고, 다시 학습하면 근거가 0에서 다시 시작한다.
  * - 사진이 원인인 사유만 불량 사진 추가다. 그 밖(입력 확인 불가 등)은 주 단추를 두지 않는다.
+ *   합격 기준을 정하지 못하는 모델(trained_from_nothing 등)도 사진으로 바뀌지 않으므로 여기에 든다.
  */
 export function holdAction(reason: string | null | undefined): HoldAction {
   if (reason === 'normal_label_changed') return 'role';
@@ -48,6 +49,15 @@ export function holdAction(reason: string | null | undefined): HoldAction {
   if (reason && PHOTO_REASONS.has(reason)) return 'photos';
   return 'none';
 }
+
+/**
+ * 합격 기준을 정하지 못하는 모델: 사진을 늘리거나 현장에서 확인해도 자동 합격이 열리지 않는다
+ * (서버 verdict.NO_CUTOFF_FAMILY).
+ */
+export const neverOpens = (reason: string | null | undefined): boolean =>
+  reason === 'trained_from_nothing' ||
+  reason === 'model_without_pass_cutoff' ||
+  reason === 'more_than_two_labels';
 
 /** 저장 평가와 현장을 따로 판정하는 모델만 해당한다. 중지·재지정·영역 보류 조치는 앞선다. */
 export function storedFirst(
@@ -95,14 +105,14 @@ export function inspectionBlock(reading: ReadingGate): 'pretrainedFile' | 'recal
 /**
  * 운영 모델 지정은 사전 학습 기록으로 판단한다. 다음 할 일이 위치 확인이나 오검출 정리여도 마찬가지다.
  * 결과 화면의 "이 모델을 쓸 수 있는가"는 이 경우 불량을 잘 찾았더라도 "지정할 수 있다"고 하지 않는다.
- * 운영 모델 지정이 막혀도 시험 검사 가능 여부는 위치 검증 결과에 따라 다르다.
+ * 운영 모델 지정이 막혀도 비운영 검사 가능 여부는 위치 검증 결과에 따라 다르다.
  */
 export const pretrainedForbids = (reading: ReadingGate): boolean =>
   (reading?.pretrained != null && reading.pretrained !== 'used') ||
   reading?.next === 'pretrainedFile' ||
   reading?.next === 'pretrainedServer';
 
-/** 처음부터 학습했어도 위치 검증·파일 제한으로 검사 금지일 때는 시험 검사를 권하지 않는다. */
+/** 처음부터 학습했어도 위치 검증·파일 제한으로 검사 금지일 때는 비운영 검사를 권하지 않는다. */
 export const serverTrialOnly = (reading: ReadingGate): boolean =>
   pretrainedForbids(reading) && inspectionBlock(reading) === null;
 

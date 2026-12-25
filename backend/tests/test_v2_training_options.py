@@ -6,8 +6,9 @@ from pydantic import ValidationError
 
 from backend.api.v2 import training_options as opts
 from backend.api.v2.errors import ApiV2Error
+from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
-from backend.tests.test_getitune_journey import live_daemon
+from backend.tests.test_getitune_journey import live_daemon, unlearned_is_kept
 
 
 @pytest.mark.parametrize(
@@ -94,10 +95,13 @@ def test_synthesis_crop_too_small_for_every_photo_rejected_before_reservation(se
 
 
 @pytest.mark.parametrize("model", ["patch_resnet18", "segnext_t"])
-def test_synthesis_target_is_not_a_paste_donor(server, model):
+def test_synthesis_target_is_not_a_paste_donor(server, model, monkeypatch):
     import json
+    from backend.api.v2 import routes
     from backend.tests.test_api_v2 import png
 
+    monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: "cpu")
+    monkeypatch.setattr(opts, "available", lambda name: name == opts.BACKBONES["patch_resnet18"][0])
     _, api = server
     pid = create(api, "합성용 양품", "segmentation")
     base = f"/api/v2/projects/{pid}"
@@ -159,21 +163,21 @@ def test_advanced_journey(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
-        imported(api, project, per_label=12)
+        imported_learnable(api, project, per_label=32)
         base = f"/api/v2/projects/{project}"
         catalogue = api.get(base + "/training/catalogue").json()
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
         assert catalogue["default"] == expected
         fast = next(m for m in catalogue["models"] if m["model"] == "frozen_resnet18")
-        assert "이름표가 2개" in fast["typicalUse"] and "이름표가 3개 이상" in fast["typicalUse"]
+        assert "이름표가 2개 이상이고" in fast["typicalUse"] and "자동 합격을 보류" in fast["typicalUse"]
         candidates = [
             dict(
                 model=m,
                 inputSize=128,
                 batchSize=4,
-                epochs=1,
-                patience=2,
-                learningRate=0.002,
+                epochs=20,
+                patience=20,
+                learningRate=0.01,
                 seed=7,
                 augmentation=a,
                 classWeights={"OK": 1, "NG": 2},
@@ -227,7 +231,7 @@ def test_advanced_journey(tmp_path):
             "trainingOptions"
         ]
         assert all(settings[k] == v for k, v in candidates[1].items())
-        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 1
+        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 20
         transforms = settings["transforms"]
         assert all(
             "Flip" not in t["class_path"] for t in transforms["cpu"] + transforms["gpu"]
@@ -281,7 +285,7 @@ def test_advanced_journey(tmp_path):
 
 
 @pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
-def test_other_models(tmp_path, task):
+def test_other_models(tmp_path, task, unlearned_is_kept):
     import requests
     from backend.tests.test_api_v2_segmentation import sample
     from backend.tests.test_api_v2_patchcore import upload
@@ -292,7 +296,7 @@ def test_other_models(tmp_path, task):
         and not os.getenv("MODU_ANOMALY_WEIGHTS")
     ):
         pytest.skip("isolated engines and approved weights required")
-    with live_daemon(tmp_path) as start:
+    with live_daemon(tmp_path, setup=unlearned_is_kept) as start:
         api, _ = start()
         project = create(api, task, task)
         base = f"/api/v2/projects/{project}"
@@ -316,7 +320,7 @@ def test_other_models(tmp_path, task):
         reply = requests.post(
             api.base + base + "/training/search",
             headers=api.headers,
-            json=dict(maxRuns=2, candidates=options),
+            json=dict(maxRuns=2, candidates=options, confirmations=["pretrained_required"]),
             timeout=420,
         )
         assert reply.status_code == 202, reply.text

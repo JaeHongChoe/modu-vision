@@ -15,7 +15,11 @@ import {
   type MetricSummary,
   type ValidationFacts,
 } from '../../api';
-import { designationRows, differentNormalRole } from '../../api/designation';
+import {
+  changedFilesBesideWarning,
+  designationRows,
+  differentNormalRole,
+} from '../../api/designation';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -24,13 +28,16 @@ import { Fold } from '../../components/Fold';
 import { region } from '../../messages.region';
 import { evidence, routingHold } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
+import { neverOpens } from '../../domain/nextStep';
 import { result2 } from '../../messages.result2';
 import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
+import { thresholdPercent } from '../../domain/thresholdText';
 import { sortingCounts } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
+import { sfResult } from '../../messages.sfResult';
 
 const R2 = result2.designate;
 
@@ -250,11 +257,30 @@ function Body({
     preview.candidateTraining?.evaluation?.missed ?? 0,
     validationMisses(preview.modelId) ?? 0,
   );
+  const classificationErrors =
+    !candidateMissed &&
+    preview.warning === 'missed_defects' &&
+    !!(
+      preview.candidate?.misclassifiedDefects ||
+      preview.candidateTraining?.validationMisclassifiedDefects
+    );
+  const missedTitle = classificationErrors ? M.dialog.wrongGoodTitle : M.dialog.warnMissedTitle;
+  // 시험 사진 기록을 다시 계산하지 못하면 저장된 결과로 판단하고 그 사실을 한 문장으로 알린다.
+  const heldOut = preview.candidateHeldOut
+    ? M.dialog.heldOutNotRecomputed(
+        preview.candidateHeldOut.rows,
+        preview.candidateHeldOut.unmatched,
+      )
+    : null;
+  const heldOutWarning = preview.warning === 'held_out_not_recomputed';
+  const filesChanged = preview.warning === 'model_files_changed';
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
     preview.warning === 'missed_locations' ||
+    heldOutWarning ||
+    filesChanged ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -265,18 +291,24 @@ function Body({
       ? M.sorting.check
       : null
     : preview.warning === 'missed_defects'
-      ? M.dialog.warnMissedTitle
+      ? missedTitle
       : preview.warning === 'missed_locations'
         ? M.dialog.warnLocationsTitle
-        : preview.warning === 'no_defect_comparison'
-          ? noneTitle
-          : null;
+        : filesChanged
+          ? M.dialog.filesChangedTitle
+          : preview.warning === 'no_defect_comparison'
+            ? noneTitle
+            : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
   );
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
-  const missedSummary = preview.warning === 'missed_defects' && !differentCandidate && !fieldMiss;
+  const missedSummary =
+    preview.warning === 'missed_defects' &&
+    !differentCandidate &&
+    !fieldMiss &&
+    !classificationErrors;
   const verdictLine = sortOnlyWarning
     ? blocked
       ? null
@@ -288,26 +320,32 @@ function Body({
           : M.dialog.roleWarning
         : fieldMiss
           ? null
-          : R2.verdictMissed(candidateMissed, needsReason)
+          : classificationErrors
+            ? M.dialog.wrongGood
+            : R2.verdictMissed(candidateMissed, needsReason)
       : preview.warning === 'missed_locations'
         ? R2.verdictLocations(candidateLocations)
-        : preview.warning === 'no_defect_comparison'
-          ? failed
-            ? noneBody
-            : R2.verdictNone
-          : sorting || (preview.candidateTest?.missed ?? 0) > 0
-            ? null
-            : changed
-              ? regionHold
-                ? null
-                : region.status.checkArea
-              : holdNotice
-                ? null
-                : forecast.isFetching
-                  ? region.status.loading
-                  : forecast.isError
-                    ? region.status.failed
-                    : R2.verdictOk;
+        : heldOutWarning || filesChanged
+          ? filesChanged
+            ? M.dialog.filesChanged
+            : heldOut
+          : preview.warning === 'no_defect_comparison'
+            ? failed
+              ? noneBody
+              : R2.verdictNone
+            : sorting || (preview.candidateTest?.missed ?? 0) > 0
+              ? null
+              : changed
+                ? regionHold
+                  ? null
+                  : region.status.checkArea
+                : holdNotice
+                  ? null
+                  : forecast.isFetching
+                    ? region.status.loading
+                    : forecast.isError
+                      ? region.status.failed
+                      : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -366,12 +404,14 @@ function Body({
                     normal={preview.candidateTraining?.normal}
                     facts={preview.candidateTraining?.evaluation}
                     validation={validationMisses(preview.modelId)}
+                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
                   {preview.currentModelId && (
                     <Misses
                       normal={preview.currentTraining?.normal}
                       facts={preview.currentTraining?.evaluation}
                       validation={validationMisses(preview.currentModelId)}
+                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
                 </tr>
@@ -424,6 +464,7 @@ function Body({
                     facts={preview.candidate}
                     test={preview.candidateTest}
                     validation={showTraining ? null : validationMisses(preview.modelId)}
+                    validationErrors={preview.candidateTraining?.validationMisclassifiedDefects}
                   />
                   {preview.currentModelId && (
                     <Misses
@@ -431,6 +472,7 @@ function Body({
                       facts={preview.current}
                       test={preview.currentTest}
                       validation={showTraining ? null : validationMisses(preview.currentModelId)}
+                      validationErrors={preview.currentTraining?.validationMisclassifiedDefects}
                     />
                   )}
                 </tr>
@@ -462,6 +504,11 @@ function Body({
               </tbody>
             )}
           </table>
+          {preview.candidateTraining?.passThreshold != null && (
+            <p className="small">
+              {M.dialog.passCutoff(thresholdPercent(preview.candidateTraining.passThreshold))}
+            </p>
+          )}
           {(sorting || preview.currentModelId) && modelsQuery.isError && (
             <button type="button" className="link" onClick={() => void modelsQuery.refetch()}>
               {M.sorting.retry}
@@ -500,6 +547,16 @@ function Body({
       )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
       {locations && <p className="small muted">{MC.locationsNote}</p>}
+      {heldOut && !heldOutWarning && (
+        <p className="small candidate-risk" role="note">
+          {heldOut}
+        </p>
+      )}
+      {changedFilesBesideWarning(preview) && (
+        <p className="small candidate-risk" role="note">
+          <strong>{M.dialog.filesChangedTitle}.</strong> {M.dialog.filesChanged}
+        </p>
+      )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status">
           {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
@@ -543,7 +600,11 @@ function Body({
 
       <div className="field">
         <label className="flabel" htmlFor={reasonId}>
-          {needsReason ? M.dialog.reasonRequired : M.dialog.reason}
+          {needsReason
+            ? M.dialog.reasonRequired
+            : blocked
+              ? M.dialog.reason
+              : sfResult.reasonOptional}
         </label>
         <textarea
           ref={reasonField}
@@ -575,7 +636,7 @@ function Body({
           ) : preview.warning === 'missed_defects' ? (
             <WarningBox
               tone="warn"
-              title={M.dialog.warnMissedTitle}
+              title={missedTitle}
               body={
                 differentCandidate
                   ? sorting
@@ -583,7 +644,9 @@ function Body({
                     : M.dialog.roleNote
                   : fieldMiss
                     ? M.dialog.separateField
-                    : M.dialog.warnMissedBody(candidateMissed)
+                    : classificationErrors
+                      ? M.dialog.wrongGood
+                      : M.dialog.warnMissedBody(candidateMissed)
               }
             />
           ) : preview.warning === 'missed_locations' ? (
@@ -596,6 +659,7 @@ function Body({
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
+            filesChanged ||
             holdNotice ||
             forecast.isError ||
             forecast.isFetching ? null : (
@@ -668,8 +732,12 @@ function Body({
               {holdNotice
                 ? M.dialog.passStopped
                 : overview.passCriterion[preview.passCriterion.rule]}
-              <br />
-              {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+              {!neverOpens(holdReason) && (
+                <>
+                  <br />
+                  {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+                </>
+              )}
               {preview.passCriterion.reason &&
                 ` ${overview.passCriterion.reason}: ${preview.passCriterion.reason}`}
             </p>
@@ -785,13 +853,18 @@ function Misses({
   facts,
   test,
   validation,
+  validationErrors,
 }: {
   normal?: string[] | null;
-  facts?: { split?: string | null; missed: number } | null;
+  facts?: { split?: string | null; missed: number; misclassifiedDefects?: number | null } | null;
   test?: ValidationFacts | null;
   validation?: number | null;
+  validationErrors?: number | null;
 }) {
-  const val = validation == null ? null : { split: 'val', missed: validation };
+  const val =
+    validation == null
+      ? null
+      : { split: 'val', missed: validation, misclassifiedDefects: validationErrors };
   const rows = [
     test,
     (facts?.split === 'test' && test) || (facts?.split === 'val' && val) ? null : facts,
@@ -804,7 +877,13 @@ function Misses({
       {normal && <span className="small dd-normal">{M.dialog.normal(normal)}</span>}
       {rows.length
         ? rows.map((f) => (
-            <div key={f.split ?? 'recorded'} className={f.missed > 0 ? 'miss' : undefined}>
+            <div
+              key={f.split ?? 'recorded'}
+              className={f.missed > 0 || f.misclassifiedDefects ? 'miss' : undefined}
+            >
+              {f.misclassifiedDefects != null && (
+                <>{M.dialog.wrongGoodCount(f.misclassifiedDefects)} · </>
+              )}
               {M.dialog.splitMissed(f.split, f.missed)}
             </div>
           ))

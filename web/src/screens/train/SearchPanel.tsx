@@ -4,6 +4,7 @@ import {
   ApiError,
   isActiveSearch,
   waitingCandidate,
+  useCanAdminister,
   useCancelSearch,
   useCandidateEstimates,
   useSearch,
@@ -13,6 +14,7 @@ import {
   type CatalogueModel,
   type Project,
   type SearchCandidate,
+  type SearchInput,
   type SearchJob,
   type TaskKind,
 } from '../../api';
@@ -43,8 +45,8 @@ import {
   onlySelectedCandidate,
 } from '../../domain/training';
 import { formatClock } from '../../domain/format';
-import { remainingText } from '../../domain/progress';
-import { failureReason, serverSentence } from '../../domain/trainingFailure';
+import { candidateTime, roundFraction, searchTime } from '../../domain/progress';
+import { failureReason, failureSentence, serverSentence } from '../../domain/trainingFailure';
 import { trainingState } from '../../messages.trainingState';
 import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices';
 import { progress as P } from '../../messages.progress';
@@ -57,12 +59,15 @@ export function SearchPanel({
   blockedReason,
   ready,
   busy,
+  confirmations,
 }: {
   project: Project;
   estimatedSeconds: number | null | undefined;
   blockedReason?: string | undefined;
   ready: boolean;
   busy: boolean;
+  /** 시작 전 점검이 요구한 확인(운영에 지정할 수 없는 모델)을 사람이 눌렀을 때만 넘어온다. */
+  confirmations?: SearchInput['confirmations'];
 }) {
   // 새로 열었을 때는 프로젝트의 latestSearchId로 진행을 되살린다. 새로 시작한 시험이 있으면 그것을 본다.
   const [started, setStarted] = useState<string | null>(null);
@@ -110,7 +115,10 @@ export function SearchPanel({
             error={start.error instanceof ApiError ? start.error : null}
             starting={start.isPending}
             onStart={(input, key) =>
-              start.mutate({ input, key }, { onSuccess: (j) => setStarted(j.id) })
+              start.mutate(
+                { input: { ...input, ...(confirmations ? { confirmations } : {}) }, key },
+                { onSuccess: (j) => setStarted(j.id) },
+              )
             }
           />
         ))}
@@ -430,7 +438,9 @@ export function SearchProgress({
     job.candidates.flatMap((c) => (c.validation ? [c.validation] : [])),
   );
   const { completed, ratio } = searchProgress(job);
+  const admin = useCanAdminister();
   const soleResult = onlySelectedCandidate(job);
+  const classification = task === 'kinds' || task === 'goodbad';
   const selectedNote =
     kind === 'mixed'
       ? M.mixedValidation
@@ -439,11 +449,8 @@ export function SearchProgress({
           ? M.automaticSorting
           : M.selectedSorting
         : job.automatic
-          ? M.automaticSelection(
-              task === 'kinds' || task === 'goodbad',
-              task === 'location' || task === 'segmentation',
-            )
-          : M.selectedNote;
+          ? M.automaticSelection(classification, task === 'location' || task === 'segmentation')
+          : M.selectedNote(classification);
   const failureIndex = job.candidates.findIndex(
     (c) =>
       c.state === 'failed' &&
@@ -471,7 +478,7 @@ export function SearchProgress({
       )}
       <p className="small">
         {active
-          ? M.searchRuns(job.runs, job.maxRuns)
+          ? M.searchRuns(job.runs, job.candidates.length)
           : M.searchCompleted(completed, job.candidates.length)}
       </p>
       {/* 전체 지난 시간·남은 시간: 서버가 끝난 후보의 실제 시간과 지금 후보의 진행으로 잰다 */}
@@ -479,10 +486,7 @@ export function SearchProgress({
         <p className="small" data-testid="search-time">
           {P.totalElapsed} <b>{formatClock(job.elapsedSeconds)}</b>
           {active && job.state !== 'stopping' && (
-            <span className="muted">
-              {' '}
-              · {waiting ? TR.queueClock : remainingText(job.timeEstimate, true)}
-            </span>
+            <span className="muted"> · {waiting ? TR.queueClock : searchTime(job)}</span>
           )}
         </p>
       )}
@@ -492,7 +496,7 @@ export function SearchProgress({
           <WarningBox
             tone="warn"
             title={M.candidateFailedReason}
-            body={failureReason(job.failure ?? { code: 'unknown', detail: job.error })}
+            body={failureSentence(job.failure ?? { code: 'unknown', detail: job.error }, admin)}
           />
           <FailureDetail detail={job.failure?.detail ?? job.error} />
         </div>
@@ -509,7 +513,9 @@ export function SearchProgress({
             key={i}
             index={i}
             c={c}
+            overall={job.elapsedSeconds != null ? job.timeEstimate : undefined}
             catalogue={catalogue}
+            classification={classification}
             automatic={Boolean(job.automatic && job.usedForSelection)}
             primaryFailure={i === failureIndex}
             selected={chosenByValidation(job, c.jobId)}
@@ -517,12 +523,14 @@ export function SearchProgress({
           />
         ))}
       </ol>
-      {kind === 'inspection' && <p className="small muted">{M.candidateBasis(total)}</p>}
+      {kind === 'inspection' && (
+        <p className="small muted">{M.candidateBasis(total, classification)}</p>
+      )}
       {kind === 'sorting' && <p className="small muted">{M.sortingBasis(total)}</p>}
       {job.state === 'done' && (
         <p className="small muted">
           {job.automatic && !job.usedForSelection ? (
-            M.singleBaseline
+            M.singleBaseline[job.singleReason ?? 'other']
           ) : soleResult ? (
             M.noComparison
           ) : (
@@ -551,6 +559,7 @@ export function SearchProgress({
 }
 
 function Candidate({
+  overall,
   index,
   c,
   catalogue,
@@ -558,11 +567,14 @@ function Candidate({
   soleResult,
   primaryFailure,
   automatic,
+  classification,
 }: {
   automatic: boolean;
+  classification: boolean;
   primaryFailure: boolean;
   index: number;
   c: SearchCandidate;
+  overall: SearchJob['timeEstimate'];
   catalogue: readonly CatalogueModel[];
   selected: boolean;
   soleResult: boolean;
@@ -583,6 +595,9 @@ function Candidate({
   const p = c.progress;
   const waiting = waitingCandidate(c);
   const stopping = p?.cancel?.requested && c.state === 'training';
+  const timing = !waiting && !stopping && p ? candidateTime(p, overall) : '';
+  // 회차를 보고하지 않는 단일 학습이 끝난 뒤에는 0 / 1회차라고 표시하지 않는다.
+  const showRounds = p?.epochs && (p.epoch || p.stage === 'training');
   return (
     <li className={['candidate', selected && 'sel'].filter(Boolean).join(' ')}>
       <div className="row between">
@@ -603,7 +618,11 @@ function Candidate({
                     : undefined
             }
           >
-            {waiting ? P.candidateWaiting : (M.candidateState[c.state] ?? c.state)}
+            {waiting
+              ? P.candidateWaiting
+              : c.state === 'training' && p?.state === 'done'
+                ? P.candidateValidating
+                : (M.candidateState[c.state] ?? c.state)}
           </Pill>
         </span>
       </div>
@@ -614,18 +633,18 @@ function Candidate({
               ? M.candidateStopping
               : waiting
                 ? (p.waitReason && server.waitReasons[p.waitReason]) || server.deviceQueued
-                : (M.candidateStage[p.stage] ?? p.stage)}
-            {p.epochs ? ` · ${M.candidateProgress(p.epoch ?? 0, p.epochs)}` : ''}
+                : p.state === 'done'
+                  ? P.selecting
+                  : (M.candidateStage[p.stage] ?? p.stage)}
+            {showRounds && p.epochs ? ` · ${M.candidateProgress(p.epoch ?? 0, p.epochs)}` : ''}
             {!stopping && p.elapsedSeconds != null
               ? ` · ${P.elapsed} ${formatClock(p.elapsedSeconds)}`
               : ''}
-            {!stopping && !waiting && p.timeEstimate !== undefined
-              ? ` · ${remainingText(p.timeEstimate)}`
-              : ''}
+            {timing ? ` · ${timing}` : ''}
           </p>
-          {p.epochs ? (
+          {showRounds && p.epochs ? (
             <ProgressBar
-              value={(p.epoch ?? 0) / p.epochs}
+              value={roundFraction(p)}
               label={M.candidateProgress(p.epoch ?? 0, p.epochs)}
             />
           ) : null}
@@ -641,6 +660,7 @@ function Candidate({
               c.validation.falseRejects,
               c.validation.review,
               c.validation.wrong,
+              classification,
             )}
           </p>
         )

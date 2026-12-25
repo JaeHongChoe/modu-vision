@@ -17,6 +17,7 @@ import time
 from fastapi import APIRouter, Request
 
 from backend.assistant.catalogue import policy
+from backend.engine.training_rounds import NO_DEFECT_PLACED, NOTHING_LEARNED
 from . import store
 from .model_kind import job_model_kind, project_model_kind
 from .response_models import TrainingHistory, TrainingRun  # noqa: F401 (response shapes)
@@ -36,6 +37,8 @@ _EXITED = re.compile(r"exited|exit -?\d+|terminal receipt|SIGKILL|killed|강제 
 _PRETRAINED = re.compile(r"사전\s?학습|pretrained|weights?", re.I)
 _MISSING = re.compile(r"missing|not found|없습니다|없어|SHA|해시", re.I)
 _DATA = re.compile(r"데이터가 바뀌|해시가 다릅|원본이 없|photo_integrity", re.I)
+_NOTHING_LEARNED = re.compile(rf"종료 코드 ({'|'.join(map(str, NOTHING_LEARNED))})\)")
+_LEARNED_NOTHING = (*NOTHING_LEARNED.values(), *NO_DEFECT_PLACED.values())
 _PATH = re.compile(r"(?:[A-Za-z]:\\|/)(?:[^\s'\"|:]+[/\\])+")
 
 
@@ -72,6 +75,11 @@ def redact(error: str | None) -> str | None:
 
 
 def explain(error: str | None, cause: str | None = None, code: str | None = None) -> dict:
+    # A training that learned nothing carries the product's own sentence, not the worker's text: the cause and what to do.
+    if error and (ended := _NOTHING_LEARNED.search(error)):
+        return {"code": "nothing_learned", "detail": NOTHING_LEARNED[int(ended[1])]}
+    if error and (sentence := next((s for s in _LEARNED_NOTHING if s in error), None)):
+        return {"code": "nothing_learned", "detail": sentence}
     return {"code": failure_code(error, cause, code), "detail": redact(error)}
 
 
@@ -198,7 +206,8 @@ def with_retry_settings(run, jobs, actions):
 
 
 def visible_run(run, actor):
-    if run and run.get("failure") and actor and not actor["administrator"]:
+    if (run and run.get("failure") and actor and not actor["administrator"]
+            and run["failure"].get("code") != "nothing_learned"):
         return {**run, "failure": {**run["failure"], "detail": None}}
     return run
 
@@ -248,6 +257,19 @@ def _history_state(project):
         return {"jobs": photo_pages.records(db, "jobs", "WHERE json_extract(body,'$.kind') IN ('training','search')")}
 
 
+def _scoped(request: Request, project: dict) -> Request:
+    """The request with the scope that ProjectContextMiddleware gives to a request of this project.
+
+    A collection path (the project list) names no project and has no scope. Without one the engine refuses to describe a
+    waiting training, and answers for a training that ended without this process as if there were no record of it."""
+    state = request.state
+    if getattr(state, "project_context", None) is not None and getattr(state, "scoped_project", project)["id"] == project["id"]:
+        return request
+    context = request.app.state.context_registry.context(project, getattr(state, "account_user", None))
+    return Request(dict(request.scope, path_params={"project_id": project["id"]},
+                        state=dict(request.scope.get("state") or {}, scoped_project=project, project_context=context)))
+
+
 def refresh_latest(request: Request, project: dict) -> dict | None:
     """Bring the newest run's recorded state up to date when it still looks active.
 
@@ -261,7 +283,7 @@ def refresh_latest(request: Request, project: dict) -> dict | None:
             if not needs_refresh(project, state):
                 return state
             first = top_level(project, state)[0]
-            routes._job_view(request, project, first[0], store.job_entry(project, first[0]))
+            routes._job_view(_scoped(request, project), project, first[0], store.job_entry(project, first[0]))
     except Exception:  # a project page must still load when the engine cannot be asked
         LOG.warning("Could not refresh the latest training of %s", project.get("id"), exc_info=True)
 

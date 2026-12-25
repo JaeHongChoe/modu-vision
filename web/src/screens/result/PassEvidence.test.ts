@@ -30,10 +30,19 @@ it('앞선 검사에서 두 사람 확인이 남은 경우 첫 판정을 고치�
 });
 
 it('자동 합격 예외를 허용하지 않는 이유와 해결 경로를 설정에도 표시한다', () => {
-  expect(refusalReason('normal_label_changed')).toContain('정상 이름표를 확인');
+  expect(refusalReason('normal_label_changed')).toContain('양품 이름표를 확인');
   expect(refusalReason('no_training_pass_cutoff')).toContain('불량 사진을 더 넣고 다시 학습');
   expect(refusalReason('overdue_audit')).toContain('대기 중인 표본을 확인');
   expect(refusalReason('insufficient_localization')).toContain('이름표를 고치고 다시 학습');
+  // 합격 기준을 정하지 못하는 모델: 근거를 더 확인하라고 하지 않고, 열 길이 있을 때만 다시 학습을 권한다 (S478).
+  for (const reason of [
+    'trained_from_nothing',
+    'model_without_pass_cutoff',
+    'more_than_two_labels',
+  ]) {
+    expect(refusalReason(reason, 'fast_classifier')).toContain('‘빠른 분류’ 모델로 다시 학습');
+    expect(refusalReason(reason)).not.toMatch(/다시 학습|필요한 근거/);
+  }
   for (const reason of ['unfamiliar', 'constructor'])
     expect(refusalReason(reason)).toContain('결과 확인에서 보류 사유');
 });

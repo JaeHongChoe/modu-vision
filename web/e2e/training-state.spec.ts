@@ -103,6 +103,30 @@ test('설정된 GPU를 쓸 수 없으면 오늘·GPU·학습 화면이 같은 �
   await capture(page, 'train-gpu-off');
 });
 
+test('학습 시작 화면은 승인된 파일이 필요하다는 것과 이 서버에 있는지를 함께 말한다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const main = page.locator('#main');
+  const file = main.locator('.location-notice .notice-figures > div').first();
+  await page.goto('/p/recent-bracket/train?fake=fast');
+  await expect(file).toContainText('운영 시 승인된 파일 필요');
+  await expect(file).toContainText('승인된 파일 있음');
+  await expect(file).not.toHaveClass(/is-short/);
+  await page.goto('/p/recent-bracket/train?fake=fast,no-pretrained');
+  await expect(file).toContainText('승인된 파일 없음');
+  await expect(file).toHaveClass(/is-short/);
+
+  // 영역 분할: 파일이 있으면 같은 안내가, 없으면 까닭과 할 일을 말하는 경고가 보인다
+  const segmentation = main.getByTestId('segmentation-pretrained');
+  await page.goto('/p/sample-segmentation/train?fake=fast&record=dense-moderate');
+  await expect(segmentation).toContainText('운영 검사에는 승인된 사전 학습 파일이 필요합니다');
+  await expect(segmentation).toContainText('이 서버의 영역 분할용 파일: 승인된 파일 있음');
+  await page.goto('/p/sample-segmentation/train?fake=fast,no-pretrained&record=dense-moderate');
+  await expect(main.getByText('사전 학습 없이 처음부터 학습합니다')).toBeVisible();
+  await expect(segmentation).toHaveCount(0);
+});
+
 test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 품질이 모자랄 때 하는 일을 말한다', async ({
   page,
 }) => {
@@ -112,7 +136,7 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   await expect(
     main.locator('.taskcard', { hasText: '불량 위치 검출' }).locator('.limit'),
   ).toHaveText(
-    '운영 검사에는 승인된 사전 학습 파일이 필요합니다.불량 종류마다 사진 100장 이상 권장',
+    '운영 검사에는 승인된 사전 학습 파일이 필요합니다.불량 종류마다 사진 100장이 시작점',
   );
   await expect(
     main.locator('.taskcard', { hasText: '불량 영역 분할' }).locator('.limit'),
@@ -120,11 +144,18 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   await chooseTask(page, '불량 위치 검출');
   const notice = main.locator('.location-notice');
   await expect(notice).toContainText('승인된 사전 학습 파일');
-  await expect(notice.locator('dd').nth(1)).toContainText('사진 100장 이상 권장');
+  await expect(notice.locator('dd').nth(1)).toContainText('사진 100장이 시작점');
   await expect(notice).toContainText('불량 종류마다 그 불량이 찍힌 사진을 100장 이상');
   await expect(notice).toContainText('운영 사용을 막고');
   await expect(notice.locator('dd').last()).toHaveText('시험·운영 검사 시작 불가');
   await expect(notice).toContainText('시험 불량 사진 120장 중 3장');
+  await expect(notice).toContainText(
+    '불량 사진 800장으로 학습한 모델도 시험 불량 사진 120장 중 12~23장',
+  );
+  await expect(notice).toContainText('합격으로 본 사진은 모두 사람이 확인');
+  await expect(notice).toContainText(
+    '800장을 이름표 하나로 학습했을 때는 시험 불량 사진 120장 중 3~6장',
+  );
   // 만들기 전에 승인된 파일이 없다고 경고하고 등록 화면으로 가는 길을 준다
   const warning = main.getByTestId('pretrained-create-warning');
   await expect(warning).toContainText('승인된 사전 학습 파일이 없습니다');
@@ -148,6 +179,11 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
     '/admin/pretrained',
   );
   await expect(main.getByText(/VisA/)).toHaveCount(0);
+  // 운영에 지정할 수 없는 모델이 되므로, 확인 상자를 누르기 전에는 시작할 수 없다
+  const start = main.getByRole('button', { name: '학습 시작', exact: true });
+  await expect(start).toBeDisabled();
+  await main.getByRole('checkbox', { name: /운영에 지정할 수 없는 모델임을 알고/ }).check();
+  await expect(start).toBeEnabled();
   await capture(page, 'train-location');
   await page.setViewportSize({ width: 1366, height: 768 });
   await expect(main.getByRole('button', { name: '학습 시작', exact: true })).toBeInViewport({
@@ -177,4 +213,20 @@ test('사진을 고른 동안 선택 막대가 다음: 학습 단추를 가리�
     expect(next!.y + next!.height).toBeGreaterThan(900 - 80);
     if (width === 1280) await capture(page, 'data-selection');
   }
+});
+
+test('고급 학습 설정도 사전 학습 파일 없이 처음부터 학습하려면 확인해야 시작한다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/p/recent-bracket/train/advanced/settings?fake=fast,no-pretrained');
+  const main = page.locator('#main');
+  const start = main.getByRole('button', { name: '이 설정으로 학습' });
+  const confirm = main.locator('.start-confirm input[type=checkbox]');
+  await expect(confirm).toBeVisible();
+  await expect(start).toBeDisabled();
+  await confirm.check();
+  await expect(start).toBeEnabled();
+  await confirm.uncheck();
+  await expect(start).toBeDisabled();
 });
