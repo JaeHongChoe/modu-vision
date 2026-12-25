@@ -165,6 +165,33 @@ def test_a_pass_on_which_a_defect_opinion_stands(site, monkeypatch, body, check,
     assert all(STILL_SHOWN.format("불량이라는 의견이 있는 합격", "합니다" if shows else "할 수 있습니다") in text for text in texts)
 
 
+REJECTED, WITHDRAWN = entry(1, decision="NG"), entry(2, "undo", None, previous="NG")
+AGREED = answer("agree", decision="NG", at=AT.format(1))   # up to 2026-12-19 without a verdict of its own
+
+
+@pytest.mark.parametrize("own", [{}, dict(verdict="NG")], ids=["without a verdict of its own", "with its verdict"])
+@pytest.mark.parametrize("body, answers, check", [
+    (record(REJECTED, WITHDRAWN, humanVerdict=None), AGREED, 100), (record(REJECTED, WITHDRAWN, humanVerdict=None), AGREED, 0),
+    (record(REJECTED, entry(2, previous="NG")), AGREED, 0),
+    (record(REJECTED, entry(2, actor="third", previous="NG"), entry(3, "undo", "NG", "third", previous="OK"),
+            entry(4, "undo", None, previous="NG"), humanVerdict=None), answer("agree", 3, decision="NG", at=AT.format(3)), 100),
+], ids=["the first person took it back", "the check is off now", "the first person says good instead", "agreed after it was given back"])
+def test_a_second_persons_agreement_with_a_reject_is_a_defect_opinion(site, monkeypatch, body, answers, check, own):  # noqa: F811
+    """R228. The first person's own word is gone, the second person's is not."""
+    answers = {key: said | own for key, said in answers.items()}
+    made, *texts = back(site, monkeypatch, body, answers, check=check)
+    left(made, texts, "defect")
+
+
+@pytest.mark.parametrize("body", [
+    record(REJECTED, WITHDRAWN, entry(3, actor="second")),
+    record(REJECTED, entry(2, previous="NG"), entry(3, actor="third")),
+], ids=["they say good later", "two other people say good later"])
+def test_an_agreement_with_a_reject_ends_as_every_defect_opinion_does(site, monkeypatch, body):  # noqa: F811
+    made, asked, told, _ = back(site, monkeypatch, body, AGREED, check=0)
+    assert made.places(1) == [live.PASS] and name(1) not in asked + told
+
+
 @pytest.mark.parametrize("body, stays", [(record(humanVerdict=None), True), (record(entry(1)), False),
                                          (record(humanVerdict=None, **REGION), False)],
                          ids=["nobody said anything", "a person's pass", "a region"])

@@ -143,6 +143,7 @@ lost_records() {  # writes the list, prints it, and leaves the digest in $digest
 
 # What the last line of every end after the stop says: which version runs, and what the line does when none does.
 none_runs="지금 실행 중인 버전이 없으므로 라인은 모든 부품을 재검으로 보내십시오."
+unsure="이전 버전이 실행 중인지 확인하지 못했습니다. 확인할 때까지 라인은 모든 부품을 재검으로 보내십시오."
 now_runs=
 run_next() {  # the new version again, after a return that exchanged nothing
     if ! start_service || ! confirm_start "$next" --named; then
@@ -181,7 +182,7 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
     fi
     if ! start_service || ! confirm_start "$previous"; then
         echo "이전 코드와 데이터는 되돌렸으나 서비스의 시작을 확인하지 못했습니다. deploy/teamctl status와 서비스 로그를 확인하십시오. 새 버전의 데이터: $aside" >&2
-        now_runs="이전 버전이 실행 중인지 확인하지 못했습니다. 확인할 때까지 라인은 모든 부품을 재검으로 보내십시오."
+        now_runs=$unsure
         return 1
     fi
     now_runs="이전 버전이 실행 중입니다: $previous"
@@ -249,6 +250,7 @@ finish() {
             echo "업그레이드를 멈췄습니다. 코드와 데이터를 바꾸기 전이므로 이전 버전을 다시 시작합니다." >&2
             if ! start_service || ! confirm_start "$previous"; then
                 echo "이전 버전의 시작을 확인하지 못했습니다. 서비스가 멈춰 있을 수 있습니다. deploy/teamctl status와 서비스 로그를 확인하십시오: $previous" >&2
+                echo "$unsure" >&2
             elif ((confirmed)); then
                 echo "이전 버전이 실행 중입니다: $previous"
             fi

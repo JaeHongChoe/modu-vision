@@ -84,7 +84,7 @@ class Return:
 
         def run(command, **options):
             if command[0] == "git":
-                return SimpleNamespace(stderr="")
+                return SimpleNamespace(stderr="", returncode=128)   # what the earlier version can do is not known
             self.asked.append(json.loads(options["input"]))
             return subprocess.run(command, **options)
         monkeypatch.setattr(undo, "subprocess", SimpleNamespace(
