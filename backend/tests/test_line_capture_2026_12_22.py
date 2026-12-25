@@ -10,6 +10,7 @@ from backend.api.v2 import decision_records, field_evidence, line_inference, sto
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
+from backend.tests.test_field_evidence import confirm as found_defective, inspect
 from backend.tests.test_line_answers_2026_12_22 import notices, outputs, receiver, sender, vote  # noqa: F401  (fixture)
 from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
     check, infer, line_key, must, own_pass, recorded,
@@ -256,4 +257,12 @@ def test_a_pass_that_left_waits_for_nobody_in_the_count(sender):  # noqa: F811
     answer = infer("part").raise_for_status().json()
     record = recorded(project, answer)
     must((record["verdict"], record["answerState"]) == ("합격", "confirmed"), record["verdict"])
-    as_defined(project, record)
+    caught = as_defined(project, record)["caught"]
+    # Found defects count only as far as no earlier part waits. So a defect caught on a later part shows whether the count
+    # still takes the part that left for one that waits.
+    with decision_records.connection(store.v2_dir(project)) as db:
+        later = inspect(db, dict(record["fieldAssignment"]["config"], percent=100), "later", group="later", score=.9)
+        must(later["fieldAssignment"]["stream"] == "audit" and not later["fieldAssignment"]["wouldPass"])
+        found_defective(db, later, "NG")
+    counted = as_defined(project, record)
+    check((counted["caught"], counted.get("waitingForReview")) == (caught + 1, None), counted)
