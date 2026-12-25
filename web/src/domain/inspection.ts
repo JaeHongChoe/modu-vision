@@ -176,12 +176,21 @@ export function watchPeriods(
 
 /**
  * 첫 판정이 필요한 재검 수. 두 번째 사람의 확인만 남은 합격은 재검으로 세지만 여기서 다시 판정하지 않는다.
+ * 다른 사람의 불합격으로 보류한 합격도 같다: 그 사람만 끝낼 수 있다.
  * 한 사람이 할 일의 길이일 뿐 '재검' 건수가 아니다. 화면의 재검 건수는 언제나 reviewCount다. 사진을 판정하는
  * 검사자에게는 서버가 나눈 수를 보내지 않으므로 둘이 같다.
  */
 export const openReviewCount = (
-  run: Pick<InspectionRun, 'reviewCount' | 'unconfirmedPassCount'>,
-): number => run.reviewCount - (run.unconfirmedPassCount ?? 0);
+  run: Pick<InspectionRun, 'reviewCount' | 'unconfirmedPassCount' | 'othersRejectCount'>,
+): number => run.reviewCount - (run.unconfirmedPassCount ?? 0) - (run.othersRejectCount ?? 0);
+
+/** 결과를 지금 저장할 수 없어 기다리는 검사인가. 일시 정지·중지하는 중이면 그 상태를 말한다. */
+export const waitsToStore = (run: Pick<InspectionRun, 'state' | 'waitsForFile'>): boolean =>
+  run.state === 'running' && Boolean(run.waitsForFile);
+
+/** 검사의 상태를 한 마디로 (오늘, 검사 목록, 운영 현황) */
+export const runStateText = (run: Pick<InspectionRun, 'state' | 'waitsForFile'>): string =>
+  waitsToStore(run) ? M.waitingState : M.state[run.state];
 
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
@@ -200,8 +209,10 @@ export function reviewQueue(runs: readonly InspectionRun[]) {
     first,
     runs: open.length,
     total: open.reduce((n, r) => n + r.reviewCount, 0),
-    /** total 가운데 두 번째 사람의 확인만 남은 합격 (판정하는 검사자에게는 알리지 않으므로 0) */
+    /** total 가운데 다른 사람만 끝낼 수 있는 합격: 두 번째 사람의 확인(판정하는 검사자에게는 알리지 않는다)이나 불합격을 판정한 사람의 판정이 남았다 */
     waiting: open.reduce((n, r) => n + r.reviewCount - openReviewCount(r), 0),
+    /** waiting 가운데 같은 사진을 불합격으로 판정한 사람의 판정을 기다리는 합격 */
+    others: open.reduce((n, r) => n + (r.othersRejectCount ?? 0), 0) || undefined,
     trialCount: open.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
   };
 }
@@ -217,6 +228,7 @@ export type RunHeadline =
   | 'stopping'
   | 'done'
   | 'secondCheck'
+  | 'heldReject'
   | 'attention'
   | 'aborted'
   | 'abortedAttention'
@@ -247,7 +259,8 @@ export function runHeadline(run: InspectionRun): RunHeadline {
       return openReviewCount(run) > 0 ? 'abortedAttention' : 'aborted';
     default:
       if (openReviewCount(run) > 0 || run.processed < run.total) return 'attention';
-      return secondCheckAttention(run) ? 'secondCheck' : 'done';
+      if (secondCheckAttention(run)) return 'secondCheck';
+      return run.othersRejectCount ? 'heldReject' : 'done';
   }
 }
 
@@ -268,12 +281,16 @@ export const unadmittedCount = (run: InspectionRun) =>
 /** 처리 중·중단·중지 여부와 재검 대기 수에 포함되지 않는 사진을 한 장씩 확인 중에도 알린다. */
 export function reviewRunStatus(run: InspectionRun) {
   if (isActiveRun(run.state)) {
-    const status = run.watch && run.state === 'running' ? M.runTitle.watching : M.state[run.state];
+    const status = waitsToStore(run)
+      ? M.waitingState
+      : run.watch && run.state === 'running'
+        ? M.runTitle.watching
+        : M.state[run.state];
     return {
       warning: false,
       // 진행 수와 재검 목록은 받는 시점이 다르다. 접수 장수만 함께 표시한다.
       text:
-        !run.watch && run.state === 'running' && run.total > 0
+        !run.watch && run.state === 'running' && run.total > 0 && !waitsToStore(run)
           ? stoppedRun.running(run.total)
           : status,
     };
@@ -316,9 +333,12 @@ export function reviewReason({
   return M.reasonUnknown;
 }
 
-/** 행이 재검 대기인가 (사람이 아직 확정하지 않았다) */
+/** 행이 이 사람의 재검 대기인가: 사람이 아직 확정하지 않았거나, 이 사람의 불합격이 다른 사람의 합격을 보류하고 있다. */
 export const isPending = (row: InspectionRow): boolean =>
-  !row.handled && (row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null));
+  !row.handled &&
+  (row.needsReview === true ||
+    row.rejectIsOwn === true ||
+    (row.verdict === 'REVIEW' && row.decision === null));
 
 /** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
 export const availableReview = (

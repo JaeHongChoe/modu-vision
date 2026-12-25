@@ -9,7 +9,7 @@ import {
   registrationHelps,
 } from '../../domain/denseReading';
 import { region } from '../../messages.region';
-import { markerWait, reviewQueue } from '../../domain/inspection';
+import { markerWait, reviewQueue, runStateText, waitsToStore } from '../../domain/inspection';
 import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
 import { useLineQueue } from '../inspection/useLineQueue';
@@ -1006,7 +1006,7 @@ function Todo({
     runs.isSuccess ? runs.data : [],
     removed.isSuccess ? removed.data : [],
   );
-  const { total, waiting, trialCount, first, runs: openCount } = reviewQueue(open);
+  const { total, waiting, others, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
   const line = useLineQueue(project);
   const linePending = line.enabled && line.query.isPending;
@@ -1078,7 +1078,9 @@ function Todo({
               {M.todo.reviewRuns(openCount)}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
-            {waiting > 0 && <p className="small">{M.todo.parts(total - waiting, waiting)}</p>}
+            {waiting > 0 && (
+              <p className="small">{M.todo.parts(total - waiting, waiting, others)}</p>
+            )}
             {unknownReviews && <p className="small">{M.todo.knownOnly}</p>}
             {!inspect && <p className="small muted">{M.todo.readOnly}</p>}
             {trialCount > 0 && (
@@ -1638,8 +1640,16 @@ function Inputs({
               <li key={r.id}>
                 <span className="op-list-main">
                   <b>{label}</b>
-                  <Pill tone={interrupted ? 'bad' : r.state === 'running' ? 'ok' : 'warn'}>
-                    {M.inputs.watchState[r.state] ?? r.state}
+                  <Pill
+                    tone={
+                      interrupted
+                        ? 'bad'
+                        : r.state === 'running' && !waitsToStore(r)
+                          ? 'ok'
+                          : 'warn'
+                    }
+                  >
+                    {waitsToStore(r) ? runStateText(r) : (M.inputs.watchState[r.state] ?? r.state)}
                   </Pill>
                   {r.modelId !== activeId && <Pill tone="warn">{M.inputs.otherModel}</Pill>}
                 </span>

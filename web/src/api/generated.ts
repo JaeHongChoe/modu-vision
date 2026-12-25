@@ -2025,6 +2025,7 @@ export type InspectionPhoto = {
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   settledPassAsks?: boolean;
+  rejectIsOwn?: boolean;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
@@ -2111,6 +2112,7 @@ export type InspectionStatus = {
   modelInputReviewCount?: number;
   reviewCount: number;
   unconfirmedPassCount?: number | null;
+  othersRejectCount?: number | null;
   decisionVersion?: number;
   handledCount?: number;
   secondCheckVersion?: number | null;
@@ -2133,6 +2135,7 @@ export type InspectionStatus = {
   duplicateFrames?: DuplicateFrames | null;
   replacedPhotos?: ReplacedPhotos | null;
   waitsForFile?: InspectionWaits | null;
+  displacedRejectCount?: number | null;
   displacedRejects?: Array<DisplacedPhoto> | null;
   pace?: InspectionPace | null;
   archivedAt?: string | null;
@@ -5062,7 +5065,7 @@ export type UnlinkedReject = {
   run: string | null;
   photoId: number | null;
   name: string | null;
-  why: "picture" | "record" | "line";
+  why: "picture" | "record" | "line" | "moved";
   at: string;
   openable: boolean;
 };

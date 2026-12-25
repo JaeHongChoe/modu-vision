@@ -41,6 +41,8 @@ import {
   runSource,
   reviewRank,
   runHeadline,
+  openReviewCount,
+  runStateText,
   sortForReview,
   suspicion,
   rankedForReview,
@@ -1182,4 +1184,30 @@ it('두 번째 의견은 어떤 조건에서 낸 것인지 함께 적는다', ()
   const unknown = secondCheckText('agreed', 'unknown');
   expect(unknown).toContain('기록 없음');
   expect(unknown).not.toMatch(/표시하지 않음|표시했거나/);
+});
+
+describe('기다리는 검사와 다른 사람의 불합격으로 보류한 합격', () => {
+  const waitsForFile = { since: '2026-12-26T03:00:00Z', reason: 'locked' as const, message: '' };
+
+  it('검사 중일 때만 저장 대기라고 말한다', () => {
+    expect(runStateText(run({ state: 'running', waitsForFile }))).toBe('저장 대기');
+    expect(runStateText(run({ state: 'running' }))).toBe('검사 중');
+    expect(runStateText(run({ state: 'stopping', waitsForFile }))).toBe('중지하는 중');
+    expect(runStateText(run({ state: 'paused', waitsForFile }))).toBe('일시 정지');
+    expect(reviewRunStatus(run({ state: 'running', waitsForFile }))?.text).toBe('저장 대기');
+  });
+
+  it('불합격을 판정한 사람에게만 다시 묻고, 모두에게 재검으로 센다', () => {
+    const others = run({ reviewCount: 3, othersRejectCount: 1 });
+    expect([openReviewCount(others), attentionCount(others)]).toEqual([2, 3]);
+    expect(reviewQueue([others])).toMatchObject({ total: 3, waiting: 1, others: 1 });
+    expect(runHeadline(run({ reviewCount: 1, othersRejectCount: 1 }))).toBe('heldReject');
+    expect(runHeadline(run({ reviewCount: 1 }))).toBe('attention');
+    const held = row(1, { verdict: 'REVIEW', decision: 'REVIEW', recordedVerdict: 'OK' });
+    expect(isPending(held)).toBe(false);
+    expect([isPending, canDecide].map((ask) => ask({ ...held, rejectIsOwn: true }))).toEqual([
+      true,
+      true,
+    ]);
+  });
 });

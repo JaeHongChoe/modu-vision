@@ -71,6 +71,8 @@ export interface InspectionRun {
   waitsForFile?: InspectionStatus['waitsForFile'];
   /** 사람이 불합격으로 판정한 사진의 번호에 이제 다른 사진이 있다 (검사 하나를 읽을 때만) */
   displacedRejects?: InspectionStatus['displacedRejects'];
+  /** 그 사진의 전체 장수 (목록은 최근 것만 담는다) */
+  displacedRejectCount?: InspectionStatus['displacedRejectCount'];
   id: string;
   modelId: string;
   /** 검사 내용에 함께 저장한 이름. 목록의 현재 이름과 다를 수 있다. */
@@ -88,6 +90,8 @@ export interface InspectionRun {
   reviewCount: number;
   /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
+  /** reviewCount 가운데 합격으로 판정했지만 다른 사람이 같은 사진에 준 불합격으로 보류한 사진. 그 사람만 끝낼 수 있다. */
+  othersRejectCount?: number | null;
   /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
   handledCount?: number;
   /** 합계가 그대로여도 다른 사람이 확인하거나 처리 완료로 닫은 기록이 있으면 달라지는 검사별 변경 번호 */
@@ -291,6 +295,8 @@ export interface InspectionRow extends AnomalyThresholds {
   secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
   /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
   settledPassAsks?: boolean;
+  /** 다른 사람의 합격을 이 사람이 같은 사진에 준 불합격이 보류하고 있다. 이 사람이 다시 판정해야 끝난다. */
+  rejectIsOwn?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;
   /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */

@@ -625,8 +625,8 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             with store.transaction(project) as fresh:
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
                 # confirm it any more once the photos are gone.
-                summary = inspection.status(root, check_state=fresh)
-                for field in ("secondChecks", "unconfirmedPassCount"):   # no check is left to do
+                summary = inspection.status(root, check_state=fresh, held_passes=carried.held_passes(project, fresh, jid))
+                for field in ("secondChecks", "unconfirmedPassCount", "othersRejectCount"):   # no check is left to do
                     summary.pop(field, None)
                 fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
                 append_audit(fresh, row)

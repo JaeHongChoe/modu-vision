@@ -177,17 +177,20 @@ def summarize(project, actor=None):
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
     required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    runs, names = [], {}
+    from . import carried
+
+    runs, names, passes = [], {}, carried.held_passes(project, state)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
             continue
         try:
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
-                                    check_state=state)
+                                    check_state=state, held_passes=passes, reader=(actor or {}).get("username", "process-token"))
             # ``reviewCount`` is the photos that are a re-check now, for every reader and like every other page. The part
-            # of it that only waits for a second person decides here which inspection is opened first and is not told.
-            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0)
+            # of it that only waits for a second person, or for the author of a reject who is somebody else, decides here
+            # which inspection is opened first and is not told.
+            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0) - run.pop("othersRejectCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:

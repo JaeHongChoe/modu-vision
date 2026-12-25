@@ -31,7 +31,7 @@ before it has been corrected.
 """
 import asyncio
 from collections import deque
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -42,6 +42,8 @@ import re
 import sqlite3
 import threading
 import time
+
+from PIL import Image
 
 from . import approval_revision, decision_records, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
@@ -360,9 +362,9 @@ def keep_words(db, run, state, deleted_at):
     _write_words(db, run, words_of(db, run, state, deleted_at))
 
 
-def words_of(db, run, state, deleted_at, only=None):
+def words_of(db, run, state, deleted_at, only=None, unnamed=None):
     """The rows of ``deleted_words`` for one deleted inspection, read from the ledger, which is what stays. ``only``: of
-    this photo alone (``displace``).
+    this photo alone (``displace``), whose picture is called ``unnamed`` where nothing has its identity.
 
     What cannot be read takes no reject away. A record speaks for its photo only when every entry of its history can be
     read (``opinions.whole``) and, where the index or the record knows a reject, that reject is among what it says. Of any
@@ -370,10 +372,10 @@ def words_of(db, run, state, deleted_at, only=None):
     this again (``_words_that_differ``) when the index has forgotten the inspection. No good counts either of a record that
     the ledger itself does not let stand (``decision_records.unsupported``), as in ``deleted_reject``."""
     known = {pid: (pixels, bool(rejected)) for pid, pixels, rejected in db.execute(
-        """select pid,pixels,decision='NG' from mes.photo_decisions p where run=?1 and sorting=0 and pixels is not null
+        """select pid,coalesce(pixels,?4),decision='NG' from mes.photo_decisions p where run=?1 and sorting=0 and coalesce(pixels,?4) is not null
            and (?3 is null or pid=?3)
            and (decision='NG' or decision<>?2 and exists(select 1 from mes.photo_disputes x where x.run=p.run and x.pid=p.pid))""",
-        (run, HELD_WORD, only))}
+        (run, HELD_WORD, only, unnamed))}
     kept = {}
     for row in db.execute("select run,pid,pixels,person,opinion,at from mes.deleted_words where run=?", (run,)):
         kept.setdefault(row[1], []).append(tuple(row))
@@ -384,7 +386,7 @@ def words_of(db, run, state, deleted_at, only=None):
         if record is None or key is None or key[0] != run:
             continue
         pid, there = key[1], known.get(key[1], (None, False))
-        pixels = record.get("pixels") if isinstance(record.get("pixels"), str) and record["pixels"] else there[0]
+        pixels = record.get("pixels") if isinstance(record.get("pixels"), str) and record["pixels"] else there[0] or unnamed
         if pixels is None:
             continue
         whole = opinions.whole(record)
@@ -418,7 +420,38 @@ def words_of(db, run, state, deleted_at, only=None):
 def _moved(run, pid, pixels):
     """The key in ``deleted_words`` of what was said about a picture under a photo number that has another one now. It is the
     name of no inspection, so whatever becomes of that one, its deletion too, takes nothing of it away."""
-    return f"{run}#{pid}#{pixels[:16]}"
+    return f"{run}#{pid}#{pixels.removeprefix(BYTES)[:16]}"
+
+
+BYTES = "sha256:"   # before the digest of a file: the only name of a picture whose identity nothing kept
+
+
+def _by_bytes(root, pid, record, now):
+    """Where nothing has the identity of the picture this record is about: its name by the digest of its file, when the
+    inspection holds another picture under this number (``now``) and its file is the very one that was judged. (One that
+    somebody exchanged afterwards says nothing.) Else None."""
+    from . import pass_stops
+
+    judged, path = record.get("photoHash"), root / str(pid)
+    if now is None or not isinstance(judged, str) or not judged or _digest(path) in (None, judged):
+        return None
+    try:
+        return BYTES + judged if pass_stops.picture(path) == now else None
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None   # it cannot be opened: nothing says that it is another picture
+
+
+def linked(db, data, pixels):
+    """The picture of this file has its identity now: what people said about it while only its bytes were known
+    (``displace``) is a word on this picture from here on, and nothing is unlinked about it any more."""
+    if not data or not pixels or not db.execute(
+            "select 1 from mes.deleted_words where pixels>=? and pixels<? limit 1", (BYTES, BYTES[:-1] + ";")).fetchone():
+        return
+    known = BYTES + hashlib.sha256(data).hexdigest()
+    keys = [row[0] for row in db.execute("select distinct run from mes.deleted_words where pixels=?", (known,))]
+    db.executemany("delete from mes.unlinked_words where id=?", [(key,) for key in keys])
+    if keys:
+        db.execute("update mes.deleted_words set pixels=? where pixels=?", (pixels, known))
 
 
 def displace(db, root, pid, state, *, strange=False):
@@ -433,13 +466,21 @@ def displace(db, root, pid, state, *, strange=False):
     record = record_recovery.readable(body) or {}
     now = (inspection_evidence.read(db, pid) or {}).get("pixels")
     before = {pixels for pixels in (index[0], record.get("pixels")) if isinstance(pixels, str) and pixels}
-    if not strange and (now is None or not before - {now} or record.get("photoHash") and record["photoHash"] == _digest(root / str(pid))):
+    unnamed = None
+    if not before:
+        unnamed = BYTES + record["photoHash"] if strange else _by_bytes(root, pid, record, now)
+    if not strange and not unnamed and (now is None or not before - {now} or record.get("photoHash") and record["photoHash"] == _digest(root / str(pid))):
         return False   # (Where the bytes are the ones that were judged, the identity that differs is damage.)
-    rows = words_of(db, run, state() if callable(state) else state, record_recovery.now(), only=pid)
+    rows = words_of(db, run, state() if callable(state) else state, record_recovery.now(), only=pid, unnamed=unnamed)
     name = next((name for name in (record.get("name"), index[1]) if isinstance(name, str)), None)
     for pixels in {row[2] for row in rows if strange or row[2] != now}:
         key = _moved(run, pid, pixels)
         record_recovery.keep_displaced(db, key, at, body, name)
+        if pixels == unnamed:
+            if db.execute("select 1 from mes.deleted_words where run=?", (key,)).fetchone():
+                continue   # it was kept before, and its picture can have its identity by now (``linked``)
+            if any(row[2] == pixels and row[4] == "NG" for row in rows):
+                record_recovery.unlink(db, key, run, pid, name, "moved")
         known = {tuple(row) for row in db.execute("select person,opinion,at from mes.deleted_words where run=?", (key,))}
         db.executemany("insert into mes.deleted_words values(?,?,?,?,?,?)",
                        [(key, *row[1:]) for row in rows if row[2] == pixels and row[3:] not in known])
@@ -458,19 +499,26 @@ def _displaced(db, root):
     """The photos of an inspection that is read again whose record or index row can be of another picture (``displace``)."""
     if not db.execute("select 1 from main.sqlite_master where name='evidence'").fetchone():
         return []
-    known = [(pid, pixels) for pid, pixels in db.execute(
-        "select pid,pixels from mes.photo_decisions where run=? and pid>0 and pixels is not null", (root.name,))]
-    for identifier, pixels in db.execute("""select id,json_extract(body,'$.pixels') from mes.decisions where id>=? and id<?
+    known, unnamed = [(pid, pixels) for pid, pixels in db.execute(
+        "select pid,pixels from mes.photo_decisions where run=? and pid>0 and pixels is not null", (root.name,))], []
+    for identifier, pixels, judged, verdict in db.execute("""select id,json_extract(body,'$.pixels'),json_extract(body,'$.photoHash'),
+            json_extract(body,'$.verdict') from mes.decisions where id>=? and id<?
             and case when json_valid(body) then json_array_length(body,'$.overrideHistory')>0
                 or json_array_length(body,'$.regionHistory')>0 or json_extract(body,'$.humanVerdict')='NG' end""",
                                          record_recovery.keys(root.name)):
-        if pixels is not None and (key := record_recovery.photo_key(identifier, root.parent)):
+        if (key := record_recovery.photo_key(identifier, root.parent)) is None:
+            continue
+        if pixels is not None:
             known.append((key[1], pixels))
+        elif verdict != verdicts.LABEL["OK"]:   # (of a pass there is no word to lose, and its file need not be read)
+            unnamed.append((key[1], dict(photoHash=judged)))
     now = {}
     for pid, pixels in known:
         if pid not in now:
             now[pid] = (inspection_evidence.read(db, pid) or {}).get("pixels")
-    return sorted({pid for pid, pixels in known if now[pid] is not None and now[pid] != pixels})
+    return sorted({pid for pid, pixels in known if now[pid] is not None and now[pid] != pixels}
+                  | {pid for pid, record in unnamed if pid not in now and _by_bytes(
+                      root, pid, record, (inspection_evidence.read(db, pid) or {}).get("pixels"))})
 
 
 def displaced_rejects(project, run=None):
@@ -486,7 +534,8 @@ def displaced_rejects(project, run=None):
         if not db.execute("select 1 from mes.sqlite_master where name='deleted_words'").fetchone():
             return None
         rows = db.execute("""select run,pid,pixels,max(at) from mes.deleted_words where instr(run,'#')>0 and run>=? and run<?
-                             and opinion='NG' group by run,pid,pixels order by 4 desc,1""", (first, last)).fetchall()
+                             and opinion='NG' and pixels not like ? group by run,pid,pixels order by 4 desc,1""",
+                          (first, last, BYTES + "%")).fetchall()   # (Those are ``unlinked_rejects``.)
         if not rows:
             return None
         state = store.metadata(project)[0]
@@ -583,10 +632,15 @@ def deleted_reject(db, pixels, deleted, state):
     """Does a person's reject of this very picture, given in an inspection that was deleted or under a photo number that has
     another picture now (``displace``), still stand? It does until that person says something else of the picture later, in
     an inspection or on a line record; nobody else's word ends it. Where they reject it again, that reject is asked instead."""
+    return bool(rejecters(db, pixels, deleted, state))
+
+
+def rejecters(db, pixels, deleted, state):
+    """The people whose rejects these are (``deleted_reject``); None among them: one that has no name any more."""
     kept = [row for row in db.execute("select run,person,opinion,at from mes.deleted_words where pixels=?", (pixels,))
             if row[0] in deleted or "#" in row[0]] if pixels else []
     if not any(row[2] == "NG" for row in kept):
-        return False
+        return set()
     words = [(person, opinion, _when(at), True) for _, person, opinion, at in kept]
     for run, body in db.execute("""select p.run,d.body from mes.photo_decisions p join mes.decisions d on d.id=p.run||'-'||p.pid
                                    where p.pixels=? and p.trial=0 and p.sorting=0""", (pixels,)):
@@ -599,9 +653,35 @@ def deleted_reject(db, pixels, deleted, state):
         except (KeyError, TypeError, ValueError, AttributeError):
             continue   # neither does a record nobody can interpret, or a word without its time
     words += _said_on_the_line(db, pixels, state or {})
-    return any(opinion == "NG" and gone and not any(
-        person is not None and person == other and at and later and later > at for other, _, later, _ in words)
-        for person, opinion, at, gone in words)
+    return {person for person, opinion, at, gone in words if opinion == "NG" and gone and not any(
+        person is not None and person == other and at and later and later > at for other, _, later, _ in words)}
+
+
+def held_passes(project, state, run=None, *, ledger=None):
+    """``{inspection: {photo: people}}``: the photos that a person passed and that are a re-check all the same, because a
+    reject stands whose inspection was deleted or whose photo number has another picture now (``deleted_reject``). Only its
+    author ends it, so such a photo waits for them (``rejecters``) in every count and list. ``run``: of this one alone.
+    ``ledger``: a connection that has the ledger attached, inside a change."""
+    from . import inspection
+
+    directory = store.v2_dir(project)
+    if ledger is None and not (directory / decision_records.FILE).is_file():
+        return {}
+    with nullcontext(ledger) if ledger else decision_records.preview_connection(directory) as db:   # a page waits for nobody who writes, and makes no table
+        if not db.execute("select 1 from mes.sqlite_master where name='deleted_words'").fetchone():
+            return {}
+        rows = db.execute("""select distinct p.run,p.pid,p.pixels from mes.deleted_words w join mes.photo_decisions p on p.pixels=w.pixels
+                             where w.opinion='NG' and p.decision='OK' and p.trial=0 and p.sorting=0 and (?1 is null or p.run=?1)""",
+                          (run,)).fetchall()
+        deleted, people, found = inspection.deleted_run_ids(state or {}), {}, {}
+        for run, pid, pixels in rows:
+            if run in deleted:
+                continue
+            if pixels not in people:
+                people[pixels] = rejecters(db, pixels, deleted, state)
+            if people[pixels]:
+                found.setdefault(run, {})[pid] = people[pixels]
+        return found
 
 
 def standing(db, pixels, name, *, trial, sorting, fingerprint=None, own=None, deleted=(), exclude=None, state=None,

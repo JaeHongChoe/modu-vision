@@ -318,8 +318,9 @@ class UnlinkedReject(BaseModel):
     """검사 번호. 라인 기록이면 없다."""
     photoId: int | None
     name: str | None
-    why: Literal["picture", "record", "line"]
-    """picture: 사진을 확인할 수 없음, record: 사진의 결정 기록을 읽을 수 없음, line: 라인 기록을 읽을 수 없음."""
+    why: Literal["picture", "record", "line", "moved"]
+    """picture: 사진을 확인할 수 없음, record: 사진의 결정 기록을 읽을 수 없음, line: 라인 기록을 읽을 수 없음,
+    moved: 이 번호에 다른 사진이 있고 불합격으로 판정한 사진은 파일 내용으로만 알 수 있음 (carried.displace)."""
     at: str
     openable: bool
     """검사 결과를 열어 사진을 다시 판정할 수 있다."""

@@ -1042,6 +1042,7 @@ def work(request, project, root):
                         result.update(verdict="REVIEW", reason=model_binding.REASON, heldModelGood=False)
                     # What the people who decided this photo say now, read with the commit it leads to. A pass that
                     # still waits for its second person is no decision to repeat yet (``state``, as on the line).
+                    carried.linked(db, data, (details or {}).get("pixels"))
                     word = carried.standing(db, (details or {}).get("pixels"), row["name"],
                                             fingerprint=(details or {}).get("fingerprint"), exclude=(root.name, row["id"]),
                                             deleted=deleted_run_ids(current_state), state=current_state,
@@ -1726,7 +1727,7 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
         if action == "resume":
             launch(request, project, root)
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                                     tell_waiting=getattr(request.state, "tell_waiting", True)), display_names.display_zone(request))
+                                     tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request)), display_names.display_zone(request))
 
 
 def context(request, jid):
@@ -1960,7 +1961,16 @@ def watch_changes(db, latest_policy):
     return changes[::-1]
 
 
-def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True):
+def _waiting_passes(buckets, number):
+    """The counts of an inspection (``inspection_counts.read``) with so many of its passes counted as waiting."""
+    for entry in buckets:
+        if (entry["bucket"], entry["pending"]) == ("OK", 0):
+            entry["n"] -= number
+    return [entry for entry in [*buckets, dict(bucket="REVIEW", pending=1, n=number)] if entry["n"] > 0]
+
+
+def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None):
+    """``reader``: who asks (``actor``). ``held_passes``: ``carried.held_passes`` of the project, where many inspections are asked."""
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
     state = registered_job(project, root.name)["state"] if project else ledger().get(root.name).state
@@ -2030,12 +2040,18 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 recipe["secondChecks"] = checks
             if recipe["mode"] != "sorting" and (waiting := review_claims.unconfirmed_passes(db, check_state, root.name)):
                 # A pass that waits for its second person is counted as waiting, never as a pass.
-                unconfirmed = len(waiting)
-                for entry in buckets:
-                    if (entry["bucket"], entry["pending"]) == ("OK", 0):
-                        entry["n"] -= unconfirmed
-                buckets.append(dict(bucket="REVIEW", pending=1, n=unconfirmed))
-                buckets = [entry for entry in buckets if entry["n"] > 0]
+                buckets = _waiting_passes(buckets, len(waiting))
+        if recipe["mode"] != "sorting" and (project or held_passes):
+            # So is one that waits for the author of a reject (``carried.held_passes``).
+            stopped = (carried.held_passes(project, check_state or store.metadata(project)[0], root.name)
+                       if held_passes is None else held_passes).get(root.name) or {}
+            stopped = {pid: stopped[pid] for pid, in db.execute(
+                """select id from status_items where processed=1 and pending=0 and bucket=json_quote('OK')
+                   and id in (select value from json_each(?))""", (json.dumps(list(stopped)),)) if pid not in waiting}
+            if stopped:
+                buckets = _waiting_passes(buckets, len(stopped))
+                if others := sum(reader not in people for people in stopped.values()):
+                    recipe["othersRejectCount"] = others
         if recipe["createdAt"] and recipe["folder"] is None:
             recipe["uploadedCount"] = total
         paused = False
@@ -2127,7 +2143,7 @@ def list_inspections(project_id: str, request: Request,
         state, _ = photo_pages.metadata(db)
     archives = state.get("archivedInspections", {})
     zone = display_names.display_zone(request)
-    items = []
+    items, held = [], None
     remaining = offset
     with ledger()._connect() as jobs:
         for jid, initial in jobs.execute(
@@ -2173,7 +2189,9 @@ def list_inspections(project_id: str, request: Request,
                     if not re.fullmatch("[a-f0-9]{32}", jid):
                         raise not_found("검사 작업")
                     launch(request, project, root)
-                    summary = status(root, project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
+                    held = carried.held_passes(project, state) if held is None else held
+                    summary = status(root, project=project, check_state=state, reader=actor(request), held_passes=held,
+                                     tell_waiting=getattr(request.state, "tell_waiting", True))
             except ApiV2Error:
                 if store.run_file(root):
                     raise
@@ -2204,9 +2222,10 @@ def list_inspections(project_id: str, request: Request,
 def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
     project = routes._project(request)
-    summary = status(context(request, jid), project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
+    summary = status(context(request, jid), project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request))
     summary["secondCheckVersion"] = review_claims.inspection_check_version(state, jid)
     if displaced := carried.displaced_rejects(project, jid):
+        summary["displacedRejectCount"] = displaced["count"]
         summary["displacedRejects"] = [{key: item[key] for key in ("photoId", "name", "at")} for item in displaced["items"]]
     claims = getattr(request.state, "inspection_claims", None)
     if claims is not None:
@@ -2231,7 +2250,7 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
         elif state == "running":
             transition(jid, "stop")
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
-                                     tell_waiting=getattr(request.state, "tell_waiting", True)), display_names.display_zone(request))
+                                     tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request)), display_names.display_zone(request))
 
 
 def attach_undo_records(db, request, items):
@@ -2389,7 +2408,7 @@ def handout_stops(db, stops, spec, jid, rows, waiting):
 SAID = ("decision", "verdict")   # the words of a photo: a person's counts before the model's
 
 
-def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
+def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False, reader=None):
     """Give each photo that is shown the verdict of now (``pass_stops``). A pass that was returned to a person, waits
     for its second person or is held by something since is re-check with the reason; what was said at the time goes to
     ``recordedVerdict``.
@@ -2398,7 +2417,7 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
     ``attach_second_checks``): only a pass waits, so the sign that a first opinion waits says what it was. Everything else
     is the same for every reader: the verdict of now, and that a photo nobody is asked about had been a pass.
     ``asked_for``: the list of what waits for a second person was asked for; its photos keep that sign.
-    ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change)."""
+    ``ledger``: a connection with the decision ledger attached (``db`` itself inside a change). ``reader``: who asks."""
     hidden = {item["id"] for item in items if item.pop("opinionHidden", False)}
     for item in items:
         if item["id"] not in hidden:
@@ -2437,6 +2456,12 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False):
             pass_stops.put(item, stop, SAID).update(
                 {pass_stops.FIELD: stop}, reasonCode=stop["code"], reasonMessage=stop["message"],
                 **({"settledPassAsks": True} if stop["code"] == pass_stops.UNMATCHED and item.get("decision") else {}))
+    if any(stop["code"] == verdicts.DELETED_REJECT for stop in found.values()):
+        # Only the author of the reject ends it: they are asked again, and everybody else is told so (``handoutStop``).
+        held = carried.held_passes(project, store.metadata(project)[0], jid, ledger=ledger).get(jid, {})
+        for item in asked:
+            if reader in held.get(item["id"], ()):
+                item["rejectIsOwn"] = True
 
 
 def stopped_passes(db, project, jid, spec, pids, ledger=None):
@@ -2476,7 +2501,7 @@ def inspection_results(
         attach_region_answers(db, request, items)
         attach_second_checks(db, request, jid, items)
         attach_undo_records(db, request, items)
-        current_verdicts(db, routes._project(request), jid, items, asked_for=awaitingSecond)
+        current_verdicts(db, routes._project(request), jid, items, asked_for=awaitingSecond, reader=actor(request))
         return items
 
     with connection(root) as db:
@@ -2559,7 +2584,8 @@ def inspection_results(
             if spec["mode"] != "sorting":
                 # A pass that waits for its second person is listed as waiting, never as a pass, for every reader.
                 check_state = getattr(request.state, "inspection_check_state", None) or {}
-                hidden = review_claims.unconfirmed_passes(db, check_state, jid)
+                hidden = review_claims.unconfirmed_passes(db, check_state, jid) | set(
+                    carried.held_passes(routes._project(request), check_state, jid).get(jid, ()))
                 if hidden:
                     clause = "id IN (SELECT value FROM json_each(?))"
                     condition = f"({condition} OR {clause})" if verdict == "REVIEW" else f"({condition}) AND NOT ({clause})"
@@ -2997,7 +3023,7 @@ def shown_photo(db, project, request, root, project_id, pid):
     attach_region_answers(db, request, [result])
     attach_second_checks(db, request, root.name, [result])
     attach_undo_records(db, request, [result])
-    current_verdicts(db, project, root.name, [result], ledger=db)
+    current_verdicts(db, project, root.name, [result], ledger=db, reader=actor(request))
     return result
 
 
@@ -3189,7 +3215,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         attach_region_answers(db, request, [result])
         attach_second_checks(db, request, jid, [result])
         attach_undo_records(db, request, [result])
-        current_verdicts(db, project, jid, [result], ledger=db)
+        current_verdicts(db, project, jid, [result], ledger=db, reader=actor(request))
         return result
 
 

@@ -104,6 +104,9 @@ class InspectionPhoto(BaseModel):
     # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
     # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.
     settledPassAsks: bool = False
+    # A person passed the photo, and a reject of the same picture that the person asking gave holds it (``carried.held_passes``):
+    # their own verdict ends it, and nobody else's does.
+    rejectIsOwn: bool = False
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
     # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.
@@ -212,6 +215,9 @@ class InspectionStatus(BaseModel):
     reviewCount: int
     # The second part of reviewCount alone. Absent when there is none, and for a reader who must not know it.
     unconfirmedPassCount: int | None = None
+    # The part of reviewCount that a person passed and that waits for the author of a reject of the same picture, where that
+    # is not the person asking. Absent when there is none.
+    othersRejectCount: int | None = None
     # Changes on every photo decision or undo, including confirmation of the machine verdict, and when a record
     # without a picture is closed as handled (which is no decision).
     decisionVersion: int = 0
@@ -242,7 +248,9 @@ class InspectionStatus(BaseModel):
     replacedPhotos: ReplacedPhotos | None = None
     # It cannot store its results for now and goes on by itself (``unstarted.wait``).
     waitsForFile: unstarted.InspectionWaits | None = None
-    # Photos a person rejected here whose number has another picture now (``carried.displace``). On the page of one inspection.
+    # Photos a person rejected here whose number has another picture now (``carried.displace``). On the page of one inspection:
+    # how many there are, and the newest of them (``carried.SHOWN``).
+    displacedRejectCount: int | None = None
     displacedRejects: list[DisplacedPhoto] | None = None
     # Active runs: photos per minute and the time for the photos still waiting (progress_estimate.py)
     pace: InspectionPace | None = None

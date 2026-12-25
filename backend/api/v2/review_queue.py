@@ -252,7 +252,7 @@ def _unreadable_photos(db):
     db.commit()  # the update opened a transaction, and the ledger cannot be detached inside one
 
 
-def _inspection_snapshot(db, *, second_checks, only_line=False):
+def _inspection_snapshot(db, *, second_checks, only_line=False, own_rejects=()):
     """Release the decision ledger before opening any run or yielding a partial page.
 
     Inspection commits update the run and ledger together. A reader holding a ledger
@@ -260,6 +260,7 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
     projection and the latest review event in SQLite's temporary store.
     Historical corrections without an explicit decision are not second checks.
     They may have no run reference, so exclude them before opening any run.
+    ``own_rejects``: passes that wait for the person asking (``carried.held_passes``).
     """
     if only_line:
         db.execute(f"""CREATE TEMP TABLE review_items AS
@@ -303,7 +304,8 @@ def _inspection_snapshot(db, *, second_checks, only_line=False):
         WHERE ({_LINE_WAITS})
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
-               OR whole IS NOT NULL))""", (second_checks, second_checks))
+               OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?))))""",
+               (second_checks, second_checks, json.dumps(list(own_rejects))))
     _unreadable_photos(db)
     db.execute("DETACH DATABASE mes")
 
@@ -357,6 +359,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         if not review_claims.answered(state.get("reviewResults", {}).get(item["id"]), kind):
             yield item
     run_names, specs = {}, {}
+    mine = {}   # the photos that somebody passed and that only the person asking can end: the reject that holds them is theirs
 
     def spec_of(run):
         """What an inspection was started with: None where it has no file any more, whose photos are shown all the same, and
@@ -397,7 +400,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 return
             if not db.execute("SELECT 1 FROM mes.decisions LIMIT 1").fetchone():
                 return
-            _inspection_snapshot(db, second_checks=review_claims.checking(state), only_line=only_line)
+            own_rejects = {f"{run}-{pid}" for run, photos in (carried.held_passes(project, state) if not only_line else {}).items()
+                           for pid, people in photos.items() if actor in people}
+            _inspection_snapshot(db, second_checks=review_claims.checking(state), only_line=only_line, own_rejects=own_rejects)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
                  opinion, body) in db.execute(
@@ -469,6 +474,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if spec.get("mode") == "sorting" and not d.get("sorting"):
                     decision_records.sorting_result(d)
+                if did in own_rejects:
+                    mine[run, pid] = did, fields
                 record = json.loads(whole) if whole else dict(d, runId=run, rowId=int(pid), **{decision_records.history_entries.LAST_ONLY: True})
                 if decision_records.unmatched(record, state):
                     # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
@@ -504,7 +511,11 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         fields["sorting"] = True
                     yield from second("inspection", did, event.get("actor"), value, revision, at=event.get("at"), **fields)
     def pending():
-        yield from inspections()
+        for item in inspections():
+            mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
+            yield item
+        for did, fields in mine.values():
+            yield row("inspection", did, **fields, reason=verdicts.DELETED_REJECT, reasonText=reason_message(verdicts.DELETED_REJECT))
         if only_line or only_inspection:
             return
         for pid,p in (state["photos"].items() if photos is None else photos):

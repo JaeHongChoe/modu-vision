@@ -215,8 +215,8 @@ def test_a_reject_given_on_the_older_folder_stands_when_the_newest_is_put_back(o
     never_passes(older, 160)
 
 
-def test_it_stands_too_when_the_newest_folder_had_judged_its_own_photo(older):  # noqa: F811
-    """No photo is judged again then: the comparison of the start writes over the row."""
+def newest_put_back(older, then=lambda: None):  # noqa: F811
+    """The same with number 2, whose own photo the newest folder had judged. ``then``: what else happens before the start."""
     older.live(admitted=False)
     keep, cam = older.plant.place / "keep", older.plant.place / "cam1"
 
@@ -233,7 +233,12 @@ def test_it_stands_too_when_the_newest_folder_had_judged_its_own_photo(older):  
     until(lambda: any(row[1] == "other.png" and row[2] for row in older.rows()), 40)
     assert older.rows()[1][:2] == (2, "other.png")
     rejected(older)
-    older.plant.restarted(lambda: (shutil.rmtree(older.root), shutil.copytree(keep, older.root)))
+    older.plant.restarted(lambda: (shutil.rmtree(older.root), shutil.copytree(keep, older.root), then()))
+
+
+def test_it_stands_too_when_the_newest_folder_had_judged_its_own_photo(older):  # noqa: F811
+    """No photo is judged again then: the comparison of the start writes over the row."""
+    newest_put_back(older)
     assert carried.idle(30)
     assert older.rows()[1][:2] == (2, "two.png")
     assert notice(older) == [(older.name, 2, "other.png")]
@@ -484,3 +489,58 @@ def test_a_skipped_photo_gets_no_number_that_the_record_knows(older, how):  # no
     until(lambda: any(row[1] == "three.png" and row[2] for row in older.rows()), 40)
     assert older.client.get(older.run).json()["state"] == "running" and older.root in inspection._workers
     assert older.client.get(older.run).json()["duplicateFrames"]["skipped"] == 3
+
+
+# ------------------------------------------------------------------ R364: a pass that somebody else gives leaves nobody without the question
+
+def at_home(older, client):  # noqa: F811
+    project, = [item for item in client.get("/api/v2/home").raise_for_status().json()["items"]
+                if older.part.base.endswith("/" + item["projectId"])]
+    return project["reviewCount"]
+
+
+def asked(older, client, run):  # noqa: F811
+    """What a person is told of an inspection: its summary on its page, in the list and on the first page, whether the photo is
+    in the list of what waits and in that of the passes, whether the page offers it to them, and whether it is in their list."""
+    base = older.part.base
+    page = client.get(run).raise_for_status().json()
+    listed, = [item for item in client.get(base + "/inspections").json()["items"] if item["id"] == run_id(run)]
+    assert {key: page.get(key) for key in ("counts", "reviewCount", "othersRejectCount")} == {
+        key: listed.get(key) for key in ("counts", "reviewCount", "othersRejectCount")}
+    waits, passed = (client.get(run + "/photos", params=dict(verdict=word, current=True)).json() for word in ("REVIEW", "OK"))
+    assert (waits["total"], passed["total"]) == (len(waits["items"]), len(passed["items"]))
+    row, = client.get(run + "/photos").json()["items"]
+    today = [item for item in client.get(base + "/review").raise_for_status().json()["items"] if item.get("run") == run_id(run)]
+    return dict(counts=page["counts"], waiting=page["reviewCount"], others=page.get("othersRejectCount"), home=at_home(older, client),
+                lists=(len(waits["items"]), len(passed["items"])), own=row.get("rejectIsOwn", False), today=len(today))
+
+
+@pytest.mark.parametrize("how", ("another picture", "deleted"))
+def test_a_held_pass_waits_for_the_author_of_the_reject(older, how):  # noqa: F811
+    member = second(older)
+    older.folder(completed=how == "deleted")
+    rejected(older, member)
+    if how == "deleted":
+        deleted(older.client, older.run)
+        assert carried.idle(30)
+    else:
+        another_picture(older)
+    before = at_home(older, older.client)
+    _, run = again(older, TWO)
+    answer(older.client, run, "OK").raise_for_status()
+    assert carried.idle(30) and said_of(older, run) == (REVIEW, "REVIEW")
+    manager, author = asked(older, older.client, run), asked(older, member, run)
+    for told in (manager, author):   # a re-check for everybody, and nobody reads a pass anywhere
+        assert (told["counts"], told["waiting"], told["lists"]) == ({"REVIEW": 1}, 1, (1, 0)), told
+    assert (manager["others"], manager["own"], manager["today"]) == (1, False, 0)
+    assert (author["others"], author["own"], author["today"]) == (None, True, 1)
+    row, = older.client.get(run + "/photos").json()["items"]
+    assert "불합격을 판정한 사람" in row["handoutStop"]["message"]   # by the role, and by no name
+    assert "member" not in row["handoutStop"]["message"]
+    assert manager["home"] == before + 1
+    answer(member, run, "OK").raise_for_status()
+    assert carried.idle(30) and said_of(older, run) == (PASS, "OK")
+    for client in (older.client, member):
+        told = asked(older, client, run)
+        assert (told["counts"], told["waiting"], told["others"], told["lists"], told["own"], told["today"]) == (
+            {"OK": 1}, 0, None, (0, 1), False, 0), told

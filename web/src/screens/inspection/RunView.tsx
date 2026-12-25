@@ -62,6 +62,7 @@ import {
   runSource,
   suspicionLevel,
   markerWait,
+  waitsToStore,
   unadmittedCount,
   unprocessedCount,
   type RowFilter,
@@ -187,6 +188,7 @@ function Run({
   const waits = active ? run.waitsForFile : null;
   const failedIntake = headline === 'failed' && emptyFolder;
   const unprocessed = unprocessedCount(run);
+  const waiting = active && waitsToStore(run);
   const displaced = run.displacedRejects ?? [];
   const lastRows = switches
     ? list.rows.filter((row) => period(row).number === lastPeriod)
@@ -233,15 +235,17 @@ function Run({
             unprocessed > 0
             ? M.runLead.abortedAttention(open, run.reviewCount)
             : SR.attentionAllProcessed(open, run.reviewCount)
-          : headline === 'aborted' && unprocessed === 0
-            ? run.processed === 0
-              ? SR.noneProcessed
-              : SR.allProcessed
-            : headline === 'needsReview'
-              ? runReviewLead(run, list.rows)
-              : headline === 'accepted'
-                ? M.runLead.running
-                : M.runLead[headline];
+          : headline === 'heldReject'
+            ? M.heldReject(run.othersRejectCount ?? 0)
+            : headline === 'aborted' && unprocessed === 0
+              ? run.processed === 0
+                ? SR.noneProcessed
+                : SR.allProcessed
+              : headline === 'needsReview'
+                ? runReviewLead(run, list.rows)
+                : headline === 'accepted'
+                  ? M.runLead.running
+                  : M.runLead[headline];
 
   // 한 장씩 확인 중에는 확정 단추가 첫 화면에 보이도록 다른 블록을 두지 않는다.
   if (review !== null) {
@@ -253,7 +257,7 @@ function Run({
         : shownRows;
     return (
       <section className="screen inspection">
-        <h1 className="sr">{M.runTitle[headline]}</h1>
+        <h1 className="sr">{M.runTitle[waiting ? 'waiting' : headline]}</h1>
         <ReviewMode
           project={project}
           run={run}
@@ -288,9 +292,7 @@ function Run({
         <p className="small muted">{runSource(run)}</p>
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory projectId={project.id} run={run} />
-        <PageHeading>
-          {M.runTitle[waits && headline === 'running' ? 'waiting' : headline]}
-        </PageHeading>
+        <PageHeading>{M.runTitle[waiting ? 'waiting' : headline]}</PageHeading>
         {waits ? (
           <div className="field-hint">
             <WaitingNotice waits={waits} />
@@ -380,6 +382,9 @@ function Run({
       {!failedIntake && !receiving && (
         <>
           <Summary run={run} unprocessed={unprocessed} />
+          {headline !== 'heldReject' && !!run.othersRejectCount && (
+            <p className="small">{M.heldReject(run.othersRejectCount)}</p>
+          )}
           {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
           {pendingStart && (
             <StartBlock
@@ -428,7 +433,7 @@ function Run({
           {displaced.length > 0 && (
             <DisplacedRejectNotice
               projectId={project.id}
-              count={displaced.length}
+              count={run.displacedRejectCount ?? displaced.length}
               items={displaced}
             />
           )}
@@ -450,7 +455,7 @@ function Run({
               <p className="small muted">{permission.manage}</p>
             ))}
           {/* 처리 속도·남은 시간은 서버가 잰다 (backend/api/v2/progress_estimate.py) */}
-          {run.watch && headline === 'watching' && run.pace && (
+          {run.watch && headline === 'watching' && run.pace && !waiting && (
             <p className="small muted" data-testid="inspection-pace">
               {paceLine(run.pace, markerWait(run))}
             </p>

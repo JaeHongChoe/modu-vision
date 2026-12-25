@@ -399,10 +399,21 @@ export const overview = {
     title: '지금 할 일',
     review: (n: number) => `재검 ${ko(n)}장`,
     /** 재검 전체를 나눈 수. 담당자와 보기 전용에게만 보인다. */
-    parts: (first: number, waiting: number) =>
-      first
-        ? `이 가운데 첫 판정이 필요한 사진 ${ko(first)}장, 두 번째 확인을 기다리는 사진 ${ko(waiting)}장`
-        : '모두 두 번째 확인을 기다리는 사진입니다.',
+    /** others: 같은 사진을 불합격으로 판정한 사람만 끝낼 수 있는 재검 (waiting에 들어 있다) */
+    parts: (first: number, waiting: number, others = 0) => {
+      const second = waiting - others;
+      if (!first && !others) return '모두 두 번째 확인을 기다리는 사진입니다.';
+      if (!first && !second)
+        return '모두 같은 사진을 불합격으로 판정한 사람이 다시 판정해야 하는 사진입니다.';
+      return `이 가운데 ${[
+        first > 0 && `첫 판정이 필요한 사진 ${ko(first)}장`,
+        second > 0 && `두 번째 확인을 기다리는 사진 ${ko(second)}장`,
+        others > 0 &&
+          `같은 사진을 불합격으로 판정한 사람이 다시 판정해야 하는 사진 ${ko(others)}장`,
+      ]
+        .filter(Boolean)
+        .join(', ')}`;
+    },
     startFirstAria: (start: string, n: number) => `${start} · 첫 판정이 필요한 사진 ${ko(n)}장`,
     linePhotos: (n: number) => `라인 재검 ${ko(n)}장`,
     linePhotoScope: '사진을 보관한 라인 판정 중 다른 사람이 맡은 건은 뺍니다.',
@@ -798,6 +809,7 @@ export const overview = {
       picture: '원본 사진을 확인할 수 없음',
       record: '결정 기록과 검사 파일을 읽을 수 없음',
       line: '라인 결정 기록을 읽을 수 없음',
+      moved: '사진 번호에 다른 사진이 저장되어 있음',
     },
     todo: {
       picture:
@@ -805,6 +817,8 @@ export const overview = {
       record:
         '서버 관리자에게 이 검사의 백업 복원을 요청하십시오. 복원한 뒤 서버를 다시 시작하면 다시 대조합니다.',
       line: '부품을 확인한 뒤 이 기록을 다시 판정하십시오. 불합격을 유지하려면 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
+      moved:
+        '불합격으로 판정한 사진 파일을 다시 검사하십시오. 불합격이 그 사진에 연결되고 이 안내가 없어집니다. 사진 파일이 없으면 부품을 확인하고 해당 검사를 보관한 뒤 삭제하십시오.',
       lineLost:
         '이 기록은 다시 판정할 수 없습니다. 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
     },

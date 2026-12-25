@@ -688,6 +688,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
         read_late = wait_limit is not None and time.monotonic() - started > wait_limit
         original = still_carried(db, state, item, check) if item.get("carriedDecision") else None
         held_now = False
+        repeats.linked(db, data, pixels)
         if item.get("carriedDecision") and not original:
             # The original was changed or contradicted while this photo was being scored.
             item.update(verdict="재검", reasons=["changed_evidence"], decisionSourceRun=None, carriedDecision=None,
