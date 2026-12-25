@@ -323,7 +323,9 @@ def line_pc(tmp_path, pki, servers):
 
 def test_a_healthy_line_passes_every_check_and_never_prints_the_key(line_pc):
     site = line_pc.site
-    site.camera["camera"] = {"kind": "genicam", "producer": str(site.folder / "camera.cti"), "trigger": "hardware"}
+    producer = site.folder / "camera.cti"
+    producer.touch()   # Windows takes no camera program that is not there
+    site.camera["camera"] = {"kind": "genicam", "producer": str(producer), "trigger": "hardware"}
     site.collector(kind="genicam", trigger="hardware", timestamps=True, clockVerified=True)
     config, camera = site.write()
     env = {**os.environ, "PATH": f"{site.bin}{os.pathsep}{os.environ['PATH']}"}
@@ -897,11 +899,21 @@ def test_photo_files_never_pass_and_their_folder_is_checked(line_pc, monkeypatch
     def spool():
         return site.check(monkeypatch, camera=False)[0]["spool"]
 
-    assert spool()[0] == "fail" and "사진 폴더가 없습니다" in spool()[1]
+    if os.name == "nt":
+        # The rule for the folders of a line PC asks first, in the first row, and no later row runs then.
+        rows, failed = site.check(monkeypatch, camera=False)
+        assert failed and rows["config"] == ("fail", f"사진 폴더가 없습니다: {photos}") and rows["spool"][0] == "skip"
+    else:
+        assert spool()[0] == "fail" and "사진 폴더가 없습니다" in spool()[1]
     photos.mkdir()
     assert spool()[0] == "warn" and "합격을 내보내지 않습니다" in spool()[1] and "'준비'를 받은 뒤" in spool()[1]
     assert not list(photos.iterdir())
-    if os.name != "nt" and os.geteuid():
+    if os.name == "nt":
+        # A folder every account can write to is named as well.
+        subprocess.run(["icacls", str(photos), "/grant", "*S-1-1-0:(OI)(CI)F"], check=True)
+        rows, _ = site.check(monkeypatch, camera=False)
+        assert rows["config"][0] == "fail" and rows["config"][1].startswith("사진 폴더 및 상위 폴더")
+    elif os.geteuid():
         photos.chmod(0o500)
         try:
             assert spool()[0] == "fail" and "옮길 수 없습니다" in spool()[1]

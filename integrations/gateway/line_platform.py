@@ -404,6 +404,9 @@ def require_service_outbox(settings):
         raise PermissionError("MQTT 대기열 폴더와 파일에 게이트웨이 서비스(NT SERVICE\\ModuLine)의 수정 권한을 주십시오.")
 
 
+NO_PHOTO_FOLDER = "사진 폴더가 없습니다: "   # and the folder: the same sentence in every check that asks for it
+
+
 def require_gateway(config):
     require_endpoints(config.inference_url, config.image)
     if config.mqtt is not None:
@@ -427,7 +430,9 @@ def require_gateway(config):
         folder = local_path(config.image).parent
         if "{trigger}" in str(folder):
             raise PermissionError("부품 번호는 파일 이름에만 사용하십시오.")
-        require(folder)
+        if not folder.is_dir():
+            raise PermissionError(f"{NO_PHOTO_FOLDER}{folder}")
+        require(folder, "사진 폴더")
         for child in ("inspected", "discarded"):
             if os.path.lexists(folder / child):
                 require(folder / child)

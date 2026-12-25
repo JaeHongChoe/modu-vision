@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -788,6 +789,28 @@ def test_retry_keeps_the_first_deadline():
         decision = Client(url, "fixture", timeout=.5).inspect_bytes(b"photo", request_id="one")
         took = time.monotonic() - start
     require(took < .7 and decision.verdict != "합격", (round(took, 2), decision.verdict, len(seen)))
+
+
+@pytest.mark.parametrize("wait,verdict", [(0, "합격"), (5, "재검")])
+def test_an_address_that_does_not_answer_takes_no_more_than_the_time_of_the_call(monkeypatch, wait, verdict):
+    """A name with two addresses, of which the first one is silent: ``localhost`` on Windows, where a refused
+    connection takes two seconds. The second address is still asked in time, and the server hears how much is left."""
+    class Socket(socket.socket):
+        def connect(self, address):
+            if address[0] == "192.0.2.1":
+                time.sleep(self.gettimeout())
+                raise TimeoutError
+            super().connect(address)
+
+    with answering([wait]) as (url, seen):
+        monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *args, **kw: [
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", (address, port)) for address in ("192.0.2.1", "127.0.0.1")])
+        monkeypatch.setattr(socket, "socket", Socket)
+        start = time.monotonic()
+        decision = Client(url, "fixture", timeout=1, retries=0).inspect_bytes(b"photo", request_id="one")
+        took = time.monotonic() - start
+    require(took < 1.3 and decision.verdict == verdict, (round(took, 2), decision.verdict, decision.reasons))
+    require(len(seen) == 1 and int(seen[0][1]) <= 500, seen)
 
 
 def test_request_carries_the_remaining_time_of_the_part(tmp_path):
