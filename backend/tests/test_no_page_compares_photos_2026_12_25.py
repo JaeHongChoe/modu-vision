@@ -5,7 +5,8 @@ import threading
 
 import pytest
 
-from backend.api.v2 import evaluation_jobs, inspection, model_manifests, model_timing, store
+from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, store
+from backend.engine.getitune_detection import OWN_EVALUATION
 from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (  # noqa: F401  (started is a fixture)
     contents, ended, on_the_pages, read_through, started)
 from backend.tests.test_api_v2 import png, wait_for_model_timings
@@ -95,6 +96,17 @@ def test_no_page_compares_photos_itself(trainings, monkeypatch, compared, task):
         assert {name for name, path in shown.items() if path in meet} == ANSWERS[task] | STATES[task]
 
 
+def said(answers):
+    """What the first page and the project say of the automatic pass of the operating model."""
+    row, = (row for row in answers["home"].json()["items"] if row["projectId"] == answers["project"].json()["id"])
+    project = answers["project"].json()
+    policy = project.get("validationPolicy")
+    assert (policy is None) == bool(project.get("automaticPassState")) and (not policy or policy["reviewAllNormal"]
+                                                                            or "reviewAllNormal" not in policy)
+    return row["automaticPassHeld"], row["automaticPassUnknown"], project.get("automaticPassState"), (
+        policy or {}).get("reason")
+
+
 @pytest.mark.parametrize("task", TASKS)
 def test_what_is_not_known_yet_never_reads_as_good(trainings, monkeypatch, compared, task):  # noqa: F811
     go, compare = threading.Event(), model_manifests.frozen_difference
@@ -124,6 +136,8 @@ def test_what_is_not_known_yet_never_reads_as_good(trainings, monkeypatch, compa
             assert not row.get("recorded"), row
             for page in ("home", "projects"):
                 assert '"automaticPassHeld":false' not in answers[page].text.replace(" ", ""), page
+            if task != "classification":   # its policy rests on the scores of the training, not on this evaluation
+                assert said(answers) == (None, True, "unknown", None)
         ended()
         assert read_through(there).status_code == 200
         known = look()
@@ -132,6 +146,65 @@ def test_what_is_not_known_yet_never_reads_as_good(trainings, monkeypatch, compa
         assert codes == {name: 200 for name in codes} | without
         if task != "classification":   # its policy needs the scores of a real training
             assert known["project"].json()["validationPolicy"]
+            assert said(known)[1:3] == (False, None)
+
+
+class Later:
+    """The jobs of the evaluations, held back until the case lets them run."""
+
+    def __init__(self):
+        self.calls = []
+
+    def submit(self, *call):
+        self.calls.append(call)
+
+    def run(self):
+        while self.calls:
+            run, *args = self.calls.pop()
+            run(*args)
+
+
+@pytest.mark.parametrize("task", ("detection", "anomaly", "segmentation"))
+def test_the_preview_of_the_assistant_does_not_compare_either(trainings, monkeypatch, compared, task):  # noqa: F811
+    """It reads the project for the card on which a person approves a change."""
+    with on_the_pages(trainings, monkeypatch, task) as there:
+        with approval_revision.scope("get_project", {}, preview=True):
+            card = there.api.get(there.base, headers={"x-mv-approval-preview": "1"})
+        assert card.status_code == 200 and card.json()["automaticPassState"] == "unknown", card.text
+        ended()
+        assert set(compared) == {("model-evaluation", False)}
+        assert there.api.get(there.base).json()["validationPolicy"]
+
+
+@pytest.mark.parametrize("task", ("detection", "anomaly", "segmentation"))
+def test_a_model_whose_evaluation_failed_is_held_until_there_is_one(trainings, monkeypatch, task):  # noqa: F811
+    """Also while the next job runs, for every page that shows a state only."""
+    pages = ("home", "project")
+    with on_the_pages(trainings, monkeypatch, task) as there:
+        def look():
+            return {name: there.api.get(READERS[name].format(base=there.base, model=there.model)) for name in pages}
+
+        file, *_ = evaluated(there.project, there.model, EVALUATIONS[task], on_its_side=False)
+        workers, later = evaluation_jobs._workers, Later()
+        monkeypatch.setattr(evaluation_jobs, "_workers", later)
+        monkeypatch.setattr(evaluation_jobs, "AGAIN_SECONDS", 0)
+        monkeypatch.setattr(evaluation_jobs, "_shared", {})
+        held = (True, False, "held", None) if task == "anomaly" else (True, False, None, "inspection_region_hidden")
+        with left_as_it_was(file):
+            replaced(file, png(shade=9))
+            for _ in range(2):   # the first of these looks starts the job
+                assert said(look()) == (None, True, "unknown", None) and len(later.calls) == 1
+            for _ in range(2):   # it fails, and the next look starts it again
+                later.run()
+                assert not evaluation_jobs._shared
+                assert said(look()) == held and said(look()) == held
+                assert len(later.calls) == 1 and evaluation_jobs._shared
+        later.run()   # the photo is the one of the training again
+        monkeypatch.setattr(evaluation_jobs, "_workers", workers)
+        look()
+        ended()
+        assert evaluation_jobs._failed == {}
+        assert said(look())[1:3] == (False, None)
 
 
 @pytest.mark.parametrize("task", TASKS)
@@ -150,6 +223,28 @@ def test_a_model_is_not_designated_on_a_photo_that_is_another_one(trainings, mon
             assert not store.metadata(there.project)[0].get("activeModelId")
         accepted = there.api.put(address, json=dict(reason="평가 결과를 확인했습니다."))
         assert accepted.status_code == 200, accepted.text
+
+
+@pytest.mark.parametrize("task", ("detection", "anomaly", "segmentation"))
+def test_a_lost_evaluation_is_not_made_from_a_photo_that_is_another_one(trainings, monkeypatch, task):  # noqa: F811
+    """The results are stored, so nothing is evaluated for them. The designation needs the file and says which photo it is.
+    A classification model has no such file: its evaluation is in the project record."""
+    with on_the_pages(trainings, monkeypatch, task, many=100) as there:
+        with store.transaction(there.project) as state:
+            state["activeModelId"] = None
+        assert read_through(there).status_code == 200
+        lost = there.root / (OWN_EVALUATION if task == "detection" else f"{task}-results.json")
+        lost.unlink()
+        address, body = f"{there.base}/models/{there.model}/active", dict(reason="평가 결과를 확인했습니다.")
+        file, photo, _ = evaluated(there.project, there.model, EVALUATIONS[task], on_its_side=False)
+        with left_as_it_was(file):
+            replaced(file, png(shade=9))
+            refused = there.api.put(address, json=body)
+            assert (refused.status_code, refused.json()["code"]) == (409, "photo_integrity"), refused.text
+            assert photo["name"] in refused.json()["message"] and not lost.exists()
+            assert not store.metadata(there.project)[0].get("activeModelId")
+        accepted = there.api.put(address, json=body)
+        assert accepted.status_code == 200 and lost.is_file(), accepted.text
 
 
 @pytest.mark.parametrize("task", TASKS)

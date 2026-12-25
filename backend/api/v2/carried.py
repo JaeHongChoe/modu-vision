@@ -43,6 +43,7 @@ import sqlite3
 import threading
 import time
 
+from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
 from . import approval_revision, decision_records, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .verdicts import DELETED_REJECT
@@ -737,15 +738,8 @@ def keep_line_word(db, item, out, acted):
     record stored before this version knew its picture only when its photo was kept. ``acted``: a person did just now."""
     word = line_word(item, out)
     known = db.execute("select 1 from mes.line_words where id=?", (item["decisionId"],)).fetchone()
-    if not known and word is not None and item.get("photoHash"):
-        kept = db.execute("select data from mes.field_images where digest=?", (item["photoHash"],)).fetchone() if (
-            db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchone()) else None
-        if kept:
-            from .inspection_evidence import pixel_identity
-            try:
-                line_pixels(db, item, pixel_identity(kept[0]))
-            except (OSError, SyntaxError, ValueError):
-                pass
+    if not known and word is not None:
+        line_pixels(db, item, kept_picture(db, item.get("photoHash")))
     record_recovery.answered(db, item, out)
     before = db.execute("select pixels,word,seq from mes.line_words where id=?", (item["decisionId"],)).fetchone()
     if (word is None and record_recovery.DAMAGED in (item.get("initialReasons") or []) and not out["standing"]["human"]):
@@ -1019,11 +1013,13 @@ def record_line_copy(db, item, row, check, data=None):
 
 
 def keep_line_photo(db, item, data):
-    """Kept so that a person can look at the photo if the record has to be decided again."""
+    """Kept so that a person can look at the photo if the record has to be decided again: a file beside this ledger, like
+    every other photo of a line (``line_originals``). The caller holds the project's lock, and nothing here waits for the
+    disk."""
     if not data or not item.get("photoHash"):
         return False
-    db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
-    db.execute("insert or ignore into mes.field_images values(?,?)", (item["photoHash"], data))
+    from . import line_originals
+    line_originals.keep_for_review(db, item, data)
     return True
 
 
@@ -1087,8 +1083,7 @@ def _mark_return(db, item, reason, at=None):
     at = at or datetime.now(timezone.utc).isoformat()
     item["sourceDecisionChanged"] = dict(reason=reason, at=at, revision=len(verdicts.line_history(item)),
                                          carriedDecision=item.get("initialCarriedDecision") or item.get("carriedDecision"))
-    if (item.get("photoHash") and db.execute("select 1 from mes.sqlite_master where name='field_images'").fetchone()
-            and db.execute("select 1 from mes.field_images where digest=?", (item["photoHash"],)).fetchone()):
+    if is_kept_soon(db, item.get("photoHash")):  # under the project's lock
         item["fieldImageAvailable"] = True
     return True
 
@@ -2793,21 +2788,25 @@ def returned(project):
 
 
 def waiting(project):
-    """For the operation status: repeats not yet returned, and withdrawn line passes nobody has decided."""
+    """For the operation status: repeats not yet returned, and withdrawn line passes that are not decided for good. One that
+    somebody decided and that is a re-check all the same (it waits for a second person, or two people disagree) stays with
+    the same entry: a list that lost it would tell the second person that somebody passed it."""
+    waits = """from mes.line_copies c left join mes.decisions d on d.id=c.id where c.state=? or (c.state=? and
+               case when json_valid(d.body) then json_extract(d.body,'$.verdict')='재검' end)"""
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None, None
     with decision_records.connection(directory) as db:
         pending = db.execute("select count(*) from mes.carry_pending").fetchone()[0]
-        count = db.execute("select count(*) from mes.line_copies where state=?", (WITHDRAWN,)).fetchone()[0]
-        rows = db.execute("""select c.id,c.reason,c.at,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId'),
-                                    coalesce(json_extract(d.body,'$.fieldImageAvailable'),0)
-                             from mes.line_copies c left join mes.decisions d on d.id=c.id
-                             where c.state=? order by c.at desc, c.id limit ?""", (WITHDRAWN, SHOWN)).fetchall() if count else []
+        count = db.execute(f"select count(*) {waits}", (WITHDRAWN, SETTLED)).fetchone()[0]
+        rows = db.execute(f"""select c.id,c.reason,c.at,json_extract(d.body,'$.name'),json_extract(d.body,'$.partId'),
+                                     json_extract(d.body,'$.fieldImageAvailable'),json_extract(d.body,'$.photoHash')
+                              {waits} order by c.at desc, c.id limit ?""", (WITHDRAWN, SETTLED, SHOWN)).fetchall() if count else []
+        photos = which_kept(db, [row[-1] for row in rows])  # the mark on the record does not say that it is there now
     lines = dict(count=count, items=[
-        dict(decisionId=identifier, reason=reason, at=at, name=name, reviewable=bool(kept),
+        dict(decisionId=identifier, reason=reason, at=at, name=name, reviewable=bool(marked) and digest in photos,
              **({"partId": part} if part else {}))
-        for identifier, reason, at, name, part, kept in rows]) if count else None
+        for identifier, reason, at, name, part, marked, digest in rows]) if count else None
     return pending or None, lines
 
 

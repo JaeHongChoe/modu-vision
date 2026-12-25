@@ -56,6 +56,7 @@ import type { AlignedCrop, OrientedJudgment, OrientedMetrics } from './oriented'
 import type { PrelabelApi } from './prelabel';
 import type { TrendsApi } from './trends';
 import type { LineResponseApi } from './lineResponse';
+import type { LineOriginalsApi } from './lineOriginals';
 import type { OrganizeApi } from './organize';
 import type { SiteApi } from './site';
 import type { TrainingInsightApi } from './trainingInsight';
@@ -191,6 +192,8 @@ export interface Project {
    * 서버가 위험 상한을 계산하지 않는 이전 모델이면 null.
    */
   passEvidence?: PassEvidence | null;
+  /** 근거(passEvidence)가 없을 때만: unknown 평가 중이라 아직 모른다 · held 평가하지 못해 자동 합격을 보류한다 */
+  passState?: 'unknown' | 'held';
   /** 목표 미검률 (0~1, 기본 0.05). 담당자가 바꾼다. */
   missRateTarget?: number;
   /** 이 프로젝트 상세와 함께 읽은 판정 기준 버전. HTTP 응답에 없으면 null. */
@@ -922,6 +925,8 @@ export interface Api {
   readonly trends?: TrendsApi;
   /** 라인 응답 시간과 과부하. 서버가 제공할 때만 있다. */
   readonly lineResponse?: LineResponseApi;
+  /** 사람이 다시 봐야 하는 라인 사진의 원본 보관. 서버가 제공할 때만 있다. */
+  readonly lineOriginals?: LineOriginalsApi;
   smart?: SmartTools;
   /** 라벨 초안 (비슷한 곳, 박스→영역, 확인한 사진으로 만든 초안, 한꺼번에 채택). 서버가 제공할 때만 있다. */
   drafts?: LabelDraftsApi;

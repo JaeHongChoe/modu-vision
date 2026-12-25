@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from backend.api.v2 import inspection_region, model_manifests, routes, search_jobs, store, training_options
+from backend.api.v2 import detection, inspection_region, model_manifests, routes, search_jobs, store, training_options
 from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.api.v2.region_geometry import FILL
 from backend.tests.test_api_v2 import create, wait
@@ -53,6 +53,13 @@ def half_without_a_defect(project):
                     photo.pop("labelmeShapes", None)
 
 
+def splits_with_both(photos, assigned=None, *, masks=False):
+    """The product divides the photos by ids that differ from run to run, and the validation can then hold photos of
+    one kind only. Here every fourth photo is in it, those with a defect and those without."""
+    for pid, photo in photos:
+        photo["split"] = assigned[pid] if assigned else "train" if int(photo["name"].split(".")[0]) % 4 else "val"
+
+
 def score(request, project, models, split, policy):
     """The second candidate is the better one."""
     second = bool(score.asked)
@@ -80,6 +87,7 @@ def searched(tmp_path, monkeypatch, task, way, *, region=True, settle=lambda pro
 
     monkeypatch.setattr(search_jobs, "child_view", ended_well)
     monkeypatch.setattr(training_options, "compare", score)
+    monkeypatch.setattr(detection, "assign_splits", splits_with_both)   # detection and segmentation ask it
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         pid = create(api, "후보 비교", task)
         photos_of(api, pid, task, tmp_path)

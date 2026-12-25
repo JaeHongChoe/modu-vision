@@ -228,7 +228,7 @@ def snapshot(root):
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         if hasattr(inspection.display_names, "export_scope"):
-            return inspection.sorted_copy(root,"out",fd,project_name="검사",unprocessed=0)
+            return inspection.sorted_copy(root,"out",fd,project_name="검사",unprocessed=0,opened=None)
         return inspection.sorted_copy(root, "run", "out", fd)
     finally:
         os.close(fd)

@@ -29,7 +29,7 @@ import sys
 import threading
 import time
 from urllib.parse import unquote, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import xml.etree.ElementTree as ElementTree
 
 
@@ -664,11 +664,21 @@ def username_token(user, password, nonce=None, created=None):
             f'</UsernameToken></Security>')
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    """ONVIF devices answer at their own address. A redirect is an error: nothing is asked of another host."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+_open = build_opener(_NoRedirect).open
+
+
 def _soap(url, body, user, password, timeout):
     header = f"<s:Header>{username_token(user, password)}</s:Header>" if user else ""
     envelope = f'<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="{SOAP}">{header}<s:Body>{body}</s:Body></s:Envelope>'
     request = Request(url, data=envelope.encode("utf-8"), headers={"Content-Type": "application/soap+xml; charset=utf-8"})
-    with urlopen(request, timeout=timeout) as reply:
+    with _open(request, timeout=timeout) as reply:
         return ElementTree.fromstring(reply.read())
 
 

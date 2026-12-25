@@ -1,6 +1,7 @@
 """Only loopback listeners. The broker sees actual MQTT packets over a verified TLS connection."""
 import asyncio
 from contextlib import asynccontextmanager, nullcontext, suppress
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import os
@@ -15,7 +16,7 @@ import pytest
 import doctor
 import gateway
 import line_platform
-from linesim import free_port
+from linesim import PlcLink, free_port
 from modu_line import Decision
 import mqtt_output
 import windows_service
@@ -37,7 +38,9 @@ def settings(tmp_path):
 
 
 def verdict(i):
-    return Decision("합격", ["OK"], [], f"{i:032x}", f"P{i}", "model", "v1", "criterion", STAMP)
+    """A pass with the facts an inspector vouches for (gateway.missing_fact)."""
+    return gateway.Judged("합격", ["OK"], [], f"{i:032x}", f"P{i}", "model", "v1", "criterion", STAMP,
+                          capture="test exposure", answer="test answer")
 
 
 def pending(box):
@@ -159,19 +162,8 @@ def test_lost_puback_reconnect_duplicate_stays_late_and_in_order(broker):
 
 
 def test_slow_broker_never_gates_the_plc(broker, tmp_path):
-    class Link:
-        beat = seq = 0
-
-        async def read(self):
-            self.beat += 1
-            return self.seq, self.beat
-
-        async def write(self, words):
-            self.words = words
-
     async def exercise():
-        link = Link()
-        link.words = []
+        link = PlcLink()
         cfg = gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path),
                              poll=.01, watchdog=.5, deadline=.5, mqtt=broker.config)
         async with broker.running():
@@ -185,6 +177,7 @@ def test_slow_broker_never_gates_the_plc(broker, tmp_path):
                         await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
                         link.seq = i
                         await until(lambda: link.words[:3] == [i, 0, 1])
+                        link.take()
                         await until(lambda: len(pending(box)) == i)
                     await until(lambda: broker.messages)
                     assert len(broker.messages) == 1 and pending(box) == [(1,), (2,)]
@@ -267,8 +260,24 @@ def test_outbox_never_retargets_old_messages_or_sends_an_unidentified_pass(tmp_p
     with box._db() as db:
         payload = json.loads(db.execute("SELECT payload FROM pending").fetchone()[0])
     assert payload["partId"] is None and payload["reasons"] == ["code_conflict"] and payload["verdict"] == "재검"
-    with pytest.raises(ValueError):
-        mqtt_output.Outbox(dict(config, topic="other"))
+    # Another recipient never gets the old rows: it has its own queue and stream beside the first (RL12).
+    other = mqtt_output.Outbox(dict(config, topic="other"))
+    assert other.path != box.path and other.stream != box.stream and not pending(other)
+    assert len(pending(box)) == 1
+    again = mqtt_output.Outbox(config)
+    assert again.path == box.path and again.stream == box.stream and len(pending(again)) == 1
+
+
+def test_doctor_warns_about_rows_left_for_an_earlier_recipient(tmp_path, monkeypatch):
+    status = tmp_path / "gateway.json"
+    monkeypatch.setattr(mqtt_output, "connection", lambda *a: nullcontext())
+    ctx = SimpleNamespace(config=SimpleNamespace(mqtt=settings(tmp_path), status_file=str(status)),
+                          mqtt_password="fixture", now=time.time)
+    for left, expected in ((0, "pass"), (2, "warn")):
+        status.write_text(json.dumps({"updatedAt": time.time(), "mqtt": {"lost": 0, "otherRecipients": left}}),
+                          encoding="utf-8")
+        found, detail = doctor.mqtt_check(ctx)
+        assert found == expected, detail
 
 
 def test_windows_mqtt_paths_checked_before_opening_the_queue(tmp_path, monkeypatch):
@@ -296,25 +305,8 @@ insecure = true
 # ------------------------------------------------------------------ outbox off the PLC cycle
 
 
-class PlcLink:
-    """A PLC that holds each trigger until answered and records every status frame with its time."""
-
-    def __init__(self, fail_on=None):
-        self.seq = self.beat = 0
-        self.words, self.writes, self.fail_on = [], [], fail_on
-
-    async def read(self):
-        self.beat = (self.beat + 1) % 65536
-        return self.seq, self.beat
-
-    async def write(self, words):
-        if self.fail_on and self.fail_on(words):
-            raise ConnectionError("PLC write lost")
-        self.words = words
-        self.writes.append((time.monotonic(), list(words)))
-
-
 async def answer(link, trigger, seconds=10):
+    link.take()
     link.seq = 0
     await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
     raised = time.monotonic()
@@ -363,6 +355,7 @@ def test_outbox_stalled_for_seconds_never_delays_the_plc(tmp_path):
             assert not stored(box), "nothing could be stored while the disk was stalled"
             assert max(times) < .3 and gap < .25, (times, gap)
             gate.set()
+            link.take()
             await until(lambda: len(stored(box)) == 3)
         finally:
             gate.set()
@@ -386,7 +379,7 @@ def test_every_outcome_is_notified_with_its_cycle(tmp_path):
             part.identity = "X"
             if part.seq == 2:
                 time.sleep(.6)
-            return gateway.Decision("합격", [], [], f"{part.seq:032x}", "X", "model", "v1", "criterion", STAMP, "X")
+            return replace(verdict(part.seq), part_id="X", echoed_part_id="X")
 
     async def exercise():
         link = PlcLink()
@@ -414,7 +407,13 @@ def test_a_result_frame_that_never_reached_the_plc_is_not_ready(tmp_path):
     'not ready', never the pass."""
 
     async def exercise():
-        link = PlcLink(fail_on=lambda words: words[0] == 1 and words[1] == 0 and words[2] == 1)
+        class Lossy(PlcLink):
+            async def write(self, words):
+                if words[:3] == [1, 0, 1]:
+                    raise ConnectionError("PLC write lost")
+                await super().write(words)
+
+        link = Lossy()
         cfg = site(tmp_path)
         box = mqtt_output.Outbox(cfg.mqtt)
         task = asyncio.create_task(gateway.serve(link, cfg, lambda part: verdict(part.seq), publisher=box))

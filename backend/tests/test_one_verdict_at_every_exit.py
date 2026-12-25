@@ -31,7 +31,7 @@ import pytest
 
 from backend.api.v2 import (
     carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, live_copies, model_binding,
-    opinions, pass_stops, store, verdicts,
+    opinions, pass_stops, project_removal, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -416,7 +416,8 @@ def sorted_folder(case):
     target.mkdir()
     descriptor = os.open(target, os.O_RDONLY)
     try:
-        made = inspection.sorted_copy(case.root, str(target), descriptor, project_name="검사", unprocessed=0, project=case.project)
+        made = inspection.sorted_copy(case.root, str(target), descriptor, project_name="검사", unprocessed=0,
+                                      project=case.project, opened=None)
     except ApiV2Error as refused:
         assert not list(target.rglob("*part.png"))
         if refused.code != "needs_review":
@@ -709,6 +710,15 @@ def to_confirm(case):
                          for item in items) else PASS
 
 
+def removal_count(case):
+    """The re-checks nobody has decided, or the decisions that wait for a second person, that go with the project."""
+    counts = project_removal.preview(case.project).counts()
+    # The photo of the other inspection, and the line record of the same picture (``on_the_line``).
+    others = int(case.happened is word_taken_back_elsewhere) + case.line_waits
+    waits = counts["undecided"] + counts["secondChecks"] - others
+    return _count(int(waits == 0), waits)
+
+
 COUNTS = (summary_count, day_count, search_filter, pass_filter, to_confirm)
 OPEN = "open, locks series: the counts, filters and the queue read the stored word; it needs the holds kept with the records"
 
@@ -726,6 +736,69 @@ def test_every_exit_says_the_same(state, reviewers, monkeypatch):
     if handed is None:   # it cannot be told: a notice waits, a copy goes to the re-check folder
         wanted.update({exit.__name__: REVIEW for exit in HANDING_OUT if exit is not notice})
     assert said == wanted
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_a_project_deletion_counts_what_every_list_says(state, reviewers, monkeypatch):
+    _counted(state, (removal_count,), reviewers, monkeypatch)
+
+
+def test_a_project_deletion_reads_a_share_of_an_earlier_version_as_every_pass(reviewers, monkeypatch):
+    """C3: 1 to 99 is read as every pass. The count asks the present setting where every other place asks it."""
+    case = Case(reviewers, monkeypatch).by_person().settings(secondCheckPercent=1)
+    counts = project_removal.preview(case.project).counts()
+    assert (counts["secondChecks"], counts["undecided"]) == (1, 0)
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_a_label_is_proposed_from_a_pass_only_while_it_is_one(state, reviewers, monkeypatch):
+    _counted(state, (photo_example,), reviewers, monkeypatch)
+
+
+@pytest.mark.parametrize("state", [state for state, (make, _, _) in STATES.items()
+                                   if make in (Case.by_person, Case.by_person_with_region, Case.repeated)])
+def test_a_pass_is_frozen_as_a_truth_only_while_it_is_one(state, reviewers, monkeypatch):
+    _counted(state, (photo_truth,), reviewers, monkeypatch)
+
+
+def as_on_screen(api, case, verdict):
+    """A person's decision on the first photo with what the review screen sends (``useDecisions.ts``): one that stands is
+    taken back first, and ``override`` goes along only where the model's verdict stands and nobody decided."""
+    def shown():
+        return api.get(case.run + "/photos").raise_for_status().json()["items"][0]
+
+    row = shown()
+    if row["decision"] is not None:
+        _undo(api, case, row["decisionRevision"])
+        row = shown()
+    override = row["decision"] is None and row["verdict"] in ("OK", "NG") and not row.get("needsReview")
+    stand.decide(api, case.run, case.summary, 1, verdict, row["decisionRevision"], **(dict(override=True) if override else {}),
+                 **(dict(visibleMs=600) if verdict == "OK" else {})).raise_for_status()
+
+
+def rejected(case):
+    """The person who passed the photo finds the defect."""
+    as_on_screen(case.api, case, "NG")
+
+
+def rejected_directly(case):
+    """The same in one request, over the pass that stands. No screen sends it; the server takes it from any other client."""
+    stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+
+
+FROZEN = {**{state: row for state, row in STATES.items() if row[0] in (Case.by_person, Case.by_person_with_region)},
+          "rejected after the freeze": (Case.by_person, rejected, (REJECT, REJECT, None)),
+          "rejected directly after the freeze": (Case.by_person, rejected_directly, (REJECT, REJECT, None))}
+
+
+@pytest.mark.parametrize("state", FROZEN)
+def test_a_frozen_pass_is_worth_what_its_record_reads_now(state, reviewers, monkeypatch):
+    make, happen, expected = FROZEN[state]
+    case = make(Case(reviewers, monkeypatch))
+    assert (photo_truth(case), kept_truth(case)) == (PASS, PASS)
+    if happen is not None:
+        happen(case)
+    assert kept_truth(case) == expected[0]
 
 
 STILL_OPEN = pytest.mark.xfail(strict=True, raises=AssertionError, reason=OPEN)
@@ -1007,6 +1080,7 @@ def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinio
     item = f"inspection/{run_id(case.run)}-10"
     second.post(act, json=dict(item=item, action="claim")).raise_for_status()
     policy = second.get(case.run).json()["policyRevision"]
+    stand.look(second, case.run, 10)
     answer = second.post(case.run + "/photos/10/decision", json=dict(decision="OK", revision=1, policyRevision=policy, visibleMs=700))
     assert answer.raise_for_status().json()["secondCheck"] == "agreed"
     assert second.get(case.run).json()["reviewClaims"] == {"9": "other"}
@@ -1014,7 +1088,10 @@ def test_a_photo_taken_from_today_is_taken_once_and_decided_as_the_second_opinio
 
 
 def _change(api, run, pid, decision=None, *, reason=None):
-    """What the buttons of the one-by-one review send: a decision, a settlement (``reason``), or the undo button."""
+    """What the buttons of the one-by-one review send: a decision, a settlement (``reason``), or the undo button. A pass
+    is given on the photo that is open."""
+    if decision == "OK":
+        stand.look(api, run, pid)
     row, policy = _photos(api, run)["items"][pid - 1], api.get(run).json()["policyRevision"]
     revision, stands = row["decisionRevision"], row["decision"] in ("OK", "NG") and not row["needsReview"]
     url = f"{run}/photos/{pid}/"
@@ -1072,10 +1149,11 @@ def test_what_was_said_in_the_second_check_leaves_the_list_of_differences_like_a
         return [(i["photoId"], i["kind"]) for i in items]
     _change(first, case.run, 1, "NG").raise_for_status()
     _change(second, case.run, 1).raise_for_status()   # in the ordinary review
+    # A waiting pass is an ordinary re-check in every list of an inspector (ADDITIONS, turn 12): taken and answered there.
     item = next(i["id"] for i in second.get(case.base + "/review").raise_for_status().json()["items"]
-                if i["kind"] == "second" and i["photoId"] == "9")
-    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
-        second.post(case.base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+                if i["kind"] == "inspection" and i["photoId"] == "9")
+    second.post(case.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    _change(second, case.run, 9, "NG").raise_for_status()
     assert listed() == [("1", "difference"), ("9", "second")]   # not the answers of the queue first
     _change(manager, case.run, 9, "NG", reason="긁힘이 맞습니다.").raise_for_status()
     assert listed() == [("1", "difference")]
@@ -1088,9 +1166,12 @@ def test_a_difference_of_a_deleted_inspection_leaves_the_list(reviewers, monkeyp
     api, other, base = case.api, case.other, case.base
     percent(api, base, 100)
     case.by_person()
-    item, = [i["id"] for i in other.get(base + "/review").raise_for_status().json()["items"] if i["kind"] == "second"]
-    for step in (dict(action="claim"), dict(action="decide", verdict="NG")):
-        other.post(base + "/review/actions", json=dict(item=item, **step)).raise_for_status()
+    waiting, = [row["id"] for row in api.get(case.run + "/photos").raise_for_status().json()["items"]
+                if row.get("secondCheck") == "pending"]
+    item, = [i["id"] for i in other.get(base + "/review").raise_for_status().json()["items"]
+             if i["kind"] == "inspection" and (i["run"], i["photoId"]) == (run_id(case.run), str(waiting))]
+    other.post(base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    _change(other, case.run, waiting, "NG").raise_for_status()
     listed = lambda: len(api.get(base + "/review/disagreements").raise_for_status().json()["items"])  # noqa: E731
     assert listed() == 1
     api.post(case.run + "/archive", json={}).raise_for_status()
@@ -1119,9 +1200,7 @@ def test_a_claim_ends_when_the_decision_it_was_taken_for_is_stored(shift):
 
 def test_the_second_opinion_ends_the_hiding(twelve):
     case, readers = twelve
-    item = f"second/inspection/{run_id(case.run)}-3/1"
-    for step in (dict(action="claim"), dict(action="decide", verdict="OK", visibleMs=600)):
-        case.other.post(case.base + "/review/actions", json={"item": item, **step}).raise_for_status()
+    _change(readers["decides second"], case.run, 3, "OK").raise_for_status()   # an ordinary re-check to this person
     done = [row for row in _photos(readers["decides second"], case.run)["items"] if row.get("secondCheck")]
     assert [(row["secondCheck"], bool(row["reviewer"])) for row in done] == [("agreed", True)], done
 
@@ -1458,7 +1537,6 @@ def test_a_good_on_a_photo_not_proven_to_show_its_part_is_counted_nowhere(count,
     assert count(case) == 0
 
 
-@pytest.mark.xfail(strict=True, reason="field_evidence.summarize counts a confirmed reject of the line as caught: rc-line-1")
 def test_an_answer_on_a_record_first_answered_with_a_reject_opens_no_automatic_pass(reviewers, line, monkeypatch):
     """In this release it is a found defect or an over-detection opinion, and adds nothing to the evidence that opens
     the automatic pass."""
@@ -1683,6 +1761,8 @@ def test_the_hold_the_defects_and_the_dispute_are_three_answers(reviewers, monke
     assert disputed["settlement"] == dict(canSettle=True, toSettle=True, last=None)
     settle = lambda revision, verdict="OK": case.api.post(case.run + "/photos/1/settlement", json=dict(  # noqa: E731
         decision=verdict, reason="규격 안의 흠집", revision=revision, policyRevision=case.summary["policyRevision"]))
+    assert settle(2).json()["code"] == "photo_not_shown"   # V12: who settles as good has opened the photo
+    stand.look(case.api, case.run, 1)
     settled = settle(2).raise_for_status().json()
     assert settled["decision"] == "OK" and not settled["needsReview"]
     assert {exit.__name__: exit(case) for exit in HANDING_OUT} == {exit.__name__: PASS for exit in HANDING_OUT}   # the hold
@@ -1830,6 +1910,55 @@ def line_resend(case):
     return answer.json()["verdict"] if answer.is_success else REVIEW   # refused: no pass left
 
 
+def line_example(case):
+    """A line photo a person passed, as an example of a good part: ``PASS`` while it can be proposed as a label."""
+    answer = case.api.post(case.base + "/field/candidates", json=dict(decisionId=case.id, decisionRevision=1, flagged=True))
+    if answer.status_code == 409 and answer.json()["code"] == "line_not_confirmed":
+        return REVIEW
+    assert answer.raise_for_status().json()["proposedLabel"] == "OK"
+    return PASS
+
+
+def _ask_field(case, path, codes, body):
+    """What field learning answers for the photo of the case: the answer, or None when it is refused as no pass now."""
+    answer = case.api.post(case.base + "/field/" + path, json=body)
+    if answer.status_code == 409:
+        assert answer.json()["code"] in codes, answer.text
+        assert answer.json()["code"] != "pass_stopped" or answer.json()["details"] == {"staleDecisionId": case.id}
+        return None
+    return answer.raise_for_status().json()
+
+
+def _revision(case):
+    row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+    return row["decisionRevision"]
+
+
+def photo_example(case):
+    """An inspected photo as an example to learn from: the label that is proposed for it."""
+    sent = _ask_field(case, "candidates", {"pass_stopped", "second_check_pending"},
+                      dict(decisionId=case.id, decisionRevision=_revision(case), flagged=True))
+    return WORDS[sent["proposedLabel"]] if sent else REVIEW
+
+
+def photo_truth(case):
+    """An inspected photo that a person passed, as a truth of the frozen evaluation. A photo that was sent back has no
+    decision of a person any more (``invalid_holdout``)."""
+    frozen = _ask_field(case, "holdout", {"pass_stopped", "second_check_pending", "invalid_holdout"},
+                        dict(decisionIds=[case.id], decisionRevisions={case.id: _revision(case)}))
+    assert frozen in (None, {"count": 1})
+    return PASS if frozen else REVIEW
+
+
+def kept_truth(case):
+    """What the photo that was frozen as a pass counts as now."""
+    kept = case.api.get(case.base + "/field").raise_for_status().json()["holdout"]
+    found = kept["count"], kept["byDecision"], kept["unverified"], kept["changedSinceFreeze"]
+    words = {PASS: (1, {"OK": 1}, 0, 0), REVIEW: (1, {}, 1, 0), REJECT: (1, {"NG": 1}, 0, 1)}
+    assert found in words.values(), found
+    return next(word for word, counts in words.items() if counts == found)
+
+
 def change_answer(case, row):
     """The answer to a decision, an undo or a region answer is the row of the list."""
     listed, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
@@ -1864,8 +1993,11 @@ WAYS_OUT = {
     "inspection.watch_copy_label": (live_folder,),
     "live_copies.verdict_now": (followed_copy,),
     "live_copies._compare": (followed_copy,),
+    "live_copies._asked_again": (followed_copy,),   # moves nothing: the comparison queues by it what changed since it was read
     "live_copies._correct": (followed_copy,),   # moves nothing: the list says where a file lies, and the comparison follows
     "live_copies._record": (followed_copy,),
+    "live_copies._ended_together": (followed_copy,),   # moves nothing: what it answers has the files compared
+    "live_copies._still_ended": (followed_copy,),   # takes files out of the pass folder only
     "inspection.copy_watch_results": (live_folder,),
     "inspection._copy_label_now": (sorted_folder,),
     "inspection.sorted_copy": (sorted_folder,),
@@ -1884,6 +2016,10 @@ WAYS_OUT = {
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),
+    # What is lost with a project, and what a line photo is used for: a proposed label, the frozen evaluation.
+    "project_removal._open_work": (removal_count,),
+    "field_learning._require_pass": (line_example, photo_example, photo_truth),
+    "field_learning._present_truths": (kept_truth,),
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
     # The one step that both answers to a person take: the record as it now stands.
     "decision_records.stands_now": (line_decision,),
@@ -1915,7 +2051,8 @@ def test_every_way_out_has_a_row():
                 found.add(f"{file.stem}.{part.name}")
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
-    assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer, approval_card} and set(HANDING_OUT) == set(ON_PHOTOS)
+    assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer, approval_card,
+                     removal_count, line_example, photo_example, photo_truth, kept_truth} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture
@@ -2260,3 +2397,21 @@ def test_a_persons_line_pass_of_an_earlier_version_stands_until_the_line_asks_ag
     refused = case.send().raise_for_status().json()
     assert (refused["verdict"], refused["reasons"]) == (REVIEW, [model_binding.UNCONFIRMED])
     assert line_list(case) == (REVIEW, model_binding.UNCONFIRMED)
+
+
+def test_a_line_pass_that_is_none_now_is_no_example_of_a_good_part(team, monkeypatch, later_condition):  # noqa: F811
+    """A person's pass of a line photo: the list of photos to learn from, the proposal and the count at a deletion."""
+    from backend.tests.test_line_originals import Line
+
+    line = Line(team, monkeypatch)
+    first, second = line.confirmed(png(1), "OK", partId="a"), line.confirmed(png(2), "OK", partId="b")
+    cases = [SimpleNamespace(api=line.api, base=line.base, project=line.project, id=item["decisionId"])
+             for item in (first, second)]
+    shown = lambda: [row["decision"]["verdict"] for row in line.api.get(line.base + "/field/line-photos").json()["items"]]  # noqa: E731
+    counts = lambda: project_removal.preview(line.project).counts()["undecided"]  # noqa: E731
+    assert (line_example(cases[0]), shown(), counts()) == (PASS, [PASS, PASS], 0)
+    asked = later_condition()
+    assert (line_example(cases[1]), shown(), counts()) == (REVIEW, [REVIEW, REVIEW], 2)
+    frozen = line.field("holdout", decisionIds=[cases[1].id], decisionRevisions={cases[1].id: 1})
+    assert frozen.status_code == 409 and frozen.json()["code"] == "line_not_confirmed"
+    assert ("line", "person") in asked

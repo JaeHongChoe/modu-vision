@@ -222,9 +222,12 @@ def changed_at(state):
 def identity(project, model_id):
     """What designation records. Read before the project lock is taken: hashing a large model takes a while.
 
-    Raises when it cannot be said. A designation without an identity would accept whatever files come first."""
+    Raises when it cannot be said. A designation without an identity would accept whatever files come first. A photo
+    that keeps the missing evaluation from being made is told by name."""
+    from .model_manifests import refusing
     try:
-        _finish(project, model_id, designating=True)
+        with refusing():
+            _finish(project, model_id, designating=True)
         files = _read(project, model_id)
     except (OSError, ValueError):
         log.warning("The files of model %s could not be read for its identity", model_id, exc_info=True)

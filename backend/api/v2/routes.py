@@ -274,7 +274,8 @@ def _latest_model(state, *, kind="inspection"):
 def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
     """Project-level controls describe the operating model or, before designation, the latest selected model.
 
-    Without ``validationPolicy`` nothing is known of the model yet: no page takes that for a model that may pass."""
+    A model without ``validationPolicy`` has ``automaticPassState`` instead: "unknown" while its first job evaluates it,
+    "held" when its evaluation failed. No page takes either for a model that may pass."""
     roles = {"normalLabel": store.normal_label(state), "reviewThreshold": store.review_threshold(state)}
     if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
         roles["missRateTarget"] = store.miss_rate_target(state)
@@ -291,11 +292,12 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
                 with evaluation_jobs.only_looking():
                     facts = _anomaly_data(project,model_id)[2]
                 roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
-            except NotKnownYet:
-                pass
+            except NotKnownYet as pending:
+                roles["automaticPassState"] = "held" if pending.failed else "unknown"
             except ApiV2Error as exc:
                 if exc.code not in ("photo_integrity", "manifest_integrity", model_binding.REASON):
                     raise  # no evaluation, so no policy: the results page of the model says which photo it is
+                roles["automaticPassState"] = "held"
     if project["task"] == "classification":
         # A cleared role already has a revision in older projects. An explicit null can also
         # precede the first role, when there is no earlier decision to invalidate.
@@ -321,6 +323,7 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
                             else localization_gate.policy(project, model_id, state, detector_counts))
                 roles["validationPolicy"] = dict(gate, modelId=model_id)
             except NotKnownYet:
+                roles["automaticPassState"] = "unknown"
                 gate = localization_gate.policy(project, model_id, state, {})   # for its threshold only
             if project["task"] == "detection":
                 roles["reviewThreshold"] = gate["threshold"]
@@ -739,9 +742,14 @@ def delete_project(project_id: str, request: Request):
                    "bytes": sum(f.stat().st_size for f in folder.rglob("*") if f.is_file() and not f.is_symlink())}
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
-        from .project_removal import guard_removal
+        from .inspection import actor
+        from .project_removal import guard_removal, open_work, write_record
+        work = open_work(project)
+        if work:
+            removed.update(secondChecks=work[0], undecided=work[1])
         with guard_removal(project):
             os.replace(folder, tombstone)
+        write_record(root, project, actor(request), removed, work)
         shutil.rmtree(tombstone, ignore_errors=True)
         leftover = tombstone.exists()
     return {"deleted": project["id"], "name": project["name"], "removed": removed, "recoverable": False,
@@ -1495,6 +1503,7 @@ def _anomaly_patch(request, project, photo_id, body):
                 body.label == "good" and photo.get("labelmeShapes")
             ):
                 raise ApiV2Error(422, "invalid_role", "양품 또는 불량을 선택하십시오.")
+            _record_corrections(request, project, state, [photo_id], body.label, body.reason)
             store.move_photo(project, state, photo_id, body.label)
             _review_label(request, photo, body.label is not None)
         if "groupKey" in body.model_fields_set:
@@ -2129,6 +2138,9 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                      frozenTrainingSplits={p["sha256"]: p["split"] for p in recorded["photos"].values() if p.get("split")})
     if any(p.get("sha256") in state.get("fieldHoldout",{}) for p in state["photos"].values()):
         raise ApiV2Error(409,"holdout_overlap","학습 사진과 평가 사진이 겹칩니다.")
+    from .field_learning import shares_a_part
+    if shares_a_part(project, state):
+        raise ApiV2Error(409, "holdout_overlap", "같은 부품의 사진이 학습 사진과 평가 사진에 함께 있습니다. 부품 키를 확인하십시오.")
     source = store.photos_dir(project)
     previous_splits = {pid:p.get("split") for pid,p in state["photos"].items()}
     assigned = _prepare_split(project, state, advanced)
@@ -2747,6 +2759,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
         _classification(project)
     entry = require_model_kind(project, model_id, kind="managed")
+    tell_waiting = getattr(request.state, "tell_waiting", True)
     from .display_names import display_zone, model_reference
     name = model_reference(project, model_id, entry=entry, zone=display_zone(request))
     if entry.get("deletedAt"):
@@ -2802,7 +2815,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             criterion = designation.operating_criterion(project, state, model_id)
             facts = designation.describe_field_policy(facts, criterion)
         result = dict(result, validationRecall=validation_recall(project["task"], result, counts),
-                      operatingEvidence=_evidence_view(model_id, facts, store.miss_rate_target(state)),
+                      operatingEvidence=_evidence_view(model_id, facts, store.miss_rate_target(state), tell_waiting=tell_waiting),
                       passEvidence=dict(result.get("passEvidence") or {}, allowAutomaticPass=not facts["reviewAllNormal"]))
         result.pop("fieldConfig", None)
     assessment = None
@@ -2814,7 +2827,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             assessment = classification_assessment.read(project, live, model_id, live["jobs"][model_id])
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
-        result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live))
+        result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live, tell_waiting=tell_waiting))
         if includeCurrentLabels and project["task"] == "classification":
             # Keep frozenResults and every mistake's training answer unchanged. The correction UI
             # needs a separate, current revision even when the photo was relabelled or removed.
@@ -2844,7 +2857,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     return dict(result, evaluationFacts=evaluation)
 
 
-def _operating_evidence(project, model_id, result, state=None):
+def _operating_evidence(project, model_id, result, state=None, *, tell_waiting=True):
     if state is None:
         state = store.read_state(project)
     target = store.miss_rate_target(state)
@@ -2871,10 +2884,17 @@ def _operating_evidence(project, model_id, result, state=None):
         from . import designation
         criterion = designation.operating_criterion(project, state, model_id)
         facts = designation.describe_field_policy(facts, criterion)
-    return _evidence_view(model_id, facts, target)
+    return _evidence_view(model_id, facts, target, tell_waiting=tell_waiting)
 
 
-def _evidence_view(model_id, facts, target):
+def _evidence_view(model_id, facts, target, *, tell_waiting=True):
+    """``tell_waiting``: whether the account asking is told which photos wait for their second person
+    (``access.enforce``). For the others such a photo is one more photo to decide."""
+    if not tell_waiting and (field := facts.get("fieldEvidence")):
+        field = {key: value for key, value in field.items() if key != "secondChecksPending"}
+        if field.get("waitingForReview"):
+            field["waitingForReview"] = {key: value for key, value in field["waitingForReview"].items() if key != "secondCheck"}
+        facts = dict(facts, fieldEvidence=field)
     n = facts.get("independentDefects", 0)
     misses = facts.get("independentMisses", 0)
     held = bool(facts.get("reason") and not facts.get("autoOkOverride"))

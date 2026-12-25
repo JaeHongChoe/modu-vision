@@ -5,7 +5,8 @@ request of a page waits for that with many photos. Whoever needs a missing evalu
 function decides: a page gets ``NotKnownYet`` with the one job that makes the evaluation, everyone else makes it at
 once. What a reader does with ``NotKnownYet``:
 
-- It only shows a state (``only_looking``): it says nothing of the model, as for a model without an evaluation.
+- It only shows a state (``only_looking``): it says that the state is not known, and after a job that failed that the
+  passes are held, until an evaluation is there.
 - A person waits for the answer (``answered``): five seconds, then the receipt of the job.
 - Every other page: the receipt of the job, from the handler of ``errors``.
 - A thread behind a page is no page (``behind_the_page``) or waits for the job (``after_its_job``).
@@ -25,6 +26,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import model_manifests, store
+from .approval_revision import previewing
 from .errors import NotKnownYet, not_found
 
 
@@ -74,7 +76,9 @@ class _Work:
                          state="running", stage="waiting")
 
     def __call__(self, fn, args):
-        _page.set(None)   # the context is a copy of the one that asked
+        # The context is a copy of the one that asked: this is neither its page nor its preview of the assistant.
+        _page.set(None)
+        previewing.set(False)
         try:
             with self.guard:
                 self.view["stage"] = "evaluating"
@@ -187,8 +191,8 @@ class PageRequests:
 
 @contextmanager
 def only_looking():
-    """For a reader that shows the state of a project beside other things, in the answer to a change as well. It says
-    "not known yet" of an evaluation that failed, too: the results page of the model has the reason."""
+    """For a reader that shows the state of a project beside other things, in the answer to a change as well. It gets
+    ``NotKnownYet`` for an evaluation that failed, too, with the error in ``failed``."""
     page = _Page(looking=True)
     if asked := _page.get():
         page.photos = asked.photos
@@ -258,13 +262,11 @@ def evaluated(project, model_id, what, have, make, *, job=None):
     ``have``: reads the stored one, None when there is none. ``make``: makes and stores it, so that ``have`` finds it.
     ``what``: which evaluation of the model it is, with the thresholds for one that depends on them. ``job``: what the
     job does when the answer to a page needs more than this one."""
-    from .approval_revision import previewing
-
     found = have()
     if found is not None:
         return found
     page = _page.get()
-    if page is None or previewing.get():
+    if page is None:
         return make()
     entry = store.job_entry(project, model_id)
     photos = model_manifests.compared(project, entry)
@@ -279,15 +281,15 @@ def evaluated(project, model_id, what, have, make, *, job=None):
         failed, at = _failed.get(shared, (None, 0))
         if failed and time.monotonic() - at < (ASKED_AGAIN_SECONDS if page.waiting else AGAIN_SECONDS):
             if page.looking:
-                raise NotKnownYet(None)
+                raise NotKnownYet(None, failed)
             raise failed
-        raise NotKnownYet(results(project, model_id, shared, job or make))
+        raise NotKnownYet(results(project, model_id, shared, job or make), failed if page.looking else None)
 
 
 # ---------------------------------------------------------------- evaluations that belong to no file of the model
 
-def _kept_basis(project, model_id):
-    """Changes with the record of the training and with every file of the model."""
+def basis(project, model_id):
+    """What an evaluation rests on. Changes with the record of the training and with every file of the model."""
     from . import model_binding
     files = model_binding.fingerprint(project, model_id)
     return files and json.dumps([store.job_entry(project, model_id).get("manifestDigest"), files])
@@ -302,19 +304,21 @@ def kept(project, model_id, threshold):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='kept'").fetchone():
             return None
         row = db.execute("SELECT basis, body FROM kept WHERE model=? AND threshold=?", (model_id, threshold)).fetchone()
-    return json.loads(row[1]) if row and row[0] == _kept_basis(project, model_id) else None
+    return json.loads(row[1]) if row and row[0] == basis(project, model_id) else None
 
 
-def keep(project, model_id, threshold, evaluation):
-    """Store an evaluation that must not become a file of the model: its identity is recorded without one."""
-    basis = _kept_basis(project, model_id)
-    if not basis:
+def keep(project, model_id, threshold, evaluation, noted):
+    """Store an evaluation that must not become a file of the model: its identity is recorded without one.
+
+    ``noted``: the ``basis`` from before the evaluation read the first file of the model. An evaluation whose model
+    changed meanwhile belongs to neither and is not stored."""
+    if not noted or noted != basis(project, model_id):
         return
     with closing(sqlite3.connect(store.v2_dir(project) / "evaluation-jobs.sqlite")) as db:
         db.execute("CREATE TABLE IF NOT EXISTS kept(model TEXT, threshold REAL, basis TEXT, body TEXT, "
                    "PRIMARY KEY(model, threshold))")
-        db.execute("DELETE FROM kept WHERE model=? AND basis<>?", (model_id, basis))
-        db.execute("INSERT OR REPLACE INTO kept VALUES(?,?,?,?)", (model_id, threshold, basis, json.dumps(evaluation)))
+        db.execute("DELETE FROM kept WHERE model=? AND basis<>?", (model_id, noted))
+        db.execute("INSERT OR REPLACE INTO kept VALUES(?,?,?,?)", (model_id, threshold, noted, json.dumps(evaluation)))
         db.commit()
 
 

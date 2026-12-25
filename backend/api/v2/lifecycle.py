@@ -117,6 +117,7 @@ class DiskCategories(BaseModel):
     models: int
     runs: int
     caches: int
+    linePhotos: int
 
 
 class DiskReport(BaseModel):
@@ -322,6 +323,7 @@ def project_bytes(project, seen, *, include_shared):
         models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "family-inputs",
                                                        *root.glob("model-input-segmentation-*"))),
         runs=sum(file_bytes(path, seen) for path in (inspection.home(project),root / "reports")),
+        linePhotos=file_bytes(root / "line-originals", seen) + file_bytes(root / "line-passes", seen),
         caches=sum(file_bytes(path, seen) for path in (root / "training", root / ".uploads", root / "label-staging", *caches)),
     )
 
@@ -340,7 +342,7 @@ def project_disk_usage(project_id: str, request: Request) -> DiskReport:
 @router.get("/server/disk-usage", openapi_extra=policy("read", role="admin"))
 def server_disk_usage(request: Request) -> ServerDiskReport:
     root = Path(request.app.state.project_dir)
-    totals = dict(photos=0,models=0,runs=0,caches=0)
+    totals = dict(photos=0,models=0,runs=0,caches=0,linePhotos=0)
     unavailable = 0
     seen = set()
     for path in root.iterdir():
@@ -610,6 +612,14 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
                 raise ApiV2Error(409,"inspection_active","진행 중인 검사를 먼저 중지하십시오.")
             raise ApiV2Error(409,"inspection_not_archived","검사 기록을 먼저 보관하십시오.")
         if not archive.get("deletedAt"):
+            frozen = sum(item["decisionId"].rpartition("-")[0] == jid for item in state.get("fieldHoldout", {}).values())
+            if frozen:
+                # A frozen photo is worth what its record reads, and only its inspection can decide it again
+                # (``field_learning._present_truths``).
+                raise ApiV2Error(409, "inspection_in_holdout",
+                                 f"이 검사의 사진 {frozen}장이 고정 평가에 있어 검사를 삭제할 수 없습니다. "
+                                 "삭제하면 이 사진의 판정을 다시 확정할 수 없어 모델을 비교할 수 없게 됩니다.",
+                                 details={"count": frozen})
             root = inspection.receipt(project,jid)
             inspection.registered_job(project, jid)
             inspection_counts.ensure(root)

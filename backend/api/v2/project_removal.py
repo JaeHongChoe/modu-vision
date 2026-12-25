@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -9,11 +10,13 @@ import stat
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import decision_records, store
 from .errors import ApiV2Error, storage_full
 
+_log = logging.getLogger(__name__)
 CHANGED = "확인한 뒤 프로젝트나 검사·결정 기록 또는 전송 대기가 바뀌어 삭제하지 않았습니다. 최신 내용을 확인한 뒤 다시 요청하십시오."
 UNAVAILABLE = "삭제할 자료의 범위를 확인할 수 없습니다. 프로젝트와 결정 기록을 확인하고 관리자에게 문의하십시오."
 
@@ -27,10 +30,74 @@ class Review:
     version: str
     webhook: tuple
     mail: tuple
+    second_checks: int   # decisions that wait for a second person
+    undecided: int       # rechecks nobody has decided
 
     def counts(self):
         return dict(inspections=len(self.runs), decisions=self.decisions,
-                    pending=self.webhook[0] + self.mail[0], failed=self.webhook[1] + self.mail[1])
+                    pending=self.webhook[0] + self.mail[0], failed=self.webhook[1] + self.mail[1],
+                    secondChecks=self.second_checks, undecided=self.undecided)
+
+
+RECORD = "deleted-projects.jsonl"   # beside the projects, so it stays when one of them is deleted
+
+
+def _open_work(project, db):
+    """``(decisions waiting for a second person, rechecks nobody has decided)`` that go with the project. A stored pass
+    that is none now (``pass_stops``) is a re-check here as in every list. ``db`` has the decision ledger attached."""
+    from . import inspection, pass_stops
+    directory, state = store.v2_dir(project), store.metadata(project)[0]
+    waiting, undecided = db.execute("""
+        select count(case when json_extract(body,'$.lineSecondCheck.state')='pending' then 1 end),
+               count(case when json_extract(body,'$.verdict')='재검'
+                     and coalesce(json_extract(body,'$.lineSecondCheck.state'),'')!='pending' then 1 end)
+        from mes.decisions where json_extract(body,'$.source')='api'""").fetchone()
+    gone, stops, modes = inspection.deleted_run_ids(state), pass_stops.Stops(project, state, db), {}
+    # What nobody has to answer any more, a reject that is not a person's, is not read.
+    for did, body in db.execute("""
+            select id, body from mes.decisions where json_extract(body,'$.source')!='api'
+            and (json_extract(body,'$.verdict')!='불합격' or json_extract(body,'$.humanVerdict') is not null)
+            union all select id, body from mes.decisions where json_extract(body,'$.source')='api'
+            and json_extract(body,'$.verdict')='합격'"""):
+        row = json.loads(body)
+        line = row["source"] == "api"
+        if not line and did.rpartition("-")[0] in gone:
+            continue
+        decision_records.restore_sorting(row, directory, modes)
+        if row.get("verdict") == "재검":
+            undecided += 1
+        elif (not line and row.get("humanVerdict") and not decision_records.unmatched(row, state)
+              and decision_records.awaits_second(row, state)):
+            waiting += 1   # what its own record does not support waits for a new decision, not for a second person
+        elif row.get("verdict") == "합격" and not row.get("sorting") and (
+                decision_records.pass_held(row, state) is not None or stops.reason(row)):
+            undecided += 1
+    return waiting, undecided
+
+
+def open_work(project):
+    """``_open_work`` for a deletion that was not reviewed first. None: the records cannot be read."""
+    directory = store.v2_dir(project)
+    if not (directory / decision_records.FILE).is_file():
+        return 0, 0
+    try:
+        with decision_records.preview_connection(directory) as db:
+            return _open_work(project, db)
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+
+
+def write_record(root, project, actor, removed, work):
+    """What a deletion took with it, where the installation keeps it: one line of JSON for each deleted project."""
+    line = json.dumps(dict(at=datetime.now(timezone.utc).isoformat(), project=project["id"], name=project["name"],
+                           by=actor, photos=removed["photos"], models=removed["models"],
+                           secondChecks=work[0] if work else None, undecided=work[1] if work else None),
+                      ensure_ascii=False)
+    try:
+        with open(Path(root) / RECORD, "a", encoding="utf-8") as stream:
+            stream.write(line + "\n")
+    except OSError:
+        _log.exception("The deletion of a project could not be recorded: %s", line)
 
 
 reviewed_removal: ContextVar[Review | None] = ContextVar("reviewed_removal", default=None)
@@ -75,7 +142,8 @@ def _read(project, *, preview):
             digest.update(json.dumps(row).encode())
             decisions += 1
         yield Review(project["id"], name, _runs(directory), decisions, digest.hexdigest(),
-                     decision_records.queue_state(db), decision_records.queue_state(db, mail=True))
+                     decision_records.queue_state(db), decision_records.queue_state(db, mail=True),
+                     *_open_work(project, db))
 
 
 def preview(project):

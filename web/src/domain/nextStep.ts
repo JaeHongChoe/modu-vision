@@ -143,11 +143,12 @@ export function changedCriteria(
 
 /**
  * 담당자 오늘 맨 위의 자동 합격 줄: 관리하는 프로젝트 중 첫 화면 요약이 보류 여부를 준 것만.
- * 알림이 없어도 요약의 보류 여부로 한 줄을 만든다. 근거가 없는 프로젝트(요약 값 없음)는 줄을 만들지 않는다.
+ * 알림이 없어도 요약의 보류 여부로 한 줄을 만든다. 평가 중이라 아직 모르는 프로젝트(null)도 줄이 있고,
+ * 근거가 없는 프로젝트(요약 값 없음)는 줄을 만들지 않는다.
  */
 export function passLineProjects<P extends { id: string; access?: { actions: string[] } | null }>(
   projects: readonly P[],
-  held: ReadonlyMap<string, boolean>,
+  held: ReadonlyMap<string, boolean | null>,
 ): P[] {
   return projects.filter((p) => p.access?.actions.includes('manage') && held.has(p.id));
 }

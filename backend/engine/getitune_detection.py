@@ -129,9 +129,13 @@ class Detector:
             return evaluation_jobs.kept(self.project, self.root.name, cutoff) if beside() else None
 
         def make():
-            result = self.evaluate(cutoff)
+            detector, noted = self, None
             if beside():
-                evaluation_jobs.keep(self.project, self.root.name, cutoff, result)
+                noted = evaluation_jobs.basis(self.project, self.root.name)
+                detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
+            result = detector.evaluate(cutoff)
+            if beside():
+                evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
                 return result
             return self._write(path, result, valid if own else None)
 

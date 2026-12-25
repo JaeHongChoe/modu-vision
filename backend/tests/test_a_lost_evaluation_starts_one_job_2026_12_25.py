@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
-from backend.api.v2 import designation, evaluation_jobs, model_binding, model_manifests, routes, store
+from backend.api.v2 import designation, evaluation_jobs, lifecycle, model_binding, model_manifests, routes, store
 from backend.engine import patchcore_runtime, segmentation_runtime
 from backend.engine.getitune_detection import OWN_EVALUATION, Detector
 from backend.engine.getitune_runtime import Classifier
@@ -211,6 +211,66 @@ def test_a_kept_evaluation_belongs_to_the_record_the_threshold_and_the_files(tra
             entry["manifestDigest"] = digest
         evaluation_jobs.forget(project, model)   # the files of the model are deleted
         assert evaluation_jobs.kept(project, model, .5) is None
+
+
+def test_the_kept_evaluation_goes_with_the_files_of_its_model(trainings, monkeypatch):  # noqa: F811
+    with on_the_pages(trainings, monkeypatch, "detection") as there:
+        designated(there, with_evaluation=False)
+        assert read_through(there).status_code == 200
+        assert evaluation_jobs.kept(there.project, there.model, .5)
+        monkeypatch.setattr(lifecycle, "remove_tree", lambda _: None)   # the other cases need the folder
+        lifecycle.purge_files(there.project, there.model)
+        assert evaluation_jobs.kept(there.project, there.model, .5) is None
+
+
+def test_files_that_are_replaced_during_the_evaluation_get_no_numbers_of_it(trainings, monkeypatch, started):  # noqa: F811
+    """Neither the new files nor the old ones, when they come back: what was read is not known."""
+    _, evaluations = started
+    with on_the_pages(trainings, monkeypatch, "detection") as there:
+        designated(there, with_evaluation=False)
+        graph, evaluate, during = there.root / "detector.onnx", Detector.evaluate, [b"other numbers"]
+        whole = graph.read_bytes()
+
+        def replaced_meanwhile(self, *args):
+            found = evaluate(self, *args)
+            if during:
+                graph.write_bytes(during.pop())
+            return found
+
+        monkeypatch.setattr(Detector, "evaluate", replaced_meanwhile)
+        evaluations.clear()
+        assert Detector(there.project, there.model).saved_evaluation()   # one look, which evaluates by itself
+        assert not during and evaluation_jobs.kept(there.project, there.model, .5) is None
+        graph.write_bytes(whole)
+        assert evaluation_jobs.kept(there.project, there.model, .5) is None
+        graph.write_bytes(b"other numbers")
+        done = len(evaluations)
+        assert read_through(there).status_code == 200
+        assert len(evaluations) == done + 1 and evaluation_jobs.kept(there.project, there.model, .5)
+
+
+@pytest.mark.parametrize("with_evaluation", [True, False])
+def test_the_figures_of_a_stopped_model_are_called_earlier_ones_only_when_they_are(  # noqa: F811
+        trainings, monkeypatch, started, with_evaluation):
+    """A model that was recorded without its evaluation is evaluated anew, with its files as they are now."""
+    _, evaluations = started
+    monkeypatch.setattr(designation, "warning_for", lambda _: None)   # nothing else asks for a reason
+    with on_the_pages(trainings, monkeypatch, "detection") as there:
+        designated(there, with_evaluation=with_evaluation)
+        address = f"{there.base}/models/{there.model}/designation-preview"
+        assert read_through(there).status_code == 200
+        assert "evaluationBeforeChange" not in there.api.get(address).json()   # nothing has changed
+        (there.root / "detector.onnx").write_bytes(b"other numbers")
+        with pytest.raises(model_binding.Changed):
+            model_binding.load(there.project, there.model)
+        evaluations.clear()
+        preview = read_through(there, "designation-preview").json()
+        assert preview["warning"] == "model_files_changed" and preview["candidate"]
+        assert bool(evaluations) != with_evaluation
+        assert preview["evaluationBeforeChange"] is with_evaluation
+        refused = there.api.put(f"{there.base}/models/{there.model}/active", json={})
+        assert (refused.status_code, refused.json()["code"]) == (422, "reason_required")
+        assert ("바뀌기 전 파일의 결과" in refused.json()["message"]) is with_evaluation
 
 
 @pytest.mark.parametrize("identity", ["recorded without the file", "not recorded"])

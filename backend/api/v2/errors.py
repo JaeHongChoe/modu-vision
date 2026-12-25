@@ -27,11 +27,14 @@ class ApiV2Error(Exception):
 
 class NotKnownYet(ApiV2Error):
     """A page asked for an evaluation that a job is making (``evaluation_jobs.evaluated``). ``work``: that job, or None
-    for a reader that shows a state only. No reader may take it for an answer about the model."""
+    for a reader that shows a state only. No reader may take it for an answer about the model.
 
-    def __init__(self, work):
+    ``failed``: for a reader that shows a state only, the error of the last job when that one failed. The passes of the
+    model are held then, also while the next job runs."""
+
+    def __init__(self, work, failed=None):
         super().__init__(202, "results_pending", "결과를 확인하고 있습니다.")
-        self.work = work
+        self.work, self.failed = work, failed
 
 
 def not_found(what: str = "요청한 항목") -> ApiV2Error:

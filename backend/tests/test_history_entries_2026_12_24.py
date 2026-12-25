@@ -24,7 +24,8 @@ ABSENT = "absent"
 VALUES = {ABSENT: ABSENT, "null": None, "nothing": "", "a blank": " ", "0": 0, "-1": -1, "1.0": 1.0, "true": True, "'1'": "1", "[]": [],
           "{}": {}, "2^80": 2 ** 80, "a text": "no time", "false": False, "no offset": "2026-12-24T09:00:00"}
 TEXTS = ("'1'", "a text", "no offset")   # each could be a name, or what a person wrote
-ENTRY = ("pid", "revision", "event", "previous", "decision", "actor", "at", "act", "closureReason", "visibleMs", "stands", "reason")
+ENTRY = ("pid", "revision", "event", "previous", "decision", "actor", "at", "act", "closureReason", "visibleMs", "stands", "reason",
+         "partChecked", "note")
 ACT = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded", "sampleUnreadable", "reason")
 KEYS = (*ENTRY, *(f"act.{name}" for name in ACT))
 
@@ -46,6 +47,8 @@ TAKEN = {
     "stands": {ABSENT: ABSENT_BEFORE},
     "reason": {ABSENT: ABSENT_BEFORE, "null": "an entry without a settlement has null there",
                **dict.fromkeys(TEXTS, "a person's own words")},
+    "partChecked": {ABSENT: ABSENT_BEFORE, "true": "a pass that was given on the part itself"},
+    "note": {ABSENT: ABSENT_BEFORE, **dict.fromkeys(("nothing", "a blank", *TEXTS), "a person's own words")},
     "act.target": {ABSENT: "an undo that names nothing takes nothing back, and a disagreement holds without it"},
     "act.verdict": {ABSENT: ABSENT_BEFORE},
     "act.via": {ABSENT: "a disagreement whose way is not known is read as one against the pass"},
@@ -263,10 +266,8 @@ def undone_by_another(plant):
 
 
 def second_says(plant, run, verdict):
-    item, = [row["id"] for row in plant.second.get(plant.base + "/review").json()["items"]
-             if row["id"].startswith(f"second/inspection/{key(run)}/")]
-    for step in (dict(action="claim"), dict(action="decide", verdict=verdict, visibleMs=500, note="scratch")):
-        plant.second.post(plant.base + "/review/actions", json=dict(step, item=item)).raise_for_status()
+    """The photo is an ordinary re-check for an inspector, and what they decide on it is stored as the second opinion."""
+    says(plant.second, run, verdict).raise_for_status()
 
 
 def settles(plant, run):
@@ -609,7 +610,9 @@ def test_no_path_that_writes_a_history_leaves_a_gap_in_its_numbers(plant):  # no
 NOT_WALKED = {
     "act.sorting": "an inspection that sorts into categories, whose photos are neither good nor defect",
     "act.sampleUnreadable": "test_unmatched_records, test_a_pass_whose_assignment_cannot_be_read_ends_with_a_new_decision",
-    "closureReason": "test_inspection_runs, a photo that could not be processed and is closed as a reject"}
+    "closureReason": "test_inspection_runs, a photo that could not be processed and is closed as a reject",
+    **dict.fromkeys(("partChecked", "note"), "no request can write it any more: test_shown_photo, "
+                    "test_a_statement_stored_before_is_still_shown_as_that")}
 
 
 def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811

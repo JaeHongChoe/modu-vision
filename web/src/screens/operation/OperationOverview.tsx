@@ -60,6 +60,7 @@ import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
 import { evidence as E } from '../../messages.evidence';
+import { home } from '../../messages.home';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
@@ -75,6 +76,7 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
+import { LineOriginalsNotice } from './LineOriginalsNotice';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
 import { FilesChangedNotice, OperatingPill } from './FilesChangedNotice';
@@ -916,6 +918,7 @@ function OperationalNotices({
           onChanged={() => status.refetch()}
         />
       )}
+      <LineOriginalsNotice projectId={project.id} admin={admin} />
       {current?.backupScheduleRequired && (
         <WarningBox
           tone="warn"
@@ -1435,14 +1438,20 @@ function Status({
             !e &&
             activeId &&
             project.classificationMode !== 'sorting' &&
-            (project.task === 'goodbad' || project.task === 'kinds') && (
+            (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
                 <dd>
-                  {inputs.isSuccess &&
-                  inputs.data.activeModelId === activeId &&
-                  inputs.data.passCriterion?.rule === 'held' &&
-                  readableCriterion(inputs.data.passCriterion, activeId) ? (
+                  {project.passState === 'unknown' ? (
+                    <span className="pass-flag unknown">{home.passUnknown}</span>
+                  ) : project.passState === 'held' ? (
+                    <>
+                      <Pill tone="warn">{E.state.held}</Pill> {M.state.notEvaluated}
+                    </>
+                  ) : inputs.isSuccess &&
+                    inputs.data.activeModelId === activeId &&
+                    inputs.data.passCriterion?.rule === 'held' &&
+                    readableCriterion(inputs.data.passCriterion, activeId) ? (
                     <>
                       <Pill tone="warn">{E.state.held}</Pill> {M.passCriterion.held}
                     </>

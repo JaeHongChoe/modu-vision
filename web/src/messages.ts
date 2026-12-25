@@ -2720,7 +2720,13 @@ export const inspection = {
     ]
       .filter(Boolean)
       .join(' · '),
-  secondCheckNext: '다른 사람이 ‘오늘’에서 두 번째 확인을 맡습니다.',
+  /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
+  secondOpinionBasis: {
+    hidden: '첫 확인자의 이름과 의견을 표시하지 않음',
+    readable: '첫 확인자의 이름과 의견을 표시했거나 확인할 수 없음',
+    unknown: '첫 확인자의 이름과 의견 표시 여부 기록 없음',
+  },
+  secondCheckNext: '다른 사람이 두 번째로 확인합니다.',
   secondCheckList: '두 사람 확인 대기 사진',
   secondCheckListHint:
     '첫 판정에 관계없이 대기 중인 사진을 번호순으로 표시합니다. 다른 사람이 맡은 사진과 본인이 먼저 판정한 사진도 포함합니다.',
@@ -2863,6 +2869,7 @@ export const inspection = {
     `${decision}으로 확정${who ? ` · ${who}` : ''}`,
   decisionClosed: (who: string | null) =>
     `처리 불가 마감 · 불합격으로 확정${who ? ` · ${who}` : ''}`,
+  decisionPart: '부품 직접 확인',
   /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
   handledStatus: '처리 완료 · 검사하지 못함',
   decisionPending: '확정 대기',

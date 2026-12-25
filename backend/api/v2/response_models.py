@@ -118,6 +118,7 @@ class ProjectResponse(Extensible):
     missRateTarget: float | None = None
     targetReviewShare: float | None = None
     validationPolicy: dict | None = None
+    automaticPassState: Literal["unknown", "held"] | None = None
     modelCount: int | None = None
 
 
@@ -507,7 +508,8 @@ class ExplanationResponse(BaseModel):
 
 
 class WaitingForFieldReview(BaseModel):
-    secondCheck: bool = False
+    # Whether the photo waits for its second person. Absent for an account that is not told so (``access.enforce``, ``tell_waiting``).
+    secondCheck: bool | None = None
     runId: str | None = None
     rowId: int | str | None = None
     decisionId: str | None = None
@@ -515,7 +517,8 @@ class WaitingForFieldReview(BaseModel):
 
 class FieldEvidence(BaseModel):
     deletedReview: bool = False
-    secondChecksPending: int = 0
+    # Absent when there is none, and for an account that is not told which photos wait for their second person.
+    secondChecksPending: int | None = None
     pendingDeadline: float | None = None
     waitingForReview: WaitingForFieldReview | None = None
     caught: int

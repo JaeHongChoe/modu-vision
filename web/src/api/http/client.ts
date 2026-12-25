@@ -1,4 +1,5 @@
 import type { EvaluationPending, JobResponse } from '../generated';
+import { askPhotosAgain } from '../photoAsk';
 import { record as R } from '../../messages.record';
 import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
@@ -109,6 +110,7 @@ function serverError(code: string, message: string, details?: Record<string, unk
     typeof details.copies === 'string'
   )
     return new WithdrawnCopiesRemain(code, text, details.items as WithdrawnCopy[], details.copies);
+  if (code === 'photo_not_shown') askPhotosAgain();
   return new ApiError(code, text, errorReferences(code, details));
 }
 

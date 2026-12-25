@@ -13,6 +13,7 @@ import {
   modelGate,
   passLineProjects,
 } from './nextStep';
+import { passHold } from '../api/homeHooks';
 import { anomaly, inspection } from '../messages';
 import { evidence as E } from '../messages.evidence';
 import { applyBar } from '../messages.review';
@@ -148,6 +149,13 @@ describe('오늘: 담당자의 자동 합격 줄', () => {
         (x) => x.id,
       ),
     ).toEqual(['a', 'b']);
+  });
+
+  it('평가 중이라 아직 모르는 프로젝트도 줄이 있다', () => {
+    const held = new Map([['a', null]]);
+    expect(passLineProjects([p('a', true), p('b', true)], held).map((x) => x.id)).toEqual(['a']);
+    expect(passHold(held, 'a')).toBeNull();
+    expect(passHold(held, 'b')).toBe(false);
   });
 
   it('작업자에게는 줄이 없다 (재검이 먼저)', () => {

@@ -9,18 +9,21 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import time
 
 from fastapi import HTTPException
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 from starlette.requests import Request
 
+from . import decision_preview
 from .approval_values import CHANGED, UNAVAILABLE, _encoded
 from .transcript_preview import Transcript
 
 ATTACHMENTS = {"import_photos", "inspect_uploaded"}
 OTHER_WINDOW = "파일을 첨부한 창에서 승인하십시오. 이 창에서는 거절하거나 작업을 중지할 수 있습니다."
 NOT_SHOWN = "이 창에서 승인 내용을 다시 확인한 뒤 승인하십시오."
+TOO_FAST = "승인할 사진이 표시된 지 0.4초가 지나기 전의 합격은 받지 않습니다. 사진을 확인한 뒤 다시 승인하십시오."
 FILES_CHANGED = "승인한 첨부 파일과 달라 작업하지 않았습니다. 파일을 다시 선택하십시오."
 
 
@@ -99,7 +102,7 @@ class Delivery:
     digest: bytes
     attachment: Attachment | None
     transcript: Transcript | None
-    sessions: set[str] = field(default_factory=set)
+    sessions: dict[str, float] = field(default_factory=dict)  # when each session first received this card
 
     @classmethod
     def prepare(cls, seq, event, attachment, transcript=None):
@@ -121,10 +124,19 @@ class Delivery:
             return None
         if self.attachment and session != run["session_hash"]:
             return None
-        self.sessions.add(session)
+        self.sessions.setdefault(session, time.monotonic())
         if self.transcript:
             return self.transcript.summary(event["requestId"])
         return self.attachment.summary(event["requestId"]) if self.attachment else None
+
+    def _looked(self, event, session):
+        """A pass needs the card to have been with this session for the shortest look at its photo, by the server's
+        own clock. That the photo itself was sent to the person is checked by the decision route (``shown``)."""
+        from backend.api.v2.shown import MIN_SHOWN
+
+        if (decision_preview.is_pass(event["tool"], event["target"])
+                and time.monotonic() - self.sessions[session] < MIN_SHOWN):
+            raise HTTPException(422, TOO_FAST)
 
     def authorize(self, db, run, session):
         """Run under the write lock that inserts the decision, before a grant can be issued."""
@@ -136,3 +148,4 @@ class Delivery:
             raise HTTPException(412, CHANGED)
         if session not in self.sessions:
             raise HTTPException(409, NOT_SHOWN)
+        self._looked(run["pending_event"], session)

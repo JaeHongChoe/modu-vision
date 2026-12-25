@@ -11,6 +11,7 @@ import { fakeLabelQuality } from './labelQuality';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
 import { createFakeLineResponse } from './lineResponse';
+import { createFakeLineOriginals } from './lineOriginals';
 import { createFakeAcceleration, sceneFromLocation } from './acceleration';
 import {
   addLabel,
@@ -138,6 +139,8 @@ export interface FakeOptions {
   reviewScene?: string;
   /** 현장 학습·변화 감지 장면 (fake/field.ts) */
   fieldScene?: string;
+  /** 라인 사진 보관 장면 (주소의 `line-photos=`, fake/lineOriginals.ts) */
+  linePhotoScene?: string;
   /** 운영 현황 변화 감지 장면 (fake/driftWatch.ts) */
   watchScene?: string;
   role?: string;
@@ -203,6 +206,7 @@ export interface FakeOptions {
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   csv-refused 검사 결과 파일을 만드는 동안 합격 여부가 바뀌어 서버가 내려받기를 거절한다
    *   decisions-refused 판정 기록 파일을 만드는 동안 판정이 바뀌어 서버가 내려받기를 거절한다
+   *   pass-unknown 운영 모델의 평가가 끝나지 않아 자동 합격 상태를 모른다 · pass-failed 평가하지 못해 보류한다
    *   normal-unknown 검사한 사진에 적용한 양품 이름표를 확인할 수 없다
    *   results-checking 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 작업이 3초 걸린다
    *   files-changed 지정한 뒤에 운영 모델의 파일이 바뀌어 다시 지정할 때까지 판정하지 않는다
@@ -221,6 +225,7 @@ export function parseFakeOptions(search: string): FakeOptions {
   return {
     reviewScene: new URLSearchParams(search).get('review') ?? '',
     fieldScene: new URLSearchParams(search).get('field') ?? '',
+    linePhotoScene: new URLSearchParams(search).get('line-photos') ?? '',
     watchScene: new URLSearchParams(search).get('watch') ?? '',
     role: new URLSearchParams(search).get('role') ?? 'admin',
     importError: flags.has('import-error'),
@@ -402,7 +407,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const acknowledgedCopies = new Set<string>();
   const passCopyKey = (item: PassCopyRef) =>
     `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
-  /** 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found) */
+  /**
+   * 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
+   * pass-copy-replaced, pass-copy-leaving)
+   */
   const openPassCopies = (): PassCopyIssue[] => {
     const copy = (
       state: PassCopyIssue['state'],
@@ -490,7 +498,32 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           },
         ]
       : [];
-    return [...few, ...many, ...found].filter((item) => !acknowledgedCopies.has(passCopyKey(item)));
+    const replaced: PassCopyIssue[] = scene.has('pass-copy-replaced')
+      ? [
+          {
+            ...copy('replaced', 'run-live-3', 44, 'cam2-000044.png', '2026-12-01T05:13:00Z'),
+            file: '불합격/run-live-3-44-합격에서_옮김-cam2-000044.png',
+            place: '불합격',
+            other: 'run-live-3-44-cam2-000044.png',
+            finding: 1,
+          },
+        ]
+      : [];
+    // 합격이 한꺼번에 끝난 뒤: 앞의 것은 이미 합격 폴더 밖으로 옮겨 기록만 남았고 여기 있는 것은 아직 합격 폴더에 있다
+    const leaving = scene.has('pass-copy-leaving')
+      ? Array.from({ length: 24 }, (_, i) =>
+          copy(
+            'waiting',
+            'run-live-3',
+            200 + i,
+            `cam2-${String(200 + i).padStart(6, '0')}.png`,
+            '2026-12-01T05:14:00Z',
+          ),
+        )
+      : [];
+    return [...few, ...many, ...found, ...replaced, ...leaving].filter(
+      (item) => !acknowledgedCopies.has(passCopyKey(item)),
+    );
   };
   const passCopies = (offset: number): PassCopyIssues => {
     const open = openPassCopies();
@@ -506,7 +539,16 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       found: count('found'),
       elsewhere: count('elsewhere'),
       foreign: count('foreign'),
+      replaced: count('replaced'),
       unlisted: count('unlisted'),
+      ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
+      ...(scene.has('copy-folder-held') && {
+        notCompared: {
+          since: '2026-12-01T05:10:00Z',
+          folders: [{ folder: FOLDERS.output[0] ?? '', reason: 'unconfirmed' as const }],
+          inspections: 0,
+        },
+      }),
       moved: 2,
       acknowledged: acknowledgedCopies.size,
       items,
@@ -517,6 +559,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const acknowledgedNotices = new Set<string>();
   /** 현장 근거 장면 (record=field-evidence) */
   const fieldScene = scene.has('field-evidence');
+  /** 운영 모델의 평가가 아직 없는 두 상태 */
+  const passScene = scene.has('pass-unknown')
+    ? 'unknown'
+    : scene.has('pass-failed')
+      ? 'held'
+      : null;
   const openExample = scene.has('auto-pass-open') || fieldScene;
   /** 프로젝트별 현장 근거의 상태: 한 번이라도 열렸는가, 마지막 알림 */
   const fieldState = new Map<
@@ -1401,6 +1449,16 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       };
     },
     lineResponse: createFakeLineResponse(opts.fieldScene ?? ''),
+    lineOriginals: createFakeLineOriginals({
+      scene: opts.linePhotoScene ?? '',
+      speedUp: opts.speedUp,
+      isAdmin: () => (opts.role ?? 'admin') === 'admin',
+      photoUrls: (id) => {
+        const photos = rec(id).dataset.photos;
+        return (Array.isArray(photos) ? photos : Object.values(photos)).map((p) => p.url);
+      },
+      reservations,
+    }),
     trends: createFakeTrends({
       scene: opts.fieldScene ?? '',
       speedUp: opts.speedUp,
@@ -1683,7 +1741,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async getProject(id) {
       if (opts.slow) await sleep(600);
       const r = rec(id);
-      return { ...snapshot(r.project), access };
+      const project = { ...snapshot(r.project), access };
+      if (passScene && project.status === 'trained')
+        Object.assign(project, { passEvidence: null, passState: passScene });
+      return project;
     },
 
     async markStep(id, step) {
@@ -2365,7 +2426,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               },
             }
           : {}),
-        ...(scene.has('pass-copy-many') || scene.has('pass-copy-found')
+        ...(scene.has('pass-copy-many') ||
+        scene.has('pass-copy-found') ||
+        scene.has('pass-copy-leaving') ||
+        scene.has('copy-folder-held') ||
+        scene.has('pass-copy-replaced')
           ? { passCopyIssues: passCopies(0) }
           : {}),
         ...(scene.has('pass-copy-missing')
@@ -2692,6 +2757,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         input: [...input],
         inputs: fakeInputs(input, output, access.role === 'admin'),
         output: [...output],
+        ...(scene.has('copy-folder-held') && {
+          outputHolds: Object.fromEntries(output.map((name) => [name, 'unconfirmed' as const])),
+        }),
       };
     },
     async startInspection(projectId, source) {
@@ -2912,7 +2980,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       reviewRegion: (id, runId, rowId, index, decision, hash) =>
         inspections.reviewRegion(id, runId, rowId, index, decision, hash),
     },
-    createFakeGpu(opts.speedUp, opts.gpuUnavailable, opts.gpuHidden, opts.gpuOff),
+    createFakeGpu(
+      opts.speedUp,
+      opts.gpuUnavailable,
+      opts.gpuHidden,
+      opts.gpuOff,
+      scene.has('copy-folder-held'),
+    ),
     {
       speedUp: opts.speedUp,
       source: (id) => rec(id),
@@ -2925,6 +2999,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       noPretrained: Boolean(opts.noPretrained),
       diskFull: opts.diskFull,
       team: scene.has('team-backups'),
+      copyFolderHeld: scene.has('copy-folder-held'),
+      copyNotices: () => openPassCopies().length,
     }),
     createFakeRegion({
       speedUp: opts.speedUp,
@@ -2937,8 +3013,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     }),
     scene,
   );
-  if (fieldScene || opts.gpuOff) {
-    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
+  if (fieldScene || opts.gpuOff || passScene || scene.has('copy-folder-held')) {
+    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음·복사 폴더 확인 전 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
     site.getHome = async () => ({
       trainingDevice: opts.gpuOff ? FAKE_DEVICE_OFF : null,
       items: (await api.listProjects()).map((summary): HomeProject => {
@@ -2987,9 +3063,19 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           needsReviewCount: blocked,
           awaitingReviewCount: awaiting,
           trialReviewCount: runs.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
-          automaticPassHeld: evidence
-            ? evidenceState(evidence) === 'held' || training.filesChangedAt(summary.id) !== null
-            : null,
+          automaticPassUnknown: trained && passScene === 'unknown',
+          automaticPassHeld:
+            trained && passScene
+              ? passScene === 'held' || null
+              : evidence
+                ? evidenceState(evidence) === 'held' || training.filesChangedAt(summary.id) !== null
+                : null,
+          copyFolderHold:
+            scene.has('copy-folder-held') &&
+            summary.id === 'recent-screw' &&
+            access.actions.includes('manage')
+              ? 'unconfirmed'
+              : null,
           latestFieldNotice: fieldTracked(r.project) ? fieldStateOf(summary.id).notice : null,
         };
       }),

@@ -98,6 +98,12 @@ class Report:
         for name, path in code_files():
             self.hashes[name] = digest(path)
 
+    def program(self, number):
+        """The program number the PLC shows with its results. Only recorded: nothing depends on it yet."""
+        fact = ("PLC 프로그램 번호", str(number) if number else "없음(0)")
+        if fact not in self.facts:   # a second number means that the program changed during the run
+            self.facts.append(fact)
+
     @property
     def passed(self):
         return all(s.status in ("pass", "skip", "warn") for s in self.steps)

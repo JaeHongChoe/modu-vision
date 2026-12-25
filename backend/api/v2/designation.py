@@ -175,6 +175,7 @@ class DesignationPreview(BaseModel):
     reasonRequired: bool
     fieldComparisonRequired: bool
     pretrainedRequired: bool = False
+    evaluationBeforeChange: bool | None = None   # only for a model whose files changed (``figures_before_the_change``)
 
 
 class Designation(BaseModel):
@@ -590,6 +591,20 @@ def validation_facts(request, project, state, model_id, photo_counts=None) -> di
         return None
 
 
+def figures_before_the_change(request, project, state, model_id) -> bool:
+    """Whether the shown figures of a model whose files changed were measured with the files as they were designated.
+
+    Known only of an evaluation from before the designation. A later one may have read the new files: a detection model
+    that was recorded without its evaluation, or has another threshold now, is evaluated with the files it has."""
+    from . import routes
+
+    measured = routes.model_results(project["id"], model_id, request).get("evaluatedAt")
+    if measured is None:
+        return True   # the evaluation of these tasks is one of the designated files, or was stored with the results
+    designated = model_binding.recorded(state, model_id)["at"]
+    return datetime.fromisoformat(measured) <= datetime.fromisoformat(designated)
+
+
 def warning_for(facts) -> str | None:
     if not facts or not facts.get("defects"):
         return "no_defect_comparison"
@@ -700,11 +715,13 @@ def _preview(request, project, model_id):
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
     field_required = False
-    from .field_learning import holdout_summary, trained_with_field_photos
+    from .field_learning import comparison_stands, holdout_summary, trained_with_field_photos
     from_field = bool(current) and current != model_id and trained_with_field_photos(project, entry)
     if current and current != model_id and (from_field or candidate_field):
         holdout = holdout_summary(project, state)
-        if not holdout or holdout["unavailable"] or holdout["unverified"]:
+        # A report made with other truths than the frozen photos have now is no report: it has to be made again.
+        if (not holdout or holdout["unavailable"] or holdout["unverified"]
+                or candidate_field and not comparison_stands(project, state, comparison)):
             candidate_field = None
             field_required = True
         elif from_field:
@@ -726,6 +743,10 @@ def _preview(request, project, model_id):
     if warning is None and files_changed(state, model_id):
         # The evaluation below was made with the files as they were.
         warning = "model_files_changed"
+    stopped = {}
+    if files_changed(state, model_id):
+        stopped["evaluationBeforeChange"] = bool(candidate) and figures_before_the_change(
+            request, project, state, model_id)
     mode = classification_mode(project, model_id, state)
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
@@ -746,7 +767,7 @@ def _preview(request, project, model_id):
         candidatePhotos=candidate_photos or None, currentPhotos=current_photos or None,
         current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
-        pretrainedRequired=needs_pretrained_file(project, model_id))
+        pretrainedRequired=needs_pretrained_file(project, model_id), **stopped)
 
 
 @router.get("/models/{model_id}/designation-preview", response_model=DesignationPreview, response_model_exclude_unset=True,
@@ -785,15 +806,18 @@ def designate(request, project, model_id, body: Designation | None):
         raise ApiV2Error(409, "already_designated", "이미 운영 모델입니다.")
     if preview.get("pretrainedRequired"):
         raise ApiV2Error(409, "pretrained_required", PRETRAINED_REQUIRED)
+    compare_first = ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
     if preview["fieldComparisonRequired"]:
-        raise ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
+        raise compare_first
     reason = (body.reason or "").strip() or None
     if preview["reasonRequired"] and not reason:
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
-                   "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. 표시한 평가는 바뀌기 전 파일의 결과입니다. "
-                                          "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
+                   "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. "
+                                          + ("표시한 평가는 바뀌기 전 파일의 결과입니다. "
+                                             if preview.get("evaluationBeforeChange") else "")
+                                          + "파일이 바뀐 이유와 다시 지정하는 사유를 적으십시오."}.get(
             preview["warning"], "비교할 검증 불량이 없는 모델입니다. 지정 사유를 적으십시오.")
         raise ApiV2Error(422, "reason_required", message, details={"warning": preview["warning"]})
     from . import drift_reference, drift_watch
@@ -805,6 +829,14 @@ def designate(request, project, model_id, body: Designation | None):
         if active_model(project, fresh) != current:
             raise changed
         _check_revision(fresh, preview.get("normalRevision"), preview.get("regionRevision"))
+        if preview.get("candidateField"):
+            # Since the preview was read a frozen photo may have been decided again, and the comparison made again as
+            # well: then its new figures were neither shown nor explained, and may ask for a reason.
+            from .field_learning import comparison_stands
+            report = fresh.get("fieldComparisons", {}).get(model_id, {})
+            if (not comparison_stands(project, fresh, report)
+                    or report.get("facts", {}).get(model_id) != preview["candidateField"]):
+                raise compare_first
         entry = record_designation(project, fresh, request, model_id,
                                    origin="rollback" if preview["rollback"] else "designation",
                                    reason=reason, validation=preview["candidate"], warning=preview["warning"],

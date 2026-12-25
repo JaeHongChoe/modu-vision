@@ -59,6 +59,12 @@ class PreviousDecision(BaseModel):
     decision: str | None
 
 
+class PartStatement(BaseModel):
+    by: str | None = None
+    at: str | None = None
+    note: str
+
+
 class AppliedInspectionRegion(BaseModel):
     revision: int
     digest: str
@@ -91,6 +97,9 @@ class InspectionPhoto(BaseModel):
                          "decision_undone", "legacy_history", "record_behind", "settlement_open",
                          "region_defect", "deleted_inspection_reject"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # Whether the first person's name and opinion were displayed to the account until its second opinion was stored:
+    # hidden (not displayed), readable (displayed, or not known), unknown (not recorded).
+    secondOpinionBasis: Literal["hidden", "readable", "unknown"] | None = None
     # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
     # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.
     settledPassAsks: bool = False
@@ -131,6 +140,8 @@ class InspectionPhoto(BaseModel):
     reasonMessage: str | None = None
     processingError: str | None = None
     closureReason: str | None = None
+    # A pass given without the photo: who stated that the part itself was checked, and how.
+    partCheck: PartStatement | None = None
     # A record without a picture that a person closed: what happened to the part. Never a verdict.
     handled: HandledRecord | None = None
     boxes: list[dict] | None = None
@@ -255,6 +266,9 @@ class InspectionFolders(BaseModel):
     inputs: list[InspectionInput] = Field(default_factory=list)
     output: list[str]
     outputNames: dict[str, str] = Field(default_factory=dict)
+    outputHolds: dict[str, Literal["no_answer", "unconfirmed", "missing", "other"]] = Field(
+        default_factory=dict, description="Output folders into which nothing new is put now, and why. Left out while every "
+                                          "one takes copies.")
 
 
 class InspectionCopy(BaseModel):

@@ -86,15 +86,20 @@ def measured_counts(detector, threshold):
     """The found and missed locations of the detector's evaluation. One that cannot measure the photos of its training
     found nothing: it opens no pass, and everything else goes on. The results page says which photo it is."""
     from backend.engine.training_files import MissingPicture
+    from .errors import NotKnownYet
     try:
         return detection_counts(detector.saved_evaluation(threshold))
     except MissingPicture:
         return {}
+    except NotKnownYet as pending:
+        if not pending.failed:
+            raise
+        return {}
 
 
 def make_for_a_page(project, model_id, root):
-    """A page does not say that a model finds too little while a job still evaluates it: ``NotKnownYet``. Without an
-    evaluation and without a job that makes one there are no counts, and those open no pass."""
+    """A page does not say that a model finds too little while its first job evaluates it: ``NotKnownYet``. Without an
+    evaluation, and after a job that failed, there are no counts, and those open no pass."""
     from backend.engine.getitune_detection import Detector
     from . import evaluation_jobs, training_options
     from .errors import ApiV2Error, NotKnownYet
@@ -106,8 +111,9 @@ def make_for_a_page(project, model_id, root):
             Detector(project, model_id).saved_evaluation()
         else:
             training_options.finish_evidence(project, root, "segmentation")
-    except NotKnownYet:
-        raise
+    except NotKnownYet as pending:
+        if not pending.failed:
+            raise
     except (ApiV2Error, OSError, ValueError, RuntimeError):
         pass   # the results page of the model says what is wrong with it
 

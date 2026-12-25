@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
+from backend.kept_line_photos import which_kept
 from . import decision_records, field_evidence, leaving, review_claims, routes, store, verdicts
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
@@ -431,13 +432,13 @@ def utc_bound(day, zone):
     return start.strftime("%Y-%m-%dT%H:%M")
 
 
-def evidence_url(project_id, body):
+def evidence_url(project_id, body, ledger):
     source = body.get("source")
     did = body["decisionId"]
     if source in ("run", "watch") and "-" in did:
         run, pid = did.rsplit("-", 1)
         return f"/api/v2/projects/{project_id}/inspections/{run}/photos/{pid}/image"
-    if source == "api" and body.get("fieldImageAvailable"):
+    if source == "api" and which_kept(ledger, [body.get("photoHash")]):
         return f"/api/v2/projects/{project_id}/line-decisions/{did}/photo"
     return None
 
@@ -471,7 +472,7 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
             continue
         removed = item["source"] in ("run", "watch") and item["decisionId"].rpartition("-")[0] in deleted
         misses.append(dict(decisionId=item["decisionId"], name=str(item.get("name") or ""), time=item["time"],
-                           inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item)))
+                           inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item, db)))
     return dict(modelId=model, held=held, confirmedPass=ok - waiting, confirmedFail=ng, open=open_ + waiting,
                 basisUnknown=unknown,
                 deletedOpen=deleted_open, firstHeldDay=local_day(first, zone, cache) if first else None,
@@ -600,8 +601,8 @@ def search_decisions(project_id: str, request: Request,
     if defectType is not None:
         filters.append("f.final='F' and (exists(select 1 from json_each(f.types) where value=?) or (?='' and f.types='[]'))")
         args.extend((defectType, defectType))
-    # The verdict searched for is the one the page shows (``decision_records.show_verdict``): a pass that waits
-    # for its second person is found under 재검, never under 합격.
+    # The verdict searched for is the one the page shows to every reader (``decision_records.show_verdict``): a pass
+    # that waits for its second person is found under 재검, never under 합격, and a reject under 불합격 at once.
     waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK')"
                " and pass_held(cast(d.body as blob)))")
     if verdict == "재검":

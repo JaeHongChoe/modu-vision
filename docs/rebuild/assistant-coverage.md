@@ -71,6 +71,7 @@
 | `POST /api/v2/projects/{project_id}/field/compare/{model_id}` | `compare_field` | compute | 필수 | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/field/holdout` | `freeze_holdout` | state | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/field/holdout/{decision_id}/image` | 직접 사용 | read | — | 구성원 | operate | 고정한 평가 사진은 모델 비교 화면에서 담당자가 직접 봅니다. |
+| `GET /api/v2/projects/{project_id}/field/line-photos` | 직접 사용 | read | — | 구성원 | read | 사람이 확정한 라인 사진은 현장에서 배운 것 화면에서 원본과 함께 확인합니다. |
 | `POST /api/v2/projects/{project_id}/imports` | `import_photos` | upload | 필수 | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/imports/reserve` | `reserve_import` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/inference-keys` | `list_inference_keys` | read | — | 구성원 | manage | — |
@@ -134,6 +135,9 @@
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation` | `confirm_line` | verdict | 필수 | 구성원 | inspect | — |
 | `GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/photo` | 직접 사용 | read | — | 구성원 | read | 작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다. |
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
+| `GET /api/v2/projects/{project_id}/line-originals` | 직접 사용 | read | — | 구성원 | read | 라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다. |
+| `PUT /api/v2/projects/{project_id}/line-originals/settings` | 직접 사용 | direct | — | 관리자 | admin | 라인 사진의 보관 기간과 한도는 서버 관리자가 저장 공간 화면에서 직접 정합니다. |
+| `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 판정 기록 화면에서 사진과 함께 확인합니다. |
 | `GET /api/v2/projects/{project_id}/line-response` | `line_response` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
@@ -298,5 +302,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 293개 중 도구 179개.
+전체 297개 중 도구 179개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

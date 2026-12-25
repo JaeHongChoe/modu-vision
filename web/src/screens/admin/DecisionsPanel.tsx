@@ -30,6 +30,7 @@ import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { LinePhotoView } from './LinePhotoView';
 import { VERDICTS, searchFrom, withConditions, type VerdictChoice } from './recordsAddress';
 
 const PAGE = 50;
@@ -518,7 +519,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
       </div>
       <p>
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
-        {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
+        {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
       </p>
       <RecordedVerdict row={d} />
       {d.partCheck && (
@@ -598,7 +599,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
         <RecordedVerdict row={d} reason={false} />
         {d.secondCheck && (
           <div>
-            <b>{secondCheckText(d.secondCheck)}</b>
+            <b>{secondCheckText(d.secondCheck, d.secondOpinionBasis)}</b>
           </div>
         )}
         {d.partCheck && (
@@ -634,6 +635,9 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           closeLabel={count ? L.decisions.closeHistory : L.decisions.closeDetails}
         >
           <ChangeHistory d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
+          {d.source === 'api' && (
+            <LinePhotoView projectId={d.project} decisionId={d.decisionId} name={d.name} />
+          )}
         </Drawer>
       </td>
     </tr>

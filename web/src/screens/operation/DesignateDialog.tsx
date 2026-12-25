@@ -281,6 +281,7 @@ function Body({
     : null;
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';
   const filesChanged = preview.warning === 'model_files_changed';
+  const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
@@ -334,7 +335,7 @@ function Body({
         ? R2.verdictLocations(candidateLocations)
         : heldOutWarning || filesChanged
           ? filesChanged
-            ? M.dialog.filesChanged
+            ? filesChangedText
             : heldOut
           : preview.warning === 'no_defect_comparison'
             ? failed
@@ -565,7 +566,7 @@ function Body({
       )}
       {changedFilesBesideWarning(preview) && (
         <p className="small candidate-risk" role="note">
-          <strong>{M.dialog.filesChangedTitle}.</strong> {M.dialog.filesChanged}
+          <strong>{M.dialog.filesChangedTitle}.</strong> {filesChangedText}
         </p>
       )}
       {(verdictTitle || verdictLine || holdNotice || regionHold) && (

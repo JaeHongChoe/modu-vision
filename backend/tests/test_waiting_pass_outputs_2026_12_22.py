@@ -38,18 +38,13 @@ def first_pass(api, base, *, name="part.png"):
     return run, summary
 
 
-def second_item(client, base, run):
-    item, = [i for i in client.get(base + "/review").raise_for_status().json()["items"]
-             if i["kind"] == "second" and i.get("run") == run_id(run)]
-    return item["id"]
-
-
 def second_person(client, base, run, verdict="OK"):
-    """The other person's own (blind) verdict on the first one's decision."""
-    item = second_item(client, base, run)
-    for step in (dict(action="claim"), dict(action="decide", verdict=verdict, visibleMs=600)):
-        answer = client.post(base + "/review/actions", json={"item": item, **step})
-        assert answer.status_code == 200, answer.text
+    """The other person's own verdict on the first one's decision. An inspector is not told that one was given: they
+    open the photo and decide it like any other (review guard, G7); a photo that reads as a reject, by changing it."""
+    row, = [item for item in client.get(run + "/photos").raise_for_status().json()["items"] if item["id"] == 1]
+    answer = decide(client, run, client.get(run).raise_for_status().json(), 1, verdict, row["decisionRevision"],
+                    visibleMs=600, override=row["verdict"] != "REVIEW")
+    assert answer.status_code == 200, answer.text
 
 
 PERSONAL = {"actor", "reviewer", "by", "note", "visibleMs", "firstReviewer", "firstReviewedAt", "reviewers", "user", "who",

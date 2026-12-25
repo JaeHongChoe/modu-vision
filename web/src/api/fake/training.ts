@@ -646,6 +646,7 @@ export class FakeTraining {
       current: !reader && r.active && r.active !== modelId ? this.facts(r.active) : null,
       warning,
       reasonRequired: warning !== null,
+      ...(filesChanged ? { evaluationBeforeChange: true } : {}),
       fieldComparisonRequired: false,
       pretrainedRequired: pretrainingBlocks(r.items.find((i) => i.id === modelId)),
     };

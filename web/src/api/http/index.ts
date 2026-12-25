@@ -17,6 +17,7 @@ import type {
 import { fieldService } from '../field';
 import { trendsService } from '../trends';
 import { lineResponseService } from '../lineResponse';
+import { lineOriginalsService } from '../lineOriginals';
 import { accelerationService } from '../acceleration';
 import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
@@ -330,6 +331,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         p.validationPolicy,
         p.activeModelId ?? p.latestModelId,
       );
+    if (p.automaticPassState) out.passState = p.automaticPassState;
     if (p.task === 'anomaly' && p.validationPolicy && 'reason' in p.validationPolicy)
       out.anomalyPolicy = {
         ...(typeof p.validationPolicy.releaseRevision === 'string'
@@ -1711,7 +1713,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async getInspectionFolders(projectId): Promise<InspectionFolders> {
       const outputNames: Record<string, string> = Object.create(null);
       const inputs: NonNullable<InspectionFolders['inputs']> = [];
-      const folders: InspectionFolders = { input: [], inputs, output: [], outputNames };
+      const outputHolds: NonNullable<InspectionFolders['outputHolds']> = Object.create(null);
+      const folders: InspectionFolders = {
+        input: [],
+        inputs,
+        output: [],
+        outputNames,
+        outputHolds,
+      };
       const count = (page: InspectionFolders) => new Set([...page.input, ...page.output]).size;
       for await (const page of http.pages<InspectionFolders>(
         `/projects/${projectId}/inspection-folders`,
@@ -1721,6 +1730,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         inputs.push(...(page.inputs ?? []));
         folders.output.push(...page.output);
         Object.assign(outputNames, page.outputNames);
+        Object.assign(outputHolds, page.outputHolds);
       }
       return folders;
     },
@@ -1780,7 +1790,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     decideInspection(projectId, runId, rowId, decision, guard): Promise<InspectionRow> {
       // 사진 번호(주소)와 화면이 보인 기록 번호(revision)를 함께 보낸다: 그사이 사진의 판정 기록이 바뀌었으면
       // 서버가 409(revision_conflict)로 거절하고, 다른 사진에 적용되지 않는다.
-      // 사진이 보인 시간(visibleMs)은 서버가 그 확정과 같은 기록에 남긴다. 0.4초 미만의 합격은 서버도 거절한다.
+      // 사진이 보인 시간(visibleMs)은 서버가 그 확정과 같은 기록에 남기고, 0.4초 미만의 합격은 거절한다.
+      // 길게 적어도 서버가 사진을 보낸 기록을 대신하지 않는다.
       return decisions.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/decision`,
         {
@@ -1899,6 +1910,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     field: fieldService(http, pollMs),
     trends: trendsService(http),
     lineResponse: lineResponseService(http),
+    lineOriginals: lineOriginalsService(http),
     acceleration: accelerationService(http),
     calibration: createHttpCalibration(http),
     site: createHttpSite(http, async (id, expected) => (await latestModel(id, expected)).modelId),

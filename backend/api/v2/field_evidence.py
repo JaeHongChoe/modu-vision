@@ -140,14 +140,17 @@ def _restore_direct_counts(db):
         db.execute("release direct_counts")
 
 
-RECOUNT_REASON = "stored_evidence_recounted_drift"
+# Raise the name with every change of what is counted: the stored figures are then rebuilt once more.
+RECOUNT_REASON = "stored_evidence_recounted_line_rejects"
 
 
 def _recount_stored_evidence(db):
     """Once, on upgrade: rebuild every stored summary from its decision records and close a gate that no longer holds.
 
     A stored summary must always equal a fresh recount of the same records. Summaries written before the group cap, or
-    by the incremental shortcut that skipped a recount for a photo linked to a full group, may differ. The recount
+    by the incremental shortcut that skipped a recount for a photo linked to a full group, may differ; so do those that
+    left out the links of unanswered rejects or a waiting pass candidate outside the sample, or that counted an answer on
+    a line record first answered with a reject. The recount
     replaces them; a gate that was open only on the stored figures is closed (its photos go to review) and counted in
     ``mes.field_recounts`` for the administrator."""
     db.execute("create table if not exists mes.field_repairs(name text primary key)")
@@ -307,7 +310,8 @@ def stop_notice(db, model, target, reason):
                      or json_extract(body,'$.fieldAssignment.passWithheld')=1
                      or json_extract(body,'$.fieldAssignment.config.driftHeld')=1
                      or json_extract(body,'$.fieldReviewPolicy.driftHeld')=1
-                     or json_extract(body,'$.driftReviewHeld')=1)"""
+                     or json_extract(body,'$.driftReviewHeld')=1
+                     or json_extract(body,'$.%s') is not null)""" % verdicts.CAPTURE_FIELD
             args = []
         row = db.execute(f"""select body from mes.decisions where json_extract(body,'$.fieldAssignment.key')=?
             and json_extract(body,'$.decisionSourceRun') is null and {predicate}
@@ -561,8 +565,9 @@ _READ = f"""json_object(
         'fieldAssignment',json_extract(body,'$.fieldAssignment'),
         'overrideHistory',json_extract(body,'$.overrideHistory'),
         'driftReviewHeld',coalesce(json_extract(body,'$.driftReviewHeld'),json_extract(body,'$.fieldReviewPolicy.driftHeld'),0),
+        'initialVerdict',coalesce(json_extract(body,'$.initialVerdict'),json_extract(body,'$.verdict')),
         'photoHash',json_extract(body,'$.photoHash'),
-        'humanVerdict',json_extract(body,'$.humanVerdict'),{verdicts.CAPTURE_FIELDS},
+        'humanVerdict',json_extract(body,'$.humanVerdict'),'verdict',json_extract(body,'$.verdict'),{verdicts.CAPTURE_FIELDS},
         'unsupportedGood',{UNSUPPORTED_GOOD},
         'decisionSourceRun',json_extract(body,'$.decisionSourceRun'),
         'carriedDecision',json_extract(body,'$.carriedDecision'),
@@ -806,11 +811,23 @@ def confirmed(row):
     return bool(row.get("overrideHistory") and row.get("humanVerdict") and _direct(row))
 
 
-def _required_photo(a):
-    """Does the evidence need a person's word on this photo? None: the assignment (``assigned``) does not say it."""
-    if a.get("stream") not in _STREAMS or a["stream"] == "held" and a.get("excluded") not in (True, False):
+def _held_candidate(a, verdict):
+    """A pass candidate outside the sample that went to a person: automatic pass was open before and is held again, or
+    the answer was lowered. The draw it got while the gate was open does not say that nobody looks at it. (The very first
+    version did not write ``automaticPass``: the verdict alone says then whether the photo waits.)"""
+    return bool(a["stream"] == "unsampled" and _answered_good(a)
+                and (not a.get("automaticPass", True) or verdict in ("재검", "REVIEW")))
+
+
+def _required_photo(a, verdict):
+    """Does the evidence need a person's word on this photo, whose record says ``verdict`` now? None: the assignment
+    (``assigned``) does not say it."""
+    if a.get("stream") not in _STREAMS or a["stream"] in ("held", "unsampled") and a.get("excluded") not in (True, False):
+        return None
+    if a["stream"] == "unsampled" and a.get("wouldPass") not in (True, False):
         return None
     return bool(a["stream"] == "audit" or (a["stream"] == "held" and not a["excluded"])
+                or (_held_candidate(a, verdict) and not a["excluded"])
                 or (a["stream"] == REJECTED_STREAM and a.get("sampled") and not a.get("withdrawn")))
 
 
@@ -818,7 +835,7 @@ def _unknown_and_waiting(item):
     """A photo that waits for a person, whose assignment is there and does not say whether the evidence needs it, counts as
     one that it needs: its inspection stays until somebody has decided it. (A pass whose assignment is not ``complete``
     waits as well: ``decision_records.legible``.)"""
-    return _required_photo(assigned(item)) is None and (
+    return _required_photo(assigned(item), item.get("verdict")) is None and (
         item.get("verdict") == "재검" or item.get("verdict") == "합격" and not complete(item.get("fieldAssignment")))
 
 
@@ -843,7 +860,7 @@ def pending_archives(project, run_ids):
                     and (json_extract(body,'$.verdict')='재검' or json_extract(body,'$.verdict')='합격' and {ODD_ASSIGNMENT})""",
                               (run + "-", run + "."))
             if any(item["modelId"] not in retired and (
-                    _unknown_and_waiting(item) or _direct(item) and _required_photo(assigned(item)))
+                    _unknown_and_waiting(item) or _direct(item) and _required_photo(assigned(item), item["verdict"]))
                    for item in (json.loads(raw) for raw, in rows)):
                 pending.add(run)
     return pending
@@ -871,7 +888,7 @@ def pending_run_review(db, run_id, state):
         if confirmed(item):
             if decision_records.needs_second_check(item, state):
                 return True
-        elif _required_photo(assigned(item)):
+        elif _required_photo(assigned(item), item.get("verdict")):
             return True
     return False
 
@@ -910,11 +927,17 @@ def _deleted_review(db, model, key, field, state):
     return False
 
 
+def _answered_good(assignment):
+    """What the model answered for this photo: good, whatever became of that answer (a hold, a withheld or a lowered pass). The
+    one place where the count asks for it; every rule about a good answer that did not go out starts here."""
+    return bool(assignment["wouldPass"])
+
+
 def _counts_as_evidence(row):
     # A partial receipt cannot add a catch or a verified good part. Do not erase
     # a miss already charged to this rule when repairing its favorable counts.
     return _direct(row) or (not row.get("decisionSourceRun") and row.get("humanVerdict") == "NG"
-                            and row["fieldAssignment"]["wouldPass"])
+                            and _answered_good(row["fieldAssignment"]))
 
 
 def _model_passed(assignment):
@@ -923,10 +946,11 @@ def _model_passed(assignment):
 
 
 def word(row):
-    """What the count reads of one record: ``seen``: it is an observation, and links the photos of its unit; ``counts``: its
-    decision is its own (``_counts_as_evidence``). ``truth``: what a person said, where it is evidence; ``waits``: a person
-    is still to say it. ``good``: it is a good and favorable evidence. Every reader of the count asks here for it and for the
-    rest: ``summarize`` and the parts (``field_tally``)."""
+    """What the count reads of one record: ``seen``: the rule has it, and it links the photos of its unit; ``counts``: it is an
+    observation, and its decision is its own (``_counts_as_evidence``). ``truth``: what a person said, where it is evidence;
+    ``waits``: a person is still to say it. ``good``: it is a good and favorable evidence. ``barred``: its unit gives nothing
+    favorable. ``heldMiss``: the defect of a candidate nobody was given a pass for, outside the sample. Every reader of the
+    count asks here for it and for the rest: ``summarize`` and the parts (``field_tally``)."""
     a = row["fieldAssignment"]
     history = row.get("overrideHistory") or []
     truth = row.get("humanVerdict") if history else None
@@ -935,7 +959,7 @@ def word(row):
         # assignment cannot be read. The photo waits for a person like one nobody has looked at. A reject counts,
         # whatever became of its history.
         truth = None
-    miss = truth == "NG" and bool(a["wouldPass"])
+    miss = truth == "NG" and _answered_good(a)
     # Pending second opinions never supply favorable evidence. A possible miss
     # is charged immediately and the original audit clock keeps running.
     second = bool(row.get("needsSecondCheck"))
@@ -943,12 +967,22 @@ def word(row):
         truth = None
     # A hold can never provide favorable evidence, even when another stop took precedence.
     # A human interception still charges a miss, including a unit outside the random sample.
-    drift = bool(a["config"].get("driftHeld") or row.get("driftReviewHeld") or row.get("assignmentUnread"))
+    # The same holds for a defect on a line photo that nothing ties to its part: it may be the defect of another one.
+    drift = bool(a["config"].get("driftHeld") or row.get("driftReviewHeld") or row.get("assignmentUnread")
+                 or truth == "NG" and verdicts.capture_unproven(row))
     audit = a["stream"] == "audit"
     return dict(
-        seen=a["stream"] != REJECTED_STREAM or confirmed(row), counts=_counts_as_evidence(row), stream=a["stream"],
+        # A held-period reject no person confirmed neither counts nor waits. It still shows which photos are of one part.
+        seen=True, counts=_counts_as_evidence(row) and (a["stream"] != REJECTED_STREAM or confirmed(row)), stream=a["stream"],
         # A person passed it, and nothing proves that the photo shows the part they passed: reviewed, no favorable evidence.
-        truth=truth, good=truth == "OK" and not verdicts.capture_unproven(row), miss=miss, second=second, drift=drift, waits=truth is None or second,
+        truth=truth, good=truth == "OK" and not verdicts.capture_unproven(row), miss=miss, second=second, drift=drift,
+        # Outside the sample an automatic pass waits for nobody, and a defect found on one is a pass miss (``passMiss``). It is
+        # no reason to forget a candidate that a person has to look at, nor its defect.
+        waits=(truth is None or second) and (a["stream"] != "unsampled" or _held_candidate(a, row.get("verdict"))),
+        heldMiss=miss and a["stream"] == "unsampled" and not _model_passed(a),
+        # The line was told reject: a person's answer is a found defect or an over-detection opinion, and in this release
+        # neither opens automatic pass. A miss is charged like any other.
+        barred=drift or verdicts.rejected_first(row),
         excluded=bool(a["excluded"] or a["config"].get("dense") and (
             a.get("photoScore") is None or type(a.get("wouldPass")) is not bool)),
         approximate=bool(a.get("approximate", not a["group"])),
@@ -963,9 +997,8 @@ def summarize(rows, *, complete_good=False):
     by its parts, and is compared with this at every start."""
     # A carried decision repeats an earlier person's decision on identical
     # evidence. That evidence unit was counted (or excluded) with the original.
-    # A held-period reject no person confirmed is not an observation: it neither
-    # counts nor waits. Misses are seen in full because every pass candidate is held.
-    rows = [(row, said) for row in rows if (said := word(row))["seen"]]
+    # Misses are seen in full because every pass candidate is held.
+    rows = [(row, word(row)) for row in rows]
     canonical = unified_bundles(row for row, _ in rows)
     totals = empty()
     bundles = {}
@@ -973,23 +1006,21 @@ def summarize(rows, *, complete_good=False):
         if not said["counts"]:
             continue
         bundle = bundles.setdefault(canonical[row["fieldAssignment"]["bundle"]],
-                                    dict(approximate=False, excluded=False, passMiss=False, streams={}))
-        for name in ("approximate", "excluded", "passMiss"):
+                                    dict(approximate=False, excluded=False, passMiss=False, barred=False, heldMiss=False, streams={}))
+        for name in ("approximate", "excluded", "passMiss", "barred", "heldMiss"):
             bundle[name] |= said[name]
         if said["changed"]:
             totals["lastChange"] = max(totals["lastChange"] or said["changed"], said["changed"])
         if said["second"]:
             totals["secondChecksPending"] = totals.get("secondChecksPending", 0) + 1
-        if said["drift"]:
-            bundle["drift"] = True
-            if said["miss"]:
-                bundle["driftMiss"] = True
+        if said["drift"] and said["miss"]:
+            bundle["driftMiss"] = True
         b = bundle["streams"].setdefault(said["stream"], dict(good=False, defect=False, missed=False, pending=False))
         b["good"] |= said["good"]
         b["defect"] |= said["truth"] == "NG"
         b["missed"] |= said["miss"]
         b["pending"] |= said["waits"]
-        if said["waits"] and said["stream"] != "unsampled" and "firstPending" not in bundle:
+        if said["waits"] and "firstPending" not in bundle:
             bundle["firstPending"] = dict(runId=row.get("runId"), rowId=row.get("rowId"),
                                           decisionId=row.get("decisionId"), **({"secondCheck": True} if said["second"] else {}))
         if said["stream"] == "audit":
@@ -1018,23 +1049,23 @@ def summarize(rows, *, complete_good=False):
         if "unsampled" in streams:
             b = streams["unsampled"]
             totals["unsampledConfirmations"] += b["good"] or b["defect"]
-            totals["unsampledGood"] += b["good"] and not b["defect"] and not bundle.get("drift")
+            totals["unsampledGood"] += b["good"] and not b["defect"] and not bundle["barred"]
             totals["unsampledDefects"] += b["defect"]
         eligible = [b for stream,b in streams.items() if stream != "unsampled"]
-        pending |= any(b["pending"] for b in eligible)
+        pending |= any(b["pending"] for b in streams.values())
         first_pending = first_pending or bundle.get("firstPending")
         if "audit" in streams:
             b = streams["audit"]
             totals["auditBundles"] += 1
             totals["auditMissed"] += b["missed"]
             totals["auditPending"] += b["pending"]
-            if not bundle.get("drift"):
+            if not bundle["barred"]:
                 totals["auditCaught"] += b["defect"] and not b["missed"]
                 totals["auditEligibleCaught"] += b["defect"] and not b["missed"] and not pending
                 totals["auditGood"] += b["good"] and not b["defect"]
-        missed = bool(eligible or bundle.get("driftMiss")) and any(b["missed"] for b in streams.values())
+        missed = bool(eligible or bundle.get("driftMiss") or bundle["heldMiss"]) and any(b["missed"] for b in streams.values())
         totals["missed"] += missed
-        if bundle.get("drift"):
+        if bundle["barred"]:
             continue
         defective = any(b["defect"] for b in eligible)
         if defective and not missed and "unsampled" not in streams:
@@ -1202,6 +1233,11 @@ def only_record(db, item, rules):
     return {rule: dict(onlyRecord=(item["decisionId"], rule in reading)) for rule in rules}
 
 
+def recount_record(db, item):
+    """What the count reads of this record was written without a decision (``decision_records.save``): only it is counted."""
+    recount_withdrawals(db, only_record(db, item, rules_of(db, item.get("fieldAssignment"), item.get("modelId"))))
+
+
 def finish(db):
     """The end of a start: every rule is counted from its records, once, and what is stored is compared with it. It is the
     only full count of a rule that nothing is wrong with. What damaged a record while nothing ran wrote no count, and a
@@ -1246,7 +1282,7 @@ recount_unsupported = finish   # (its name while it asked only the rules that ho
 def refresh(db, item, previous, *, reviewed_at=None):
     a = item["fieldAssignment"]
     key = a["key"]
-    new_miss = (item.get("humanVerdict") == "NG" and previous.get("humanVerdict") != "NG" and a["wouldPass"]
+    new_miss = (item.get("humanVerdict") == "NG" and previous.get("humanVerdict") != "NG" and _answered_good(a)
                 and not item.get("decisionSourceRun"))
     was = previous.get("fieldAssignment")
     others = set() if was is None or complete(was) and was["key"] == key else rules_of(db, was, item.get("modelId")) - {key}
@@ -1292,7 +1328,8 @@ def _announce(db, item, before, totals, *, missed, reviewed_at=None):
     closed = now["reviewAllNormal"] and not prior["reviewAllNormal"]
     kinds = ["field_gate_opened"] if opened else []
     if closed or (missed and (a["stream"] == "audit" or (a["config"].get("goodOnly") and _model_passed(a))
-                                or a["config"].get("driftHeld") or item.get("driftReviewHeld"))):
+                                or a["config"].get("driftHeld") or item.get("driftReviewHeld")
+                                or verdicts.capture_unproven(item))):
         kinds.append("field_pass_miss" if missed else "field_gate_closed")
     if kinds:
         at = reviewed_at or changed_at(item.get("overrideHistory"), item["time"])

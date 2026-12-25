@@ -363,6 +363,7 @@ export function useProject(
     enabled: id !== undefined,
     refetchInterval: (q) => {
       if (options?.retryStorageWarning && storageWarning(q.state.error)) return 2000;
+      if (q.state.data?.passState === 'unknown') return 5000; // 평가가 끝나면 상태를 바로 보인다
       if (!options?.watchModels || !q.state.data) return false;
       return trainingInProgress(q.state.data) ? 5000 : 20_000;
     },
