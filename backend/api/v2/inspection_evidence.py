@@ -69,8 +69,9 @@ def pixel_identity(data):
         return digest([rgb.size, hashlib.sha256(rgb.tobytes()).hexdigest()])
 
 
-def evidence(data, spec, result, runtime):
-    pixels = pixel_identity(data)
+def evidence(data, spec, result, runtime, *, pixels=None):
+    """``pixels``: the identity of the picture, where the caller has taken it from these bytes already."""
+    pixels = pixels or pixel_identity(data)
     context = [pixels, spec["modelId"], runtime, spec["policyState"], spec["policy"], spec["mode"], spec["classes"]]
     regions = result.get("candidates", result.get("regions", result.get("boxes", [])))
     keys = [digest([context, region]) for region in regions]

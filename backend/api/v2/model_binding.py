@@ -117,20 +117,23 @@ def threshold_evaluation(project, model_id, cutoff, detector, files):
     """The found and missed locations of the operating detector at another threshold than its own.
 
     They decide whether a photo without a box may pass, so they are kept in the project record with the identity they
-    were measured on, not in a file of the model folder. None for a model that is not the operating one."""
+    were measured on, not in a file of the model folder. None for a model that is not the operating one. The photos with a
+    located defect belong to them (``localization_gate.inspection_refusal``): a record of an earlier version does not say
+    them, and the evaluation is made again."""
     from .localization_gate import detection_counts, incomplete
 
     found = recorded(store.metadata(project)[0], model_id)
     if not found:
         return None
     kept = found.get("thresholdEvaluation")
-    if kept and kept["confidenceThreshold"] == cutoff:
+    if kept and kept["confidenceThreshold"] == cutoff and "defectivePhotos" in kept:
         return kept
     if detector.files is None:
         model_files.bind(detector, files)
     result = detector.evaluate(cutoff)
     kept = dict(confidenceThreshold=cutoff, inclusiveCutoff=True, countsComplete=not incomplete(result),
-                perClass=detection_counts(result))
+                perClass=detection_counts(result), defectivePhotos=result.get("defectivePhotos"),
+                photosWithMatchedDefect=result.get("photosWithMatchedDefect"))
 
     def change(meta):
         now = recorded(meta, model_id)

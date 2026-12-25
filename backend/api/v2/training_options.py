@@ -627,7 +627,7 @@ def comparison_cohort(state, split=None):
 
 
 def compare(request, project, models, split=None, policy_snapshot=None):
-    from . import evaluation_orientation, inspection_region, model_manifests, routes, store, verdict
+    from . import evaluation_orientation, inspection_region, model_binding, model_manifests, routes, store, verdict
 
     if len(models) != len(set(models)):
         invalid("비교할 모델을 서로 다르게 선택하십시오.")
@@ -682,6 +682,10 @@ def compare(request, project, models, split=None, policy_snapshot=None):
         if region:
             # Scores belong to the pixels the model saw and to what may pass under them.
             cache_key += "-region-" + inspection_region.digest_of(region)
+        # Scores belong to the model files that gave them. Where these cannot be named the key does not say so.
+        files = model_binding.fingerprint(project, model) if project.get("models_dir") else None
+        if files:
+            cache_key += "-files-" + files
         if project.get("models_dir") and (Path(project["models_dir"]) / model / "patch.onnx").is_file():
             # Older patch comparisons only kept the highest local score.
             cache_key += "-patch-photo"
@@ -700,8 +704,9 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                 cached["reviewThresholdOverride"] = override
             if at_saved_criterion:
                 cached["classificationCriterion"] = criterion
-            with store.edit_job(project,model) as entry:
-                entry.setdefault("comparisonScores", {})[cache_key] = cached
+            if not files or model_binding.matches(project, model, files):  # else replaced while the photos were judged
+                with store.edit_job(project,model) as entry:
+                    entry.setdefault("comparisonScores", {})[cache_key] = cached
         if at_saved_criterion:
             cached = _classification_comparison_facts(project, model, state, cohort, normal, cached)
         metrics.append(cached)
@@ -922,8 +927,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         if (task == "classification" and evaluation.get("split") == split and not entry.get("enhancement")
                 and inspection_region.same_as_training(project, model, state)
                 and evaluation_orientation.stands(project, model, entry)
-                and (bound is None or model_binding.evaluation_files(project, model, entry, bound.files.digests)[:2]
-                     == (True, "evaluation"))):
+                # Not one that is known to have measured other files than the model has now.
+                and (model_binding.evaluation_files(project, model, entry).same is not False if bound is None else
+                     model_binding.evaluation_files(project, model, entry, bound.files.digests)[:2] == (True, "evaluation"))):
             predictions = {r["photoId"]: r for r in evaluation.get("predictionRows", [])
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():

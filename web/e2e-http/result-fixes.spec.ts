@@ -323,6 +323,12 @@ for (const [width, height] of SIZES)
       dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
     ).toBeDisabled();
     await expect(dialog).not.toContainText('지정하려면');
+    // 쓸 수 없는 사유 칸은 닫힌 칸으로 보인다. 창과 같은 흰 바탕이면 쓸 수 있는 칸과 구별되지 않는다.
+    const field = dialog.locator('textarea');
+    await expect(field).toBeDisabled();
+    await expect(field).toHaveCSS('cursor', 'not-allowed');
+    const ground = (e: Element) => getComputedStyle(e).backgroundColor;
+    expect(await field.evaluate(ground)).not.toBe(await dialog.evaluate(ground));
     await shot(page, `may-not-inspect-dialog-${width}`);
 
     await page.goto(`/p/${id}/operate`);

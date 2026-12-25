@@ -8,7 +8,7 @@ from PIL import Image
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, explanation_access, explanations, image_cache, inspection, model_binding, store,
+    carried, decision_records, explanation_access, explanations, image_cache, inspection, line_answers, model_binding, store,
 )
 from backend.engine import project_labelsets
 from backend.tests.test_api_v2 import png, server  # noqa: F401
@@ -143,6 +143,41 @@ def test_a_waiting_line_record_that_was_answered_before_the_judgement_is_known_b
         carried.line_pixels(db, dict(decisionId="line-1", verdict="재검"),
                             inspection.carry.pixel_identity((root / "1").read_bytes()))
     assert other.get(url).json()["reasonCode"] == "second_check"
+    assert owner.get(url).json()["available"]
+
+
+@pytest.mark.parametrize("stored", ["same_file", "other_file"])
+def test_a_reject_of_a_process_that_ended_before_the_comparison_is_known_by_its_picture(team, monkeypatch, stored):  # noqa: F811
+    """R290. The reject is kept the moment the model says it. The process ends before the picture is compared, and the
+    record is made of what was kept: a first person passes it, and the second check is pending."""
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    project, _, root, url = inspected(app.state.core, owner, monkeypatch)
+    base = url.split("/inspections/")[0]
+    other = join(app, owner, base, "inspector")
+    owner.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    data = (root / "1").read_bytes()
+    if stored == "other_file":
+        out = io.BytesIO()
+        Image.open(io.BytesIO(data)).convert("RGB").save(out, "BMP")
+        data = out.getvalue()
+    known = dict(decisionId="line-1", project="p", time="2026-12-25T00:00:00+00:00", source="api", modelId=JOB,
+                 photoHash=hashlib.sha256(data).hexdigest(), name="part.png", verdict="재검", reasons=["timeout"],
+                 overrideHistory=[], policy={}, regions=[], approximatePart=True)
+    said = dict(modelVerdict="NG", modelWouldPass=False, verdict="불합격", reasons=["NG"], prediction="NG", score=.9, regions=[],
+                policy={}, modelVersion="1", policyVersion="1", modelFingerprint="f" * 64)
+    line_answers.keep_reject(project, known, said, key="part", fingerprint="[]", line_key="k", data=data)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        assert not db.execute("select 1 from mes.line_words").fetchone()   # the comparison never came
+    monkeypatch.setattr(line_answers, "_INSTANCE", "after-restart")
+    assert line_answers.recover(project) == 1
+    assert other.get(url).json()["available"]   # nobody passed it yet
+    owner.put(base + "/line-decisions/line-1/confirmation", json=dict(
+        revision=0, verdict="OK", visibleMs=900, partChecked=True, note="부품을 직접 확인함")).raise_for_status()
+    with decision_records.connection(store.v2_dir(project)) as db:
+        body = json.loads(db.execute("select body from mes.decisions where id='line-1'").fetchone()[0])
+    assert body["lineSecondCheck"]["state"] == "pending"
+    assert other.get(url).json()["reasonCode"] == "second_check" and other.get(url + ".png").status_code == 422
     assert owner.get(url).json()["available"]
 
 

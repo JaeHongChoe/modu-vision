@@ -25,8 +25,9 @@ import uuid
 
 import anyio
 from fastapi.concurrency import run_in_threadpool
+from PIL import Image
 
-from . import carried, decision_records, store, verdicts
+from . import carried, decision_records, inspection_evidence, store, verdicts
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
@@ -467,8 +468,22 @@ def is_reject(scored):
     return scored.get("modelVerdict") == "NG" or scored.get("verdict") == "불합격"
 
 
+def picture(data):
+    """The identity of the picture in these bytes (``inspection_evidence.pixel_identity``), or None when they cannot be read."""
+    try:
+        return inspection_evidence.pixel_identity(data) if data else None
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None
+
+
 def keep_reject(project, item, scored, *, key=None, fingerprint=None, line_key=None, data=None):
-    """Called by the evaluation's own thread, before the request hears of the reject."""
+    """Called by the evaluation's own thread, before the request hears of the reject.
+
+    The reject is kept with the picture it is about (``linePixels``). A process that ends now leaves a record that a first
+    person can pass, and what this picture shows of the model's answer waits for the second person in every file of it."""
+    if "linePixels" not in scored:
+        pixels = picture(data)
+        scored = dict(scored, linePixels=pixels, photoPixels=pixels)
     try:
         with decision_records.connection(store.v2_dir(project)) as db:
             db.execute(f"pragma busy_timeout={REJECT_WAIT_MS}")

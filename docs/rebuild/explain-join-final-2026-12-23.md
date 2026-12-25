@@ -160,3 +160,353 @@ All cases that were expected to pass after the merge passed: `waiting-pass.spec.
 
 - The join's next head is not in here. Its points (projects that cannot be read in the project list, a deleted inspection's reject, unreadable texts) come with it.
 - `rc-perf-1` carries two further corrections that this branch does not have: a start whose step for one model raises goes on, and a stop records every photo but the one that raises. They stay with that branch.
+
+## 9. First pass of the merge with the batch, 2026-12-25
+
+- Merge commit `68d7bb429`, parents `f0b61726e` (this branch) and `d70dc04fe` (the batch, which was still its tip).
+- Head of the code: `97758d819`. After the merge came, one commit for each point:
+
+| Commit | What | Section |
+| --- | --- | --- |
+| `2229118a2` | a waiting line record is known by its picture | 9.4 |
+| `fd8ad997d`, `a09b9d7bc`, `76159827b` | preparations of three test files, no assertion changed | 9.6 |
+| `fb4961cda` | R193 | 10.1 |
+| `f3a8c176c` | S396 | 10.3 |
+| `5886a7fd5`, `0094a4be0`, `b5e12f67e`, `eb5eadeb6` | R196 | 10.2 |
+| `b05997bf3` | R223 | 10.4 |
+| `e21effcad` | R225 | 10.5 |
+| `8add1bbb8` | one line of the designation dialog moved, for the style test | 9.7 |
+| `20177a24d`, `97758d819` | two browser tests and one fixture | 9.7 |
+
+- The batch's text is the frame. For every file, the difference between the batch and the merged tree was compared line by line with this branch's own change (its difference to the join `81e258836` merged with the older performance work `f72d24697`). What is left over is named in 9.2 and 9.3.
+
+### 9.1 The 22 conflict files
+
+| File | What stayed |
+| --- | --- |
+| `decision_reasons.py`, `operations_status.py`, `pass_stops.py` | the batch's file, unchanged. The names of this branch in the imports and the one reason it had moved are in it |
+| `inspection.py` | the batch asks the passes of a copy again at every publication, so this branch's third reason (`model_files_moved`) is gone, with its text. The other pieces are listed in 9.2 |
+| `inspection_region.py` | the batch's file, with `hidden` and its rule; this branch's `using` and the line in `for_prediction` that reads it |
+| `line_inference.py` | the batch's `evaluate` with `said` and `_rejected`; this branch's `photoPixels`, taken once also for a photo that could not be compared |
+| `model_binding.py` | the batch's file; one name of this branch, `EVALUATED` |
+| `training_options.py` | both imports; this branch's three questions to `evaluation_orientation` and `bound` |
+| `test_one_verdict_at_every_exit.py`, `test_operating_model.py`, `test_operations_stage2.py`, `test_crosscheck_perf_round2_2026_12_22.py` | the batch's text in every conflict. In the exits test nothing of this branch is left to add: its four rows, its case of the copy and its test of the server's own round stand in the batch already, each once |
+| `test_carried_decisions.py`, `test_crosscheck_paths.py` | the batch's lines; this branch's import of `MESSAGES`, and its switched-off loop |
+| `administrator.md`, `crosscheck-perf-round2-2026-12-22.md` | the batch's text |
+| `limits.md` | the batch's items 1 to 7. This branch's item 3 is the same sentence |
+| `api-v2.md` | the batch's paragraphs on `pass_stop` and on packages; this branch's two parts after them (the upright evaluation; the map and the content of a photo) |
+| `assistant-coverage.md`, `apiTypes.ts`, `generated.ts` | made again by their generators on the development server. The coverage list came out as the batch has it |
+| `open_gate_fixture.py` | the batch's lines, with its assertion that the model is designated. This branch's `save_scores` (the scores say that they were read upright), its `controls` and its choice "do not hold" for the change watch stay around them |
+
+### 9.2 This branch's own changes
+
+Taken from its own commits; each was found in the merged tree.
+
+| Change | Where |
+| --- | --- |
+| No map for whoever may be the second person, at any address; a map asked for with a file afresh is noted | `explanation_access.py`, `access.py`, `approval_revision.py`, `routes.predict`, `inspection.inspection_results` |
+| An inspection that is damaged or does not open waits: no map of its picture | `explanation_access._waiting_in` |
+| `_inspection_source` with `reader` and the import of `field_evidence` | `explanations.py` |
+| A map only from the recorded files, over the recorded photo, for the stored answer | `explanations.py`, `class_activation.py`, `linear_head_map.py`, `getitune_runtime.py`, `model_files.py`, `inspection.work` (`mapModel`, `photoContent`), `routes._evaluate`, `_reevaluate` |
+| Photo addresses that carry the content | `image_cache.py`, `inspection.inspection_image`, `photo_pixels.py`, `photo_tiles.py`; `ReviewMode.tsx`, `ReviewView.tsx`, `pixels.ts` |
+| One region for the verdict and for its picture | `inspection_region.using`, `routes.predict` |
+| Photos read upright in training and evaluation; an evaluation that was not is no evidence | `evaluation_orientation.py` and where it is asked: `designation.py`, `routing_forecast.py`, `evaluation_charts.py`, `report_tables.py`, `training_options.py`, `routes.py`, `drift_reference.py`, `classification_assessment.py`, `runtime.py` of the assistant; `dataset_loaders.py`, `frozen_features.py`, `routes_evaluation.py` |
+| Turned photos are left out of a label export of positions, and named | `label_export.py`, `LabelExchange.tsx` |
+| A read request writes nothing; an incomplete project is listed and says what is missing | `read_requests.py`, `routes_project.py`, `project_labelsets.py`, `paging.py`, `main.py`, `team_server.py`, `ProjectRoute.tsx` |
+| A re-check says why it is one | `inspection.attach_undo_records`, `review_queue.py`, `inspection.ts`, `CarryPanel.tsx`, `TodayQueue.tsx`, `messages.inspect.ts`, `ReviewMode.tsx` |
+| The map in the screens: off at first, an outline, one photo at a time | `HeatmapOverlay.tsx`, `explanation.ts`, `ReviewMode.tsx`, `ReviewView.tsx` |
+| The notice of an evaluation that has to be repeated | `EvaluationOrientationNotice.tsx`, `ApplyBar.tsx`, `DecisionStrip.tsx`, `DesignateDialog.tsx`, `ResultScreen.tsx`, `RoutingForecast.tsx`, `ThresholdPreview.tsx` |
+
+**Not brought, because the batch has it in its own form:** everything of the model identity, the acceleration, the watched folder and the session reuse; `model_files_moved`; the sentences of `api-v2.md` and `waiting-pass-outputs-2026-12-22.md` on them.
+
+**Not brought, by ruling g (S231):** the line under a decided photo. This branch said `합격으로 판정함 · …` for a pass that waits; the line reads as in the batch now, `확정함: 재검 · …`, until the branch for the second check brings its own. Two other texts for a pass that waits are not that line and stay: the sentence above the photo's reason (`한 사람이 합격으로 판정했습니다. …`) and the end of the state line (`다른 사람도 합격으로 판정하면 합격이 되고, …`).
+
+### 9.3 A test that lost lines
+
+`web/e2e-team/recheck-reasons.spec.ts`, the step `다시 말한 합격`: two assertions on that line are gone with it (`합격으로 판정함` is shown, `확정함` is not), and the same text among the hidden ones. No other expectation changed for the merge, on either side. The preparations of three test files did (9.6).
+
+### 9.4 After the merge: `2229118a2`
+
+The batch stores a timeout, and later what the model said late, without the picture of the photo. When such a record waited for its second person it was known by its file alone, so the same picture in another file still got its map. `explanation_access._waiting_lines` now takes the picture from the ledger's index of people's words (`mes.line_words`) when the record names none. Test: `test_a_waiting_line_record_that_was_answered_before_the_judgement_is_known_by_its_picture`.
+
+The merge commit had added the picture to one of these ways in `line_inference.py`; the index covers all of them, so that line is the batch's again.
+
+### 9.5 What git does not mark
+
+- `pass_stops.py` had `_model_files` twice after git's own merge, and the older one of this branch stood second and would have won. Gone: the file is the batch's.
+- The `ast` walk over the 259 python files that differ from the join: no name twice in a module or class and no key twice in a table that the batch does not have as well (there is none at all).
+- `decision_reasons.MESSAGES`, `WAYS_OUT`, `NOT_ASKED` and `pass_stops.CONDITIONS` are the batch's, word for word.
+- git offered a kept resolution for `inspection.py` and `training_options.py`. Both were thrown away and the conflicts resolved again.
+
+### 9.6 A test of the batch that failed on the merged tree
+
+`test_one_verdict_at_every_exit.py::test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_the_folder` failed on `68d7bb429` (three of three) and passes on `d70dc04fe` (two of two). It writes the evaluation of a whole-photo classification model by hand and expects a pass. This branch lets no such evaluation support a pass unless it says that it read the photos upright (`evaluation_orientation.READ`), so the photo was held.
+
+The coordinator decided: the preparation writes what a real evaluation writes, and no assertion changes. Done in `fd8ad997d`.
+
+- **Who writes the record.** `routes.py:2645` (`_evaluate`; `_record_results` copies it into `frozenResults`) and `routes.py:3807` (a re-evaluation).
+- **When 2645 writes false.** Only for a model of the earlier engine (`classifier()` finds no file) whose result is one that an earlier version kept without `read_upright`. A result made afresh has it (`routes_evaluation.py:1296`). A whole-photo classifier trained by this version always gets true.
+- **What the failure showed, kept as a test.** `test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_pass`: the same evaluation gives a pass with the record, a re-check without it and a pass again with it. It is a case of its own because the older test gives the server's round an anomaly project, and there the record is not asked. In the older test the record matters when the photo is inspected.
+
+The other evaluations written by hand in the four test files the batch changed, found by reading:
+
+| Place | Evaluation | Does the missing record matter? |
+| --- | --- | --- |
+| `test_one_verdict_at_every_exit.py:1249` | classification, had no record | yes: expected a pass and failed. It has the record now |
+| `test_operating_model.py:751`, `:1456` | the server's own evaluation of a trained model; only its cells are changed | no: the tests expect counts and the warning about missed defects, not a held pass |
+| `test_operating_model.py:897` (for classification), `:1505` | classification | no: they have the record |
+| `test_operating_model.py:1170` | classification, emptied to `{}` | no: it expects a held pass, for the empty evaluation. `evaluation_orientation` skips an empty one and reads `resultSummary` behind it, which has the record, so the record is not a second cause |
+| `test_operating_model.py:953`, `:1222` | segmentation, detection | no: the record is asked for classification only |
+| `test_review_astra_walk_2026_12_19.py:109`, `:136` | parts of a state for the approval revision | no: neither a pass nor a held pass is expected |
+| `test_crosscheck_review_guard_2026_12_20.py:232` | classification, no record | no: it expects that a reason is asked for when a missed defect is relabelled. `routes.missed_corrections` reads the mistakes only |
+
+None of them expects a held pass or a re-check that the missing record could give instead of the named cause, so no other preparation was changed and no cause had to be taken away on the server.
+
+**Two more preparations, found by the hosted runs.** `test_evaluation_orientation_2026_12_22.py` (`a09b9d7bc`): the case of the line uses the fixture `line_passes`, and the case of the exits hands the condition `line` a record that names its model, as every record of the ledger does. `test_held_out_replay_fallback.py` (`76159827b`): its evaluations carry the record of upright reading; nine cases had stopped at that instead of at the damaged record they are about. No assertion changed in either.
+
+**Marks.** No mark was set or taken off by this branch.
+
+### 9.7 Runs
+
+Server = the development server (its result files are kept there under the name of this branch). Hosted = the hosted test machine. Known failures are those of the coordinator's list.
+
+**On the last code.** `97758d819` differs from `e21effcad` in one line of the designation dialog (moved, the same behaviour) and in two browser tests with their fixture; no file of `backend/` changed after `e21effcad`.
+
+| Head | Lane | What | Result | Run |
+| --- | --- | --- | --- | --- |
+| `e21effcad` | server | `test_one_verdict_at_every_exit.py`, whole | 222 passed, 29 expected failures | `exits-e21effcad.txt` |
+| `e21effcad` | server | withheld files and `test_model_bundle_2026_12_22.py` | 38 passed, 2 expected failures | `withheld-` |
+| `e21effcad` | server | evaluation files, upright reading, reasons, later results, may inspect | 191 passed | `rec-` |
+| `e21effcad` | server | maps, access to them, operating model, operations stage 2 | 213 passed | `maps-` |
+| `20177a24d` | hosted | backend list, first half, 76 files | 3,273 passed, 13 expected failures, 45 skipped | 51707690711 |
+| `20177a24d` | hosted | backend list, second half, 77 files | 1,757 passed, 1 failed (known: `test_team_relocation`), 7 expected failures, 18 skipped | 51713682276 |
+| `20177a24d` | hosted | real trainings on a CPU engine: classification, detection, segmentation; patches skipped (needs weights) | 3 passed, 1 skipped | 51705615875 |
+| `e21effcad` | hosted, http | 33 specs | 163 passed, 4 failed (below), 1 skipped | 51695602054 |
+| `20177a24d` | server, http | `evaluation-figures`, `result-fixes`, `crosscheck-drift`, `criterion-change` | 47 passed, 1 failed (below) | - |
+| `97758d819` | server, http | the two tests with changed answers, both sizes, five times | 20 passed | - |
+| `97758d819` | hosted | web: types, lint, unit tests, build | success | 51730563707 |
+| `97758d819` | hosted | whole browser suite on the stand-in server | 572 passed, 2 failed (both known: `training-state.spec.ts:182`, `result-fixes.spec.ts:108`), 53 skipped | 51725492778 |
+| `97758d819` | hosted, http | `journey`, `result-fixes`, `evaluation-figures`, `operation`, `patch` | 53 passed, 1 skipped | 51726308419 |
+| `97758d819` | hosted | the assistant's specs | 46 passed | 51731017408 |
+| `97758d819` | hosted | three team specs: `line-resume`, `recheck-reasons`; `rehearsal` needs its own installation and was skipped | 3 passed, 1 skipped | 51733841001 |
+
+**The four failures of the http run on `e21effcad`.**
+
+- `evaluation-figures.spec.ts`, segmentation, light and dark: the prepared model with a missed defect had found none of its one defect, so R225 refuses its designation, which is right. The preparation has four defects and misses one now (`20177a24d`). No assertion changed.
+- `result-fixes.spec.ts`, 1920: a fault of my own test. It changed an answer for a page that had been left. Repaired in two steps (`20177a24d`, `97758d819`), because after the first one it still failed once at the end of the test.
+- `journey.spec.ts`, the first one: a forced press on `빠르게` did not take. This branch does not change `TrainScreen.tsx`. On the server the press took four times out of four. The first of those runs passed whole; the other three stopped one line later, because the test expects a server that has never trained and I had repeated it in one server. It passed in the hosted run on `97758d819`. I take it for a press on a page that was still moving; that is not proven.
+
+**On earlier heads of this pass.**
+
+| Head | Lane | What | Result | Run |
+| --- | --- | --- | --- | --- |
+| `68d7bb429` | hosted | web: types, lint, unit tests, build | success | 51624329800 |
+| `68d7bb429` | server | exits table | 220 passed, 1 failed (9.6), 29 expected failures | - |
+| `68d7bb429` | server | withheld and bundle; explanations, map, operating model, stage 2 | 38 passed, 2 expected failures; 212 passed | - |
+| `2229118a2` | hosted | 64 files | 1,900 passed, 3 expected failures, 17 skipped | 51624856051 |
+| `2229118a2` | hosted | 63 files | 3,012 passed, 3 failed (preparations, `a09b9d7bc`), 13 expected failures, 32 skipped | 51631112870 |
+| `fd8ad997d` | hosted | 7 team specs; the assistant's specs; 19 http specs | 17, 46 and 92 passed | 51635554753, 51637301492, 51638883045 |
+| `fb4961cda` | hosted | backend list | 2,965 passed, 10 failed (9 preparations, `76159827b`; 1 known), 20 expected failures, 51 skipped | 51648014069 |
+| `f3a8c176c` | hosted | whole browser suite on the stand-in server | 572 passed, 2 failed (both known: `training-state.spec.ts:182`, `result-fixes.spec.ts:108`), 53 skipped | 51658576042 |
+| a draft of C | hosted | backend list, 137 files | 4,801 passed, 6 failed (5 preparations; 1 known), 20 expected failures, 59 skipped | 51660758772 |
+| a draft of C | hosted | real trainings | 2 passed, 1 failed (the fault of B, repaired in `eb5eadeb6`), 1 skipped | 51673202154 |
+| `eb5eadeb6` | server | real trainings: segmentation 1, patches 3, anomaly, detection and classification 7 | all passed | - |
+| `b05997bf3` | server | the four groups of the first rows above | 222, 38, 161 and 213 passed | - |
+
+The known backend failure is the round trip of `test_team_relocation`.
+
+**A lane that can hide an empty process.** `mvg pytest` divides its files over three processes. One of my lists named two files in one word; that process ended with code 4 and ran nothing, and the summary did not say so (run 51676740220: 3,416 passed, two of three processes). That run is not counted here. For the two runs of the backend list above I read the exit code of each process.
+
+### 9.8 For the examiner
+
+Read first: `explanation_access._waiting_lines` (9.4); `line_inference.evaluate`, where `photoPixels` stands beside `linePixels`; `inspection.sorted_copy`, where this branch's third reason is gone; `inspection_region.for_prediction`; `open_gate_fixture.py`.
+
+**The pieces, in the order in which I would read them after that.** `model_binding.evaluation_files` and who asks it (10.2); `designation.known_misses` and `later_results.py` (10.1, 10.4); `localization_gate.inspection_refusal` and its two readers in `designation.py` and `home_summary.py` (10.5).
+
+**Not done or not checked.**
+
+- The look at the three changed pages at both sizes (ruling h) is not in this pass. The dialog, the result page and the operation page were looked at only where 10.2, 10.3 and 10.5 say so.
+- Not run: the whole backend suite, the whole http and team folders, the line-PC and Windows lanes, anything with a GPU or pretrained files.
+- A reject that was recovered from a process that ended names its picture only through the ledger's index (9.4). I read this path and did not test it in this pass.
+- Nothing of the branches that come next was run together with this one. For the label branch there is a reading and a trial merge (10.4).
+
+**For the coordinator to decide.** The intake API still takes photos for a model that may not inspect; a weak model that already operates stays (both 10.5).
+
+## 10. After the walk and the group review
+
+### 10.1 R193: every known miss asks for a reason (`fb4961cda`)
+
+**The walker's state on this tree.** It was reproduced on `68d7bb429` plus tests, before any change: a model with no stored miss and two under today's labels. The preview carried `regionEvaluation.missed: 2`, the warning was empty and no reason was asked. The merged tree had the defect as well.
+
+`designation.known_misses` is the one answer now. It reads every record of the candidate in the preview, at any depth, and the figures of the model list. Its result is `candidateMisses` in the preview: the dialog takes its numbers from it, and the server takes the warning from it.
+
+| Miss the dialog can show | Where it is read from | Asked before | Asked now by |
+| --- | --- | --- | --- |
+| Stored validation or test, today's good label | `candidate` | yes | `known_misses` |
+| Test photos | `candidateTest` | yes | `known_misses` |
+| Line photos, also those that were held | `candidateField.missed`, `heldMissed` | yes | `known_misses` |
+| The same photos under the label roles of the training | `candidateTraining.evaluation` | yes | `known_misses` |
+| Validation of the search, misses and defects classified as good | `candidateTraining.validationMissed`, `validationMisclassifiedDefects` | yes | `known_misses` |
+| The newest evaluation under today's labels and region | `passCriterion.regionEvaluation.missed` | **no** | `known_misses` |
+| The evaluation behind the pass rule | `passCriterion.facts` | **no** (same evaluation as `candidate`) | `known_misses` |
+| The figures of the model list, which the dialog falls back to | `training_options.listed_metrics` | **no** | `known_misses` |
+
+- `test_designation_reasons_2026_12_25.py` walks every field of `DesignationPreview` whose name says that it counts a miss. It fails for a new one that the function does not know.
+- The figures of an evaluation that does not stand (`evaluation_not_upright`) are not given. The reason is required there in any case.
+- `training_options.listed_metrics` was moved out of the model list without a change, so that both read the same figures.
+- A required reason has at least two readable characters (`designation.reason_given`). Blanks, fillers and control characters do not count. In the dialog the confirming button is off until then, with the sentence `지정 사유를 두 글자 이상 적으십시오.` beside it.
+- **Expectations changed in the same commit:** `web/e2e/result-decision.spec.ts` (two places), `web/e2e-http/operation.spec.ts` (two) and `patch.spec.ts` (one). They pressed the button to get the sentence; the button is off now and the sentence is there from the start. No expectation of a backend test changed.
+
+### 10.2 R196: an evaluation counts only for the files it measured
+
+Four commits: B `5886a7fd5` (the record of a training), A `0094a4be0` (models of an earlier version), C `b5e12f67e` (the designation, the result page, the tests' preparations), and `eb5eadeb6`, a repair of B that only real trainings showed (below).
+
+**One question.** `model_binding.evaluation_files(project, model_id, entry, present)` answers whether the stored evaluation was made with the files that the model has now: yes, no, or not known, with the origin of the record.
+
+| Asked by | What hangs on it |
+| --- | --- |
+| The comparison table, `training_options._score` | Figures are compared only for a record that measured them (`evaluation`) |
+| The designation, `_preview` and `designate`, the first one too | Warning, required reason, and the sentence about whose evaluation is shown |
+| The facts of a pass, `designation.stored_pass_facts`, beside `stands` | No facts unless the answer is yes |
+
+**States.** The answers are the same with the release locks closed and open; the tests run both.
+
+| Record of the shown evaluation | The dialog says | The designation asks | Counts for a pass |
+| --- | --- | --- | --- |
+| Names the present files (`evaluation` or `training`) | nothing | nothing more | yes |
+| Names other files | `다른 모델 파일의 평가입니다`, with both steps: evaluate again to see figures, train again for a pass | a reason (`evaluation_other_files`) | no |
+| None, or one that names no file | `모델 파일 기록이 없는 평가입니다`, with the same two steps | a reason (`evaluation_files_unrecorded`) | no |
+| Either of the two rows above, then a complete evaluation of the present files | one quiet sentence with its date | nothing more | no: only the training's own evaluation opens a pass |
+| Noted at the first start of this version (`upgrade`) and unchanged since | one sentence: the evaluation cannot be proved to be of these files, and when they were noted | nothing more | as before this version; see R207 |
+
+- A partial evaluation, or one of files that changed again afterwards, leaves the warning.
+- Another warning, such as a known miss, keeps its place; the sentence about the files stands beside it.
+- An operating model whose files changed keeps `model_files_changed`, and the stop of the binding stands.
+- Files that change between the preview and the designation give 409 `designation_changed`.
+
+**Origins.**
+
+| Origin | Who writes it | When | What it proves |
+| --- | --- | --- | --- |
+| `evaluation` | The engine that evaluates | Beside the evaluation; it reads the files before and after | The evaluation measured these files. A change during the evaluation leaves a record that names no file |
+| `training` | The server, `note_training` | In the step that takes the training into the model's record, under the same lock, before a designation or another evaluation is possible | These were the files at that step. It holds the end of the training and the time of the note; a change between the two is not seen |
+| `upgrade` | The server, `note_earlier` | Once, at the first start of this version for the data of a project | Nothing about the evaluation. It finds every change after that. For the operating model it holds the files of its designation |
+
+**Per task.** A few lines were enough for each, so all of them write it at their own evaluation now. `training` is left for an engine that wrote no record.
+
+| Task | Where the engine writes it |
+| --- | --- |
+| Whole-photo classification | `modelFiles` in the evaluation (as before) |
+| Classification by the earlier engine | Not by itself. Its evaluation rests on the `training` record while the files are still the ones noted there, before and after the evaluation; otherwise there is no record |
+| Patch classification, anomaly, segmentation, detection | `evaluation-files.json` beside the evaluation |
+
+**Conditions of A.** The marker `evaluationFilesNotedAt` lies in the project's own data, so it travels with a restored copy. A second start writes nothing. A note that was taken away is not written again. A record that exists is never written over. The four "model from before" cases keep their expectation. `PassFacts.files` hands the origin to whoever asks for the facts, and nothing hangs on it. **R207** (an `upgrade` record opens no automatic pass once that lock opens) is not built here.
+
+**Preparations.** Fourteen tests or shared test helpers that write an evaluation by hand (eleven at first, three found by the runs) got the record from `backend/tests/evaluation_record.py`, and five fixtures of `web/e2e-http` got it too. No assertion was changed.
+
+**What only real trainings showed.** The first form of B was wrong, and all tests with hand-written models passed on it.
+
+- The end of a training writes its origin into `model_meta.json`. For segmentation, anomaly and patches that came after the evaluation, so the record never matched: every such model would have asked for a reason and given no facts. No wrong pass was possible. The origin is written before the evaluation now.
+- The training process reported its end before that write. A server that noted the files in between had a record of files that were about to change. The write comes before the report now.
+- Five tests with real engines (segmentation, detection, patches, anomaly, classification) now expect that the record names the files that the finished model keeps.
+- A temporary probe over 55 test files listed the tests that lost facts only because their hand-written evaluation had no record. Those are the preparations above. What it still lists are cases of this rule itself and cases that change the model files on purpose. The probe is not in the tree.
+
+**The look** (1366x768 and 1920x1080).
+
+- Only the new warning: the red box, the reason field and both buttons are in view at once. The confirming button is off until a reason is given.
+- A model from before: one grey sentence above the verdict, the button is on.
+- After an evaluation of the present files: a quiet sentence with the date, no warning.
+- The longest dialog with this note added: the buttons and the sentence beside them stay whole in the row at both sizes.
+- The result page: other files: a yellow notice with the button `현재 이름표로 다시 평가`; noted at the first start or evaluated again: one grey line. Clear space to the heading at both sizes.
+
+**Found and left.**
+
+- The first start of this version takes as long as reading every finished model once.
+- A model whose files cannot be read at that start stays without a record, and so without facts, until it is trained again.
+- The model report, the forecast, the charts and the "current" column of the dialog also show stored figures. They do not carry the sentence.
+- `patch-results.json` is not part of the identity of the model files; that was so before.
+
+### 10.3 S396: the dialog at 1366x768
+
+The batch already kept the row of buttons in place (`4c7f3a6ed`, later than the tree of the walk). The look on this tree, with the longest dialog there is, still found two things at 1366x768: the content ended evenly above the row, so nothing showed that it goes on, and the reason field was out of view while the sentence asked for it.
+
+- The row has a line above it. The sentence beside the buttons is a control that moves to the field.
+- At 1366x768: title, both models and the table are in view at first, then the workload and the first notes. The buttons and the sentence are whole in the row. After a press on the sentence the warning, the field, its hint and the buttons are in view together.
+- At 1920x1080 everything down to the reason field is in view at once; only the folded details lie below.
+- `result-fixes.spec.ts` opens this dialog at both sizes, also with the details unfolded and scrolled to the end, and expects both buttons and the sentence whole in view.
+- The content was put together from a real answer of the server with every note added that can stand beside the others. No single model of the test data has them all.
+
+### 10.4 R223: a miss of a later evaluation or of a stored comparison (`b05997bf3`)
+
+`known_misses` had read the evaluation of the training and the newest evaluation for the present region only. An older evaluation with a miss, and every stored comparison, were not asked about.
+
+`later_results.misses` (a new file) reads them all; `known_misses` finds its answer in the preview as `candidateLaterResults`.
+
+| Stored result | Read before | Read now |
+| --- | --- | --- |
+| Evaluation of the training | yes | yes (`candidate`, `candidateTest`, `candidateTraining`, as in 10.1) |
+| Each later evaluation (`evaluations`) | the newest for the present region | every one for the present region |
+| Each stored comparison (`comparisonScores`) | no | every one for the present region |
+
+- **Today's labels.** Each photo is asked again: a photo that a person has corrected to good is no miss; one that was corrected to a defect is one if the model called it good. Another normal class does not take a recorded miss away.
+- **Today's region.** A result of another region is not counted.
+- **What cannot be asked again** (the photo is gone or replaced, it has no label now, the input record cannot be read, an old result has totals only) counts as it was recorded.
+- **The dialog** says it in one line under the figures: `새 운영 모델 · 다시 평가한 기록(…)에서 놓친 불량 2장 · 모델 비교 기록에서 놓친 불량 1장. 현재 이름표로 센 수입니다.` Of each kind it names the result with the most misses. The warning, the required reason and the refusal are those of 10.1.
+- **An evaluation of other model files (10.2) counts here as well.** Its miss asks for a reason; it never opens anything.
+- **Expectation changed:** `test_the_walk_finds_every_record_of_a_miss` lists the records of the preview; the two new ones are added.
+- **Preparation changed:** the frozen photos of `model_from_before` have their name now, as real ones have; a comparison reads it.
+- A region setting that cannot be read is no reason to leave a miss out: the miss counts.
+
+**How this meets R222 (the label branch, `96871077b`).** Read there: section 20, point 2 of its report, `missed_evidence.py` and its `designation.py`. Checked with a trial merge that touched no tree; nothing of it was run. My commit was finished before I read it, and its shape fits: `candidateMisses` can be null and the dialog then shows no count, so nothing was changed.
+
+My lines in `designation.py`: the field `candidateLaterResults` of `DesignationPreview`; the docstring of `known_misses`; in `_preview`, the two lines after `records = dict(…)`; the import of `later_results`.
+
+| Place | Whoever merges second | git marks it |
+| --- | --- | --- |
+| `facts_for` | both branches return five values, and the last one means something else: `again` here, `unread` there. It needs six | yes |
+| Unknown figures | `unread` comes from `missed_evidence.unreadable` and from nowhere else. For such a candidate `later_results.misses` and `_listed_metrics` are not asked, and `candidateMisses` is null. It must not be three zeros, because that reads as "nothing missed" | **no** |
+| Order of the warnings | `results_unreadable` last in the code, so that it goes before all others, also before `missed_defects` and the four about files and upright reading | yes, in part |
+| `later_results.misses(project, state, …)` | give it `missed_evidence.overlay(project, state)`. Here a photo whose label is good today is no miss any more. There a miss stands until two people have settled it. With the plain state, one person's correction would take the miss out of the choice | **no** |
+| `stored_pass_facts` (two places) | `keep_misses` first; `of_these_files` only on a result, because `keep_misses` can answer None | yes |
+| `DesignateDialog.tsx` | the refusal of R225 stands before `unreadWarning`; `unread` goes to the cells as there | yes, in part |
+
+`later_results` has no word of its own for "unknown". A stored result that is no readable record (for example `comparisonScores` that is not a table) is passed over there; after the merge `unreadable` names it before it is asked. A test for the merge: a later evaluation with one miss, the photo then relabelled as good by one person, and the choice still asks for a reason.
+
+### 10.5 R225: a model that may not inspect does not become the operating model (`e21effcad`)
+
+**Two things differ from the handoff.**
+
+1. **The server refuses no start of an inspection.** Only the two start screens of the web do (folder inspection and live inspection). `localization_gate` held the 10 % rule alone, and used it to hold the automatic pass. The intake API, the line and the assistant take photos for a weak model. This commit does not change that.
+2. **The measured model does not fall under the 10 % rule.** It found 21 of 51 marked defects (41 %). It fell under another rule of the result page: it located a defect in 16 of 43 defect photos (37 %), and 70 % is asked. That rule was written twice, in the web and in the home summary. A designation that asked for `insufficient_localization` alone would still have accepted the measured model.
+
+**One answer:** `localization_gate.inspection_refusal(task, result)`, with three reasons: `few_located` (10 % of the marked defects or fewer), `few_photos` (less than 70 % of the defect photos), `box_limit` (not measured). The sentence is there as well. A test compares it with the web's text.
+
+| Who asks | Before | Now |
+| --- | --- | --- |
+| Result page, both start screens | the web computed the 70 % itself and read the 10 % from the reason of the held pass | the server's answer (`inspectionRefusal`) |
+| Next step on the home page | its own copy of the rules | the same function (`recorded_refusal`, saved files only) |
+| Designation, and the return to an earlier model | did not ask | 409 `model_may_not_inspect` with the sentence of the result page |
+| Designation dialog | the warning on misses, with a field for the reason | the reason of the refusal; field and button are off |
+| Model list, comparison table | `운영 모델로 지정…` | `지정 제한 확인…` |
+| Operation page without an operating model | "check the result, then designate" | when no model may inspect: "운영 모델로 지정할 수 있는 모델이 없습니다" |
+
+Reading the 10 % from the reason of the held pass had a gap: an overdue sample, an unknown input or a return of the model replaces that reason, and the start screen then no longer knew that the model was weak. The answer does not depend on it now.
+
+**Uses of the operating model that are not an inspection.** I looked at every reader: pre-drawn boxes and the order of labelling (they take the latest model when none operates), the comparison on line photos (its baseline), the reference of the drift watch, the measurement of acceleration, reports, trends, retention of models. None needs a weak model to be designated, so I did not stop to ask.
+
+**What stays, for a decision:**
+
+- A weak model that already operates stays. Its designation is not withdrawn at the start of this version, although a model without an approved pretrained file is (`undesignate_unapproved`). All its pass candidates go to a person.
+- Nobody can go back to a weak model that an earlier version accepted.
+- The intake API still takes a weak model.
+- A model that was trained with the pretrained file switched off can still start a trial under `few_photos`, as before. Its designation is refused by `pretrained_required`.
+- The model list reads saved files only. For a review threshold at which nothing was evaluated it says nothing, and the dialog decides.
+- The stand-in server of the web gives no answer; only then does the web decide as before.
+
+**My lines in `designation.py`:** the class `InspectionRefusal`, `DesignationPreview.inspectionRefusal`, the function `inspection_refusal`, `NOT_DESIGNATED`, the last argument in `_preview`, and three lines in `designate` after `pretrained_required`.
+
+**Tests:** `test_may_inspect_2026_12_25.py`: the measured numbers for detection and for segmentation, both limits, the return, the box limit, the order of the refusals, the threshold of the list, the sentence. Web: `denseReading.test.ts`, `result-fixes.spec.ts` (both sizes, with the answer of the real server).
+
+**An assertion that changed, in the same commit:** `web/e2e/result-decision.spec.ts`, the case `dense-poor`. It opened the folded part of the result page and designated the model that "may not inspect". It now asserts that the button is not there.
+
+**The look** (1366x768 and 1920x1080). The result page has no button for the designation; one bold sentence says why, with `놓친 불량과 비슷한 사진 더하기` as the next step. The dialog says the refusal in the red band; the field and the button are off, and everything is in view at both sizes. Sentences about a hold of the automatic pass are not shown beside a refusal. The operation page says that no model can be designated and leads to the results.

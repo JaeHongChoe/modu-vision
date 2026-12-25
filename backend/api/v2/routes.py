@@ -205,7 +205,7 @@ def unlinked_inspections(request, project):
     return getattr(state, "unlinked_inspections", {}).get(project["project_dir"], ())
 
 
-def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_counts=None) -> dict:
+def _project_view(project: dict, state: dict, actor=None, *, request=None, detector_evaluation=None) -> dict:
     from .access import effective_access
     from .sample_project import sample_owner
     photos = state["photos"]
@@ -225,7 +225,7 @@ def _project_view(project: dict, state: dict, actor=None, *, request=None, detec
     resume = "results" if latest_model else "train" if latest else "photos" if photos else "photos"
     cover = min((item for item in photos.items() if not item[1].get("inputIssue")),
                 key=lambda item: item[1]["added_at"], default=None)
-    roles = _roles(project, state, detector_counts=detector_counts)
+    roles = _roles(project, state, detector_evaluation=detector_evaluation)
     if missing := unlinked_inspections(request, project):
         roles["unlinkedInspections"] = len(missing)
     if project["task"] == "classification" and store.normal_names(state) == []:
@@ -269,7 +269,7 @@ def _latest_model(state, *, kind="inspection"):
     return max(eligible, default=(None, None))[1]
 
 
-def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
+def _roles(project: dict, state: dict, *, detector_evaluation=None) -> dict:
     """Project-level controls describe the operating model or, before designation, the latest selected model."""
     roles = {"normalLabel": store.normal_label(state), "reviewThreshold": store.review_threshold(state)}
     if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
@@ -304,8 +304,8 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         if model_id:
             from . import localization_gate
             # A threshold edit already checked the selected evaluation under this project lock.
-            gate = (localization_gate.current(project, model_id, state) if detector_counts is None
-                    else localization_gate.policy(project, model_id, state, detector_counts))
+            gate = (localization_gate.current(project, model_id, state) if detector_evaluation is None
+                    else localization_gate.policy(project, model_id, state, detector_evaluation))
             roles["validationPolicy"] = dict(gate, modelId=model_id)
             if project["task"] == "detection":
                 roles["reviewThreshold"] = gate["threshold"]
@@ -554,12 +554,11 @@ def _detection_threshold_previews(request, project, state, threshold):
                     n is not None and (type(n) not in (float, int) or not 0 <= n <= 1)
                     for n in (score, limit)) for defect, score, limit in rows)):
             raise ValueError("invalid validation scores")
-        counts = detection_counts(evaluation)
-        sufficient_localization(counts)
+        sufficient_localization(detection_counts(evaluation))
         # The final suspension state includes revocation of any prior exception and fresh field evidence.
         previews = {held: detection_validation_policy(rows, threshold, suspend=held, default=default)
                     for held in (True, False)}
-        return counts, previews
+        return evaluation, previews
     except ApiV2Error as exc:
         if exc.code != "engine_error":
             raise
@@ -597,9 +596,9 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
             current_name = projects._load_project(Path(project["project_dir"]))["name"]
             if reviewed != (current := project_change_revision(approval_revision.revision(store.read_state(project)), current_name)):
                 raise ApiV2Error(412, "revision_changed", approval_revision.message(approval_revision.changed(reviewed, current)))
-        detector_counts = previews = None
+        detector_evaluation = previews = None
         if project["task"] == "detection" and "reviewThreshold" in fields:
-            detector_counts, previews = _detection_threshold_previews(
+            detector_evaluation, previews = _detection_threshold_previews(
                 request, project, store.read_state(project), body.reviewThreshold)
         if "name" in fields and body.name is not None:
             name = body.name.strip()
@@ -682,7 +681,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
         # Return the settings revision for the exact saved view, before another editor can change it.
         state = store.read_state(project)
         view = _project_view(project, state, getattr(request.state, "team_actor", None),
-                             request=request, detector_counts=detector_counts)
+                             request=request, detector_evaluation=detector_evaluation)
         response.headers["etag"] = _policy_revision(state)
         if previews is not None:
             held = (view.get("validationPolicy") or {}).get("reviewAllNormal", True)
@@ -2770,24 +2769,28 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         from .patch_family import evaluation_photos
         result = evaluation_photos(project, entry["manifestDigest"], result)
     if project["task"] in ("detection", "segmentation") and not result.get("family") == "patch" and "perClass" in result:
-        from .localization_gate import detection_counts, policy, segmentation_counts, validation_recall
+        from .localization_gate import detection_counts, located_at, policy, segmentation_counts, validation_recall
         state = store.metadata(project)[0]
         if project["task"] == "detection" and entry.get("manifestDigest"):
             evaluation = _evaluate(request, project, model_id, state.get("review_threshold"))
             result.update(_detection_results(project, model_id, state, evaluation))
         result = model_manifests.evaluation_labels(project, entry.get("manifestDigest"), result)
-        counts = detection_counts(result) if project["task"] == "detection" else segmentation_counts(result.get("photos", []))
-        if project["task"] == "segmentation":
+        if project["task"] == "detection":
+            measured, counts = result, detection_counts(result)
+        else:
+            # What the model located at the threshold in force, as the gate and the refusal below count it.
+            measured = dict(result, photos=located_at(result.get("photos", []), store.review_threshold(state)))
+            counts = segmentation_counts(measured["photos"])
             from .localization_gate import recall_first_sorting
             result["recallFirstSorting"] = recall_first_sorting(
                 (p["defective"], p["score"]) for p in result.get("photos", [])
                 if p.get("split") == "val" and "score" in p)
-        facts = policy(project, model_id, state, counts)
+        facts = policy(project, model_id, state, result)
         if state.get("activeModelId") == model_id:
             from . import designation
             criterion = designation.operating_criterion(project, state, model_id)
             facts = designation.describe_field_policy(facts, criterion)
-        result = dict(result, validationRecall=validation_recall(project["task"], result, counts),
+        result = dict(result, validationRecall=validation_recall(project["task"], measured, counts),
                       operatingEvidence=_evidence_view(model_id, facts, store.miss_rate_target(state)),
                       passEvidence=dict(result.get("passEvidence") or {}, allowAutomaticPass=not facts["reviewAllNormal"]))
         result.pop("fieldConfig", None)
@@ -2820,7 +2823,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if project["task"] in ("detection", "segmentation"):
         from .localization_gate import inspection_refusal
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id),
-                      inspectionRefusal=inspection_refusal(project["task"], result))
+                      inspectionRefusal=inspection_refusal(project["task"], result, store.review_threshold(state)))
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
     evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
@@ -2946,9 +2949,9 @@ def _legacy_results(project, model_id, folder, entry):
 
 def _detection_results(project, model_id, state, evaluation):
     from backend.api.v2.verdict import detection_validation_policy
-    from .localization_gate import detection_counts, incomplete, limited_photos, policy as localization_policy, recall_first_sorting
+    from .localization_gate import incomplete, limited_photos, policy as localization_policy, recall_first_sorting
     rows = evaluation.get("validationScores", [])
-    gate = localization_policy(project, model_id, state, detection_counts(evaluation))
+    gate = localization_policy(project, model_id, state, evaluation)
     policy = detection_validation_policy(rows, state.get("review_threshold"), suspend=gate["reviewAllNormal"], default=evaluation["defaultThreshold"])
     evidence = policy["passEvidence"]
     scores = [score for defective, score, _ in rows if defective and score is not None]
@@ -3077,6 +3080,15 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     if result.get("verdict") == "OK" and drift_watch.overlaps(
             (await run_in_threadpool(store.metadata, project))[0], model_id, received_at):
         result.update(verdict="REVIEW", reason="drift_hold", heldModelGood=True)
+    if result.get("verdict") == "OK":
+        # What a folder inspection does with the same photo: the criterion of the pass is asked after the model.
+        from .inspection import single_hold
+        with model_files.using(files), inspection_region.using(region):
+            if hold := await run_in_threadpool(single_hold, project, model_id):
+                result.update(verdict="REVIEW", reason=hold, heldModelGood=True)
+    elif result.get("verdict") == "REVIEW" and result.get("verdictAtThreshold") == "OK" and not result.get("reason"):
+        # The gate held it while the photo was judged, and the answer of that model does not say so.
+        result.update(reason="pass_candidate_held", heldModelGood=True)
     return dict(result, processingMs=judged)
 
 
@@ -3194,9 +3206,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
             verdict = "REVIEW" if truncated else detection_verdict(boxes, threshold)
             reason = "box_limit" if truncated else None
             if verdict == "OK":
-                from .localization_gate import detection_counts, policy
-                saved = detector.saved_evaluation(state.get("review_threshold"))
-                gate = policy(project, model_id, state, detection_counts(saved))
+                from .localization_gate import policy, threshold_evaluation
+                gate = policy(project, model_id, state, threshold_evaluation(detector, state))
                 if gate["reviewAllNormal"]:
                     verdict, reason = "REVIEW", "unverified_empty_detection"
             extra = {}

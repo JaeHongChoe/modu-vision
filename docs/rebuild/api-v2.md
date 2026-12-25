@@ -1223,6 +1223,10 @@ type HomeProject = {
 
 `PUT /models/{id}/active`는 이 답이 있으면 사유와 관계없이 409 `model_may_not_inspect`로 거절한다(`details.reason`). 이전 운영 모델로 되돌리는 요청도 같다. 승인된 사전 학습 파일이 없으면 `pretrained_required`가 먼저다. 이미 운영 중인 모델의 지정은 거두지 않는다. 모델 목록은 저장된 파일만 읽으므로, 지금의 판정 기준으로 저장한 평가가 없으면 null이다. 검사 접수 API는 이 답을 묻지 않는다.
 
+자동 합격의 문(`localization_gate.policy`)도 이 답을 묻는다. 지금의 판정 기준에서 답이 있거나 그 기준의 평가를 만들 수 없으면 사유는 `insufficient_localization`이고, 현장 근거로 풀리지 않는다. 검출은 그 기준으로 한 평가를 읽고, 분할은 저장된 평가에서 확신도가 기준 이상인 영역만 찾은 것으로 센다(`located_at`, `validationRecall`도 같다). 이전 버전에서 시작한 검사와 남긴 기록의 설정에도 이 답을 다시 묻는다(`with_refusal`).
+
+`POST /models/{id}/predict`는 폴더 검사와 같은 문을 지난다. 모델이 합격으로 본 사진이 저장 평가 기준이나 검사 영역에서 보류되면 REVIEW이고 `reason`이 `pass_candidate_held`, `inspection_region_changed`, `trial_run`(운영 모델이 아님) 가운데 하나다. 문자 읽기와 화질 개선은 부품을 합격시키지 않으므로 해당하지 않는다.
+
 ### 모델이 본 곳과 사진의 내용
 
 지도는 답을 낼 때 기록한 모델 파일로만 만든다. 검사는 `load`가 돌려준 `digest`를 사진 기록의 `mapModel`에, 평가와 재평가는 `modelFiles`에 남긴다. 조회할 때 `matches`로 비교하며 다르면 `reasonCode: "model_files_changed"`, 기록이 없으면 `"unrecorded"`다. 저장 평가에 기록이 없거나 파일이 바뀌었으면, 지금 파일로 잰 완전한 재평가가 같은 영역에서 같은 답을 낸 사진만 지도를 만들고 답이 다르면 `"answer_changed"`다.

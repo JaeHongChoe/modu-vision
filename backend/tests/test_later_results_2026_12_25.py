@@ -3,6 +3,8 @@
 ``designation.known_misses`` had read the evaluation of the training and the newest evaluation only. The model of these
 tests has no miss in its own evaluation.
 """
+from pathlib import Path
+
 import pytest
 
 from backend.api.v2 import designation, inspection_region, later_results, routes, store, training_options
@@ -112,6 +114,23 @@ def test_another_normal_class_does_not_take_a_miss_away(candidate, monkeypatch):
     with store.transaction(project) as state:
         store.set_normal_label(state, "NG")
     assert later(project)["comparison"]["missed"] >= 1
+
+
+def test_a_comparison_judges_again_after_the_model_files_changed(candidate, monkeypatch):  # noqa: F811
+    """R292: the kept answers belong to the files that gave them. What the earlier files missed is still told."""
+    _, project, _ = candidate
+    a_comparison_with_a_miss(project, monkeypatch)
+    judged, compare = [], lambda: training_options.compare(None, project, [MODEL], "val")["models"][0]["missed"]
+    answers(monkeypatch)
+    predict = routes._predict
+    monkeypatch.setattr(routes, "_predict", lambda *args, **more: judged.append(1) or predict(*args, **more))
+    assert compare() == 1 and not judged   # the same files: kept
+    weights = next((Path(project["models_dir"]) / MODEL).glob("*.onnx"))
+    weights.write_bytes(weights.read_bytes() + b"other weights under the same name")
+    assert compare() == 0 and judged
+    count = len(judged)
+    assert compare() == 0 and len(judged) == count
+    assert later(project)["comparison"]["missed"] == 1
 
 
 @pytest.mark.parametrize("gone", ["replaced", "removed", "unlabelled", "input record", "rows"])

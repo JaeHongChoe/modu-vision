@@ -35,7 +35,7 @@ from PIL import Image, ImageDraw, ImageOps
 from pydantic import BaseModel, Field, StringConstraints
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
-from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, verdicts
+from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, localization_gate, opinions, pass_stops, photo_history, review_claims, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
@@ -1045,7 +1045,8 @@ def work(request, project, root):
                         group = recipe.get("bundleId")
                         if not group and recipe.get("folder") and parent != ".":
                             group = next((part for part in reversed(Path(parent).parts) if part in groups), Path(parent).name)
-                        config = field_evidence.current_controls(field_config, current_state, enforce_designation=True)
+                        config = localization_gate.with_refusal(project, field_evidence.current_controls(
+                            field_config, current_state, enforce_designation=True))
                         config["inputsKnown"] = known
                         config["driftHeld"] = drift_held or config.get("driftHeld", False)
                         field_evidence.sync_reviews(db, current_state)
@@ -1319,6 +1320,25 @@ def _stage_photos(db, stage, sources):
 def is_trial(project, model_id):
     """A one-off inspection with any model but the operating one is a trial (비운영 검사)."""
     return model_id != model_kind.active_model(project, store.read_state(project))
+
+
+def pass_hold(facts):
+    """Why a photo that the model would pass goes to a person by the policy of its model (``policy_view``), or None.
+
+    A held pass criterion names the photo a held pass candidate. The region is the reason only when it alone holds."""
+    if facts and facts.get("automaticPassSuspended") is False:
+        return None
+    region_only = facts and facts.get("regionHeld") and (facts.get("passCriterion") or {}).get("rule") != "held"
+    return inspection_region.CHANGED_REASON if region_only else "pass_candidate_held"
+
+
+def single_hold(project, model_id):
+    """The same for one photo that is judged outside every inspection (the single photo test). Reading a text passes no part."""
+    if project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
+        return None
+    if is_trial(project, model_id):
+        return "trial_run"
+    return pass_hold(run_policy(project, model_id, store.read_state(project)))
 
 
 def stage_run(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None,

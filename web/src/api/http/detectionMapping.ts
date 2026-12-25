@@ -194,7 +194,7 @@ export function detectionJudgment(
         ? M.judgeLimit
         : j.verdict !== 'REVIEW'
           ? null
-          : j.reason === 'unverified_empty_detection'
+          : j.reason === 'unverified_empty_detection' || j.reason === 'pass_candidate_held'
             ? M.judgeUnverified
             : M.judgeCheck,
     ]
