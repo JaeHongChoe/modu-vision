@@ -41,20 +41,36 @@ async def parts(folder, count, before=None, traced=False):
     finally:
         threading.Thread.start = begin; await stop(task)
     return times, ready, whole, results, started
-if "--traced" in sys.argv: asyncio.run(parts(Path(tempfile.mkdtemp(dir=os.getcwd())), 20)); sys.exit()
-print("load", os.getloadavg(), "cores", os.cpu_count())
-times, ready, whole, results, started = asyncio.run(parts(Path(tempfile.mkdtemp(dir=os.getcwd())), 200))
-print("200 parts, results", dict(results)); print(" the record, before the photo is asked for:", ms(times["registered"])); print(" the pass, before the PLC sees it:", ms(times["show"]))
-print(" trigger to 'ready':", ms(ready)); print(" trigger to pass:", ms(whole), "(the model answers at once)"); print(" result taken to 'waiting' again:", ms(times["took"]))
-print(" threads started ON the PLC cycle:", dict(started))
-print("the writer thread ends at part 3:")
-def die(n, r):
-    if n == 3:
-        def bad(): raise MemoryError("ends the thread")
-        r._write = bad
+
+print("load", os.getloadavg())
+async def gap(folder, seconds, deadline):
+    inspect = Inspect(folder, {1: "합격", 2: "합격"}); r = inspect.receipts; st = r._store; link = Link()
+    def slow(rows):
+        if any("1" in row[6] and row[7] is None and row[1] == 2 for row in rows): time.sleep(seconds)
+        st(rows)
+    r._store = slow
+    task = await serving(folder, link, inspect, deadline=deadline)
+    try:
+        for n in (1, 2):
+            link.take(); link.seq = 0
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0, 8); link.seq = n
+            t = time.monotonic(); await until(lambda: link.words[:2] == [n, 0] and link.words[15] == 2, 12)
+            at = [w for w, _ in link.writes if w >= t]; print(f"  store of the pass {seconds if n == 2 else 0} s, part has {deadline} s: result {link.words[2]} after {time.monotonic() - t:.2f} s, longest time without a frame for the PLC {max(b - a for a, b in zip([t] + at, at)):.2f} s")
+    finally: await stop(task)
+for s, d in ((1.2, 3), (1.2, .5), (4, 7), (9, 7)): asyncio.run(gap(Path(tempfile.mkdtemp(dir=os.getcwd())), s, d))
+async def reasons(folder):
+    """The writer dies: what the state file says."""
+    inspect = Inspect(folder, {n: "합격" for n in range(1, 9)}); r = inspect.receipts; health = gateway.Health(None, "x"); link = Link()
+    task = await serving(folder, link, inspect, health=health, deadline=1)
+    try:
+        for n in (1, 2, 3, 4):
+            link.take(); link.seq = 0
+            await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0, 4)
+            if n == 3:
+                def bad(): raise MemoryError()
+                r._write = bad
+            link.seq = n; await until(lambda: link.words[:2] == [n, 0] and link.words[15] == 2, 4); print("  part", n, "result", link.words[2], "error", link.words[4])
+    except TimeoutError: print("  part", n, "gets no 'waiting'; words", link.words[:5], "phase", link.words[15], "| state:", {k: health.data.get(k) for k in ("live", "error", "receiptsFailed", "lastResult", "lastError")})
+    finally: await stop(task)
 threading.excepthook = lambda a: print("  the thread ended:", a.exc_type.__name__)
-times, ready, whole, results, started = asyncio.run(parts(Path(tempfile.mkdtemp(dir=os.getcwd())), 6, die)); print("  results", dict(results))
-if subprocess.run("command -v strace", shell=True, capture_output=True).returncode == 0:
-    out = subprocess.run(["strace", "-f", "-y", "-e", "trace=fsync,fdatasync", sys.executable, __file__, "--traced"], capture_output=True, text=True)
-    print("sync calls for 20 parts:", sum("sync(" in l for l in out.stderr.splitlines()))
-else: print("no strace here")
+print("the writer dies while a part is registered:"); asyncio.run(reasons(Path(tempfile.mkdtemp(dir=os.getcwd()))))

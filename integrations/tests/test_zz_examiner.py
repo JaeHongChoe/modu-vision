@@ -23,50 +23,25 @@ CALL = [REVIEW, "-k", "address or trickle or slow_answer or deadline or remainin
 STORE = [RESULT]
 LATE = [FAULTS, "-k", "slow_past_deadline or late_camera_frame or missing_camera"]
 HELD = [COLL, LOST, "-p", "zz_windows"]
-JOBS = {
-    # name: (changes, tests)
-    "base client": ([], CALL),
-    "client: as before": ([(CLIENT, None, "zz/old_client.py")], CALL),
-    "client: each address gets all that is left": ([(CLIENT, "left / (len(addresses) - i)", "left")], CALL),
-    "client: the cut does nothing": ([(CLIENT, "opened.shutdown(socket.SHUT_RDWR)", "pass")], CALL),
-    "client: a late connection is used": ([(CLIENT, 'raise TimeoutError("no connection in time")\n            opened', 'left = seconds\n            opened')], CALL),
-    "client: remainingMs from before the connection": ([(CLIENT, "int((end - time.monotonic()) * 1000)", "int(left * 1000)")], CALL),
-    "base stores": ([], STORE),
-    "stores: a thread for each, as before": ([(RECEIPTS, None, "zz/old_receipts.py")], STORE),
-    "stores: photo asked for before the record is stored": ([(GATEWAY, "if await asyncio.to_thread(part.record.wait, config.poll):", "if True:")], STORE),
-    "stores: pass shown before it is stored": ([(GATEWAY, "await asyncio.wait_for(asyncio.wrap_future(receipts.show(target)), max(0, target.remaining()))", "receipts.show(target)")], STORE),
-    "stores: no limit on the wait for the pass": ([(GATEWAY, "await asyncio.wait_for(asyncio.wrap_future(receipts.show(target)), max(0, target.remaining()))", "await asyncio.wrap_future(receipts.show(target))")], STORE),
-    "stores: newest first": ([(RECEIPTS, "batch = self.queue[:]", "self.queue.reverse(); batch = self.queue[:]")], STORE),
-    "stores: both layers off, a late pass is shown": ([
-        (GATEWAY, "await asyncio.wait_for(asyncio.wrap_future(receipts.show(target)), max(0, target.remaining()))", "await asyncio.wrap_future(receipts.show(target))"),
-        (GATEWAY, 'return "deadline" if now >= part.deadline_at else None', "return None"),
-        (GATEWAY, "if clock() < passing.deadline_at:", "if True:"), (GATEWAY, "late = now >= passing.deadline_at", "late = False"),
-        (GATEWAY, "limit = min(limit, max(0, passing.deadline_at - clock()))", "pass")], STORE),
-    "base late": ([], LATE),
-    "late: the part gets 1 s more than it has": ([(GATEWAY, "return config.deadline - (min(.3, config.deadline / 10) if margin is None else margin)", "return config.deadline + 1.0")], LATE),
-    "late: 0.5 s more than it has": ([(GATEWAY, "return config.deadline - (min(.3, config.deadline / 10) if margin is None else margin)", "return config.deadline + .5")], LATE),
-    "late: only the client looks at the clock": ([
-        (GATEWAY, 'return "deadline" if now >= part.deadline_at else None', "return None"),
-        (GATEWAY, "if clock() < passing.deadline_at:", "if True:"), (GATEWAY, "late = now >= passing.deadline_at", "late = False"),
-        (GATEWAY, "late = clock() >= part.deadline_at", "late = False")], LATE),
-    "late: nobody looks at the clock": ([
-        (GATEWAY, 'return "deadline" if now >= part.deadline_at else None', "return None"),
-        (GATEWAY, "if clock() < passing.deadline_at:", "if True:"), (GATEWAY, "late = now >= passing.deadline_at", "late = False"),
-        (GATEWAY, "limit = min(limit, max(0, passing.deadline_at - clock()))", "pass"),
-        (GATEWAY, "max(0, target.remaining()))", "30)"),
-        (GATEWAY, "deadline=part.deadline_at, stop=part.closed", "deadline=None, stop=part.closed"),
-        (GATEWAY, "late = clock() >= part.deadline_at", "late = False")], LATE),
-    "base held": ([], HELD),
-    "held: the collector as before": ([(COLLECTOR, None, "zz/old_collector.py")], HELD),
-    "held: photo without a part, one try": ([(COLLECTOR, "replace_file(temporary, folder / name)", "os.replace(temporary, folder / name)")], HELD),
-    "held: photo of the part, one try": ([(COLLECTOR, "replace_file(temporary, self.folder / name)", "os.replace(temporary, self.folder / name)")], HELD),
-    "held: the refusal leaves _place": ([(COLLECTOR, "            if not sharing_error(error):\n                raise\n            LOG.warning(\"%s not placed", "            raise\n            LOG.warning(\"%s not placed")], HELD),
-    "held: the cleanup raises": ([(COLLECTOR, "                except PermissionError as error:\n                    if not sharing_error(error):\n                        raise\n        return placed", "                except ZeroDivisionError:\n                    pass\n        return placed")], HELD),
-    "held: no marker when the file is held": ([(COLLECTOR, "        gone, placed = take_away(), False\n", "        gone, placed = take_away(), False\n        if gone is False:\n            return False\n")], HELD),
-    "held: no second try to take it away": ([(COLLECTOR, "            if gone is False:\n                gone = take_away()\n", "")], HELD),
-    "held: line for a third frame too": ([(COLLECTOR, " and not (self.folder / marker).exists():", ":")], HELD),
-    "held: every refusal is taken for a held file": ([(COLLECTOR, "            if not sharing_error(error):\n                raise\n            LOG.warning(\"%s not placed", "            LOG.warning(\"%s not placed")], HELD),
-}
+GATE = (GATEWAY, 'return "deadline" if now >= part.deadline_at else None', "return None")
+FRAME = [(GATEWAY, "if clock() < passing.deadline_at:", "if True:"), (GATEWAY, "late = now >= passing.deadline_at", "late = False"),
+         (GATEWAY, "limit = min(limit, max(0, passing.deadline_at - clock()))", "pass")]
+LOOP = (GATEWAY, "late = clock() >= part.deadline_at", "late = False")
+WAIT = (GATEWAY, "max(0, target.remaining()))", "30)")
+ASK = [(GATEWAY, "deadline=part.deadline_at, stop=part.closed", "deadline=None, stop=part.closed"), (GATEWAY, "timeout=config.deadline, commissioning", "timeout=config.deadline + 5, commissioning")]
+OLD = [(T + "linesim.py", None, "zz/old_linesim.py"), (FAULTS, None, "zz/old_faults.py")]
+MORE = [RESULT, REVIEW, *(T + n for n in ("test_no_pass.py", "test_handshake.py", "test_crosscheck_line_2026_12_22.py", "test_crosscheck_line_2026_12_20.py"))]
+CASES = {"only the client looks at the clock": [GATE, *FRAME, LOOP, WAIT], "only the client does not": ASK, "nobody, the client included": [GATE, *FRAME, LOOP, WAIT, *ASK]}
+JOBS = {}
+for name, changes in CASES.items():
+    JOBS["3 s: " + name] = (changes, LATE)
+    JOBS["1 s, the matrix before: " + name] = (changes + OLD, LATE)
+JOBS["others, base"] = ([], MORE)
+JOBS["others: gate off"] = ([GATE], MORE)
+JOBS["others: frame off"] = (FRAME, MORE)
+JOBS["others: loop off"] = ([LOOP], MORE)
+JOBS["others: the client's own check off"] = ([(CLIENT, "elif time.monotonic() >= end:", "elif False:")], MORE)
+JOBS["others: nobody"] = ([GATE, *FRAME, LOOP, WAIT, *ASK], MORE)
 FOUND, LOCK = {}, threading.Lock()
 
 

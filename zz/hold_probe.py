@@ -62,7 +62,7 @@ def play(mod, seed, script=None, show=False):
         for i in range(5): label = f"w{len(shots)}"; shots[label] = 0; src.shot(label, now - .03 + i * .005)
         drive()
     c.step(wait=0); warm()
-    for n in range(1, 4):
+    for n in range(1, len(script) + 1 if script else 4):
         if rng.random() < .2 and not script: src, c = make(mod, folder); spools.append(c.spool); stat["restart between"] += 1; rng.random() < .7 and warm()
         part = gateway.Part(n, f"aaaaaaaa-{n}-{n}", time.monotonic() + 30); part.armed_at = time.monotonic(); frames.arm(part); time.sleep(.001); c.step(wait=0)
         events = script[n - 1] if script and n <= len(script) else None
@@ -71,6 +71,7 @@ def play(mod, seed, script=None, show=False):
             events.insert(rng.randint(0, len(events)), ("take",)); events.insert(rng.randint(0, len(events)), ("confirm",))
             if rng.random() < .15: events.insert(rng.randint(0, len(events)), ("restart",))
             if rng.random() < .5: events.insert(rng.randint(0, len(events)), ("release",))
+        if show: print('     part', n, events)
         mine, ok, taken, unmarked = [], None, None, sum(s.unmarked if hasattr(s, "unmarked") else 0 for s in spools)
         for e in [*events, ("take",), ("confirm",)]:
             if e[0] == "shot":
@@ -103,11 +104,13 @@ def play(mod, seed, script=None, show=False):
     held.rules.clear(); frames.close_again()
     found = collections.Counter(); left = []
     for p in folder.rglob("*"):
-        if p.is_file() and (".jpg" in p.name): (left if p.name.endswith("tmp") else found.update([p.read_text()]) or []).append((p.read_text(), p.name)) if p.name.endswith("tmp") else None
+        if p.is_file() and ".jpg" in p.name:
+            if p.name.endswith("tmp"): left.append((p.read_text(), p.name))
+            else: found[p.read_text()] += 1
     for label, n in shots.items():
         if not found[label]:
             tmp = [x for x in left if x[0] == label]
-            named = [x for x in tmp if any(x[1] in m or x[1].strip(".")[:12] in m for _, m in log.rows)]
+            named = [x for x in tmp if any(x[1] in m for _, m in log.rows)]
             if named: stat["photo left as a named temporary file"] += 1
             else: bad.append(f"photo {label} " + ("left as a temporary file nobody named" if tmp else "gone") + (", a line says so" if any("not kept" in m for _, m in log.rows) else ", in silence"))
         if found[label] > 1: stat["photo there twice"] += 1
@@ -135,10 +138,12 @@ print(); play(new, 1, cases["second frame BEFORE the gateway took the first, mar
 end = time.monotonic() + 45
 for which, mod in (("new", new), ("old", old)):
     total, kinds, seeds, n = collections.Counter(), collections.Counter(), {}, 0
-    end = time.monotonic() + 25
+    end = time.monotonic() + 20
     while time.monotonic() < end and n < 3000:
         bad, stat = play(mod, n); total += stat
         import re
         for b in bad: k = re.sub(r"p?\d+(-\d+)?", "N", b.replace("0 frames","none")); kinds[k] += 1; seeds.setdefault(k, n)
         n += 1
+    if mod is new:
+        for k, s in seeds.items(): print('\n--', k, 'seed', s); play(mod, s, show=True)
     print(f"\n{which}: {n} random plays of 3 parts; wrong: {dict(kinds)} first seeds {seeds}\n   {dict(total)}", flush=True)
