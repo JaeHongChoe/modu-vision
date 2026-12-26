@@ -61,7 +61,8 @@ for (const task of ['detection', 'segmentation'] as const)
       expect((await send(page, project + '/labels', 'POST', { name: '긁힘' })).status).toBeLessThan(
         300,
       );
-      const plates = samples(8, 16, 8);
+      // 마스크는 검증에서 긁힘을 실제로 찾은 모델이 필요하다. 고칠 표시 16장은 두고 보이는 긁힘도 충분히 둔다.
+      const plates = task === 'segmentation' ? samples(24, 16, 16) : samples(8, 16, 8);
       await importPhotos(
         page,
         id,
@@ -107,7 +108,7 @@ for (const task of ['detection', 'segmentation'] as const)
       });
       expect(given.status).toBe(200);
       const model = await train(page, id, {
-        advanced: { epochs: 2, splitRatios: [0.5, 0.25, 0.25] },
+        advanced: { epochs: task === 'segmentation' ? 12 : 2, splitRatios: [0.5, 0.25, 0.25] },
       });
       const evaluations = `${project}/models/${model}/evaluations`;
       const reevaluate = async () => {
