@@ -231,6 +231,10 @@
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+/* 학습 설정의 모델 목록 아래: 잰 시간에 들지 않은 일 (screens/train/SettingsView.tsx) */
+.model-choice > .measured-note {
+  margin-block: var(--s-2) var(--s-3);
+}
 .run-curves:empty {
   display: none;
 }

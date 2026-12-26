@@ -1,4 +1,11 @@
 import type { ReadingBox, Reading, TextRule } from '../api/reading';
+import { sfResult } from '../messages.sfResult';
+
+export function readerResultPath(projectId: string, modelId: string, photoId?: string) {
+  const params = new URLSearchParams({ reader: modelId });
+  if (photoId) params.set('photo', photoId);
+  return `/p/${encodeURIComponent(projectId)}/result?${params}`;
+}
 
 /** 문자 읽기의 순수 계산: 상자 편집, 규칙, 신뢰도, 초안 보관. */
 
@@ -169,7 +176,16 @@ export function confidenceLevel(score: number, threshold: number | null): Confid
   return score >= 0.5 ? 'mid' : 'low';
 }
 
-export const percent = (v: number): string => `${(v * 100).toFixed(1)}%`;
+/** 확신도의 백분율. 정답 수를 센 비율이 아니므로 반올림한 값을 그대로 쓴다 */
+export const confidenceText = (v: number): string => `${(v * 100).toFixed(1)}%`;
+
+/** 읽기 정확도의 백분율. 보고서(report_cover.percent)와 같이, 틀린 것이 남아 있으면 100.0%로 쓰지 않는다 */
+export function percent(v: number): string {
+  const text = confidenceText(v);
+  if (v > 0 && text === '0.0%') return sfResult.rate.belowPointOne;
+  if (v < 1 && text === '100.0%') return sfResult.rate.overNinetyNine;
+  return text;
+}
 
 /** 한 사진의 읽은 글자를 영역 순서대로 이은 한 줄 */
 export const readingLine = (readings: readonly Reading[]): string =>
@@ -202,20 +218,49 @@ export const emptyDraft = (): ReadingDraft => ({
   automatic: false,
 });
 
-const storageKey = (projectId: string) => `mv-reading-draft:${projectId}`;
+// 팀에서는 계정마다 따로 둔다. 작성자가 없는 이전 버전의 초안은 누구에게도 보이지 않고 지우지도 않는다.
+// 로그인 없이 쓰는 설치는 이전 키를 그대로 쓴다.
+const storageKey = (projectId: string, owner?: string) =>
+  owner === undefined
+    ? `mv-reading-draft:${projectId}`
+    : `mv-reading-draft:team/${encodeURIComponent(owner)}/${projectId}`;
 
 /** 영역과 정답은 리더를 만들기 전에는 서버에 없다. 화면을 오가도 남도록 이 브라우저에만 보관한다. */
 export function loadDraft(
   projectId: string,
   storage: Pick<Storage, 'getItem'> | null,
+  owner?: string,
 ): ReadingDraft {
   try {
-    const raw = storage?.getItem(storageKey(projectId));
+    const raw = storage?.getItem(storageKey(projectId, owner));
     if (!raw) return emptyDraft();
-    const v = JSON.parse(raw) as Partial<ReadingDraft>;
+    const v = JSON.parse(raw) as Partial<StoredDraft>;
+    delete v.unsent;
     return { ...emptyDraft(), ...v, regions: Array.isArray(v.regions) ? v.regions : [] };
   } catch {
     return emptyDraft();
+  }
+}
+
+/** 서버가 받았다고 답하지 않은 사본. revision은 그 변경을 시작한 서버 초안이며, 서버에 초안이 없었으면 null이다. */
+interface StoredDraft extends ReadingDraft {
+  unsent?: { revision: string | null };
+}
+
+/** 이 브라우저에 남은 사본이 서버에 저장되지 못한 것이면 그 사본과 시작한 서버 초안 */
+export function loadUnsent(
+  projectId: string,
+  storage: Pick<Storage, 'getItem'> | null,
+  owner?: string,
+): { draft: ReadingDraft; revision: string | null } | null {
+  try {
+    const raw = storage?.getItem(storageKey(projectId, owner));
+    const unsent = raw ? (JSON.parse(raw) as Partial<StoredDraft>).unsent : undefined;
+    return unsent
+      ? { draft: loadDraft(projectId, storage, owner), revision: unsent.revision ?? null }
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -223,9 +268,14 @@ export function saveDraft(
   projectId: string,
   draft: ReadingDraft,
   storage: Pick<Storage, 'setItem'> | null,
+  owner?: string,
+  unsent?: StoredDraft['unsent'],
 ): void {
   try {
-    storage?.setItem(storageKey(projectId), JSON.stringify(draft));
+    storage?.setItem(
+      storageKey(projectId, owner),
+      JSON.stringify(unsent ? { ...draft, unsent } : draft),
+    );
   } catch {
     /* 저장할 수 없어도 화면은 그대로 쓴다 */
   }

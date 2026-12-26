@@ -55,15 +55,31 @@ def compare(truth, pred, classes, confidence):
 
 
 class Segmenter:
-    def __init__(self, root):
-        import onnxruntime as ort
+    files = None  # model_files.ModelFiles once bound
 
+    def __init__(self, root):
         self.root = root
         self.meta = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _options():
+        import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
+        return options
+
+    def load_files(self, files):
+        """Judge from these bytes only: the settings and every session are taken from them now."""
+        from .enhancement_runtime import from_files
+        self.meta = files.json("model_meta.json")
+        self.files = files
+        self.session = files.session("segmenter.onnx", self._options())
+        self.enhancement = from_files(files, self.meta)
+
+    @cached_property
+    def session(self):
         from .inspection_session import session
-        self.session = session(root / "segmenter.onnx", options)
+        return session(self.root / "segmenter.onnx", self._options())
 
     @cached_property
     def enhancement(self):
@@ -85,20 +101,22 @@ def overlay(mask, classes):
 
 def evaluate(root, recipe, cancelled, validation_only=False):
     from backend.api.v2.image_cache import save_mask
+    from backend.api.v2.model_manifests import prove_inputs
 
+    given = [row for row in recipe["rows"] if row[2] == "val" or row[2] != "train" and not validation_only]
+    prove_inputs(root.name, "segmentation", [(row[0], row[3], row[4]) for row in given])
     runtime = Segmenter(root)
     rows = []
-    for image, maskpath, split, pid, name in recipe["rows"]:
+    for image, maskpath, split, pid, name in given:
         if cancelled.is_set():
             return
-        if split == "train" or validation_only and split != "val":
-            continue
         with Image.open(image) as im, Image.open(maskpath) as mask:
             start = time.monotonic()
             pred, confidence = runtime.run(im)
             elapsed = time.monotonic() - start
             row = compare(np.asarray(mask), pred, recipe["classes"], confidence)
-        project_root = Path(image).parent.parent
+        # The input lies directly in the project's v2 folder, or one level below it when a region is hidden.
+        project_root = next((p for p in Path(image).parents if p.name == "v2"), Path(image).parent.parent)
         key = save_mask(project_root, root.name, overlay(pred, recipe["classes"]))
         rows.append(dict(inferenceSeconds=elapsed, photoId=pid, name=name, split=split, width=pred.shape[1],
                          height=pred.shape[0], maskClasses=recipe["classes"][1:],

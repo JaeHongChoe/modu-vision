@@ -35,6 +35,9 @@ export function createFakeSetup(opts: {
   noPretrained: boolean;
   diskFull: boolean;
   team: boolean;
+  copyFolderHeld?: boolean;
+  /** 운영 현황의 사본 알림에 남은 사본의 수. 서버의 관리 요약도 같은 수를 센다 (server_setup._copy_notices) */
+  copyNotices?: () => number;
 }): SetupApi {
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
   const tomorrow3 = () => {
@@ -52,7 +55,8 @@ export function createFakeSetup(opts: {
   const approved = (recipe: string): Partial<PretrainedFile> => ({
     state: 'approved',
     sizeBytes: FAKE_PRETRAINED_CONTENT[recipe]!.length,
-    licenceNote: '게시자의 Apache-2.0 표기 확인. 사내 검사 용도로 사용 승인 (예시).',
+    licenceNote:
+      '모델 코드와 가중치, 학습 자료의 사용 조건을 각각 확인했습니다. 내부 시험용 기록입니다(예시).',
     approvedAt: at(30),
     approvedBy: '관리자',
     approvedVia: 'upload',
@@ -241,6 +245,7 @@ export function createFakeSetup(opts: {
     async getAdminSummary(): Promise<AdminSummary> {
       await sleep(80 / opts.speedUp);
       const items = (await list()).items;
+      const copyNotices = (opts.copyFolderHeld ? 3 : 0) + (opts.copyNotices?.() ?? 0);
       return {
         users: opts.team
           ? { total: 6, active: 5, administrators: 1, disabled: 1, passwordChangeRequired: 1 }
@@ -256,8 +261,13 @@ export function createFakeSetup(opts: {
           storageIssues: opts.diskFull ? ['low_disk_space'] : [],
           failedAlerts: 0,
           stoppedInputs: 0,
-          projectsWithIssues: 0,
+          projectsWithIssues: copyNotices ? 1 : 0,
           projectsChecked: 4,
+          ...(opts.copyFolderHeld && { copyFolders: ['2라인 입고'] }),
+          ...(copyNotices > 0 && {
+            copyNotices,
+            affectedProjects: [{ id: 'recent-screw', name: '나사 상단 검사' }],
+          }),
         },
         pretrained: {
           enabled: true,
