@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from backend.tests.test_api_v2 import png
-from backend.tests.test_assistant_product_journeys import API, respond, result, start_journey
+from backend.tests.test_assistant_product_journeys import API, approve, respond, result, start_journey
 from backend.tests.test_team_assistant import BASE, session, wait
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -140,6 +140,16 @@ def test_label_save_uses_every_revision_the_assistant_read(session, two_photos, 
         edit(project, ids, method),
         ("final", {"text": "선택한 사진의 이름표를 변경했습니다."}),
     ], project=project)
+    # Nothing is saved until a person approves a card that names the photo count and old → new class.
+    card = wait(client, rid, "approval")["events"][-1]
+    assert current(client, project)[ids[-1]] == ("확인", 1)
+    changes = [{"from": "확인", "to": "재검토", "count": 1}]
+    if method == "bulk_move":
+        changes.insert(0, {"from": None, "to": "재검토", "count": 1})
+    assert card["target"]["classChange"] == dict(task="classification", unit="photo", photoCount=len(changes),
+                                                 changes=changes, unchanged=0)
+    assert card["target"]["label"] == "재검토" and "ids" not in card["target"]
+    respond(client, rid, "approval", card, approve=True)
     view = wait(client, rid, "done", "failed")
     assert view["state"] == "done"
     after = current(client, project)
@@ -209,6 +219,13 @@ def test_import_receipt_only_sends_counts_to_the_assistant(session):
         ("import_photos", dict(project_id=project, handle=handle)),
         ("final", finish),
     ], project=project, handles=[handle])
+    card = wait(client, rid, "approval")["events"][-1]
+    # The card counts the attached files; nothing is imported before the person approves (security review RV-8).
+    assert card["tool"] == "import_photos"
+    assert card["target"]["writeChange"]["lines"][0] == "첨부한 사진 3장을 프로젝트에 넣습니다."
+    assert all(name not in json.dumps(card, ensure_ascii=False) for name in names)
+    assert len(current(client, project)) == 0
+    respond(client, rid, "approval", card, approve=True)
     view = wait(client, rid, "done")
     assert len(outputs) == 1 and all(name not in outputs[0] for name in names)
     raw = result(json.loads(outputs[0]), "import_photos")
@@ -225,16 +242,19 @@ def test_assistant_reports_storage_pressure_without_calling_the_save_again(sessi
     project, ids = two_photos
     calls = []
 
-    def full(*args, existing_label_only):
+    def full(*args, existing_label_only, reason):
+        assert reason is None
         assert existing_label_only is False
         calls.append(True)
         raise ApiV2Error(507, "disk_nearly_full", "비공개 정보")
 
     monkeypatch.setattr(routes, "_patch_photo", full)
     rid, _ = start_journey(session, "이름표를 변경하십시오.", [
+        ("list_photos", dict(project_id=project, limit=2)),
         edit(project, ids[:1], "patch_photo", 0),
         ("final", {"text": "확인했습니다."}),
     ], project=project)
+    approve(session[1], rid, "patch_photo", photo_id=ids[0])
     view = wait(session[1], rid, "failed")
     assert calls == [True]
     assert current(session[1], project) == {pid: (None, 0) for pid in ids}
@@ -257,9 +277,14 @@ def test_changing_only_a_group_key_preserves_labels(session, task):
     if task == "anomaly":
         body["revision"] = 1
     rid, _ = start_journey(session, "사진의 부품 키를 바꾸십시오.", [
+        ("list_photos", dict(project_id=project, limit=1)),
         ("patch_photo", dict(project_id=project, photo_id=pid, body=body)),
         ("final", {"text": "부품 키를 변경했습니다."}),
     ], project=project)
+    card = wait(client, rid, "approval")["events"][-1]
+    # The card says the class stays as it is.
+    assert card["target"]["classChange"]["changes"] == [] and card["target"]["groupKey"] == "묶음"
+    respond(client, rid, "approval", card, approve=True)
     assert wait(client, rid, "done", "failed")["state"] == "done"
     photo = client.get(f"{API}/{project}/photos").json()["items"][0]
     assert photo["groupKey"] == "묶음" and photo["label"] == label and photo["revision"] == 1
@@ -318,3 +343,89 @@ def test_only_the_job_status_read_resumes_after_storage_recovers(session, monkey
     assert events[1]["state"] == "done" and events[1]["added"] == 1
     assert [row["result"] for row in view["events"] if row["type"] == "progress"] == [events[1]]
     assert len(current(client, project)) == 1
+
+
+@pytest.mark.parametrize("method", ["patch_photo", "bulk_move"])
+def test_a_declined_class_change_saves_nothing(session, two_photos, method):
+    project, ids = two_photos
+    client = session[1]
+    rid, _ = start_journey(session, "사진의 이름표를 변경하십시오.", [
+        ("list_photos", dict(project_id=project, limit=2)),
+        edit(project, ids, method),
+        ("final", {"text": "변경하지 않았습니다."}),
+    ], project=project)
+    card = wait(client, rid, "approval")["events"][-1]
+    respond(client, rid, "approval", card, approve=False)
+    view = wait(client, rid, "done", "failed")
+    assert view["state"] == "failed" and view["events"][-1]["status"] == 403
+    assert current(client, project) == {pid: (None, 0) for pid in ids}
+
+
+def test_a_detection_box_class_change_waits_for_approval(session):
+    _, client = session
+    project = client.post(API, json={"name": "박스", "task": "detection"}).json()["id"]
+    client.post(f"{API}/{project}/labels", json={"name": "긁힘"}).raise_for_status()
+    client.post(f"{API}/{project}/labels", json={"name": "찍힘"}).raise_for_status()
+    client.post(f"{API}/{project}/imports", files=[("files", ("part.png", png()))]).raise_for_status()
+    pid = next(iter(current(client, project)))
+    box = dict(id="b1", cls="긁힘", x=1, y=1, w=4, h=4)
+    client.put(f"{API}/{project}/photos/{pid}/annotation",
+               json=dict(revision=0, reviewed=False, boxes=[box])).raise_for_status()
+    def boxes():
+        return client.get(f"{API}/{project}/photos").json()["items"][0]
+
+    rid, _ = start_journey(session, "박스의 분류를 찍힘으로 바꾸십시오.", [
+        ("put_annotation", dict(project_id=project, photo_id=pid,
+                                body=dict(revision=boxes()["revision"], reviewed=False, boxes=[dict(box, cls="찍힘")]))),
+        ("final", {"text": "박스를 저장했습니다."}),
+    ], project=project)
+    card = wait(client, rid, "approval")["events"][-1]
+    assert card["target"]["classChange"] == dict(task="detection", unit="box", photoCount=1, boxCount=1,
+                                                 changes=[{"from": "긁힘", "to": "찍힘", "count": 1}], unchanged=0,
+                                                 moved=[])
+    assert [b["cls"] for b in boxes()["boxes"]] == ["긁힘"]
+    respond(client, rid, "approval", card, approve=True)
+    assert wait(client, rid, "done", "failed")["state"] == "done"
+    assert [b["cls"] for b in boxes()["boxes"]] == ["찍힘"]
+
+
+@pytest.mark.parametrize("method", ["patch_photo", "bulk_move"])
+def test_assistant_missed_defect_requires_and_records_the_approved_reason(session, two_photos, method):
+    from backend.api.v2 import store
+    from backend.tests.test_crosscheck_verdict import project_of
+
+    app, client = session
+    project, ids = two_photos
+    base = f"{API}/{project}"
+    for pid, label in zip(ids, ["OK", "NG"]):
+        client.patch(f"{base}/photos/{pid}", json=dict(label=label, revision=0)).raise_for_status()
+    client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+    directory = project_of(app.state.core, project)
+    with store.transaction(directory) as state:
+        store.add_job(state, "model", "training", last_state="done", validationOnly=True)
+        state["jobs"]["model"]["frozenResults"] = dict(
+            mistakes=[dict(photo=dict(id=ids[-1]), prediction="OK", truth="NG")])
+    reason = "원본에서 조명 반사를 확인했습니다."
+    for supplied in (False, True):
+        _, target = edit(project, ids, method)
+        target["body"]["label"] = "OK"
+        if supplied:
+            target["body"]["reason"] = reason
+        rid, _ = start_journey(session, "사진의 이름표를 변경하십시오. " + (reason if supplied else ""), [
+            ("list_photos", dict(project_id=project, limit=2)),
+            (method, target),
+            ("final", {"text": "이름표를 변경했습니다."}),
+        ], project=project)
+        view = wait(client, rid, "failed", "approval", "done")
+        assert current(client, project)[ids[-1]] == ("NG", 1)
+        if not supplied:
+            assert view["state"] == "failed" and view["events"][-1]["status"] == 422
+            assert "사유" in view["events"][-1]["text"]
+            assert not any(event["type"] == "approval" for event in view["events"])
+            continue
+        card = view["events"][-1]
+        assert card["target"]["classChange"]["reason"] == reason
+        respond(client, rid, "approval", card, approve=True)
+        assert wait(client, rid, "done", "failed")["state"] == "done"
+        photo = store.read_state(directory)["photos"][ids[-1]]
+        assert photo["label"] == "OK" and photo["labelCorrections"][-1]["reason"] == reason

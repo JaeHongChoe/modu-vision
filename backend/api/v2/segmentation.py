@@ -169,6 +169,8 @@ def view(project, pid, photo):
         maskUrl=url + "/mask",
         labelMeUrl=url + "/mask/labelme",
         maskClasses=photo.get("maskClasses", []),
+        # The palette may retain classes after their last pixel was erased.
+        **({"defectPixels": photo["defectPixels"]} if "defectPixels" in photo else {}),
         **{k: photo[k] for k in ("width", "height", "revision", "reviewed")},
     )
 
@@ -325,11 +327,11 @@ def labelme_document(photo, filename):
 
 
 def snapshot(project, state, assigned=None, synthetic_class=None):
+    from .inspection_region import masked_photo
     from .model_manifests import preserve
     import tempfile
     import shutil
     from .detection import assign_splits, signature, split_signature
-    from PIL import ImageOps
 
     # The evaluation worker scopes mask overlays to the parent of this dataset.
     root = store.v2_dir(project) / ("model-input-segmentation-" + signature(state) + ("-" + split_signature(assigned) if assigned else ""))
@@ -353,23 +355,15 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     try:
         rows = []
         for pid, p in checked:
-            with Image.open(preserve(project, p)) as im:
-                ImageOps.exif_transpose(im).convert("RGB").save(tmp / (pid + ".png"))
+            masked_photo(preserve(project, p)).save(tmp / (pid + ".png"))
             with Image.open(io.BytesIO(base64.b64decode(p["maskPng"]))) as mask:
                 lut = [0] * 256
                 for i, c in enumerate(p["maskClasses"]):
                     if c in classes:
                         lut[i + 1] = classes.index(c) + 1
                 mask.point(lut).save(tmp / (pid + "-mask.png"))
-            rows.append(
-                [
-                    str(root / (pid + ".png")),
-                    str(root / (pid + "-mask.png")),
-                    p["split"],
-                    pid,
-                    p["name"],
-                ]
-            )
+            # Names inside this folder: it is read where the project lies then (segmentation_geometry.read_samples).
+            rows.append([pid + ".png", pid + "-mask.png", p["split"], pid, p["name"]])
         (tmp / "samples.json").write_text(
             json.dumps(dict(rows=rows, classes=["background", *classes])),
             encoding="utf-8",
@@ -380,23 +374,39 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     return root
 
 
+def samples(source):
+    """The input a training is about to read. One whose files are not all there starts no training."""
+    from backend.engine.segmentation_geometry import MissingInput, read_samples
+
+    try:
+        return read_samples(source)
+    except MissingInput as exc:
+        raise ApiV2Error(409, "training_input_missing", str(exc)) from None
+
+
 def model_root(project, model_id):
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
+    from .model_manifests import refusing
     from .training_options import finish_evidence
-    finish_evidence(project, root, "segmentation")
+    with refusing():
+        finish_evidence(project, root, "segmentation")
     if not root or not (root / "segmentation-results.json").is_file():
         raise not_found("영역 분할 모델")
     return root
 
 
-def results(project, model_id, policy_state=None):
+def results(project, model_id, policy_state=None, held=None):
+    """``held`` (``model_files.ModelFiles``): take the evaluation and the recipe from the files that judge the photo."""
     from backend.engine.segmentation_runtime import assessment
     from .detection import signature
 
     root = model_root(project, model_id)
-    rows = json.loads((root / "segmentation-results.json").read_text(encoding="utf-8"))
+    def read(name):
+        return held.json(name) if held is not None else json.loads((root / name).read_text(encoding="utf-8"))
+
+    rows = read("segmentation-results.json")
     from .image_cache import mask_path
 
     state = store.read_state(project) if policy_state is None else policy_state
@@ -408,7 +418,7 @@ def results(project, model_id, policy_state=None):
         )
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
-    meta = json.loads((root/"model_meta.json").read_text(encoding="utf-8"))
+    meta = read("model_meta.json")
     from .localization_gate import policy, segmentation_counts
     gate = policy(project, model_id, state, segmentation_counts(rows))
     return dict(
@@ -428,7 +438,8 @@ def predict(project, model_id, rgb, name, policy_state=None, runtime=None):
     runtime = runtime or Segmenter(root)
     mask, confidence = runtime.run(Image.fromarray(rgb))
     _, regions = components(mask, runtime.meta["classes"], confidence, fingerprint=True)
-    facts = results(project, model_id, policy_state)
+    files = getattr(runtime, "files", None)
+    facts = results(project, model_id, policy_state, *([files] if files is not None else []))
     raw, verdict = decision(
         max((r["confidence"] for r in regions), default=0.0),
         facts["threshold"],
@@ -465,7 +476,7 @@ def mask_overlay(project_id: str, model_id: str, key: str, request: Request):
     _model(request, project, model_id)
     if not re.fullmatch("[a-f0-9]{64}", key):
         raise not_found("오버레이")
-    from .image_cache import mask_path
+    from .image_cache import mask_path, read_intact
 
     root = model_root(project, model_id)
     path = mask_path(store.v2_dir(project), model_id, key)
@@ -478,8 +489,7 @@ def mask_overlay(project_id: str, model_id: str, key: str, request: Request):
             with Image.open(path) as previous:
                 bounded = save_mask(store.v2_dir(project), model_id, previous)
             path = mask_path(store.v2_dir(project), model_id, bounded)
-    if not path.is_file() or path.is_symlink():
+    data = read_intact(path, path.stem.rsplit("-", 1)[-1])
+    if not data:
         raise not_found("오버레이")
-    return Response(
-        path.read_bytes(), media_type="image/png", headers={"Cache-Control": "private"}
-    )
+    return Response(data, media_type="image/png", headers={"Cache-Control": "private"})

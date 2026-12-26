@@ -1,6 +1,16 @@
+import { request as send } from 'node:http';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { png } from './images';
-import { api, backend, seedDetection, token, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  backend,
+  seedDetection,
+  sleep,
+  token,
+  trainFast,
+  until,
+  upload,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드의 공통 사진 뷰어 (1차 1-A): 20 MP 합성 사진으로 박스 편집기와 한 장씩 확인을 연다.
@@ -30,6 +40,44 @@ function largePhoto(): Buffer {
     },
     H,
   );
+}
+
+/**
+ * 사진을 만드는 몇 초 동안 Node가 멈춘다. 서버는 5초 쉰 연결을 닫는데, 멈춘 동안에는 그것을 알 수 없어
+ * 바로 다음 fetch가 닫힌 연결로 나가 'fetch failed (write EPIPE)'로 실패한다. 한 번 쉬어 닫힌 연결을 버리게 한다.
+ */
+async function largePhotoFile(): Promise<Buffer> {
+  const start = Date.now();
+  const photo = largePhoto();
+  console.log(`[viewer] 20 MP 사진을 만든 시간 ms: ${Date.now() - start}`);
+  await sleep(100);
+  return photo;
+}
+
+/**
+ * 사진을 이 요청만의 새 연결로 올린다. fetch는 앞 요청의 연결을 다시 쓰는데, 서버는 5초 쉰 연결을 닫는다. 학습 직후처럼
+ * 서버나 이 시험이 잠시 멈추면 닫히는 연결로 큰 사진을 보내게 되어 'write EPIPE'로 실패할 수 있다.
+ */
+async function uploadAlone(path: string, form: FormData) {
+  const packed = new Response(form);
+  const body = Buffer.from(await packed.arrayBuffer());
+  return new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const headers = {
+      'X-Vision-Token': token(),
+      'Content-Type': packed.headers.get('content-type')!,
+      'Content-Length': body.length,
+    };
+    send(`${backend()}/api/v2${path}`, { method: 'POST', agent: false, headers }, (answer) => {
+      const parts: Buffer[] = [];
+      answer.on('data', (part: Buffer) => parts.push(part));
+      answer.on('error', reject);
+      answer.on('end', () =>
+        resolve({ status: answer.statusCode!, text: Buffer.concat(parts).toString() }),
+      );
+    })
+      .on('error', reject)
+      .end(body);
+  });
 }
 
 const viewport = (scope: Page | Locator) =>
@@ -93,7 +141,7 @@ test('20 MP 사진: 박스 편집기는 미리 보기로 열고, 확대하면 �
     task: 'detection',
   });
   await api(`/projects/${id}/labels`, { name: '긁힘' });
-  await upload(id, [{ name: 'large-20mp.png', buffer: largePhoto() }]);
+  await upload(id, [{ name: 'large-20mp.png', buffer: await largePhotoFile() }]);
   const photos = await api<{ items: { id: string; revision: number }[] }>(
     `/projects/${id}/photos?limit=10`,
   );
@@ -208,13 +256,10 @@ test('20 MP 검사 사진: 한 장씩 확인은 원본 해상도 조각을 받�
   const { id } = await seedDetection('e2e 큰 사진 검사', 40, 28);
   const model = await trainFast(id);
   const form = new FormData();
-  form.append('files', new Blob([new Uint8Array(largePhoto())]), 'large-20mp.png');
-  const started = await fetch(
-    `${backend()}/api/v2/projects/${id}/models/${model}/inspections/upload`,
-    { method: 'POST', headers: { 'X-Vision-Token': token() }, body: form },
-  );
-  expect(started.ok).toBeTruthy();
-  const run = (await started.json()) as { id: string };
+  form.append('files', new Blob([new Uint8Array(await largePhotoFile())]), 'large-20mp.png');
+  const started = await uploadAlone(`/projects/${id}/models/${model}/inspections/upload`, form);
+  expect(started.status, started.text).toBe(202);
+  const run = JSON.parse(started.text) as { id: string };
   await until(
     '검사',
     () => api<{ state: string }>(`/projects/${id}/inspections/${run.id}`),

@@ -3,12 +3,14 @@ import type { InspectionRow, InspectionRun, WatchSettings } from '../inspection'
 import type { Decision, DecisionQuery, DeliveryAttempt, KeySummary, LineApi } from '../line';
 import type { TrendsApi } from '../trends';
 import { friendlyMessage } from '../errors';
+import { browserDay } from '../../domain/operationTime';
 import { directConfirmation, todayCounts } from '../../domain/operationToday';
 
 interface Deps {
   speedUp: number;
   /** 결정 기록을 오늘 0시(이 컴퓨터 시간대)부터 쌓인 것으로 둔다. 없으면 2026-12-01 0시(UTC)부터 */
   today?: boolean;
+  exportRefused?: boolean;
   reservations: (id: string) => ReadonlyMap<string, 'training' | 'holdout'>;
   search?: TrendsApi['search'];
   startWatch(projectId: string, watch: WatchSettings): InspectionRun;
@@ -18,6 +20,13 @@ interface Deps {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const fail = (code: string) => new ApiError(code, friendlyMessage(code, ''));
+
+/** 파일을 만드는 동안 판정이 계속 바뀐 내려받기를 서버가 거절하는 문장 */
+export const changedWhileWritten = () =>
+  new ApiError(
+    'changed_while_written',
+    '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 진행 중인 판정이 끝난 뒤 다시 내려받으십시오.',
+  );
 
 const TOTAL = 230;
 
@@ -38,7 +47,8 @@ function decisionAt(project: string, i: number, today = false, now = Date.now())
     ? start + Math.floor(((now - start) * (i + 1)) / TOTAL)
     : Date.UTC(2026, 11, 1, 0, 0, 0) + i * 5 * 60_000;
   const time = new Date(at).toISOString();
-  const verdict = i % 7 === 6 ? '불합격' : i % 5 === 4 ? '재검' : '합격';
+  const held = i === 2; // 합격으로 답한 뒤 검사 영역이 바뀐 기록
+  const verdict = i % 7 === 6 ? '불합격' : held || i % 5 === 4 ? '재검' : '합격';
   return {
     decisionId: `d${String(i).padStart(5, '0')}`,
     time,
@@ -53,6 +63,17 @@ function decisionAt(project: string, i: number, today = false, now = Date.now())
     verdict,
     reasons: [verdict === '재검' ? 'low_confidence' : verdict === '합격' ? 'OK' : 'NG'],
     regions: [],
+    // 지금의 판정은 재검이고 당시 판정은 따로 있다
+    ...(held
+      ? {
+          recordedVerdict: '합격',
+          reasons: ['inspection_region_changed'],
+          handoutStop: {
+            code: 'inspection_region_changed',
+            message: '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.',
+          },
+        }
+      : {}),
     // 감시 검사 중 몇 건은 사람이 판정을 바꿨다 (현장에서 배운 것의 '판정한 사진')
     overrideHistory:
       i % 2 === 0 && i % 9 === 0
@@ -167,6 +188,9 @@ export function createFakeLine(deps: Deps): LineApi {
       await sleep(60 / deps.speedUp);
       return (keys.get(projectId) ?? []).map((k) => ({ ...k }));
     },
+    async operationDay() {
+      return browserDay();
+    },
     async decisionSummary(projectId, range) {
       await sleep(80 / deps.speedUp);
       const { items } = page(projectId, { ...range, limit: TOTAL }, deps.today);
@@ -188,6 +212,7 @@ export function createFakeLine(deps: Deps): LineApi {
     async exportDecisions(projectId, { search, ...query }, format) {
       await sleep(80 / deps.speedUp);
       if (search && !deps.search) throw fail('not_found');
+      if (deps.exportRefused) throw changedWhileWritten();
       const { items, nextCursor } =
         search && deps.search
           ? await deps.search(projectId, { ...search, ...query })

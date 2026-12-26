@@ -220,6 +220,13 @@ export function SegmentationEditor({
       return l.slice(i + 1).filter((p) => !p.inputIssue && !masks[p.id]?.reviewed);
     },
     hasLabels: Boolean(canvasState.painted || info?.classes.length),
+    savedLabels: (id, revision) => {
+      const saved = masks[id];
+      if (saved?.revision !== revision) return 'unknown';
+      if (saved.defectPixels)
+        return Object.values(saved.defectPixels).some((n) => n > 0) ? 'mask' : 0;
+      return saved.classes.length ? 'unknown' : 0;
+    },
     reviewed: Boolean(info?.reviewed),
     settle: async () => (dirty || !info || editBlocked ? null : info.revision),
     before: history.before,
@@ -237,6 +244,8 @@ export function SegmentationEditor({
                     ...info,
                     revision,
                     reviewed: false,
+                    // 새 마스크를 다시 읽기 전에는 이전 버전의 픽셀 수를 쓰지 않는다.
+                    defectPixels: undefined,
                     classes: [...new Set([...info.classes, ...accepted.map((a) => a.cls)])],
                   },
                 },
@@ -583,6 +592,7 @@ export function SegmentationEditor({
                             ...info,
                             revision,
                             reviewed: false,
+                            defectPixels: undefined,
                             classes: info.classes.includes(activeClass)
                               ? info.classes
                               : [...info.classes, activeClass],

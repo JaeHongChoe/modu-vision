@@ -21,6 +21,12 @@ def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Opt
     return normal_classes(classes, store.normal_names(state), model_roles, fallback_unmatched=False)
 
 
+def one_good_class(state: dict, normal: set) -> bool:
+    """With a good label in the project a model needs exactly one class for it. Two stand there when an earlier name of the
+    good label, or its name of today, was a defect when the model learned it: nobody can tell which of them means good."""
+    return not state.get("normal_label") or len(normal) == 1
+
+
 def normal_classes(classes: Iterable[str], recorded: Optional[Iterable[str]], model_roles: Optional[Mapping[str, str]],
                    *, fallback_unmatched=True) -> set:
     """The model classes that mean normal: the project's recorded normal label first (compared without case);
