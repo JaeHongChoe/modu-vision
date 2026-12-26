@@ -1,3 +1,4 @@
+import { sbStart } from '../messages.sbStart';
 import { accounts as M } from '../messages';
 import { account as A } from '../messages.team';
 import { accountFetch, csrfHeaders } from './ownSignIn';
@@ -229,7 +230,7 @@ export function accountError(err: unknown, action?: 'login'): string {
     case 'unknown_user':
       return M.unknownUser;
     case 'invalid_credentials':
-      return M.invalid;
+      return action === 'login' ? `${M.invalid} ${sbStart.account}` : M.invalid;
     case 'weak_password': {
       const reason = String(err.details.reason ?? '');
       return Object.hasOwn(M.weak, reason) ? M.weak[reason as keyof typeof M.weak] : M.weakOther;

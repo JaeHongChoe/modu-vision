@@ -88,36 +88,30 @@ def confirmation_time(changed):
 def confirmed_parts(db, key, since):
     """Recent first confirmations of distinct parts, or None if the records must be read.
 
-    A miss on any view rules out the entire part, even if that view cannot contribute a catch.
-    The stream and checks below are the facts of field_evidence.word already kept for each view.
+    The unit decides whether the part is caught. Only the date comes from the views:
+    the first confirmed defect, not the last change to any photo of the unit.
     """
     from . import field_evidence
 
     if db.execute("""select count(*) from mes.sqlite_master
-                     where name in ('field_tallies','field_tally_rows')""").fetchone()[0] != 2:
+                     where name in ('field_tallies','field_tally_rows','field_tally_units')""").fetchone()[0] != 3:
         return None
     found = db.execute("select rule from mes.field_tallies where key=?", (key,)).fetchone()
     if not found:
         return None
     # SQLite returns the id of the minimum place. Only an audit keeps its assignment time
     # in the tally, so get the first photo's actual timestamp from that one record.
-    identifier, _, held = db.execute("""select id,min(place),sum(drift) from mes.field_tally_rows
-                                       where rule=?""", found).fetchone()
+    identifier, _ = db.execute("select id,min(place) from mes.field_tally_rows where rule=?", found).fetchone()
     if identifier is None:
         return None
     row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
     if not row or (first := field_evidence.assigned(json.loads(row[0])).get("assignedAt")) is None:
         return None
-    # An unreadable assignment can join units in the conservative gate tally. Progress
-    # omits it entirely, including its links. Only drift rows can be unreadable (word).
-    if held and db.execute(f"""select 1 from mes.field_tally_rows r join mes.decisions d on d.id=r.id
-                              where r.rule=? and r.drift=1 and {field_evidence.ODD_ASSIGNMENT} limit 1""", found).fetchone():
-        return None
     db.create_function("confirmation_time", 1, confirmation_time, deterministic=True)
     count, = db.execute("""select count(*) from (
-        select unit from mes.field_tally_rows where rule=? and
-            (missed=1 or (counted=1 and defect=1 and stream!=0 and second=0 and barred=0 and excluded=0))
-        group by unit having max(missed)=0 and min(confirmation_time(changed))>=?
+        select r.unit from mes.field_tally_rows r join mes.field_tally_units u on u.unit=r.unit
+        where r.rule=? and u.caught=1 and r.counted=1 and r.defect=1 and r.second=0
+        group by r.unit having min(confirmation_time(r.changed))>=?
     )""", (*found, since)).fetchone()
     return count, first
 

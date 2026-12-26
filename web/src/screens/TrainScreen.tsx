@@ -1,13 +1,15 @@
+import { sbStart } from '../messages.sbStart';
 import { accounts, server } from '../messages';
 import { MaskRecoveryNotice } from './data/MaskRecoveryNotice';
 import { usePersonName } from './TeamSession';
 import { weak as W } from '../messages.weak';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AllowanceLine } from '../components/AllowanceLine';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ApiError,
+  keys,
   useCancelTraining,
   useCancelSearch,
   useCanAdminister,
@@ -91,14 +93,16 @@ import { TrainingCurvesSection, TrainingCurvesView } from './train/TrainingCurve
 
 import { dot, stepItems } from './train/trainingSteps';
 
+type TrainProps = { onDataReady: (ready: boolean) => void };
+
 /** 3. 만들기 */
-export function TrainScreen() {
+export function TrainScreen(props: TrainProps) {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
   if (project.data?.task === 'reading') return <ReadingTrain project={project.data} />;
   if (project.data?.task === 'enhancement')
     return <EnhancementTrain project={project.data} embedded />;
-  return <GenericTrainScreen />;
+  return <GenericTrainScreen {...props} />;
 }
 
 /** 학습 중에는 기록을 감추되, 펼친 행과 누르던 단추는 같은 프로젝트 안에서 유지한다. */
@@ -127,7 +131,7 @@ function TrainingPage({
   );
 }
 
-function GenericTrainScreen() {
+function GenericTrainScreen({ onDataReady }: TrainProps) {
   const person = usePersonName();
   const { projectId = '' } = useParams();
   const navigate = useNavigate();
@@ -147,9 +151,8 @@ function GenericTrainScreen() {
 
   const caps = useCapabilities();
   const admin = useCanAdminister();
-  const [speed, setSpeed] = useState<Speed>(
-    caps.speeds.includes('보통') ? '보통' : (caps.speeds[0] ?? '보통'),
-  );
+  const defaultSpeed = caps.speeds.includes('보통') ? '보통' : (caps.speeds[0] ?? '보통');
+  const [speed, setSpeed] = useState<Speed>(defaultSpeed);
   const [imageSize, setImageSize] = useState<string>(M.imageSizeOptions[0]);
   const [device, setDevice] = useState<string>(M.deviceOptions[0]);
   // 고급 학습 화면에서 시작한 학습은 그 작업 번호를 넘겨 받는다.
@@ -166,10 +169,27 @@ function GenericTrainScreen() {
     if (searchJob?.automatic && searchActive) setOwnSearch(searchJob.id);
   }, [searchJob, searchActive]);
   const plan = useTrainingPlan(projectId, speed);
+  const ready =
+    !!plan.data &&
+    plan.data.photoCount > 0 &&
+    !plan.data.blockedReason &&
+    !plan.data.conflictingDuplicates;
+  useLayoutEffect(() => {
+    onDataReady(ready);
+    return () => onDataReady(true);
+  }, [onDataReady, ready]);
   // 사전 학습 파일 없이 시작하는 분류 학습은 길이가 하나뿐이다. 강도를 고르지 않고, 서버가 후보 하나로 접수한다.
   const scratch = plan.data?.fromNothing;
   // 다른 후보만 처음부터 시작하게 되는 서버에서도 후보는 기본 모델 하나다.
   const onlyDefault = !scratch && Boolean(plan.data?.singleReason);
+  useLayoutEffect(() => {
+    if (!(scratch || onlyDefault) || speed === defaultSpeed) return;
+    // 강도를 바꾼 사이에 후보 구성이 달라졌다면 이전 기본값의 예상 시간도 다시 확인한다.
+    void qc.invalidateQueries({ queryKey: keys.plan(projectId, defaultSpeed) });
+    setSpeed(defaultSpeed);
+    setConfirmed(false);
+    requestKey.current = newIdempotencyKey();
+  }, [scratch, onlyDefault, speed, defaultSpeed, qc, projectId]);
   const maxRuns = scratch || onlyDefault ? 2 : speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
   const automatic = useAutomaticEstimate(
     projectId,
@@ -630,6 +650,8 @@ function GenericTrainScreen() {
       : undefined;
   const reason = job?.waitReason ?? waiting?.waitReason;
   const reservation = reason === 'uncertain_reservation';
+  const ahead = job?.ahead?.count != null ? job.ahead : trainingsAhead(waiting);
+  const knownWait = !reservation && (queued || !!reason) && ahead.count !== null;
   const stopping = automaticRunning ? searchJob?.state === 'stopping' : job?.status === 'stopping';
   const running = automaticRunning || ((job?.status === 'running' || stopping) && !searchActive);
   if (running || (finishedHere && job))
@@ -673,9 +695,18 @@ function GenericTrainScreen() {
               items={stepItems(job, anomaly, automaticRunning ? automaticAt : undefined, stopping)}
             />
           )}
-          {!stopping && reason && (
+          {!stopping && (reason || knownWait) && (
             <WaitNote
-              reason={server.waitReasons[reason] ?? server.deviceQueued}
+              reason={
+                knownWait
+                  ? SF.waiting(ahead)
+                  : (server.waitReasons[reason ?? ''] ?? server.deviceQueued)
+              }
+              detail={
+                knownWait && reason && reason !== 'device_reserved'
+                  ? server.waitReasons[reason]
+                  : undefined
+              }
               reservation={reservation}
             />
           )}
@@ -752,10 +783,10 @@ function GenericTrainScreen() {
             />
           </div>
         </Card>
-        {!stopping && !reservation && job && job.status === 'running' && (
+        {!stopping && !reservation && !knownWait && job && job.status === 'running' && (
           <p className="hint center">
             {queued || reason
-              ? SF.waiting(job.ahead ?? trainingsAhead(waiting))
+              ? SF.waiting(ahead)
               : project.data.sample
                 ? H.sampleGuide.running
                 : automaticRunning && searchJob && searchJob.candidates.length > 1
@@ -986,7 +1017,7 @@ function GenericTrainScreen() {
       ))}
       {scratch || onlyDefault ? (
         <p className="small muted">
-          {onlyDefault && `${M.onlyDefault.strength} `}
+          {onlyDefault && `${sbStart.defaultStrength(defaultSpeed)} `}
           {hasModel ? M.moreSettings : M.firstSettings}
         </p>
       ) : (
@@ -1076,12 +1107,21 @@ function failedAtText(last: TrainingRun | null | undefined): string | null {
 }
 
 /** 장치를 기다리는 이유. 관리자에게는 서버 GPU 화면으로 가는 길을 준다. */
-function WaitNote({ reason, reservation }: { reason: string; reservation: boolean }) {
+function WaitNote({
+  reason,
+  reservation,
+  detail,
+}: {
+  reason: string;
+  reservation: boolean;
+  detail?: string | undefined;
+}) {
   const admin = useCanAdminister();
   return (
     <div role="status" className="stack wait-note">
       {!reservation && <b>{G.waitTitle}</b>}
       <p>{reason}</p>
+      {detail && <p className="small">{detail}</p>}
       {admin && !reservation && (
         <p className="small">
           <Link className="link" to="/admin/gpus">

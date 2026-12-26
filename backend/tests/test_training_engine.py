@@ -43,12 +43,26 @@ def cli(*args):
     assert result.returncode==0,(result.stdout,result.stderr)
     return [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
 
+def detection_config(tmp_path):
+    """Exercise checkpoint loading offline with an untrained detector local to this case."""
+    import torch
+    from backend.engine.detection import create_detection_model
+
+    path = tmp_path / "detector.pt"
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(42)
+        model = create_detection_model(backbone="yolo26n", num_classes=2, pretrained=False)
+        torch.save({"model": model.detector}, path)
+    return json.dumps(dict(image_size=64, batch_size=2, pretrained_checkpoint=str(path),
+                           pretrained_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+
+
 def test_real_detection_cli_outputs_reusable_config_evaluation_and_predictions(tmp_path):
     source,labels,_=fixture(tmp_path);output=tmp_path/'output'
     hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in source.iterdir()}
     prepared=cli('prepare','--task','detection','--source',source,'--labels',labels,'--output',output)[-1]
     assert prepared['source_dataset_path']==str(source)
-    events=cli('train','--output',output,'--mode','quick','--epochs','1','--config-json',json.dumps({'image_size':64,'batch_size':2}))
+    events=cli('train','--output',output,'--mode','quick','--epochs','1','--config-json',detection_config(tmp_path))
     run=events[-1];assert run['status']=='completed',run
     assert any(row.get('event')=='progress' and row.get('trials') for row in events)
     manifest=run['artifacts'];assert Path(manifest['model']['path']).is_file()
@@ -77,7 +91,7 @@ def test_actual_background_cli_owner_and_repeat_result_publication(tmp_path):
     opened=api.post('/api/project/open',json={'project_dir':str(output)})
     assert opened.status_code==200,opened.text
     assert opened.json()['source_dataset_dir']==str(source)
-    queued=cli('train','--output',output,'--background','--epochs','1','--config-json',json.dumps({'image_size':64,'batch_size':2}))[-1]
+    queued=cli('train','--output',output,'--background','--epochs','1','--config-json',detection_config(tmp_path))[-1]
     assert queued['owner_pid']==queued['process_pid'] and queued['owner_pid']!=os.getpid()
     from backend.engine import training_engine as engine
     deadline=time.monotonic()+30

@@ -6,15 +6,8 @@
 .top-tools .shortcut-btn {
   gap: var(--s-2);
 }
-.shortcut-btn kbd {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  padding: 0 5px;
-  line-height: 18px;
-  background: var(--surface);
-  color: var(--text-2);
+.review-head h2 .mono {
+  white-space: nowrap;
 }
 div.shortcut-overlay {
   z-index: 60;
@@ -74,7 +67,7 @@ div.shortcut-sheet {
   margin-left: var(--s-1);
 }
 /* 머리글이 넘치지 않게: 본문 폭이 그대로인 화면(결과의 크게 보기 등)과 1366px보다 좁은 화면에서는
-   ? 키 모양만 보인다 (이름은 aria-label과 title로 남는다) */
+   키보드 모양만 보인다 (이름은 aria-label과 title로 남는다) */
 :root:not(:has(main .data-screen .det, main .data-screen.has-board, main .inspection .review-grid))
   .shortcut-btn-text {
   display: none;
@@ -145,7 +138,7 @@ div.shortcut-sheet {
 
 /* ----- 넓은 작업 화면 -----
    사진 화면(사진 판·편집기)과 한 장씩 확인은 본문 폭 1,180px 제한을 풀고 화면 폭을 쓴다.
-   다른 화면(시작, 학습, 결과, 관리)은 읽기 좋은 폭을 그대로 둔다. 머리글도 같은 폭으로 맞춘다. */
+   다른 화면(시작, 학습, 결과, 관리)은 읽기 좋은 폭을 그대로 둔다. */
 main:has(> .data-screen.has-board),
 main:has(> .data-screen .det),
 main:has(.inspection .review-grid) {
@@ -172,9 +165,9 @@ main:has(.inspection .review-grid) {
   main:has(.admin-layout) {
     max-width: 1480px;
   }
-  :root:has(main .op-area) .top-in,
-  :root:has(main .admin-layout) .top-in {
-    max-width: 1480px;
+  /* 본문과 달리 머리글은 화면을 옮겨도 같은 자리에서 시작한다. */
+  :root .top > .top-in:has(.top-tools) {
+    max-width: 2400px;
   }
   .op-area .page-lg {
     max-width: none;

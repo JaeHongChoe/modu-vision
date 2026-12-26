@@ -350,3 +350,96 @@ backend/tests/test_api_v2_audit_contract.py::test_training_preview_and_estimate_
 - `test_server_care_2026_12_22.py`에서 86건, `test_backup_restore_review_2026_12_22.py`에서 28건이 통과했다.
 
 전체 백엔드 시험과 백업 중단 시험은 이번에 실행하지 않았다. 개발 서버의 작업 폴더와 임시 폴더에 남은 프로세스가 없는 것을 확인하고 `mvr --drop`으로 정리했다.
+
+## 세 번째 확인 · 평가표의 미해결 위험과 부품별 확인 속도
+
+`895c4d3fb`까지 브랜치를 앞당긴 뒤 두 곳을 고쳤다.
+
+- `0b419a2c6`에서 평가표는 기간을 자르기 전에 라인, 폴더 검사, 삭제된 검사의 사진 색인을 읽는다. 다른 기록에서 불합격 의견이 남아 있을 수 있는 사진과 파일명을 추린다. 현재 기준에서 합격 후보이고 아직 결론이 나지 않은 기록이면 첫 보류 사유와 별개로 `Stops.rejected`에 묻는다. 이 함수가 `carried.standing`과 `verdicts.against_pass`로 확인한다. 사진의 화소를 기록하지 않던 옛 검사도 판정 때와 같이 원래 검사를 확인할 수 있도록 후보에 남긴다.
+- 이전 모델의 라인 기록 때문에 사람의 합격도 다시 확인해야 하는 경우, 다른 폴더 검사에서 불합격한 경우, 삭제한 검사의 불합격이 남은 경우를 시험했다. 각각 기준 확정 전, 확정 후, 선택 기간 밖에서 위험 1장으로 확대를 보류한다. 다른 기록의 불합격을 번복해 판정에서 더는 막지 않으면 위험이 사라진다. 해당 기록 자체의 불합격은 계속 놓침으로 센다. 같은 사진이어도 합격 후보가 아니거나 다른 사진이면 위 함수를 호출하지 않는지도 확인했다.
+- `114a0f231`에서 진행 목록은 `field_tally_units.caught`가 1인 부품만 골라 그 부품에서 처음 불량을 확정한 시각을 쓴다. 집계가 없으면 원본에서 `field_evidence.word`로 읽고 묶음, 같은 사진, 부품 번호를 연결한다. 집계에 들어가는 사진 중 한 장이라도 제외, 근거 사용 금지, 표본 밖, 놓침에 해당하면 그 부품은 빠진다. 손상된 배정의 연결도 판정처럼 보수적으로 유지한다. 같은 부품의 다른 사진을 바꾸며 매번 두 계산을 대조했다. `test_pace_excludes_the_whole_ineligible_part`가 이제 판정과 같이 0개를 내므로 이 사례만 엄격한 예상 실패에서 일반 시험으로 바꿨다.
+
+### 자동 합격 화면에서 수와 문구를 정하는 곳
+
+- 저장 평가의 장수와 놓침은 `designation.stored_pass_facts`, 최소 장수는 `minimum_defects`에서 온다. `routing_forecast`는 최소 장수와 `has_misses`로 저장 평가 충족 여부를 표시한다. 진행 목록은 놓침, 오분류, 위치를 찾지 못한 수를 각각 0과 비교한다. 비교한 불량이 없으면 미측정이다.
+- 현장 부품 수는 `field_evidence.permission`이 집계한 잡은 수와 놓친 수의 합이다. 앞선 확인이 남아 있으면 그 뒤에 잡은 불량은 앞선 확인이 끝나야 반영한다. 상한은 `sequential_gate.upper95`, 필요한 추가 불량 수는 같은 모듈의 `needed`로 계산한다. 진행 목록도 같은 목표, 놓침, 전체 불량 수로 `needed`를 부른다. 재지정 뒤에는 `reentryEvidence`에서 새 부품의 남은 수, 놓침, 양품을 따로 읽는다.
+- `pass_progress.build`는 현장과 재지정 중 남은 수가 더 큰 쪽을 쓴다. 최근 14일과 재지정 이후가 겹치는 기간에서 처음 확정한 부품 수로 속도를 구한다. `pace`는 3일, 5개가 안 되거나 앞선 확인 대기 또는 다른 차단 조건이 있으면 예상 일수를 내지 않는다. 예상 일수는 놓침이 없을 때 필요한 수를 채울 때까지의 추정치다. 재지정 전에 받은 부품을 뒤늦게 확정한 경우의 시간 경계는 그대로다.
+- `progressSummary`는 서버의 조건 중 `met`만 세고, 보류인데 모두 충족으로 보일 때는 서버가 `other`를 남긴다. `PassEvidence`는 서버의 사유와 검증 상태를 읽는다. `totalNeed`는 남은 수가 0이고 보류 사유가 없을 때만 충족이라고 쓴다. 현장 근거 충족은 `verified`, 실제 허용은 저장 평가, 현장 근거와 그 밖의 보류를 적용한 검사 정책에 따른다. 접힌 카드의 ‘자동 합격이 열립니다’ 문구는 저장 평가 기준 충족을 전제로 현장 정책의 추가 필요량을 표시한다. 이때 전체 조건을 다시 검사하지 않는다. 추정치가 허용을 결정하지 않는다.
+
+### 개발 서버에서의 시간
+
+`mvr`로 한 번에 한 프로세스를 실행했다. 아래 시간은 초 단위이며 부하는 각 조회 직전 서버의 1분 평균이다. 합성 기록을 쓰는 시간은 제외했다.
+
+평가표는 합격 후보 99,000건과 같은 사진을 본 이전 모델 1,000건을 넣었다. 이전 모델의 불합격이 0건, 1,000건인 상태에서 각각 미리보기 결과 캐시를 비우고 HTTP 시험 클라이언트로 5회씩 호출했다.
+
+|다른 기록의 불합격|변경 전 부하|변경 전 중앙값|변경 후 부하|변경 후 중앙값|위험 사진 수 변화|
+|---:|---:|---:|---:|---:|---:|
+|0건|7.13~7.27|5.507|6.30~6.58|5.522|0 → 0|
+|1,000건|7.12~7.27|5.363|5.86~6.20|5.309|0 → 1,000|
+
+진행 목록은 앞선 확인과 같은 자료 구성으로 집계표를 5회 읽고 원본을 1회 읽었다. 세 경우 모두 부품 수와 첫 사진 배정 시각이 일치했다.
+
+|사진 수|불량 확정 비율|부하|집계표 중앙값|집계표 최댓값|원본 계산|
+|---:|---:|---:|---:|---:|---:|
+|10,000|1%|5.54|0.00067|0.00118|0.20204|
+|100,000|1%|5.58|0.00895|0.01067|2.40619|
+|100,000|100%|5.82|0.07167|0.13101|3.13057|
+
+### 확인한 범위와 남은 점
+
+진행 목록을 읽을 때 유의할 기존 예상 실패가 남아 있다. 재지정 전 접수하고 그 뒤 확정한 부품은 새 근거에서 빠져도 속도에는 들어갈 수 있다(`test_pace_uses_the_receipt_boundary`). 당일 자료만 있을 때 기록이 없다고 표시할 수 있다(`test_pace_first_day_has_records`). 재지정 뒤 불량을 한 개도 비교하지 않았는데도 놓침 0개 조건을 충족으로 표시한다(`test_reentry_misses_need_a_denominator`). 저장 평가를 요약과 진행 목록에서 따로 읽어 그 사이에 변경하면 수가 달라질 수 있다(`test_write_between_forecast_and_progress`). 저장 평가가 없을 때의 요약 수와 합격선을 바꿨다가 되돌릴 때의 근거도 기존 예상 실패로 남았다. 이번에는 부품을 제외하는 규칙과 다른 기록의 불합격만 고쳤다.
+
+`mvr`의 집중 시험은 6건 모두 통과했다. 이어 `114a0f231`에서 9개 파일을 실행해 481건 통과, 예상 실패 10건, 실패 1건, 건너뜀 0건이었다. 실패한 `backend/tests/test_crosscheck_evalsheet_2026_12_22.py::test_model_switch_and_size_limit`는 `-p no:mv_free_apps`로도 1건 실패했다. 원장 읽기 함수에 기준을 이름으로 넘기면 인수의 위치만 받는 두 시험의 대역이 거부했다. `92b1c681f`에서 기준도 위치로 넘기고 시험의 기대값은 유지했다.
+
+개발 서버의 실제 백엔드와 웹을 연결해 임시 브라우저 시험 `다른 기록의 불합격과 집계에서 제외한 부품`을 실행했다. 처음에는 웹 의존성이 없어 시험 시작 전에 중단됐다. 설치 뒤 첫 실행은 시험 자료에 운영 모델의 파일 정보가 등록되지 않아 1건 실패했다. `calibration_fixture`와 `open_gate_fixture` 사이에서 임시 자료에만 지정 당시 파일 정보를 기록했다. 기존 시험 도우미는 바꾸지 않았다. 이어 1건 통과했고, `3988a5444`에서 평가표 안내와 매뉴얼에 다른 기록의 불합격을 명시한 뒤 `92b1c681f`에서 문구까지 다시 확인해 1건 통과했다. `messages.evaluation.ts`의 Prettier 검사도 통과했다.
+
+1366×768과 1920×1080에서 두 화면을 원래 크기로 봤다. 품목 평가표는 놓친 불량 0개여도 미해결 합격 후보 1장과 확대 보류가 맨 위에 함께 보였다. 다른 기록의 불합격을 설명한 문장과 결정 기록 링크가 잘리지 않았다. 결과 확인에서 자동 합격 근거를 펼쳤다. 불량 부품 20개 중 하나에 제외 사진을 연결하니 표와 진행 막대 모두 97개 중 19개, 남은 수 78개였다. 최근 10일에 19개, 예상 약 42일과 허용을 보장하지 않는다는 문장이 겹치지 않았다.
+
+마지막 코드 `92b1c681f`에서 `mvr`로 백엔드 시험을 네 프로세스에 나눴다. 아래 10개 파일에서 **526건 통과, 기존 예상 실패 10건, 실패와 건너뜀 0건**이었다. 앞서 실행한 수는 합산하지 않았다. 파일명은 `backend/tests` 아래 기준이다.
+
+- `test_pass_progress.py`, `test_field_tally_2026_12_24.py`, `test_field_evidence.py`, `test_crosscheck_resultcounts_2026_12_22.py`에서 263건 통과, 마지막 파일에서 예상 실패 10건.
+- `test_evaluation_sheets.py`에서 74건 통과.
+- `test_evaluation_sheet_basis.py`, `test_crosscheck_evalsheet_2026_12_22.py`에서 129건 통과. 모델 변경과 10만 건 제한 시험도 통과했다.
+- `test_carried_decisions.py`, `test_review_counts.py`와 `test_one_verdict_at_every_exit.py`의 `test_every_way_out_has_a_row`, `test_every_exit_says_the_same`에서 60건 통과.
+
+전체 백엔드와 웹 단위 시험, 호스팅된 실행은 하지 않았다. 검토용 별도 브랜치의 두 파일은 읽기만 했다. 두 사람 확인과 열람 권한은 변경하지 않았다. 합성 자료로만 측정했으며 실제 라인과 동시에 기록을 쓰는 부하 시험은 하지 않았다. 개발 서버의 작업 폴더와 임시 폴더에서 남은 프로세스가 없는 것을 확인하고 `mvr --drop`으로 정리했다.
+
+## 네 번째 확인
+
+- 평가표와 미리보기는 같은 사진의 불합격만 미해결 위험으로 센다. 후보를 찾을 때도 파일명은 쓰지 않는다. 다른 사진의 파일명만 같으면 0건, 같은 사진이 다른 이름으로 불합격이거나 삭제된 검사에서 불합격이면 1건이었다. 같은 기록의 이전 불합격과 라인·복사본의 파일명 확인은 그대로 뒀다.
+- 개발 서버에서 `mvr`로 합성 기록 10만 건 중 1%를 불합격으로 두고 CPU 한 프로세스에서 캐시를 비워 미리보기를 다섯 번 열었다. 위험은 매번 1,000건이었다. `f98a9f928`에서 5.291~5.601초, 중앙값 5.374초로 앞선 5.309초보다 약 1.2% 길었다(1분 평균 부하 5.27~5.45). 이전 범위와 겹치지만 같은 속도라고 단정할 수 없다.
+- 개발 서버에서 `mvr`로 같은 사진·파일명 재사용·철회와 기간 밖 위험을 확인한 8건이 통과했다. 뒤의 파일 단위 실행과 합산하지 않았다.
+
+### 사진을 읽는 서비스의 시작과 종료
+
+앱만 만들면 스레드와 자식 프로세스를 시작하지 않는다. 서비스가 시작되면 사진을 받을 준비를 하고, 처음 읽을 때 공통 `session_isolation()`으로 자식 프로세스를 띄운다. Linux에서는 자식이 스스로 우선순위를 낮춘다. 종료 때는 새 쓰기를 막고 대기 사진을 버리며 자식 프로세스가 끝난 것을 확인한다. 서비스가 없으면 `note()`는 사진을 넘기지 않고 `drain()`도 바로 돌아온다. 같은 앱을 다시 시작하면 새 사진이 저장됐다. 해독 중이거나 다른 작업이 저장소를 읽거나 쓰는 동안 서비스를 끝냈을 때는 뒤늦은 결과와 대기 사진이 저장되지 않았다.
+
+개발 서버에서 `mvr`로 앱 생성 시 스레드를 시작하지 않도록 고친 뒤 `test_acceptance_disk_faults.py` 11건과 `test_acceptance_kill_{backup,import,label,operation}.py` 4건이 통과했다. 실패는 없었고 `MV_FAULT_FULL=1`이 필요한 학습·검사 중 디스크 부족 2건은 건너뛰었다. 저장소 잠금 대기 중 종료 처리와 자식 프로세스 격리까지 반영한 뒤에는 이 다섯 파일을 다시 실행하지 않았다.
+
+최종 수정 전 네 프로세스의 `mvr` 실행은 845건 통과, 14건 실패, 건너뜀 0건이었다. `backend/tests`에서 다음을 실행했다.
+
+- `test_evaluation_sheets.py`, `test_pass_progress.py`, `test_field_tally_2026_12_24.py`, `test_inspection_shutdown_2026_12_26.py`, `test_line_inference.py`, `test_service_s1_09.py::test_every_owned_child_is_launched_through_session_isolation` 284건 통과.
+- `test_evaluation_sheet_basis.py`, `test_crosscheck_evalsheet_2026_12_22.py` 134건 통과.
+- `test_rejected_picture_elsewhere_2026_12_25.py`, `test_deleted_reject_2026_12_23.py`, `test_carried_decisions.py`, `test_server_care_2026_12_22.py` 220건 통과.
+- `test_copy_folders_follow_2026_12_23.py`, `test_line_join_2026_12_23.py` 207건 통과, 14건 실패.
+
+원장을 잃은 상황을 만드는 시험은 서비스를 닫기 전에 검사 스레드부터 끝낸다. 이때 대기열이 비어 있으면 사진을 기다리는 스레드가 종료 신호를 보지 못해 `loops_end`에서 `AssertionError: line-photo-pixels`가 났다. `mvr`에서 `-p no:mv_free_apps`로 아래 14건만 반복해도 모두 같은 이유로 실패했다. 시험의 종료 조건은 그대로 두고 사진이 오지 않아도 공통 종료 신호를 확인하게 고쳤다.
+
+```text
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_copy_made_for_a_download_is_found_by_its_receipt[lost-rejected]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_copy_made_for_a_download_is_found_by_its_receipt[lost-taken back]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_file_that_was_moved_into_the_pass_folder_is_found_there[lost-sorted]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_file_that_was_moved_into_the_pass_folder_is_found_there[lost-watch]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_file_that_was_taken_from_the_pass_folder_is_told_after_the_ledger_was_lost
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_publication_the_server_did_not_finish_gets_its_receipt_at_the_start
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_reject_that_had_not_moved_its_file_takes_it_out_at_the_start[a lost ledger-sorted]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_a_reject_that_had_not_moved_its_file_takes_it_out_at_the_start[a lost ledger-watch]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_the_loop_takes_out_a_pass_of_the_model_that_only_its_receipt_knew[a hold of the model-a lost ledger-sorted]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_the_loop_takes_out_a_pass_of_the_model_that_only_its_receipt_knew[a hold of the model-a lost ledger-watch]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_the_loop_takes_out_a_pass_of_the_model_that_only_its_receipt_knew[the picture is rejected elsewhere-a lost ledger-sorted]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_the_loop_takes_out_a_pass_of_the_model_that_only_its_receipt_knew[the picture is rejected elsewhere-a lost ledger-watch]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_the_loop_takes_out_a_persons_pass_that_only_its_receipt_knew[a lost ledger-sorted]
+backend/tests/test_copy_folders_follow_2026_12_23.py::test_the_loop_takes_out_a_persons_pass_that_only_its_receipt_knew[a lost ledger-watch]
+```
+
+수정 뒤 개발 서버에서 `mvr`로 위 14건과 `test_evaluation_sheet_basis.py`(빈 대기열에서 종료하는 시험 포함), `test_inspection_shutdown_2026_12_26.py`, `test_service_s1_09.py::test_every_owned_child_is_launched_through_session_isolation`을 실행했다. **125건 통과, 실패와 건너뜀 0건**이었다. 앞서 통과한 나머지 파일은 반복하지 않았다. `generate_api_types.py`, `generate_web_api_types.py`, `generate_assistant_coverage.py`의 `--check`가 모두 통과했다. 전체 백엔드, 호스팅 실행, 브라우저와 Windows에서는 확인하지 않았다. 개발 서버 작업 폴더와 임시 폴더에 남은 프로세스가 없음을 확인하고 `mvr --drop`으로 정리했다.

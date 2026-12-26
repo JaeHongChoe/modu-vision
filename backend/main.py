@@ -331,6 +331,9 @@ INSPECTION_SHUTDOWN_SECONDS = 5
 async def _admitted_lifespan(app: FastAPI):
     """Lifespan context manager orchestrating clean startup and shutdown sequences."""
     from backend.api.routes_workers import stop_for_shutdown as stop_worker_preflight
+    from backend.api.v2 import evaluation_newness, inspection_writes
+    if hasattr(app.state, "inspection_shutdown") and app.state.inspection_shutdown.is_set():
+        inspection_writes.start(app)  # a second lifespan needs a fresh admission gate
     try:
         # Startup may partially recover workers before a failure or supervisor
         # EOF. Cleanup must also run when the suspended lifespan is finalized
@@ -351,6 +354,7 @@ async def _admitted_lifespan(app: FastAPI):
             inspection.recover_watches(app)
             inspection_retention.start(app)
             line_originals.start(app)
+            evaluation_newness.start_reader(app)
             from backend.api.v2 import server_care
             server_care.recover(app)
             inspection.decision_records.dispatch(app)
@@ -371,6 +375,7 @@ async def _admitted_lifespan(app: FastAPI):
         if hasattr(app.state, "inspection_writes"):
             until = time.monotonic() + INSPECTION_SHUTDOWN_SECONDS
             app.state.inspection_writes.close(until)
+            evaluation_newness.stop_reader(app)
             # The delivery, mail, retention and follow-up loops open project stores. Give the pass they
             # are in a moment to end, so nothing of this service touches a store after it has stopped.
             for worker in getattr(app.state, "inspection_threads", ()):
@@ -455,8 +460,6 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     app.state.project_dir = p_dir
     from backend.api.v2.inspection_folders import validate_startup
     validate_startup(app)
-    from backend.api.v2.evaluation_newness import start_reader
-    start_reader()
     app.state.context_registry = ContextRegistry(p_dir)
 
     # The Electron supervisor provides a fresh capability for each daemon process.

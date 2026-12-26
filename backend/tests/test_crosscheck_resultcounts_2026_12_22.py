@@ -151,7 +151,6 @@ def test_unprocessed_never_contributes_a_verdict():
 
 
 @needs_progress
-@finding("C5 같은 부품에 학습 사진이 있으면 근거에서도 속도에서도 제외해야 합니다")
 def test_pace_excludes_the_whole_ineligible_part(tmp_path):
     cfg = config()
     with decision_records.connection(tmp_path) as db:
@@ -160,7 +159,7 @@ def test_pace_excludes_the_whole_ineligible_part(tmp_path):
         gate = field_evidence.summarize(list(field_evidence.assignments(db, cfg["key"])))
         rate, _ = pass_progress.confirmed_parts(db, cfg["key"], 0)
     assert gate["caught"] == 0
-    compare(rate, gate["caught"])
+    assert rate == gate["caught"]
 
 
 @needs_progress

@@ -46,7 +46,8 @@ export function toastBottom(height = 0): number {
 /** 사진이 놓이는 상자. 알림은 이 위에 뜨지 않는다. */
 const PHOTOS = '.zs-viewport, [data-photo-box]';
 /** 사진을 피해 옮길 때 함께 비켜 가는 것: 확정 단추와 그 안내 */
-const KEEP_CLEAR = '.decide-buttons, .decide-status, [data-keep-clear]';
+const KEEP_CLEAR =
+  '.review-opinion, .review-decide, .review-last, .review-side form, .decide-armed, .decide-buttons, .decide-status, [data-keep-clear]';
 /** 사진 옆 칸이 이보다 좁으면 알림을 두지 않는다 */
 const MIN_STRIP = 240;
 
@@ -91,9 +92,10 @@ export function noticeSpot(
   const first = place(usual, base);
   const covered = (box: NoticeBox) => photos.reduce((sum, p) => sum + overlap(box, p), 0);
   const inside = (box: NoticeBox) => box.top >= BAR_GAP && box.bottom <= win.height - BAR_GAP;
-  if (!photos.length || (covered(first.box) === 0 && !clear.some((c) => overlap(first.box, c))))
-    return first.spot;
-  const photo = photos.reduce((a, b) => ({
+  const free = (box: NoticeBox) => !clear.some((c) => overlap(box, c));
+  if (covered(first.box) === 0 && free(first.box)) return first.spot;
+  // 사진을 아직 읽지 못한 동안에도 사유와 마감 단추를 비켜 간다.
+  const photo = (photos.length ? photos : clear).reduce((a, b) => ({
     left: Math.min(a.left, b.left),
     top: Math.min(a.top, b.top),
     right: Math.max(a.right, b.right),
@@ -112,11 +114,20 @@ export function noticeSpot(
   }
   tries.push(place(usual, () => win.height - photo.top + BAR_GAP));
   tries.push(place(usual, (height) => win.height - photo.bottom - BAR_GAP - height));
-  const apart = tries.filter((t) => covered(t.box) === 0 && inside(t.box));
+  // 옆 칸 전체가 판정 양식이면 그 왼쪽 위도 살핀다. 사진과 단추를 함께 피할 수
+  // 없을 때도 누를 곳과 두 번째 누름의 안내를 먼저 남긴다.
+  if (clear.length) {
+    const right = win.width - Math.min(...clear.map((c) => c.left)) + BAR_GAP;
+    if (win.width - right - BASE_GAP >= MIN_STRIP)
+      tries.push(place({ left: BASE_GAP, right }, (h) => win.height - BAR_GAP - h));
+    tries.push(place(usual, (h) => win.height - BAR_GAP - h));
+  }
+  const apart = tries.filter((t) => inside(t.box) && free(t.box));
   return (
-    apart.find((t) => !clear.some((c) => overlap(t.box, c))) ??
-    apart[0] ??
-    tries.reduce((a, b) => (inside(b.box) && covered(b.box) < covered(a.box) ? b : a))
+    apart.find((t) => covered(t.box) === 0) ??
+    (apart.length ? apart : tries).reduce((a, b) =>
+      inside(b.box) && covered(b.box) < covered(a.box) ? b : a,
+    )
   ).spot;
 }
 
@@ -216,7 +227,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       node.style.right = `${spot.right}px`;
       node.style.bottom = `${spot.bottom}px`;
       // 사진 칸의 크기만 바뀌어도 자리를 다시 고른다
-      for (const el of document.querySelectorAll(PHOTOS))
+      for (const el of document.querySelectorAll(`${PHOTOS}, ${KEEP_CLEAR}`))
         if (!watched.has(el)) {
           watched.add(el);
           size.observe(el);

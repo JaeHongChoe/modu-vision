@@ -271,16 +271,13 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         return decided(item, "NG", at)
 
     with ledger.connection(tmp_path) as db:
-        def check(item, parts, *, damaged=False):
+        def check(item, parts):
             ledger.save(db, item)
             for start in (0, since, since + .5):
                 expected = progress._confirmed_from_records(db, key, start)
                 # Exercise the kept query itself, so a silent fallback cannot pass this test.
                 kept = field_tally.confirmed_parts(db, key, start)
-                if damaged:
-                    assert kept is None  # an unreadable link must not join the two units
-                else:
-                    assert kept == expected
+                assert kept == expected
                 assert progress.confirmed_parts(db, key, start) == expected
             assert progress.confirmed_parts(db, key, since) == (parts, 1)
 
@@ -290,7 +287,12 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         check(defect(4, linkedBundles=["unit-3"]), 1)
         miss = defect(5, linkedBundles=["unit-4"], wouldPass=True, stream="unsampled")
         check(miss, 0)
-        check(decided(miss, None, recent), 1)
+        check(decided(miss, None, recent), 0)  # an unsampled view remains, even after the miss was undone
+        check(defect(5, linkedBundles=["unit-4"]), 1)
+        for blocked in (dict(excluded=True), dict(filesUnproven=True), dict(stream="unsampled")):
+            other = defect(5, linkedBundles=["unit-4"], **blocked)
+            check(decided(other, "OK", recent), 0)
+            check(defect(5, linkedBundles=["unit-4"]), 1)
         reject = defect(6, stream="rejected")
         check(reject, 2)
         check(decided(reject, None, recent), 1)
@@ -303,7 +305,8 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         check(defect(9, excluded=True), 2)
         link = defect(10, linkedBundles=["unit-3", "unit-7"])
         check(link, 1)
-        check(dict(link, fieldAssignment=dict(link["fieldAssignment"], config={})), 2, damaged=True)
+        # A damaged link still joins the views for the gate, barring the whole unit.
+        check(dict(link, fieldAssignment=dict(link["fieldAssignment"], config={})), 0)
         check(link, 1)
         change = defect(11, "not a date")
         check(change, 1)

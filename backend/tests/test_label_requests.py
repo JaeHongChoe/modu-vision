@@ -7,7 +7,7 @@ import pytest
 from backend.api.v2 import approval_revision, label_requests, model_manifests, review_claims, routes, store, training_options
 from backend.assistant.photo_edits import class_change_preview
 from backend.assistant.write_preview import preview as write_preview
-from backend.tests.test_api_v2 import imported, move_photos, photos, png, server, wait  # noqa: F401
+from backend.tests.test_api_v2 import create, imported, move_photos, photos, png, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
 from backend.tests.test_label_quality import photo_bytes
 from backend.tests.test_team_server import PASSWORD, login, team  # noqa: F401
@@ -425,7 +425,7 @@ def test_marks_saved_for_a_request_count_only_after_the_second_person_confirms(t
 def test_normal_reference_check_refuses_the_direct_change_too(team):
     app, client = team
     as_user(client, "admin")
-    pid = client.post("/api/v2/projects", json={"name": "정상 참조", "task": "anomaly"}).json()["id"]
+    pid = create(client, "정상 참조", "anomaly")
     base = f"/api/v2/projects/{pid}"
     client.post(base + "/imports", files={"files": ("part.png", photo_bytes(80, 60))}).raise_for_status()
     for _ in range(100):

@@ -57,6 +57,38 @@ test('시작 전에 고른 폴더의 상태를 말하고, 읽은 폴더에 딸�
   chmodSync(closed, 0);
   try {
     await page.setViewportSize({ width: 1366, height: 768 });
+    const history = `**/projects/${id}/inspections?archive=available`;
+    await page.route(history, (route) => route.fulfill({ status: 503, json: {} }));
+    await page.goto(`/p/${id}/operate/inspect`);
+    const error = page.locator('.err').filter({ hasText: '검사 기록을 불러오지 못했습니다.' });
+    await expect(error).toBeInViewport({ ratio: 0.999 });
+    const retry = error.getByRole('button', { name: '다시 시도' });
+    await retry.focus();
+    await page.keyboard.press('Tab');
+    await expect(error.getByRole('link')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(retry).toBeFocused();
+    for (const [width, height] of [
+      [1366, 768],
+      [1920, 1080],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const box = (await error.boundingBox())!;
+      expect(box.y + box.height).toBeLessThan((await page.locator('.start-bar').boundingBox())!.y);
+      if (process.env.SB_SHOTS) {
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await page.waitForTimeout(200);
+          await page.screenshot({
+            path: `${process.env.SB_SHOTS}/read-${width}-${colorScheme}.png`,
+          });
+        }
+      }
+    }
+    await page.unroute(history);
+    await retry.click();
+    await expect(error).toHaveCount(0);
+    await page.setViewportSize({ width: 1366, height: 768 });
     const input = page.getByLabel('서버에 등록된 입력 폴더');
     const answer = page.locator('.start-bar .folder-answer');
     const path = page.locator('.folder-path-line');

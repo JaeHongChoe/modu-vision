@@ -706,6 +706,30 @@ def held_passes(project, state, run=None, *, ledger=None):
         return found
 
 
+def objection_candidates(db, state):
+    """Cheap shortlist for a ledger scan. Only Stops.rejected decides: a word may be the photo's
+    own, a later one may have ended it, or it may belong to an inspection that is gone.
+    Include possible disagreements as well as outright rejects. A file name does not identify a picture.
+    Line pixels are those of the index, even where a record keeps no pixels of its own."""
+    pixels = {p for p, in db.execute("select pixels from mes.line_words where word is not null")}
+    pixels.update(p for p, in db.execute("select pixels from mes.deleted_words where opinion='NG'"))
+    checking = review_claims.checking(state) or bool(state.get("reviewResults"))
+    pixels.update(p for p, in db.execute("""select pixels from mes.photo_decisions p where sorting=0 and pixels is not null
+        and (decision='NG' or ? or exists(select 1 from mes.photo_disputes d where d.run=p.run and d.pid=p.pid))""",
+                                         (checking,)))
+    lines = {did for did, in db.execute("select id from mes.line_words where pixels in (select value from json_each(?))",
+                                        (json.dumps(list(pixels)),))} if pixels else set()
+
+    def possible(record):
+        if record["source"] == "api":
+            return record["decisionId"] in lines
+        # Stops._given can read a legacy photo from the inspection instead of the ledger.
+        return bool(pixels) and (not record.get("pixels") or record["pixels"] in pixels
+                                 or record.get("passBasis") is None and not record.get("humanVerdict"))
+
+    return possible
+
+
 def standing(db, pixels, name, *, trial, sorting, fingerprint=None, own=None, deleted=(), exclude=None, state=None,
              line=None, catalogue=None, known=None):
     """What the people who decided this photo currently say (``_standing``). Where nothing of it stands against a pass, a

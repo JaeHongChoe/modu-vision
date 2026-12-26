@@ -296,7 +296,8 @@ export function ProjectLineKeys({
             </label>
             <textarea
               id={groupId + '-new-key'}
-              rows={2}
+              rows={1}
+              wrap={issueNotice ? 'soft' : 'off'}
               className="input admin-evidence line-key-input"
               ref={nameInput}
               value={name}
@@ -667,7 +668,8 @@ export function ProjectLineKeys({
               <textarea
                 id={groupId + '-edit-key'}
                 ref={editInput}
-                rows={2}
+                rows={1}
+                wrap={editNotice ? 'soft' : 'off'}
                 aria-invalid={editNotice ? true : undefined}
                 aria-describedby={
                   editNotice ? groupId + '-edit ' + groupId + '-target' : groupId + '-target'

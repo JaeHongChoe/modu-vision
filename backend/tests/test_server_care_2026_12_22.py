@@ -571,8 +571,7 @@ def backed_up(data, name="20261221T030000000000000Z.tar.gz", kind="scheduled"):
     from backend.api.v2 import carried, evaluation_newness, line_originals
     assert carried.idle(30)
     assert line_originals.drain(30)
-    if evaluation_newness._reader is not None:
-        evaluation_newness.drain()
+    evaluation_newness.drain()
     with line_originals._disk:
         team_restore.backup(data, folder / name, kind)
     return folder / name

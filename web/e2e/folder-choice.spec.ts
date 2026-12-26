@@ -290,6 +290,7 @@ test('실시간 검사: 이미 있는 사진도 검사한다고 시작 전에 �
   await expect(start).toBeEnabled();
   await input(page).selectOption('빈 폴더');
   await expect(answer(page)).toContainText('이 폴더에 아직 사진이 없습니다.');
+  await expect(start).toBeEnabled();
   await input(page).selectOption('연결이 끊긴 드라이브');
   await expect(answer(page)).toContainText(UNREADABLE);
   await expect(start).toBeDisabled();
@@ -452,4 +453,50 @@ test('경로는 관리자에게만 보인다', async ({ page }) => {
   await input(page).selectOption('2라인 입고');
   await expect(answer(page)).toContainText('사진 12장이 있습니다.');
   await expect(path(page)).toHaveCount(0);
+});
+
+test('사진 수를 확인하는 동안과 거절 뒤에도 검사 시작 단추는 제자리에 있습니다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await register(page, { input: [...STATES, '빈 폴더'], output: [] });
+  await openStart(page);
+  const start = page.getByRole('button', { name: '검사 시작', exact: true });
+  await expect(input(page)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const first = (await start.boundingBox())!;
+  for (const [name, message] of [
+    ['1라인 입고', '12장'],
+    ['대량 입고', '보다 많아'],
+    ['연결이 끊긴 드라이브', '열 수 없어'],
+    ['빈 폴더', '검사할 사진이 없습니다'],
+  ] as const) {
+    await input(page).selectOption(name);
+    await expect(answer(page)).toContainText(message);
+    expect((await start.boundingBox())!.y).toBeCloseTo(first.y, 0);
+    await expect(start).toBeEnabled({ enabled: name === '1라인 입고' });
+    if (name === '빈 폴더') {
+      await input(page).focus();
+      await page.keyboard.press('Tab');
+      const retry = page.getByRole('button', { name: '폴더 다시 확인' });
+      await expect(retry).toBeFocused();
+      await expect(retry).toBeInViewport({ ratio: 0.999 });
+      if (process.env.SB_SHOTS) {
+        for (const [width, height] of [
+          [1366, 768],
+          [1920, 1080],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          for (const colorScheme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme });
+            await page.waitForTimeout(200);
+            await page.screenshot({
+              path: `${process.env.SB_SHOTS}/folder-${width}-${colorScheme}.png`,
+            });
+          }
+        }
+        await page.setViewportSize({ width: 1366, height: 768 });
+      }
+    }
+  }
 });

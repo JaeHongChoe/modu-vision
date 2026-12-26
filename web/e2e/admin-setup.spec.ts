@@ -76,15 +76,12 @@ test('사전 학습 파일: 다른 파일은 해시가 달라 설치하지 않�
   await expect(upload.getByText(/승인 대상 파일\(.+\)과 다릅니다/)).toBeVisible();
   await expect(det).toContainText('설치되지 않음');
 
-  // 2) 원본 파일: 이름이 달라도 내용이 같으면 설치·승인한다
+  // 2) 원본 파일: 이름과 내용이 모두 맞으면 설치·승인한다
   await upload
     .getByLabel('불량 위치 검출용 사전 학습 파일 선택')
-    .setInputFiles(filePayload('downloaded.pth', FAKE_PRETRAINED_CONTENT.yolox_tiny!));
-  await expect(upload.getByText('고른 파일 · downloaded.pth')).toBeVisible();
+    .setInputFiles(filePayload('yolox_tiny_8x8.pth', FAKE_PRETRAINED_CONTENT.yolox_tiny!));
+  await expect(upload.getByText('고른 파일 · yolox_tiny_8x8.pth')).toBeVisible();
   await expect(upload.getByRole('button', { name: '받은 파일 버리기' })).toBeVisible();
-  await expect(
-    upload.getByText('승인 대상 파일 이름(yolox_tiny_8x8.pth)과 다릅니다'),
-  ).toBeVisible();
   await expect(upload.getByText('파일을 모두 받았습니다.', { exact: false })).toBeVisible();
   await upload
     .getByLabel('라이선스와 승인 근거')

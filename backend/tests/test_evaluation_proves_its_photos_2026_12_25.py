@@ -92,6 +92,8 @@ def trainings(tmp_path_factory):
         app.state.device_preference = "cpu"
         for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
             patch.setenv(engine, str(stopping_engine(folder)))
+        if task == "anomaly":
+            patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
         patch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
         patch.setattr(detection, "assign_splits", splits_by_number)   # the masks of segmentation ask it as well
         with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:

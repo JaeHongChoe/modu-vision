@@ -543,9 +543,9 @@ def feared(found):
         receivedAt=a["receivedAt"] if _number(a.get("receivedAt")) else times[0])
 
 
-def assignments(db, key):
-    """The records of one sample that can be counted (``countable``)."""
-    return (row for row in _records(db, key) if not row.get("assignmentUnread"))
+def assignments(db, key, *, include_unread=False):
+    """Records of one sample. When grouping whole units, retain damaged links as the gate does."""
+    return (row for row in _records(db, key) if include_unread or not row.get("assignmentUnread"))
 
 
 def _records(db, key):

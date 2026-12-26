@@ -746,6 +746,34 @@ test('사용 중지는 묻기 전에는 아무것도 하지 않고, 아니요면
         writes++;
     });
     const stop = row.getByRole('button', { name: '사용 중지', exact: true });
+    for (const [width, height] of [
+      [1366, 768],
+      [1920, 1080],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await stop.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await stop.focus();
+      await page.keyboard.press('Shift+Tab');
+      await expect(page.locator(':focus')).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Tab');
+      await expect(stop).toBeFocused();
+      await expect(stop).toBeInViewport({ ratio: 1 });
+      if (process.env.SB_SHOTS) {
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme });
+          await page.waitForTimeout(200);
+          await page.screenshot({
+            path: `${process.env.SB_SHOTS}/users-${width}-${colorScheme}.png`,
+          });
+        }
+      }
+      if (width === 1920) {
+        const temporary = row.getByRole('button', { name: '임시 비밀번호 만들기' });
+        expect(
+          Math.abs((await stop.boundingBox())!.y - (await temporary.boundingBox())!.y),
+        ).toBeLessThan(8);
+      }
+    }
     const question = page.getByRole('alertdialog');
     await stop.click();
     await expect(question).toContainText(

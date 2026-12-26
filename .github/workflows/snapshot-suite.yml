@@ -12,6 +12,12 @@ concurrency:
   group: snapshot-${{ github.ref }}
   cancel-in-progress: true
 
+# No test of this set fetches a model file (row R189): a library that would ask the model hub fails instead.
+env:
+  HF_HUB_OFFLINE: '1'
+  TRANSFORMERS_OFFLINE: '1'
+  HF_DATASETS_OFFLINE: '1'
+
 jobs:
   backend:
     name: backend ${{ matrix.shard }}/8

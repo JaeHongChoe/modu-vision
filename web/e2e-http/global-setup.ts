@@ -170,10 +170,14 @@ export default async function globalSetup() {
         `
 import json, os
 from pathlib import Path
+from backend import backup_schedule
 from backend.engine.shared_accounts import AccountStore
-store = AccountStore(Path(os.environ["MV_RECEIVER_DIR"]) / "accounts/accounts.sqlite")
+root = Path(os.environ["MV_RECEIVER_DIR"])
+store = AccountStore(root / "accounts/accounts.sqlite")
 password = os.environ["MV_FOLDER_PASSWORD"]
 store.bootstrap("admin", password)
+# The core has no team startup hook, but its adjacent account store enables team backup alerts.
+backup_schedule.begin_count(root)
 auth = store.login("admin", password, transport="cookie")
 print(json.dumps({"Cookie":"__Host-mv-session=" + auth["token"],"X-CSRF-Token":auth["csrf_token"],"Origin":"https://localhost"}))
 `,

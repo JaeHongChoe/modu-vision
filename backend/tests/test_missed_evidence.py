@@ -11,7 +11,7 @@ from backend.api.v2 import (
     automatic_training, enhancement_audit, label_requests, missed_evidence, model_manifests, store, training_options,
 )
 from backend.main import older_editor_write
-from backend.tests.test_api_v2 import imported, photos, server, train, wait  # noqa: F401
+from backend.tests.test_api_v2 import create, imported, photos, server, train, wait  # noqa: F401
 from backend.tests.test_crosscheck_labelask_2026_12_22 import (
     colleague, evaluate, freeze, relabel, rename, request_change,  # noqa: F401
 )
@@ -331,7 +331,7 @@ def test_a_small_correction_of_the_outline_stays_ordinary_work(team):
 
 def test_a_lower_cut_off_adds_misses_and_a_higher_one_keeps_them(server):  # noqa: F811
     app, client = server
-    pid = client.post("/api/v2/projects", json={"name": "기준 변경", "task": "anomaly"}).json()["id"]
+    pid = create(client, "기준 변경", "anomaly")
     base = f"/api/v2/projects/{pid}"
     job = client.post(base + "/imports", files={"files": ("part.png", photo_bytes(80, 60))}).json()["id"]
     assert wait(client, pid, job)["state"] == "done"
@@ -555,10 +555,10 @@ def test_a_start_goes_on_when_the_results_of_one_project_cannot_be_read(team, mo
         projects.append(project)
     real, reconciled, policy = missed_evidence.scan, [], designation.reconcile_pass_policy
 
-    def scan(db, project, *args):
+    def scan(db, project, *args, **kwargs):
         if project["project_dir"] == projects[0]["project_dir"] and not reconciled_once:
             raise RuntimeError("something nobody thought of")
-        return real(db, project, *args)
+        return real(db, project, *args, **kwargs)
 
     reconciled_once = []
     monkeypatch.setattr(missed_evidence, "scan", scan)

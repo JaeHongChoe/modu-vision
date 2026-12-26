@@ -1,3 +1,5 @@
+import { Card } from '../../components/Card';
+import { sbStart } from '../../messages.sbStart';
 import { permission } from '../../messages.access';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import {
@@ -85,13 +87,7 @@ export function OperationScreen() {
   const operate = p.access?.actions.includes('operate') ?? true;
   if (!tab) return <MovedTo to={operatePath(projectId)} />;
   // 작업하는 역할만 여는 화면: 실시간 검사 시작, 현장에서 배운 것, 모델 패키지 만들기
-  if (sub === 'inspect/watch' && p.access && !p.access.actions.includes('manage'))
-    return (
-      <section className="screen">
-        <p role="status">{permission.manage}</p>
-        <Link to={operatePath(projectId, 'inspect')}>{A.tabs.inspect}</Link>
-      </section>
-    );
+  const watchDenied = sub === 'inspect/watch' && p.access && !p.access.actions.includes('manage');
   if ((!operate || !field) && sub === 'model/field')
     return <MovedTo to={operatePath(projectId, 'model')} />;
   if (!field && sub === 'drift') return <MovedTo to={operatePath(projectId)} />;
@@ -107,6 +103,8 @@ export function OperationScreen() {
       <LineResponseScreen key={projectId} project={p} />
     ) : tab === 'overview' ? (
       <OperationOverview project={p} />
+    ) : watchDenied ? (
+      <WatchRefused project={p} />
     ) : tab === 'inspect' ? (
       operate ? (
         <InspectionScreen project={p} {...(runId ? { runId } : {})} />
@@ -146,6 +144,27 @@ export function OperationScreen() {
       <InspectionHistoryWarning project={p} />
       {body}
     </div>
+  );
+}
+
+function WatchRefused({ project }: { project: Project }) {
+  usePageTitle(sbStart.watch, project.name);
+  return (
+    <section className="screen page-md">
+      <div className="page-head">
+        <p className="eyebrow">{A.eyebrow(project.name)}</p>
+        <PageHeading>{sbStart.watch}</PageHeading>
+      </div>
+      <Card pad className="notice" role="alert">
+        <h2 className="h3">{sbStart.watchDenied}</h2>
+        <p>{permission.manage}</p>
+        <div className="acts">
+          <Link className="btn" to={operatePath(project.id, 'inspect')}>
+            {A.tabs.inspect}
+          </Link>
+        </div>
+      </Card>
+    </section>
   );
 }
 

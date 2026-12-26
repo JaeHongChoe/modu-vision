@@ -108,6 +108,26 @@ def item(server, monkeypatch, tmp_path):  # noqa: F811
     return Item(server, monkeypatch, tmp_path)
 
 
+@pytest.fixture
+def reading_pixels(item):
+    """Run just the service reader for tests whose application has no lifespan."""
+    from types import SimpleNamespace
+    import time
+    from backend.api.v2 import inspection_writes
+
+    app = SimpleNamespace(state=SimpleNamespace(project_dir=item.app.state.project_dir))
+    inspection_writes.start(app)
+    evaluation_newness.start_reader(app)
+    try:
+        yield
+    finally:
+        app.state.inspection_writes.close(time.monotonic() + 5)
+        evaluation_newness.stop_reader(app)
+        for thread in app.state.inspection_threads:
+            thread.join(5)
+            assert not thread.is_alive()
+
+
 def codes(sheet):
     return [h["code"] for h in sheet["holds"]]
 
@@ -952,3 +972,116 @@ def test_an_ended_good_role_never_offers_a_sheet_on_the_old_basis(item):
     blocked = item.api.get(item.base + "/evaluation-sheet-preview")
     assert blocked.status_code == 409 and blocked.json()["details"]["reason"] == "no_criterion"
     assert store.read_state(item.project)["criterionEvents"][-1]["kind"] == "normal_label"
+
+
+@pytest.mark.parametrize("source,when,own", [
+    ("line", "before", "OK"), ("inspection", "after", None), ("deleted", "outside", None),
+    ("line", "after", "NG"),
+])
+def test_another_records_reject_holds_a_candidate_until_the_word_ends(item, source, when, own):
+    from backend.api.v2 import carried, pass_stops, verdicts
+    from backend.api.v2.operation_time import server_zone
+
+    automatic = dict(modelVerdict="OK", initialVerdict="합격", verdict="합격") if own is None else {}
+    candidate, = item.add(own, candidate=True, name="0001.png", **automatic)
+    earlier, = item.add("NG", modelId="earlier", **(
+        {} if source == "line" else dict(source="run", decisionId="previous-1", runId="previous", rowId=1)))
+    if source == "deleted":
+        item.deleted_run("previous")
+    carried.compare(item.project)
+    with ledger.connection(store.v2_dir(item.project)) as db:
+        pixels = candidate["pixels"]
+        carried.line_pixels(db, candidate, pixels)
+        if source == "line":
+            carried.line_pixels(db, earlier, pixels)
+            carried.keep_line_word(db, earlier, verdicts.line(earlier), True)
+        else:
+            db.execute("insert or replace into mes.photo_decisions values('previous',1,?,?,'NG',1,0,0,null)",
+                       (pixels, earlier["name"]))
+            if source == "deleted":
+                carried.keep_words(db, "previous", store.read_state(item.project), earlier["time"])
+                db.execute("delete from mes.photo_decisions where run='previous'")
+        assert candidate["name"] != earlier["name"]
+        assert pass_stops.Stops(item.project, store.read_state(item.project), db).rejected(candidate)
+
+    days = {}
+    if when == "before":
+        with store.transaction(item.project) as state:
+            state.setdefault("accessHistory", []).append(dict(event="policy_target_changed", field="reviewThreshold",
+                                                            at=(item.clock + timedelta(seconds=1)).isoformat()))
+    if when == "outside":
+        item.clock += timedelta(days=2)
+        days = dict(firstDay=item.clock.astimezone(server_zone()).date().isoformat(),
+                    lastDay=datetime.now(server_zone()).date().isoformat())
+    ready(item)
+    sheet = item.preview(**days)
+    assert sheet["conclusion"] == "hold"
+    if own == "NG":
+        assert sheet["misses"]["missedParts"] == 1 and sheet["misses"]["risks"] == 0
+        return
+    assert "unresolved_risk" in codes(sheet)
+    assert sheet["misses"]["risks"] == 1 and sheet["misses"]["missedRecords"] == 0
+    if source in ("inspection", "deleted"):
+        stored = item.create(**days)
+        assert "unresolved_risk" in codes(stored) and stored["misses"]["risks"] == 1
+    if when == "before":
+        assert sheet["basis"]["fixedBy"] == "threshold"
+        # A later decision replaces the refusal. The old refusal belongs only to that other record.
+        earlier.update(humanVerdict="OK", verdict="합격")
+        earlier["overrideHistory"].append(dict(at=item.clock.isoformat(), actor="inspector", decision="OK",
+                                               previous="NG", revision=2, act=dict(kind="decide", verdict="OK")))
+        with ledger.connection(store.v2_dir(item.project)) as db:
+            ledger.save(db, earlier)
+            carried.keep_line_word(db, earlier, verdicts.line(earlier), True)
+            assert not pass_stops.Stops(item.project, store.read_state(item.project), db).rejected(candidate)
+        restored = item.preview()
+        assert restored["misses"]["risks"] == 0 and restored["conclusion"] == "expandable"
+
+
+def test_only_matching_pass_candidates_ask_for_another_records_word(item, monkeypatch):
+    from backend.api.v2 import carried, pass_stops, verdicts
+
+    item.add(None, candidate=True, count=8)
+    candidate, = item.add(None, candidate=True)
+    held, = item.add(None)
+    other, = item.add("NG", modelId="earlier")
+    carried.compare(item.project)
+    with ledger.connection(store.v2_dir(item.project)) as db:
+        for row in (candidate, held, other):
+            carried.line_pixels(db, row, "shared")
+        carried.keep_line_word(db, other, verdicts.line(other), True)
+    asked, original = [], pass_stops.Stops.rejected
+
+    def counted(stops, record, *, picture_only=False):
+        assert picture_only
+        asked.append(record["decisionId"])
+        return original(stops, record, picture_only=picture_only)
+
+    monkeypatch.setattr(pass_stops.Stops, "rejected", counted)
+    assert item.preview()["misses"]["risks"] == 1
+    assert asked == [candidate["decisionId"]]
+
+
+def test_a_reused_file_name_holds_the_line_but_is_no_picture_risk(item):
+    from backend.api.v2 import carried, line_inference, live_copies, pass_stops
+
+    name = "0001.png"
+    candidate, = item.add(None, candidate=True, modelVerdict="OK", initialVerdict="합격", verdict="합격", name=name)
+    item.add("NG", source="run", modelId="earlier", decisionId="later-1", runId="later", rowId=1, name=name)
+    carried.compare(item.project)
+    data, other = _image(20), _image(200)
+    pixels, different = line_inference._pixels(data), line_inference._pixels(other)
+    assert pixels and different and pixels != different
+    with ledger.connection(store.v2_dir(item.project)) as db:
+        carried.line_pixels(db, candidate, pixels)
+        db.execute("insert into mes.photo_decisions values('later',1,?,?,'NG',1,0,0,null)", (different, name))
+    with ledger.connection(store.v2_dir(item.project)) as db:
+        state = store.read_state(item.project)
+        stops = pass_stops.Stops(item.project, state, db)
+        assert line_inference.contradicted(item.project, db, data, name)
+        assert not line_inference.contradicted(item.project, db, data, "other.png")
+        assert stops.rejected(candidate) and live_copies._rejected_since(json.dumps(candidate), stops)
+        assert not carried.objection_candidates(db, state)(candidate)
+        assert not stops.rejected(candidate, picture_only=True)
+    for sheet in (item.preview(), item.create()):
+        assert sheet["misses"]["risks"] == 0 and "unresolved_risk" not in codes(sheet)

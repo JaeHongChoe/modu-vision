@@ -27,7 +27,7 @@ from backend.tests.test_api_v2 import save_good_label, server  # noqa: F401
 from backend.tests.test_api_v2_reports import files
 from backend.tests.test_day_one_routing import _image
 from backend.tests.test_evaluation_sheets import (
-    CAPACITY, TRAINED, Item, _detection, _segmentation, item, keep, ready, saved, trained_on,
+    CAPACITY, TRAINED, Item, _detection, _segmentation, item, keep, reading_pixels, ready, saved, trained_on,
 )
 from backend.tests.test_field_evidence import config
 from backend.tests.test_team_server import login, team  # noqa: F401
@@ -147,6 +147,7 @@ def test_earlier_line_image_saved_again(item):
     check((result["photos"]["before_fixed"], result["conclusion"]), (1, "hold"))
 
 
+@pytest.mark.usefixtures("reading_pixels")
 def test_known_training_copy_needs_no_memory(item, monkeypatch):
     trained_on(item, monkeypatch, saved(174))
     ready(item, defects=96)

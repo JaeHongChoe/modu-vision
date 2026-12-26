@@ -160,8 +160,8 @@ def test_memory_refusal_before_start(monkeypatch):
     not os.getenv("MODU_GETITUNE_PYTHON"),
     reason="isolated training interpreter required",
 )
-def test_advanced_journey(tmp_path):
-    with live_daemon(tmp_path) as start:
+def test_advanced_journey(tmp_path, unlearned_is_kept):
+    with live_daemon(tmp_path, setup=unlearned_is_kept) as start:
         api, _ = start()
         project = create(api)
         imported_learnable(api, project, per_label=32)

@@ -3,7 +3,7 @@
 * ``file``: as ``duplicate_labels.pixel_digest`` stores it for imported photos;
 * ``shown``: as ``inspection_evidence.pixel_identity`` stores it for inspected photos.
 
-Both sides compare stored values, so the formulas are fixed; a test holds them against the two originals. This file
+Both sides compare stored values, so the formulas are fixed; a test holds them against the two originals. The child
 imports nothing of the product: the line hands its photos to it as a process of its own, because decoding a large photo
 in the server's process slows the answer to the next one.
 """
@@ -41,29 +41,46 @@ class Helper:
     """One process that reads photos one after another, at a lower priority. It ends with the server: its input closes."""
 
     def __init__(self):
+        import threading
         self.child = None
+        self._launch = threading.Lock()
+        self._stopped = False
 
     def identities(self, data):
         if getattr(sys, "frozen", False):
             return identities(data)  # a packaged program has no interpreter to start this file with
         try:
-            if self.child is None or self.child.poll() is not None:
-                self.child = subprocess.Popen(
-                    [sys.executable, "-I", os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
-            self.child.stdin.write(len(data).to_bytes(8, "big") + data)
-            self.child.stdin.flush()
-            answer = json.loads(self.child.stdout.readline())
+            with self._launch:
+                if self._stopped:
+                    return None
+                if self.child is None or self.child.poll() is not None:
+                    from backend.engine.process_isolation import session_isolation
+                    self.child = subprocess.Popen(
+                        [sys.executable, "-I", os.path.abspath(__file__)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, **session_isolation())
+                child = self.child
+            child.stdin.write(len(data).to_bytes(8, "big") + data)
+            child.stdin.flush()
+            answer = json.loads(child.stdout.readline())
             return tuple(answer) if answer else None
         except (OSError, ValueError):
             self.close()
-            return identities(data)
+            return None if self._stopped else identities(data)
+
+    def stop(self):
+        """Stop even during a decode. Only the reader handles the pipes, including their close."""
+        with self._launch:
+            self._stopped = True
+            if self.child is not None:
+                self.child.kill()
+                self.child.wait()
 
     def close(self):
-        child, self.child = self.child, None
-        if child is not None:
-            child.kill()
-            child.communicate()
+        with self._launch:
+            child, self.child = self.child, None
+            if child is not None:
+                child.kill()
+                child.communicate()
 
 
 def _serve(source, target):

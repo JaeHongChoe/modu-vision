@@ -191,25 +191,25 @@ def confirmed_parts(db, key, since):
 
 
 def _confirmed_from_records(db, key, since):
-    rows = list(field_evidence.assignments(db, key))
-    first = min((a["assignedAt"] for row in rows if "assignedAt" in (a := field_evidence.assigned(row))), default=None)
+    rows = list(field_evidence.assignments(db, key, include_unread=True))
+    first = min((row["fieldAssignment"]["assignedAt"] for row in rows
+                 if not row.get("assignmentUnread") and "assignedAt" in row["fieldAssignment"]), default=None)
     parts = {}
     linked = field_evidence.unified_bundles(rows)
-    missed = set()
+    disqualified = set()
     for row in rows:
-        a = field_evidence.assigned(row)
         word = field_evidence.word(row)
-        part = linked[a["bundle"]]
-        if word["miss"]:
-            missed.add(part)
-        if (word["truth"] != "NG" or not word["counts"] or word["second"] or word["barred"]
-                or word["excluded"] or word["stream"] == "unsampled"):
+        if not word["counts"]:
             continue
-        at = field_tally.confirmation_time(word["changed"])
-        if at is None:
-            continue
-        parts[part] = min(at, parts.get(part, at))
-    return sum(at >= since for part, at in parts.items() if part not in missed), first
+        part = linked[row["fieldAssignment"]["bundle"]]
+        # The same unit as field_tally._store: even a good or undecided view can rule it out.
+        if word["miss"] or word["excluded"] or word["barred"] or word["stream"] == "unsampled":
+            disqualified.add(part)
+        elif word["truth"] == "NG" and not word["second"]:
+            at = field_tally.confirmation_time(word["changed"])
+            if at is not None:
+                parts[part] = min(at, parts.get(part, at))
+    return sum(at >= since for part, at in parts.items() if part not in disqualified), first
 
 
 def pace(parts, span, remaining, ready, waiting):

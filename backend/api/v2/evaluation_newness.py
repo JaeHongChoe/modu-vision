@@ -37,7 +37,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from backend.kept_line_photos import kept_photo, which_kept
-from . import decision_records, inspection, model_manifests, store
+from . import decision_records, inspection, inspection_writes, model_manifests, store
 from .errors import ApiV2Error
 from .photo_identity import Helper, identities
 
@@ -52,17 +52,27 @@ counts as a photo that cannot be compared, unless its original was kept."""
 
 
 @contextmanager
-def _open(project, *, timeout=15):
+def _open(project, *, timeout=15, shutdown=None):
     directory = store.v2_dir(project)
+    if shutdown is not None and shutdown.is_set():
+        raise inspection_writes.InspectionStopped
     with closing(sqlite3.connect(directory / FILE, timeout=timeout)) as db, db:
+        if shutdown is not None:
+            # Wait for both readers and writers here, before any change, not at commit.
+            # A busy store can free up after the service's shutdown deadline.
+            db.execute("begin exclusive")
+            if shutdown.is_set():
+                raise inspection_writes.InspectionStopped
         db.execute("create table if not exists photos(digest text primary key, file text, shown text)")
         db.execute("create table if not exists unopened(digest text primary key)")
         yield db
+        if shutdown is not None and shutdown.is_set():
+            db.rollback()
 
 
-def put(project, rows, *, timeout=15):
+def put(project, rows, *, timeout=15, shutdown=None):
     """Store ``{file hash: (file, shown)}``. A value that is known is never replaced by one that is not."""
-    with _open(project, timeout=timeout) as db:
+    with _open(project, timeout=timeout, shutdown=shutdown) as db:
         db.executemany("""insert into photos values(?,?,?) on conflict(digest) do update set
             file=coalesce(excluded.file,file), shown=coalesce(excluded.shown,shown)""",
                        [(digest, *found) for digest, found in rows.items()])
@@ -89,16 +99,20 @@ def unopened(project):
         return {digest for digest, in db.execute("select digest from unopened")}
 
 
-def keep(project, data, read=identities, *, wait=False):
+def keep(project, data, read=identities, *, writes=None):
     """Store the pixels of a picture that is being inspected. An inspection never fails because of it: without them the
     photo counts as one that cannot be compared."""
     try:
         if found := read(data):
             rows = {hashlib.sha256(data).hexdigest(): found}
-            if wait:  # the background reader can wait for a busy store, an inspection cannot
-                put(project, rows)
-            else:
+            if writes is None:
                 put(project, rows, timeout=0)
+            else:
+                # Decode outside admission. A late result cannot start a write after shutdown.
+                with writes.store("line-photo-pixels"):
+                    put(project, rows, shutdown=writes.shutdown)
+    except inspection_writes.InspectionStopped:
+        return
     except Exception:  # noqa: BLE001
         logging.exception("Storing the pixels of an inspected photo failed")
 
@@ -107,48 +121,83 @@ def keep(project, data, read=identities, *, wait=False):
 
 # SimpleQueue.put never blocks. Claim a slot with one atomic pop, so a full queue costs
 # neither a wait on the consumer nor even a log write on the line thread.
-_waiting = queue.SimpleQueue()
-_slots = deque(range(QUEUE))
+_readers = {}
 _reader_guard = threading.Lock()
-_reader = None
 
 
-def _read_line_photos():
-    helper = Helper()  # a process of its own: decoding here would slow the answer to the next photo
-    while True:
-        entry = _waiting.get()
-        if isinstance(entry, threading.Event):
-            entry.set()
-            continue
-        slot, project, data = entry
-        _slots.append(slot)
-        keep(project, data, helper.identities, wait=True)
-        del data, entry
+class _Reader(threading.Thread):
+    def __init__(self, app):
+        super().__init__(name="line-photo-pixels", daemon=True)
+        self.root = Path(app.state.project_dir).resolve()
+        self.writes = app.state.inspection_writes
+        self.waiting = queue.SimpleQueue()
+        self.slots = deque(range(QUEUE))
+        self.helper = Helper()
+
+    def run(self):
+        try:
+            while not self.writes.shutdown.is_set():
+                # The inspection loops may be stopped together before service teardown
+                # sends our wake-up. An idle reader must observe that signal too.
+                try:
+                    entry = self.waiting.get(timeout=.5)
+                except queue.Empty:
+                    continue
+                if entry is None or self.writes.shutdown.is_set():
+                    break
+                if isinstance(entry, threading.Event):
+                    entry.set()
+                    continue
+                slot, project, data = entry
+                self.slots.append(slot)
+                keep(project, data, self.helper.identities, writes=self.writes)
+                del data, entry
+        finally:
+            self.helper.close()
 
 
-def start_reader():
-    """Start once when the service is made, outside a line request."""
-    global _reader
+def start_reader(app):
+    """One queue per running service. A later start never inherits a stopped reader's photos."""
+    reader = _Reader(app)
+    reader.start()
+    decision_records.background(app, reader)
+    app.state.pixel_reader = reader
     with _reader_guard:
-        if _reader is None or not _reader.is_alive():
-            _reader = threading.Thread(target=_read_line_photos, name="line-photo-pixels", daemon=True)
-            _reader.start()
+        _readers[reader.root] = reader
+
+
+def stop_reader(app):
+    """The inspection write gate is closed. Wake the reader for the service's thread join."""
+    reader = getattr(app.state, "pixel_reader", None)
+    if reader is not None:
+        with _reader_guard:
+            if _readers.get(reader.root) is reader:
+                del _readers[reader.root]
+        reader.waiting.put_nowait(None)
+        reader.helper.stop()
+        app.state.pixel_reader = None
 
 
 def note(project, data):
     """Hand a committed line photo over without waiting. A skipped photo stays unverified."""
+    # Project paths already come from the resolved service root. No file access or lock here.
+    reader = _readers.get(Path(project["project_dir"]).parent)
+    if reader is None or reader.writes.shutdown.is_set():
+        return
     try:
-        slot = _slots.pop()
+        slot = reader.slots.pop()
     except IndexError:
         return
-    _waiting.put_nowait((slot, {"project_dir": project["project_dir"]}, data))
+    reader.waiting.put_nowait((slot, {"project_dir": project["project_dir"]}, data))
 
 
 def drain():
-    """Wait for the entries handed over before this call (tests and measurements only)."""
-    done = threading.Event()
-    _waiting.put(done)
-    done.wait()
+    """Wait for existing work only while its service is running (tests and measurements only)."""
+    for reader in _readers.copy().values():
+        done = threading.Event()
+        reader.waiting.put_nowait(done)
+        while not reader.writes.shutdown.is_set() and reader.is_alive() and not done.wait(.1):
+            pass
 
 
 # ---------------------------------------------------------------- originals that were never read

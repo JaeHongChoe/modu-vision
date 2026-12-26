@@ -196,6 +196,30 @@ def test_automatic_sample_time_uses_the_same_rounds_as_training(server, monkeypa
     assert second["advanced"]["augmentation"] == "strong"
 
 
+def test_every_look_before_the_start_of_the_sample_names_its_own_rounds(server, monkeypatch):
+    """Without a pretrained file the sample trains with settings of its own. The time of one candidate was asked with the
+    rounds of a customer's project, so an earlier training of the sample was never found."""
+    from backend.api.v2 import routes, sample_recipe, training_options
+
+    app, api = server
+    monkeypatch.setattr(app.state, "v2_training_profile", "product")
+    monkeypatch.setenv("MODU_GETITUNE_PYTHON", sys.executable)
+    monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "0")
+    monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: "cpu")
+    monkeypatch.setattr(training_options, "frozen_available", lambda: False)
+    pid = api.post("/api/v2/sample-project").json()["id"]
+    asked = []
+    monkeypatch.setattr(durations, "estimate", lambda request, project, basis, device=None: asked.append(basis) or dict(
+        estimatedSeconds=None, basis=None))
+    base = f"/api/v2/projects/{pid}/training"
+    looks = [api.get(base + "/estimate"), api.post(base + "/estimate?validationOnly=false", json={}),
+             api.post(base + "/preflight", json={})]
+    assert [look.status_code for look in looks] == [200] * 3, [look.text for look in looks]
+    assert [look.json()["fromNothing"]["rounds"] for look in looks] == [sample_recipe.SETTINGS["epochs"]] * 3
+    page, alone = asked
+    assert alone == {**page, "device": "cpu"} and "advanced" not in alone
+
+
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 @pytest.mark.parametrize("budget, photos, setup", [
     (2, 160, EVERY_CANDIDATE), (4, 40, EVERY_CANDIDATE), (2, "sample", EVERY_CANDIDATE), (4, 40, None),

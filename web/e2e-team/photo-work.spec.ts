@@ -807,7 +807,9 @@ test('보기 전용은 분할과 실험용 모델의 평가를 다시 읽고 원
     };
     await retry('**/models/' + first + '/results*');
     await expect(scores).toContainText(/검증|불량 영역/);
-    const second = await train({ advanced: { model: 'patch_resnet18', epochs: 1 } });
+    const second = await train({
+      advanced: { model: 'patch_resnet18', epochs: 8, patchSize: 128, stride: 64, seed: 2 },
+    });
     expect(second).not.toBe(first);
     await retry('**/projects/' + id + '/models*');
     const saved = (await send(reader, path + '/models/' + second + '/results')).value;

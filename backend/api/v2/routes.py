@@ -2031,8 +2031,8 @@ def _training_preview(request, project, body, *, preview_split=True, automatic=F
                                    model=(body.advanced.model or "recipe") if body.advanced else None, input_state=state,
                                    advanced=body.advanced)
         defaults = config.config_overrides or {}
-        # Automatic candidates of the built-in sample fill unset options at the actual start.
-        chosen = sample_recipe.settings(project, state, config, body.advanced, True) if automatic else body.advanced
+        # The same question as at the actual start: the built-in sample fills in the options that nobody chose.
+        chosen = sample_recipe.settings(project, state, config, body.advanced, automatic)
         options = None
         if chosen is not None:
             if defaults.get("engine") not in ("getitune", "anomalib"):

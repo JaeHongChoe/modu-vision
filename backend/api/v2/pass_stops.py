@@ -227,9 +227,11 @@ class Stops:
             return True
         return False
 
-    def rejected(self, record):
-        """Does a person's word stand against passing the picture of this record, whatever else holds the pass?"""
-        return self._asked(lambda: _rejected(self, self._given(record))) in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
+    def rejected(self, record, *, picture_only=False):
+        """Does a person's word stand against this pass, whatever else holds it? A sheet asks only
+        about the picture. A line pass also answers for a file name that may have been reused."""
+        reason = self._asked(lambda: _rejected(self, self._given(record), picture_only=picture_only))
+        return reason in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
     def _given(self, record, *, kept=True):
         """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more, is shown as
@@ -606,7 +608,7 @@ def _field(stops, given):
     return stops.once(("field", given.model, json.dumps(given.config, sort_keys=True)), closed)
 
 
-def _rejected(stops, given):
+def _rejected(stops, given, *, picture_only=False):
     """A person's word against passing the same picture, in another inspection or on the line. A person's own pass is
     held for a defect opinion as well, but not for a pass of the same picture that only waits for its second person
     (that says nothing against the part)."""
@@ -619,8 +621,11 @@ def _rejected(stops, given):
         identifier, own = given.record["decisionId"], given.by == OWN
         seen = stops.ledger.execute("select pixels from mes.line_words where id=?", (identifier,)).fetchone()
         stops.pictures.update(seen or ())
-        stops.names.update([given.record.get("name")] if own else ())
-        word = carried.standing(stops.ledger, seen and seen[0], given.record.get("name") if own else None, trial=False,
+        name = None
+        if own and not picture_only:
+            name = given.record.get("name")
+            stops.names.add(name)
+        word = carried.standing(stops.ledger, seen and seen[0], name, trial=False,
                                 sorting=False, line=identifier, state=stops.state if own else None,
                                 catalogue=stops.state, deleted=deleted, known=known)
         return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None

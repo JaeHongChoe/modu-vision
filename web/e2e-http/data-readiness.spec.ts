@@ -136,7 +136,10 @@ test('검색한 뒷장의 이름표를 같은 칸에 다시 저장해도 새 판
   await retry.click();
   await expect.poll(() => revisions).toEqual([last.revision, last.revision + 1]);
   await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 1장')).toBeVisible();
-  await page.getByRole('button', { name: last.name, exact: true }).click();
+  await page
+    .getByRole('region', { name: /^불량 칸,/ })
+    .getByRole('button', { name: last.name, exact: true })
+    .click();
   await page.route(
     '**' + root + '/move',
     async (route) => {

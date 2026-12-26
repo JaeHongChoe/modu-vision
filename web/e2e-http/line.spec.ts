@@ -67,6 +67,8 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
 
   await test.step('모델 결과를 확인하지 못하면 검사 시작을 막고, 같은 설정에서 다시 확인한다', async () => {
     const blocked = '**/models/*/results*';
+    // 한 번만 하는 검사는 폴더에 사진이 있어야 시작할 수 있다. 실시간 검사는 빈 폴더에서 시작한다.
+    arrive(['before.png'], 1);
     await page.route(blocked, (route) => route.abort());
     for (const path of ['', '/watch']) {
       await page.goto(`/p/${id}/operate/inspect${path}`);
@@ -85,7 +87,10 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       await retry.click();
       await expect(start).toBeEnabled();
       await expect(retry).toHaveCount(0);
-      if (!path) await page.route(blocked, (route) => route.abort());
+      if (!path) {
+        rmSync(join(inputDir(), 'before.png'));
+        await page.route(blocked, (route) => route.abort());
+      }
     }
   });
   await test.step('실시간 검사 전 입력·복사 폴더를 함께 해제하면 두 곳을 다시 확인한다', async () => {

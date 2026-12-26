@@ -502,7 +502,7 @@ def figures(project, state, first=None, last=None, *, now=None):
 
     with decision_records.connection(directory) as db:
         links, unread = [], []
-        records = read_records(db, project, state, model, links, unread)
+        records = read_records(db, project, state, model, links, unread, criterion)
     fixed, fixed_by, designated = fixed_at(state, model, criterion, records, now)
     known = known and designated
     start, end, zone = _bounds(first, last, fixed, now)

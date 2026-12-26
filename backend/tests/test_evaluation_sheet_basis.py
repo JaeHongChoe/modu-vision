@@ -25,7 +25,7 @@ from backend.main import create_app
 from backend.tests.test_api_v2_reports import files
 from backend.tests.test_day_one_calibration import SHADES
 from backend.tests.test_day_one_routing import _image, _inspect
-from backend.tests.test_evaluation_sheets import Item, codes, keep, ready, saved, trained_on
+from backend.tests.test_evaluation_sheets import Item, codes, keep, reading_pixels, ready, saved, trained_on  # noqa: F401
 
 
 @pytest.fixture
@@ -91,6 +91,94 @@ def test_an_inspection_stores_the_pixels_of_every_photo(item):
         hashlib.sha256(d).hexdigest(): evaluation_newness.identities(d) for d in data.values()}
 
 
+def test_making_the_application_starts_no_thread(tmp_path):
+    before = set(threading.enumerate())
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    assert not set(threading.enumerate()) - before
+    assert not hasattr(app.state, "pixel_reader")
+
+
+def test_only_a_running_service_reads_its_line_photos_and_it_can_restart(item):
+    expected = {}
+    for shade in (31, 32):
+        # Neither a never-started service nor a stopped one may leave work for the next start.
+        evaluation_newness.note(item.project, saved(shade + 100))
+        evaluation_newness.drain()
+        assert evaluation_newness.stored(item.project) == expected
+        with TestClient(item.app):
+            reader = item.app.state.pixel_reader
+            assert reader.is_alive()
+            data = saved(shade)
+            evaluation_newness.note(item.project, data)
+            evaluation_newness.drain()
+            expected[hashlib.sha256(data).hexdigest()] = evaluation_newness.identities(data)
+            assert evaluation_newness.stored(item.project) == expected
+            child = reader.helper.child
+            assert child is not None and child.poll() is None
+        assert not reader.is_alive() and child.poll() is not None
+
+
+def test_an_idle_reader_stops_with_the_other_inspection_threads(item):
+    with TestClient(item.app):
+        reader = item.app.state.pixel_reader
+        evaluation_newness.drain()
+        assert reader.is_alive()
+        item.app.state.inspection_shutdown.set()
+        reader.join(5)
+        assert not reader.is_alive()
+
+
+@pytest.mark.parametrize("busy", ["decoding", "writer", "reader"])
+def test_late_pixels_and_waiting_photos_are_dropped_at_shutdown(item, monkeypatch, busy):
+    from contextlib import closing
+    from backend import main
+
+    monkeypatch.setattr(main, "INSPECTION_SHUTDOWN_SECONDS", 0)
+    entered, resume = threading.Event(), threading.Event()
+    path = store.v2_dir(item.project) / evaluation_newness.FILE
+    evaluation_newness.put(item.project, {})
+    connect, decode = sqlite3.connect, photo_identity.Helper.identities
+
+    def opening(file, *args, **kwargs):
+        db = connect(file, *args, **kwargs)
+        if file == path:
+            entered.set()
+        return db
+
+    def decoding(helper, data):
+        result = decode(helper, data)
+        entered.set()
+        assert resume.wait(30)
+        return result
+
+    with closing(connect(path)) as db:
+        reader = None
+        try:
+            with TestClient(item.app):
+                reader = item.app.state.pixel_reader
+                if busy == "decoding":
+                    monkeypatch.setattr(photo_identity.Helper, "identities", decoding)
+                else:
+                    db.execute("begin exclusive" if busy == "writer" else "begin")
+                    db.execute("select count(*) from photos").fetchone()
+                    monkeypatch.setattr(sqlite3, "connect", opening)
+                evaluation_newness.note(item.project, saved(80))
+                assert entered.wait(15)
+                child = reader.helper.child
+                assert child is not None and child.poll() is None
+                evaluation_newness.note(item.project, saved(81))
+            assert reader.is_alive() and child.poll() is not None
+            evaluation_newness.drain()
+        finally:
+            resume.set()
+            db.rollback()
+            if reader is not None:
+                reader.join(10)
+    assert not reader.is_alive()
+    assert evaluation_newness.stored(item.project) == {}
+
+
+@pytest.mark.usefixtures("reading_pixels")
 def test_a_line_answer_does_not_wait_for_the_pixels(item, monkeypatch):
     """The reader is held for the whole answer; the answer is there all the same, and the pixels follow it."""
     from fastapi import Request, UploadFile
@@ -109,11 +197,12 @@ def test_a_line_answer_does_not_wait_for_the_pixels(item, monkeypatch):
     monkeypatch.setattr(line_inference, "evaluate", lambda *_: dict(verdict="재검", reasons=["low_confidence"], regions=[]))
     data = [saved(shade) for shade in range(20, 20 + evaluation_newness.QUEUE + 4)]
     try:
-        monkeypatch.setattr(evaluation_newness, "_reader_guard", None)
-        for i, one in enumerate(data):
-            answer = line_inference.infer(item.pid, "model", request, UploadFile(io.BytesIO(one), filename=f"{i}.png"), 10)
-            assert answer["verdict"] == "재검" and answer["photoHash"] == hashlib.sha256(one).hexdigest()
-            assert entered.wait(10) and not release.is_set()
+        with monkeypatch.context() as unlocked:
+            unlocked.setattr(evaluation_newness, "_reader_guard", None)
+            for i, one in enumerate(data):
+                answer = line_inference.infer(item.pid, "model", request, UploadFile(io.BytesIO(one), filename=f"{i}.png"), 10)
+                assert answer["verdict"] == "재검" and answer["photoHash"] == hashlib.sha256(one).hexdigest()
+                assert entered.wait(10) and not release.is_set()
         assert evaluation_newness.stored(item.project) == {}
     finally:
         release.set()
@@ -125,6 +214,7 @@ def test_a_line_answer_does_not_wait_for_the_pixels(item, monkeypatch):
     assert kept[first] == evaluation_newness.identities(data[0])
 
 
+@pytest.mark.usefixtures("reading_pixels")
 def test_the_line_reader_waits_for_a_busy_pixel_store(item, monkeypatch):
     from contextlib import closing
 

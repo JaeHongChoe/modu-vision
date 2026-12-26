@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2 import model_timing
+from backend.tests.test_api_v2 import anomaly_engine_installed
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 
@@ -79,7 +80,8 @@ def test_the_own_project_comes_first_then_other_projects_of_the_task_the_person_
 
 def test_an_anomaly_model_is_named_by_its_own_record_and_a_broken_folder_is_left_out(site):
     create, _, times, _ = site
-    mine = create("이상 부품", "anomaly")
+    with anomaly_engine_installed():
+        mine = create("이상 부품", "anomaly")
     keep(mine, "job_bank", {"backbone": "resnet18.a1_in1k", "rows": []}, 61.0, name="patchcore-input.json")
     broken = keep(mine, "job_broken", {}, 70.0, name="patchcore-input.json")
     (broken / "patchcore-input.json").write_text("[", encoding="utf-8")

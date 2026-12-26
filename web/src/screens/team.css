@@ -392,6 +392,17 @@ main:has(.team-account) {
   scroll-margin-top: calc(var(--header-h) + 8rem);
 }
 
+/* 두 양식 다음에 오는 임시 비밀번호와 사용 중지 단추를 함께 놓는다. */
+@container directory (min-width: 1061px) {
+  .team-user-list td:last-child > .row {
+    gap: var(--s-2);
+  }
+  .team-user-list form.row {
+    flex-basis: calc((100% - var(--s-2)) / 2);
+    max-width: none;
+    gap: var(--s-2);
+  }
+}
 @container directory (max-width: 1060px) {
   .team-user-list.card.pad {
     padding-inline: var(--s-2);

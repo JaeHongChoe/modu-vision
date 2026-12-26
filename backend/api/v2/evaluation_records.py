@@ -71,7 +71,7 @@ def _pages(db, model):
         at, did = rows[-1][:2]
 
 
-def read_records(db, project, state, model, links=None, unread=None):
+def read_records(db, project, state, model, links=None, unread=None, criterion=None):
     """Every ledger record of the model, without pictures, areas or input statistics, in arrival order. ``links``
     receives what joins the records of other models to a part or a picture. Those are no evidence; they only join.
     ``unread`` receives the records nobody can read as one, by name: each could be a missed defect of this model.
@@ -79,6 +79,8 @@ def read_records(db, project, state, model, links=None, unread=None):
     Beside what the record stores (``KEPT``) each one says what is true of it now: ``now`` (the current verdict, as every
     list shows it), ``held`` (why its pass is none now, ``pass_stops``), ``person`` (the person's verdict it shows) and
     what people say about the part (``state``, ``found``, ``fell``)."""
+    from . import carried
+    possible, regions = carried.objection_candidates(db, state), regions_of(db)
     stops, modes, directory, rows = pass_stops.Stops(project, state, db), {}, store.v2_dir(project), []
     for at, did, own, raw in _pages(db, model):
         record = None
@@ -96,6 +98,12 @@ def read_records(db, project, state, model, links=None, unread=None):
                 continue
             record = record or json.loads(raw)
             item = _read_one(did, record, state, stops, modes, directory)
+            # Another hold can precede this one. Ask the door directly, even for a review
+            # outside the period. Only a candidate under today's criterion becomes a risk.
+            if item["state"] in OPEN and not item["found"] and not item["fell"] and possible(record):
+                answer = passes_now(project["task"], item, criterion, regions) if criterion else None
+                if criterion is None or _candidate(item, answer):
+                    item["fell"] = stops.rejected(record, picture_only=True)
             _usable(item)
         except ODD:
             if unread is None:
@@ -326,6 +334,11 @@ def regions_of(db):
     return read
 
 
+def _candidate(item, answer, *, caught=False):
+    """An unknown answer keeps a former candidate until the picture is caught under today's criterion."""
+    return answer is True or (answer is None and not caught and recorded_pass(item) is True)
+
+
 def mark_risks(task, records, criterion, picture, regions):
     """Set what each record says about the model now, over the whole ledger (``found`` and ``fell`` come from
     ``read_records``):
@@ -334,7 +347,7 @@ def mark_risks(task, records, criterion, picture, regions):
     * ``miss``: a defect opinion about it counts and the model would pass it now, also when one other person settled it as
       good. A record that its figures cannot answer stays a miss when it was a pass candidate, until the same picture is
       judged and not passed under this criterion.
-    * ``risk``: a pass candidate that somebody refused at some time and that nobody has settled.
+    * ``risk``: an open candidate with its own earlier refusal or a standing objection on another record.
     * ``unanswered``: a rejected photo whose figures cannot say whether it would pass now. It is no catch."""
     for item in records:
         item["pass"] = (passes_now(task, item, criterion, regions) if item["found"] or item["fell"]
@@ -342,11 +355,11 @@ def mark_risks(task, records, criterion, picture, regions):
     caught = {picture(item) for item in records if item.get("photoHash") and item["criterion"] == criterion
               and judged(item) and item["pass"] is False}
     for item in records:
-        unknown = item["pass"] is None and picture(item) not in caught
-        candidate = item["pass"] is True or (unknown and recorded_pass(item) is True)
+        caught_now = item["pass"] is None and picture(item) in caught
+        candidate = _candidate(item, item["pass"], caught=caught_now)
         item["miss"] = item["found"] and candidate
         item["risk"] = item["fell"] and candidate
-        item["unanswered"] = item["rejected"] and unknown and not candidate
+        item["unanswered"] = item["rejected"] and item["pass"] is None and not caught_now and not candidate
 
 
 # ---------------------------------------------------------------- which records show one part
