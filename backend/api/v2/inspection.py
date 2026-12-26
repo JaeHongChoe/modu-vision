@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
-from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, shown, verdicts
+from . import carried, copy_verdict, doubted_values, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, shown, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
@@ -2197,7 +2197,8 @@ def list_inspections(project_id: str, request: Request,
 def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
     summary = status(context(request, jid), project=routes._project(request), check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True))
-    summary["secondCheckVersion"] = review_claims.inspection_check_version(state, jid)
+    summary["secondCheckVersion"] = review_claims.inspection_check_version(
+        state, jid, getattr(request.state, "blind_reader", None))
     claims = getattr(request.state, "inspection_claims", None)
     if claims is not None:
         summary["reviewClaims"] = claims
@@ -3106,9 +3107,12 @@ def unmatched_pass(db, project, jid, spec, pid):
         decision_records.unmatched(record, state) or decision_records.held_by_answer(record, state))
 
 
-def require_readable(db, pid):
-    """Before anything but a reject is stored on a photo (``photo_history.unreadable``)."""
-    if not photo_history.unreadable(db, [pid]):
+def require_readable(db, root, pid):
+    """Before anything but a reject is stored on a photo (``photo_history.unreadable``, ``doubted_values``)."""
+    if doubted_values.against_record(db, root.name, pid):
+        # What is refused leaves no mark in the inspection: the comparison that is owed now writes it.
+        carried.ask_again(root.parent.parent, root.name)
+    elif not photo_history.unreadable(db, [pid]):
         return
     raise ApiV2Error(409, "record_unmatched", "이 사진의 판정 기록에 해석할 수 없는 항목이 있어 합격 판정과 되돌리기, 이견 정리를 "
                                               "저장할 수 없습니다. 불합격 판정만 저장할 수 있습니다.")
@@ -3142,10 +3146,11 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         stale = (revision is None and current > 1) or (revision is not None and revision != current)
         # An action nobody can read, on any row: only a reject can be stored (in a sorting inspection, which has none, a
         # new class). The unreadable action stays where it is, so no later press ever makes the photo a pass.
-        unread = pid in photo_history.unreadable(db, [pid])
+        differ = doubted_values.against_record(db, jid, pid)
+        unread = bool(differ) or pid in photo_history.unreadable(db, [pid])
         if unread and not stale and (decision is None or settlement is not None
                                      or decision != "NG" and spec.get("mode") != "sorting"):
-            require_readable(db, pid)
+            require_readable(db, root, pid)
         if stale and not unread and disagreement and revision is not None and revision < current:
             # A second person disagrees with the decision they were shown, by its revision. An undo may have
             # brought that decision back after later rows (RV4-7): it is still the one to check while it stands.
@@ -3195,6 +3200,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         # Every action is appended to the photo's history and what stands is derived from the whole history
         # (verdicts.photo). Nothing is restored from a saved earlier state.
         seq = carried.next_seq(db)
+        doubted_values.note(db, pid, differ)
         history, event, meta, out = photo_action(
             db, project, jid, pid, spec, trial, user, decision=decision, closure_reason=closure_reason,
             disagreement=disagreement, settlement=settlement, opinion=opinion, revision=current + 1,
@@ -3273,7 +3279,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         region = details["regions"][index]
         if region["evidenceHash"] != body.evidenceHash:
             raise ApiV2Error(409, "evidence_changed", "검사 영역이 변경되었습니다.")
-        require_readable(db, pid)
+        require_readable(db, root, pid)
         # A repeat whose original changed is taken back first, as before a decision.
         carried.require_not_queued(db, jid, pid)
         spec = json.loads(db.execute("select spec from run").fetchone()[0])

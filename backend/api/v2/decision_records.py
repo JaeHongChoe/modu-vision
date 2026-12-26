@@ -412,7 +412,8 @@ def restore_sorting(record, directory, modes):
 
 def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     """Write the stored record of one inspected photo from the inspection, and note that the ledger is in step."""
-    from . import carried
+    from . import carried, doubted_values
+    doubted_values.note(db, pid, doubted_values.against_record(db, root.name, pid))   # before the record is written anew
     save(db, derive(db, root, project_id, spec, pid, data), field_state=field_state)
     carried.sync(db, root)
 
@@ -424,7 +425,7 @@ ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverif
 
 def derive(db, root, project_id, spec, pid, data=None):
     """The decision record that the inspection gives for one photo. Nothing is written."""
-    from . import inspection as runs
+    from . import doubted_values, inspection as runs
     attach(db, root.parent.parent)
     raw = item = runs.photo(db, pid)
     details = runs.carry.read(db, pid) or {}
@@ -459,11 +460,14 @@ def derive(db, root, project_id, spec, pid, data=None):
         if history and db.execute("select 1 from sqlite_master where name='decision_actions'").fetchone():
             from .photo_history import read_actions
             acts = {revision: said for _, revision, said in read_actions(db, [pid])}
+        doubted = doubted_values.marked(db, doubted_values.ACTION, [pid])
         for event in history:
             meta = acts.get(event["revision"])
             if meta is None:
                 if event["revision"] in acts:   # nobody can read it: ``history_entries.accepted`` takes no such entry
                     event["act"] = None
+                    if (pid, str(event["revision"])) in doubted:
+                        event[doubted_values.DOUBTED] = True   # an older copy of the inspection has no mark of it
                 continue
             # What the person did and meant, as a line record says it (``act``): the opinions are read from it
             # (``opinions``), and the row alone does not tell a dispute from an undo, nor what was disputed.

@@ -82,11 +82,12 @@ def test_the_undo_of_an_agreement_is_announced_to_the_line_before_it_waits(waiti
 
 
 def test_the_undo_of_an_agreement_keeps_both_entries(waiting):  # noqa: F811
-    before = waiting.left(SECOND)
+    version = lambda reader: reader.get(waiting.run).raise_for_status().json()["secondCheckVersion"]  # noqa: E731
+    before, untouched = waiting.left(SECOND), version(waiting.other)
     waiting.in_the_review("OK").raise_for_status()
     agreed = waiting.left(SECOND)
     assert agreed["sent"][-1] == PASS
-    progress = waiting.api.get(waiting.run).json()["secondCheckVersion"]
+    progress, theirs = version(waiting.api), version(waiting.other)
 
     answer = undo_photo(waiting.other, waiting, SECOND)
     assert answer.status_code == 200, answer.text
@@ -98,7 +99,8 @@ def test_the_undo_of_an_agreement_keeps_both_entries(waiting):  # noqa: F811
     kept = answers(waiting.project)[waiting.key(SECOND) + "/undone/1"]
     assert (kept["who"], kept["action"], kept["undone"]["who"]) == ("member", "agree", "member")
     assert kept["at"] <= kept["undone"]["at"]
-    assert waiting.api.get(waiting.run).json()["secondCheckVersion"] > progress   # an open page reads the photo again
+    assert version(waiting.api) > progress   # an open page reads the photo again
+    assert version(waiting.other) == untouched != theirs   # and theirs too, without telling the next person of the first opinion
 
     # Nothing is left to take back for them; an undo of the first person's pass is refused in the words of a photo
     # nobody decided, because they are not told that it waits.

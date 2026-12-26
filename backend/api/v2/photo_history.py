@@ -17,12 +17,14 @@ always written from ``derive`` and nowhere else.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import cache
 from itertools import chain, pairwise
 import json
 import logging
 from pathlib import Path
+import sqlite3
 
-from . import verdicts
+from . import doubted_values, verdicts
 from .verdicts import CARRIED, DECIDE, DISAGREE, LEGACY, RETURN, SETTLE, UNDO
 
 ACTIONS = """create table if not exists decision_actions(
@@ -120,6 +122,8 @@ def _belongs(found, revision, row, base, followed, entered):
     else's word against passing names that word instead, and is the word that stands if one does. So does the disagreement
     that a start took from the answers beside the inspection (``carried.enter_differences``): it names the decision that was
     answered (``entered``), whatever had been said since.
+    What its author thinks (``opinion``) is another word than the one it disputes where a second person said it, always there
+    where it is the good given over somebody else's word, and never where they only pressed undo.
     ``legacy`` is what an earlier version left (``state``): beside any row of a photo without a row 0, since that version acted
     on it first (``keep_frozen``). Beside a row 0 a start took it from the ledger, with the word of its row and the model's
     (``record_recovery``), and never as a decision, which is read as one without an action of its own.
@@ -142,16 +146,19 @@ def _belongs(found, revision, row, base, followed, entered):
     if kind in (DECIDE, SETTLE):
         return verdict == after if after is not None else verdict is not None and (
             kind == SETTLE or verdict != before or bool(found.get("confirms")))
+    opinion = found.get("opinion")
     if form == _GOOD:
-        return after is None or found.get("opinion") == after
+        return opinion is not None and after in (None, opinion)
+    if form == _UNDONE and opinion is not None or form == _SECOND and opinion is not None and opinion == verdict:
+        return False
     return (kind != DISAGREE or before is None or verdict == before
             or form == _SECOND and entered is not None and entered(found.get("target"), verdict))
 
 
 def _entered(db, pid, revision):
     """For the disagreement beside row ``revision``: could a start have entered it for an answer to the decision ``target``,
-    which said ``verdict``? The answer was given while that decision stood, so the row says a time before the one of a later
-    row that comes before it. Every other row is written after the rows before it."""
+    which said ``verdict``? The answer was given while that decision stood, so the row says a time before the one of the row
+    that came next. Every other row is written after the rows before it."""
     def asked(target, verdict):
         if type(target) is not int or not 0 < target < revision:
             return False
@@ -159,20 +166,32 @@ def _entered(db, pid, revision):
             where pid=? and revision between ? and ? order by revision""", (pid, target, revision))]
         try:
             times = [datetime.fromisoformat(row[3]) for row in rows]
-            return rows[0][:3] == (target, "decision", verdict) and times[0] <= times[-1] < max(times[1:-1])
+            return rows[0][:3] == (target, "decision", verdict) and len(rows) > 2 and times[0] <= times[-1] < times[1]
         except (IndexError, TypeError, ValueError):   # no such row, none between, or a time that is none
             return False
     return asked
 
 
-def action(body, revision, row=None, base=None, followed=False, entered=None):
+def _sorts(db):
+    """Does this inspection, or did it before its model was replaced, name a class instead of a verdict? None: it does not say."""
+    try:
+        modes = [row[0] for row in db.execute("select json_extract(spec,'$.mode') from main.run")]
+        if "watch_models" in _tables(db):
+            modes += [row[0] for row in db.execute("select json_extract(previous_spec,'$.mode') from main.watch_models")]
+    except sqlite3.Error:
+        return None
+    return "sorting" in modes if modes else None
+
+
+def action(body, revision, row=None, base=None, followed=False, entered=None, sorts=None):
     """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
     where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
     beside row 0, one of ``KINDS`` beside any other. What the index calculates with has its type (``_TYPES``), and it has a
     form that its row can have (``_belongs``). ``body``: the bytes of the text; ``row``: the event of the row, the word that
     stood before it and the one after it, or None: the history has no such row, so nothing says what was done there (row 0
     never has one); ``base``: the action beside row 0 of the photo; ``followed``: another one comes after it;
-    ``entered``: ``_entered`` of the row.
+    ``entered``: ``_entered`` of the row; ``sorts``: ``_sorts`` of its inspection. Only there an action names a class
+    (``sorting``), and everywhere the action it is about (``target``) comes before it.
     A query has no twin of this that could say something else (as ``history_entries.register``)."""
     try:
         found = _decode(body.decode())
@@ -180,13 +199,17 @@ def action(body, revision, row=None, base=None, followed=False, entered=None):
         return None
     kind = found.get("kind") if isinstance(found, dict) else None
     known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
+    target = found.get("target") if known else None
     read = known and _typed(found) and (revision == 0 or row is not None and _belongs(
-        found, revision, row, base, followed, entered))
+        found, revision, row, base, followed, entered)
+        and not (type(target) is int and not 0 < target < revision)
+        and not (found.get("sorting") and sorts is not None and sorts() is False))
     return found if read else None
 
 
 def read_actions(db, pids=None):
-    """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table."""
+    """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table.
+    An action that the decision record contradicts (``doubted_values``) is one that nobody can read."""
     rows = db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone()
     sql = f"""select a.pid,a.revision,case when typeof(a.body)='text' then cast(a.body as blob) end,
                      {"d.pid is not null,d.event,d.previous,d.decision" if rows else "0,null,null,null"}
@@ -194,9 +217,10 @@ def read_actions(db, pids=None):
     if pids is not None:
         sql += " where a.pid in (select value from json_each(?))"
     rows = db.execute(sql + " order by a.pid,a.revision", () if pids is None else (json.dumps(list(pids)),))
-    base = None
+    base, sorts, doubted = None, cache(lambda: _sorts(db)), doubted_values.marked(db, doubted_values.ACTION, pids)
     for (pid, revision, body, there, *row), after in pairwise(chain(rows, [(None,)])):
-        found = action(body, revision, row if there else None, base, after[0] == pid, _entered(db, pid, revision))
+        found = None if (pid, str(revision)) in doubted else action(
+            body, revision, row if there else None, base, after[0] == pid, _entered(db, pid, revision), sorts)
         yield pid, revision, found
         base = None if after[0] != pid else found if revision == 0 else base   # never the row 0 of another photo
 
@@ -245,8 +269,6 @@ def has_history(db, pid, tables=None):
 def row_of(db, pid):
     """The stored result of one photo as ``inspection.photo`` reads it, whatever the connection's row type;
     a photo without a result has none (it is only its name)."""
-    import sqlite3
-
     from .inspection import values
 
     factory, db.row_factory = db.row_factory, sqlite3.Row

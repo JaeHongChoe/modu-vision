@@ -45,7 +45,7 @@ import threading
 import time
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
-from . import approval_revision, decision_records, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .verdicts import DELETED_REJECT
 
@@ -884,7 +884,7 @@ def reindex(project, db, run, pid, name, out, details, *, trial, actor=None, del
     """Inside the transaction of a person's action on one photo: its index entries are written again from
     what now stands (``index_rows``, with ``agreed``), and every repeat of it that no longer may stand is queued."""
     require_not_queued(db, run, pid)
-    if record_recovery.is_behind(db, run, pid):
+    if record_recovery.is_behind(db, run, pid) or doubted_values.against_record(db, run, pid):
         # Somebody put an older inspection file in place since the last comparison: nothing is decided on it.
         forget(project)
         raise ApiV2Error(503, "records_differ", "검사 파일이 결정 기록보다 오래되어 다시 대조합니다. 잠시 뒤 최신 판정을 "
@@ -2382,6 +2382,7 @@ def _records(project, db, root, state, again=()):
     answered = db.execute("select 1 from main.sqlite_master where name='region_decisions'").fetchone()
     # A repeat that is queued to be returned is written again when it is returned.
     waiting = {row[0] for row in db.execute("select pid from mes.carry_pending where run=?", (root.name,))}
+    again = set(again) | doubted_values.unwritten(db, root.name)
     prefix = root.name + "-"
     stored = {row[0]: tuple(row)[1:] for row in db.execute(
         """select id,json_extract(body,'$.humanVerdict'),json_array_length(body,'$.overrideHistory'),

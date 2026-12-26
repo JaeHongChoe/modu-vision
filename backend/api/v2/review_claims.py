@@ -789,14 +789,17 @@ def inspection_check_progress(db, state, run_id, *, by_photo=None):
     return counts if any(counts.values()) else None
 
 
-def inspection_check_version(state, run_id):
-    """Changes with every answer and with every one that is taken back. A claim alone does not change the report."""
+def inspection_check_version(state, run_id, reader=None):
+    """Changes with every answer and with every one that is taken back. A claim alone does not change the report.
+    ``reader``: somebody who is not told of a first opinion that waits (``access.blind_reader``). An agreement that was taken
+    back would tell them of one, so it leaves the number of a photo that nobody has decided."""
     results = state.get("reviewResults", {})
     prefix = f"second/inspection/{run_id}-"
     if not isinstance(results, dict):
         return 0
     # An answer taken back counts for both, so that the number never returns to an earlier one.
-    return sum(2 if f"/{UNDONE}/" in key else 1 for key in results if key.startswith(prefix))
+    again = 0 if reader else 2
+    return sum(again if f"/{UNDONE}/" in key else 1 for key in results if key.startswith(prefix))
 
 
 def inspection_claims(state, run_id, username, *, second=False):
