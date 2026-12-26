@@ -128,6 +128,7 @@ function GenericDataScreen() {
   const navigate = useNavigate();
   const opening = location.state as { photoId?: string; openExcluded?: boolean } | null;
   const requested = opening?.photoId;
+  const found = useRef<string | null>(null);
   const dataset = useDataset(projectId, requested);
   const markStep = useMarkStep(projectId);
   const normal = useNormalLabel(projectId, project.data, dataset.data);
@@ -203,7 +204,13 @@ function GenericDataScreen() {
     const l = state.labelId ? labelsRef.current.find((x) => x.id === state.labelId) : undefined;
     if (r.added > 0 && !r.failed?.length)
       toast(l ? U.doneLabel(l.name, r.added, r.skipped) : U.done(r.added, r.skipped, r.unlabeled));
-    if (!r.failed?.length && !r.skippedLines?.length && r.loneFolder?.asLabel !== false) dismiss();
+    if (
+      !r.failed?.length &&
+      !r.skippedLines?.length &&
+      !r.recordedDefects &&
+      r.loneFolder?.asLabel !== false
+    )
+      dismiss();
   }, [state, toast, dismiss]);
 
   if (project.isError || dataset.isError)
@@ -223,7 +230,10 @@ function GenericDataScreen() {
   )
     return <DataSkeleton />;
 
-  if (requested && !Object.values(dataset.data.photos).some((p) => p.id === requested))
+  // 이름표를 추가하거나 옮긴 답에는 칸마다 앞쪽 사진만 있다. 한 번 찾은 사진이 그 목록에 없는 것은 없어진 것이 아니다.
+  if (requested && Object.values(dataset.data.photos).some((p) => p.id === requested))
+    found.current = requested;
+  if (requested && found.current !== requested)
     return dataset.isFetching ? (
       <DataSkeleton />
     ) : (
@@ -362,7 +372,7 @@ function GenericDataScreen() {
         onPick={() => pick()}
         onPickFolder={task === 'location' ? () => pick(undefined, true) : undefined}
         onLabeled={
-          (task === 'location' || task === 'segmentation') && hasSite && canExchange(task)
+          hasSite && canExchange(task)
             ? // 도구 메뉴의 이름표 가져오기 서랍을 연다 (형식 이름은 그 안에 있다)
               openImport
             : undefined

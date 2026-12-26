@@ -19,6 +19,7 @@ import enip_io
 import gateway
 import mqtt_output
 import protocols
+from linesim import read_status
 from modu_line import Client
 from test_collector import EPOCH, ScriptedSource, arm, disarm
 from test_crosscheck_line_2026_12_20 import (begin, finish, lower, require,
@@ -462,7 +463,7 @@ def test_status_after_repeated_number(tmp_path):
             await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(run())
-    state = json.loads(health.path.read_text(encoding="utf-8"))
+    state = read_status(health.path)
     assert state["lastDecisionId"] is None and state["lastResult"] == 3
     require(not state.get("lastModel"), state.get("lastModel"))
 

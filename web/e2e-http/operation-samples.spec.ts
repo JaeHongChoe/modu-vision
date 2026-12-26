@@ -4,7 +4,15 @@ import { execFile } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { partImage } from './images';
-import { api, call, switchableRoute, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  switchableRoute,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을 확인하고 미확인 상태를 구분한다', async ({
   page,
@@ -16,17 +24,17 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
     normalLabel: '양품',
   });
   const path = '/projects/' + id;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   const model = await trainFast(id);
   const base = path + '/models/' + model;
   await api(base + '/active', { reason: '합성 사진에서 표본 확인 기한 시험' }, 'PUT');
+  // 표본은 합격 후보에서만 뽑으므로 아래의 여덟 장이 모두 합격 후보여야 한다.
+  const samples = Array.from({ length: 8 }, (_, j) => partImage(5360 + j, false));
+  await requirePassCandidates(
+    id,
+    model,
+    Object.fromEntries(samples.map((photo, j) => ['표본 ' + j, photo])),
+  );
   const policy = async () =>
     (
       await api<{
@@ -53,12 +61,8 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
   expect(start.reason).toBeNull();
   // 격리된 시험 프로젝트에서 모든 표본이 재검으로 가게 한다.
   const body = new FormData();
-  for (let j = 0; j < 8; j++)
-    body.append(
-      'files',
-      new Blob([new Uint8Array(partImage(5360 + j, false))]),
-      '표본-' + j + '.png',
-    );
+  for (const [j, photo] of samples.entries())
+    body.append('files', new Blob([new Uint8Array(photo)]), '표본-' + j + '.png');
   const inspection = await call<{ id: string }>(base + '/inspections/upload', {
     method: 'POST',
     body,

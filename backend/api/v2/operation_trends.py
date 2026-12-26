@@ -520,8 +520,9 @@ def operation_trends(project_id: str, request: Request,
                 f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
                     from mes.trend_facts f join mes.decisions d on d.id=f.id
                    where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
-                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
-                (lower, upper, review_claims.checking(checks))):
+                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")}
+                        or {decision_records.ANSWERED.replace("body", "d.body").replace("mes.decisions.", "d.")})""",
+                (lower, upper, review_claims.checking(checks), json.dumps(review_claims.answered_photos(checks)))):
             item = decision_records.record_recovery.readable(body)
             if item is not None and decision_records.pass_held(item, checks) is None:
                 continue

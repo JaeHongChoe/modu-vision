@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from backend.api.v2 import designation, field_evidence, inspection, model_manifests, routes, store, verdict
 from backend.engine.class_semantics import class_semantics_record
 from backend.engine.getitune_runtime import Classifier
+from backend.engine.pass_cutoff import learned_good
 from backend.tests.test_api_v2 import create, folder_drop, move_photos, photos, png, wait
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import project_of, terminal
@@ -53,7 +54,9 @@ class Site:
 
     def train(self, *, missed=(), **record):
         """The model as a training of now leaves it: its classes are the labels of today, and it finds every defect but the
-        first two of the label ``missed``, which it calls good. ``record``: what the model says of itself besides."""
+        first two of the label ``missed``, which it calls good. ``record``: what the model says of itself besides; it names the
+        class that is good at that moment, and with two or none of them no class (``pass_cutoff.learned_good``).
+        ``passGate=None``: a model from before that record."""
         state = self.state()
         order = sorted(state["photos"])
         truths = [state["photos"][photo]["label"] for photo in order]
@@ -69,6 +72,10 @@ class Site:
                       confusion=dict(labels=classes, cells=[[pairs.count((a, b)) for b in classes] for a in classes]),
                       predictionRows=[dict(photoId=photo, name=state["photos"][photo]["name"], truth=truth, prediction=answer,
                                            confidence=.99) for photo, (truth, answer) in zip(order, pairs)])
+        good = sorted(verdict.project_normal_classes(store.all_labels(state), state))   # as ``routes._training_request``
+        record = dict(dict(passGate=dict(cutoff=verdict.DEFAULT_REVIEW_THRESHOLD, normalClass=learned_good(good))), **record)
+        if record["passGate"] is None:
+            del record["passGate"]
         root = Path(self.project["models_dir"]) / MODEL
         root.mkdir(parents=True)
         (root / "classifier.onnx").touch()
@@ -170,7 +177,9 @@ def site(tmp_path, monkeypatch):
                     state["photos"][f"p_{i:032x}"] = photo
                 state.update(labels=[good, SCRATCH, CRACK] if listed else [], normal_label=good, normal_aliases=[],
                              explicit_roles=True, fieldAuditPercent=0, secondCheckPercent=0)
-            return Site(api, project, inbox, start)
+            made = Site(api, project, inbox, start)
+            made.count = counted   # what the product reads of its own evidence
+            return made
         yield build
     finally:
         while running:
@@ -274,10 +283,14 @@ def test_a_rename_keeps_the_earlier_names_of_the_good_label(site, listed):
 
 @contextmanager
 def earlier_version(monkeypatch):
-    """Neither the question at a photo nor the repair of a project that is opened."""
+    """Neither the question at a photo, nor the repair of a project that is opened, nor the look at how many good classes a model has
+    and which one it learned."""
     with monkeypatch.context() as earlier:
         earlier.setattr(store, "label_by_photo", lambda state, label: None, raising=False)
         earlier.setattr(designation, "_end_taken_names", lambda project, meta, db: False, raising=False)
+        for module in (verdict, inspection):
+            earlier.setattr(module, "one_good_class", lambda state, normal: True, raising=False)
+            earlier.setattr(module, "own_good_class", lambda state, normal, metadata: True, raising=False)
         yield
 
 
@@ -300,8 +313,8 @@ def said(place, monkeypatch, *names):
 
 
 RECORDS = {
-    "no record of its own": lambda name: {},
-    "roles": lambda name: dict(class_semantics=class_semantics_record([GOOD, name, CRACK], {GOOD: "normal", name: "normal", CRACK: "defect"})),
+    "no record of its own": lambda name: dict(passGate=None),
+    "roles": lambda name: dict(passGate=None, class_semantics=class_semantics_record([GOOD, name, CRACK], {GOOD: "normal", name: "normal", CRACK: "defect"})),
     "pass line": lambda name: dict(passGate=dict(cutoff=.5, normalClass=name)),
 }
 
@@ -309,7 +322,7 @@ RECORDS = {
 @pytest.mark.parametrize("name, record", [(OLD, "no record of its own"), ("FINE", "no record of its own"), (OLD, "roles"), (OLD, "pass line")])
 def test_a_model_trained_in_that_state_passes_nothing_by_the_name_after_a_start(site, monkeypatch, name, record):
     place = site(OLD)
-    before = "REVIEW" if record == "pass line" else "OK"   # a pass line learned for two good labels holds both, today too
+    before = "REVIEW" if record == "pass line" else "OK"   # a pass line learned for two good labels holds both
     with earlier_version(monkeypatch):
         left_behind(place, name)
         place.train(**RECORDS[record](name))
@@ -324,7 +337,7 @@ def test_a_model_trained_in_that_state_passes_nothing_by_the_name_after_a_start(
     for run in place.runs:   # a pass that was given by the name leaves no more
         row, = place.api.get(run + "/photos").raise_for_status().json()["items"]
         assert row["verdict"] == "REVIEW" and (before == "REVIEW" or row["reasonCode"] == "normal_label_changed"), row
-    assert said(place, monkeypatch, GOOD, name) == {GOOD: dict.fromkeys(DOORS, before), name: dict.fromkeys(DOORS, "NG")}
+    assert said(place, monkeypatch, GOOD, name) == {GOOD: dict.fromkeys(DOORS, "REVIEW"), name: dict.fromkeys(DOORS, "NG")}   # R373
     place.restart()   # and only once
     assert asked(place.state()) == asked(state)
 
@@ -334,7 +347,7 @@ def test_the_defects_that_such_a_model_took_for_good_count_as_missed_after_a_sta
     place = site(OLD)
     with earlier_version(monkeypatch):
         left_behind(place, OLD)
-        place.train(missed=OLD)
+        place.train(missed=OLD, passGate=None)
         assert said(place, monkeypatch, GOOD) == {GOOD: dict.fromkeys(DOORS, "OK")}
     place.restart()
     found = designation.operating_criterion(place.project, place.state(), MODEL)
@@ -394,3 +407,25 @@ def test_a_start_ends_a_name_only_when_a_label_of_today_has_it(site, listed):
     assert store.normal_label(state) == apart and state["normal_aliases"] == ([composed] if kept else [])
     assert (asked(state) == before) is kept
     assert not designation.migrate(place.project)
+
+
+# ---------------------------------------------------------------- the good label is deleted (R370)
+
+@pytest.mark.parametrize("again", [OLD, "FINE"])
+def test_the_good_role_ends_with_its_label_in_every_spelling(site, again):
+    """The photo folder of the good label gets its name in capitals and is read again: the good label is recorded in one spelling
+    and stands on the board in the other. It is deleted, and a later label of the name is a new label."""
+    place = site(OLD, listed=False)
+    (store.photos_dir(place.project) / OLD).rename(store.photos_dir(place.project) / "FINE")
+    place.api.post(place.base + "/photos/reindex").raise_for_status()
+    good = [row["id"] for row in photos(place.api, place.project["id"])["items"] if row["label"] == "FINE"]
+    assert len(good) == 6
+    move_photos(place.api, place.project["id"], good, CRACK).raise_for_status()
+    state = place.state()
+    assert state["normal_label"] == OLD and store.normal_label(state) == "FINE"
+    revision = state.get("normalRevision", 0)
+    place.api.delete(place.base + "/labels", params=dict(label="FINE")).raise_for_status()
+    place.api.post(place.base + "/labels", json=dict(name=again)).raise_for_status()
+    state = place.state()
+    assert again in store.all_labels(state) and store.normal_label(state) is None and store.normal_names(state) is None
+    assert state["normalRevision"] == revision + 1

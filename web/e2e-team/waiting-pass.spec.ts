@@ -307,6 +307,41 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       };
       const passed = await answer(await settled(3400), '합격으로 확정');
       expect([passed.decision, passed.secondCheck]).toEqual(['OK', 'agreed']);
+
+      // 두 번째 사람이 동의한 불합격을 첫 사람이 합격으로 바꾼 사진: 이견 정리는 합격이 남아 있고 불합격이 다른 의견이라고 말한다.
+      const both = await inspected(3600);
+      const first = async (decision: string, revision: number) =>
+        send(page, both.next + '/photos/1/decision', 'POST', {
+          decision,
+          revision,
+          policyRevision: both.policyRevision,
+          override: revision > 0,
+        });
+      expect((await first('NG', 0)).status).toBe(200);
+      const asked = (await send(second, project + '/review')).value.items as { id: string }[];
+      const item = asked.find((entry) => entry.id.includes(both.next.split('/').at(-1)!))!.id;
+      for (const body of [
+        { item, action: 'claim' },
+        { item, action: 'decide', verdict: 'NG' },
+      ])
+        expect((await send(second, project + '/review/actions', 'POST', body)).status).toBe(200);
+      await look(page, both.next + '/photos/1');
+      const changed = await first('OK', 1);
+      expect([changed.status, changed.value.decision]).toEqual([200, 'REVIEW']);
+      for (const [width, height] of [
+        [1366, 768],
+        [1920, 1080],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.goto(`/p/${id}/operate/inspect/${both.next.split('/').at(-1)}`);
+        await page.locator('[data-inspection-row="1"]').getByRole('button').first().click();
+        const said = page.getByText(
+          '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.',
+        );
+        await said.scrollIntoViewIfNeeded();
+        await expect(said).toBeVisible();
+      }
+      await page.setViewportSize({ width: 1366, height: 900 });
       const later = await settled(3500);
       // 정리한 담당자 자신에게는 확정 단추가 켜지지 않는다. 다른 담당자에게는 켜진다.
       await page.goto(`/p/${id}/operate/inspect/${later.split('/').at(-1)}`);

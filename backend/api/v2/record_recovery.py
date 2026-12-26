@@ -125,6 +125,13 @@ def keep_text(db, identifier, at, body, key):
     return fact
 
 
+def keep_displaced(db, key, at, body, name):
+    """The text of a record that is about to be written over although it is of another picture (``carried.displace``), under a
+    key of its own: it is no record that has to be written again. The first one is kept, with the name its photo had."""
+    db.execute("insert or ignore into mes.damaged_decisions values(?,?,?,?,null,null,?,?)",
+               (key, at, body, json.dumps(dict(name=name), ensure_ascii=False), now(), now()))
+
+
 def placeholder(db, identifier, at, fact, key, project_id):
     """The re-check that stands where a row cannot be read (or is gone) until it is written again."""
     fact = fact or {}
@@ -225,7 +232,7 @@ def set_aside(directory, file, home, project_id):
     beside the ledger, and a re-check takes its place, so that one damaged row keeps no other from being compared.
     A row that names no photo and of which no other place knows anything stays as it is: it is counted as uncertain
     (``operation_trends``), nothing can be put in its place, and only a backup says what it was. It is listed with the
-    rejects nobody can link (``_unlink``) unless the trends say that no reject of a person was in it.
+    rejects nobody can link (``unlink``) unless the trends say that no reject of a person was in it.
     Returns how many were replaced. On a connection of its own: the ledger's own indexes read each row and refuse a
     damaged one."""
     path = directory / file
@@ -268,7 +275,7 @@ def set_aside(directory, file, home, project_id):
             for identifier, at, body, key in left:
                 fact = keep_text(db, identifier, at, body, key)
                 if not harmless(fact) and not db.execute("select 1 from mes.unlinked_words where id=?", (identifier,)).fetchone():
-                    _unlink(db, identifier, None, None, (fact or {}).get("name"), "line")
+                    unlink(db, identifier, None, None, (fact or {}).get("name"), "line")
             db.execute("commit")
             return 0
         for name, in db.execute("""select name from mes.sqlite_master where type='index' and tbl_name='decisions'
@@ -284,7 +291,7 @@ def set_aside(directory, file, home, project_id):
                        (at or item["time"], json.dumps(item, ensure_ascii=False), identifier))
             operation_trends.record(db, item)
             if key is None and not _line_word(db, identifier)[0] and not harmless(fact):
-                _unlink(db, identifier, None, None, item["name"], "line")
+                unlink(db, identifier, None, None, item["name"], "line")
         db.execute("commit")
         return len(damaged)
     except BaseException:
@@ -323,16 +330,17 @@ def record_of(db, run, pid):
     return (readable(row[0]) if row else None) or {}
 
 
-def _unlink(db, identifier, run, pid, name, why):
+def unlink(db, identifier, run, pid, name, why):
     db.execute("insert or replace into mes.unlinked_words values(?,?,?,?,?,?)", (identifier, run, pid, name, why, now()))
 
 
 def note_unlinked(db, run, found, *, only=None):
-    """``found``: ``{photo: (name, why)}``, everything of this inspection that cannot be linked now."""
-    db.execute("delete from mes.unlinked_words where run=?" + (" and pid=?" if only is not None else ""),
+    """``found``: ``{photo: (name, why)}``, everything of this inspection that cannot be linked now. (What is known of a
+    picture by its bytes alone stays until they are met again: ``carried.linked``.)"""
+    db.execute("delete from mes.unlinked_words where run=? and instr(id,'#')=0" + (" and pid=?" if only is not None else ""),
                (run,) if only is None else (run, only))
     for pid, (name, why) in found.items():
-        _unlink(db, f"{run}-{pid}", run, pid, name, why)
+        unlink(db, f"{run}-{pid}", run, pid, name, why)
 
 
 def weighing(own, disputes):
@@ -352,7 +360,7 @@ def _same(mine, theirs):
     or another kind) says nothing else: otherwise the person who decides the photo again would be told that its inspection
     is the older one."""
     return all(mine.get(key) == theirs.get(key) or key in ("actor", "at") and not (
-        isinstance(theirs.get(key), str) and theirs[key].strip()) for key in SAID)
+        history_entries.says(theirs.get(key))) for key in SAID)
 
 
 def newer(rows, entries):
@@ -368,10 +376,180 @@ def newer(rows, entries):
     return rest, bool(rest) and common < len(rows)
 
 
+def lacked_answers(answers, known):
+    """The answers to regions of a photo that the ledger holds (``answers``) and the inspection (``known``) does not. Both
+    the writing (``_add_answers``) and the question whether an inspection is behind (``is_behind``) ask here, so nothing
+    refuses an action that the comparison would not settle.
+
+    One that no version can have written (``history_entries.answered``) is damage and says nothing: the last whole answer
+    stays valid. Neither does a word for the part which the inspection does not hold although it holds a later answer: an
+    older file lacks the last ones, and this one would come after them all. A confirmed defect is taken in any case."""
+    def key(answer):
+        return tuple(answer.get(name) for name in ("evidenceHash", "decision", "actor", "at"))
+
+    here = Counter(key(answer) for answer in known)
+    lacked = []
+    for answer in filter(history_entries.answered, answers if isinstance(answers, list) else ()):
+        if here[key(answer)]:
+            here[key(answer)] -= 1
+            lacked = [earlier for earlier in lacked if earlier["decision"] == "confirm"]
+        else:
+            lacked.append(answer)
+    return lacked
+
+
+def _against(history, events, run):
+    """What the index says of the photo after ``events``: a reject that somebody's word supports (``carried.index_rows``)?"""
+    from . import carried
+
+    out = verdicts.photo(history.base, events, history.facts)
+    return bool(verdicts.fold(events)["objections"]) and any((row[4], row[7]) == ("NG", 0) for row in carried.index_rows(
+        run, history.pid, None, history.details, out, False)[0])
+
+
+def _supported_by(record):
+    """Do the entries of this record that can be read say by themselves that somebody's word against a pass stands on its
+    photo? A reject of the photo needs more than a region that somebody confirmed as a defect."""
+    from . import opinions
+
+    entries, answers = (record.get(key) if isinstance(record.get(key), list) else [] for key in ("overrideHistory", "regionHistory"))
+    said = opinions.read(opinions.with_regions(opinions._photo_events(dict(record, overrideHistory=entries)), [
+        dict(answer, id=place) for place, answer in enumerate(filter(history_entries.answered, answers), 1)]))
+    return any(one.act != verdicts.REGION or record.get("humanVerdict") != "NG" for one in said.counting)
+
+
+def _rejects(record):
+    """Does the record itself say that a person's reject, or a region confirmed as a defect, stands on its photo?"""
+    return any(row[4] == "NG" for row in word_in(record, None, None, None)[0])
+
+
+def _disputed(record):
+    """... or that people differ about it (``carried.words_of`` asks the same of a deleted inspection)?"""
+    from .carried import _disputed_there
+
+    return _disputed_there(record)
+
+
+def _explains(record, history, *, indexed):
+    """Does the ledger's ``record`` lead by itself to a photo that waits although nobody's word stands against it? A reject
+    that its author took back after another person had said good leaves the disagreement open, and the index keeps a reject
+    in dispute for it. Then nothing is lost. ``indexed``: the index has that very row; without one the record's own re-check
+    is asked.
+
+    Only a history that can be read whole says so (``opinions.whole``), whose entries belong together
+    (``history_entries.coherent``). An emptied one can be read too and explains nothing, and neither does one that leads to
+    anything else than the record itself says: what it waits for (``reasons``, which not every version named; every one that
+    knew ``BEHIND`` and ``UNMATCHED`` named these) and the regions that are confirmed on it (``regionDecisions``). A repeat
+    that the server returned without saying why is no evidence for a pass (``history_entries``), but it is no reject either:
+    here it is read."""
+    from . import carried, opinions
+
+    entries = record.get("overrideHistory")
+    if isinstance(entries, list):
+        record = dict(record, overrideHistory=[
+            dict(entry, act=dict(entry["act"], reason="unnamed")) if isinstance(entry, dict) and entry.get("event") == "undo"
+            and entry.get("decision") is None and entry.get("act") == dict(kind=verdicts.RETURN) else entry for entry in entries])
+    if record.get("verdict") != verdicts.LABEL["REVIEW"] or not record.get("overrideHistory") or not opinions.whole(record):
+        return False
+    answers = record.get("regionHistory") or []
+    if not history_entries.coherent(record["overrideHistory"], regions=bool(answers)):
+        return False
+    last = {answer["evidenceHash"]: answer["decision"] for answer in answers}
+    if any(isinstance(region, dict) and region.get("decision") == "confirm" and region.get("reviewedAt") and not region.get("sourceRun")
+           and last.get(region.get("evidenceHash")) != "confirm" for region in record.get("regionDecisions") or []):
+        return False
+    events = opinions.with_regions(opinions._photo_events(record), answers)
+    out = verdicts.photo(history.base, events, {})
+    reasons = record.get("reasons") if isinstance(record.get("reasons"), list) else []
+    if reasons[:1] == ["changed_evidence"] and len(reasons) > 1 and reasons[1] != out["returnedFor"]:
+        return False
+    if out["returnedFor"] in (BEHIND, UNMATCHED) and out["returnedFor"] not in reasons:
+        return False
+    if indexed:
+        own, disputes, _ = carried.index_rows(None, None, None, None, out, False)
+        return bool(disputes) and (own[0][4], own[0][7]) == ("NG", 0)
+    # The undo of a version that wrote no ``act`` does not say what it left. The record does: the photo waits.
+    standing = verdicts.fold(events)
+    return out["needsReview"] or standing["kind"] == "legacy" and standing["by"].get("plain") is None
+
+
+def lost_reject(db, run, pid, record, history, *, asked=False):
+    """Does the project know a person's reject of this photo that neither the inspection (``history``) nor any readable entry
+    of the ledger's ``record`` carries? Then something of it was damaged or an early version wrote none, and it stands as
+    nobody's (``catch_up``). ``asked``: inside a change, whose own action is no trace of it.
+
+    The index says so. It is written with the record, so what the record can still say has to explain its row: the settled
+    disagreement does, for which the index has a reject too although nobody rejected the photo, and so does one whose
+    reject was taken back (``_explains``). The inspection explains it with the very action (``seq``) the row was written for,
+    or with what stood there then. An entry about another picture is not about this photo (``carried.displace``). Where it
+    has no row the record's own verdict says it."""
+    found = db.execute("select decision,sorting,seq,pixels from mes.photo_decisions where run=? and pid=?", (run, pid)).fetchone()
+    disputed = False
+    indexed = found is not None and db.execute(   # a row in dispute
+        "select 1 from mes.photo_disputes where run=? and pid=?", (run, pid)).fetchone() is not None
+    if found is None:
+        # At the first start after an update there is no index yet, and a damaged one can lack the row: the record's own word.
+        disputed = not (rejected := _rejects(record)) and _disputed(record)
+        found = ("NG" if rejected or disputed else None, 0, None, record.get("pixels"))
+    if found[0] != "NG" or found[1]:
+        return False
+    _, _, seq, pixels = found
+    if None not in (pixels, (history.details or {}).get("pixels")) and pixels != history.details["pixels"] or _supported_by(record):
+        return False
+    if (indexed or disputed) and _explains(record, history, indexed=indexed):
+        return False
+    events = history.actions()
+    numbers = [event["seq"] for event in events if type(event.get("seq")) is int]
+    if seq and seq in numbers:
+        return False
+    if asked and numbers:
+        events = [event for event in events if event.get("seq") != max(numbers)]
+        numbers.remove(max(numbers))
+    if seq is None:   # nothing says for which action the record was written: what stands now has to carry it
+        # (A photo that waits without anybody's word, as for a withdrawn model result, has the reason of a dispute too.)
+        return not _against(history, events, run) and not (
+            disputed and verdicts.photo(history.base, events, history.facts)["needsReview"])
+    if seq and numbers:
+        end = next((place for place, event in enumerate(events) if (event.get("seq") or 0) > seq), len(events))
+        return not _against(history, events[:end], run)
+    # Actions of an early version have no number: one of them can be the one the row was written for.
+    return not any(_against(history, events[:end], run) for end in range(len(events), 0, -1))
+
+
+def _may_be_lost(db, run, pid, record):
+    """The cheap question before ``lost_reject``, for every answer a person gives."""
+    row = db.execute("select decision='NG' and sorting=0 from mes.photo_decisions where run=? and pid=?", (run, pid)).fetchone()
+    return bool(row[0]) if row else _rejects(record) or _disputed(record)
+
+
+def _history(db, pid):
+    """The history of a photo as its inspection holds it now, or None: a receipt older than numbered photos has none."""
+    from . import inspection
+
+    if "id" not in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
+        return None
+    recipe = inspection.photo_recipe(db, json.loads(db.execute("select spec from main.run").fetchone()[0]), pid)
+    return photo_history.History(db, pid, photo_history.row_of(db, pid), inspection_evidence.read(db, pid), recipe)
+
+
+def _was_followed(db, run):
+    """Did the ledger follow the inspection when this write to it began (``carried.sync``)? Then the file holds everything
+    the ledger ever knew of it."""
+    return bool(db.execute("select 1 from main.sqlite_master where name='change_mark'").fetchone() and db.execute(
+        "select 1 from mes.carry_runs r join main.change_mark m on m.began=r.mark where r.run=?", (run,)).fetchone())
+
+
 def is_behind(db, run, pid):
-    """Does the ledger hold an action of this photo that its inspection does not? Asked inside a change, when the
-    inspection has the new action already."""
-    entries = record_of(db, run, pid).get("overrideHistory")
+    """Does the ledger hold an action of this photo, or an answer to one of its regions, that its inspection does not?
+    Asked inside a change, when the inspection has the new one already. A person's reject that no readable action carries is
+    one too (``lost_reject``)."""
+    record = record_of(db, run, pid)
+    if _may_be_lost(db, run, pid, record) and not _was_followed(db, run) and (history := _history(db, pid)) and lost_reject(
+            db, run, pid, record, history, asked=True):
+        return True
+    if (answers := record.get("regionHistory")) and lacked_answers(answers, inspection_evidence.region_answers(db, pid)):
+        return True
+    entries = record.get("overrideHistory")
     if not isinstance(entries, list) or not entries:
         return False
     rows = [dict(zip(("revision", *SAID), row)) for row in db.execute(
@@ -466,25 +644,15 @@ def _add_actions(history, entries, seq):
 
 def _add_answers(history, answers):
     """The same for the answers people gave to the regions of the photo."""
-    def key(answer):
-        return tuple(answer.get(name) for name in ("evidenceHash", "decision", "actor", "at"))
-
-    known = Counter(key(answer) for answer in history.regions)
-    missing = []
-    for answer in answers:
-        if not isinstance(answer, dict) or not answer.get("evidenceHash"):
-            continue
-        if known[key(answer)]:
-            known[key(answer)] -= 1
-        else:
-            missing.append(answer)
+    missing = lacked_answers(answers, history.regions)
     if not missing:
         return False
     db, pid = history.db, history.pid
     inspection_evidence.region_schema(db)
     details = inspection_evidence.read(db, pid)
     for answer in missing:
-        place = {name: answer[name] for name in ("after", "seq", "held") if answer.get(name) is not None}
+        place = {name: answer[name] for name, kind in (("after", int), ("seq", int), ("held", dict))
+                 if type(answer.get(name)) is kind}
         db.execute("""insert into main.region_decisions(pid,evidenceHash,previous,decision,actor,at,place)
                       values(?,?,null,?,?,?,?)""",
                    (pid, answer["evidenceHash"], answer.get("decision"), answer.get("actor"), answer.get("at"),
@@ -514,16 +682,56 @@ def _agrees(fact, out, row):
     return (fact["final"], fact["human"]) == ({"OK": "P", "NG": "F"}.get(word, "R"), human)
 
 
-def lost_rows(db, run):
+def keys(run, only=None):
+    """The keys of an inspection's records in the ledger, or of the photo ``only``: from the first, up to the second."""
+    return (run + "-", run + ".") if only is None else (f"{run}-{only}", f"{run}-{only} ")
+
+
+def knows(db, run, pid):
+    """Does the project's record hold anything for this number of this inspection: a record, an entry of the index, a fact
+    of the trends or a text that could not be read? For a photo that gets its number or its first result now it does only
+    when the inspection file came back older."""
+    return bool(db.execute("""select exists(select 1 from mes.decisions where id=?1)
+        or exists(select 1 from mes.photo_decisions where run=?2 and pid=?3)
+        or exists(select 1 from mes.trend_facts where id=?1) or exists(select 1 from mes.damaged_decisions where id=?1)""",
+                           (f"{run}-{pid}", run, pid)).fetchone()[0])
+
+
+def free_number(db, run, number):
+    """``number``, the next one of the inspection file, or where the record knows it the first one after all it knows."""
+    if not knows(db, run, number):
+        return number
+    between = keys(run)
+    named = [int(key[2]) for identifier, in db.execute("""select id from mes.decisions where id>=?1 and id<?2
+        union select id from mes.trend_facts where id>=?1 and id<?2 union select id from mes.damaged_decisions where id>=?1 and id<?2""",
+                                                       between) if (key := KEY.fullmatch(identifier)) and key[1] == run]
+    indexed, = db.execute("select coalesce(max(pid),0) from mes.photo_decisions where run=?", (run,)).fetchone()
+    return max(number, indexed, *named) + 1
+
+
+def skip_key(run, number):
+    return f"{run}-skip-{number:012d}"
+
+
+def free_skip(db, run, number):
+    """The same for the record of a photo that was skipped (``decision_records.skipped_frame``)."""
+    if not db.execute("select 1 from mes.decisions where id=?", (skip_key(run, number),)).fetchone():
+        return number
+    last, = db.execute("select max(id) from mes.decisions where id>=? and id<?",
+                       (skip_key(run, number), f"{run}-skip-:")).fetchone()
+    return int(last.rpartition("-")[2]) + 1
+
+
+def lost_rows(db, run, only=None):
     """``{photo: (what the trends kept of it, was it damaged)}`` of this inspection's photos whose ledger record cannot
-    be read, or is not there although the ledger once held it (its index or its trends still name the photo)."""
-    prefix, end = run + "-", run + "."
+    be read, or is not there although the ledger once held it (its index or its trends still name the photo). ``only``:
+    of this photo."""
     found = {pid: (json.loads(fact) if fact else None, True) for pid, fact in db.execute(
-        "select pid,fact from mes.damaged_decisions where run=? and restored is null", (run,))}
-    known = {pid: None for pid, in db.execute("""select pid from mes.photo_decisions p where run=? and pid>0
-        and not exists(select 1 from mes.decisions d where d.id=p.run||'-'||p.pid)""", (run,))}
+        "select pid,fact from mes.damaged_decisions where run=?1 and restored is null and (?2 is null or pid=?2)", (run, only))}
+    known = {pid: None for pid, in db.execute("""select pid from mes.photo_decisions p where run=?1 and pid>0
+        and (?2 is null or pid=?2) and not exists(select 1 from mes.decisions d where d.id=p.run||'-'||p.pid)""", (run, only))}
     for identifier, *fact in db.execute(f"""select id,{','.join(FACT)} from mes.trend_facts f where id>=? and id<?
-            and not exists(select 1 from mes.decisions d where d.id=f.id)""", (prefix, end)):
+            and not exists(select 1 from mes.decisions d where d.id=f.id)""", keys(run, only)):
         key = KEY.fullmatch(identifier)
         if key and key[1] == run:
             known[int(key[2])] = dict(zip(FACT, fact))
@@ -540,30 +748,37 @@ def decided(db):
     return {pid for pid, in db.execute(f"select id from main.photos where id in ({acted}) and result is not null")}
 
 
-def catch_up(db, root, *, in_step, next_seq):
+def catch_up(db, root, *, in_step, next_seq, only=None, strange=False):
     """Inside the transaction that reads one inspection (``db`` is its file, the ledger attached), before what stands
     is derived: the inspection gets what the ledger knows and it does not, and every photo of which the latest word
     cannot be shown waits for a person. ``in_step``: the file is the very one the ledger last followed (its change
-    mark). Returns ``(whether the inspection was changed, the photos whose ledger record has to be written again)``."""
+    mark). Returns ``(whether the inspection was changed, the photos whose ledger record has to be written again)``.
+
+    ``only``: the photo that got its first result just now (``carried.first_record``). The model has no say against a word
+    that the ledger's record alone gives the photo, as for one that the file does not hold (``word_in``). ``strange``:
+    that record is of another picture. Nothing of it is given to the photo, which waits for a person."""
     from . import carried, inspection
 
     if "id" not in {row[1] for row in db.execute("pragma main.table_info(photos)")}:
         return False, set()
     run = root.name
     ledger = {}
-    for identifier, body in db.execute("""select id,body from mes.decisions where id>=? and id<? and (
-            json_array_length(body,'$.overrideHistory')>0 or json_array_length(body,'$.regionHistory')>0)""",
-                                       (run + "-", run + ".")):
+    for identifier, body in db.execute("""select id,body from mes.decisions where id>=? and id<? and case when json_valid(body)
+            then json_array_length(body,'$.overrideHistory')>0 or json_array_length(body,'$.regionHistory')>0
+                or json_extract(body,'$.humanVerdict')='NG' or json_extract(body,'$.reasons[0]')='changed_evidence' end""",
+                                       keys(run, only)):
         key = KEY.fullmatch(identifier)
         if key and key[1] == run:
             ledger[int(key[2])] = readable(body)
     index = {pid: dict(decision=decision, seq=seq, sorting=bool(sorting)) for pid, decision, seq, sorting in db.execute(
-        "select pid,decision,seq,sorting from mes.photo_decisions where run=? and pid>0", (run,))}
-    lost = lost_rows(db, run)
-    here = {row[0] for row in db.execute("select id from main.photos where result is not null")}
+        "select pid,decision,seq,sorting from mes.photo_decisions where run=?1 and pid>0 and (?2 is null or pid=?2)", (run, only))}
+    lost = lost_rows(db, run, only)
+    if strange:
+        ledger, index, lost = {}, {}, {only: (None, False)}
+    here = {only} if only is not None else {row[0] for row in db.execute("select id from main.photos where result is not null")}
     spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
     changed = False
-    for pid in sorted((set(ledger) | set(index) | set(lost)) & here):
+    for pid in sorted((set(ledger) | set(index) | set(lost)) & here if only is None else here):
         row = photo_history.row_of(db, pid)
         details = inspection_evidence.read(db, pid)
         recipe = inspection.photo_recipe(db, spec, pid)
@@ -579,8 +794,10 @@ def catch_up(db, root, *, in_step, next_seq):
                 for row in carried.index_rows(run, pid, None, details, derived, False)[0]):
             number = None
         entries = record.get("overrideHistory") if isinstance(record.get("overrideHistory"), list) else []
-        answers = record.get("regionHistory") if isinstance(record.get("regionHistory"), list) else []
-        added = _add_answers(history, answers) if answers else False
+        # (The very file that the ledger followed holds all of it: there only the index is asked.)
+        unheld = not strange and (word is not None or not in_step) and lost_reject(
+            db, run, pid, record or record_of(db, run, pid), history)
+        added = _add_answers(history, record.get("regionHistory"))
         if newer(_rows(history), entries)[0]:
             added = _add_actions(history, entries, number or next_seq(db)) or added
         if added:   # as the next reader reads it
@@ -588,8 +805,10 @@ def catch_up(db, root, *, in_step, next_seq):
             history = photo_history.History(db, pid, row, details, recipe)
         out = history.derive()
         said = None   # what is known beyond the inspection: a reject, or only that it is not the latest word
-        if added:
-            changed = True
+        changed = changed or added
+        if unheld:   # also when something was added: what was damaged is not among it
+            said = "NG"
+        elif added:
             said = BEHIND if not out["needsReview"] and (out["decision"] or row.get("verdict")) == "OK" else None
         elif number is not None:
             said = "NG" if word["decision"] == "NG" and not word["sorting"] else BEHIND
@@ -600,6 +819,9 @@ def catch_up(db, root, *, in_step, next_seq):
             elif not in_step and not _agrees(fact, out, row) and not (
                     word and (word["decision"], word["seq"]) == (out["decision"], seq)):
                 said = BEHIND
+        if only is not None and said is None and (out["decision"] or row.get("verdict")) == "OK" and not out["needsReview"]:
+            alone = word_in(record_of(db, run, pid), run, pid, None)[0]
+            said = None if strange or not alone else "NG" if alone[0][4] == "NG" else BEHIND
         if said is None or _rejected(out):
             continue
         changed = True
@@ -643,24 +865,30 @@ def word_in(record, run, pid, pixels):
     waits = reasons[1] if reasons[:1] == ["changed_evidence"] and len(reasons) > 1 else None
     if waits == verdicts.REGION_DEFECT:
         return [(run, pid, pixels, name, "NG", 0, trial, 0, None)], [(run, pid)]
-    last = (record.get("overrideHistory") or [None])[-1]
+    history = record.get("overrideHistory")
+    last = history[-1] if isinstance(history, list) and history else None
     act = last.get("act") if isinstance(last, dict) else None
     act = act if isinstance(act, dict) else {}
     kind = act.get("kind")
     # (Any other first reason is the model's own: the photo is back at its re-check and waits for nobody's word.)
     unnamed = waits is None and (not reasons or reasons[0] in ("changed_evidence", "legacy_model_inputs", *INPUT_GUIDANCE))
-    if (waits in (verdicts.UNDONE, verdicts.SETTLEMENT_OPEN, BEHIND) or kind == verdicts.DISAGREE
+    if (waits in (verdicts.UNDONE, verdicts.SETTLEMENT_OPEN, BEHIND, UNMATCHED) or kind == verdicts.DISAGREE
             or kind == verdicts.RETURN and act.get("reason") == BEHIND
             or unnamed and kind in (verdicts.UNDO, verdicts.LEGACY)):
         return [(run, pid, pixels, name, HELD_WORD, 0, trial, 0, None)], [(run, pid)]
     return [], []
 
 
-def without_photo(db, root, here, save):
+def without_photo(db, root, here, save, state):
     """The ledger records of one inspection whose photo its file does not hold (``here``: the photos it holds; none at
     all when the file cannot be read). ``save``: a pass among them is stored as a re-check from now on; without it
     (the whole file cannot be read now) the record stays as it is and ``pass_stops`` holds its pass. Returns the index
-    rows that keep the weight of what people said there, and what cannot be linked: ``(own, disputes, unlinked)``."""
+    rows that keep the weight of what people said there, and what cannot be linked: ``(own, disputes, unlinked)``.
+    ``state``: the project's settings. A second person's agreement with a reject that still counts is kept there alone, and
+    such a photo has the row of a held one, whatever else its record says (R301)."""
+    from .carried import HELD_WORD
+    from .decision_records import agreed_reject_left
+
     run = root.name
     own, disputes, unlinked = [], [], {}
     kept = {row[1]: tuple(row) for row in db.execute(
@@ -691,7 +919,9 @@ def without_photo(db, root, here, save):
                 unlinked[pid] = ((damaged[pid] or {}).get("name"), "record")
             continue
         else:
-            rows = word_in(record, run, pid, picture_of(root, pid, record))
+            rows = word_in(record, run, pid, pixels := picture_of(root, pid, record))
+            if not rows[0] and not record.get("sorting") and agreed_reject_left(record, state):
+                rows = [(run, pid, pixels, record.get("name"), HELD_WORD, 0, int(bool(record.get("trial"))), 0, None)], [(run, pid)]
         own += rows[0]
         disputes += rows[1]
         if any(not row[2] for row in weighing(*rows)) and not any(

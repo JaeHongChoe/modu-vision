@@ -148,6 +148,8 @@ AREAS = {
         ),
     },
     "exports": {
+        "label_import_folders": ("Check one level of each registered input folder for subfolders that could be classes. "
+                                 "A null subfolders count means the folder cannot be read now."),
         "import_labels_folder": "First preview the folder, then apply with that token and identical options in this run. Both steps require approval.",
         "import_labels": "Preview only. Use reviewed=false unless the user confirms review. Report unmatched, empty, clipped and dropped counts.",
         "import_staged_labels": "Apply after human approval using this run's preview token and identical options. Preview again after any change.",
@@ -187,6 +189,8 @@ AREAS = {
         "flag_expert": "Flag one photo for expert review with a reason after approval.",
         "disagreements": "List second-review disagreements and their item IDs.",
         "review_action": "After approval, claim or release an item, or resolve an expert question. A second person’s agree, disagree or decide is refused here: it is given on the two-person check screen, looking at the photo. For releases use expectedClaim \"mine\". For a manager's approved handoff or release of someone else's claim send the displayed claimedBy and claimedAt together in expectedClaim. Never act as a second person for the first reviewer.",
+        "ask_label_confirmation": "Ask a different person to confirm a label change, with the user's reason, after approval. The label does not change until someone else confirms it. This is the only way to turn a defect that a model missed into a good photo. For boxes and masks propose no_defect or revise.",
+        "list_label_requests": "List label confirmation requests with their state: open, confirmed, kept, withdrawn or outdated. Only a person can confirm one, on screen.",
         "label_queue": "Rank photos for labelling given a model and optional comparison model.",
         "label_quality": "Summarise blind second-label agreement per defect class, rejection reasons and each labeller's workload.",
         "defect_book": "Read the project's defect definitions, criteria and reference photo list per class.",

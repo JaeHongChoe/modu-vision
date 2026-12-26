@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from html import escape
 import math
 
+from .decision_reasons import MESSAGES
+
 SPLIT_NAMES = {"train": "학습", "val": "검증", "test": "시험"}
 
 PASS_STATUS = {
@@ -26,6 +28,7 @@ HELD_REASONS = {
     "calibration_defect_missed": "판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.",
     "no_independent_defect_check": "학습과 따로 확인한 불량 사진이 없습니다.",
     "normal_label_changed": "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다.",
+    "normal_label_required": MESSAGES["normal_label_required"],
     "no_training_pass_cutoff": "학습 사진만으로 판정 기준을 정할 수 없습니다.",
     "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표를 넘습니다.",
     "unmeasured_pass_miss": "통계에서 제외된 합격 후보에서 불량을 확인해 자동 합격을 보류했습니다.",
@@ -620,6 +623,8 @@ def model_status(policy, evidence, active):
         return "held", "현재 검사 영역에서 시험 사진 전체의 놓침 여부를 확인하지 못했습니다."
     if policy.get("regionMismatch") == "held":
         return "held", "현재 검사 영역에서 다시 평가하거나 다시 학습해야 합니다."
+    if policy.get("everyPhotoAsked"):
+        return "held", HELD_REASONS[policy["everyPhotoAsked"]]
     if not active:
         return "held", "운영 모델이 아닙니다. 이 모델로 검사하면 합격 후보를 모두 재검으로 보냅니다."
     status = (evidence or {}).get("status")
@@ -959,7 +964,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         bars = class_bars(result)
         first = Chart("정답 종류별 분류 결과", "사진 수 (장)", "장", bars,
                       legend=legend(("맞게 분류", "accent"), ("다르게 분류", "fail")),
-                      note="양품 이름표가 없어 정답 종류별 분류 결과를 그렸습니다.")
+                      note=("양품 이름표가 학습 당시와 달라" if policy.get("everyPhotoAsked") == "normal_label_changed" else "양품 이름표가 없어")
+                      + " 정답 종류별 분류 결과를 그렸습니다.")
     notes = []
     if not policy_known:
         notes.append("양품 이름표 또는 사진별 판정 근거가 부족해 운영 판정 수를 미측정으로 표시했습니다.")

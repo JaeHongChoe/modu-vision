@@ -88,7 +88,9 @@ const BELOW_SLOT = 8;
 
 /**
  * 안쪽 칸이 보이도록 바깥 칸만 옮긴다. 창 전체는 움직이지 않는다. below는 안쪽 칸 아래에 남길 여백이다
- * (브라우저가 스크롤 위치를 정수로 맞추므로 여백이 없으면 마지막 1픽셀이 잘릴 수 있다).
+ * (브라우저가 스크롤 위치를 정수로 맞추므로 여백이 없으면 마지막 1픽셀이 잘릴 수 있다). 버린 변경의 문장이 바깥 칸의
+ * 아래쪽에 붙어 있으면 그 문장의 위까지만 보이는 자리다: 그 뒤에 가린 단추는 보이지도 않고, 문장이 사라지면 같은
+ * 자리의 누름을 받는다.
  */
 function reveal(
   outer: HTMLElement | null | undefined,
@@ -99,7 +101,11 @@ function reveal(
   const o = outer.getBoundingClientRect();
   const i = inner.getBoundingClientRect();
   if (i.top < o.top) outer.scrollTop -= o.top - i.top;
-  else if (i.bottom + below > o.bottom) outer.scrollTop += i.bottom + below - o.bottom;
+  else {
+    const line = outer.querySelector('.stored-dropped')?.getBoundingClientRect();
+    const end = Math.min(o.bottom, line?.top ?? o.bottom);
+    if (i.bottom + below > end) outer.scrollTop += i.bottom + below - end;
+  }
 }
 
 /**
@@ -108,12 +114,25 @@ function reveal(
  * 안내 칸은 높이를 미리 잡아 두어, 무엇을 하든 그 아래의 단추가 움직이지 않는다. 다음 사전 박스·다음 사진은 키표
  * (N·P, [ ])에 있고, 검수 기록은 접힘 안에 있다.
  */
-export function ProposalSide({ review, boxes }: { review: Review; boxes: readonly Box[] }) {
+export function ProposalSide({
+  review,
+  boxes,
+  onConfirm,
+  line,
+}: {
+  review: Review;
+  boxes: readonly Box[];
+  /** 확인 단추: 편집기가 저장하고 다음 사진을 연다 (C와 같다) */
+  onConfirm: () => void;
+  /** 옆 칸 아래쪽에 있는 버린 변경의 문장. 바뀔 때마다 다른 수이고, 없으면 null이다. */
+  line: number | null;
+}) {
   const { photoId, enabled, batch, view, selected } = review;
   const anchor = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const started = useRef<string | undefined>(undefined);
   const opened = useRef<string | undefined>(undefined);
+  const covered = useRef<number | null>(null);
   const decided = batch && !review.ordered.length ? `${batch.jobId}:${photoId}` : undefined;
   // 사진마다 옆 칸을 맨 위에서 시작하고, 사진에서 고른 사전 박스의 줄은 늘 옆 칸 안에 보인다.
   useLayoutEffect(() => {
@@ -126,10 +145,11 @@ export function ProposalSide({ review, boxes }: { review: Review; boxes: readonl
     reveal(list.current, row);
     reveal(side, row, 1);
     // 남은 사전 박스가 없는 사진을 열면 확인 단추나 답이 바로 보이게 한다.
-    if (decided && opened.current !== decided)
+    if (decided && (opened.current !== decided || (line !== null && line !== covered.current)))
       reveal(side, side?.querySelector<HTMLElement>('.proposal-slot'), BELOW_SLOT);
     opened.current = decided;
-  }, [photoId, enabled, selected, batch?.jobId, decided]);
+    covered.current = line;
+  }, [photoId, enabled, selected, batch?.jobId, decided, line]);
   return (
     <>
       <span ref={anchor} hidden />
@@ -141,6 +161,7 @@ export function ProposalSide({ review, boxes }: { review: Review; boxes: readonl
           view={view}
           boxes={boxes}
           list={list}
+          onConfirm={onConfirm}
         />
       )}
     </>
@@ -153,12 +174,14 @@ function ProposalPanel({
   view,
   boxes,
   list,
+  onConfirm,
 }: {
   review: Review;
   batch: NonNullable<Review['batch']>;
   view: NonNullable<Review['view']>;
   boxes: readonly Box[];
   list: RefObject<HTMLOListElement>;
+  onConfirm: () => void;
 }) {
   const person = usePersonName();
   const { all, ordered, current, editBox, panelDrawn } = review;
@@ -320,12 +343,7 @@ function ProposalPanel({
             <>
               {boxes.length === 0 && <p className="small">{N.noneAccepted}</p>}
               <div className="row">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => void review.confirm()}
-                >
+                <Button size="sm" variant="primary" disabled={busy} onClick={onConfirm}>
                   {boxes.length ? M.confirmPhoto : N.confirmNone} <kbd>C</kbd>
                 </Button>
               </div>

@@ -69,6 +69,31 @@ describe('이름표 가져오기: 쓸 수 없는 클래스 이름', () => {
   });
 });
 
+describe('관리자가 정하지 않은 주소에서 로그인', () => {
+  const refused = (code: string, details?: Record<string, unknown>) =>
+    accountError(new SessionError(403, 'Forbidden', code, details), 'login');
+  it('권한이 아니라 주소가 까닭임을 말하고 접속할 주소를 모두 알려 준다', () => {
+    expect(
+      refused('address_not_allowed', {
+        addresses: ['https://vision.example.internal:8443', 'https://192.0.2.10:8443'],
+      }),
+    ).toBe(
+      '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ' +
+        'https://vision.example.internal:8443, https://192.0.2.10:8443',
+    );
+  });
+  it('주소가 오지 않았거나 주소가 아닌 값이면 문장만 보인다', () => {
+    for (const details of [undefined, { addresses: 'x' }, { addresses: [1, 'javascript:0'] }])
+      expect(refused('address_not_allowed', details)).toBe(
+        '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오.',
+      );
+  });
+  it('서버가 주소를 확인하지 못한 때와 권한이 없는 때는 문장이 다르다', () => {
+    expect(refused('address_unconfirmed')).toContain('접속 주소를 확인하지 못했습니다');
+    expect(refused('forbidden')).toBe('관리자만 볼 수 있는 화면입니다.');
+  });
+});
+
 describe('로그인 아이디: 영문자·숫자와 일부 기호만', () => {
   it('규칙은 서버 검증과 같다', () => {
     expect(validUsername('inspector-demo')).toBe(true);

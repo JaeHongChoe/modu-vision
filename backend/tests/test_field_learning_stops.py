@@ -388,7 +388,7 @@ def test_a_reject_of_a_deleted_inspection_goes_on_holding_a_frozen_pass(reviewer
 
     asked("같은 사진에 사람이 내린 판정이 서로 달라")   # why it was sent back, while that inspection was there
     say(case.api, case, "OK")                       # somebody else's pass does not end it
-    asked("삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다.")
+    asked("기록이 바뀐 검사나 삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다.")
     say(case.other, case, "OK")
     assert carried.idle(30) and kept_truth(case) == PASS and not waiting(case.api, case)
 

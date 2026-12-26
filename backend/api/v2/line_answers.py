@@ -587,7 +587,7 @@ def _recovered(db, decision, key, fingerprint, line_key, body):
     item = _kept(body)
     # What a person says later about this record holds the same picture under any other key.
     carried.line_pixels(db, item, item.get("linePixels"))
-    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
+    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid", "filesUnproven"):
         item.pop(name, None)
     not_passed(item, NOT_DELIVERED)
     item.update(answerState=NOT_DELIVERED, reasonDetails=reason_details([NOT_DELIVERED]))

@@ -190,6 +190,9 @@ class Stops:
         self._known, self._reads, self._ahead = {}, {}, {}
         self.standing, self._kept_evidence = {}, kept
         self.pictures, self.names = set(), set()   # of the passes that a word elsewhere could end (``_rejected``)
+        # What ``_rejected`` found out about the other photos of a picture. It is filled while passes are asked about, so it is
+        # no answer to compare at the end (``once``, ``asked_again``).
+        self.others = {}
 
     @property
     def unread(self):
@@ -244,19 +247,29 @@ class Stops:
             judged, pixels = self._kept(*photo)
         return Pass(
             PHOTO, by, record.get("modelId"), judged, field_evidence.assigned(record).get("config"),
-            waiting=by == PERSON and decision_records.needs_second_check(record, self.state), photo=photo, pixels=pixels)
+            waiting=by == PERSON and (decision_records.unmatched(record, self.state)
+                                      or decision_records.awaits_second(record, self.state)), photo=photo, pixels=pixels)
 
     def photo(self, recipe, item, details, run, *, waiting):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
         ``waiting``: it is a person's pass that a second person has still to confirm)."""
-        if recipe.get("mode") == "sorting" or recipe.get("trial"):
+        if recipe.get("mode") == "sorting":
             return None
+        if recipe.get("trial"):
+            return self._in_a_trial((run, item["id"]), waiting) if item.get("decision") else None
         if self.unread:
             return UNREADABLE
         return self._asked(lambda: self._first(Pass(
             PHOTO, REPEATED if details.get("sourceRun") else PERSON if item.get("decision") else OWN,
             recipe.get("modelId"), basis(recipe, item), field_evidence.assigned(item).get("config"),
             waiting=waiting, photo=(run, item["id"]), pixels=details.get("pixels"))))
+
+    def _in_a_trial(self, photo, waiting):
+        """A trial inspection hands nothing out, and nothing that changed since stops a pass there. What people say about the
+        photo itself is asked all the same, as its record and the count of its inspection say it: a person's pass whose
+        second person is missing, or that a second person's answer holds, is a re-check there too. Settings that are lost
+        hold it no more than its record (``reason``)."""
+        return SECOND_PERSON if waiting else self._asked(lambda: _answered(self, photo)[1])
 
     def _first(self, given, to_line=False):
         """The first condition that objects."""
@@ -433,15 +446,23 @@ def _inspection(stops, run):
 def _ledger_agrees(stops, given):
     """The ledger follows the inspection and says pass of the photo as well. Both are written in one step: where they
     differ, one of them is an older copy or was damaged, and the pass is not the latest word that can be shown. The same
-    for a record whose history or second check nobody can match (``decision_records.unmatched``)."""
+    for a record whose history or second check nobody can match (``decision_records.unmatched``). With the check off as well,
+    a kept answer of a second person can hold the pass (``held_by_answer``)."""
     if _inspection(stops, given.photo[0]) == record_recovery.BEHIND:
         return record_recovery.BEHIND
-    row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*given.photo),)).fetchone()
-    record = record_recovery.readable(row[0]) if row else None
+    record, reason = _answered(stops, given.photo)
+    return reason or (None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND)
+
+
+def _answered(stops, photo):
+    """The ledger's record of an inspected photo, or None, and what in it or in a kept answer of a second person holds its pass."""
     from . import decision_records
+
+    row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*photo),)).fetchone()
+    record = record_recovery.readable(row[0]) if row else None
     if record and decision_records.unmatched(record, stops.state):
-        return record_recovery.UNMATCHED
-    return None if record and record.get("verdict") == verdicts.LABEL["OK"] else record_recovery.BEHIND
+        return record, record_recovery.UNMATCHED
+    return record, decision_records.held_by_answer(record, stops.state) if record else None
 
 
 def _unlinked_reject(stops, given):
@@ -450,7 +471,7 @@ def _unlinked_reject(stops, given):
         from . import inspection
 
         deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
-        return [(run, pid) for run, pid in stops.ledger.execute("select run,pid from mes.unlinked_words") if run not in deleted]
+        return [(run, pid) for run, pid in stops.ledger.execute("select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
 
     others = [photo for photo in stops.once("unlinked", found) if photo != given.photo]
     return record_recovery.UNLINKED if others else None
@@ -589,7 +610,7 @@ def _rejected(stops, given):
     (that says nothing against the part)."""
     from . import carried, inspection
 
-    deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
+    deleted, known = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)), stops.others
     if given.source == LINE:
         # The picture as the record kept it. The model's own pass is held by a reject of the same file name as well, as a
         # new request is; a person has looked at this photo.
@@ -599,16 +620,17 @@ def _rejected(stops, given):
         stops.names.update([given.record.get("name")] if own else ())
         word = carried.standing(stops.ledger, seen and seen[0], given.record.get("name") if own else None, trial=False,
                                 sorting=False, line=identifier, state=stops.state if own else None,
-                                catalogue=stops.state, deleted=deleted)
+                                catalogue=stops.state, deleted=deleted, known=known)
         return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
     pixels = given.pixels
     if not pixels:   # a record of an earlier version: the index of the same inspection may know it
-        known = stops.ledger.execute("select pixels from mes.photo_decisions where run=? and pid=?", given.photo).fetchone()
-        pixels = known[0] if known else None
+        indexed = stops.ledger.execute("select pixels from mes.photo_decisions where run=? and pid=?", given.photo).fetchone()
+        pixels = indexed[0] if indexed else None
     pixels = pixels or picture(store.v2_dir(stops.project) / "inspections" / given.photo[0] / str(given.photo[1]))
     stops.pictures.add(pixels)
     word = carried.standing(stops.ledger, pixels, None, trial=False, sorting=False, exclude=given.photo,
-                            state=None if given.by == PERSON else stops.state, catalogue=stops.state, deleted=deleted)
+                            state=None if given.by == PERSON else stops.state, catalogue=stops.state, deleted=deleted,
+                            known=known)
     return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
 
 

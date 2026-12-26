@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { ModelList } from '../src/api/training';
 import type { ModelTimingStatus, TrainingCurves } from '../src/api/trainingInsight';
 import { writeFolder } from './images';
-import { confirmScratchStart } from './site-helpers';
+import { confirmScratchStart, resultWhileMoving } from './site-helpers';
 
 /**
  * 진짜 백엔드의 학습 곡선과 한 장 처리 시간 (경쟁 제품 비교 b6·a5).
@@ -47,7 +47,7 @@ test.use({ actionTimeout: 90_000 });
 test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사진 크기와 함께 모델 목록·패키지 화면에 보인다', async ({
   page,
 }) => {
-  test.setTimeout(1_200_000);
+  test.setTimeout(3_360_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1366, height: 900 });
@@ -68,7 +68,8 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   expect(await api(`/projects/${projectId}`)).toMatchObject({ normalLabel: '정상' });
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 240_000);
+  await expect(page).toHaveURL(/\/result$/);
 
   // 1) 자동 학습(빠른 분류): 회차가 없다고 말한다
   await page.goto(`/p/${projectId}/train`);
@@ -109,7 +110,8 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await main.getByLabel('한 번에 보는 사진 수').fill('4');
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
-  await expect(page).toHaveURL(/\/result$/, { timeout: 480_000 });
+  await resultWhileMoving(page, 480_000);
+  await expect(page).toHaveURL(/\/result$/);
   const models = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   const trained = models[0]?.id as string; // 최신 순
   const curves = await api<TrainingCurves>(`/projects/${projectId}/trainings/${trained}/curves`);

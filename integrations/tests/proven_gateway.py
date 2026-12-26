@@ -10,8 +10,10 @@ import asyncio
 import os
 from pathlib import Path
 import sys
+import time
 
 import gateway
+import receipts
 
 STAND_IN = "stand-in for capture evidence (tests only)"
 
@@ -20,8 +22,22 @@ def evidence(self, part):
     return STAND_IN
 
 
-if __name__ == "__main__":
+def stand_in():
+    """For a gateway in its own process. MODU_TEST_SLOW_RECORD="2:1.5": the disk takes 1.5 s for the record of part 2."""
     gateway.Inspector.evidence = evidence
+    slow = os.environ.get("MODU_TEST_SLOW_RECORD")
+    if slow:
+        (number, seconds), record = slow.split(":"), receipts.Receipts._record
+
+        def standing(self, rows):
+            if any(row[2] == int(number) and row[7] is None for row in rows):   # not decided yet
+                time.sleep(float(seconds))
+            return record(self, rows)
+        receipts.Receipts._record = standing
+
+
+if __name__ == "__main__":
+    stand_in()
     sys.stderr.reconfigure(encoding="utf-8")
     gateway.configure_logging()
     asyncio.run(gateway.run(gateway.load(Path(sys.argv[1])), commissioning=os.environ.get(gateway.COMMISSIONING_ENV)))

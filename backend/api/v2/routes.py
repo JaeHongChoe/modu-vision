@@ -1013,6 +1013,8 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         first_normal = (state.get("normal_label") if project["task"] == "classification"
                         and not known and not state.get("activeModelId") else None)
         folder_names = {}
+        from . import missed_evidence
+        evidence, recorded_defects = missed_evidence.load(project, state, db), 0
         try:
             for position, ((relative, _), (label, name, upload)) in enumerate(zip(entries, planned)):
                 receiving.advance(project, jid, "indexing", "indexing")
@@ -1100,6 +1102,16 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                 except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                     skipped.append({**skipped_file, "reason": "unreadable"})
                     continue
+                record = evidence.of(None, dict(sha256=digest, pixelSha256=pixel_digest))
+                if record and label and project["task"] in ("classification", "anomaly") and not (
+                        missed_evidence.shows_defect(project, state, record, dict(label=label))):
+                    # The same picture was recorded as a missed defect. Another copy cannot arrive as a good photo.
+                    label = missed_evidence.recorded_label(project, state, record)
+                    if label and label_key(label) not in labels_seen:
+                        store.label_taken(state, label)
+                    label = labels_seen.setdefault(label_key(label), label) if label else None
+                    folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
+                    recorded_defects += 1
                 if folder not in folder_names:
                     if folder.is_symlink() or folder.parent.is_symlink():
                         raise ApiV2Error(409,"photo_integrity","사진 폴더의 심볼릭 링크를 제거한 뒤 다시 시도하십시오.")
@@ -1141,6 +1153,14 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                 if exchange is not None:
                     state["photos"][photo_id].update(exchanged[relative])
                     register_imported_classes(state, exchanged[relative])
+                    if record and project["task"] in ("classification", "anomaly"):
+                        state["photos"][photo_id]["label"] = label
+                if record and project["task"] in ("detection", "segmentation"):
+                    photo = state["photos"][photo_id]
+                    if missed_evidence.confirmed(project, photo) and not missed_evidence.shows_defect(
+                            project, state, record, photo):
+                        missed_evidence.restore_marks(state, record, photo)
+                        recorded_defects += 1
                 added.append(photo_id)
                 received_paths.append(relative.as_posix())
             if not added:
@@ -1160,6 +1180,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
             job_id = jid
             _link_source(request, project)
             store.add_job(state, jid, "import", added=len(added), skipped=skipped, kept=added, receivedPaths=received_paths,
+                          recordedDefects=recorded_defects,
                           finalized=True, last_state="done", started_ns=started, finished_ns=time.time_ns())
             if key is not None:
                 keys = state.setdefault("import_keys", {})
@@ -1334,7 +1355,8 @@ def photo_counts(project_id: str, request: Request):
             photo_pages.finish_partitions(db,project,state)
             _,counts = photo_pages.metadata(db)
         counts.pop("_label_splits",None)
-        return dict(duplicateCount=counts.pop("_duplicates"),counts=photo_pages.view_counts(db, project, counts),
+        from .label_order import view as board
+        return dict(duplicateCount=counts.pop("_duplicates"),counts=board(db, project, photo_pages.view_counts(db, project, counts)),
                     **legacy_inputs.summary(db, state, getattr(request.state, "team_actor", None)))
 
 
@@ -1398,35 +1420,12 @@ async def bulk_move(project_id: str, request: Request):
     return await run_in_threadpool(_bulk_move, request, project, body)
 
 
-def missed_corrections(project, state, ids, label):
-    """Match by stable photo id, including after a label was cleared or renamed."""
-    if project["task"] != "classification" or not label:
-        return set()
-    from . import verdict
-    names = {label, *(store.normal_names(state) or [])}
-    if label not in verdict.project_normal_classes(names, state):
-        return set()
-    candidates = {pid for pid in ids if state["photos"][pid].get("label") != label}
-    matched = set()
-    for job in state["jobs"].values():
-        for result in (job.get("frozenResults"), job.get("evaluation")):
-            if not isinstance(result, dict):
-                continue
-            for row in result.get("mistakes") or []:
-                pid = row.get("photoId") or (row.get("photo") or {}).get("id")
-                prediction, truth = row.get("prediction"), row.get("truth")
-                if pid in candidates and prediction and truth:
-                    good = verdict.project_normal_classes([prediction, truth, label], state)
-                    if prediction in good and truth not in good:
-                        matched.add(pid)
-    return matched
-
-
 def _record_corrections(request, project, state, ids, label, reason):
-    affected = missed_corrections(project, state, ids, label)
+    """Keep the reason of an ordinary relabel. A missed defect needs a second person before it becomes good."""
+    from .label_requests import refuse_label
+    refuse_label(project, state, ids, label)
+    from .label_undo import remember; remember(request, project, state, ids, label)
     clean = (reason or "").strip()
-    if affected and len(clean) < 2:
-        raise ApiV2Error(422, "correction_reason_required", "놓친 불량을 양품으로 바꾸는 사유를 두 글자 이상 적으십시오.")
     for pid in ids:
         photo = state["photos"][pid]
         if clean and label and photo.get("label") != label:
@@ -1685,6 +1684,7 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
             raise ApiV2Error(409, "label_exists", f"같은 이름표가 이미 있습니다: {other}")
         _refuse_while_busy(request, project, "이름표 이름을 바꿀")
         if new != old:
+            state.setdefault("labelRenames", []).append([old, new])
             if project["task"] == "segmentation":
                 for photo in state["photos"].values():
                     if old in photo.get("maskClasses",[]):
@@ -1729,9 +1729,15 @@ def delete_label(project_id: str, label: str, request: Request):
             count = sum(name in p.get("defectPixels",{}) for p in state["photos"].values())
         if count:
             raise ApiV2Error(409, "label_not_empty", f"사진이 {count}장 있는 이름표는 지울 수 없습니다. 사진을 먼저 옮기거나 빼십시오.")
+        from . import missed_evidence
+        if name in missed_evidence.names_in_use(project, state):
+            raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 이름표입니다. "
+                             "두 사람이 해당 사진을 확정한 뒤 지울 수 있습니다. 이름은 바꿀 수 있습니다.")
         _refuse_while_busy(request, project, "이름표를 지울")
+        # In the spelling of the label, as long as it is there; a label that only looks like it ends the role as well.
+        was_normal = store.normal_label(state) == name or store.leaves_good_role_behind(state, name)
         state["labels"] = [n for n in state.get("labels", []) if n != name]
-        if store.normal_label(state) == name:
+        if was_normal:
             from .access import require_action, role
             require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
             from .designation import _actor
@@ -2126,7 +2132,7 @@ def _one_button(project, advanced):
 
 def _start_training(request: Request, project: dict, speed: str, advanced=None, validation_only=False, search_id=None, *, child_id, recorded_state) -> dict:
     from backend.api import routes_training
-    from . import lifecycle, training_preparation
+    from . import lifecycle, missed_evidence, training_preparation
     if advanced and advanced.warmStart:
         require_model_kind(project, advanced.warmStart, kind="inspection")
     lifecycle.check_space(project["project_dir"])
@@ -2134,8 +2140,12 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     search_manifest = state["jobs"][search_id].get("manifestDigest") if search_id else None
     if search_manifest:
         recorded = model_manifests.read(project, search_manifest)["state"]
+        left_out = {pid: p for pid, p in recorded["photos"].items() if missed_evidence.flag(p, "carried")}
+        recorded["photos"] = {pid: p for pid, p in recorded["photos"].items() if pid not in left_out}
         state = dict(inspection_region.training_state(recorded), jobs=state["jobs"],
                      frozenTrainingSplits={p["sha256"]: p["split"] for p in recorded["photos"].values() if p.get("split")})
+    else:
+        state = missed_evidence.trainable(project, state)
     if any(p.get("sha256") in state.get("fieldHoldout",{}) for p in state["photos"].values()):
         raise ApiV2Error(409,"holdout_overlap","학습 사진과 평가 사진이 겹칩니다.")
     from .field_learning import shares_a_part
@@ -2199,7 +2209,10 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     options = config.model_dump(mode="json", exclude={"dataset_path"})
     if search_id is None:
         lifecycle.enforce_retention(request, project, advanced.warmStart if advanced else None, protected_source=source,exclude_job=child_id)
-    digest = model_manifests.freeze(project, state, options)
+    if not search_manifest:
+        left_out = missed_evidence.left_out(project, state)
+    # Recorded misses that left the project are held out: the input record keeps them, the training files do not.
+    digest = model_manifests.freeze(project, dict(state, photos={**state["photos"], **left_out}), options)
     if not search_manifest:
         photo_pages.publish_splits(project,state["photos"],previous_splits)
     if project["task"] == "classification":
@@ -2225,6 +2238,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   driftBaseline=baseline,
                   usedFieldCandidates=from_field,
                   splitDigest=training_options.split_digest(state), validationOnly=validation_only, searchId=search_id,
+                  recordedMissesLeftOut=len(left_out),
                   splitCounts={k:sum(p.get("split")==k for p in state["photos"].values()) for k in ("train","val","test")},
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values()
                                      if p.get("split") and p.get("reviewedBy")}),
@@ -2345,7 +2359,8 @@ def _import_view(request: Request, project: dict, job_id: str, entry: dict) -> d
     if "kept" in entry:
         return dict(id=job_id, projectId=project["id"], kind="import", state="done", stage="done",
                     engineStage="indexed", keptPhotoIds=entry["kept"], receivedPaths=entry.get("receivedPaths"),
-                    **{"import":{"added":entry["added"], "skipped":entry["skipped"]}})
+                    **{"import":{"added":entry["added"], "skipped":entry["skipped"],
+                                 "recordedDefects":entry.get("recordedDefects")}})
     from backend.api.routes_dataset_imports import _jobs, _scope
     _, project_key, _ = _scope(request)
     try:
@@ -2374,7 +2389,8 @@ def _import_view(request: Request, project: dict, job_id: str, entry: dict) -> d
             "stage": stage, "engineStage": progress.get("phase") or engine_state,
             "progress": ({"done": progress.get("processed"), "total": progress.get("total")}
                          if progress.get("total_known") else None),
-            "import": {"added": entry.get("added", 0), "skipped": entry.get("skipped", [])}}
+            "import": {"added": entry.get("added", 0), "skipped": entry.get("skipped", []),
+                       "recordedDefects": entry.get("recordedDefects")}}
     if state == "failed":
         result = raw.get("result") or {}
         view["error"] = result.get("message") or result.get("error") or "사진 가져오기가 실패했습니다."
@@ -2449,6 +2465,8 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
         return search_jobs.status(request, project, job_id)
     view = (_training_view(request, project, job_id) if entry["kind"] == "training"
             else _import_view(request, project, job_id, entry))
+    if entry["kind"] == "import" and entry.get("error"):
+        view["error"] = entry["error"]  # The photos were added; the labels of photos already here were not stored.
     # An idle engine has no information about a saved outcome. A partial restore must
     # neither promote an unverifiable model nor rewrite its receipt as a failed fit.
     saved_outcome = (entry["kind"] == "training" and view.get("engineStage") == "idle"
@@ -2704,8 +2722,9 @@ def _evaluate_classes(request, project, model_id, model, entry, search, held_out
 def _field_policy(project, model_id, model, state):
     from . import field_evidence
     facts = _validation_policy(model, state)
-    from .verdict import NO_VALID_CUTOFF
-    if not facts or facts.get("reason") in NO_VALID_CUTOFF:
+    from .verdict import NO_VALID_CUTOFF, OF_TRAINING
+    # A comparison reads the model with its own validation: answers that are kept with an evaluation know no field evidence.
+    if not facts or facts.get("reason") in NO_VALID_CUTOFF or state.get(OF_TRAINING):
         return facts
     if facts.get("source") == "training_crossfit":
         normal = model.metadata.get("passGate", {}).get("normalClass")
@@ -2734,7 +2753,8 @@ def _validation_policy(model, state, *, scores=None):
             groups = [None] * len(rows)
         facts = policy(rows, normal, model.metadata, groups, state, model.root.name)
     elif rows is not None:
-        facts = rule.validation_policy(rows, normal, state.get("review_threshold"), model.metadata.get("targetReviewShare"))
+        facts = rule.validation_policy(rows, normal, state.get("review_threshold"), model.metadata.get("targetReviewShare"),
+                                       own=rule.own_good_class(state, normal, model.metadata))
     else:
         return None
     # Preserve the underlying approval/hold decision. Count pass candidates at
@@ -2844,6 +2864,9 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     from .designation import needs_pretrained_file, summarize
     state, counts = store.metadata(project)
     facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
+    if project["task"] == "classification" and result.get("mistakes"):
+        from .missed_evidence import mistake_kinds
+        result = dict(result, mistakes=mistake_kinds(project, entry, facts_state, result["mistakes"]))
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     if inspection_region.lost_in_search(project, entry):
@@ -3094,6 +3117,8 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     if result.get("verdict") == "OK" and drift_watch.overlaps(
             (await run_in_threadpool(store.metadata, project))[0], model_id, received_at):
         result.update(verdict="REVIEW", reason="drift_hold", heldModelGood=True)
+    from .field_evidence import ANSWER
+    result.pop(ANSWER, None)   # for the records of an inspection and of a line
     return dict(result, processingMs=round((time.monotonic() - started) * 1000, 2))
 
 
@@ -3135,6 +3160,8 @@ def _predict_photo(request, project, model_id, data, name, *, policy_state, runt
     if spec and not audit:
         result["enhancement"] = spec
         if spec["method"] in LEARNED and result.get("reason") != "normal_label_changed":
+            from .field_evidence import keep_answer
+            keep_answer(result)
             result.update(verdict="REVIEW", reason="learned_enhancement_requires_review")
     return result
 
@@ -3176,8 +3203,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
         from backend.engine.patch_runtime import save_overlay
         result = patch.predict(io.BytesIO(data))
         digest = save_overlay(Path(project["models_dir"]) / model_id, result)
-        from .inspection import lacks_good_class
-        if lacks_good_class(project, policy_state or store.metadata(project)[0], meta=patch.meta):
+        from .inspection import lacks_one_good_class
+        if lacks_one_good_class(project, policy_state or store.metadata(project)[0], meta=patch.meta):
             result.update(verdict="REVIEW", reason="normal_label_changed", heldModelGood=False)
         return dict(modelId=model_id, name=name, **result,
                     heatmapUrl=_heatmap_url(project, model_id, digest) if digest else None)
@@ -3252,7 +3279,7 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     from backend.api.v2 import verdict as rule
     state = policy_state or store.read_state(project)
     normal = rule.project_normal_classes(classes, state, roles)
-    if state.get("normal_label") and not normal:   # ``inspection.lacks_good_class``
+    if not rule.one_good_class(state, normal):   # ``inspection.lacks_one_good_class``
         return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
                 "verdict": "REVIEW", "reason": "normal_label_changed", "heldModelGood": False}
     policy = _field_policy(project, model_id, model, state)
@@ -3264,7 +3291,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     if held:
         decision = "REVIEW"
     return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
-            "verdict": decision, "heldModelGood": held}
+            "verdict": decision, "heldModelGood": held,
+            **({"reason": "normal_label_changed"} if held and not rule.own_good_class(state, normal, metadata) else {})}
 
 
 @router.put("/projects/{project_id}/photos/{photo_id}/annotation", responses=output.json_response(output.PhotoChanged), openapi_extra=policy('write', detection.Annotation))
@@ -3285,8 +3313,11 @@ def _put_annotation(request, project, photo_id, body):
         legacy_inputs.require_readable(photo)
         if not state.get("directionEnabled") and any(b.rotated and b.rotated.direction is not None for b in body.boxes):
             raise ApiV2Error(422,"direction_disabled","방향 있음 설정을 먼저 선택하십시오.")
+        before = dict(photo)
         detection.update(photo, body, state.get("labels", []))
         if body.reviewed:
+            from .label_requests import refuse_missed_to_good
+            refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
             from .prelabel import require_separate_confirmation
             require_separate_confirmation(project, state, photo_id)
             photo.pop("pendingLabel", None)
@@ -3432,6 +3463,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
         )
         fault = anomaly.capture_fault(score, facts, data)
         if fault:
+            from .field_evidence import keep_answer
+            keep_answer(output)
             # Not a defect measurement, and never a pass: a person looks at the capture.
             output.update(verdict="REVIEW", reason=anomaly.CAPTURE_FAULT, heldModelGood=False, captureFault=fault)
     except Exception:
@@ -3742,6 +3775,14 @@ def _photo_reindex(request, *, preview):
                 if project["task"] in ("detection","segmentation"):
                     photo.update(reviewed=False, boxes=[], revision=0)
             rebuilt[pid] = photo
+        from . import missed_evidence
+        from .label_requests import confirmation_required
+        evidence = missed_evidence.load(project, state)
+        turned = [pid for pid, photo in rebuilt.items() if pid not in state["photos"] and (record := evidence.of(pid, photo))
+                  and missed_evidence.confirmed(project, photo)
+                  and not missed_evidence.shows_defect(project, state, record, photo)]
+        if turned:
+            raise confirmation_required(turned)
         if preview:
             return plan
         state.setdefault("photoTombstones", {}).update(
@@ -3789,11 +3830,24 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         raise ApiV2Error(409, "no_test_photos", "학습 때 분리한 시험 사진이 없습니다.")
     live = store.snapshot_state(project)
     _check_approval_revision(request, live)
-    current = live["photos"]
-    included, excluded = {}, {}
+    from . import missed_evidence
+    from .label_requests import changes_between, original_photos
+    current = original_photos(project, live)
+    evidence = missed_evidence.load(project, live)
+    by_content = {}
+    for photo_id, photo in current.items():
+        by_content.setdefault(photo.get("sha256"), photo_id)
+    included, excluded, counterpart = {}, {}, {}
     for pid, original in cohort.items():
         photo = current.get(pid)
-        if photo is None:
+        if record := evidence.of(pid, original):
+            # Whatever happened to the photo since, a recorded miss stays in the cohort and is a defect.
+            if photo is None or photo.get("sha256") != original["sha256"]:
+                other = by_content.get(original["sha256"])
+                photo = current[other] if other else None
+            counterpart[pid] = photo
+            included[pid] = dict(missed_evidence.counted(project, live, record, pid, photo), split="test")
+        elif photo is None:
             excluded[pid] = "replaced" if pid in live.get("replacedPhotos", {}) else "removed"
         elif photo["sha256"] != original["sha256"]:
             excluded[pid] = "replaced"
@@ -3803,12 +3857,18 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
             excluded[pid] = "unlabelled"
         else:
             included[pid] = dict(photo, split="test")
+            counterpart[pid] = photo
     state["photos"] = included
+    kept = [dict(id=pid, name=cohort[pid]["file"], reason=photo["recordedMiss"]["reason"],
+                 unreadable=missed_evidence.flag(photo, "unreadable"))
+            for pid, photo in sorted(included.items()) if "recordedMiss" in photo]
     if project["task"] == "classification":
         # The corrected labels and their meaning belong to the same snapshot. Keep the model's
         # original thresholds and evaluation, and publish this evidence as a separate record.
-        state.update(labels=store.all_labels(live), normal_label=store.normal_label(live),
-                     normal_aliases=live.get("normal_aliases", []), explicit_roles=store.explicit_roles(live))
+        state.update(labels=list(dict.fromkeys([*store.all_labels(live), *(p["label"] for p in included.values() if p.get("label"))])),
+                     normal_label=store.normal_label(live),
+                     normal_aliases=live.get("normal_aliases", []), explicit_roles=store.explicit_roles(live),
+                     normalLabelRequired=bool(live.get("normalLabelRequired")))
     options = {"evaluationOf": job["manifestDigest"]}
     if project["task"] == "classification":
         options["normalRevision"] = live.get("normalRevision", 0)
@@ -3832,6 +3892,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   and not inspection_region.evaluation_answers(project["task"], state).defective)
     if no_defects:
         scores["missed"] = None
+    foreign = bool(scores and scores.pop("foreignGood", False))   # the passes of such a model are held at every door
     share = evaluated / len(cohort)
     report = dict(id=uuid.uuid4().hex, modelId=model_id, manifestDigest=digest, trainingManifestDigest=job["manifestDigest"],
                   label="현재 이름표로 다시 평가", evaluatedAt=time.time(),
@@ -3839,10 +3900,15 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   originalTotal=len(cohort), evaluated=evaluated, excluded=len(excluded), exclusions=excluded,
                   excludedPhotos=[dict(id=pid, name=cohort[pid]["file"]) for pid in sorted(excluded)],
                   coverage=share, partial=share < 0.9 or bool(failed),
-                  rankingAllowed=share >= 0.9 and not failed and not no_defects, metrics=scores)
+                  rankingAllowed=share >= 0.9 and not failed and not no_defects and not foreign, metrics=scores,
+                  recordedMisses=dict(total=len(kept), unreadable=sum(row["unreadable"] for row in kept),
+                                      photos=[row for row in kept if row["reason"] or row["unreadable"]],
+                                      unreadModels=len(evidence.unread)))
+    trained = model_manifests.read(project, job["manifestDigest"])["state"]
     with store.edit_job(project,model_id) as entry:
         if entry.get("deletedAt"):
             raise ApiV2Error(410,"model_deleted","삭제된 모델입니다.")
+        report["labelChanges"] = changes_between(project, entry, trained, state, live, counterpart)
         # Scoring runs outside the project lock. Verify the displayed revision again before publishing.
         if expected_region_revision is not None or "normalRevision" in options:
             fresh = store.metadata(project)[0]
@@ -3880,6 +3946,7 @@ def missed_evaluation_photos(project_id: str, model_id: str, evaluation_id: str,
 
 
 def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *, metric="missed"):
+    from . import missed_evidence
     entry = require_model_kind(project, model_id, kind="managed")
     records = [e for e in entry.get("evaluations", []) if e.get("id") == evaluation_id]
     if entry.get("deletedAt") or not records:
@@ -3916,9 +3983,12 @@ def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *
             for row in calls:
                 label = photos[row["photoId"]].get("label")
                 prediction = row.get("prediction")
+                if missed_evidence.flag(photos[row["photoId"]], "unreadable"):
+                    selected.append(row)
+                    continue
                 if not isinstance(label, str) or not label or not isinstance(prediction, str) or not prediction:
                     raise unavailable
-                if misclassified(label, prediction):
+                if misclassified(label, prediction) or row.get("missed") is True:
                     selected.append(row)
         else:
             normal = answers.good

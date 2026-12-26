@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import pass_stops, review_claims, store
+from . import pass_stops, photo_history, review_claims, store
 
 PASS, REVIEW = "합격", "재검"
 
@@ -22,6 +22,7 @@ class Moment:
     state: dict | None    # the project's settings as they are now; None: there is no project to ask, and no pass
     waiting: frozenset    # the photos whose pass waits for its second person
     stops: pass_stops.Stops | None
+    unread: frozenset = frozenset()   # the photos with an action nobody can read (``photo_history.unreadable``)
 
 
 def moment(db, project, run_id, recipe, *, ledger, photo_ids=None):
@@ -31,6 +32,7 @@ def moment(db, project, run_id, recipe, *, ledger, photo_ids=None):
     waiting = (review_claims.unconfirmed_passes(db, state, run_id, photo_ids)
                if state is not None and recipe.get("mode") != "sorting" else ())
     return Moment(run=run_id, recipe=recipe, state=state, waiting=frozenset(waiting),
+                  unread=frozenset(photo_history.unreadable(db, photo_ids)),
                   stops=pass_stops.Stops(project, state, ledger) if state is not None else None)
 
 
@@ -41,5 +43,6 @@ def copy_verdict(label, item, facts, now):
     if label != PASS or now.recipe.get("mode") == "sorting":
         return label, None
     reason = (pass_stops.UNREADABLE if now.state is None   # what cannot be asked is not "nothing in the way"
+              else pass_stops.UNMATCHED if item["id"] in now.unread
               else now.stops.photo(now.recipe, item, facts, now.run, waiting=item["id"] in now.waiting))
     return pass_stops.current(label, reason), reason

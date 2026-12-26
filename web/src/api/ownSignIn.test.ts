@@ -92,3 +92,92 @@ describe('이 문서의 로그인으로만 보낸다', () => {
     expect(sent).toEqual([]);
   });
 });
+
+it.each([
+  ['logout', 'POST'],
+  ['logout?everywhere=true', 'POST'],
+  ['sso/link', 'DELETE'],
+  ['sso/link', 'POST'],
+  ['activity', 'POST'],
+  ['password', 'POST'],
+  ['renew', 'POST'],
+] as const)('다른 탭의 로그인으로 계정 요청을 보내지 않는다 (%s %s)', async (path, method) => {
+  const m = await load();
+  const { session } = await import('./session');
+  m.holdSignIn('one');
+  token('b');
+  who = () => Response.json({ id: 'two' });
+  await expect(session(path, method)).rejects.toThrow();
+  expect(sent).toEqual(['/api/session/me']);
+  expect(other).toHaveBeenCalledWith(m.OTHER_PERSON);
+});
+
+it('다음 사람의 첫 비밀번호와 로그아웃만 새 로그인으로 확인한다', async () => {
+  const m = await load();
+  const { session } = await import('./session');
+  m.holdSignIn('one');
+  token('b');
+  m.closeSignIn('two');
+  await expect(m.ownFetch('/old')).rejects.toThrow();
+  await expect(session('activity', 'POST')).rejects.toThrow();
+  await session('password', 'POST');
+  await session('logout', 'POST');
+  token('c');
+  await expect(session('password', 'POST')).rejects.toThrow();
+  await expect(session('logout', 'POST')).rejects.toThrow();
+  expect(sent).toEqual([
+    '/api/session/password',
+    '/api/session/logout',
+    '/api/session/me',
+    '/api/session/me',
+  ]);
+});
+
+it('도우미의 승인 작업 조회와 내려받기도 현재 로그인만 쓴다', async () => {
+  const m = await load();
+  const { readJobState } = await import('../assistant/jobCheck');
+  const { assistantFile, receiveFile } = await import('../assistant/downloads');
+  const file = assistantFile(
+    '1234abcd',
+    'decisions',
+    '/api/v2/projects/1234abcd/decisions?format=csv',
+  )!;
+  const job = { project: '1234abcd', id: 'job_1', kind: 'training', createdAt: null } as const;
+  const signal = new AbortController().signal;
+  m.holdSignIn('one');
+  token('b');
+  who = () => Response.json({ id: 'two' });
+  await expect(readJobState(job, signal)).rejects.toThrow();
+  await expect(receiveFile(file, signal)).rejects.toThrow();
+  expect(sent).toEqual(['/api/session/me', '/api/session/me']);
+});
+
+it('다른 계정으로 바뀌면 다음 사진 묶음을 보내지 않는다', async () => {
+  const m = await load();
+  const { Http } = await import('./http/client');
+  const open = vi.fn();
+  vi.stubGlobal(
+    'XMLHttpRequest',
+    class {
+      upload = {};
+      open = open;
+      setRequestHeader = vi.fn();
+      status = 200;
+      responseText = '{}';
+      getResponseHeader = () => null;
+      onload = () => {};
+      send() {
+        this.onload();
+      }
+    },
+  );
+  m.holdSignIn('one');
+  const http = new Http();
+  const part = () => http.postFormWithProgress('/imports', new FormData(), vi.fn());
+  await part();
+  token('b');
+  who = () => Response.json({ id: 'two' });
+  await expect(part()).rejects.toThrow();
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(other).toHaveBeenCalledExactlyOnceWith(m.OTHER_PERSON);
+});

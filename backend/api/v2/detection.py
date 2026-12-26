@@ -56,6 +56,43 @@ def check_revision(photo, revision):
         )
 
 
+def _place(box):
+    return {k: box[k] for k in ("cls", "x", "y", "w", "h")}
+
+
+def _drafted(box, accepted):
+    """The stored box still is the draft that a person accepted: same kind, position and size, not turned."""
+    was = accepted.get(box["id"])
+    return (was is not None and "rotated" not in box and was["cls"] == box["cls"]
+            and all(abs(was[k] - box[k]) <= 1e-3 for k in ("x", "y", "w", "h")))
+
+
+def accept_drafts(photo, boxes, at):
+    """Adds accepted drafts as boxes. The trail keeps what each one was: an undone acceptance is no longer counted,
+    and a redone one is a draft again."""
+    rows = [dict(b.model_dump(exclude_none=True), origin="draft") for b in boxes]
+    photo.setdefault("boxes", []).extend(rows)
+    trail = photo.get("labelDrafts") or {}
+    photo["labelDrafts"] = dict(trail, accepted=trail.get("accepted", 0) + len(rows), at=at,
+                                boxes={**trail.get("boxes", {}), **{row["id"]: _place(row) for row in rows}})
+
+
+def follow_drafts(photo, old, saved):
+    """``origin: "draft"`` stays on a box until a person changes it; the count of accepted drafts follows an undo."""
+    trail = photo.get("labelDrafts") or {}
+    if not trail.get("boxes"):
+        return
+    # The box in the store wins over the trail: a kind renamed since the acceptance is no change by a person.
+    accepted = {**trail["boxes"], **{i: _place(box) for i, box in old.items() if box.get("origin") == "draft"}}
+    for box in saved:
+        if _drafted(box, accepted):
+            box["origin"] = "draft"
+        elif box.get("origin") == "draft":
+            del box["origin"]
+    change = sum(box["id"] in accepted for box in saved) - sum(i in accepted for i in old)
+    photo["labelDrafts"] = dict(trail, boxes=accepted, accepted=max(0, trail.get("accepted", 0) + change))
+
+
 def update(photo, body, classes):
     check_revision(photo, body.revision)
     validate_boxes(photo, body.boxes, classes)
@@ -68,6 +105,7 @@ def update(photo, body, classes):
             item.pop("rotated", None)
         item.update(box.model_dump(exclude_none=True))
         saved.append(item)
+    follow_drafts(photo, old, saved)
     photo.update(
         revision=body.revision + 1,
         reviewed=body.reviewed,
@@ -135,6 +173,7 @@ def signature(state):
 
     rows = [
         (pid, p["revision"], p["sha256"]) for pid, p in sorted(state["photos"].items())
+        if not (p.get("recordedMiss") or {}).get("carried")
     ]
     return hashlib.sha256(
         json.dumps([rows, sorted(state.get("labels", []))]).encode()

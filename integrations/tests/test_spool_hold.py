@@ -8,6 +8,7 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -24,7 +25,7 @@ import gateway
 import receipts
 import refusals
 from gateway import REJECT
-from linesim import Line, PlcLink, lock_file_in_use, shared_for_reading
+from linesim import Line, PlcLink, lock_file_in_use, read_status, shared_for_reading
 from test_mqtt_output import answer, until, verdict
 
 
@@ -56,7 +57,7 @@ def test_the_longest_stop_of_the_last_part_is_kept_and_named(tmp_path, caplog, s
         health.flush(force=True)
         assert health.file.wait(10)
         ctx = SimpleNamespace(config=config, now=time.time)
-        return json.loads(status_file.read_text(encoding="utf-8")), doctor.plc_check(ctx)
+        return read_status(status_file), doctor.plc_check(ctx)
 
     async def run():
         link = PlcLink()
@@ -299,7 +300,8 @@ def test_the_record_of_an_earlier_photo_of_the_same_part_number_is_not_taken_for
     (dict(record=2.6, result=1.4, seconds=4.7), "4.7초 가운데 4.0초를 라인 PC의 디스크 저장에 썼습니다(부품 기록 2.6초 · 판정 결과 1.4초). "
                                                 "게이트웨이는 부품 기록을 저장한 뒤에만 사진을 요청합니다."),
     (dict(record=.1, result=5.2, seconds=6.9), "6.9초 가운데 5.3초를 라인 PC의 디스크 저장에 썼습니다(부품 기록 0.1초 · 판정 결과 5.2초). "
-                                               "게이트웨이는 판정 결과를 저장한 뒤에만 PLC에 내보냅니다."),
+                                               "게이트웨이는 판정 결과의 저장을 부품의 기한까지 기다립니다. 기한이 되면 불합격은 저장 전이라도 "
+                                               "PLC에 내보내고, 그 밖의 판정은 재검이 됩니다."),
     (dict(record=1.6, result=1.6, seconds=6.9), None),   # the smaller part of the part's time
     (dict(record=.03, result=.02, seconds=.06), None)])   # the larger part of nothing
 def test_a_disk_that_took_the_part_s_time_is_named_and_not_the_server(tmp_path, stores, sentence):
@@ -311,7 +313,7 @@ def test_a_disk_that_took_the_part_s_time_is_named_and_not_the_server(tmp_path, 
                   stores=dict(stores, part=4))
     health.flush(force=True)
     assert health.file.wait(10)
-    info = json.loads(status_file.read_text(encoding="utf-8"))
+    info = read_status(status_file)
     station = SimpleNamespace(ctx=SimpleNamespace(config=config))
     told = commission.Run.explain(station, info)
     state, detail = doctor.plc_check(SimpleNamespace(config=config, now=time.time))
@@ -462,7 +464,30 @@ def test_the_status_of_a_part_is_handed_over_in_the_turn_that_closes_it(tmp_path
 def test_an_attempt_is_repeated_only_for_a_store_that_can_have_made_the_part_late(tmp_path, stores, excused):
     line = Line("modbus-server", tmp_path, deadline=3.0)
     line.gateway = SimpleNamespace(lines=lambda: [f"INFO part=1 token=t result=3 error=3 seconds=2.9 hold=0.001 stores={stores}"])
-    assert line.stood() == (["WAITED FOR THE DISK 1.00 s with the record of part 1"] if excused else [])
+    part = dict(seq=1, raised=10.0, finished=13.0)
+    assert line.stood(part) == (["WAITED FOR THE DISK 1.00 s with the record of part 1"] if excused else [])
+    assert line.stood() == line.stood(dict(part, seq=2)) == line.stood(dict(part, seq=11)) == []   # nothing about the part that failed
+
+
+def test_a_stand_in_a_file_excuses_only_the_part_it_met(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent / "holdwatch"))
+    import holdwatch
+    line, said = Line("modbus-server", tmp_path), []
+    line.gateway = SimpleNamespace(lines=lambda: said)
+    monkeypatch.setattr(asyncio.events.Handle, "_run", asyncio.events.Handle._run)   # `watch` puts its own there
+    holdwatch.watch(said.append)
+
+    def write_text():   # the witness goes by the names on the stack
+        time.sleep(.6)
+
+    async def cycle():
+        write_text()
+    begun = time.monotonic()
+    asyncio.run(cycle())
+    ended = time.monotonic()
+    assert line.stood(dict(seq=1, raised=begun + .2, finished=ended)) == said != []
+    before, after = dict(seq=1, raised=begun - 2, finished=begun - .01), dict(seq=2, raised=ended + .01, finished=ended + 1)
+    assert line.stood(before) == line.stood(after) == []   # the witness writes whole milliseconds
 
 
 def standing(monkeypatch, status_file, native):
@@ -490,7 +515,7 @@ def test_a_status_file_that_cannot_be_written_holds_neither_the_cycle_nor_a_part
     health = gateway.Health(str(status_file), config.mode)
     health.flush(force=True)
     assert health.file.wait(10)
-    before = json.loads(status_file.read_text(encoding="utf-8"))
+    before = read_status(status_file)
 
     async def run():
         link = PlcLink()
@@ -506,9 +531,9 @@ def test_a_status_file_that_cannot_be_written_holds_neither_the_cycle_nor_a_part
                 await until(lambda: health.data["lastPart"] == seq)
                 assert health.data["stores"]["record"] + health.data["stores"]["result"] < 1.5, health.data["stores"]
                 await asyncio.sleep(.2)
-            during = json.loads(status_file.read_text(encoding="utf-8"))
+            during = read_status(status_file, now=lambda: before["updatedAt"])   # as old as the test wants it
             release()
-            await until(lambda: json.loads(status_file.read_text(encoding="utf-8"))["lastPart"] == seq)
+            await until(lambda: read_status(status_file)["lastPart"] == seq)
         finally:
             release()
             task.cancel()

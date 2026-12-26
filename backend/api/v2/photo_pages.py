@@ -106,7 +106,7 @@ def create(db, project):
         return complete(db) and db.execute("SELECT 1 FROM sqlite_master WHERE name='meta_revision'").fetchone()
 
     def fill():
-        replace(db, project, store.read_legacy(project))
+        replace(db, project, store.read_legacy(project), first=True)
 
     upgrade(db, done, fill, SCHEMA + REVISION_SCHEMA)
 
@@ -124,7 +124,7 @@ def preview_connection(project):
             if path.exists():
                 raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
             db.executescript(SCHEMA)
-            replace(db, project, store.read_legacy(project))
+            replace(db, project, store.read_legacy(project), first=True)
         for sql in (photo_tags.SCHEMA + photo_work.SCHEMA + photo_tags.ASSIGN_SCHEMA).split(";"):
             statement = sql.strip()
             if statement.startswith("CREATE TABLE") and statement.split("(")[0].split()[-1] not in tables:
@@ -201,7 +201,9 @@ def insert_photos(db, photos):
     )
 
 
-def insert_jobs(db, jobs):
+def insert_jobs(db, jobs, project=None, meta=None):
+    """Write job rows. With a project, the misses their results show are appended to the record in the same commit."""
+    raw = {jid: json.dumps(j) for jid, j in jobs.items()}
     db.executemany(
         "INSERT INTO jobs VALUES(?,?,?,?)",
         (
@@ -209,14 +211,17 @@ def insert_jobs(db, jobs):
                 jid,
                 j.get("last_state") not in ("done", "stopped", "failed"),
                 j["kind"] == "import" and not j.get("finalized"),
-                json.dumps(j),
+                raw[jid],
             )
             for jid, j in jobs.items()
         ),
     )
+    if project is not None:
+        from . import missed_evidence
+        missed_evidence.scan(db, project, metadata(db)[0] if meta is None else meta, jobs, raw)
 
 
-def replace(db, project, state):
+def replace(db, project, state, *, first=False):
     db.execute("DELETE FROM photos")
     db.execute("DELETE FROM jobs")
     insert_photos(db, state["photos"])
@@ -228,14 +233,22 @@ def replace(db, project, state):
             db.executemany(
                 "INSERT INTO parts VALUES(?,?)", ((pid, group[0]) for pid in group)
             )
-    insert_jobs(db, state["jobs"])
-    write_metadata(db, project, state)
+    insert_jobs(db, state["jobs"], project, state)
+    write_metadata(db, project, state, first=first)
 
 
-def write_metadata(db, project, state):
+def write_metadata(db, project, state, *, first=False):
+    """``first``: the catalogue of a project of an earlier version is made. Its good label is looked at by ``designation.migrate``."""
     from .routes import _counts, _duplicates
 
+    if not first:
+        # Every write of the photos passes here. One that takes the last photo from a good label which is in no list (a photo
+        # folder that is read again) ends the role as well.
+        store.end_missing_role(project, state, store.all_labels(state),
+                               lambda: any(job.get("kind") == "training" for job in state["jobs"].values()))
     review_claims.reconcile_label_claims(db, state)
+    from .label_requests import settle
+    settle(db, state)
     counts = _counts(state, project)
     bins = {}
     for photo in state["photos"].values():
@@ -243,6 +256,7 @@ def write_metadata(db, project, state):
             row = bins.setdefault(photo["label"], dict(train=0, val=0, test=0))
             row[photo["split"]] += 1
     counts["_label_splits"] = bins
+    from .label_order import keep; keep(db, state, counts)
     counts["_duplicates"] = len(_duplicates(state))
     meta = {k: v for k, v in state.items() if k not in ("photos", "jobs")}
     state[REVISION] = next_revision(db, meta)
@@ -254,6 +268,8 @@ def metadata(db):
     raw, counts = db.execute("SELECT body,counts FROM meta").fetchone()
     from .access import DEFAULT_ROLE
     state = json.loads(raw)
+    if isinstance(state.get("reviewResults"), dict):
+        state["reviewResults"] = review_claims.Answers(state["reviewResults"])
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
     return state, json.loads(counts)

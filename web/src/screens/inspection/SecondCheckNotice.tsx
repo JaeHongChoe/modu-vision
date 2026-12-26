@@ -9,16 +9,42 @@ import { common, inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { limited } from '../../messages.access';
 import { runPages } from '../../messages.inspect';
-import { usePersonName } from '../TeamSession';
+import { useAccount, usePersonName } from '../TeamSession';
 
 interface Props {
   projectId: string;
   run: InspectionRun;
 }
 
+const secondCheckOf = (row: InspectionRow) => ({
+  outcome: row.secondCheck,
+  basis: row.secondOpinionBasis,
+  own: row.secondOpinionOwn === true,
+});
+
+/**
+ * 새로 읽는 동안 보일 상태. 같은 확정이면 마지막 답을 그대로 둔다. 동의와 그 되돌리기는 판정 번호를 두고 판정만
+ * 바꾸므로, 판정이 달라졌으면 옆줄과 어긋나지 않도록 사진의 행에 실려 온 상태를 보인다.
+ */
+export function whileRead<T>(
+  last: T | undefined,
+  key: readonly unknown[] | undefined,
+  runId: string,
+  row: InspectionRow,
+) {
+  const same =
+    last !== undefined &&
+    key?.[2] === runId &&
+    key[3] === row.id &&
+    key[4] === row.decisionRevision &&
+    key[5] === row.decision;
+  return same ? last : secondCheckOf(row);
+}
+
 /** 동의만 바뀌면 판정 번호는 그대로다. 한 장씩 확인의 순서를 바꾸지 않고 이 사진만 대조한다. */
 export function CurrentSecondCheck({ projectId, run, row }: Props & { row: InspectionRow }) {
   const api = useApi();
+  const me = usePersonName()(useAccount()?.username);
   const q = useQuery({
     queryKey: [
       'inspectionOpinion',
@@ -31,6 +57,9 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
       run.secondChecks,
     ],
     gcTime: 0,
+    // 새로 읽는 동안에는 같은 확정의 마지막 답을 그대로 두고, 처음에는 확정의 답에 실려 온 상태를 보인다. 이미 보인
+    // 상태가 안내 문구로 바뀌었다가 돌아오지 않으며, 두 사람 확인을 쓰지 않으면 그 말을 꺼내지 않는다.
+    placeholderData: (last, query) => whileRead(last, query?.queryKey, run.id, row),
     queryFn: async () => {
       const [current] = (
         await api.listInspectionRows(projectId, run.id, {
@@ -48,10 +77,9 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
         current.decisionSourceRun
       )
         return null;
-      return { outcome: current.secondCheck, basis: current.secondOpinionBasis };
+      return secondCheckOf(current);
     },
   });
-  if (q.isPending) return RF.checkingSecond;
   if (q.isError)
     return (
       <>
@@ -62,13 +90,27 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
       </>
     );
   if (!q.data) return RF.secondChanged;
-  const check = q.data.outcome;
+  return <SecondCheckState {...q.data} me={me} />;
+}
+
+/** 두 사람 확인의 지금 상태. own은 읽는 사람의 동의가 이 확정의 근거일 때만 참이며, 이름도 그때만 적는다. */
+export function SecondCheckState({
+  outcome: check,
+  basis,
+  own,
+  me,
+}: {
+  outcome: InspectionRow['secondCheck'];
+  basis: InspectionRow['secondOpinionBasis'];
+  own: boolean;
+  me: string;
+}) {
   if (!check) return RF.savedNote;
   return (
     <>
-      <strong>{secondCheckText(check, q.data.basis)}</strong>
+      <strong>{secondCheckText(check, basis)}</strong>
       {check === 'pending' && <> · {RF.savedTeam}</>}
-      {check === 'agreed' && <> · {RF.agreedTeam}</>}
+      {check === 'agreed' && <> · {own ? RF.agreedOwn(me) : RF.agreedTeam}</>}
       {(check === 'disagreed' || check === 'unmatched') && <> · {M.secondCheckAsk}</>}
     </>
   );

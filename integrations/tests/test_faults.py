@@ -43,8 +43,9 @@ def run(mode, tmp_path, body, *, overrides=None, plan=None, **kw):
     """The body on a fresh line. The timings are tight: a watchdog of 0.5 s and a part deadline of 3 s, where a line PC
     has 2 s and 7 s. When the disk keeps the gateway's loop standing for longer, or keeps the part's record, the line
     answers rechecks, as it must. Such an attempt proves nothing about a normal part and is made again, at most three
-    attempts in all, and only on evidence from its own gateway process (Line.stood). Any other failure, a wrong pass
-    and a traceback fail at once."""
+    attempts in all, and only on evidence from its own gateway process about the very part the failed assertion names
+    (Line.story, Line.stood). At once and for good fail: an assertion about a part that was passed (it had to be a
+    recheck), one that names no part, a pass or reject that is not the model's (audit), and a traceback."""
     async def attempt(folder, last):
         async with Line(mode, folder, plan=plan or standard_plan(overrides), proven=True, **kw) as line:
             try:
@@ -60,7 +61,7 @@ def run(mode, tmp_path, body, *, overrides=None, plan=None, **kw):
         # The gateway has stopped: a stand that lasted until now is in its log too.
         if failed is None:
             return line
-        stood = line.stood()
+        stood = not any(entry["output"] == "pass" for entry in line.blamed) and line.stood(*line.blamed)
         if last or not stood:
             raise failed
         warnings.warn(f"attempt made again, the gateway {'; '.join(stood)}")
@@ -89,7 +90,8 @@ async def busy(line, seq, timeout=3.0):
         if words and words[0] == seq and words[1] == 1:
             return raised
         await asyncio.sleep(.003)
-    raise AssertionError("gateway never reported busy")
+    entry = {"seq": seq, "output": None, "raised": raised, "finished": time.monotonic()}
+    raise AssertionError(f"gateway never reported busy{line.story(entry)}")
 
 
 async def finish(line, seq, raised, note):
@@ -230,14 +232,45 @@ def test_two_frames_for_one_part_is_recheck(mode, tmp_path):
     bounced or doubled hardware trigger would. A frame that arrives after the result was
     written cannot change it; the next part has its own token and is unaffected.
     """
+    run(mode, tmp_path, two_frames, overrides={2: ("pass", "double")})
+
+
+async def two_frames(line):
+    await normal(line, [1])
+    line.stub.mode, line.stub.delay = "slow", .15
+    entry = await line.ladder.cycle(2)
+    assert entry["output"] == "recheck" and entry["words"][4] == 4, line.story(entry)
+    line.stub.mode = "ok"
+    await normal(line, [3])
+
+
+def test_a_pass_for_a_part_that_had_to_be_a_recheck_is_never_made_again(tmp_path, monkeypatch):
+    """A gateway that misses the second photo once: the first attempt has only one. The disk was slow with part 1."""
+    monkeypatch.setenv("MODU_TEST_SLOW_RECORD", "1:1.2")
+    attempts = []
+
+    def plan(seq):
+        return "pass", "double" if seq == 2 and len(attempts) > 1 else "now"
+
     async def body(line):
-        await normal(line, [1])
-        line.stub.mode, line.stub.delay = "slow", .15
-        entry = await line.ladder.cycle(2)
-        assert entry["output"] == "recheck" and entry["words"][4] == 4, line.story(entry)
-        line.stub.mode = "ok"
-        await normal(line, [3])
-    run(mode, tmp_path, body, overrides={2: ("pass", "double")})
+        attempts.append(line)
+        await two_frames(line)
+    with pytest.raises(AssertionError, match="'seq': 2, 'output': 'pass'"):
+        run("modbus-server", tmp_path, body, plan=plan)
+    assert len(attempts) == 1
+
+
+def test_an_attempt_whose_part_the_disk_made_late_is_made_again(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODU_TEST_SLOW_RECORD", "2:3.2")
+    attempts = []
+
+    async def body(line):
+        attempts.append(line)
+        monkeypatch.delenv("MODU_TEST_SLOW_RECORD", raising=False)   # for the next one
+        await normal(line, [1, 2, 3])
+    with pytest.warns(UserWarning, match=r"^attempt made again, the gateway WAITED FOR THE DISK [23]\.\d\d s with the record of part 2$"):
+        run("modbus-server", tmp_path, body)
+    assert len(attempts) > 1
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -258,9 +291,10 @@ def test_next_number_without_returning_to_zero_is_recheck(mode, tmp_path):
         raised = time.monotonic()
         await line.ladder.trigger(2)
         output, decision, words = await line.ladder.result(2, raised)
-        assert output == "pass", line.story((output, decision, words))
-        line.ladder.outputs.append({"seq": 2, "output": output, "decision": decision, "raised": raised,
-                                    "finished": time.monotonic(), "ready": True, "note": None, "words": None})
+        entry = {"seq": 2, "output": output, "decision": decision, "raised": raised, "finished": time.monotonic(),
+                 "ready": True, "note": None, "words": words}
+        line.ladder.outputs.append(entry)
+        assert output == "pass", line.story(entry)
         raised = time.monotonic()
         await line.ladder.trigger(3)  # no zero in between
         entry = await finish(line, 3, raised, "no zero")

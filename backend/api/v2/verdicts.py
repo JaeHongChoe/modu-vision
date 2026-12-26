@@ -72,6 +72,8 @@ The rules (a defective part is never passed; more review is acceptable):
     hold it on the original (``repeat_ended``). The photo is a re-check then, never the model's answer again. (Versions
     until 2026-12-17 went on showing the reject.)
 12. Nothing is a pass while a defect opinion counts (``opinions.defect_opinion_stands``): the last question of ``fold``.
+    A second person's agreement with a reject is one, and stands in the catalogue alone: whoever reads a stored pass
+    asks for it, with the two-person check on or off (``decision_records.reject_agreed``).
 13. A region a person confirms as a defect is their defect opinion on the photo (``opinions``): the photo is no pass,
     also not the automatic one. Taking such a region back is an undo (rule 6): no pass stands again by it, not a
     person's and not the automatic one (rule 4), and what that person had said for the photo before they confirmed the
@@ -410,6 +412,7 @@ def photo(base, events, facts):
     evidence (``DETAIL_FIELDS``); ``disputedDecision`` is the decision that keeps its weight in a dispute,
     with ``disputedSorting``; ``sorting`` says whether the standing decision is a sorting class; ``regionDefect``:
     a region confirmed as a defect counts, whatever else stands (the index holds the same picture for it);
+    ``earlierDefect``: the same of any defect opinion on a photo that stands as an earlier version left it;
     ``saidPass``: what waits for a person now had been a pass, which was taken back or which an undo does not bring back
     (``pass_stops.ended``)."""
     standing = fold(events)
@@ -419,7 +422,8 @@ def photo(base, events, facts):
                disputedDecision=None, disputedOpinion=None, disputedSorting=False, sourceRun=None, sourcePhotoId=None,
                sourceSorting=None, decisionSeq=standing["seq"] if standing["seq"] is not None else facts.get("seq"),
                legacyHeld=False, sorting=False, confirms=None, saidPass=False,
-               regionDefect=any(event["rev"] in standing["defects"] for event in events if event["kind"] == REGION))
+               regionDefect=any(event["rev"] in standing["defects"] for event in events if event["kind"] == REGION),
+               earlierDefect=kind == "legacy" and bool(standing["defects"]))
     regions_only = out["regionDefect"] and all(event["kind"] == REGION for event in _said_at(events, standing["defects"]))
     # Rule 13 on the photo's automatic or repeated pass, which the events themselves do not hold.
     automatic = not base.get("needsReview") and (

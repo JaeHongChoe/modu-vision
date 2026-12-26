@@ -131,18 +131,19 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await page.getByRole('button', { name: '다시 시도' }).click();
       await expect(page.getByLabel('새 API 키')).toBeVisible();
       const secret = 'sk-test-this-is-only-a-placeholder';
-      await page.getByLabel('새 API 키').fill(secret);
+      const keyField = page.getByLabel('새 API 키');
+      await keyField.fill(secret);
       await page.getByRole('button', { name: '설정 저장' }).click();
       await expect(page.getByText('설정과 키를 저장했습니다.')).toBeVisible();
-      await expect(page.getByLabel('새 API 키')).toHaveValue('');
+      await expect.poll(async () => (await keyField.inputValue()) === '').toBe(true);
       await expect(page.getByText('키가 설정되어 있습니다.')).toBeVisible();
       await expect(page.locator('.as-status')).toContainText(
         '개인 구독 연결이 허용되고 사용자가 구독을 연결한 경우 해당 구독으로 요청합니다.',
       );
       await expect(page.locator('.as-status')).not.toContainText('모든 사용자가 위의 회사 키');
       await page.reload();
-      await expect(page.getByLabel('새 API 키')).toHaveValue('');
-      expect(await page.content()).not.toContain(secret);
+      await expect.poll(async () => (await keyField.inputValue()) === '').toBe(true);
+      expect((await page.content()).includes(secret)).toBe(false);
       // 모델은 서버가 허용한 목록에서만 고른다
       await expect(page.getByLabel('사용할 모델').locator('option')).toHaveText([
         'gpt-4.1-mini',

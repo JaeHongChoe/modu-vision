@@ -26,7 +26,7 @@ import pytest
 from collector import Clock, Collector, Connection, Spool, load
 from gateway import Part, SpoolFrames
 import line_platform
-from linesim import lock_file_in_use
+from linesim import lock_file_in_use, read_status
 from pixels import FORMATS, demosaic, to_jpeg, to_rgb
 from sources import CameraLost, Frame, onvif_stream_uri, username_token, with_credentials
 
@@ -220,6 +220,7 @@ def make_software(line, **kw):
     source, collector = make(line, "software", **kw)
     arm(line, 1, "run-1-1")
     collector.step()
+    assert len(source.triggers) == 1
     source.add(time.monotonic(), label="first")
     collector.step()
     assert (line / "run-1-1.untimed").exists() and not (line / "run-1-1.jpg").exists()
@@ -653,7 +654,7 @@ def test_a_photo_without_a_part_that_stays_open_is_counted_and_its_only_copy_nam
     assert left.read_bytes() == b"frame-held"
     [message] = [record.getMessage() for record in caplog.records]
     assert left.name in message and message.endswith("(PermissionError 32)")
-    status = json.loads((tmp_path / "status.json").read_text(encoding="utf-8"))
+    status = read_status(tmp_path / "status.json")
     assert (status["not_kept"], status["unattributed"]) == (1, 1)
     assert [path.read_bytes() for path in (line / "unattributed").glob("[!.]*")] == [b"frame-next"]
 
@@ -752,7 +753,7 @@ def test_a_second_frame_nothing_can_mark_is_an_error_line_and_counted(line, monk
     [message] = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
     assert "token=run-1-1" in message and "may be confirmed with one of them" in message
     collector.write_status(force=True)
-    assert json.loads((line / "status.json").read_text(encoding="utf-8"))["ambiguous_unmarked"] == 1
+    assert read_status(line / "status.json")["ambiguous_unmarked"] == 1
 
 
 @pytest.mark.parametrize("taken", [False, True], ids=["before the gateway took the photo", "after it"])
@@ -877,7 +878,7 @@ def test_software_trigger_is_repeated_after_the_camera_reconnects_mid_part(line)
     # The trigger from before the reconnection may be answered too: which of the two this is, is unknown.
     assert (line / "run-1-10.untimed").exists() and not (line / "run-1-10.jpg").exists()
     arm(line, 11, "run-1-11")
-    run_for(collector, .01)
+    run_until(collector, lambda: len(source.triggers) == 3)
     source.add(time.monotonic(), label="next")
     run_for(collector, .02)
     assert (line / "run-1-11.jpg").read_bytes() == b"frame-next"
@@ -920,7 +921,7 @@ def test_the_status_says_how_long_a_part_has_to_stay_before_a_free_running_camer
 
     def told():
         collector.write_status(force=True)
-        return json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["photoAfterSeconds"]
+        return read_status(tmp_path / "collector.json")["photoAfterSeconds"]
 
     # The machine may stand between two lines of this test: the bound is what this very connection shows.
     opened = collector.connection.opened
@@ -980,7 +981,7 @@ def test_delivered_frame_is_copied_to_the_watched_folder(line, tmp_path):
     assert (watched / "part-14-run-1-14.jpg").read_bytes() == b"frame-ours"
     assert not list(watched.glob(".*"))
     collector.write_status(force=True)
-    status = json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))
+    status = read_status(tmp_path / "collector.json")
     assert status["camera"] == "up" and status["delivered"] == 1
     assert status["timestamps"] is True and status["clockVerified"] is True
 
@@ -992,7 +993,7 @@ def test_the_clock_is_not_called_verified_while_a_photo_is_missing(line, tmp_pat
 
     def verified():
         collector.write_status(force=True)
-        return json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["clockVerified"]
+        return read_status(tmp_path / "collector.json")["clockVerified"]
 
     assert verified()
     arm(line, 15, "run-1-15")
@@ -1006,7 +1007,7 @@ def test_status_is_written_into_a_folder_that_does_not_exist_yet(line, tmp_path)
     status = tmp_path / "state" / "modu-line" / "collector-status.json"
     source, collector = make(line, "hardware", status_file=status)
     collector.write_status(force=True)
-    assert json.loads(status.read_text(encoding="utf-8"))["camera"] in ("up", "down")
+    assert read_status(status)["camera"] in ("up", "down")
     if os.name != "nt":
         assert status.parent.stat().st_mode & 0o777 == 0o700
 
@@ -1168,12 +1169,15 @@ def test_software_triggered_camera_that_stays_one_photo_behind_is_never_verified
     source, collector = make(line, "software", retrigger=0)
     held = None   # (exposure, label, opening) waiting in the camera path
     for n in range(1, 10):
+        before = len(source.triggers)
         arm(line, n, f"run-1-{n}", deadline=.08)
         run_for(collector, .02)
-        exposure, opening = time.monotonic(), source.opens
-        if held and held[2] == source.opens:
-            source.add(exposure, device=held[0] - EPOCH, label=held[1])
-        held = exposure, f"part-{n}", opening
+        # A part whose deadline passed before the first step produced no exposure or reply.
+        if len(source.triggers) > before:
+            exposure, opening = time.monotonic(), source.opens
+            if held and held[2] == opening:
+                source.add(exposure, device=held[0] - EPOCH, label=held[1])
+            held = exposure, f"part-{n}", opening
         run_for(collector, .08)
     wrong = [path.name for path in line.glob("run-1-*.jpg")
              if path.read_bytes() != f"frame-part-{path.stem.rsplit('-', 1)[1]}".encode()]

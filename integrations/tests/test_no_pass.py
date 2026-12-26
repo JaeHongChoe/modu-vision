@@ -10,7 +10,7 @@ import time
 import pytest
 
 import gateway
-from linesim import MODES, InferenceStub, Line, MemoryPlc
+from linesim import MODES, InferenceStub, Line, MemoryPlc, read_status
 from modu_line import Client, Decision
 import mqtt_output
 from proven_gateway import proven  # noqa: F401
@@ -40,13 +40,13 @@ def test_the_product_answers_reject_or_recheck_on_every_protocol(tmp_path, mode)
                     line.end.server._set(line.end.server._area(line.end.server.status_address, 18), leftover)
             line.ladder.session += 1   # as every start of a PLC program does
             await line.warm()
-            state = json.loads((folder / "status.json").read_text(encoding="utf-8"))
+            state = read_status(folder / "status.json")
             assert (state["passes"], state["lastPart"], state["lastResult"]) == (0, None, None)
             for seq in PLAN:
                 await line.ladder.cycle(seq)
                 await asyncio.sleep(.05)
             await asyncio.sleep(1.1)   # the state file is written once a second
-            return line.ladder.outputs, line.stub, json.loads((folder / "status.json").read_text(encoding="utf-8"))
+            return line.ladder.outputs, line.stub, read_status(folder / "status.json")
 
     outputs, stub, state = asyncio.run(run())
     assert [o["output"] for o in outputs] == ["recheck", "reject", "recheck", "recheck", "reject"]

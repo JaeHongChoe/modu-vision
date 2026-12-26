@@ -258,6 +258,8 @@ def rebind_db(path, old, new):
         ).fetchall()
         encoded_root = json.dumps(old, ensure_ascii=True)[1:-1]
         for (table,) in tables:
+            if table in ("missed_defects", "missed_truths"):
+                continue  # An append-only record without paths; the tables refuse updates.
             t = identifier(table)
             columns = db.execute(f"pragma table_info({t})").fetchall()
             key = row_key(db, t, columns)
@@ -753,8 +755,10 @@ class _Copied:
                 if _model_store(Path(relative).parts) or (before.st_dev, before.st_ino) in self.linked:
                     self.files[relative] = read.sha256.hexdigest()
                 return True
+        advice = ("진행 중인 학습이 끝난 뒤 다시 백업하십시오." if _model_store(Path(relative).parts)
+                  else "파일을 변경하는 작업이 끝난 뒤 다시 백업하십시오.")
         raise ValueError(f"백업하는 동안 파일이 계속 바뀌거나 없어졌습니다 · {relative} · {COPY_TRIES}번 시도했지만 내용이 "
-                         "확정되지 않았습니다. 진행 중인 학습이 끝난 뒤 다시 백업하십시오.")
+                         f"확정되지 않았습니다. {advice}")
 
     def link(self, root, path, relative):
         """A symbolic link of a model. The manifest has the file it leads to, as a restored folder will show it."""

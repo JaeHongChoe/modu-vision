@@ -351,6 +351,54 @@ def test_the_inspection_that_still_waits_for_the_disk_changes_nothing_after_the_
     assert ("second_frame" in kept[0][2]["reasons"]) == ("second_frame" in told[0]["reasons"]) == second, (kept, told)
 
 
+@pytest.mark.parametrize("want", ["reject", "review", "pass"])
+def test_an_inspection_that_ends_after_its_part_leaves_the_record_as_the_line_was_told(
+        tmp_path, server, inspector, proven, monkeypatch, want):
+    """The server has answered. The thread stands from its look at the markers until the part is closed. The second photo
+    of the reject comes meanwhile: only the last check of the PLC cycle finds it."""
+    inspect = inspector()
+    disk, look, looked = SlowDisk(monkeypatch, inspect, "none"), inspect._marked, threading.Event()
+
+    def stands(part, *answer):
+        found, end = look(part, *answer), time.monotonic() + 10
+        looked.set()
+        while not part.released and time.monotonic() < end:
+            time.sleep(.01)
+        time.sleep(.2)
+        return found
+    monkeypatch.setattr(inspect, "_marked", stands)
+
+    async def then(link, spool, armed, health):
+        await until(looked.is_set)
+        if want == "reject":
+            spool.ambiguous(armed)
+        await until(lambda: health.data["parts"] == 1)
+        await until(lambda: not inspect.apart.working)   # the thread is back
+        await asyncio.sleep(.5)
+    shown, _, info, told = at_the_deadline(tmp_path, server, inspect, disk, want, .9, then)
+    [(token, verdict, decision)] = on_record(tmp_path)
+    [message] = told
+    assert shown == {1: [(2, 0) if want == "reject" else (3, 3)]} and info["parts"] == 1, (shown, info)
+    assert message["verdict"] == verdict == ("불합격" if want == "reject" else "재검"), (message, verdict, decision)
+    assert message["reasons"] == decision["reasons"], (message, decision)
+    assert decision["reasons"][0] == ("second_frame" if want == "reject" else "deadline"), decision
+
+
+def test_a_pass_that_is_taken_back_after_its_part_was_closed_is_a_recheck_on_record_too(
+        tmp_path, server, inspector, proven, monkeypatch):
+    """The PLC does not take it before the deadline. That comes from the line, not from an inspection that ends late."""
+    inspect = inspector()
+
+    async def then(link, spool, armed, health):
+        await until(lambda: health.data["lastError"] == 3)
+        assert health.data["parts"] == 1
+        await asyncio.sleep(.5)
+    shown, _, _, told = at_the_deadline(tmp_path, server, inspect, SlowDisk(monkeypatch, inspect, "none"), "pass", .9, then)
+    [(_, verdict, decision)] = on_record(tmp_path)
+    assert shown == {1: [(1, 0), (3, 3)]} and [m["verdict"] for m in told] == ["재검"], (shown, told)
+    assert (verdict, decision["reasons"]) == ("재검", ["deadline"]), decision
+
+
 def test_the_photo_of_a_reject_that_is_not_on_disk_stays_until_a_process_can_record_it(tmp_path, server, inspector, monkeypatch):
     """The disk takes no writes until after the deadline. The reject stands in this process only, so its photo may not
     count as dealt with: the next process asks with the same key and puts the reject on record."""

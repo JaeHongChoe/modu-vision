@@ -23,13 +23,14 @@ def watch(tell=lambda text: print(text, file=sys.stderr, flush=True)):
     run = asyncio.events.Handle._run
 
     def handle(self):
-        now.update(files=0.0, where=None, thread=threading.get_ident(), since=time.monotonic())
+        since = time.monotonic()   # the same clock in every process of this machine
+        now.update(files=0.0, where=None, thread=threading.get_ident(), since=since)
         try:
             return run(self)
         finally:
             now["since"] = None
             if now["files"] >= LONG:
-                tell(f"{MARK} {now['files']:.2f} s: {now['where']}")
+                tell(f"{MARK} {now['files']:.2f} s from {since:.3f} to {time.monotonic():.3f}: {now['where']}")
 
     def look():
         last = time.monotonic()

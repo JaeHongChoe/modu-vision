@@ -298,6 +298,9 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     if class_prediction:
         initial = _text(row.get("prediction"))
     _require(recipe.get("mode") in ("sorting", "inspection"))
+    if name != "review_inspection" or target["decision"] != "NG" and not sorting:
+        # No card for what the route refuses (``change_decision``): the tool answers with its reason.
+        inspection.require_readable(db, pid)
     if class_prediction:
         _require(initial in recipe["classes"])
     else:

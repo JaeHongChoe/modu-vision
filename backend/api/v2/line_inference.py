@@ -187,7 +187,7 @@ def prepare_line_model(request, project, model_id):
         runtime = model_files.bind(inspection.open_runtime(project, model_id), files)
         identity = inspection.carry.runtime_identity(root, files)
         spec = inspection.freeze_policy(project, model_id)
-    if spec["mode"] == "sorting" or inspection.lacks_good_class(
+    if spec["mode"] == "sorting" or inspection.lacks_one_good_class(
             project, spec["policyState"], model_id=model_id, meta=getattr(runtime, "metadata", None) or getattr(runtime, "meta", None)):
         raise ApiV2Error(409, "line_model_mode", "양품과 불량을 판정하는 운영 모델을 지정하십시오.")
     if spec["policy"] is None:
@@ -252,15 +252,15 @@ def evaluate(request, project, model_id, data, name):
             # candidate; the region reason is given only when the region alone holds the pass.
             region_only = facts.get("regionHeld") and (facts.get("passCriterion") or {}).get("rule") != "held"
             verdict, reason = "REVIEW", "inspection_region_changed" if region_only else "pass_candidate_held"
-    from .field_evidence import photo_score, score_valid, would_pass
-    valid = score_valid(result, spec)
+    from .field_evidence import model_answer, photo_score, score_valid
+    valid, passed = score_valid(result, spec), model_answer(result, spec)
     # What the model itself said, whatever people said of the same picture, and the files that judged it, also where only a
     # reject or a re-check came of it (model_binding.pass_stop).
     said = dict(modelFingerprint=spec.get("modelFingerprint"),
-                modelWouldPass=bool(result.get("verdict") == "OK" or result.get("heldModelGood")) and not result.get("processingError"),
+                modelWouldPass=passed,
                 **({"prediction": result["prediction"]} if isinstance(result.get("prediction"), str) else {}),
                 fieldPhotoScore=photo_score(result, spec) if valid else None, fieldScoreValid=valid,
-                wouldPass=would_pass(result, spec) if valid else None, modelVerdict=result.get("verdict"),
+                wouldPass=passed if valid else None, modelVerdict=result.get("verdict"),
                 score=result.get("confidence", result.get("score")), **{k: result[k] for k in ("alignment", "upright") if k in result},
                 modelVersion=facts["modelCreatedAt"], policy=facts, policyVersion=inspection.carry.digest(facts),
                 regions=result.get("boxes") or result.get("regions") or result.get("candidates") or [])
@@ -271,6 +271,7 @@ def evaluate(request, project, model_id, data, name):
         # and only a reject stands: it is the answer of the files that were compared.
         identity = None
         same = model_binding.unchanged(project, model_id)  # noted in the project record whatever this photo's verdict is
+        said["filesUnproven"] = not same
         if verdict == "OK":
             verdict, reason = "REVIEW", "changed_evidence" if same else model_binding.REASON
     region_decisions = []
@@ -654,7 +655,7 @@ def _record_unread(project, item, key, data):
     without them; a re-check of the model keeps its reason and a reject stays a reject."""
     if item["verdict"] == "합격":
         _not_passed(item, STOP_UNCONFIRMED)
-    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid"):
+    for name in ("carriedCheck", "linePixels", "wouldPass", "fieldPhotoScore", "fieldScoreValid", "filesUnproven"):
         item.pop(name, None)
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("begin immediate")
@@ -684,14 +685,16 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
     started = time.monotonic()
     # Publish the decision before a competing designation, or recheck under its new authority.
     check = item.pop("carriedCheck", None)
-    pixels = item.pop("linePixels", None)
+    pixels, unproven = item.pop("linePixels", None), item.pop("filesUnproven", False)
     directory = store.v2_dir(project)
     with store.project_lock(project), decision_records.connection(directory) as db:
         db.execute("begin immediate")
         state = _settings(project)
         read_late = wait_limit is not None and time.monotonic() - started > wait_limit
+        passed = False   # by the model alone, before any hold of this record
         original = still_carried(db, state, item, check) if item.get("carriedDecision") else None
         held_now = False
+        repeats.linked(db, data, pixels)
         if item.get("carriedDecision") and not original:
             # The original was changed or contradicted while this photo was being scored.
             item.update(verdict="재검", reasons=["changed_evidence"], decisionSourceRun=None, carriedDecision=None,
@@ -728,7 +731,8 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                 field_evidence.fingerprint(data), not known or item["photoHash"] in hashes or group in groups,
                 item.pop("wouldPass"), photo_score=item.pop("fieldPhotoScore", item.get("score")),
                 approximate=part_id is None, received_at=received_at, rejected=item.get("modelVerdict") == "NG",
-                audit=commissioning is None)
+                audit=commissioning is None, unproven=unproven or model_binding.stopped(project, item["modelId"], state))
+            passed = bool(assignment.get("automaticPass"))
             item["fieldAssignment"] = assignment
             item["policy"] = dict(item["policy"], fieldConfig=config, automaticPassSuspended=assignment["suspended"],
                                   fieldReason=assignment["reason"], reentryEvidence=assignment.get("reentryEvidence"),
@@ -853,6 +857,10 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             db.rollback()
             line_commissioning.record(db, item, commissioning)
             return
+        if passed and item["verdict"] != "합격" and not item["fieldAssignment"].get("automaticPass"):
+            # The model passed it, and the answer is none: a hold above took the pass back (재검), or the answer repeats a
+            # person's reject of the same picture (불합격). A defect found in the part is a miss of that pass (``withheld``).
+            item["fieldAssignment"]["passWithheld"] = True
         stored, later = item, {}
         carries = bool(original and item.get("carriedDecision") and item["verdict"] == "합격")
         if item["verdict"] == "합격" and answering:

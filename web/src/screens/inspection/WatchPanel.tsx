@@ -12,6 +12,7 @@ import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
+import { runStateText, waitsToStore } from '../../domain/inspection';
 import { line as L } from '../../messages.line';
 import { outputFolderLabel } from './folderNames';
 
@@ -25,6 +26,7 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
   const watch = run.watch;
   if (!watch) return null;
   const paused = run.state === 'paused';
+  const waits = waitsToStore(run);
   const interrupted = isInterruptedWatch(run);
   const resume = interrupted || paused;
   const busy = control.isPending || cancel.isPending || confirm;
@@ -37,14 +39,16 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
       <div className="run-head">
         <h2 id="watch-title" className="h3">
           {L.live.title}{' '}
-          <Pill tone={interrupted ? 'bad' : paused || stopping ? 'warn' : 'ok'}>
+          <Pill tone={interrupted ? 'bad' : paused || stopping || waits ? 'warn' : 'ok'}>
             {interrupted
               ? L.live.interrupted
               : stopping
                 ? L.live.stopping
                 : paused
                   ? L.live.paused
-                  : L.live.watching}
+                  : waits
+                    ? runStateText(run)
+                    : L.live.watching}
           </Pill>
         </h2>
         <div className="row">

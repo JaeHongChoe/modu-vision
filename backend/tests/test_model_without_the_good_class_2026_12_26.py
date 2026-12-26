@@ -1,20 +1,23 @@
-"""A model that knows neither the good label nor a standing earlier name of it is no sorter (R367).
+"""A model that knows neither the good label nor a standing earlier name of it is no sorter (R367), and one that knows more
+than one of them passes nothing by any (R368).
 
 The project was set up to say 합격 and 불합격. After such a change of the good label the operating model gave no verdict at
 all: nothing passed, no defect was rejected, no photo was in a list, and no page said why. Now each photo goes to a person,
 at every door and with one reason. Stand-ins as in ``test_earlier_good_name_by_a_photo_2026_12_26``, whose site this uses."""
 import json
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import inspection, routes, store
+from backend.api.v2 import decision_records, designation, field_evidence, inspection, routes, store
 from backend.engine import patch_runtime
 from backend.engine.class_semantics import class_semantics_record
 from backend.engine.enhancement_runtime import LEARNED
 from backend.engine.getitune_runtime import Classifier
+from backend.tests.test_api_v2 import move_photos, photos
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import decide, terminal
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa: F401
@@ -74,6 +77,102 @@ def test_every_photo_goes_to_a_person_at_every_door(site, monkeypatch, change, n
     assert answers(place, monkeypatch, OLD, CRACK) == {OLD: everywhere(*ASKED), CRACK: everywhere(*ASKED)}
     assert {place.api.get(run).json()["mode"] for run in place.runs[seen:]} == {"inspection"}
     assert place.api.get(place.base).json()["classificationMode"] == "inspection"
+
+
+# ---------------------------------------------------------------- more than one class of the model stands for the good label
+
+def two_names(place):
+    """The model learned "긁힘" as a defect. That label goes, and then the good label gets its name."""
+    place.move(CRACK)
+    place.api.delete(place.base + "/labels", params=dict(label=SCRATCH)).raise_for_status()
+    place.rename(OLD, SCRATCH)
+
+
+def defect_name_becomes_good(place, monkeypatch, record):
+    place.train(**record(OLD))
+    two_names(place)
+    return OLD, SCRATCH
+
+
+def defect_had_an_earlier_name(place, monkeypatch, record, *, gone):
+    """On an earlier version a defect came to an earlier name of the good label, a model learned it, and that label went before
+    the update: no label of today says that the name was taken."""
+    with earlier_version(monkeypatch):
+        left_behind(place, OLD)
+        place.train(**record(OLD))
+        if gone == "deleted":
+            taken = [row["id"] for row in photos(place.api, place.project["id"])["items"] if row["label"] == OLD]
+            move_photos(place.api, place.project["id"], taken, CRACK).raise_for_status()
+            place.api.delete(place.base + "/labels", params=dict(label=OLD))   # a label that stood on photos only is gone already
+        else:
+            place.rename(OLD, "흠집")
+    place.restart()
+    return GOOD, OLD
+
+
+def name_still_taken(place, monkeypatch, record):
+    """The state that the repair of a start ends (R363), before that repair."""
+    with earlier_version(monkeypatch):
+        left_behind(place, OLD)
+        place.train(**record(OLD))
+    monkeypatch.setattr(designation, "_end_taken_names", lambda project, meta, db: False)
+    return GOOD, OLD
+
+
+@pytest.mark.parametrize("record", [pytest.param(lambda name: dict(passGate=None), id="no pass line"),
+                                    pytest.param(lambda name: dict(passGate=dict(cutoff=.5, normalClass=name)), id="pass line")])
+@pytest.mark.parametrize("change", [
+    pytest.param(defect_name_becomes_good, id="name of a defect"),
+    pytest.param(partial(defect_had_an_earlier_name, gone="deleted"), id="deleted before the update"),
+    pytest.param(partial(defect_had_an_earlier_name, gone="renamed"), id="renamed before the update"),
+    pytest.param(name_still_taken, id="before the repair")])
+def test_a_model_with_two_good_classes_passes_nothing(site, monkeypatch, change, record):  # noqa: F811
+    place = site(OLD)
+    names = change(place, monkeypatch, record)
+    state = place.state()
+    assert set(names) <= set(store.normal_names(state)) and state["activeModelId"] == MODEL
+    seen = len(place.runs)
+    assert answers(place, monkeypatch, *names, CRACK) == dict.fromkeys([*names, CRACK], everywhere(*ASKED))
+    assert {place.api.get(run).json()["mode"] for run in place.runs[seen:]} == {"inspection"}
+    card, = place.api.get("/api/v2/home").raise_for_status().json()["items"]
+    assert card["automaticPassHeld"] is True
+
+
+def test_what_a_person_finds_on_such_a_photo_is_no_evidence_for_the_model(site, monkeypatch):  # noqa: F811
+    """The model calls a part good, the hold takes that back, and a person says 불합격. That is no defect that the model caught, also
+    when a label of today takes the earlier name later and the model has one good class again."""
+    place = site(OLD)
+    defect_had_an_earlier_name(place, monkeypatch, lambda name: dict(passGate=dict(cutoff=.5, normalClass=GOOD)), gone="renamed")
+    monkeypatch.setattr(Classifier, "predict", lambda self, image: (GOOD, .99))
+    with store.transaction(place.project) as state:
+        state["fieldAuditPercent"] = 100   # each photo is a sample that a person looks at
+
+    def found_by_a_person():
+        """The defects that the ledger holds for the model after a person rejected one more photo."""
+        sent = place.api.post(f"{place.base}/models/{MODEL}/inspections/upload", files=[("files", ("part.png", place.picture(), "image/png"))])
+        run = f"{place.base}/inspections/{sent.raise_for_status().json()['id']}"
+        decide(place.api, run, terminal(place.api, run), 1, "NG", 0, visibleMs=700).raise_for_status()
+        with decision_records.connection(store.v2_dir(place.project)) as db:
+            keys = {key for key, in db.execute("select json_extract(body,'$.fieldAssignment.key') from mes.decisions") if key}
+            sums = [field_evidence.summarize(field_evidence.assignments(db, key)) for key in keys]
+        return sum(row["caught"] for row in sums), sum(row["missed"] for row in sums)
+    assert found_by_a_person() == (0, 0)
+    renamed(place, OLD)   # "Fine" is a label of today: the model has one good class
+    assert store.normal_names(place.state()) == [GOOD]
+    assert found_by_a_person() == (0, 1)   # the same answer of the model on such a part is a miss
+
+
+def test_a_project_without_a_good_label_counts_its_good_classes_as_before(site, monkeypatch):  # noqa: F811
+    """No role policy: the names that the product knows as good, also when a model has two of them."""
+    place = site("good")
+    place.train()
+    path = Path(place.project["models_dir"]) / MODEL / "model_meta.json"
+    path.write_text(json.dumps(dict(classes=["good", "ok", CRACK])), encoding="utf-8")
+    with store.transaction(place.project) as state:
+        for key in ("normal_label", "explicit_roles", "variant"):
+            state.pop(key, None)
+    waits = dict(everywhere("REVIEW", "pass_candidate_held"), single=("OK", None))   # so before R368 too
+    assert answers(place, monkeypatch, "good", "ok", CRACK) == {"good": waits, "ok": waits, CRACK: everywhere("NG")}
 
 
 def test_a_record_of_its_own_makes_no_good_class(site, monkeypatch):  # noqa: F811
@@ -181,7 +280,9 @@ def test_the_pages_and_the_reports_of_such_a_project_answer(site, monkeypatch): 
 
 # ---------------------------------------------------------------- the line
 
-def test_the_line_refuses_such_a_model_as_before(site, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("change", [lambda place, monkeypatch: never_learned(place, monkeypatch, None), lambda place, monkeypatch: two_names(place)],
+                         ids=["no good class", "two good classes"])
+def test_the_line_refuses_such_a_model(site, monkeypatch, change):  # noqa: F811
     """A photo gets a re-check that names the refusal, a request with a key of its own gets the refusal itself, and the line key
     does not resume."""
     place = site(OLD)
@@ -198,7 +299,7 @@ def test_the_line_refuses_such_a_model_as_before(site, monkeypatch):  # noqa: F8
                 resumed.status_code, resumed.json() if resumed.status_code == 200 else resumed.json()["code"])
     asked = [sent("operating"), sent(MODEL), sent("operating", **{"Idempotency-Key": "part-1"})]
     assert all(row[0] == row[3] == 200 and row[2] != ["line_model_mode"] for row in asked)
-    never_learned(place, monkeypatch, None)
+    change(place, monkeypatch)
     asked = [sent("operating"), sent(MODEL), sent("operating", **{"Idempotency-Key": "part-2"})]
     refused = (200, "재검", ["line_model_mode"], 409, "line_model_mode")
     assert asked == [refused, refused, refused]

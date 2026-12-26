@@ -240,6 +240,13 @@ def ensure_work(db) -> None:
     db.execute("CREATE INDEX IF NOT EXISTS assign_person ON photo_assign(person, id)")
 
 
+# A photo whose label an import brought in as confirmed and that nobody has confirmed here since. ``reviewedBy`` names
+# the person who imported it, because the two-person check needs a first person; it is not their work.
+IMPORTED = "import:"  # no account name holds a colon
+VOUCHED = """(json_extract(p.body,'$.labelSource') IS NOT NULL AND json_extract(p.body,'$.reviewedBy') IS NOT NULL
+              AND json_extract(p.body,'$.reviewedAt') IS NULL)"""
+
+
 def where(db, f: PhotoFilter, task: Optional[str] = None) -> list[tuple[str, tuple]]:
     clauses = []
     if f.labelState:
@@ -249,7 +256,8 @@ def where(db, f: PhotoFilter, task: Optional[str] = None) -> list[tuple[str, tup
     if f.addedTo is not None:
         clauses.append(("p.added < ?", (f.addedTo,)))
     if f.reviewer:
-        clauses.append(("json_extract(p.body,'$.reviewedBy') = ?", (f.reviewer,)))
+        clauses.append((VOUCHED, ()) if f.reviewer == IMPORTED else
+                       (f"json_extract(p.body,'$.reviewedBy') = ? AND NOT ({VOUCHED})", (f.reviewer,)))
     if f.checker:
         clauses.append(("""p.id IN (SELECT json_extract(a.value,'$.photoId') FROM meta m,
                            json_each(m.body,'$.labelAgreements') a WHERE json_extract(a.value,'$.secondReviewer')=?)""",
@@ -531,7 +539,8 @@ def photo_facets(project_id: str, request: Request):
             label_states = dict(zip(states, row))
         added = db.execute("SELECT min(added), max(added) FROM photos").fetchone()
         reviewers = db.execute(f"""SELECT json_extract(p.body,'$.reviewedBy') r, count(*) c FROM photos p
-            WHERE r IS NOT NULL GROUP BY r ORDER BY c DESC, r LIMIT {FACET_LIMIT}""").fetchall()
+            WHERE r IS NOT NULL AND NOT ({VOUCHED}) GROUP BY r ORDER BY c DESC, r LIMIT {FACET_LIMIT}""").fetchall()
+        vouched = db.execute(f"SELECT count(*) FROM photos p WHERE {VOUCHED}").fetchone()[0]
         checkers = db.execute(f"""SELECT json_extract(a.value,'$.secondReviewer') r, count(DISTINCT p.id) c
             FROM meta m, json_each(m.body,'$.labelAgreements') a JOIN photos p ON p.id=json_extract(a.value,'$.photoId')
             WHERE r IS NOT NULL GROUP BY r ORDER BY c DESC, r LIMIT {FACET_LIMIT}""").fetchall()
@@ -553,7 +562,7 @@ def photo_facets(project_id: str, request: Request):
         snapshots=[dict(id=i, name=n, created=c) for i, n, c in snapshots],
         labelStates=label_states,
         added=dict(first=added[0], last=added[1]),
-        reviewers=people(reviewers),
+        reviewers=people(reviewers) + ([dict(value=IMPORTED, name="가져온 이름표", count=vouched)] if vouched else []),
         checkers=people(checkers),
         assignees=people(assignees),
         unassigned=total - assigned,

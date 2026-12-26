@@ -30,15 +30,18 @@ def seconds(plant, run):  # noqa: F811
 @pytest.mark.parametrize("both", [False, True], ids=["in the ledger", "in the inspection too"])
 def test_a_pass_with_a_damaged_assignment_waits_for_a_decision_and_for_nobodys_second_word(plant, both):  # noqa: F811
     """While the first opinion is hidden, an inspector is told nothing of a pass that waits for its second person. A pass whose
-    sample assignment cannot be read waits for a new decision of anybody instead: every page says the same of it, what the
-    inspector decides is their own decision, and a second person confirms that one."""
+    sample assignment cannot be read waits for a new decision of anybody instead: every page says that it is a re-check, what
+    the inspector decides is their own decision, and a second person confirms that one."""
     percent(plant.manager, plant.base, 100)
     run = inspected(plant, ("first", "OK"))
     assert photo(plant.second, run)["reviewer"] is None and not ledger(plant.second, plant.base)[key(run)]["overrideHistory"]
     unread(plant, run, "no key", both=both)
     row, record = photo(plant.second, run), ledger(plant.second, plant.base)[key(run)]
     assert row["verdict"] == "REVIEW" and record["verdict"] == "재검"
-    assert row["reviewer"] == record["overrideHistory"][0]["actor"] == stored(plant.project, key(run))["overrideHistory"][0]["actor"]
+    # Whose pass it was stays withheld from the inspector, as while it waited; the manager reads it.
+    assert row["reviewer"] is None and not record["overrideHistory"]
+    told = photo(plant.manager, run)["reviewer"], ledger(plant.manager, plant.base)[key(run)]["overrideHistory"][0]["actor"]
+    assert set(told) == {stored(plant.project, key(run))["overrideHistory"][0]["actor"]}
     listed = [item["id"] for item in plant.second.get(plant.base + "/review").raise_for_status().json()["items"]]
     assert f"inspection/{key(run)}" in listed and not [item for item in listed if item.startswith("second/")], listed
     says(plant.second, run, "OK").raise_for_status()

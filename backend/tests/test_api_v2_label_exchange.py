@@ -67,7 +67,8 @@ def test_preview_collisions_only_compare_saved_project_labels(server):
     _, api = server
     project = create(api, "이름표 충돌")
     entries = [("scratch/a.png", png()), ("scratch/b.png", png(dot=3))]
-    options = dict(format="folders", reviewed=True, mapping={"scratch": "흠집"})
+    # As copies: a photo that is there already keeps its label, and then no name would be compared.
+    options = dict(format="folders", reviewed=True, mapping={"scratch": "흠집"}, duplicatePolicy="add")
     preview = upload(api, project, entries, **options).json()["preview"]
     assert preview["classCollisions"] == {}
     assert upload(api, project, entries, **options, previewToken=preview["previewToken"]).status_code == 200

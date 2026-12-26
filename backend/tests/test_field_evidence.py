@@ -10,6 +10,15 @@ from backend.api.v2 import field_tally
 from backend.api.v2.history_entries import timed
 
 
+@pytest.fixture
+def field_dir(tmp_path):
+    from backend.api.v2 import store
+
+    directory = store.v2_dir({"project_dir": tmp_path})
+    directory.mkdir()
+    return directory
+
+
 def config(model="m", n=12, **extra):
     return evidence.configuration(model, dict(independentDefects=n, independentMisses=0,
         missRateUpper95=None, threshold=.8, reason="miss_bound_exceeded", **extra), {"fieldAuditPercent":100})
@@ -84,16 +93,15 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
     assert assignment["stream"] == "held" and not assignment["automaticPass"]
 
 
-def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopening(tmp_path, monkeypatch):
+def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopening(tmp_path, field_dir, monkeypatch):
     from backend.api.v2 import designation, field_evidence, report_tables, routing_forecast, store
 
-    monkeypatch.setattr(store, "v2_dir", lambda *_: tmp_path)
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"task": "detection", "project_dir": str(tmp_path)}
     facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
                  reason="miss_bound_exceeded")
     state = {"archivedInspections": {"run": {"at": "old"}}}
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         cfg = config()
         inspect(db, cfg, "a")
         newer = inspect(db, cfg, "b", score=.9)
@@ -119,14 +127,11 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
     assert not read()["fieldEvidence"].get("deletedReview")
 
 
-def test_deleted_audit_obeys_original_deadline_even_after_a_threshold_change(tmp_path, monkeypatch):
-    from backend.api.v2 import store
-
-    monkeypatch.setattr(store, "v2_dir", lambda *_: tmp_path)
+def test_deleted_audit_obeys_original_deadline_even_after_a_threshold_change(tmp_path, field_dir, monkeypatch):
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"project_dir": str(tmp_path)}
     state = {"archivedInspections": {"run": {"deletedAt": "old"}}}
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         cfg = opened(db)
         active = inspect(db, cfg, "run-1", passed=True)
         assert active["fieldAssignment"]["stream"] == "audit"
@@ -442,17 +447,16 @@ def test_good_only_modes_and_unsampled_miss(tmp_path):
         assert not notices[-1]["goodOnlyFirstMiss"]
 
 
-def test_reviewer_revision_race(tmp_path, monkeypatch):
+def test_reviewer_revision_race(tmp_path, field_dir, monkeypatch):
     from types import SimpleNamespace
     from backend.api.v2 import line_inference as line
     from backend.api.v2.errors import ApiV2Error
     cfg = config()
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         row = inspect(db, cfg, "a")
         row.update(source="api", verdict="재검")
         ledger.save(db, row)
     monkeypatch.setattr(line.routes, "_project", lambda request: {"project_dir": tmp_path})
-    monkeypatch.setattr(line.store, "v2_dir", lambda project: tmp_path)
     monkeypatch.setattr(line.store, "metadata", lambda project: ({}, {}))
     barrier = Barrier(2)
     def decide(user):
@@ -465,7 +469,7 @@ def test_reviewer_revision_race(tmp_path, monkeypatch):
             return exc.status
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(decide, ["a","b"])) == [200,409]
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         assert evidence.read(db, cfg["key"])["caught"] == 1
 
 
@@ -574,10 +578,8 @@ def test_older_anomaly_cutoff_accepts_prospective_evidence():
     assert not evidence.permission(cfg, dict(evidence.empty(), caught=97))["reviewAllNormal"]
 
 
-def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, monkeypatch):
-    from backend.api.v2 import localization_gate, store
-
-    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
+def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, field_dir, monkeypatch):
+    from backend.api.v2 import localization_gate
     from backend.engine.training_recipes import YOLOX_TINY_SHA256
     import json
     project = {"project_dir": str(tmp_path), "models_dir":str(tmp_path)}
@@ -591,13 +593,13 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, mo
     assert initial["reviewAllNormal"] and initial["independentDefects"] == 0
     cfg = initial["fieldConfig"]
     assert cfg["dense"]
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         for i in range(59):
             confirm(db, inspect(db, evidence.configuration("m", dict(
                 threshold=.6, missRateUpper95=None, independentDefects=0,
                 independentMisses=0, reason="miss_bound_exceeded"), {}), f"{i:03}", group=f"group-{i}"), "NG")
     assert localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         seed_catches(db, cfg, 97)
     assert not localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
     assert localization_gate.policy(project, "m", {"review_threshold": .8}, good)["reviewAllNormal"]
@@ -637,37 +639,36 @@ def test_sequential_bound_and_pending_sample_timeout(tmp_path, monkeypatch):
         assert not evidence.permission(cfg, evidence.read(db, cfg["key"]))["reviewAllNormal"]
         assert evidence.read(db, cfg["key"]) == evidence.summarize(evidence.assignments(db, cfg["key"]))
 
-def test_tighter_target_refreshes_stored_policy_and_preserves_passes(tmp_path, monkeypatch):
-    from backend.api.v2 import store
-    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
+def test_tighter_target_refreshes_stored_policy_and_preserves_passes(tmp_path, field_dir):
+    project = {"project_dir": tmp_path}
     cfg = config(n=0)
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         seed_catches(db, cfg, 97)
         row = inspect(db, dict(cfg, percent=0), "old", passed=True)
         assert row["fieldAssignment"]["automaticPass"]
-    assert evidence.change_target({}, {"missRateTarget": .02}) == ["old"]
-    with ledger.connection(tmp_path) as db:
+    assert evidence.change_target(project, {"missRateTarget": .02}) == ["old"]
+    with ledger.connection(field_dir) as db:
         recorded = json.loads(db.execute("select gate from mes.field_policy").fetchone()[0])
         tightened = evidence.current_controls(cfg, {"missRateTarget": .02})
         assert recorded == evidence.permission(tightened, evidence.summarize(evidence.assignments(db, cfg["key"])))
         assert inspect(db, tightened, "remaining", passed=True)["fieldAssignment"]["suspended"]
 
 
-def test_retraining_excludes_aliases_of_reused_evidence(tmp_path, monkeypatch):
-    from backend.api.v2 import model_manifests, store
-    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
+def test_retraining_excludes_aliases_of_reused_evidence(tmp_path, field_dir, monkeypatch):
+    from backend.api.v2 import model_manifests
+    project = {"project_dir": tmp_path}
     cfg = config(n=0)
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         confirm(db, inspect(db, cfg, "1", digest="a"*64, group="part-one"), "NG")
         confirm(db, inspect(db, cfg, "2", digest="b"*64, group="part-one"), "NG")
     photos = {"train": {"sha256": "a"*64}}
-    prior = evidence.prior_field_inputs({}, photos.values())
+    prior = evidence.prior_field_inputs(project, photos.values())
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: dict(photos=photos, priorFieldEvidence=prior))
-    hashes, groups, known = evidence.excluded_inputs({}, "retrained")
+    hashes, groups, known = evidence.excluded_inputs(project, "retrained")
     assert known and hashes == {"a"*64, "b"*64} and groups == {"part-one"}
     assert prior[0]["key"] == cfg["key"]
     photos["calibration"] = {}
-    assert not evidence.excluded_inputs({}, "retrained")[2]
+    assert not evidence.excluded_inputs(project, "retrained")[2]
 
 
 def test_line_request_keys_do_not_define_parts(tmp_path):
@@ -767,14 +768,12 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         assert evidence.permission(cfg, evidence.read(db, cfg["key"]))["verified"]
 
 
-def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, monkeypatch):
+def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, field_dir, monkeypatch):
     import pytest
-    from backend.api.v2 import store
     from backend.api.v2.errors import ApiV2Error
 
-    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
     project = {"project_dir": tmp_path}
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         cfg = opened(db)
         item = inspect(db, cfg, "original", passed=True)
         confirm(db, item, "NG")
@@ -785,11 +784,11 @@ def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, monk
         evidence.check_release(project, "m", {})
     assert error.value.status == 409 and error.value.code == "limitation_changed"
     evidence.check_release(project, "replacement", {})
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["rowId"] == item["rowId"]
         confirm(db, item, "OK")
     evidence.check_release(project, "m", {})
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         confirm(db, item, None)
     monkeypatch.setattr(evidence.time, "time", lambda: item["fieldAssignment"]["auditDeadline"] + 1)
     with pytest.raises(ApiV2Error, match="기한"):

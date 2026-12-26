@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -32,11 +33,15 @@ from backend.engine.oriented_geometry import RotatedBox, minimum_box, mask_box
 from .errors import ApiV2Error
 from .original_input import require_original
 from .response_models import JobResponse
+from . import duplicate_labels, label_pairing, label_quality, label_requests, review_claims
 
 router = APIRouter(prefix="/projects/{project_id}")
 Format = Literal["coco", "yolo", "voc", "folders", "labelme", "dota", "yolo_obb"]
 STAGE_SECONDS = 30 * 60
 STAGE_BYTES = 256 * 1024**2
+FAULTY_LISTED = 50
+FOLDERS_LISTED = 200
+FOLDER_ENTRIES = 2000
 
 
 class LabelImport(BaseModel):
@@ -45,13 +50,25 @@ class LabelImport(BaseModel):
     reviewed: bool
     # An empty record alone does not prove that the operator checked the photo for defects.
     reviewEmpty: bool = False
-    # Existing integrations add every photo. The browser requests skip unless the user opts in.
-    duplicatePolicy: Literal["skip", "add", "attach"] = "add"
+    # A photo the project already has gets the labels (attach), is left out (skip) or comes in a second time (add).
+    duplicatePolicy: Literal["skip", "add", "attach"] = "attach"
+    # Only with attach: labels from the files take the place of the labels a photo of the project already has.
+    replaceExisting: bool = False
+    # Labels a person confirmed are replaced only with this second choice as well.
+    replaceConfirmed: bool = False
+    # YOLO label files with a line that cannot be read, and their photos, stay out. Without it nothing is imported.
+    leaveOutFaulty: bool = False
     firstCornerAtHead: bool = False
     mapping: dict[str, str | None] = Field(default_factory=dict)
     previewToken: str | None = None
     jobId: str | None = None
     folder: str | None = None
+
+
+class FaultyLine(BaseModel):
+    file: str
+    line: int
+    reason: Literal["encoding", "class_number", "unknown_class", "value_count", "number", "corner_count"]
 
 
 class LabelPreview(BaseModel):
@@ -76,6 +93,36 @@ class LabelPreview(BaseModel):
     emptyLabels: list[str]
     duplicatePhotos: list[str]
     classCollisions: dict[str, str]
+    # An export of this product: how its records were paired (exportedName, originalName, content, project).
+    pairedBy: dict[str, int] = Field(default_factory=dict)
+    changedPhotos: list[str] = Field(default_factory=list)
+    ambiguousPhotos: list[str] = Field(default_factory=list)
+    # Confirmed without a defect where the labels come from, and photos nobody had confirmed there.
+    confirmedEmpty: list[str] = Field(default_factory=list)
+    # Every photo the files know and draw nothing on. Only a record of this product says "confirmed without a defect".
+    photosWithoutMarks: int = 0
+    sourceUnconfirmed: list[str] = Field(default_factory=list)
+    # Without a mark, and a record of this product says that nobody had confirmed them: no choice confirms them here.
+    unconfirmedEmpty: list[str] = Field(default_factory=list)
+    authorsKept: int = 0
+    # Photos that are in the project already (the same file or the same pixels) and what attach does with them.
+    existingPhotos: int = 0
+    newPhotos: int = 0
+    attachedPhotos: int = 0
+    keptConfirmed: list[str] = Field(default_factory=list)
+    keptUnconfirmed: list[str] = Field(default_factory=list)
+    replacedPhotos: list[str] = Field(default_factory=list)
+    replacedConfirmed: int = 0
+    # Among replacedPhotos: the marks are deleted and the photo is stored as confirmed without a defect.
+    clearedPhotos: list[str] = Field(default_factory=list)
+    protectedPhotos: dict[str, str] = Field(default_factory=dict)
+    repeatedPhotos: list[str] = Field(default_factory=list)
+    # Names the project does not have, each waiting for "new" or "the same as".
+    projectLabels: list[str] = Field(default_factory=list)
+    newLabels: list[str] = Field(default_factory=list)
+    faultyLines: list[FaultyLine] = Field(default_factory=list)
+    faultyTotal: int = 0
+    faultyFiles: int = 0
 
 
 class LabelImportResult(BaseModel):
@@ -428,6 +475,37 @@ def names_for_yolo(entries):
     return {i: name for i, name in names.items()}, set(selected + classes_paths)
 
 
+def yolo_faults(raw, names, corners):
+    """[(line number, what is wrong)] of a YOLO file. Line 0 stands for the whole file."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return [(0, "encoding")]
+    faults = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        cls, *values = line.split()
+        try:
+            known = int(cls) in names
+        except ValueError:
+            faults.append((number, "class_number"))
+            continue
+        try:
+            finite = all(math.isfinite(float(v)) for v in values)
+        except ValueError:
+            finite = False
+        if not known:
+            faults.append((number, "unknown_class"))
+        elif not finite:
+            faults.append((number, "number"))
+        elif len(values) != 4 and (len(values) < 6 or len(values) % 2):
+            faults.append((number, "value_count"))
+        elif corners and len(values) != 8:
+            faults.append((number, "corner_count"))
+    return faults
+
+
 def yolo(raw, names, size):
     w, h = size
     for line in raw.decode("utf-8-sig").splitlines():
@@ -453,7 +531,8 @@ def voc(doc, size):
         yield obj.findtext("name"), [x - 1, y - 1, right - x + 1, bottom - y + 1], [], None
 
 
-def load_rows(entries, images, format):
+def load_rows(entries, images, format, faulty=None):
+    """``faulty`` collects (file, line, reason, photo) of YOLO files that cannot be read instead of refusing the first."""
     rows, unmatched, consumed = {}, set(), set()
     if format == "folders":
         for (path, _), (cls, _, _) in zip(entries.items(), routes._plan(list(entries.items()), None)):
@@ -498,6 +577,10 @@ def load_rows(entries, images, format):
                 if doc is not None and doc.tag != "annotation":
                     raise ValueError("invalid VOC root")
                 name = paired(current, images, voc_name=doc.findtext("filename") if doc is not None else None)
+                if faulty is not None and format in ("yolo", "yolo_obb") and (
+                        faults := yolo_faults(raw, names, format == "yolo_obb")):
+                    faulty.extend((str(current), line, reason, name) for line, reason in faults)
+                    continue
                 if name is None:
                     unmatched.add(str(current))
                 elif name in rows:
@@ -588,11 +671,17 @@ def bounds(box, polygons, size):
     return box, fitted if clipped else polygons, clipped
 
 
-def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False):
+def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False, *, origin=None, authors=()):
+    """``origin`` says who imported the labels, when and with which receipt; ``authors`` holds, per label, who drew it
+    where the file names an account of this installation. The importing person is never the author."""
     data = dict(labelSource=source, reviewed=reviewed)
     if reviewed:
+        # The person who vouched for the labels, without a time: the two-person check needs a first person.
         data["reviewedBy"] = actor
     classes = list(dict.fromkeys(cls for cls, *_ in mapped))
+    if origin:
+        data["importOrigin"] = dict(origin, labels=classes)
+    drawn = dict(origin="import", importedBy=origin["by"], importedAt=origin["at"], importId=origin["receipt"]) if origin else {}
     if task == "classification":
         if len(classes) > 1:
             raise ApiV2Error(422, "multiple_image_labels", "분류 사진당 하나의 이름표가 필요합니다. 이름을 합치거나 건너뛰십시오.")
@@ -600,7 +689,7 @@ def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False
         return data
     data["boxes"] = [
         dict(id=f"import-{i}", cls=cls, **dict(zip(("x","y","w","h"), box)),
-             createdBy=actor, createdAt=datetime.now(timezone.utc).isoformat())
+             **drawn, **((authors[i] or {}) if i < len(authors) else {}))
         for i, (cls, box, _, _) in enumerate(mapped) if box is not None
     ]
     if task == "detection":
@@ -649,64 +738,52 @@ def photo_labels(task, size, mapped, reviewed, source, actor, ordered_head=False
     return data
 
 
-def attachment_targets(request, project, state, images, hashes, rows, incoming, prior, checkpoint):
-    """Offer a label-only operation when the entire set maps one-to-one to untouched originals."""
-    if (project["task"] not in ("detection", "segmentation") or not images
-            or any(p not in rows or prior[hashes[p]] != 1 or incoming[hashes[p]] != 1 for p in images)):
-        return {}
-    from . import access, prelabel
-
-    actor = getattr(request.state, "team_actor", None)
-    by_digest = {p.get("sha256"): pid for pid, p in state["photos"].items()}
-    targets = {}
-    for path, size in images.items():
-        checkpoint()
-        digest = hashes[path]
-        pid = by_digest[digest]
-        photo = state["photos"][pid]
-        if (photo.get("name") != path.name or (photo.get("width"), photo.get("height")) != size
-                or photo.get("revision") != 0 or photo.get("reviewed") is not False
-                or any(photo.get(k) for k in ("label", "labelSource", "split", "boxes", "maskPng", "maskClasses",
-                                              "importedImageLabels", "pendingLabel", "reviewedBy", "reviewedAt",
-                                              "smartProposal", "smartSeed"))
-                or pid in state.get("expertFlags", {}) or digest in state.get("fieldHoldout", {})
-                or not access.can_delete_photo(state, actor, photo)):
-            return {}
-        try:
-            access.check_photo_claim(request, state, pid)
-            prelabel.require_separate_confirmation(project, state, pid)
-            original = store.photo_path(project, photo)
-            if (original.is_symlink() or original.parent.is_symlink() or not original.is_file()
-                    or store.sha256_file(original) != digest):
-                return {}
-        except (ApiV2Error, OSError):
-            return {}
-        targets[path] = pid
-    return targets
+def half_done(added, waiting):
+    return (f"새 사진 {added:,}장은 추가했지만 이미 있는 사진 {waiting:,}장의 이름표는 저장하지 못했으니, "
+            "같은 자료로 미리보기부터 다시 실행해 나머지를 저장하십시오.")
 
 
-def attach_labels(request, project, state, jid, payload, targets):
-    """Commit under the same project lock as the repeated preview. No existing photo is an import undo target."""
+def attach_after_import(request, project, jid, payload, targets, imported):
+    """The new photos are stored and committed. Until the labels of the photos that were there are stored as well, the
+    job says so, photo by photo (``labels_not_stored``): whoever reads it after a failure, a cut connection or a
+    server that stopped here knows what is missing."""
+    added = imported["import"]["added"]
+    message = half_done(added, len(targets))
+    try:
+        with store.edit_job(project, jid) as entry:
+            entry.update(attached=0, error=message, skipped=[
+                *entry["skipped"], *({"name": str(path), "reason": "labels_not_stored"} for path in targets)])
+        return attach_labels(request, project, jid, payload, targets, imported=imported)
+    except Exception as exc:
+        entry = store.job_entry(project, jid)
+        if entry.get("attached") == len(targets):
+            raise  # Everything is stored; only the answer could not be made.
+        logging.getLogger(__name__).exception("Labels of photos already in the project were not stored")
+        raise ApiV2Error(500, "label_import_incomplete", message,
+                         details={"added": added, "attached": 0, "remaining": len(targets)}) from exc
+
+
+def attach_labels(request, project, jid, payload, targets, *, imported):
+    """Label the photos the project has. The checks were made under the same project lock, before any photo was added."""
     started = time.time_ns()
-    routes._refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
-    for path, annotation in payload.items():
-        photo = state["photos"][targets[path]]
-        photo.update(annotation, revision=photo["revision"] + 1)
-        if annotation["reviewed"]:
-            photo["reviewedAt"] = time.time()
-        routes.register_imported_classes(state, annotation)
-    receiving.advance(project, jid, "committing", "indexing")
-    store.add_job(state, jid, "import", added=0, skipped=[], kept=[], receivedPaths=[], attached=len(targets),
-                  finalized=True, last_state="done", started_ns=started, finished_ns=time.time_ns())
-    store.write_state(project, state)
-    return {**routes._job_view(request, project, jid, state["jobs"][jid]),
-            "idempotentReplay": False, "inputChanges": routes._input_changes(project, state)}
+    if imported is None:
+        receiving.advance(project, jid, "committing", "indexing")
+    state = store.read_state(project)
+    if imported is None:
+        store.add_job(state, jid, "import", added=0, skipped=[], kept=[], receivedPaths=[], attached=len(targets),
+                      finalized=True, last_state="done", started_ns=started, finished_ns=time.time_ns())
+    else:
+        state["jobs"][jid].update(attached=len(targets), skipped=imported["import"]["skipped"])
+        state["jobs"][jid].pop("error", None)
+    label_pairing.attach(request, project, state, payload, targets)
+    return {**(imported or {**routes._job_view(request, project, jid, state["jobs"][jid]), "idempotentReplay": False}),
+            "inputChanges": routes._input_changes(project, state)}
 
 
-def plan(entries, state, project, options, request, checkpoint, *, folder_revision=None):
+def plan(entries, state, project, options, request, checkpoint, *, folder_revision=None, jid=None):
     task = project["task"]
     actor = getattr(request.state, "team_actor", {}).get("username", "process-token")
-    indexed, images, hashes = {}, Images(), {}
+    indexed, images, hashes, pixels = {}, Images(), {}, {}
     label_bytes = 0
     for path, upload in entries:
         checkpoint()
@@ -726,6 +803,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                         if image.getexif().get(274) in (5,6,7,8):
                             w,h = h,w
                     image.load()
+                    pixels[path] = duplicate_labels.pixel_digest(image)
                 images[path] = (w,h)
             elif path.suffix.lower() in (".json", ".txt", ".xml", ".yaml", ".yml"):
                 # Parse exactly the annotation bytes included in the preview fingerprint.
@@ -737,26 +815,112 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                 indexed[path] = SimpleNamespace(file=io.BytesIO(raw))
         except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
             raise invalid(path) from exc
-    rows, unmatched = load_rows(indexed, images, options.format)
+    records, manifests = ({}, set()) if options.format == "folders" else label_pairing.own_records(indexed, read)
+    pairing = label_pairing.pair(records, manifests, images, hashes, state)
+    offered = label_pairing.offer(pairing, records, indexed, images, with_files=options.format == "labelme")
+    faulty = []
+    rows, unmatched = load_rows(offered, images, options.format, faulty)
     if state.get("directionEnabled") and options.format in ("coco","labelme","dota","yolo_obb"):
         try:
             restore_directions(indexed, images, rows)
         except (KeyError,TypeError,ValueError) as exc:
             raise invalid("photos.json") from exc
-    prior = Counter(p.get("sha256") for p in state["photos"].values())
-    incoming = Counter(hashes[p] for p in images)
-    targets = attachment_targets(request, project, state, images, hashes, rows, incoming, prior, checkpoint)
-    if options.duplicatePolicy == "attach" and not targets:
-        raise ApiV2Error(409, "preview_changed", "기존 사진과 이름표 상태를 확인한 뒤 다시 미리보기를 실행하십시오.")
+    faulty_photos = {name for *_, name in faulty if name is not None}
+    label_pairing.settle(pairing, images, rows, unmatched, faulty_photos)
+    for path, pid in pairing.stored.items():
+        hashes[path] = state["photos"][pid]["sha256"]
+    # The same photo twice in the files: equal bytes or equal pixels, the rule of duplicate_labels.
+    incoming = Counter(pixels[p] for p in images if p in pixels)
+    copies = {}
+    for path in images:
+        if path in pixels and incoming[pixels[path]] > 1:
+            copies.setdefault(pixels[path], []).append(path)
+    repeated = set()
+    for paths in copies.values():
+        # With one and the same label the first one stands for all. Otherwise nobody can say which label is right.
+        same = all(repr(rows.get(p)) == repr(rows.get(paths[0])) for p in paths)
+        repeated.update(paths[1:] if same else paths)
+    stored = label_pairing.Stored(project, state)
+    already = {p: [pairing.stored[p]] if p in pairing.stored else stored.same(hashes[p], pixels[p], images[p]) for p in images}
+    already = {p: ids for p, ids in already.items() if ids}
+    targets, doubtful = {}, set()
+    for path, ids in already.items():
+        if len(ids) > 1:
+            named = ([i for i in ids if i == pairing.records.get(path, {}).get("photoId")]
+                     or [i for i in ids if path.name in (state["photos"][i].get("name"), state["photos"][i]["file"])])
+            ids = named if len(named) == 1 else ids
+        if len(ids) == 1:
+            targets[path] = ids[0]
+        else:
+            doubtful.add(path)
+    claimed = Counter(pid for p, pid in targets.items() if p not in repeated)
+    doubtful.update(p for p, pid in targets.items() if claimed[pid] > 1 and p not in repeated)
+    doubtful &= rows.keys()
+    kept, unconfirmed, replaced, cleared, protected = set(), set(), set(), set(), {}
+    empty_records, confirmed_empty, unconfirmed_empty = [], [], []
+
+    def without_marks(path):
+        """The list a photo without a mark belongs to, and whether this import confirms it without a defect.
+
+        Only a record of this product says that somebody had confirmed it, or that nobody had. For a file of another
+        tool the person says so with a choice of their own (reviewEmpty)."""
+        record = pairing.records.get(path, {})
+        if record.get("confirmedEmpty") is True:
+            return confirmed_empty, options.reviewed
+        if record.get("reviewed") is False:
+            return unconfirmed_empty, False
+        return empty_records, options.reviewed and options.reviewEmpty
+
+    for path in [p for p in targets if p in doubtful | repeated | faulty_photos or p not in rows]:
+        del targets[path]
+    # Somebody asked a second person about these labels. An import neither answers a request nor makes it outdated.
+    asked = {pid for pid, requests in label_requests.by_photo(state).items() if pid in state["photos"]
+             and any(not label_requests.outdated(request, state["photos"][pid]) for _, request in requests)}
+    for path, pid in list(targets.items()):
+        checkpoint()
+        photo = state["photos"][pid]
+        bare = not rows[path]
+        listed, confirms = without_marks(path) if bare and task != "classification" else (None, False)
+        confirmed = not review_claims.needs_label(photo)
+        # A second person who sent the label back said something too, also when the photo has no mark now.
+        marked = (label_pairing.has_marks(photo, task)
+                  or label_quality.active_rejection(state, pid, photo) is not None)
+        if confirmed or marked:
+            # A record without a mark takes nothing away. The one exception is a confirmation "without a defect" that
+            # this product wrote, and that only with the choices that replace a label.
+            replaces = not bare or marked and confirms and listed is confirmed_empty
+            if not replaces or not options.replaceExisting or confirmed and not options.replaceConfirmed:
+                (kept if confirmed else unconfirmed).add(path)
+                del targets[path]
+                continue
+            replaced.add(path)
+            if bare:
+                cleared.add(path)
+        elif bare and not confirms:
+            # The photo of the project has no label and stays unconfirmed. The preview counts it all the same.
+            if listed is not None and options.duplicatePolicy == "attach":
+                listed.append(str(path))
+            del targets[path]
+            continue
+        if reason := "label_request" if pid in asked else label_pairing.refusal(request, project, state, pid):
+            protected[str(path)] = reason
+            replaced.discard(path)
+            del targets[path]
+    attachable = bool(targets)
+    if options.duplicatePolicy != "attach":
+        targets = {}
+    known_accounts, now = label_pairing.accounts(request), datetime.now(timezone.utc).isoformat()
     source_counts = Counter()
     project_labels = set(store.all_labels(state))
     project_names = {comparable_label(c): c for c in project_labels}
     names = project_names.copy()
     collisions, outside, clipped_files, empty, duplicates = {}, Counter(), Counter(), [], []
     payload, totals = {}, Counter()
-    empty_records, omitted_photos = [], []
-    ignored = {path for path in images if options.duplicatePolicy == "skip"
-               and (prior[hashes[path]] or incoming[hashes[path]] > 1)}
+    omitted_photos, source_unconfirmed, new_names, authors_kept = [], [], set(), 0
+    copied = {path for paths in copies.values() for path in paths}
+    ignored = faulty_photos | (
+        (set(already) | copied) if options.duplicatePolicy == "skip" else
+        ((set(already) - set(targets)) | repeated) if options.duplicatePolicy == "attach" else set(pairing.stored))
     # Every spelling that would end up in the project, folded to find look-alikes (LF-1, LF-2).
     # A file's spelling is compared before its spaces are stripped; a mapped label counts by its new name.
     spellings = {}
@@ -767,20 +931,39 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
             if not isinstance(source, str):
                 raise invalid(path)
             store.clean_label(source)  # Also on skipped duplicates: the preview lists every spelling.
-            kept = options.mapping.get(source, source)
-            if kept is not None and path not in ignored:
-                kept = kept if source not in options.mapping else store.clean_label(kept)
-                spellings.setdefault(comparable_label(kept), set()).add(kept)
+            becomes = options.mapping.get(source, source)
+            if becomes is not None and path not in ignored:
+                becomes = becomes if source not in options.mapping else store.clean_label(becomes)
+                spellings.setdefault(comparable_label(becomes), set()).add(becomes)
+    added = {}  # What each photo of the project adds to the numbers below.
+
+    def leave(path):
+        """The photo stays as it is after all: take back what its file added to the preview."""
+        nonlocal authors_kept
+        marks, people = added[path]
+        totals.subtract(marks)
+        authors_kept -= people
+        name = str(path)
+        for listed in (empty_records, confirmed_empty, unconfirmed_empty, omitted_photos, source_unconfirmed, empty):
+            if name in listed:
+                listed.remove(name)
+        outside.pop(name, None)
+        clipped_files.pop(name, None)
+        replaced.discard(path)
+        cleared.discard(path)
+        del targets[path], payload[path]
+
     for path, size in images.items():
         checkpoint()
         # Repeated input bytes can have contradictory annotations. Do not silently choose the first file.
-        duplicate = prior[hashes[path]] or incoming[hashes[path]] > 1
-        if duplicate:
+        if path in already or path in copied:
             duplicates.append(str(path))
         ignore = path in ignored
-        mapped = []
+        mapped, authors = [], []
         skipped_label = lookalike = False
-        for source, box, polygons, rle in rows.get(path, []):
+        record = pairing.records.get(path, {})
+        drawn_by = label_pairing.box_authors(record, rows.get(path, []), known_accounts, now)
+        for author, (source, box, polygons, rle) in zip(drawn_by, rows.get(path, []), strict=True):
             if not isinstance(source, str):
                 raise invalid(path)
             source_counts[source] += 1
@@ -798,6 +981,8 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                     continue
                 else:
                     target = names.setdefault(key, store.clean_label(source))
+                    if project_labels:
+                        new_names.add(source)  # The project has kinds: a person says "new" or "the same as".
             else:
                 target = options.mapping[source]
                 if target is None:
@@ -831,7 +1016,15 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                     polygons = []  # A clipped polygon cannot retain its original oriented rectangle.
             totals[target] += 1
             mapped.append((target, box, polygons, bitmap))
+            authors.append(author)
         if ignore:
+            continue
+        if path in targets and not mapped and rows[path] and not lookalike:
+            # Every mark was skipped or lies outside the photo: the photo of the project stays as it is.
+            if skipped_label:
+                omitted_photos.append(str(path))
+            del targets[path]
+            replaced.discard(path)
             continue
         if not mapped and not lookalike:
             empty.append(str(path))
@@ -840,43 +1033,81 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         if task == "classification":
             complete = bool(mapped)
         else:
+            confirms = False
             if path in rows and not rows[path]:
-                empty_records.append(str(path))
+                listed, confirms = without_marks(path)
+                listed.append(str(path))
             if skipped_label:
                 omitted_photos.append(str(path))
-            complete = not skipped_label and (bool(mapped) or options.reviewEmpty)
+            complete = not skipped_label and (bool(mapped) or confirms)
+        if mapped and record.get("reviewed") is False and options.reviewed:
+            source_unconfirmed.append(str(path))
+            complete = False  # The export says that nobody had confirmed these labels.
         reviewed = options.reviewed and complete and path in rows and str(path) not in outside
+        origin = label_pairing.origin(record, known_accounts, actor, now, jid, options.format)
+        people = sum(author is not None for author in authors)
+        authors_kept += people
+        added[path] = [cls for cls, *_ in mapped], people
         try:
             payload[path] = photo_labels(task, size, mapped, reviewed, options.format, actor,
-                                         options.firstCornerAtHead and state.get("directionEnabled", False))
+                                         options.firstCornerAtHead and state.get("directionEnabled", False),
+                                         origin=origin, authors=authors)
         except ValueError as exc:
             raise invalid(path) from exc
         except ApiV2Error as exc:
             if exc.code != "multiple_image_labels" or options.previewToken is not None:
                 raise
             unmatched.add(str(path))
-            payload[path] = photo_labels(task, size, [], False, options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False))
-    fingerprint = hashlib.sha256(json.dumps(sorted((str(p), digest) for p, digest in hashes.items())).encode()).hexdigest()
+            payload[path] = photo_labels(task, size, [], False, options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False), origin=origin)
+        if path in replaced and path not in cleared and not label_pairing.has_marks(payload[path], task):
+            # The marks of the file are too small to leave a pixel: they take the place of nothing.
+            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]]) else kept).add(path)
+            leave(path)
+    # A defect that a model missed is taken away only by two people, whatever is ticked here.
+    for path in label_pairing.takes_a_miss_away(project, state, payload, targets):
+        protected[str(path)] = "missed_defect"
+        leave(path)
+    fingerprint = hashlib.sha256(json.dumps(sorted((str(p), hashes[p]) for p in indexed)).encode()).hexdigest()
     token = hashlib.sha256(json.dumps({
         "projectId": project["id"],
         **({"folderRevision": folder_revision} if folder_revision else {}),
         "directionEnabled": state.get("directionEnabled",False),
         "inputs": fingerprint,
-        "targets": sorted((str(p), pid) for p, pid in targets.items()) if options.duplicatePolicy == "attach" else [],
+        # Every photo of the project that these files concern, as it was shown.
+        "existing": sorted((str(p), pid, state["photos"][pid].get("revision", 0), p in targets)
+                           for p, ids in already.items() for pid in ids),
+        "protected": sorted(protected.items()),
         "options": options.model_dump(exclude={"previewToken","jobId"}),
         "project": sorted((p.get("sha256") or "", p.get("label") or "") for p in state["photos"].values()),
         "labels": sorted(store.all_labels(state)),
     }, sort_keys=True).encode()).hexdigest()
     report = LabelPreview(previewToken=token, photos=len(images), matchedPhotos=sum(p in rows for p in images),
                           eligiblePhotos=len(payload), eligibleMatches=sum(p in rows for p in payload),
-                          sourceLabelsPerClass=dict(source_counts), canAttach=bool(targets), sourceFingerprint=fingerprint,
+                          sourceLabelsPerClass=dict(source_counts), canAttach=attachable, sourceFingerprint=fingerprint,
                           reviewedPhotos=sum(item["reviewed"] for item in payload.values()),
                           emptyRecords=sorted(empty_records), omittedPhotos=sorted(omitted_photos),
-                          labelsPerClass=dict(totals),
+                          labelsPerClass={name: n for name, n in totals.items() if n},
                           unmatchedFiles=sorted(unmatched), boxesOutsideImage=sorted(outside),
                           boxesClipped=sum(clipped_files.values()), clippedFiles=sorted(clipped_files),
                           boxesDropped=sum(outside.values()),
-                          emptyLabels=sorted(empty), duplicatePhotos=sorted(duplicates), classCollisions=collisions)
+                          emptyLabels=sorted(empty), duplicatePhotos=sorted(duplicates), classCollisions=collisions,
+                          pairedBy=dict(pairing.how), changedPhotos=sorted(pairing.changed),
+                          ambiguousPhotos=sorted([*pairing.ambiguous, *map(str, doubtful - repeated)]),
+                          photosWithoutMarks=sum(p in rows and not rows[p] for p in images) if task != "classification" else 0,
+                          confirmedEmpty=sorted(confirmed_empty), sourceUnconfirmed=sorted(source_unconfirmed),
+                          unconfirmedEmpty=sorted(unconfirmed_empty),
+                          authorsKept=authors_kept, existingPhotos=len(already),
+                          newPhotos=len(payload.keys() - targets.keys()), attachedPhotos=len(targets),
+                          keptConfirmed=sorted(map(str, kept)), keptUnconfirmed=sorted(map(str, unconfirmed)),
+                          replacedPhotos=sorted(str(p) for p in replaced if p in targets),
+                          replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]])
+                                                for p in replaced if p in targets),
+                          clearedPhotos=sorted(str(p) for p in cleared if p in targets),
+                          protectedPhotos=protected, repeatedPhotos=sorted(map(str, repeated)),
+                          projectLabels=sorted(project_labels, key=str.casefold), newLabels=sorted(new_names),
+                          faultyLines=[FaultyLine(file=file, line=line, reason=reason)
+                                       for file, line, reason, _ in faulty[:FAULTY_LISTED]],
+                          faultyTotal=len(faulty), faultyFiles=len({file for file, *_ in faulty}))
     return payload, hashes, report, targets
 
 
@@ -892,6 +1123,20 @@ def unmapped_lookalikes(options, report):
     if pending:
         raise ApiV2Error(422, "label_spellings", "같게 보이는 이름표가 있어 가져오지 않았습니다. "
                          "각 철자의 새 이름을 정하거나 건너뛴 뒤 미리보기를 다시 실행하십시오. " + ", ".join(pending))
+
+
+def unanswered(options, report):
+    """What the preview asked and this request does not answer. Nothing is stored before the answer."""
+    if report.faultyTotal and not options.leaveOutFaulty:
+        first = report.faultyLines[0]
+        raise ApiV2Error(422, "invalid_labels", f"읽을 수 없는 줄이 {report.faultyTotal}개 있어 가져오지 않았습니다. "
+                         "파일을 고치거나, 그 파일과 사진을 빼고 다시 미리 보십시오.",
+                         details={"relativePath": first.file, "line": first.line, "faultyFiles": report.faultyFiles})
+    unmapped_lookalikes(options, report)
+    if report.newLabels:
+        names = ", ".join(f"‘{visible_spaces(name)}’" for name in report.newLabels[:20])
+        raise ApiV2Error(422, "label_names", "이 프로젝트에 없는 이름이 있어 가져오지 않았습니다. 새 종류인지, 있는 종류와 같은지 "
+                         "정한 뒤 다시 미리 보십시오. " + names, details={"labels": report.newLabels})
 
 
 class RegisteredSource(SeekableSource):
@@ -954,25 +1199,32 @@ def run(request, project, options, entries, jid, *, stage=False, folder_revision
     with store.project_lock(project):
         state = store.read_state(project)
         payload, hashes, report, targets = plan(entries, state, project, options, request, checkpoint,
-                                                folder_revision=folder_revision)
+                                                folder_revision=folder_revision, jid=jid)
         if options.previewToken is None:
             if stage:
                 stage_upload(request, project, report, entries, checkpoint)
             return {"preview": report.model_dump(), "job": None}
         if options.previewToken != report.previewToken:
             raise ApiV2Error(409, "preview_changed", "사진, 이름표 또는 프로젝트가 바뀌었습니다. 다시 미리보기를 실행하십시오.")
-        unmapped_lookalikes(options, report)
+        unanswered(options, report)
         if not payload and report.duplicatePhotos:
-            raise ApiV2Error(409, "duplicates_only", "중복 사진을 제외하면 가져올 사진이 없습니다.")
+            raise ApiV2Error(409, "duplicates_only", "중복 사진을 제외하면 가져올 사진이 없습니다." if options.duplicatePolicy == "skip"
+                             else "이미 있는 사진을 제외하면 가져올 사진이나 이름표가 없습니다.")
         if project["task"] == "segmentation":
             # Allow preview so the operator can map a reserved source name to a usable one.
             segmentation.require_classes(report.labelsPerClass)
-        if options.duplicatePolicy == "attach":
-            result = attach_labels(request, project, state, jid, payload, targets)
-        else:
+        if targets:
+            routes._refuse_while_busy(request, project, "이름표를 저장", allow_uploads=True, photo_edit=True)
+            if report.labelsPerClass.keys() - store.all_labels(state):
+                routes._refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
+        result = None
+        if len(targets) < len(payload) or not targets:
             receiving.advance(project,jid,"queued","indexing")
-            accepted = [(p, upload) for p, upload in entries if p in payload]
+            accepted = [(p, upload) for p, upload in entries if p in payload and p not in targets]
             result = routes._import(request, project, accepted, None, None, jid, exchange=(payload, hashes))
+        if targets:
+            result = (attach_labels(request, project, jid, payload, targets, imported=None) if result is None
+                      else attach_after_import(request, project, jid, payload, targets, result))
         return {"preview": report.model_dump(), "job": result}
 
 
@@ -984,7 +1236,11 @@ async def import_labels_folder(project_id: str, request: Request, body: LabelImp
 
     def from_folder(jid):
         with server_entries(request, project, body.folder, preview=body.previewToken is None) as (entries, revision):
-            return run(request, project, body, entries, jid, folder_revision=revision)
+            try:
+                return run(request, project, body, entries, jid, folder_revision=revision)
+            finally:
+                # Keep the folder claim, but release the project lock before opening the registry.
+                inspection_folders.record_import(request, project, body, jid)
 
     return await execute(project, body, "queued", lambda jid: run_in_threadpool(from_folder, jid),
                          folder_request=request)
@@ -1017,6 +1273,57 @@ async def import_staged_labels(project_id: str, request: Request, body: StagedLa
                          lambda jid: run_in_threadpool(apply_staged, request, project, body, jid))
 
 
+class LabelFolder(BaseModel):
+    name: str
+    # Folders directly inside it, which a classification import reads as kinds. null: the folder cannot be read now.
+    subfolders: int | None
+    # Photos directly inside it: a folder of photos without a label.
+    photos: bool = False
+    # Not every entry was looked at.
+    more: bool = False
+
+
+class LabelFolders(BaseModel):
+    items: list[LabelFolder]
+
+
+def folder_contents(root_fd):
+    """One level of a registered folder. A link is not followed, not even to say what is behind it."""
+    subfolders, photos, more = 0, False, False
+    with os.scandir(root_fd) as entries:
+        for seen, entry in enumerate(entries):
+            if seen >= FOLDER_ENTRIES:
+                more = True
+                break
+            if entry.name.startswith("."):
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                subfolders += 1
+            elif not photos and routes._importable_name(entry.name) and entry.is_file(follow_symlinks=False):
+                photos = True
+    return dict(subfolders=subfolders, photos=photos, more=more)
+
+
+@router.get("/label-imports/folders", openapi_extra=policy("read"))
+def label_import_folders(project_id: str, request: Request) -> LabelFolders:
+    """Which registered folders hold folders that could be kinds (one level, at most 2,000 entries each)."""
+    project = routes._project(request)
+    require_label_task(project)
+    with inspection_folders.registry(request, preview=True) as db:
+        names = [row["name"] for row in db.execute(
+            "select name from folders where input is not null order by name limit ?", (FOLDERS_LISTED,))]
+    items = []
+    for name in names:
+        try:
+            with inspection_folders.label_input(request, project, name, preview=True) as (root_fd, _):
+                items.append(dict(name=name, **folder_contents(root_fd)))
+        except (ApiV2Error, OSError) as exc:
+            if getattr(exc, "status", None) == 403:
+                raise
+            items.append(dict(name=name, subfolders=None))
+    return dict(items=items)
+
+
 def require_label_task(project):
     if project["task"] not in ("classification","detection","segmentation"):
         raise ApiV2Error(422, "unsupported_task", "분류, 검출, 영역 표시 프로젝트에서만 이름표를 가져올 수 있습니다.")
@@ -1034,13 +1341,10 @@ async def execute(project, options, stage, operation, *, folder_request=None):
     else:
         receiving.advance(project, jid, stage, "waiting")
     try:
-        try:
-            result = await operation(jid)
-        finally:    # also after an error that came when the photos were stored
-            await run_in_threadpool(inspection_folders.record_import, folder_request, project, options, jid)
-    except BaseException:
+        result = await operation(jid)
+    except BaseException as exc:
         if receiving.view(project, jid):
-            receiving.finish(project,jid,False)
+            receiving.finish(project, jid, getattr(exc, "code", None) == "label_import_incomplete")
         raise
     receiving.finish(project,jid,True)
     return result

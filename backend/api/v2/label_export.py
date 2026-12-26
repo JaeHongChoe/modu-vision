@@ -14,7 +14,7 @@ from PIL import Image
 import yaml
 
 from backend.assistant.catalogue import policy
-from . import routes, store
+from . import label_pairing, routes, store
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -93,7 +93,8 @@ def archive(state, task, format):
             path = f"images/{name}"
             record = dict(id=i, photoId=pid, file_name=path, originalName=photo["file"],
                           width=photo["width"], height=photo["height"], reviewed=photo.get("reviewed"),
-                          source=photo.get("labelSource"), split=photo.get("split"))
+                          source=photo.get("labelSource"), split=photo.get("split"),
+                          **label_pairing.exported(photo, task))
             if task == "detection" and any(b.get("rotated") for b in photo.get("boxes", [])):
                 record["boxDirections"] = [b.get("rotated",{}).get("direction") if b.get("rotated") else None
                                            for b in photo["boxes"]]
@@ -139,5 +140,7 @@ def archive(state, task, format):
             responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
 def export_labels(project_id: str, format: Literal["coco","yolo","yolo_obb","dota","labelme"], request: Request):
     project = routes._project(request)
-    return Response(archive(store.read_state(project), project["task"], format), media_type="application/zip",
+    # Unconfirmed marks and changed labels of a recorded miss are not handed on as truth.
+    from .missed_evidence import overlay
+    return Response(archive(overlay(project, store.read_state(project)), project["task"], format), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="labels-{format}.zip"'})

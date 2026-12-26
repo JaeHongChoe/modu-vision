@@ -188,6 +188,8 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
         assert inspection.freeze_policy(project, "model", defer=True)["mode"] == expected
 
     assert inspection.classification_mode(project, "model", state) is None
+    # An earlier format has no record of its classes: that alone takes no pass from a model.
+    assert not inspection.lacks_one_good_class(project, dict(state, normal_label=names[0], labels=names), model_id="model")
     path.write_text(json.dumps({"classes": names}))
     check("sorting")
     state.update(normal_label="원판", normal_aliases=["원형"])
@@ -198,7 +200,7 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
     path.write_text(json.dumps({"classes": names, "class_semantics": roles}))
     # A saved normal role cannot authorize a pass for an unrelated current label.
     check("inspection")
-    assert inspection.lacks_good_class(project, state, model_id="model")
+    assert inspection.lacks_one_good_class(project, state, model_id="model")
     state.pop("normal_label")
     check("inspection")  # A legacy project with no role policy retains the model's saved role.
     state.update(normal_label=None, explicit_roles=True)

@@ -6,13 +6,21 @@ Harvesters loads ProducerAravis-0.10.cti from that folder at run time; nothing o
 in this tree. The tests run when MODU_GENTL_PRODUCER names the .cti and MODU_FAKE_GV names
 the arv-fake-gv-camera program (with LD_LIBRARY_PATH pointing at the built library).
 
+Nothing repeats a packet the fake camera loses (it has no packet resend), so the tests keep
+the transport free of loss instead: FakeCamera makes every frame a few packets long, and only
+one test process on the machine runs a camera at a time (the GigE control port is fixed).
+Tests wait for frames, not for a time in which frames should have come.
+
 The fake camera has no trigger input line, so hardware triggering is covered by the
 collector's scripted-source tests; everything else runs here against the real stack.
 """
 import asyncio
+import contextlib
 import json
 import os
 from pathlib import Path
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -23,19 +31,63 @@ import pytest
 PRODUCER = os.environ.get("MODU_GENTL_PRODUCER")
 FAKE = os.environ.get("MODU_FAKE_GV")
 pytestmark = pytest.mark.skipif(not (PRODUCER and FAKE), reason="set MODU_GENTL_PRODUCER and MODU_FAKE_GV")
-SERIAL = "MODUFAKE1"
+SERIAL = f"MODU{os.getpid()}"       # never another test process's camera
+CONTROL = ("127.0.0.1", 3956)       # GigE Vision fixes the control port
+SIDE = 64                           # pixels
+FRAME_WAIT = 60                     # upper bound only; every wait ends with the frame it waits for
 
 
 class FakeCamera:
+    """The fake camera with a small picture, one per machine at a time.
+
+    The receiver's socket buffer is limited by the system (net.core.rmem_max, 208 KiB on a stock
+    Linux). At the camera's own 512 x 512 pixels one Mono8 frame just about fills it and a
+    Mono16 frame is twice its size, so a receiver thread that a busy machine runs a little late
+    loses packets and with them the frame. A 64 x 64 frame is 3 to 11 packets and always fits.
+    """
+
     def __init__(self):
-        self.process = None
+        self.process = self.claim = None
+
+    def _claim_port(self):
+        """Wait until no other test process has a camera: two would share port, picture and trigger."""
+        if self.claim is None:
+            claim = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            wait_until(lambda: _bound(claim, "\0modu-fake-gige-camera"), 600, "another test process keeps its fake camera")
+            self.claim = claim
+
+        def free():
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                return _bound(probe, CONTROL)
+        wait_until(free, 600, "the GigE control port stays in use")
+
+    def _small_picture(self, seconds):
+        """Width and Height through GigE Vision register writes, before anyone controls the camera."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as control:
+            control.settimeout(.5)
+            control.connect(CONTROL)
+            for number, register in enumerate((0x100, 0x104), 1):
+                write = struct.pack(">BBHHHII", 0x42, 1, 0x82, 8, number, register, SIDE)
+
+                def acknowledged():
+                    try:
+                        control.send(write)
+                        return control.recv(64)[:8] == struct.pack(">HHHH", 0, 0x83, 4, number)
+                    except OSError:                  # not listening yet, or no answer yet
+                        return False
+                wait_until(acknowledged, seconds, "the fake camera takes no register write")
 
     def start(self, wait=True):
+        self._claim_port()
         self.process = subprocess.Popen([FAKE, "-i", "127.0.0.1", "-s", SERIAL],
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not wait:
+            # A collector already looking for the camera may take control first; then the picture stays large.
+            with contextlib.suppress(AssertionError):
+                self._small_picture(2)
             return self
-        deadline = time.monotonic() + 15
+        self._small_picture(60)
+        deadline = time.monotonic() + 60
         from sources import GenicamSource
         while time.monotonic() < deadline:
             try:
@@ -51,12 +103,35 @@ class FakeCamera:
             self.process.kill()
             self.process.wait(5)
 
+    def close(self):
+        self.stop()
+        if self.claim is not None:
+            self.claim.close()
+            self.claim = None
+
+
+def _bound(sock, address):
+    try:
+        sock.bind(address)
+        return True
+    except OSError:
+        return False
+
+
+def wait_until(condition, seconds, failure):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, failure
+        time.sleep(.02)
+
 
 @pytest.fixture
 def camera():
-    fake = FakeCamera().start()
-    yield fake
-    fake.stop()
+    fake = FakeCamera()
+    try:
+        yield fake.start()
+    finally:
+        fake.close()
 
 
 def source(**kw):
@@ -72,6 +147,26 @@ def frames_within(src, seconds):
         if frame is not None:
             out.append(frame)
     return out
+
+
+def next_frame(src):
+    end = time.monotonic() + FRAME_WAIT
+    while time.monotonic() < end:
+        frame = src.next(.05)
+        if frame is not None:
+            return frame
+    raise AssertionError(f"no frame in {FRAME_WAIT} s")
+
+
+def five_in_a_second(src):
+    """Frames up to the first five in a row that the camera took within one second of its own clock."""
+    got = []
+    end = time.monotonic() + FRAME_WAIT
+    while time.monotonic() < end:
+        got.append(next_frame(src))
+        if len(got) >= 5 and got[-1].device_seconds - got[-5].device_seconds <= 1.0:
+            return got
+    raise AssertionError(f"{len(got)} frames, never five within a second")
 
 
 def test_discovery_names_the_fake_camera(camera):
@@ -92,9 +187,8 @@ def test_exposure_gain_and_pixel_format_are_applied(camera, pixel_format):
         assert settings["ExposureTimeAbs"] == pytest.approx(2000)
         assert settings["GainRaw"] == 3
         assert settings["TriggerMode"] == "Off"
-        got = frames_within(src, 3)[:2]
-        assert got, "no frame in free run"
-        frame = got[-1]
+        next_frame(src)
+        frame = next_frame(src)
         assert frame.pixel_format == pixel_format
         assert (frame.width, frame.height) == (settings["Width"], settings["Height"])
         assert frame.device_seconds is not None
@@ -114,9 +208,9 @@ def test_software_trigger_gives_exactly_one_frame_per_trigger(camera):
         stamps = []
         for _ in range(3):
             src.trigger()
-            got = frames_within(src, .8)
-            assert len(got) == 1, len(got)
-            stamps.append(got[0].device_seconds)
+            stamps.append(next_frame(src).device_seconds)
+            extra = frames_within(src, .8)
+            assert extra == [], len(extra)           # one frame per trigger, never a second
         assert stamps == sorted(stamps) and len(set(stamps)) == 3
     finally:
         src.close()
@@ -125,13 +219,13 @@ def test_software_trigger_gives_exactly_one_frame_per_trigger(camera):
 def test_free_run_stream_stop_and_restart(camera):
     src = source(trigger="free", pixel_format="Mono8")
     src.open()
-    first = frames_within(src, 1.0)
-    src.close()                                     # stream stop
-    assert len(first) >= 5
+    try:
+        first = five_in_a_second(src)
+    finally:
+        src.close()                                 # stream stop
     src.open()                                      # start again on the same camera
     try:
-        again = frames_within(src, 1.0)
-        assert len(again) >= 5
+        again = five_in_a_second(src)
         assert again[0].device_seconds > first[-1].device_seconds
     finally:
         src.close()
@@ -213,7 +307,7 @@ def test_camera_restart_mid_part_never_attaches_an_old_frame(camera, tmp_path):
 
 def test_whole_line_with_the_real_collector(camera, tmp_path):
     """Gateway process, MC 3E simulator, collector process with the fake camera, inference stub."""
-    from linesim import GatewayProcess, InferenceStub, Ladder, decision_of, plc_end
+    from linesim import GatewayProcess, InferenceStub, Ladder, decision_of, plc_end, read_status
 
     async def body():
         stub = InferenceStub().start()
@@ -237,11 +331,8 @@ def test_whole_line_with_the_real_collector(camera, tmp_path):
                 assert await ladder.idle(20)
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
-                    try:
-                        if json.loads((tmp_path / "collector.json").read_text(encoding="utf-8"))["camera"] == "up":
-                            break
-                    except (OSError, ValueError, KeyError):
-                        pass
+                    if read_status(tmp_path / "collector.json", wait=0).get("camera") == "up":
+                        break
                     await asyncio.sleep(.1)
                 outputs = [await ladder.cycle(n) for n in range(1, 21)]
         finally:

@@ -64,7 +64,7 @@ test('등록할 수 있는 경로는 관리자가 비밀번호를 다시 입력�
     await password.fill('not the password ' + randomBytes(4).toString('hex'));
     await allowed.getByRole('button', { name: M.add, exact: true }).click();
     await expect(allowed.getByRole('alert')).toContainText('비밀번호가 맞지 않습니다');
-    await expect(password).toHaveValue('');
+    await expect.poll(async () => (await password.inputValue()) === '').toBe(true);
     expect(
       ((await send(page, '/server/inspection-folders')).value as { roots: string[] }).roots,
     ).not.toContain(share);
@@ -74,7 +74,7 @@ test('등록할 수 있는 경로는 관리자가 비밀번호를 다시 입력�
     await expect(allowed.getByRole('status')).toContainText(M.addedNotice(share, true));
     const row = allowed.getByRole('row').filter({ hasText: share });
     await expect(row).toContainText('admin');
-    await expect(password).toHaveValue('');
+    await expect.poll(async () => (await password.inputValue()) === '').toBe(true);
     const registry = (await send(page, '/server/inspection-folders')).value as {
       allowedFolders: { id: string | null; path: string }[];
     };

@@ -13,6 +13,7 @@ import {
   trainFast,
   until,
   upload,
+  uploadGoodAndBad,
 } from './site-helpers';
 
 /**
@@ -298,14 +299,7 @@ test('종류 분류에서 다시 평가한 오분류 사진은 그 기록의 원
   });
   const base = `/projects/${id}`;
   const names = ['합격', 'REVIEW'];
-  await upload(
-    id,
-    Array.from({ length: 40 }, (_, i) => ({
-      name: `photo-${i}.png`,
-      path: `${names[Number(i >= 20)]}/photo-${i}.png`,
-      buffer: partImage(900 + i, i >= 20),
-    })),
-  );
+  await uploadGoodAndBad(id, '합격', 'REVIEW');
   const model = await trainFast(id);
   const path = `${base}/models/${model}`;
   const initial = await api<ManifestEvaluation>(path + '/evaluations', {});

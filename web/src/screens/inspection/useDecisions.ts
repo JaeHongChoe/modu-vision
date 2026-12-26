@@ -7,7 +7,14 @@ import {
   type InspectionRow,
   type InspectionRun,
 } from '../../api';
-import { canOverride, isCarried, isPending, rowVerdict } from '../../domain/inspection';
+import {
+  asksDecision,
+  canOverride,
+  canUndo,
+  isCarried,
+  isPending,
+  rowVerdict,
+} from '../../domain/inspection';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -79,6 +86,19 @@ export function storedAs(
 ): 'decided' | 'waiting' | 'disagreement' | 'review' {
   if (recorded.needsReview) return recorded.disputedOpinion === choice ? 'disagreement' : 'review';
   return recorded.decision === 'REVIEW' ? 'waiting' : 'decided';
+}
+
+/**
+ * 이견 정리 창에 보일 두 판정: 효력이 남아 있는 판정과 다른 사람의 의견. 서버가 이견으로 표시한 사진은 서버의 값을 쓴다.
+ * 그 밖에는 기록된 확정이 앞의 것이다. 확정한 합격이 다른 사람의 불합격 의견 때문에 보류된 사진은 decision이 REVIEW로
+ * 오므로(재검으로 바뀌는 확정은 합격뿐이다) 합격과 불합격이다.
+ */
+export function settlementSides(
+  row: Pick<InspectionRow, 'decision' | 'disputedDecision' | 'disputedOpinion'>,
+): { standing: string; opinion?: string | null } {
+  if (row.disputedDecision) return { standing: row.disputedDecision, opinion: row.disputedOpinion };
+  const passed = row.decision === 'OK' || row.decision === 'REVIEW';
+  return passed ? { standing: 'OK', opinion: 'NG' } : { standing: 'NG', opinion: 'OK' };
 }
 
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
@@ -189,7 +209,7 @@ export function useDecisions(
       const request = ++order.current;
       setLast(null);
       setClaimed((c) => new Set(c).add(row.id));
-      const wasPending = isPending(row);
+      const wasPending = asksDecision(row);
       if (wasPending) setInFlight((s) => new Set(s).add(row.id));
       // mutate()에 넘긴 콜백은 연달아 누르면 마지막 요청에서만 불린다(react-query v5). 빠르게 확정하는 동안
       // 앞선 확정의 기록·남은 수 정리가 빠지지 않도록 요청마다 끝나는 약속(promise)으로 받는다.
@@ -207,7 +227,7 @@ export function useDecisions(
         })
         .then(
           (recorded) => {
-            settle(row.id, wasPending && !isPending(recorded) ? -1 : 0);
+            settle(row.id, wasPending && !asksDecision(recorded) ? -1 : 0);
             // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
             const stored = storedAs(recorded, choice.decision);
             if (stored === 'disagreement')
@@ -261,15 +281,19 @@ export function useDecisions(
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */
   const undo = useCallback(
     (row: InspectionRow) => {
-      if (row.decision === null || undoMutation.isPending) return false;
+      if (!canUndo(row) || undoMutation.isPending) return false;
       undoMutation.mutate(
         {
           rowId: row.id,
-          guard: { revision: row.decisionRevision, policyRevision: policy.current },
+          guard: {
+            revision: row.decisionRevision,
+            policyRevision: policy.current,
+            records: row.undoRecords ?? undefined,
+          },
         },
         {
           onSuccess: (restored) => {
-            settle(row.id, isPending(restored) && !isPending(row) ? 1 : 0);
+            settle(row.id, asksDecision(restored) && !asksDecision(row) ? 1 : 0);
             release(row.id);
             setSaved((m) => {
               const next = new Map(m);
