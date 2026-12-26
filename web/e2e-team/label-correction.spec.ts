@@ -275,8 +275,9 @@ for (const task of ['detection', 'segmentation'] as const)
           await second.goto(`/p/${id}/data?photo=${other}`);
           const canvas = second.locator('.stage');
           const box = canvas.getByRole('button', { name: /긁힘 박스/ });
-          // 사진이 보이기 전에는 박스가 잠겨 있어 삭제 키를 받지 않는다.
+          // 키로 지우려면 사진이 열린 뒤 박스를 직접 골라야 한다.
           await expect(box).toBeEnabled();
+          await box.click();
           await box.press('Delete');
           await expect(box).toHaveCount(0);
           await expect(second.locator('.save-line')).toContainText('저장됨');
