@@ -88,6 +88,36 @@ def test_a_full_record_with_a_summary_flag(plant):
     check(seen[0] == seen[1] and seen[3:5] == ("재검", "REVIEW"), seen)
 
 
+@pytest.mark.parametrize("reader", ["ledger", "queue"])
+def test_both_summary_readers_keep_the_position_of_the_last_decision(plant, monkeypatch, reader):
+    """The last entry has revision 2, even when the query reads only that one entry."""
+    from types import SimpleNamespace
+    from backend.api.v2 import review_queue
+
+    percent(plant.manager, plant.base, 0)
+    run = inspected(plant, ("first", "NG"), ("first", "OK"))
+    row = stored(plant.project, key(run))
+    latest = row["overrideHistory"][-1]
+    assert latest["revision"] == 2
+    state = dict(store.metadata(plant.project)[0], secondCheckPercent=100)
+    legible = history_entries.legible
+    readings = []
+
+    def observe(record):
+        result = legible(record)
+        if record.get("overrideHistory") == [latest]:
+            readings.append(result)
+        return result
+
+    monkeypatch.setattr(history_entries, "legible", observe)
+    if reader == "ledger":
+        decision_records.unconfirmed_pass(row["source"], run_id(run), key(run), None, None, latest, "OK", state)
+    else:
+        request = SimpleNamespace(state=SimpleNamespace())
+        list(review_queue.entries(plant.project, state, request, only_inspection=True))
+    assert readings and all(readings)
+
+
 def test_assignment_keys_the_product_writes(plant):
     run = agreed(plant)
     assignment = stored(plant.project, key(run))["fieldAssignment"]

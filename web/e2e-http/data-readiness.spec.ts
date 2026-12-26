@@ -223,6 +223,7 @@ test('사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착�
   await edit.click();
   await expect(page.locator('.nav-pos')).toHaveText('17 / 17');
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('Shift+N');
   await expect(page.getByText(/확인한 사진 17장/).first()).toBeVisible();
   const estimate = '**/training/estimate?*';

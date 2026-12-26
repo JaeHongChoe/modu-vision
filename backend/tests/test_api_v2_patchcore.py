@@ -47,17 +47,12 @@ def test_real_model(daemon, tmp_path):
     files = upload(api, pid, 6)
     job = api.post(base + "/training", json={"speed": "fast"})
     assert job.status_code == 202, job.text
-    import time
-
-    journal = (
-        next((p for p in tmp_path.glob("projects/*/models/") if p.is_dir()))
-        / job.json()["id"]
-        / "local_job.json"
-    )
-    deadline = time.monotonic() + 60
-    while not journal.is_file() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert journal.is_file()
+    # The server writes local_job.json first and then releases the worker over a pipe. A server killed between the
+    # two leaves a worker that ends by itself, and the job rightly reports the restart. local_worker.lock is the first
+    # file the released worker writes: from there on the training outlives the server.
+    lock, = [p / job.json()["id"] / "local_worker.lock" for p in tmp_path.glob("projects/*/models/") if p.is_dir()]
+    wait(api, pid, job.json()["id"], condition=lambda _: lock.is_file())
+    assert lock.is_file() and lock.with_name("local_job.json").is_file()
     first.kill()
     first.wait(timeout=10)
     api, _ = daemon()

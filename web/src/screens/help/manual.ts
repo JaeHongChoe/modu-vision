@@ -163,6 +163,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/admin\/line-keys/, 'administrator', '4-라인-api-키와-장비-연결'],
   [/^\/admin\/decisions/, 'administrator', '5-결정-기록과-웹훅'],
   [/^\/admin\/storage/, 'administrator', '7-저장-공간과-보관'],
+  [/^\/admin\/upgrade/, 'administrator', '업그레이드-준비'],
   [/^\/admin\/gpus/, 'administrator', 'gpu'],
   [/^\/admin\/pretrained/, 'administrator', '사전-학습-파일-등록'],
   [/^\/admin\/assistant/, 'administrator', '9-도우미-공급자'],
@@ -277,6 +278,8 @@ export function helpFor(pathname: string, state?: unknown, view: HelpContext = {
       if (view.hash === '#backup-title') return { slug: 'administrator', anchor: CARDS.backup[1] };
       if (view.hash === '#originals-title')
         return { slug: 'administrator', anchor: CARDS.originals[1] };
+      if (view.hash === '#copy-retention-title')
+        return { slug: 'administrator', anchor: CARDS.copyRetention[1] };
       if (view.hash === '#retention-title')
         return { slug: 'administrator', anchor: CARDS.retention[1] };
     }
@@ -307,6 +310,7 @@ export const CARDS = {
   originals: ['administrator', '사진-원본과-재색인', '사진 원본과 재색인'],
   retention: ['administrator', '모델-자동-정리', '모델 자동 정리'],
   linePhotos: ['administrator', '라인-사진-보관', '라인 사진 보관'],
+  copyRetention: ['administrator', '검사-출력-사본-보관-기한', '검사 출력 사본 보관 기한'],
   lineKeys: ['administrator', '4-라인-api-키와-장비-연결', '라인 API 키와 장비 연결'],
   webhook: ['administrator', '결정-통보', '결정 통보'],
   mail: ['administrator', '메일-알림', '메일 알림'],

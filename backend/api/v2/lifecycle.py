@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
+from backend.disk_space import capacity
 from backend.engine.job_state import ACTIVE
 from . import image_cache, inspection, routes, store, training_options, unstarted
 from .errors import ApiV2Error, not_found
@@ -138,9 +139,10 @@ class ServerDiskReport(DiskReport):
 
 
 def backup_finished_at(root):
+    """When the last backup succeeded, as that backup recorded it. The name of an archive proves nothing: a cut one has
+    the same name. An installation without a record is told that its backup is overdue until the next one succeeds."""
     from backend.team_restore import BACKUP_STATUS, read_backup_metadata
 
-    finished = None
     try:
         record = read_backup_metadata(root, BACKUP_STATUS)
         if record is not None:
@@ -150,23 +152,7 @@ def backup_finished_at(root):
             return recorded if recorded.tzinfo is not None else None
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    # Before the status record existed, the timer and upgrade tool used these archive names.
-    backups = root / "backups"
-    for folder, pattern in (
-        (backups / "scheduled", r"\d{8}T\d{15}Z\.tar\.gz"),
-        (backups, r"\d{8}T\d{6}Z-[0-9a-f]{12}-\w+\.tar\.gz"),
-    ):
-        if folder.is_symlink():
-            continue
-        for archive in folder.glob("*.tar.gz"):
-            if archive.is_symlink() or not archive.is_file() or not re.fullmatch(pattern, archive.name):
-                continue
-            try:
-                at = datetime.fromtimestamp(archive.stat().st_mtime, timezone.utc)
-            except (OSError, ValueError, OverflowError):
-                continue
-            finished = max(finished, at) if finished is not None else at
-    return finished
+    return None
 
 
 def backup_timer_enabled():
@@ -199,13 +185,6 @@ def backup_status(root):
     except (OSError, subprocess.TimeoutExpired):
         pass
     return BackupStatus(finishedAt=backup_finished_at(root), schedule=schedule)
-
-
-def capacity(path):
-    total, _, free = shutil.disk_usage(path)
-    # Leave space for SQLite and logs even on small volumes; cap the proportional reserve.
-    minimum = min(5 * 1024**3, max(256 * 1024**2, total // 50))
-    return total, free, minimum
 
 
 def check_space(path, required=0):
@@ -637,8 +616,8 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             with store.transaction(project) as fresh:
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can
                 # confirm it any more once the photos are gone.
-                summary = inspection.status(root, check_state=fresh)
-                for field in ("secondChecks", "unconfirmedPassCount"):   # no check is left to do
+                summary = inspection.status(root, check_state=fresh, held_passes=carried.held_passes(project, fresh, jid))
+                for field in ("secondChecks", "unconfirmedPassCount", "othersRejectCount"):   # no check is left to do
                     summary.pop(field, None)
                 fresh["archivedInspections"][jid].update(deletedAt=row["at"], summary=summary)
                 append_audit(fresh, row)

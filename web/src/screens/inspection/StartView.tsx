@@ -27,7 +27,7 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime, formatRunName, formatShortId } from '../../domain/format';
-import { runSource, unprocessedCount } from '../../domain/inspection';
+import { runSource, runStateText, unprocessedCount } from '../../domain/inspection';
 import { inspectionSource } from '../../domain/inspectionSource';
 import { inspectionTask, TASKS } from '../../domain/tasks';
 import { lifecycle } from '../../messages.lifecycle';
@@ -163,7 +163,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             .filter(Boolean)
             .join(' · ')}
           body={[
-            M.state[active.state],
+            runStateText(active),
             active.watch
               ? watchHistory.processed(active.processed)
               : M.runProgress(active.processed, active.total),

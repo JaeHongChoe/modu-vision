@@ -389,8 +389,9 @@ def test_a_detection_box_class_change_waits_for_approval(session):
     assert [b["cls"] for b in boxes()["boxes"]] == ["찍힘"]
 
 
-@pytest.mark.parametrize("method", ["patch_photo", "bulk_move"])
-def test_assistant_missed_defect_requires_and_records_the_approved_reason(session, two_photos, method):
+@pytest.mark.parametrize("method", ["patch_photo", "bulk_move", "ask_label_confirmation"])
+def test_assistant_missed_defect_goes_to_a_second_person(session, two_photos, method):
+    """No card offers the direct change. The card for asking states photo, change and reason, and moves no label."""
     from backend.api.v2 import store
     from backend.tests.test_crosscheck_verdict import project_of
 
@@ -406,26 +407,31 @@ def test_assistant_missed_defect_requires_and_records_the_approved_reason(sessio
         state["jobs"]["model"]["frozenResults"] = dict(
             mistakes=[dict(photo=dict(id=ids[-1]), prediction="OK", truth="NG")])
     reason = "원본에서 조명 반사를 확인했습니다."
-    for supplied in (False, True):
+    if method == "ask_label_confirmation":
+        target = dict(project_id=project, body=dict(photos=[dict(photoId=ids[-1], revision=1)],
+                                                    proposal=dict(kind="label", label="OK"), reason=reason))
+    else:
         _, target = edit(project, ids, method)
-        target["body"]["label"] = "OK"
-        if supplied:
-            target["body"]["reason"] = reason
-        rid, _ = start_journey(session, "사진의 이름표를 변경하십시오. " + (reason if supplied else ""), [
-            ("list_photos", dict(project_id=project, limit=2)),
-            (method, target),
-            ("final", {"text": "이름표를 변경했습니다."}),
-        ], project=project)
-        view = wait(client, rid, "failed", "approval", "done")
-        assert current(client, project)[ids[-1]] == ("NG", 1)
-        if not supplied:
-            assert view["state"] == "failed" and view["events"][-1]["status"] == 422
-            assert "사유" in view["events"][-1]["text"]
-            assert not any(event["type"] == "approval" for event in view["events"])
-            continue
-        card = view["events"][-1]
-        assert card["target"]["classChange"]["reason"] == reason
-        respond(client, rid, "approval", card, approve=True)
-        assert wait(client, rid, "done", "failed")["state"] == "done"
-        photo = store.read_state(directory)["photos"][ids[-1]]
-        assert photo["label"] == "OK" and photo["labelCorrections"][-1]["reason"] == reason
+        target["body"].update(label="OK", reason=reason)
+    rid, _ = start_journey(session, "사진의 이름표를 변경하십시오. " + reason, [
+        ("list_photos", dict(project_id=project, limit=2)),
+        (method, target),
+        ("final", {"text": "처리했습니다."}),
+    ], project=project)
+    view = wait(client, rid, "failed", "approval", "done")
+    assert current(client, project)[ids[-1]] == ("NG", 1)
+    if method != "ask_label_confirmation":
+        assert view["state"] == "failed" and view["events"][-1]["status"] == 409, view["events"][-1]
+        assert "다른 사람" in view["events"][-1]["text"]
+        assert not any(event["type"] == "approval" for event in view["events"])
+        return
+    assert view["state"] == "approval", view["events"][-1]
+    card = view["events"][-1]
+    lines = card["target"]["writeChange"]["lines"]
+    assert any("‘NG’ → ‘OK’" in line for line in lines) and any(reason in line for line in lines)
+    assert not store.read_state(directory).get("labelRequests")
+    respond(client, rid, "approval", card, approve=True)
+    assert wait(client, rid, "done", "failed")["state"] == "done"
+    assert current(client, project)[ids[-1]] == ("NG", 1)
+    request, = store.read_state(directory)["labelRequests"].values()
+    assert request["photoId"] == ids[-1] and request["reason"] == reason and request["state"] == "open"

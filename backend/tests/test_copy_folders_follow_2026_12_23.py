@@ -560,11 +560,11 @@ def test_a_folder_that_cannot_be_written_is_told_until_the_file_is_there(floor, 
     assert floor.files(part.run) == [(part.pid, place)]
     assert floor.issues() == (0, 1, [("waiting", place, folder)])
     live_copies._retry_at.clear()
-    live_copies.retry_waiting(floor.project)
+    finish_retry(floor.project)
     assert floor.issues() == (0, 1, [("waiting", place, folder)])   # tried again, not reported twice
     path.unlink()
     live_copies._retry_at.clear()
-    live_copies.retry_waiting(floor.project)
+    finish_retry(floor.project)
     floor.check(part, folder)
 
 
@@ -745,7 +745,7 @@ def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch
     hold(floor.project)
     live_copies._retry_at.clear()
     live_copies._compare_at.clear()
-    live_copies.retry_waiting(floor.project)
+    finish_retry(floor.project)
     assert floor.files(part.run) == [(part.pid, REVIEW)]
     assert floor.issues() is None
     floor.say(part, "OK")
@@ -754,12 +754,18 @@ def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch
 
 # ---------------------------------------------------------------- a person's pass that something outside its record ends
 
+def finish_retry(project):
+    # The service moves on to another project after ROUND_SECONDS. The assertions need this pass's result.
+    live_copies.retry_waiting(project)
+    live_copies.settle(project, wait=None, join=True)
+
+
 def a_round_of_the_loop(project):
     """What the server does by itself about once a minute (``carried.follow_up``), with its own choice of files."""
     key = str(store.v2_dir(project))
     live_copies._retry_at.pop(key, None)
     live_copies._compare_at.pop(key, None)
-    live_copies.retry_waiting(project)
+    finish_retry(project)
     live_copies._retry_at[key] = time.monotonic() + 3600
 
 
@@ -1037,10 +1043,23 @@ def test_the_status_can_be_read_when_the_settings_are_really_lost(floor):
 LEDGERS = {"lost": True, "an older one is put back": False}
 
 
+def loops_end(floor):
+    """The sender, the mail and the follow-up of this server make no more rounds. Where one of them writes while the file of
+    a ledger is taken away, the old file and the new one share the name of their journal: whoever ends first deletes the
+    journal of the other, which then ends with a disk I/O error."""
+    server = floor.api.app.state.core.state
+    server.inspection_shutdown.set()
+    for thread in server.inspection_threads:
+        thread.join(60)
+        assert not thread.is_alive(), thread.name
+    server.inspection_shutdown.clear()   # the rest of the server goes on
+
+
 def ledger_goes(floor, older, lost):
     assert carried.idle(30)   # nothing of the last decision is still being written while its file goes
     path = store.v2_dir(floor.project) / decision_records.FILE
     if lost:
+        loops_end(floor)
         for file in path.parent.glob(path.name + "*"):
             file.unlink()
     else:

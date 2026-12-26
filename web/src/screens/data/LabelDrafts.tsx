@@ -11,6 +11,7 @@ import type {
 import { Button } from '../../components/Button';
 import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { classColor } from '../../domain/mask';
+import { MIN_DWELL_MS } from '../inspection/confirmGate';
 import { inkOn } from '../../domain/boxColors';
 import { drafts as M } from '../../messages.assist';
 import { draftDecisions as D, draftReview as R } from '../../messages.proposals';
@@ -849,8 +850,6 @@ export function DraftBar({ state, host }: { state: DraftsState; host: DraftHost 
 
 /** 이보다 많은 사진의 초안을 한 번에 채택하면 먼저 묻는다 */
 const ASK_ABOVE_PHOTOS = 10;
-/** 그림의 절반 이상이 이만큼 머물러야 화면에 나온 사진으로 센다. 목록이 자리를 잡거나 빨리 넘기는 사이의 순간은 세지 않는다. */
-const SEEN_AFTER_MS = 300;
 
 /** 초안 한꺼번에 확인: 초안이 있는 사진을 모아 고른 초안을 한 번에 채택하거나 제외한다. */
 function DraftReview({
@@ -1082,7 +1081,8 @@ function ReviewCard({
       (entries) => {
         clearTimeout(stay);
         if (entries.at(-1)!.intersectionRatio >= 0.5)
-          stay = setTimeout(() => onSeen(photoId), SEEN_AFTER_MS);
+          // 목록이 자리를 잡거나 빨리 넘기는 사이의 순간은 세지 않는다. 편집기가 확인을 받기 전에 사진을 보이는 시간과 같다.
+          stay = setTimeout(() => onSeen(photoId), MIN_DWELL_MS);
       },
       { threshold: 0.5 },
     );

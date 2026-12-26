@@ -1,4 +1,4 @@
-import { common, probeGap, probePoints, type Box } from '../domain/stageView';
+import { common, PROBE_TURNS, probeGap, probePoints, rowsOf, type Box } from '../domain/stageView';
 
 // 지금 이 순간 사진 보기 창에서 정말 드러나 있는 부분. 화면(DOM)을 읽는 일만 여기에 두고, 셈은 domain/stageView.ts가 한다.
 
@@ -28,10 +28,22 @@ export interface Look {
 export interface Net {
   turn: number;
   found: Set<Element>;
-  /** 가려졌는데 무엇의 자리에도 들지 않는 점 (보기 창 기준). 가려져 있는 동안 셀 때마다 그 점을 다시 묻는다. */
-  places: { x: number; y: number }[];
+  /**
+   * 가려졌는데 찾은 것의 상자에 들지 않는 점 (보기 창 기준). 가려져 있는 동안 셀 때마다 그 점을 다시 묻는다.
+   * 지금의 드러난 부분(shown)에 놓는 점만 담으므로, 점이 한 바퀴 도는 동안에 묻는 수를 넘지 않는다.
+   */
+  places: Map<string, { x: number; y: number }>;
+  shown: string;
+  /** 이 횟수까지는 드러난 부분을 모두 가려진 것으로 본다 */
+  allUntil: number;
 }
-export const newNet = (): Net => ({ turn: 0, found: new Set(), places: [] });
+export const newNet = (): Net => ({
+  turn: 0,
+  found: new Set(),
+  places: new Map(),
+  shown: '',
+  allUntil: 0,
+});
 
 const empty = (b: Box) => b.w <= 1 || b.h <= 1;
 const holds = (b: Box, p: { x: number; y: number }) =>
@@ -98,7 +110,9 @@ export function lookAt(
  * 가려진 것으로 본다. 점은 셀 때마다 옮겨 찍고, 한 번 찾은 것은 사진 위를 떠날 때까지 기억한다.
  *
  * 찾은 것의 상자에 그 점이 들지 않을 수 있다: ::after로 그린 것, 상자 밖으로 흐른 글, 크기 없는 자리에 단 shadow root.
- * 그때는 어디까지 가렸는지 모르므로 그 점의 둘레를 점 사이의 거리만큼 빼고, 그 점을 기억한다.
+ * 그때는 어디까지 가렸는지 모르므로 그 점의 둘레를 점 사이의 거리만큼 빼고, 그 점을 기억한다. 먼저 찾은 점의 둘레 안에 든
+ * 점도 빠짐없이 기억한다: 가려진 곳은 그 둘레 끝을 지나 이어질 수 있다. 드러난 부분이 달라지면 점의 자리도 모두 달라지므로,
+ * 그런 것이 덮고 있었으면 새 자리의 점을 한 바퀴 다 물을 때까지 전체를 가려진 것으로 본다.
  */
 function findOver(
   el: HTMLElement,
@@ -118,11 +132,12 @@ function findOver(
     );
     return over ? box : null;
   };
-  const still: Box[] = [];
+  /** 찾은 것들의 상자 */
+  const boxes: Box[] = [];
   const fresh: Box[] = [];
   for (const n of net.found) {
     const box = n.isConnected ? lies(n) : null;
-    if (box) still.push(box);
+    if (box) boxes.push(box);
     else net.found.delete(n);
   }
   const gap = probeGap(shown);
@@ -132,8 +147,16 @@ function findOver(
     w: gap.w,
     h: gap.h,
   });
-  net.places = net.places.filter((p) => holds(shown, p) && !el.contains(hit(p.x, p.y)));
-  still.push(...net.places.map(around));
+  const now = [shown.x, shown.y, shown.w, shown.h].join();
+  if (net.shown !== now) {
+    if (net.places.size > 0 || net.turn < net.allUntil) net.allUntil = net.turn + PROBE_TURNS;
+    net.places.clear();
+    net.shown = now;
+  }
+  for (const [key, p] of net.places) if (el.contains(hit(p.x, p.y))) net.places.delete(key);
+  const still = [...boxes, ...rowsOf([...net.places.values()].map(around))];
+  if (net.turn < net.allUntil) still.push(shown);
+  const late: Box[] = [];
   const tried = new Set<Element>(net.found);
   for (const p of probePoints(shown, net.turn)) {
     const top = hit(p.x, p.y);
@@ -146,12 +169,14 @@ function findOver(
       const box = n === top ? boxOf(n) : lies(n);
       if (!box) continue;
       net.found.add(n);
+      boxes.push(box);
       fresh.push(box);
     }
-    if ([...still, ...fresh].some((b) => holds(b, p))) continue;
-    net.places.push(p);
-    fresh.push(around(p));
+    const key = `${p.x},${p.y}`;
+    if (net.places.has(key) || boxes.some((b) => holds(b, p))) continue;
+    net.places.set(key, p);
+    late.push(around(p));
   }
   net.turn += 1;
-  return { still, fresh };
+  return { still, fresh: [...fresh, ...rowsOf(late)] };
 }

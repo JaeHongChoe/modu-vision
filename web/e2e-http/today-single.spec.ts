@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import { api, call, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  trainFast,
+  until,
+  upload,
+  uploadGoodAndBad,
+} from './site-helpers';
 import { confirmKey } from '../e2e/confirm';
 
 test('오늘은 장수와 먼저 열 사진을 한 번에 읽고, 그 사진부터 확인한다', async ({ page }) => {
@@ -46,15 +54,13 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     normalLabel: '양품',
   });
   const base = `/projects/${id}`;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   const model = await trainFast(id);
+  // 두 검사에 재검이 남으려면 검사마다 합격 후보가 있어야 한다.
+  await requirePassCandidates(id, model, {
+    '첫 검사의 양품': partImage(701, false),
+    '두 번째 검사의 양품': partImage(811, false),
+  });
   const form = new FormData();
   for (let i = 0; i < 6; i++)
     form.append('files', new Blob([new Uint8Array(partImage(700 + i, i % 2 === 0))]), `r${i}.png`);

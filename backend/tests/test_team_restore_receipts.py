@@ -11,6 +11,7 @@ import pytest
 
 from backend import team_restore as restore
 from backend.api.v2.server_setup import backup_overview
+from backend.key_material import private_key
 
 
 def test_legacy_archive_with_outer_directory_keeps_the_restore_marker_until_verified(tmp_path, monkeypatch):
@@ -132,7 +133,8 @@ backup(Path(sys.argv[1]), Path(sys.argv[2]))
 def blank_archive(tmp_path):
     old = tmp_path / "old"
     (old / "projects").mkdir(parents=True)
-    (old / "sample").write_text("source")
+    (old / "cache").mkdir()
+    (old / "cache" / "sample").write_text("source")
     archive = tmp_path / "backup.tar.gz"
     restore.backup(old, archive)
     return archive
@@ -156,7 +158,7 @@ def test_a_concurrent_restore_cannot_clear_the_first_restore_in_progress(tmp_pat
     monkeypatch.setattr(restore, "inventory", compete)
     restore.restore(dest, blank_archive)
     assert attempts == [dest]
-    assert (dest / "sample").read_text() == "source"
+    assert (dest / "cache" / "sample").read_text() == "source"
     assert not (dest / restore.INCOMPLETE).exists()
 
 
@@ -189,7 +191,7 @@ def test_restore_never_deletes_a_nearby_directory_based_on_a_name_pattern(tmp_pa
     kept.write_text("keep")
     restore.restore(dest, blank_archive)
     assert kept.read_text() == "keep"
-    assert (dest / "sample").read_text() == "source"
+    assert (dest / "cache" / "sample").read_text() == "source"
 
 
 def test_a_second_power_cut_cannot_leave_a_half_deleted_restore_without_its_marker(tmp_path, blank_archive):
@@ -213,7 +215,7 @@ restore(Path(sys.argv[1]), Path(sys.argv[2]))
     assert stopped.returncode == -signal.SIGKILL
     assert not dest.exists() or (dest / restore.INCOMPLETE).exists()
     restore.restore(dest, blank_archive)
-    assert (dest / "sample").read_text() == "source"
+    assert (dest / "cache" / "sample").read_text() == "source"
     assert not (dest / restore.INCOMPLETE).exists()
 
 
@@ -254,7 +256,7 @@ def test_a_retry_can_still_recognize_the_previous_restore_marker(tmp_path, blank
     dest.mkdir(mode=0o700)
     (dest / restore.INCOMPLETE).write_text("restore in progress\n")
     restore.restore(dest, blank_archive)
-    assert (dest / "sample").read_text() == "source"
+    assert (dest / "cache" / "sample").read_text() == "source"
     assert not (dest / restore.INCOMPLETE).exists()
 
 
@@ -306,7 +308,8 @@ def test_a_backup_cannot_succeed_with_a_link_that_will_fail_its_own_restore_chec
     (root / "projects").mkdir(parents=True)
     outside = tmp_path / "outside"
     outside.write_text("keep")
-    (root / "linked").symlink_to(outside)
+    (root / "cache").mkdir()
+    (root / "cache" / "linked").symlink_to(outside)
     archive = tmp_path / "next.tar.gz"
     with pytest.raises(ValueError, match="링크"):
         restore.backup(root, archive)
@@ -399,9 +402,9 @@ def test_key_block_can_cross_reads_or_be_embedded_in_a_store(tmp_path, label, ne
     pem = sample_pem(label, newline)
     for offset in (1, 9, pem.index(newline) + 1, len(pem) - 4):
         sample.write_bytes(b"\0" * ((1 << 20) - offset) + pem + b"\0trailer")
-        assert restore._private_key(sample)
+        assert private_key(sample)
     sample.write_bytes(sample_pem(label, newline, b"Z" * (2 << 20)))
-    assert restore._private_key(sample)
+    assert private_key(sample)
 
 
 @pytest.mark.parametrize("fragment", [
@@ -412,29 +415,31 @@ def test_key_block_can_cross_reads_or_be_embedded_in_a_store(tmp_path, label, ne
 def test_key_fragments_are_saved_intact(tmp_path, fragment):
     root = tmp_path / "source"
     (root / "projects").mkdir(parents=True)
-    (root / "projects" / "note").write_bytes(fragment)
+    (root / "cache").mkdir()
+    (root / "cache" / "note").write_bytes(fragment)
     archive = tmp_path / "backup.tar.gz"
     restore.backup(root, archive)
     with tarfile.open(archive) as tar:
-        assert tar.extractfile("projects/note").read() == fragment
+        assert tar.extractfile("cache/note").read() == fragment
 
 
 def test_large_pem_bundles_are_also_excluded_and_listed_for_restore(tmp_path):
     root = tmp_path / "source"
     (root / "projects").mkdir(parents=True)
+    (root / "cache").mkdir()
     # Put one complete synthetic block across a read boundary, another after a large preamble.
     for name, offset in (("bundle", 65530), ("combined.pem", 183922), ("other", 0), ("boundary", (1 << 20) - 17)):
-        (root / name).write_bytes(b" " * offset + sample_pem() + b"\n" + b" " * 100000)
-    (root / "notes").write_text("일반 안내" * 18000)
+        (root / "cache" / name).write_bytes(b" " * offset + sample_pem() + b"\n" + b" " * 100000)
+    (root / "cache" / "notes").write_text("일반 안내" * 18000)
     archive = tmp_path / "backup.tar.gz"
     restore.backup(root, archive)
     with tarfile.open(archive) as tar:
-        assert "notes" in tar.getnames()
-        assert not set(tar.getnames()).intersection({"bundle", "combined.pem", "other", "boundary"})
+        assert "cache/notes" in tar.getnames()
+        assert not set(tar.getnames()).intersection({"cache/bundle", "cache/combined.pem", "cache/other", "cache/boundary"})
     target = tmp_path / "fresh"
     restore.restore(target, archive)
     assert backup_overview(target, True).lastRestore.resetItems == ["tls"]
-    assert (target / "notes").read_text() == "일반 안내" * 18000
+    assert (target / "cache" / "notes").read_text() == "일반 안내" * 18000
 
 
 def test_redacted_store_is_preserved_and_a_remaining_key_marker_blocks_publication(tmp_path):
@@ -471,7 +476,8 @@ def test_redacted_store_is_preserved_and_a_remaining_key_marker_blocks_publicati
 def test_an_incomplete_scan_does_not_publish_the_unchecked_file(tmp_path, monkeypatch):
     root = tmp_path / "source"
     (root / "projects").mkdir(parents=True)
-    sample = root / "extra"
+    sample = root / "cache" / "extra"
+    sample.parent.mkdir()
     sample.write_bytes(b"other")
     path_type = type(sample)
     original = path_type.open
@@ -491,7 +497,7 @@ def test_an_incomplete_scan_does_not_publish_the_unchecked_file(tmp_path, monkey
     assert failed and not archive.exists()
 
 
-@pytest.mark.parametrize("relative", ["projects/images/example", "weights/example", "records.sqlite"])
+@pytest.mark.parametrize("relative", ["projects/flowcharts/example", "weights/example", "cache/records.sqlite"])
 def test_protected_data_with_a_key_marker_is_never_silently_dropped(tmp_path, relative):
     root = tmp_path / "source"
     (root / "projects").mkdir(parents=True)

@@ -15,7 +15,8 @@ module is the second, independent check on the finished result.
 RELEASES = ("manager_release", "unverified_pass")
 RELEASE_RULES = ("manager_exception", "legacy_allowance")
 HELD = "pass_candidate_held"
-FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error")
+FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error",
+            "model_not_ready", "training_history_unavailable")
 
 
 def decide(task, *, verdict, reason, authority, rule=None):

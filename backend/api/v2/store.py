@@ -181,8 +181,15 @@ def register_search(db):
 
 
 def label_key(name: str) -> str:
-    """Compare canonical equivalents. Keep the original text in file names, classes and model records."""
+    """Compare canonical equivalents. Keep the original text in file names, classes and model records.
+
+    A name RECEIVES the good role only by the narrow comparison (``casefold``, see ``normal_label``); a name ENDS it by the
+    wide one (``looks_like``: equal by ``casefold`` or by ``label_key``)."""
     return search_text(name).casefold()
+
+
+def looks_like(one: str, other: str) -> bool:
+    return one.casefold() == other.casefold() or label_key(one) == label_key(other)
 
 
 def distinct_labels(names):
@@ -254,6 +261,36 @@ def invalidate_pass_exceptions(state: dict, actor: str, reason: str, *, changed_
             reason=reason, allowException=False, **({"origin": origin} if origin else {})))
 
 
+def leaves_good_role_behind(state: dict, label: str) -> bool:
+    """``label`` goes, and it only looks like the recorded good label, which no label of today carries: the role would stay on a
+    name that nobody has, for whichever label takes it next."""
+    recorded = state.get("normal_label")
+    return bool(recorded) and normal_label(state) not in all_labels(state) and looks_like(recorded, label)
+
+
+def ask_for_good_label(state: dict, reason: str, *, actor="server", origin=None) -> None:
+    """The good role ends without another one, and nothing passes until a person names the good label."""
+    from datetime import datetime, timezone
+    state.update(explicit_roles=True, normal_label=None, normal_aliases=[], normalLabelRequired=True,
+                 normalRevision=state.get("normalRevision", 0) + 1)
+    invalidate_pass_exceptions(state, actor, "양품 이름표를 확인할 수 없어 자동 합격 예외를 해제했습니다.", origin=origin)
+    state.setdefault("passCriterionHistory", []).append(dict(
+        at=datetime.now(timezone.utc).isoformat(), actor=actor, modelId=state.get("activeModelId"), normalLabel=None,
+        reason=reason, **({"origin": origin} if origin else {})))
+
+
+def end_missing_role(project: dict, state: dict, labels, trained, *, origin=None) -> bool:
+    """The good label is in no list and on no photo (``labels``): its role ends. Without a training (``trained()``) nobody can
+    tell: the good label of a new project is chosen before any label is there."""
+    good = state.get("normal_label")
+    if (project["task"] != "classification" or not good
+            or good.casefold() in {label.casefold() for label in labels} or not trained()):
+        return False
+    ask_for_good_label(
+        state, f"양품 이름표(‘{good}’)가 사진과 이름표 목록에 없어 양품 지정을 해제하고 자동 합격과 라인 검사를 중지했습니다.", origin=origin)
+    return True
+
+
 def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> None:
     if label == state.get("normal_label") and explicit_roles(state):
         return  # Re-saving the current choice must preserve its earlier names.
@@ -295,7 +332,7 @@ def review_threshold(state: dict) -> float:
 def label_taken(state: dict, name: str) -> None:
     """A label (re)named to an old name of the normal label is a different label now: drop that alias."""
     aliases = state.get("normal_aliases", [])
-    state["normal_aliases"] = [a for a in aliases if label_key(a) != label_key(name)]
+    state["normal_aliases"] = [a for a in aliases if not looks_like(a, name)]
     if aliases != state["normal_aliases"]:
         invalidate_normal_role(state, "server")
 
@@ -311,6 +348,9 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     from .moves import apply
     selected = [pid for pid, photo in state["photos"].items() if photo["label"] == old]
     was_normal = normal_label(state) == old
+    if not was_normal and leaves_good_role_behind(state, old):
+        ask_for_good_label(state, f"양품 이름표(‘{state['normal_label']}’)와 같게 보이는 이름표의 이름이 바뀌어 양품 지정을 해제하고 "
+                                  "자동 합격과 라인 검사를 중지했습니다.")
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
     label_taken(state, new)
     if was_normal:
@@ -494,7 +534,7 @@ def edit_job(project, jid):
         entry = job_entry(project,jid)
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db,{jid:entry})
+        photo_pages.insert_jobs(db,{jid:entry},project)
 
 
 def metadata(project):

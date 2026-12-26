@@ -668,3 +668,72 @@ def test_the_errors_of_the_route_itself_stay_as_they_are(live, monkeypatch):
     after = [api.get(run[:-1] + ("0" if run[-1] != "0" else "1")), api.post(run + "/watch/pause")]
     assert [reply.status_code for reply in after] == [404, 409]
     assert [reply.json() for reply in after] == [reply.json() for reply in before]
+
+
+def test_folder_claim_survives_a_partial_import_until_the_training_folder_is_recorded(site, monkeypatch):
+    from backend.api.v2 import label_pairing, receiving
+
+    _, api, admin, shares = site
+    folder = shares / "자료"
+    register(admin, folder, "자료")
+    files(folder, ("a.png",), png(dot=1))
+    files(folder, ("b.png",), png(dot=2))
+    (folder / "labels.json").write_bytes(coco(["a.png", "b.png"]))
+    project = create(api, "검출", "detection")
+    originals(api, f"/api/v2/projects/{project}", [("a.png", png(dot=1))])
+    url, body = bring_in(api, project, "자료", format="coco", reviewed=True)
+    record = inspection_folders.record_import
+    claims = []
+
+    def observe(request, saved, options, jid):
+        claims.append((saved["project_dir"], options.folder) in receiving.folder_imports())
+        record(request, saved, options, jid)
+
+    def full(*args):
+        raise OSError("full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(label_pairing, "attach", full)
+        patch.setattr(inspection_folders, "record_import", observe)
+        reply = api.post(url, json=body)
+    assert reply.status_code == 500 and reply.json()["code"] == "label_import_incomplete"
+    assert claims == [True] and listed(api, project)["자료"]["training"] is True
+    url, body = bring_in(api, project, "자료", format="coco", reviewed=True)
+    done = api.post(url, json=body).raise_for_status().json()
+    assert done["job"]["import"]["added"] == 0
+    assert listed(api, project)["자료"]["training"] is True
+
+
+def test_folder_inspection_can_take_the_project_lock_before_the_import_records_its_folder(site, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, api, admin, shares = site
+    for n, folder in enumerate(("자료", "검사")):
+        register(admin, shares / folder, folder)
+        files(shares / folder, ("a.png",), png(dot=n + 1))
+    project = create(api)
+    url, body = bring_in(api, project, "자료")
+    record, start = inspection_folders.record_import, inspection.start
+    stored, inspecting, acquired = threading.Event(), threading.Event(), threading.Event()
+
+    def before_registry(request, saved, options, jid):
+        stored.set()
+        assert inspecting.wait(10)
+        assert acquired.wait(10)  # A project lock held here would prevent the inspection from taking it.
+        record(request, saved, options, jid)
+
+    def before_project(request, saved, *args, **kwargs):
+        inspecting.set()
+        with store.project_lock(saved):
+            acquired.set()
+        return start(request, saved, *args, **kwargs)
+
+    monkeypatch.setattr(inspection_folders, "record_import", before_registry)
+    monkeypatch.setattr(inspection, "start", before_project)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        imported = pool.submit(api.post, url, json=body)
+        assert stored.wait(10)
+        _, summary = inspect(api, project, "검사")
+        assert summary["state"] == "completed"
+        assert imported.result(timeout=10).raise_for_status().json()["job"]["import"]["added"] == 1
+    assert listed(api, project)["자료"]["training"] is True

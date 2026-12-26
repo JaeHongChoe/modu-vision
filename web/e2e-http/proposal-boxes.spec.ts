@@ -36,6 +36,9 @@ const scratchPhoto = (seed: number) =>
     H,
   );
 
+// 시험이 끝날 때 붙잡아 둔 답은 보내지 않아도 된다.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 const side = (page: Page) => page.locator('.proposal-side');
 const rows = (page: Page) => page.locator('.proposal-list > li');
 const stored = (id: string, photo: string) =>
@@ -92,6 +95,27 @@ async function look(page: Page, name: string) {
   mkdirSync(folder, { recursive: true });
   const { width } = page.viewportSize()!;
   await page.screenshot({ path: join(folder, `${name}-${width}.png`), animations: 'disabled' });
+}
+
+/** 사진이 화면에 나온 지 0.4초가 지났다. 그 전에 시작한 확인의 누름은 세지 않는다. */
+async function seen(page: Page) {
+  await expect(page.locator('.det-main .stage')).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500);
+}
+
+/** 불량 없음으로 확인한다. 100%로 본 적이 없는 사진은 한 번 더 누르라고 묻고, 물음을 읽을 시간이 지난 누름만 답이다. */
+async function confirmNone(page: Page, number: number, press: () => Promise<void>) {
+  const done = page.locator('.toast', {
+    hasText: `${number}번 사진을 불량 없음으로 표시했습니다.`,
+  });
+  const question = page.locator('.reduced-photo');
+  await press();
+  await expect(done.or(question)).toBeVisible();
+  if (await question.isVisible()) {
+    await page.waitForTimeout(1100);
+    await press();
+  }
+  await expect(done).toBeVisible();
 }
 
 const box = async (target: Locator) => (await target.boundingBox())!;
@@ -436,7 +460,11 @@ for (const size of SIZES) {
       await expect(confirm).toBeInViewport({ ratio: 1 });
       await look(page, 'refused-again');
       expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
-      await page.keyboard.press('c');
+      await seen(page);
+      await confirmNone(page, 1, () => page.keyboard.press('c'));
+      // 확인하면 다음 사진이 열린다. 답은 돌아와서도 옆 칸에 있다.
+      await expect(page.getByText('2 / 2', { exact: true })).toBeVisible();
+      await page.keyboard.press('[');
       await expect(side(page).getByText('불량 없음으로 확인했습니다.')).toBeVisible();
       const after = await stored(id, photo.id);
       expect(after.photo).toMatchObject({ reviewed: true, boxes: [] });
@@ -447,8 +475,13 @@ for (const size of SIZES) {
       await look(page, 'refused-confirmed');
       // 박스를 그리면 다시 확인 전이고, 이번에는 박스 수를 말한다.
       await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+      await page.keyboard.press('Enter');
       await expect(confirm).toHaveText('사진 확인 완료 C');
+      await seen(page);
       await confirm.click();
+      await expect(page.locator('.toast')).toHaveText('1번 사진을 박스 1개로 확인했습니다.');
+      await expect(page.getByText('2 / 2', { exact: true })).toBeVisible();
+      await page.keyboard.press('[');
       await expect(side(page)).toContainText('확인을 완료했습니다. 저장된 박스는 1개입니다.');
       expect((await stored(id, photo.id)).photo).toMatchObject({ reviewed: true });
       expect((await stored(id, photo.id)).photo.boxes).toHaveLength(1);
@@ -564,6 +597,7 @@ for (const size of SIZES) {
           await look(page, 'folded-next');
         }
       }
+      await seen(page);
       await page.keyboard.press('c');
       await expect(toast).toHaveText(
         '불량 없음으로 저장하지 않았습니다. 이 사진의 사전 박스를 모두 제외했습니다. 불량이 없으면 편집 칸을 펼쳐 확인하거나 Shift+N을 누르십시오.',
@@ -575,37 +609,40 @@ for (const size of SIZES) {
       await expect(side(page).getByRole('button', { name: /확인 완료/ })).toHaveText(
         '불량 없음으로 확인 완료 C',
       );
-      await page.keyboard.press('c');
-      await expect(side(page).getByText('불량 없음으로 확인했습니다.')).toBeVisible();
+      await confirmNone(page, 1, () => page.keyboard.press('c'));
       expect((await stored(id, photos[0]!.id)).photo).toMatchObject({ reviewed: true, boxes: [] });
 
       // 박스를 채택한 사진은 접은 채로도 저장하고, 답은 알림으로 온다.
+      await expect(page.getByText('2 / 3', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: '편집 칸 접기' }).click();
-      await page.keyboard.press(']');
       await expect(boxes).toHaveCount(3);
       for (const [n, key] of ['a', 'a', 'r'].entries()) {
         await page.keyboard.press(key);
         await expect(boxes).toHaveCount(2 - n);
       }
+      await seen(page);
       await page.keyboard.press('c');
-      await expect(toast).toHaveText('확인을 완료했습니다. 저장된 박스는 2개입니다.');
+      await expect(toast).toHaveText('2번 사진을 박스 2개로 확인했습니다.');
       await look(page, 'folded-boxes');
       const second = (await stored(id, photos[1]!.id)).photo;
       expect(second.reviewed).toBe(true);
       expect(second.boxes).toHaveLength(2);
 
       // 사전 박스가 처음부터 없던 사진. Shift+N은 스스로 불량 없음이라고 말하므로 접은 채로도 저장한다.
-      await page.keyboard.press(']');
       await expect(page.getByText('3 / 3', { exact: true })).toBeVisible();
       await expect(async () => {
         await page.keyboard.press('c');
         await expect(toast).toContainText('이 사진에는 저장된 박스가 없습니다.', { timeout: 1000 });
       }).toPass();
       expect((await stored(id, photos[2]!.id)).photo.reviewed).toBe(false);
-      await page.keyboard.press('Shift+N');
+      await confirmNone(page, 3, () => page.keyboard.press('Shift+N'));
       await expect.poll(async () => (await stored(id, photos[2]!.id)).photo.reviewed).toBe(true);
+      // 이미 확인한 사진의 C는 다시 저장하지 않고 상태를 말한다.
+      const { revision } = (await stored(id, photos[2]!.id)).photo;
+      await expect(toast).toHaveCount(0, { timeout: 10_000 });
       await page.keyboard.press('c');
-      await expect(toast).toHaveText('불량 없음으로 확인했습니다.');
+      await expect(toast).toHaveText('3번 사진을 불량 없음으로 표시했습니다.');
+      expect((await stored(id, photos[2]!.id)).photo).toMatchObject({ reviewed: true, revision });
     });
 
     test('고르지 않은 줄의 제외는 그 사전 박스를 고르기만 하고, 한 번 더 눌러야 저장한다', async ({
@@ -765,12 +802,457 @@ for (const size of SIZES)
     await page.keyboard.press(']');
     await expect(confirm).toHaveText('사진 확인 완료 C');
     await expect(page.locator('.boxlist li')).toContainText('긁힘');
+    await seen(page);
     await page.keyboard.press('c');
     await expect(page.getByText(/화면의 박스와 저장된 박스가 달라/).first()).toBeVisible();
     await look(page, 'boxes-differ');
     expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
     await expect(confirm).toHaveText('불량 없음으로 확인 완료 C');
-    await confirm.click();
+    await seen(page);
+    await confirmNone(page, 2, () => confirm.click());
     await expect(side(page).getByText('불량 없음으로 확인했습니다.')).toBeVisible();
     expect((await stored(id, photo.id)).photo).toMatchObject({ reviewed: true, boxes: [] });
   });
+
+/** 화면에 그려진 박스의 왼쪽 위 (사진 픽셀) */
+async function drawnAt(page: Page) {
+  const [s, b] = [
+    await box(page.locator('.det-main .stage')),
+    await box(page.locator('.det-main .stage button.box:not(.proposal)')),
+  ];
+  return { x: ((b.x - s.x) * W) / s.width, y: ((b.y - s.y) * H) / s.height };
+}
+const near = (at: { x: number; y: number }, x: number, y: number) =>
+  Math.abs(at.x - x) < 8 && Math.abs(at.y - y) < 8;
+const differ = (page: Page) => page.getByText(/화면의 박스와 저장된 박스가 달라/).first();
+
+/** 목록을 읽은 뒤 다른 사람이 2번 사진의 하나뿐인 박스를 바꿨다. 화면에는 앞의 박스가 있다. 박스의 수는 같다. */
+async function changedByAnother(
+  page: Page,
+  name: string,
+  now: { cls: string; x: number; y: number },
+) {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { id, photos } = await project(name, '긁힘', [
+    { name: 'a.png', buffer: scratchPhoto(3) },
+    { name: 'b.png', buffer: scratchPhoto(4) },
+  ]);
+  await api(`/projects/${id}/labels`, { name: '찍힘' });
+  const photo = photos[1]!;
+  const save = async (at: typeof now) =>
+    api(
+      `/projects/${id}/photos/${photo.id}/annotation`,
+      {
+        revision: (await photosOf(id))[1]!.revision,
+        reviewed: false,
+        boxes: [{ id: 'mine', w: 50, h: 30, ...at }],
+      },
+      'PUT',
+    );
+  await save({ cls: '긁힘', x: 600, y: 460 });
+  await propose(id, { [photos[0]!.id]: [], [photo.id]: [] });
+  await withModel(page, id);
+  await page.goto(`/p/${id}/data`);
+  const confirm = side(page).getByRole('button', { name: /확인 완료/ });
+  await expect(confirm).toHaveText('불량 없음으로 확인 완료 C', { timeout: 20_000 });
+  await save(now);
+  await page.keyboard.press(']');
+  await expect(confirm).toHaveText('사진 확인 완료 C');
+  await seen(page);
+  await expect(page.locator('.boxlist li')).toContainText('긁힘');
+  expect(near(await drawnAt(page), 600, 460)).toBe(true);
+  return async () => (await stored(id, photo.id)).photo;
+}
+
+// 확인은 사람이 본 것의 기록이므로, 보지 않은 자리나 종류의 박스를 확인하지 않는다.
+for (const [change, moved] of [
+  ['박스를 옮긴', { cls: '긁힘', x: 200, y: 160 }],
+  ['박스의 종류를 바꾼', { cls: '찍힘', x: 600, y: 460 }],
+] as const)
+  test(`목록을 읽은 뒤 다른 사람이 ${change} 사진은 확인되지 않고 바뀐 박스를 보인다`, async ({
+    page,
+  }) => {
+    const now = await changedByAnother(page, `다른 곳에서 ${change} 사진`, moved);
+    await page.keyboard.press('c');
+    await expect(differ(page)).toBeVisible();
+    await expect(page.locator('.boxlist li')).toContainText(moved.cls);
+    await expect.poll(async () => near(await drawnAt(page), moved.x, moved.y)).toBe(true);
+    await look(page, `boxes-moved-${moved.cls}`);
+    expect((await now()).reviewed).toBe(false);
+    // 바뀐 박스를 본 뒤의 확인은 저장한다.
+    await seen(page);
+    await page.keyboard.press('c');
+    await expect.poll(async () => (await now()).reviewed).toBe(true);
+    expect((await now()).boxes).toMatchObject([moved]);
+  });
+
+test('바뀐 박스를 다시 불러온 직후에 이어 누른 C는 그 박스를 확인하지 않고, 볼 시간이 지난 뒤의 C만 저장한다', async ({
+  page,
+}) => {
+  const moved = { cls: '긁힘', x: 200, y: 160 };
+  const now = await changedByAnother(page, '이어 누른 C', moved);
+  let sent = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/review')) sent++;
+  });
+  // 거절하는 알림이 나온 순간부터 0.25초 동안 C를 이어 누른다. 시험의 왕복 시간에 기대지 않으려고 화면 안에서 누른다.
+  await page.evaluate(() => {
+    const press = (type: string) =>
+      window.dispatchEvent(
+        new KeyboardEvent(type, { key: 'c', code: 'KeyC', bubbles: true, cancelable: true }),
+      );
+    let from = 0;
+    const step = () => {
+      const t = performance.now();
+      if (!from && document.querySelector('.toast')?.textContent?.includes('저장된 박스가 달라'))
+        from = t;
+      if (from && t - from > 250) {
+        document.body.dataset.pressed = 'done';
+        return;
+      }
+      if (from) {
+        press('keydown');
+        press('keyup');
+      }
+      requestAnimationFrame(step);
+    };
+    step();
+  });
+  await page.keyboard.press('c');
+  await expect(page.locator('body[data-pressed=done]')).toBeAttached();
+  await page.waitForTimeout(1000);
+  expect(sent).toBe(0);
+  expect((await now()).reviewed).toBe(false);
+  await expect(
+    page.getByText('박스가 방금 바뀌어 이 누름은 세지 않았습니다. 박스를 본 뒤 다시 누르십시오.'),
+  ).toBeVisible();
+  expect(near(await drawnAt(page), moved.x, moved.y)).toBe(true);
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await now()).reviewed).toBe(true);
+  expect((await now()).boxes).toMatchObject([moved]);
+  expect(sent).toBe(1);
+});
+
+test('내 저장의 답이 다른 사람의 저장보다 늦게 와 지난 박스가 보이는 사진은 확인되지 않고 바뀐 박스를 보인다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { id, photos } = await project('늦게 온 저장의 답', '긁힘', [
+    { name: 'a.png', buffer: scratchPhoto(5) },
+    { name: 'b.png', buffer: scratchPhoto(6) },
+  ]);
+  const photo = photos[0]!;
+  const url = `/projects/${id}/photos/${photo.id}/annotation`;
+  await api(
+    url,
+    {
+      revision: photo.revision,
+      reviewed: false,
+      boxes: [{ id: 'mine', cls: '긁힘', x: 300, y: 200, w: 160, h: 120 }],
+    },
+    'PUT',
+  );
+  await propose(id, { [photo.id]: [], [photos[1]!.id]: [] });
+  await withModel(page, id);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let answered = false;
+  await page.route(`**${url}`, async (route) => {
+    const response = await route.fetch();
+    answered = true;
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto(`/p/${id}/data`);
+  await expect(side(page).getByRole('button', { name: /확인 완료/ })).toBeVisible({
+    timeout: 20_000,
+  });
+  await seen(page);
+  try {
+    const s = await box(page.locator('.det-main .stage'));
+    // 저장된 박스를 끌어 옮긴다.
+    await page.mouse.move(s.x + s.width * 0.45, s.y + s.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(s.x + s.width * 0.6, s.y + s.height * 0.6, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => answered).toBe(true);
+    const mine = (await stored(id, photo.id)).photo;
+    expect(mine.boxes).toHaveLength(1);
+    await api(
+      url,
+      {
+        revision: mine.revision,
+        reviewed: false,
+        boxes: [{ ...mine.boxes[0]!, x: 80, y: 90 }],
+      },
+      'PUT',
+    );
+    // 그 사이 사진 목록을 다시 읽는다 (연결이 끊겼다 이어진 때와 같다).
+    const list = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'GET' && new RegExp(`/projects/${id}/photos(\\?|$)`).test(r.url()),
+    );
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
+    await (await list).finished();
+    await page.waitForTimeout(300);
+    const again = page.waitForResponse((r) => r.url().endsWith(`${photo.id}/prelabel`));
+    release();
+    await (await again).finished();
+  } finally {
+    release();
+  }
+  await seen(page);
+  // 화면에는 내가 옮긴 자리의 박스가 있다: 서버에는 더 새로운 것이 있다.
+  expect(near(await drawnAt(page), 420, 320)).toBe(true);
+  await page.keyboard.press('c');
+  await expect(differ(page)).toBeVisible();
+  await expect.poll(async () => near(await drawnAt(page), 80, 90)).toBe(true);
+  expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
+});
+
+for (const size of SIZES)
+  test(`${size.width}x${size.height} › 편집 칸을 접은 채 끈 박스를 받지 않으면 이유를 알림으로 말한다: 사전 박스를 수정하는 중, 사전 박스를 불러오지 못한 때`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const { id, photos } = await project(`접은 칸의 끌기 ${size.width}`, '긁힘', [
+      { name: 'a.png', buffer: scratchPhoto(1) },
+      { name: 'b.png', buffer: scratchPhoto(2) },
+    ]);
+    const one = { cls: '긁힘', x: 60, y: 70, w: 120, h: 80, score: 0.8 };
+    await propose(id, {
+      [photos[0]!.id]: [{ ...one, certainty: 'certain' }],
+      [photos[1]!.id]: [],
+    });
+    await withModel(page, id);
+    let failing = true;
+    await page.route(`**/photos/${photos[1]!.id}/prelabel`, (route) =>
+      failing ? route.fulfill({ status: 500, json: { message: '' } }) : route.fallback(),
+    );
+    const drag = async () => {
+      const s = await box(page.locator('.det-main .stage'));
+      await page.mouse.move(s.x + s.width * 0.5, s.y + s.height * 0.4);
+      await page.mouse.down();
+      await page.mouse.move(s.x + s.width * 0.6, s.y + s.height * 0.5, { steps: 4 });
+      await page.mouse.up();
+    };
+    const boxes = page.locator('.det-main .stage button.box:not(.proposal)');
+    const editing = page.locator('.toast', { hasText: '사전 박스를 수정하는 중에는' });
+    const failed = page.locator('.toast', { hasText: '사전 박스를 불러오지 못해' });
+    await page.goto(`/p/${id}/data`);
+    await expect(rows(page)).toHaveCount(1, { timeout: 20_000 });
+    await seen(page);
+    // 펼친 칸에는 이유가 있으므로 알림이 따로 없다.
+    await page.keyboard.press('e');
+    await expect(page.locator('.box.proposal.editing')).toBeVisible();
+    await drag();
+    await expect(side(page).getByText(/사전 박스를 수정 중입니다/)).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(editing).toHaveCount(0);
+    await look(page, 'open-editing');
+    await page.getByRole('button', { name: '편집 칸 접기' }).click();
+    await expect(page.locator('.box.proposal.editing')).toBeVisible();
+    await drag();
+    await expect(editing).toHaveText(
+      '사전 박스를 수정하는 중에는 다른 박스를 그리거나 옮길 수 없습니다. Enter로 채택하거나 Esc로 취소한 뒤 하십시오.',
+    );
+    await look(page, 'folded-editing');
+    await expect(boxes).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.box.proposal.editing')).toHaveCount(0);
+    await page.keyboard.press(']');
+    await seen(page);
+    await drag();
+    await expect(failed).toHaveText(
+      '사전 박스를 불러오지 못해 박스를 그리거나 옮길 수 없습니다. 편집 칸을 펼쳐 다시 불러오십시오.',
+    );
+    await look(page, 'folded-failed');
+    await expect(boxes).toHaveCount(0);
+    // 알림이 말한 대로 하면 그릴 수 있다.
+    failing = false;
+    await page.getByRole('button', { name: '편집 칸 펼치기' }).click();
+    await look(page, 'open-failed');
+    await page.getByRole('button', { name: '사전 박스 다시 불러오기' }).click();
+    await expect(side(page).getByRole('button', { name: /확인 완료/ })).toBeVisible();
+    await drag();
+    await expect(boxes).toHaveCount(1);
+    await expect.poll(async () => (await stored(id, photos[1]!.id)).photo.boxes.length).toBe(1);
+    expect((await stored(id, photos[0]!.id)).photo.boxes).toEqual([]);
+  });
+
+/**
+ * 버린 변경의 문장은 옆 칸의 아래쪽에 붙어 있다. 그 뒤에 확인 단추가 가려 있으면, 문장의 확인을 이어서 두 번 누를 때 둘째
+ * 누름이 보지 않은 사진을 불량 없음으로 확인한다.
+ */
+for (const count of [2, 4])
+  test(`1366x768 › 사전 박스 ${count}개를 제외한 사진에서 버린 변경의 확인을 두 번 눌러도 사진은 확인되지 않는다`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const { id, photos } = await project(`문장 아래의 단추 ${count}`, '긁힘', [
+      { name: 'a.png', buffer: scratchPhoto(1) },
+      { name: 'b.png', buffer: scratchPhoto(2) },
+    ]);
+    const photo = photos[0]!;
+    await propose(id, {
+      [photo.id]: Array.from({ length: count }, (_, i) => ({
+        cls: '긁힘',
+        x: 60 + 130 * i,
+        y: 70 + 60 * i,
+        w: 90,
+        h: 60,
+        score: 0.031 - i * 0.006,
+        certainty: 'ambiguous' as const,
+      })),
+    });
+    await withModel(page, id);
+    await page.goto(`/p/${id}/data`);
+    await expect(rows(page)).toHaveCount(count, { timeout: 20_000 });
+    for (let left = count; left > 0; left--) {
+      await page.keyboard.press('r');
+      await expect(page.locator('.box.proposal')).toHaveCount(left - 1);
+    }
+    const { revision } = (await stored(id, photo.id)).photo;
+    await page.evaluate(
+      ([key, value]) => localStorage.setItem(key!, value!),
+      [
+        `mv-box-keep:${id}/${photo.id}`,
+        JSON.stringify({ boxes: [], stored: [], reviewed: false, revision, lost: true }),
+      ],
+    );
+    await page.reload();
+    const line = page.locator('.stored-dropped');
+    const confirm = side(page).getByRole('button', { name: /확인 완료/ });
+    await expect(line).toBeVisible();
+    await expect(confirm).toHaveText('불량 없음으로 확인 완료 C');
+    await expect(line).toBeInViewport({ ratio: 1 });
+    // 단추와, 무엇으로 저장되는지 말하는 문장이 모두 문장의 위에 있다.
+    const above = async (target: Locator) => {
+      const [t, l, d] = [await box(target), await box(line), await box(page.locator('.detside'))];
+      expect(t.y).toBeGreaterThanOrEqual(d.y);
+      expect(t.y + t.height).toBeLessThanOrEqual(l.y);
+    };
+    await seen(page);
+    await above(confirm);
+    await above(side(page).getByText('이 사진에는 채택한 사전 박스가 없습니다.'));
+    await look(page, `dropped-over-${count}`);
+    const sent: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() !== 'GET' && r.url().includes(photo.id)) sent.push(r.url());
+    });
+    const ok = await box(line.getByRole('button', { name: '확인', exact: true }));
+    const at = [ok.x + ok.width / 2, ok.y + ok.height / 2] as const;
+    await page.mouse.click(...at);
+    await page.waitForTimeout(150);
+    await page.mouse.click(...at);
+    await expect(line).toHaveCount(0);
+    await page.waitForTimeout(1000);
+    expect(sent).toEqual([]);
+    await expect(page.locator('.reduced-photo')).toHaveCount(0);
+    expect((await stored(id, photo.id)).photo.reviewed).toBe(false);
+    // C는 한 번 누를 때 한 번만 저장한다.
+    await confirmNone(page, 1, () => page.keyboard.press('c'));
+    await expect(page.getByText('2 / 2', { exact: true })).toBeVisible();
+    expect(sent).toHaveLength(1);
+    expect((await stored(id, photo.id)).photo).toMatchObject({ reviewed: true, boxes: [] });
+  });
+
+test('줄여 본 사진에서는 옆 칸의 단추도 한 번 더 눌러야 불량 없음으로 저장하고, 그리는 중에는 저장하지 않는다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { id, photos } = await project('줄여 본 사진의 단추', '긁힘', [
+    { name: 'a.png', buffer: scratchPhoto(1) },
+  ]);
+  const photo = photos[0]!;
+  await propose(id, { [photo.id]: [] });
+  await withModel(page, id);
+  await page.goto(`/p/${id}/data`);
+  const confirm = side(page).getByRole('button', { name: /확인 완료/ });
+  await expect(confirm).toHaveText('불량 없음으로 확인 완료 C', { timeout: 20_000 });
+  await seen(page);
+  const reviewed = async () => (await stored(id, photo.id)).photo.reviewed;
+  // 그리는 중
+  const stage = await box(page.locator('.det-main .stage'));
+  await page.mouse.move(stage.x + stage.width * 0.2, stage.y + stage.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + stage.width * 0.4, stage.y + stage.height * 0.4, { steps: 4 });
+  await page.keyboard.press('c');
+  await expect(page.locator('.toast')).toContainText('그리');
+  await expect(page.locator('.reduced-photo')).toHaveCount(0);
+  await page.mouse.move(stage.x + stage.width * 0.2, stage.y + stage.height * 0.2);
+  await page.mouse.up();
+  // 두 번 클릭은 한 번 누른 것이다.
+  await confirm.dblclick();
+  await expect(page.locator('.reduced-photo')).toBeVisible();
+  await page.waitForTimeout(1100);
+  expect(await reviewed()).toBe(false);
+  await confirm.click();
+  await expect(side(page).getByText('불량 없음으로 확인했습니다.')).toBeVisible();
+  expect(await reviewed()).toBe(true);
+});
+
+test('1366x768 › 사전 박스의 결정을 저장하는 동안 끈 박스는 받지 않았다고 말하고, 그 문장이 확인 단추를 가리지 않는다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const { id, photos } = await project('결정을 저장하는 동안', '긁힘', [
+    { name: 'a.png', buffer: scratchPhoto(1) },
+  ]);
+  const photo = photos[0]!;
+  await propose(id, {
+    [photo.id]: Array.from({ length: 4 }, (_, i) => ({
+      cls: '긁힘',
+      x: 60 + 130 * i,
+      y: 70 + 60 * i,
+      w: 90,
+      h: 60,
+      score: 0.031 - i * 0.006,
+      certainty: 'ambiguous' as const,
+    })),
+  });
+  await withModel(page, id);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let decided = 0;
+  await page.route('**/prelabel/*/review', async (route) => {
+    if (route.request().postDataJSON().action === 'reject' && ++decided === 4) await held;
+    await route.continue();
+  });
+  await page.goto(`/p/${id}/data`);
+  await expect(rows(page)).toHaveCount(4, { timeout: 20_000 });
+  const stage = page.locator('.det-main .stage');
+  const line = page.locator('.stored-dropped');
+  try {
+    for (let left = 4; left > 1; left--) {
+      await page.keyboard.press('r');
+      await expect(page.locator('.box.proposal')).toHaveCount(left - 1);
+    }
+    await seen(page);
+    await page.keyboard.press('r');
+    await expect.poll(() => decided).toBe(4);
+    await expect(stage).toHaveCSS('cursor', 'not-allowed');
+    const s = await box(stage);
+    await page.mouse.move(s.x + s.width * 0.1, s.y + s.height * 0.6);
+    await page.mouse.down();
+    await page.mouse.move(s.x + s.width * 0.3, s.y + s.height * 0.8, { steps: 4 });
+    await page.mouse.up();
+    await expect(line).toContainText(
+      '1번 사진에서 앞 작업을 저장하는 동안 그리거나 옮긴 박스는 반영하지 않았습니다.',
+    );
+  } finally {
+    release();
+  }
+  const confirm = side(page).getByRole('button', { name: /확인 완료/ });
+  await expect(confirm).toHaveText('불량 없음으로 확인 완료 C');
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await expect(async () => {
+    const [c, l] = [await box(confirm), await box(line)];
+    expect(c.y + c.height).toBeLessThanOrEqual(l.y);
+  }).toPass({ timeout: 5000 });
+  await look(page, 'early-over-4');
+  expect((await stored(id, photo.id)).photo).toMatchObject({ reviewed: false, boxes: [] });
+});

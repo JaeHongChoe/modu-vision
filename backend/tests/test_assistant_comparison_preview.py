@@ -6,7 +6,8 @@ from fastapi import HTTPException
 from backend.api.v2 import model_manifests, store
 from backend.assistant.comparison_preview import NOT_COMPARABLE, preview_comparison
 from backend.assistant.tool_help import PROVIDER_NAMES
-from backend.tests.test_api_v2 import imported, wait as wait_job
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
+from backend.tests.test_api_v2 import wait as wait_job
 from backend.tests.test_assistant_product_journeys import API, product_session, respond, start_journey  # noqa: F401
 from backend.tests.test_team_assistant import session, wait  # noqa: F401
 
@@ -54,10 +55,12 @@ def test_parent_reader_uses_childs_recorded_test_cohort(recorded):
 
 def test_comparison_names_the_holdout_before_opening_it(product_session):  # noqa: F811
     _, client = product_session
-    project = client.post(API, json={"name": "비교", "task": "classification", "normalLabel": "양품"}).json()["id"]
+    project = client.post(API, json={"name": "비교", "task": "classification", "normalLabel": "OK"}).json()["id"]
     base = f"{API}/{project}"
-    imported(client, project, labels=("양품", "불량"), per_label=16)
-    search = client.post(base + "/training", json={"speed": "fast", "candidateBudget": 2})
+    imported_learnable(client, project)
+    # Named: from nothing the automatic training has one candidate, and a comparison needs two models (R283).
+    search = client.post(base + "/training/search", json=dict(maxRuns=2, candidates=[
+        dict(SMALL_RECIPE, augmentation=augmentation) for augmentation in ("none", "standard")]))
     search.raise_for_status()
     ranked = wait_job(client, project, search.json()["id"])
     assert ranked["state"] == "done" and ranked["split"] == "val"

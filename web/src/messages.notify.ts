@@ -125,6 +125,7 @@ export const mail = {
     backup_failed: '예약 백업 실패',
     backup_overdue: '백업 기한 초과',
     low_disk_space: '저장 공간 부족',
+    certificate_ending: '서버 인증서 만료',
     designation_removed: '운영 모델 지정 해제',
     model_files_changed: '운영 모델 파일 변경',
     drift_alert: '현장 판정 변화 감지',
@@ -221,6 +222,8 @@ export const sso = {
     sso_unconfigured: '사내 계정 로그인이 설정되지 않았습니다.',
     sso_failed: '사내 계정의 신원을 확인하지 못했습니다. 다시 시도하거나 관리자에게 문의하십시오.',
   } as Record<string, string>,
+  linkElsewhere: (address: string) =>
+    `이 주소에서는 사내 계정을 연결할 수 없습니다. ${address} 주소로 로그인한 뒤 연결하십시오.`,
   checkResult: '사내 계정 로그인 또는 연결 결과를 확인하지 못했습니다.',
   linked: '사내 계정을 연결했습니다. 다음부터 사내 계정으로 로그인할 수 있습니다.',
   dismiss: '닫기',

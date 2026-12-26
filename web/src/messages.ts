@@ -872,6 +872,13 @@ export const train = {
   retrain: '다시 학습',
   retrainPlan: (speed: string, maxRuns: number) =>
     `다시 학습 · ${speed} — ${maxRuns === 1 ? '기본 모델 1개를 학습합니다.' : `후보를 최대 ${maxRuns}개 학습해 검증 결과로 고릅니다.`} 이전 고급 학습 조건을 자동으로 불러오지 않습니다.`,
+  /** 다른 후보만 처음부터 시작하게 되는 서버: 어느 강도에서도 기본 모델 하나다 */
+  onlyDefault: {
+    again:
+      '다시 학습 · 기본 모델 1개를 학습합니다. 이전 고급 학습 조건을 자동으로 불러오지 않습니다.',
+    strength:
+      '이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 모델 1개만 학습합니다. 학습 강도는 고르지 않습니다.',
+  },
   checkSearch: '후보 시험 설정 확인',
   checkAdvanced: '고급 학습 설정 확인',
   newTraining: (speed: string) => `새 학습 시작 (${speed})`,
@@ -1277,6 +1284,12 @@ export const accounts = {
   stateDisabled: '사용 중지됨',
   resetAria: (name: string) => `${name}의 새 비밀번호`,
   forbidden: '관리자만 볼 수 있는 화면입니다.',
+  addressNotAllowed: (addresses: readonly string[]) =>
+    addresses.length
+      ? `이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ${addresses.join(', ')}`
+      : '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오.',
+  addressUnconfirmed:
+    '서버가 접속 주소를 확인하지 못했습니다. 서버 관리자에게 HTTPS와 프록시 설정 확인을 요청하십시오.',
   creator: (name: string) => `처음 만든 사람 ${name}`,
   jobCreator: (name: string) => `학습 요청자 ${name}`,
   trainer: (name: string) => `최근 학습 요청자 ${name}`,
@@ -2704,6 +2717,8 @@ export const inspection = {
     failed: '실패',
     needs_review: '재검토 필요',
   },
+  /** 결과를 지금 저장할 수 없어 기다리는 검사의 상태 (waitsForFile). 오늘·검사 목록·검사 화면이 같은 말을 쓴다. */
+  waitingState: '저장 대기',
   processingDone: '처리 완료 · 재검 대기',
   /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
   recordedVerdict: (word: string) => `당시 판정 ${word}`,
@@ -2740,9 +2755,11 @@ export const inspection = {
   runTitle: {
     accepted: '검사를 시작하는 중입니다',
     running: '검사하는 중입니다',
+    waiting: '검사가 결과를 저장할 수 있을 때까지 기다리는 중입니다',
     stopping: '검사를 중지하는 중입니다',
     done: '검사를 마쳤습니다',
     secondCheck: '첫 판정을 마쳤습니다',
+    heldReject: '검사를 마쳤지만 재검이 남아 있습니다',
     attention: '검사를 마쳤지만 확인할 사진이 남아 있습니다',
     aborted: '검사를 중지했습니다',
     abortedAttention: '검사를 중지했고 확인할 사진이 남아 있습니다',
@@ -2751,6 +2768,9 @@ export const inspection = {
     paused: '실시간 검사를 일시 정지했습니다',
     needsReview: '자동 검사 후 다시 판정할 사진이 있습니다',
   },
+  /** 합격으로 판정했지만 같은 사진의 불합격이 유지되어 재검인 사진. 그 불합격을 판정한 사람만 해제할 수 있다. */
+  heldReject: (n: number) =>
+    `재검 ${num(n)}장은 다른 검사에서 같은 사진을 불합격으로 판정한 사람이 다시 합격으로 판정해야 합격이 됩니다. 다른 사람이 합격으로 판정해도 재검으로 유지됩니다.`,
   runLead: {
     running:
       '화면을 닫아도 서버에서 검사는 계속됩니다. 처리한 사진부터 아래에서 확인할 수 있습니다.',
@@ -2918,6 +2938,11 @@ export const inspection = {
     normal_label_changed:
       '양품 이름표가 바뀌어 자동 합격을 보류합니다. 사람이 판정을 확인하십시오.',
     no_training_pass_cutoff: '판정 기준을 정할 수 없어 자동 합격을 보류하므로 재검으로 보냈습니다.',
+    trained_from_nothing:
+      '사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.',
+    model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.',
+    more_than_two_labels:
+      '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.',
     field_confirmation: '현장 확인을 위해 사람이 판정합니다.',
     trial_run: '비운영 검사입니다. 운영 모델로 지정하지 않은 모델을 사용해 사람이 판정합니다.',
     no_independent_defect_check: '따로 둔 시험의 불량 점수가 없어 자동 합격을 보류합니다.',
@@ -3052,6 +3077,17 @@ export const inspection = {
     lastReason: (reason: string) => `정리 사유: ${reason}`,
     changedSince: '이 정리 뒤에 다른 의견이 기록되었습니다. 남길 판정을 다시 정하십시오.',
     unchanged: '정리한 판정과 다른 의견이 새로 기록되면 다시 정리할 수 있습니다.',
+    /** 합격으로 정리하는 첫 누름. rejects는 지금 불합격이라는 사람의 의견 수다 (0이면 이전 서버이거나 세지 못했다). */
+    passArmed: (rejects: number) =>
+      `${rejects > 0 ? `불합격 의견 ${num(rejects)}건이 있는` : '이견이 있는'} 이 사진을 합격으로 정리합니다. 사진을 다시 보고 양품이 확실할 때만 한 번 더 누르십시오.`,
+    submitAgain: '한 번 더 누르면 합격으로 정리',
+    held: (until: string | null) =>
+      `다른 사람이 맡아 확인하는 사진이어서 ${until ? `늦어도 ${until}까지는` : '맡기가 풀릴 때까지'} 이견을 정리할 수 없으며, 먼저 정리해야 하면 프로젝트 설정의 ‘맡은 확인’에서 넘겨받으십시오.`,
+    undo: '이견 정리 되돌리기',
+    undone:
+      '이견 정리를 되돌렸습니다. 이 사진은 다시 이견 정리를 기다리며, 되돌린 기록이 남았습니다.',
+    undoneOther:
+      '이견 정리를 되돌렸습니다. 화면에 표시된 판정을 확인하십시오. 되돌린 기록이 남았습니다.',
   },
   undoAutomaticHint:
     '되돌리면 이 확정 전에 사람이 확정한 판정이 다시 적용되고, 없으면 재검 대기가 됩니다. 사람이 판단한 사진은 모델의 자동 합격으로 돌아가지 않습니다. 모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다. 판정 근거가 바뀌어 재검토가 필요한 사진도 재검 대기가 됩니다. 되돌린 기록은 남습니다.',
@@ -3775,6 +3811,7 @@ export const training = {
   searchStart: '후보 시험 시작',
   searchStarting: '시작하는 중…',
   searchFailed: '후보 시험을 시작하지 못했습니다.',
+  searchRefused: '서버가 고르는 후보로는 시작할 수 없습니다.',
   searchRunning: '후보 시험 진행 중',
   searchStopping: '후보 시험을 중지하는 중',
   searchDone: '후보 시험을 마쳤습니다',
@@ -3855,7 +3892,13 @@ export const training = {
   automaticSelection: (classification: boolean, located: boolean) =>
     `기본 설정과 같은 검증 사진에서 ${classification ? '불량을 양품으로 오분류한 사진이나' : '놓친 불량이나'} 재검·불합격으로 보낸 양품이 늘어난 후보를 제외합니다.${classification ? ' 오분류가 늘어난 후보도 제외합니다.' : ''}${located ? ' 찾은 불량 위치가 줄어든 후보도 제외합니다.' : ''}`,
   selectedSorting: '오분류가 가장 적은 후보를 고릅니다. 같으면 재검이 적은 후보를 고릅니다.',
-  singleBaseline: '후보를 비교할 조건이 갖춰지지 않아 기본 설정으로 한 번 학습했습니다.',
+  singleBaseline: {
+    from_nothing:
+      '사전 학습 파일 없이 처음부터 학습할 때는 설정이 하나여서 비교 없이 한 번 학습했습니다.',
+    others_from_nothing:
+      '이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 설정으로 한 번 학습했습니다.',
+    other: '후보를 비교할 조건이 갖춰지지 않아 기본 설정으로 한 번 학습했습니다.',
+  },
   selectedNote: (classification: boolean) =>
     `${classification ? '불량을 양품으로 오분류한 사진이' : '놓친 불량이'} 가장 적은 후보를 고릅니다. 같으면 재검과 과검출을 합한 수가 적은 후보를 고릅니다. 시험 사진은 순위에 쓰지 않았습니다.`,
   selectedNone: '고를 수 있는 후보가 없습니다.',

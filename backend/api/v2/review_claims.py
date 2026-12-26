@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sqlite3
 from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -30,6 +31,15 @@ def expert_requests(state, photo_id):
     if "requests" in saved:
         return saved["requests"]
     return {f"expert/{photo_id}": saved}
+
+
+def may_confirm(first, actor):
+    """The person who made a decision, or asked for one, never confirms it. An unknown first person cannot be
+    told apart from the second, so nobody confirms that either. One rule for every two-person check, read as the
+    settlement reads it (``verdicts.two_people``)."""
+    from .verdicts import two_people
+
+    return two_people(first, actor)
 
 
 def needs_label(photo):
@@ -179,8 +189,9 @@ class Answers(dict):
 
 def _by_photo(state):
     """The kept answers of second persons about inspected photos, by their photos, whatever they say. Asked for every record
-    of a list, so the answers that were read once are sorted once (``Answers``). No answer is ever deleted and a new one is
-    added at the end: their number and the last key say whether one was added since."""
+    of a list, so the answers that were read once are sorted once (``Answers``). A new answer is added at the end, and one
+    that its author took back gets a new key there (``take_answer_back``): their number and the last key say whether either
+    happened since. An answer that was taken back is about nothing any more, and is not among them."""
     results = (state or {}).get("reviewResults")
     if not isinstance(results, dict) or not results:
         return {}
@@ -189,7 +200,7 @@ def _by_photo(state):
         return kept[2]
     found = {}
     for key in results:
-        if isinstance(key, str) and key.startswith(PREFIX):
+        if isinstance(key, str) and key.startswith(PREFIX) and f"/{UNDONE}/" not in key:
             run, _, pid = key[len(PREFIX):].rpartition("/")[0].rpartition("-")
             found.setdefault(run, {}).setdefault(pid, []).append(key)
     if isinstance(results, Answers):
@@ -283,10 +294,48 @@ BASIS_LABELS = {"hidden": "표시하지 않음", "readable": "표시했거나 �
 def photo_basis(state, jid, pid, revision):
     """``basis_of`` the latest second opinion on an inspected photo, up to decision ``revision`` (an undo can let an
     earlier decision stand). None without one."""
+    found = _latest_opinion(state, jid, pid, revision)
+    return None if found is None else basis_of(found)
+
+
+def agreed_by(db, state, jid, pid, revision, user):
+    """Whether the outcome ``agreed`` of the decision that stands rests on an agreement ``user`` gave as the second person.
+    The latest stored answer alone does not say so: it can be a reject that a settlement went past, or an agreement whose
+    author rejected the photo afterwards in the ordinary review. ``db``: the run; ``revision``: the photo's latest. A file
+    that cannot be read that way says False: one photo's sentence never fails the list it stands in."""
+    results = state.get("reviewResults")
+    agreed = [number for number in range(revision, 0, -1)
+              if isinstance(results, dict)
+              and isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict)
+              and found.get("who") == user and found.get("action") == "agree"]
+    if not agreed or agreed[0] == revision:   # an agreement with the latest entry: nobody has said anything since
+        return bool(agreed)
+    from . import opinions, photo_history, verdicts
+    from .decision_records import ODD
+    from .inspection_evidence import read as details_of
+
+    try:
+        tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+        if not {"status_items", "decisions", "photos"} <= tables:   # as ``_check_outcomes`` and ``_settled_outcomes`` ask
+            return False
+        spec = json.loads(db.execute("select spec from run").fetchone()[0]) if "run" in tables else {}
+        history = photo_history.History(db, pid, photo_history.row_of(db, pid), details_of(db, pid) or {}, spec,
+                                        tables=tables)
+        events = opinions.from_fold(opinions.with_agreements(history.actions(), jid, pid, state, spec.get("trial")))
+        mine = next((word for word in opinions.read(events).opinions if word.person == user), None)
+        if mine is None or mine.act != verdicts.AGREE:
+            return False   # they said something else since, or took it back
+        # A settled pass rests on people's goods (``_settled_outcomes``), any other decision on the answer to itself.
+        return user in opinions.settled(events)[1] or mine.revision == (history.standing()["decision"] or {}).get("rev")
+    except (*ODD, sqlite3.Error):
+        return False
+
+
+def _latest_opinion(state, jid, pid, revision):
     results = state.get("reviewResults")
     for number in range(revision, 0, -1) if isinstance(results, dict) else ():
         if isinstance(found := results.get(f"second/inspection/{jid}-{pid}/{number}"), dict):
-            return basis_of(found)
+            return found
     return None
 
 
@@ -355,29 +404,91 @@ def answered(check, source):
                                        and check.get("action") == "disagree")
 
 
+# In the number of a second opinion whose author took it back: ``<item>/undone/<n>``. Under a number of its own it is
+# no answer to anything any more, for every reader of the answers, and it stays on record.
+UNDONE = "undone"
+
+
+def undone_answers(state, item):
+    """The answers to a second check that their authors took back, oldest first. ``undone`` says who did and when."""
+    results, found = state.get("reviewResults"), []
+    while isinstance(results, dict) and isinstance(
+            answer := results.get(f"{item}/{UNDONE}/{len(found) + 1}"), dict):
+        found.append(answer)
+    return found
+
+
+def take_answer_back(state, item, user, at):
+    """Inside the catalogue transaction. Returns the answer, which counts no more."""
+    results = state["reviewResults"]
+    number = len(undone_answers(state, item)) + 1
+    answer = results[f"{item}/{UNDONE}/{number}"] = dict(results.pop(item), undone=dict(who=user, at=at))
+    return answer
+
+
+def took_back(state, jid, pid, revision, user):
+    """Whether ``user`` has taken back an agreement they gave while the photo had this number."""
+    prefix, results = f"second/inspection/{jid}-{pid}/", state.get("reviewResults")
+    return any(isinstance(answer, dict) and (answer.get("undone") or {}).get("who") == user
+               and answer.get("afterRevision") == revision
+               for key, answer in (results.items() if isinstance(results, dict) else ()) if key.startswith(prefix))
+
+
+def require_records(expected, kind):
+    """An undo whose sender said what they expect it to record (``undoRecords`` of the photo they were shown) records
+    that or nothing. ``kind``: what it would record. ``expected`` None: they did not say."""
+    from . import verdicts
+
+    if expected == "undo" and kind == verdicts.DISAGREE:
+        raise ApiV2Error(409, "undo_records_changed",
+                         "되돌릴 본인의 기록이 남아 있지 않아 아무것도 기록하지 않았습니다. 최신 판정을 확인하십시오.")
+    if expected == "disagreement" and kind != verdicts.DISAGREE:
+        raise ApiV2Error(409, "undo_records_changed",
+                         "마지막 기록이 본인의 것이어서 다른 의견으로 기록하지 않았습니다. 최신 판정을 확인하십시오.")
+
+
 # A pass whose second person has not confirmed it (or whose confirmation cannot be matched) is no pass yet:
 # every output shows and counts it as waiting (``unconfirmed_passes``).
 UNCONFIRMED = ("pending", "unmatched")
 
 
 def unconfirmed_passes(db, state, run_id, photo_ids=None):
-    """The photos of a run whose pass waits for its second person, or, with the check off as well, whose record cannot be
-    read or whose pass a kept answer of a second person holds (``held_by_answers``)."""
+    """The photos of a run whose pass waits for its second person, or, with the check off as well, whose record or history
+    cannot be read (a pass of the model too) or whose pass a kept answer of a second person holds (``held_by_answers``)."""
+    from .photo_history import unreadable
+
+    tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+    odd = unreadable(db, photo_ids, tables) if "status_items" in tables else ()
+    held = {row[0] for row in db.execute("""select id from status_items where id in (select value from json_each(?))
+        and processed=1 and blocked=0 and pending=0 and bucket=json_quote('OK')""", (json.dumps(list(odd)),))} if odd else set()
     if not checking(state):
-        return unreadable_records(db, run_id, photo_ids) | set(held_by_answers(db, state, run_id, photo_ids))
+        return unreadable_records(db, run_id, photo_ids) | held | set(held_by_answers(db, state, run_id, photo_ids))
     waiting = {pid for pid, outcome in inspection_check_outcomes(db, state, run_id, photo_ids) if outcome in UNCONFIRMED}
     if not waiting:
-        return set()
+        return held
     marks = ",".join("?" * len(waiting))
-    return {row[0] for row in db.execute(f"select id from photos where decision='OK' and id in ({marks})", tuple(waiting))}
+    return held | {row[0] for row in db.execute(f"select id from photos where decision='OK' and id in ({marks})", tuple(waiting))}
+
+
+def withheld(outcome, decision):
+    """Is what the first person said kept from whoever may decide second: a confirmation that waits, and a pass whose check
+    cannot be matched, which a person has to decide again (``decision_records.hidden_review`` says it of a record)?"""
+    return outcome == "pending" or outcome == "unmatched" and decision == "OK"
 
 
 def hidden_checks(db, state, run_id, reader, photo_ids=None):
-    """Pending confirmations by someone else. The caller holds the run snapshot."""
+    """The confirmations by someone else that are kept from ``reader`` (``withheld``). The caller holds the run snapshot."""
     if not reader or state.get("secondCheckBlind", True) is False:
         return set()
-    return {pid for pid, outcome in inspection_check_outcomes(
-        db, state, run_id, photo_ids, exclude_actor=reader) if outcome == "pending"}
+    found = dict(inspection_check_outcomes(db, state, run_id, photo_ids, exclude_actor=reader))
+    # Of a check that cannot be matched the history does not always say whose it is: the photo does.
+    from .inspection_counts import decided_columns
+
+    odd = [pid for pid, outcome in found.items() if outcome == "unmatched"] if decided_columns(db) else []
+    said = {row[0]: tuple(row)[1:] for row in db.execute(
+        "select id,decision,reviewer from main.photos where id in (select value from json_each(?))", (json.dumps(odd),))} if odd else {}
+    return {pid for pid, outcome in found.items() if withheld(outcome, said.get(pid, (None,))[0])
+            and (outcome == "pending" or said[pid][1] != reader)}
 
 
 def _ledger(db):
@@ -396,19 +507,35 @@ def _ledger(db):
     return decision_records.connection(directory)
 
 
-def _as_recorded(db, state, run_id, found):
+def _unnamed(db, photo_ids, named, exclude_actor):
+    """The passes of a person that stand in the inspection although its history names no row that a second person would
+    confirm (``named``: the photos ``_check_outcomes`` has an outcome for). Ordinarily there is none but a repeat or a
+    closed photo; the pass that ``exclude_actor`` gave is left out."""
+    from .inspection_counts import decided_columns
+
+    if not decided_columns(db) or not db.execute("select 1 from sqlite_master where name='status_items'").fetchone():
+        return []
+    return [pid for pid, reviewer in db.execute(f"""select p.id,p.reviewer from photos p join status_items s on s.id=p.id
+        where p.decision='OK' and s.processed=1 and s.blocked=0 and s.pending=0 and s.bucket=json_quote('OK')
+          {"" if photo_ids is None else "and p.id in (select value from json_each(?))"}""",
+        () if photo_ids is None else (json.dumps(list(photo_ids)),))
+        if pid not in named and (exclude_actor is None or reviewer != exclude_actor)]
+
+
+def _as_recorded(db, state, run_id, found, unnamed=()):
     """The outcomes as the decision records say them. The history of the inspection answers for most, without reading
     a record. Where the record of a photo cannot be matched (an entry nobody can read, an odd answer of the second
     person, ``decision_records.unmatched``), or still waits, that is the word of every list, count and file: the photo
-    is no pass on what the inspection says beside it."""
+    is no pass on what the inspection says beside it. The same for a pass of which the inspection's history says nothing
+    (``unnamed``)."""
     from . import decision_records
 
-    ledger = _ledger(db) if found else None
+    ledger = _ledger(db) if found or unnamed else None
     if ledger is None:
         return found
     stricter = {}
     with ledger as book:
-        ids = [pid for pid, outcome in found if outcome in ("agreed", "pending")]
+        ids = [pid for pid, outcome in found if outcome in ("agreed", "pending")] + list(unnamed)
         for at in range(0, len(ids), 500):
             for body, in book.execute("select body from mes.decisions where id in (select ?||'-'||value from json_each(?))",
                                       (run_id, json.dumps(ids[at:at + 500]))):
@@ -419,7 +546,7 @@ def _as_recorded(db, state, run_id, found):
                 if outcome in UNCONFIRMED:
                     stricter[record.get("rowId")] = outcome
     return [(pid, stricter.get(pid, outcome) if outcome != "pending" or stricter.get(pid) == "unmatched" else outcome)
-            for pid, outcome in found]
+            for pid, outcome in found] + [(pid, stricter[pid]) for pid in unnamed if pid in stricter]
 
 
 def unreadable_records(db, run_id, photo_ids=None):
@@ -467,8 +594,12 @@ def held_by_answers(db, state, run_id, photo_ids=None):
 
 def inspection_check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
     """``_check_outcomes``, as the decision record says them (``_as_recorded``)."""
-    yield from _as_recorded(db, state, run_id, list(_check_outcomes(
-        db, state, run_id, photo_ids, ordered=ordered, exclude_actor=exclude_actor)))
+    if not checking(state) or photo_ids is not None and not photo_ids:
+        return
+    found = list(_check_outcomes(db, state, run_id, photo_ids, ordered=ordered, exclude_actor=exclude_actor))
+    named = found if exclude_actor is None else _check_outcomes(db, state, run_id, photo_ids)
+    said = _as_recorded(db, state, run_id, found, _unnamed(db, photo_ids, {pid for pid, _ in named}, exclude_actor))
+    yield from sorted(said) if ordered and len(said) > len(found) else said
 
 
 def _check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude_actor=None):
@@ -508,19 +639,22 @@ def _check_outcomes(db, state, run_id, photo_ids=None, *, ordered=False, exclude
     if "decisions" not in tables:
         yield from unread
         return
+    odd = _unread_actions(db, tables, photo_ids)
+    unread += [(pid, "unmatched") for pid in odd]
     # J5: a pass on a photo whose history holds a manager's settlement is checked by who stands behind it, as the
     # decision record says (``decision_records.settled_check``); its exact revision is not asked about.
     settled = {pid: (outcome, own) for pid, outcome, own in _settled_outcomes(db, state, run_id, tables, photo_ids,
-                                                                              exclude_actor) if outcome is not None}
+                                                                              exclude_actor)
+               if outcome is not None and pid not in odd}
     unread += [(pid, outcome) for pid, (outcome, own) in settled.items() if not own]
     if unread and ordered:
         # One stream ordered by photo, as the caller asked.
         found = sorted([*unread, *_journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor,
-                                                    skip=settled)])
+                                                    skip=settled.keys() | odd)])
         yield from found
         return
     yield from unread
-    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=settled)
+    yield from _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=settled.keys() | odd)
 
 
 def settled_waiting_for(db, state, run_id, photo_ids, user):
@@ -569,7 +703,23 @@ def _settled_outcomes(db, state, run_id, tables, photo_ids, exclude_actor):
         yield pid, outcome, exclude_actor is not None and exclude_actor in people
 
 
+def _unread_actions(db, tables, photo_ids):
+    """The photos where a person's decision stands that is no reject, with an action in the history that nobody can read
+    (``photo_history.unreadable``): nobody can say which decision a second person would have to confirm. A reject stays
+    one without it."""
+    from .photo_history import unreadable
+
+    odd = unreadable(db, photo_ids, tables) if {"photos", "status_items"} <= tables else ()
+    return {row[0] for row in db.execute(
+        """select p.id from photos p join status_items s on s.id=p.id
+           where p.id in (select value from json_each(?)) and trim(p.decision)!='' and p.decision!='NG'
+             and s.blocked=0 and s.pending=0 and s.processed=1 and s.bucket=json_quote(p.decision)""",
+        (json.dumps(list(odd)),))} if odd else set()
+
+
 def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_actor, skip=()):
+    from .photo_history import kept
+
     sql = """select d.pid, d.revision, d.event, d.decision, d.actor, d.at
              from decisions d join status_items s on s.id=d.pid
              where d.event='decision' and d.revision>0
@@ -580,18 +730,18 @@ def _journal_outcomes(db, state, run_id, tables, photo_ids, ordered, exclude_act
         # rule 2): undo rows and the actions they took back come after it without replacing it.
         # A repeated decision (the first row a repeat gets, ``photo_history.carried_row``) is the original's,
         # checked there; an undo that brings it back does not make it a new confirmation to check here.
-        sql += """ and not exists (select 1 from decision_actions c where c.pid=d.pid and c.revision=d.revision
-                                     and json_extract(c.body,'$.kind')='carried')
+        sql += f""" and not exists (select 1 from decision_actions c where c.pid=d.pid and c.revision=d.revision
+                                     and {kept("c", "kind")}='carried')
                and not exists (select 1 from decision_actions u where u.pid=d.pid
-                                     and json_extract(u.body,'$.kind')='undo'
-                                     and json_extract(u.body,'$.target')=d.revision)
+                                     and {kept("u", "kind")}='undo'
+                                     and {kept("u", "target")}=d.revision)
                and not exists (select 1 from decisions newer
                                where newer.pid=d.pid and newer.revision>d.revision
                                  and not exists (select 1 from decision_actions a where a.pid=newer.pid
-                                                 and a.revision=newer.revision and json_extract(a.body,'$.kind')='undo')
+                                                 and a.revision=newer.revision and {kept("a", "kind")}='undo')
                                  and not exists (select 1 from decision_actions u where u.pid=newer.pid
-                                                 and json_extract(u.body,'$.kind')='undo'
-                                                 and json_extract(u.body,'$.target')=newer.revision))"""
+                                                 and {kept("u", "kind")}='undo'
+                                                 and {kept("u", "target")}=newer.revision))"""
     else:
         sql += """ and not exists (select 1 from decisions newer
                                    where newer.pid=d.pid and newer.revision>d.revision)"""
@@ -649,10 +799,13 @@ def inspection_check_progress(db, state, run_id, *, by_photo=None):
 
 
 def inspection_check_version(state, run_id):
-    """One immutable result per confirmed revision. A claim alone does not change the report."""
+    """Changes with every answer and with every one that is taken back. A claim alone does not change the report."""
     results = state.get("reviewResults", {})
     prefix = f"second/inspection/{run_id}-"
-    return sum(key.startswith(prefix) for key in results) if isinstance(results, dict) else 0
+    if not isinstance(results, dict):
+        return 0
+    # An answer taken back counts for both, so that the number never returns to an earlier one.
+    return sum(2 if f"/{UNDONE}/" in key else 1 for key in results if key.startswith(prefix))
 
 
 def inspection_claims(state, run_id, username, *, second=False):

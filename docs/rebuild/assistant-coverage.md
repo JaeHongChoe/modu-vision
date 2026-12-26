@@ -123,8 +123,14 @@
 | `POST /api/v2/projects/{project_id}/label-imports` | `import_labels` | upload | — | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/label-imports/apply` | `import_staged_labels` | write | 필수 | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/label-imports/folder` | `import_labels_folder` | write | 필수 | 구성원 | label | — |
+| `GET /api/v2/projects/{project_id}/label-imports/folders` | `label_import_folders` | read | — | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/label-quality` | `label_quality` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/label-quality/settings` | 직접 사용 | write | — | 구성원 | manage | 라벨 일치 기준은 담당자가 화면에서 직접 바꿉니다. |
+| `GET /api/v2/projects/{project_id}/label-requests` | `list_label_requests` | read | — | 구성원 | read | — |
+| `POST /api/v2/projects/{project_id}/label-requests` | `ask_label_confirmation` | state | 필수 | 구성원 | review | — |
+| `GET /api/v2/projects/{project_id}/label-requests/photo/{photo_id}` | 직접 사용 | read | — | 구성원 | read | 한 장의 현재 이름표와 고를 수 있는 제안은 확인 요청 창이 직접 읽습니다. |
+| `GET /api/v2/projects/{project_id}/label-requests/{request_id}` | 직접 사용 | read | — | 구성원 | read | 요청할 때의 원래 박스와 마스크는 화면에서 사진과 함께 직접 확인합니다. |
+| `POST /api/v2/projects/{project_id}/label-requests/{request_id}/withdraw` | 직접 사용 | write | — | 구성원 | review | 확인 요청의 취소는 요청한 사람이나 담당자가 화면에서 사유를 적어 직접 합니다. |
 | `DELETE /api/v2/projects/{project_id}/labels` | `delete_label` | destructive | 필수 | 구성원 | operate | — |
 | `PATCH /api/v2/projects/{project_id}/labels` | `rename_label` | verdict | 필수 | 구성원 | label | — |
 | `POST /api/v2/projects/{project_id}/labels` | `create_label` | write | 필수 | 구성원 | label | — |
@@ -213,6 +219,7 @@
 | `POST /api/v2/projects/{project_id}/photos/excluded/delete` | `purge_excluded` | destructive | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/photos/excluded/{photo_id}/thumbnail` | `excluded_thumbnail` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/photos/move` | `bulk_move` | write | 필수 | 구성원 | label | — |
+| `POST /api/v2/projects/{project_id}/photos/move/undo` | 직접 사용 | write | — | 구성원 | label | 되돌리기는 이름표를 붙인 사람이 사진 화면에서 바로 누릅니다. |
 | `POST /api/v2/projects/{project_id}/photos/reindex` | `reindex_photos` | destructive | 필수 | 관리자 | manage | — |
 | `POST /api/v2/projects/{project_id}/photos/reindex-preview` | 직접 사용 | read | — | 관리자 | manage | 재색인 전 사진 폴더의 변경 수량을 확인합니다. 대조 값은 승인 절차 안에서만 사용합니다. |
 | `POST /api/v2/projects/{project_id}/photos/restore` | `restore_photos` | write | 필수 | 구성원 | label | — |
@@ -279,6 +286,15 @@
 | `POST /api/v2/sample-project` | 직접 사용 | direct | — | 구성원 | operate | 개인 연습용 샘플 프로젝트는 시작 화면에서 사용자가 직접 만듭니다. |
 | `GET /api/v2/server/admin-summary` | 직접 사용 | direct | — | 관리자 | admin | 관리 요약은 관리 화면 첫 화면에서 확인합니다. |
 | `GET /api/v2/server/backups` | 직접 사용 | direct | — | 관리자 | admin | 백업 기록은 관리 화면의 저장 공간에서 확인합니다. |
+| `GET /api/v2/server/backups/controls` | 직접 사용 | direct | — | 관리자 | admin | 백업 시작 조건과 보관 개수는 관리 화면의 저장 공간에서 확인합니다. |
+| `DELETE /api/v2/server/backups/drill` | 직접 사용 | direct | — | 관리자 | admin | 복원 점검은 관리자가 화면에서 직접 취소합니다. |
+| `POST /api/v2/server/backups/drill` | 직접 사용 | direct | — | 관리자 | admin | 복원 점검은 디스크 공간을 씁니다. 관리자가 비밀번호를 다시 입력하고 직접 시작합니다. |
+| `PUT /api/v2/server/backups/keep` | 직접 사용 | direct | — | 관리자 | admin | 보관 개수를 줄이면 이전 백업이 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다. |
+| `POST /api/v2/server/backups/start` | 직접 사용 | direct | — | 관리자 | admin | 백업은 서비스를 멈춥니다. 관리자가 비밀번호를 다시 입력하고 직접 시작합니다. |
+| `GET /api/v2/server/certificate` | 직접 사용 | direct | — | 관리자 | admin | 서버 인증서의 만료일은 관리 화면 첫 화면에서 확인합니다. |
+| `GET /api/v2/server/copy-reports` | 직접 사용 | direct | — | 관리자 | admin | 검사 사본의 정리 결과는 관리 화면의 저장 공간에서 확인합니다. |
+| `GET /api/v2/server/copy-retention` | 직접 사용 | direct | — | 관리자 | admin | 출력 사본의 보관 기한은 관리 화면의 저장 공간에서 확인합니다. |
+| `PUT /api/v2/server/copy-retention` | 직접 사용 | direct | — | 관리자 | admin | 보관 기한이 지난 사본은 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다. |
 | `GET /api/v2/server/disk-usage` | `server_disk_usage` | read | — | 관리자 | admin | — |
 | `GET /api/v2/server/gpus` | `server_gpus` | read | — | 구성원 | read | — |
 | `GET /api/v2/server/gpus/settings` | `get_gpu_settings` | read | — | 구성원 | read | — |
@@ -301,6 +317,8 @@
 | `POST /api/v2/server/pretrained/{recipe}/approval` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일의 승인 근거는 관리자가 직접 기록합니다. |
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
+| `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
+| `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 297개 중 도구 179개.
+전체 315개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

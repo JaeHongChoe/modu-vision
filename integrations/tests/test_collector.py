@@ -220,6 +220,7 @@ def make_software(line, **kw):
     source, collector = make(line, "software", **kw)
     arm(line, 1, "run-1-1")
     collector.step()
+    assert len(source.triggers) == 1
     source.add(time.monotonic(), label="first")
     collector.step()
     assert (line / "run-1-1.untimed").exists() and not (line / "run-1-1.jpg").exists()
@@ -877,7 +878,7 @@ def test_software_trigger_is_repeated_after_the_camera_reconnects_mid_part(line)
     # The trigger from before the reconnection may be answered too: which of the two this is, is unknown.
     assert (line / "run-1-10.untimed").exists() and not (line / "run-1-10.jpg").exists()
     arm(line, 11, "run-1-11")
-    run_for(collector, .01)
+    run_until(collector, lambda: len(source.triggers) == 3)
     source.add(time.monotonic(), label="next")
     run_for(collector, .02)
     assert (line / "run-1-11.jpg").read_bytes() == b"frame-next"
@@ -1168,12 +1169,15 @@ def test_software_triggered_camera_that_stays_one_photo_behind_is_never_verified
     source, collector = make(line, "software", retrigger=0)
     held = None   # (exposure, label, opening) waiting in the camera path
     for n in range(1, 10):
+        before = len(source.triggers)
         arm(line, n, f"run-1-{n}", deadline=.08)
         run_for(collector, .02)
-        exposure, opening = time.monotonic(), source.opens
-        if held and held[2] == source.opens:
-            source.add(exposure, device=held[0] - EPOCH, label=held[1])
-        held = exposure, f"part-{n}", opening
+        # A part whose deadline passed before the first step produced no exposure or reply.
+        if len(source.triggers) > before:
+            exposure, opening = time.monotonic(), source.opens
+            if held and held[2] == opening:
+                source.add(exposure, device=held[0] - EPOCH, label=held[1])
+            held = exposure, f"part-{n}", opening
         run_for(collector, .08)
     wrong = [path.name for path in line.glob("run-1-*.jpg")
              if path.read_bytes() != f"frame-part-{path.stem.rsplit('-', 1)[1]}".encode()]

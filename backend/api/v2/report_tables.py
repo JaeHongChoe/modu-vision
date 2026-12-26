@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import anomaly, decision_records, field_evidence, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, verdict
+from . import anomaly, decision_records, field_evidence, inspection, inspection_region, pass_stops, report_cover, report_sorting, review_claims, routes, store, stored_values, verdict
 from .access import person_formatter
 from .decision_reasons import reason_message
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
@@ -101,7 +101,7 @@ def policy_rows(policy, person, task=None):
         rows.append([name, ("예" if value else "아니오") if isinstance(value,bool) else value])
     if policy.get("automaticRejectHeld"):
         rows.append(["자동 불합격 중지", "예 · 불합격 후보도 사람이 확인합니다."])
-    criterion = policy.get("passCriterion") or {}
+    criterion = stored_values.pass_criterion(policy) or {}
     if criterion.get("rule") in PASS_RULE_LABELS:
         rows.append(["자동 합격 기준", PASS_RULE_LABELS[criterion["rule"]]])
     if criterion.get("reason") and not policy.get("autoOkOverride"):
@@ -304,6 +304,11 @@ def model_rows(request, project, model_id):
             if recipe.get("mode") == "sorting":
                 # With no good class the inspection worker tests the project cutoff, even for a trial run.
                 policy = dict(mode="sorting", reviewThreshold=store.review_threshold(recipe["policyState"]))
+            elif project["task"] == "classification" and inspection.lacks_one_good_class(
+                    project, recipe["policyState"], model_id=model_id, learned=(result.get("confusion") or {}).get("labels")):
+                # At every door each photo of such a model goes to a person, its rejects too, for this reason.
+                policy.update(automaticPassSuspended=True, fieldReason="normal_label_changed", everyPhotoAsked=(
+                    "normal_label_required" if recipe["policyState"].get("normalLabelRequired") else "normal_label_changed"))
         else:
             policy = inspection.run_policy(project, model_id, state) or {}
     if result.get("family") == "patch":
@@ -367,6 +372,10 @@ def model_rows(request, project, model_id):
     if replay and entry.get("manifestDigest") and policy.get("reviewThreshold") is None:
         rows = [dict(row, verdict=None) for row in rows]
         policy_known = False
+    if policy.get("everyPhotoAsked"):
+        # Which of them the model misses is not measured: nobody can tell which of its answers mean good.
+        rows = [dict(row, verdict="REVIEW", verdictAtThreshold=None, defective=None, reason=policy["everyPhotoAsked"]) for row in rows]
+        policy_known = bool(rows)
     return result, state, entry, policy, rows, policy_known
 
 
@@ -569,15 +578,21 @@ def inspection_checks(current, jid, histories, human, person, timestamp):
     if not isinstance(results, dict):
         return table, "두 사람 확인 기록을 읽을 수 없습니다."
     prefix = f"second/inspection/{jid}-"
-    total = review_claims.inspection_check_version(current, jid)
+    total = sum(key.startswith(prefix) for key in results)
     if not total:
         return table, None
     # The sample rate may have changed. Match the stored check without resampling or
     # transferring an earlier opinion to a later correction of the same photo.
-    agreed = 0
+    agreed = withdrawn = 0
     for pid, revisions in histories.items():
         for row in revisions:
             key = f"{prefix}{pid}/{row['revision']}"
+            for given in review_claims.undone_answers(current, key):
+                if review_claims.second_check_matches(given, key, jid, row):
+                    withdrawn += 1   # its author took it back: listed, and no agreement in any number
+                    table.rows.append([pid, row["revision"], human(pid, row["decision"]), person(row["actor"]),
+                                       person(given["who"]), f"동의 후 되돌림({timestamp(given['undone']['at'])})",
+                                       timestamp(given["at"]), review_claims.BASIS_LABELS[review_claims.basis_of(given)]])
             check = results.get(key)
             if not review_claims.second_check_matches(check, key, jid, row):
                 continue
@@ -587,7 +602,9 @@ def inspection_checks(current, jid, histories, human, person, timestamp):
                                person(check["who"]), "동의" if agree else "다른 의견", timestamp(check["at"]),
                                review_claims.BASIS_LABELS[review_claims.basis_of(check)]])
     linked = len(table.rows)
-    summary = f"동의 {agreed:,}건 · 다른 의견 {linked - agreed:,}건" if linked else "판정과 대조한 기록 없음"
+    summary = f"동의 {agreed:,}건 · 다른 의견 {linked - agreed - withdrawn:,}건" if linked else "판정과 대조한 기록 없음"
+    if withdrawn:
+        summary += f" · 동의 후 되돌림 {withdrawn:,}건"
     if total > linked:
         summary += f" · 대조 불가 {total - linked:,}건"
     return table, summary
@@ -607,7 +624,7 @@ class InspectionPeriods:
                     raise ValueError("실시간 검사 기준 변경 기록의 사진 번호가 올바르지 않습니다.")
                 self.ends.append(last)
                 self.starts.append(row["at"] if "at" in row.keys() else None)
-                self.specs.append(json.loads(row["previous_spec"]))
+                self.specs.append(stored_values.recipe(json.loads(row["previous_spec"])))
         self.specs.append(spec)
         self.models = [(model_number(s.get("modelId")), inspection_model_name(s, zone)) for s in self.specs]
 
@@ -689,7 +706,7 @@ def make_inspection(request, project, root, generated, job_id=None):
         # Release it as soon as both snapshots are fixed, before walking the photos.
         with store.project_lock(project):
             db.execute("begin")
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             current = store.metadata(project)[0]
         settings = _settings(deepcopy(current))
         model_id = spec["modelId"]
@@ -956,7 +973,7 @@ def issuing(project, root):
                         if stops is not None and not stops.asked_again(state, ledger):
                             return False
                         if now[1] != read[1] and standing is not None:
-                            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+                            spec = stored_values.run_spec(db)
                             unconfirmed, stopped, asked = _standing(project, db, spec, root.name, state, ledger)
                             if (set(unconfirmed), stopped, asked.heading) != standing:
                                 return False

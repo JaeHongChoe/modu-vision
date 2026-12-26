@@ -4,10 +4,11 @@ import type {
   EvaluationCharts,
   PhotoResponse,
 } from '../src/api/generated';
-import { partImage } from './images';
+import { colourImage, partImage } from './images';
 import {
   api,
   confirmScratchStart,
+  resultWhileMoving,
   seedDetection,
   shot,
   trainFast,
@@ -131,9 +132,9 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
 test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 쓰지 않고 실행한 뒤에만 기록한다', async ({
   page,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(2_700_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '보정 방법 대조',
+    name: '보정 방법 대조 (여러 후보)',
     task: 'classification',
     variant: 'goodbad',
   });
@@ -142,7 +143,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     Array.from({ length: 64 }, (_, i) => ({
       name: `${i}.png`,
       path: (i < 32 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(400 + i, i >= 32),
+      buffer: colourImage(400 + i, i >= 32),
     })),
   );
   const base = '/projects/' + id;
@@ -150,7 +151,8 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   await page.goto(`/p/${id}/train`);
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
+  await resultWhileMoving(page, 600_000);
+  await expect(page).toHaveURL(/\/result$/);
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
   type Item = {
     id: string;

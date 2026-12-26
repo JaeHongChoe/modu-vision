@@ -7,7 +7,7 @@ import { ReportButton, ResultReports } from '../result/ReportButton';
 import { usePersonName } from '../TeamSession';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewAssignment } from './ReviewAssignment';
-import { ExpertSlot, type ExpertHost } from './ExpertSlot';
+import { ExpertSlot, type EditorPhoto, type ExpertHost } from './ExpertSlot';
 import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
 import { secondCheck as SC } from '../../messages.inspect';
@@ -16,6 +16,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import {
   ApiError,
+  isOpenRun,
   refreshInspectionPolicy,
   type Results,
   useApi,
@@ -48,6 +49,7 @@ import { RunStatus } from '../inspection/RunStatus';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
 import { useFitHeight } from '../data/useFitHeight';
+import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { useReviewRows } from '../inspection/useRunRows';
 import { useReviewEntry, useReviewReturn } from '../inspection/useReviewEntry';
@@ -62,6 +64,7 @@ import {
   reviewReason,
   runReviewLead,
   rowVerdict,
+  saidDecision,
   watchPeriods,
 } from '../../domain/inspection';
 import { MovedTo } from '../../components/MovedTo';
@@ -93,13 +96,22 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
   const item = (state as { assignment?: QueueItem } | null)?.assignment;
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const [host, attach] = useState<ExpertHost | null>(null);
+  const [editorPhoto, report] = useState<EditorPhoto | null>(null);
   const slot =
-    (item?.kind === 'expert' || (item?.kind === 'photo' && item.rejection)) && item.photoId
-      ? { kind: item.kind, photoId: item.photoId, attach }
+    (item?.kind === 'expert' ||
+      item?.kind === 'correction' ||
+      (item?.kind === 'photo' && item.rejection)) &&
+    item.photoId
+      ? { kind: item.kind, photoId: item.photoId, attach, report }
       : null;
   return (
     <ExpertSlot.Provider value={slot}>
-      <ReviewAssignment key={key} labelReady={readyFor === key} expertHost={slot ? host : null} />
+      <ReviewAssignment
+        key={key}
+        labelReady={readyFor === key}
+        expertHost={slot ? host : null}
+        editorPhoto={slot ? editorPhoto : null}
+      />
       <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
     </ExpertSlot.Provider>
   );
@@ -706,11 +718,22 @@ function ClaimedReview({
   const rows = prepended ? [claimed, ...list.rows] : list.rows;
   // 두 사람 확인: 맡은 한 장만 보이고, 첫 확인의 단추 대신 동의·다른 의견을 둔다. 다음 장은 그 칸이 맡아 연다.
   const location = useLocation();
-  const item = (location.state as { assignment?: QueueItem } | null)?.assignment;
+  const opened = location.state as { assignment?: QueueItem; ownAnswer?: boolean } | null;
+  const item = opened?.assignment;
+  const [answered, setAnswered] = useState(false);
+  // 서버가 불합격만 저장하는 사진의 합격은 동의도 다른 의견도 받지 않는다: 두 번째 사람도 첫 확인처럼 불합격을 확정한다.
+  // 확정한 뒤에도 같은 화면에 머문다.
+  const rejects = claimed.rejectOnly === true && claimed.decision !== 'NG';
+  const [ordinary, setOrdinary] = useState(rejects);
+  if (rejects && !ordinary) setOrdinary(true);
   if (
     isInspectionCheck(item) &&
+    !ordinary &&
+    // 방금 본인이 답했거나 그 답을 되돌린 사진은 확정 차례가 본인의 기록만큼 달라져 있다. 판정은 서버가 다시 확인한다.
+    !(answered || opened?.ownAnswer) &&
     // 첫 확인자의 의견을 표시하지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
-    ((item.blind !== true && (!item.decision || item.decision !== claimed.decision)) ||
+    // 기다리는 합격의 지금 판정은 재검이고, 첫 사람의 말은 recordedVerdict에 있다.
+    ((item.blind !== true && (!item.decision || item.decision !== saidDecision(claimed))) ||
       !item.id.endsWith('/' + claimed.decisionRevision))
   )
     return (
@@ -733,7 +756,17 @@ function ClaimedReview({
           rows={[claimed]}
           startId={claimed.id}
           rank={rank}
-          check={<SecondInspectionCheck projectId={project.id} item={item} />}
+          check={
+            ordinary ? undefined : (
+              <SecondInspectionCheck
+                projectId={project.id}
+                item={item}
+                rejectOnly={claimed.rejectOnly}
+                onAnswered={() => setAnswered(true)}
+              />
+            )
+          }
+          assignment={ordinary ? <ReviewAssignment onPhoto asFirst /> : undefined}
           ownDecision={item.blind === true}
           returnToToday
           onClose={() => navigate('/')}
@@ -825,6 +858,10 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory projectId={project.id} run={run} />
         {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
+        {!!run.othersRejectCount && (
+          <p className="small">{inspection.heldReject(run.othersRejectCount)}</p>
+        )}
+        {isOpenRun(run) && run.waitsForFile && <WaitingNotice waits={run.waitsForFile} />}
       </div>
       <div className="row">
         {/* 상태와 장수의 글이 달라져도 단추가 움직이지 않도록 맨 앞에 둔다. */}
@@ -842,6 +879,13 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
       </div>
       {run.trial && <p className="small">{operation.trial.note}</p>}
+      {!!run.displacedRejects?.length && (
+        <DisplacedRejectNotice
+          projectId={project.id}
+          count={run.displacedRejectCount ?? run.displacedRejects.length}
+          items={run.displacedRejects}
+        />
+      )}
       <SecondCheckNotice projectId={project.id} run={run} />
       <RunRejectNotice run={run} />
       {!inspect && <p className="small muted">{L.rows.readOnly}</p>}

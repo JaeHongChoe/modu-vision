@@ -28,7 +28,8 @@ class Extensible(BaseModel):
 
 
 FailureCode = Literal["gpu_unavailable", "out_of_memory", "disk_full", "worker_stopped", "server_restarted",
-                      "pretrained_missing", "data_changed", "setup_missing", "synthesis_empty", "synthesis_no_donor", "unknown"]
+                      "pretrained_missing", "data_changed", "setup_missing", "synthesis_empty", "synthesis_no_donor",
+                      "nothing_learned", "unknown"]
 RunKind = Literal["quick", "advanced", "automatic", "search", "unrecorded"]
 
 
@@ -353,7 +354,20 @@ class DesignationBlocker(BaseModel):
     howToRegister: str
 
 
+class TrainingFromNothing(BaseModel):
+    """A classification training that starts without a pretrained file and without an earlier model."""
+    reason: Literal["file_missing", "environment_missing", "disabled", "server_disabled"]
+    model: str
+    """The model whose pretrained file would change this for the project."""
+    photos: int
+    batchSize: int
+    rounds: int
+    steps: int
+    minimumSteps: int
+
+
 class TrainingPreflightResponse(BaseModel):
+    fromNothing: TrainingFromNothing | None = None
     designationBlocker: DesignationBlocker | None = None
     largePhotos: LargePhotoEstimate | None = None
     initializationWarning: str | None = None
@@ -378,6 +392,9 @@ class TrainingEstimateResponse(Extensible):
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     trainingDevice: TrainingDeviceState | None = None
+    fromNothing: TrainingFromNothing | None = None
+    singleReason: Literal["from_nothing", "others_from_nothing"] | None = None
+    """Why an automatic training of this classification trains one model at every strength."""
     estimatedSeconds: float | None
     basis: dict | None
     measuredTimes: dict[str, ModelTiming] | None = None
@@ -561,6 +578,8 @@ class OperatingEvidence(BaseModel):
     modelId: str
     status: Literal["no_evidence", "held", "open", "manager_release", "unverified_pass"]
     reason: str | None
+    remedy: Literal["fast_classifier"] | None = None
+    """What would open the pass of a model that never derives a cutoff; null where no other training would."""
     missRateTarget: float
     independentDefects: int | None = None
     independentMisses: int | None = None
@@ -702,7 +721,16 @@ class LicenceResponse(BaseModel):
     source: str | None
 
 
+class ScratchChoice(BaseModel):
+    """The length a classification training gets when it starts from nothing, and what a shorter one is measured by."""
+    photos: int
+    rounds: int
+    batchSize: int
+    minimumSteps: int
+
+
 class CatalogueModel(Extensible):
+    fromNothing: ScratchChoice | None = None
     parameterScope: Literal["training", "recipe"] | None = None
     exclusiveMinimums: list[str] | None = None
     parameterLengths: dict[str, int] | None = None
@@ -728,6 +756,8 @@ class CatalogueResponse(BaseModel):
     task: str
     default: str
     models: list[CatalogueModel]
+    # Why 후보 시험 with the server's own choice of candidates is refused here, and what to do.
+    searchRefusal: str | None = None
 
 
 class ActivatedModel(BaseModel):
@@ -812,6 +842,10 @@ class ModelResponse(BaseModel):
     splitCounts: dict[str, int] | None
     searchId: str | None
     validationOnly: bool
+    # Recorded misses that had left the project when this model was trained. Its first result does not contain them;
+    # comparisons and re-evaluations do. None: not counted at that time.
+    learningCheckFailed: bool = False
+    recordedMissesLeftOut: int | None = None
     metrics: dict[str, ModelMetric | None]
     speed: str | None
     createdAt: float
@@ -858,6 +892,10 @@ class ComparedModel(ModelMetric):
     modelId: str
     defects: int | None = None
     """Defect photos according to this classifier's frozen labels, which may differ across models."""
+    goods: int | None = None
+    rejectedGoods: int | None = None
+    """Good photos the model answered at least as strictly as its strictest answer to a defect, before any hold."""
+    locationHits: int | None = None
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None
     orientedMetrics: OrientedMetrics | None = None
@@ -906,6 +944,51 @@ def json_response(model, status=200):
 
 
 
+class LabelChangePerson(BaseModel):
+    # Who asked for a confirmed change, otherwise who last saved the photo's label.
+    changedBy: str | None
+    # None: nobody else confirmed the change.
+    confirmedBy: str | None
+    count: int
+
+
+class LabelChanges(BaseModel):
+    """Labels that differ between this evaluation and the one before it, over the photos both used."""
+    since: Literal["training", "evaluation"]
+    sinceEvaluationId: str | None = None
+    compared: int
+    # Of these, photos the previous evaluation did not use: compared with the training record instead.
+    returned: int = 0
+    changed: int
+    # None: this inspection has no good label, so there is no direction to count.
+    toGood: int | None
+    toDefect: int | None
+    # Only the name of the label was changed for the whole project.
+    renamed: int
+    people: list[LabelChangePerson]
+    # Requests on these photos still waiting for another person: evaluated with the original label.
+    openRequests: int
+
+
+class RecordedMissPhoto(BaseModel):
+    id: str
+    name: str
+    # Why the record was used instead of the photo's label: it left the project, has no finished label, or says good
+    # or marks another place without the agreement of two people. None: only the picture itself could not be read.
+    reason: Literal["removed", "unlabelled", "good", "moved"] | None = None
+    unreadable: bool = False
+
+
+class RecordedMisses(BaseModel):
+    """Photos counted as defects because an evaluation recorded that a model would have passed them."""
+    total: int
+    # The picture is gone, or nobody can read what was recorded of it: counted as a miss, not left out.
+    unreadable: int
+    photos: list[RecordedMissPhoto]
+    # Models with a stored result that cannot be interpreted: their misses may be more. Absent on older records.
+    unreadModels: int | None = None
+
+
 class ManifestEvaluation(BaseModel):
     id: str
     modelId: str
@@ -923,3 +1006,6 @@ class ManifestEvaluation(BaseModel):
     partial: bool
     rankingAllowed: bool
     metrics: ComparedModel | None
+    # Absent on records made before the comparison was stored: not recorded, not zero.
+    labelChanges: LabelChanges | None = None
+    recordedMisses: RecordedMisses | None = None

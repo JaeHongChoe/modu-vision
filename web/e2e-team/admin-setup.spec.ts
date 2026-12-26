@@ -1192,7 +1192,7 @@ test('새 계정에 적용할 역할은 동명 프로젝트도 구별하고 변�
     expect(users.find((u) => u.userId === added.id)).toMatchObject({ role, usesDefault: false });
   }
   await expect(page.getByRole('row').filter({ hasText: username })).toBeVisible();
-  await expect(pass).toHaveValue('');
+  await expect.poll(async () => (await pass.inputValue()) === '').toBe(true);
   const receipt = page.locator('.team-user-update').getByRole('status');
   await expect(receipt).toContainText('‘' + username + '’ 추가 시 확인한 권한');
   await expect(receipt).toHaveCSS('white-space', 'pre-line');

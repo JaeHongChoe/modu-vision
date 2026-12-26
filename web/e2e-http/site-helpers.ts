@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
-import { png } from './images';
+import { train } from '../src/messages';
+import { partImage, png } from './images';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
 export const DOCS = resolve(fileURLToPath(new URL('../docs', import.meta.url)));
@@ -25,6 +26,22 @@ export async function switchableRoute(page: Page, url: string) {
   return (handler?: Handler) => {
     current = handler;
   };
+}
+
+/**
+ * 걸어 둔 가로채기를 모두 푼다. 실행 중인 처리기는 끝까지 기다린다.
+ *
+ * page.unrouteAll({ behavior: 'wait' })만 부르면 처리기 둘이 함께 실행 중일 때 하나를 잃는다. Playwright 1.63은 경로
+ * 목록을 먼저 비우고 기다리는데, 먼저 끝난 처리기가 빈 목록을 보고 서버의 가로채기를 없앤다. 그러면 아직 실행 중인
+ * 처리기의 요청은 그대로 서버로 나가고, 그 처리기의 fulfill이 'Route is already handled!'로 실패한다.
+ * 기다리는 동안 어떤 요청과도 맞지 않는 경로를 하나 두어 목록이 비지 않게 한다.
+ */
+export async function unrouteSettled(page: Page) {
+  const none = () => false;
+  const settled = page.unrouteAll({ behavior: 'wait' });
+  await page.route(none, (route) => route.fallback());
+  await settled;
+  await page.unroute(none);
 }
 
 /**
@@ -251,6 +268,27 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
 }
 
 /**
+ * 학습 강도를 고른다. 사전 학습 파일 없이 시작하는 분류 학습은 길이가 하나라 고를 것이 없다 (R161).
+ * 그때는 안내가 있고 강도 칸이 없는 것을 확인하고 false를 돌려준다.
+ */
+export async function pickStrength(page: Page, name: '빠르게' | '보통' | '꼼꼼하게') {
+  await expect(page.locator('.recap')).toBeVisible();
+  if (await page.getByTestId('scratch-note').isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  // 다른 후보만 처음부터 시작하게 되는 서버에서도 모델은 하나다 (R283). 여기서는 문장 하나가 까닭을 말한다.
+  if (await page.getByText(train.onlyDefault.strength).isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  const radio = page.getByRole('radio', { name });
+  if (!(await radio.isVisible())) await page.getByText('학습 방식').click();
+  await radio.check({ force: true });
+  return true;
+}
+
+/**
  * 승인된 사전 학습 파일 없이 검출·분할을 처음부터 학습할 때 시작 전 점검이 요구하는 확인을 체크한다.
  * 그 확인이 없는 화면(분류, 이상 탐지 등)에서는 아무것도 하지 않는다.
  */
@@ -271,6 +309,53 @@ export async function confirmScratchStart(page: Page, waitMs = 15_000) {
   // 고급 화면에서는 일부러 시작할 수 없는 설정과 진행 중인 후보도 검사한다.
   const start = screen.getByRole('button', { name: '학습 시작', exact: true });
   if (!advanced && (await start.count())) await expect(start).toBeEnabled({ timeout: waitMs });
+}
+
+/**
+ * 분류 모델이 사진 한 장을 두고 하는 말을 읽는 시험의 학습 사진. 이 사진으로 학습하면 언제나 같은 모델이 나온다.
+ * 서버는 새로 들어온 사진을 무작위 사진 번호의 순서로 학습·검증·시험에 나눈다. 한 번에 모두 올리면 학습하는 사진이 매번
+ * 달라져 확신도와 합격 기준도 달라지므로, 이름표마다 한 장씩 올려 나누는 순서를 정한다.
+ * 모두 30장이 안 되면(each가 15보다 작으면) 서버는 시험 몫을 두지 않고 검증 사진으로 평가한다.
+ */
+export async function uploadGoodAndBad(id: string, good = '양품', bad = '불량', each = 20) {
+  for (let i = 0; i < each; i++)
+    await upload(
+      id,
+      [false, true].map((defect) => {
+        const n = defect ? each + i : i;
+        return {
+          name: `${n}.png`,
+          path: `${defect ? bad : good}/${n}.png`,
+          buffer: partImage(500 + n, defect),
+        };
+      }),
+    );
+}
+
+/**
+ * 전제 확인: 모델이 이 양품 사진들을 합격 후보로 보는가. 후보가 아니면 재검이 아니라 불합격이거나 확신도가 낮아 재검이므로,
+ * 그 뒤에 읽는 재검 장수와 사유는 시험하려는 것에 대해 아무것도 말하지 않는다.
+ */
+export async function requirePassCandidates(
+  id: string,
+  modelId: string,
+  photos: Record<string, Buffer>,
+  good = '양품',
+) {
+  for (const [what, photo] of Object.entries(photos)) {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(photo)]), 'candidate.png');
+    const response = await fetch(`${backend()}/api/v2/projects/${id}/models/${modelId}/predict`, {
+      method: 'POST',
+      headers: { 'X-Vision-Token': token() },
+      body: form,
+    });
+    const answer = (await response.json()) as Record<string, unknown>;
+    expect(
+      answer,
+      `시험의 전제가 서지 않았습니다: 학습한 모델이 ${what} 사진을 합격 후보로 보지 않습니다 (확신도 ${String(answer.confidence)}).`,
+    ).toMatchObject({ prediction: good, heldModelGood: true });
+  }
 }
 
 /** 학습을 시작하고 끝날 때까지 기다린다. 끝난 모델 id를 돌려준다. */

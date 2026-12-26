@@ -59,6 +59,8 @@ def check_photo_claim(request, state, photo_id):
     actor = getattr(request.state, "team_actor", {}).get("username", "process-token")
     items = {f"photo/{photo_id}", f"proposal/{photo_id}", f"expert/{photo_id}"}
     items.update(review_claims.expert_requests(state, photo_id))
+    from .label_requests import claim_items
+    items.update(claim_items(state, photo_id))
     if any(review_claims.active_claim(state, item).get("owner") not in (None, actor) for item in items):
         raise ApiV2Error(409, "claimed", "다른 사람이 검토 중입니다.")
 
@@ -91,8 +93,9 @@ def enforce(request: Request):
     if project and route_name != "project_start_check":
         # The records are compared with the inspections first, here on a worker thread and never in the route, which
         # may run on the event loop. ``_project`` refuses the request when the comparison is not finished.
-        from . import carried
-        if carried.compare(project):
+        from . import carried, designation
+        repaired = designation.repair_once(project)
+        if carried.compare(project) or repaired:
             with connection(project) as db:
                 state, _ = metadata(db)
     if route_name in CREATING_ROUTES and not may_create_project(request, actor):
@@ -638,6 +641,12 @@ ROUTES = {
     "append_pretrained_upload": "admin", "complete_pretrained_upload": "admin",
     "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
     "server_backups": "admin", "admin_summary": "admin",
+    "server_certificate": "admin",
+    "copy_reports": "admin",
+    "backup_controls": "admin", "start_backup": "admin", "set_backup_keep": "admin",
+    "start_backup_drill": "admin", "cancel_backup_drill": "admin",
+    "copy_retention": "admin", "set_copy_retention": "admin",
+    "server_upgrade_readiness": "admin", "check_upgrade_readiness": "admin",
     "server_original_transfers": "admin",
     "member_allowances": "read",
     "server_queue": "admin",
@@ -672,6 +681,7 @@ ROUTES = {
     "import_csv": "manage",
     "import_labels": "label",
     "import_labels_folder": "label",
+    "label_import_folders": "label",
     "import_photos": "label",
     "import_staged_labels": "label",
     "patch_photo": "label",

@@ -67,6 +67,36 @@ def test_result_and_line_item_are_both_enforced():
     assert released["verdict"] == "재검" and released["reasons"] == ["pass_candidate_held"]
 
 
+@pytest.mark.parametrize("reason", ["model_not_ready", "training_history_unavailable"])
+def test_a_model_that_is_not_ready_passes_nothing(reason):
+    """R379, row 22, and R384: the third list that has to know a reason with which no photo was judged."""
+    for verdict in ("OK", "REVIEW"):
+        assert pass_invariant.decide("classification", verdict=verdict, reason=reason, authority=None) == (
+            "REVIEW", reason, False)
+    item = dict(verdict="합격", reasons=[reason])
+    assert pass_invariant.enforce_line(item, "classification") == dict(verdict="재검", reasons=[reason])
+
+
+def test_a_photo_of_a_model_that_is_not_ready_was_judged_in_no_list():
+    """R385, row 31: the reason alone says it, without the flag an ordinary record carries beside it."""
+    import json
+    import sqlite3
+
+    from backend.api.v2 import inspection, inspection_counts, training_options
+
+    def places(reason):
+        result = dict(verdict="OK", prediction="OK", confidence=.97, reason=reason)
+        with sqlite3.connect(":memory:") as db:
+            db.executescript("create table photos(id,decision,result); create table evidence(pid,details);")
+            db.execute("insert into photos values(1,null,?)", (json.dumps(result),))
+            inspection_counts._create_status_view(db)
+            shown = db.execute("select json_extract(bucket,'$'), pending from status_values").fetchone()
+        return inspection.failed(result), shown, training_options._scorable("classification", result)
+
+    assert places("model_not_ready") == (True, ("REVIEW", 1), False)
+    assert places(None) == (False, ("OK", 0), True)
+
+
 @pytest.mark.parametrize("task", ["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"])
 @pytest.mark.parametrize("model", [None, "resnet50", "patch_resnet", "oriented_yolox_tiny"])
 def test_no_type_and_no_model_has_an_exception(task, model):
@@ -303,10 +333,19 @@ def test_scratch_detection_training_asks_for_confirmation_and_names_the_way_out(
     if blocker is None:      # an approved file is registered on this machine: nothing to confirm
         pytest.skip("an approved pretrained file is registered here")
     assert blocker["code"] == "pretrained_required" and "등록" in blocker["howToRegister"]
+    assert "불량을 거의 찾지 못할 수 있으며" in blocker["message"]      # the rule, and the measured fact beside it
     refused = api.post(base + "/training", json={"speed": "fast"})
     assert refused.status_code in (409, 422)
     if refused.status_code == 409:
         assert refused.json()["code"] == "confirmation_required"
+
+
+def test_only_detection_says_what_was_measured_without_the_file():
+    from backend.api.v2 import routes
+    scratch = dict(initialization="scratch")
+    detection, segmentation = (routes._designation_blocker(scratch, task)["message"] for task in ("detection", "segmentation"))
+    assert detection == f"{segmentation} {routes.DETECTION_FROM_NOTHING}"
+    assert routes._designation_blocker(dict(initialization="pretrained"), "detection") is None
 
 
 # --- F8: a photo that cannot be a part is a suspected capture fault, and never passes -------------------------------

@@ -34,7 +34,7 @@ def test_skip_ignores_existing_and_each_ambiguous_copy_without_inflating_label_c
     assert report["reviewedPhotos"] == 1 and report["emptyLabels"] == ["4.png"]
     assert report["labelsPerClass"] == {"scratch": 1}
     assert report["sourceLabelsPerClass"] == {"scratch": 3}
-    assert not report["canAttach"]
+    assert report["canAttach"], "0.png is in the project without a label: attaching would label it"
     body = dict(options, previewToken=report["previewToken"])
     apply = root + "/label-imports/apply"
     assert api.post(apply, json=dict(body, duplicatePolicy="add")).json()["code"] == "preview_changed"
@@ -85,10 +85,14 @@ def test_attach_matches_pristine_originals_without_new_files_or_replacing_existi
     else:
         assert all([b["cls"] for b in p["boxes"]] == ["scratch"] for p in after)
     assert not upload(api, project, entries, **dict(options, duplicatePolicy="skip")).json()["preview"]["canAttach"]
-    assert upload(api, project, entries, **options).status_code == 409
+    # A second time every photo keeps what it has, and there is nothing left to import.
+    again = upload(api, project, entries, **options).json()["preview"]
+    assert again["attachedPhotos"] == again["newPhotos"] == 0 and len(again["keptConfirmed"]) == 2
+    refused = api.post(root + "/label-imports/apply", json=dict(options, previewToken=again["previewToken"]))
+    assert refused.status_code == 409 and refused.json()["code"] == "duplicates_only"
 
 
-def test_attach_refuses_ambiguous_incomplete_or_changed_originals_atomically(server):  # noqa: F811
+def test_attach_goes_by_the_content_and_refuses_what_changed_since_the_preview(server):  # noqa: F811
     _, api = server
     project = create(api, "이름표 충돌 방지", "detection")
     root = f"/api/v2/projects/{project}"
@@ -96,13 +100,15 @@ def test_attach_refuses_ambiguous_incomplete_or_changed_originals_atomically(ser
     a, b = originals(api, root, photos)
     options = dict(format="coco", reviewed=False, duplicatePolicy="attach")
     meta = ("labels.json", coco(["a.png", "b.png"]))
-    for entries in [
-        [*photos, ("labels.json", coco(["a.png"]))],
-        [("a.png", png(dot=1)), ("b.png", png()), meta],
-        [("a.png", png()), ("b.png", png()), meta],
-        [("a.png", png()), ("b.png", png(dot=2)), meta],
+    # (photos with labels for the ones that are there, new photos, photos left out): never by the name alone.
+    for entries, counts in [
+        ([*photos, ("labels.json", coco(["a.png"]))], (1, 0, 0)),
+        ([("a.png", png(dot=1)), ("b.png", png()), meta], (2, 0, 0)),
+        ([("a.png", png()), ("b.png", png()), meta], (1, 0, 1)),
+        ([("a.png", png()), ("b.png", png(dot=2)), meta], (1, 1, 0)),
     ]:
-        assert upload(api, project, entries, **options).status_code == 409
+        report = upload(api, project, entries, **options).json()["preview"]
+        assert (report["attachedPhotos"], report["newPhotos"], len(report["repeatedPhotos"])) == counts
     report = upload(api, project, [*photos, meta], **options).json()["preview"]
     changed = api.put(root + "/photos/" + b["id"] + "/annotation", json=dict(revision=0, boxes=[], reviewed=True))
     assert changed.status_code == 200, changed.text
@@ -115,10 +121,9 @@ def test_attach_refuses_ambiguous_incomplete_or_changed_originals_atomically(ser
 
 
 def test_attachment_respects_ownership_claims_pending_proposals_holdouts_and_bytes(tmp_path):
-    from pathlib import PurePosixPath
     from types import SimpleNamespace
 
-    from backend.api.v2 import label_exchange, review_claims, store
+    from backend.api.v2 import label_pairing, review_claims, store
 
     project = dict(project_dir=str(tmp_path), task="detection")
     store.init_project(project)
@@ -128,22 +133,20 @@ def test_attachment_respects_ownership_claims_pending_proposals_holdouts_and_byt
     actor = dict(username="작업자", id="u", administrator=False)
     request = SimpleNamespace(state=SimpleNamespace(team_actor=actor))
     photo = dict(file="a.png", name="a.png", sha256=digest, addedById="u", width=64, height=64, revision=0, reviewed=False)
-    path = PurePosixPath("a.png")
 
-    def targets(record=photo, **extra):
+    def refusal(record=photo, **extra):
         state = dict(projectRoles={"u": "labeller"}, photos={"p": record}, **extra)
-        return label_exchange.attachment_targets(request, project, state, {path: (64, 64)}, {path: digest}, {path: []},
-                                                 {digest: 1}, {digest: 1}, lambda: None)
+        return label_pairing.refusal(request, project, state, "p")
 
-    assert targets() == {path: "p"}
-    assert not targets(dict(photo, addedById="v"))
-    assert not targets(dict(photo, smartProposal={"id": "draft"}))
-    assert not targets(dict(photo, split="test"))
-    assert not targets(dict(photo, pendingLabel="scratch"))
-    assert not targets(expertFlags={"p": {}})
-    assert not targets(fieldHoldout={digest: {}})
+    assert refusal() is None
+    # A photo of the test part can get its label, as by hand: the part stays.
+    assert refusal(dict(photo, split="test")) is None
+    assert refusal(dict(photo, addedById="v")) == "not_yours"
+    assert refusal(dict(photo, smartProposal={"id": "draft"})) == "proposal"
+    assert refusal(expertFlags={"p": {}}) == "expert"
+    assert refusal(fieldHoldout={digest: {}}) == "holdout"
     claim = dict(owner="동료", at=review_claims.utc_now().isoformat())
-    assert not targets(reviewClaims={"photo/p": claim})
-    assert not targets(reviewClaims={"proposal/p": claim})
+    assert refusal(reviewClaims={"photo/p": claim}) == "claimed"
+    assert refusal(reviewClaims={"proposal/p": claim}) == "claimed"
     original.write_bytes(png(dot=42))
-    assert not targets()
+    assert refusal() == "unreadable"

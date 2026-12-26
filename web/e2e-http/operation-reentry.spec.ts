@@ -3,7 +3,15 @@ import { execFile } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { partImage } from './images';
-import { api, call, switchableRoute, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  switchableRoute,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확인 조건을 표시한다', async ({ page }) => {
   test.setTimeout(300_000);
@@ -13,18 +21,13 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
     normalLabel: '양품',
   });
   const path = '/projects/' + id;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   const designate = async (model: string) =>
     api(path + '/models/' + model + '/active', { reason: '재지정 후 자동 합격 보류 확인' }, 'PUT');
   const first = await trainFast(id);
   await designate(first);
+  // 다시 지정한 뒤 이 모델로 검사하는 사진이 합격 후보여야 자동 합격 없이 재검으로 간다.
+  await requirePassCandidates(id, first, { 재지정: partImage(700, false) });
   const last = await trainFast(id);
   expect(last).not.toEqual(first);
   await designate(last);

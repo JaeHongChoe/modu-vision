@@ -12,6 +12,7 @@ type Photo = {
   id: string;
   name: string;
   revision: number;
+  reviewed: boolean;
   boxes: { id: string; cls: string; rotated?: { angle: number; direction?: boolean | null } }[];
 };
 
@@ -87,7 +88,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect(box).toHaveAttribute('data-angle', '30');
 
   // 키보드: 마침표 1°, Shift+마침표 15°
-  await box.focus();
+  await box.click();
   await page.keyboard.press('.');
   await expect.poll(async () => (await list())[0]?.boxes[0]?.rotated?.angle).toBe(31);
   await page.keyboard.press('Shift+.');
@@ -142,6 +143,10 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await expect.poll(async () => (await list())[0]?.boxes[0]?.rotated?.direction).toBe(false);
   await expect(page.locator('.head-arrow.back').first()).toBeVisible();
   await shot(page, 'oriented-2-direction');
+  // 그린 것만으로는 확인되지 않는다. C로 확인해야 이 사진도 학습에 쓰인다.
+  expect((await list())[0]!.reviewed).toBe(false);
+  await page.keyboard.press('c');
+  await expect.poll(async () => (await list())[0]!.reviewed).toBe(true);
 
   // 내보내기: 서버의 DOTA·YOLO OBB zip을 내려받고 안을 본다
   await openTool(page, '이름표 내보내기');

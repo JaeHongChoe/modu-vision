@@ -253,6 +253,76 @@ def test_a_return_waits_for_an_inspection_that_does_not_open(plant, told, by_han
     by_hand.gate.open = True
 
 
+@pytest.mark.parametrize("lost", (False, True), ids=("the inspection alone", "the project file as well"))
+@pytest.mark.parametrize("live", (True, False), ids=("a live inspection", "an inspection the stop left unfinished"))
+def test_an_inspection_whose_file_opens_again_after_a_start_goes_on(plant, monkeypatch, live, lost):  # noqa: F811
+    """R218: nobody does anything for it. ``lost``: the project file says no more than which project it is for some rounds,
+    when the inspection is back: the inspection waits for that too, and is not closed as failed."""
+    odd, client, backs, judged, stopped, stored = plant.odd, plant.client, [], [], [], []
+    names = ("one.png", "two.png", "three.png")
+
+    def answer_of(name):
+        judged.append(name)
+        if name == names[1] and not stopped:   # the service stops while the model looks at the second photo
+            stopped.append(plant.app.state.core.state.inspection_shutdown.wait(30))
+        return dict(prediction="OK", confidence=.99, verdict="REVIEW", heldModelGood=True)
+
+    def records():
+        with decision_records.connection(store.v2_dir(odd.project)) as db:
+            return db.execute("select id from mes.decisions where id like ? order by id", (name + "-%",)).fetchall()
+
+    if live:
+        run = odd.watch
+    else:
+        stand_in(monkeypatch, answer_of)
+        sent = client.post(odd.base + "/models/model/inspections/upload",
+                           files=[("files", (one, shade(100 + 10 * at), "image/png")) for at, one in enumerate(names)])
+        run = odd.base + "/inspections/" + sent.raise_for_status().json()["id"]
+        until(lambda: judged == [*names[:2]], 30)
+    name, manifest = run_id(run), odd.settings.parent.parent / "project.json"
+    file = inspection.home(odd.project) / name / "run.sqlite"
+
+    def results():
+        with closing(sqlite3.connect(file)) as db:
+            return [row[0] for row in db.execute("select result from photos order by id")]
+
+    def between():
+        stored.extend(results())
+        backs.append(a_folder(file))
+
+    plant.restarted(between)
+    kept = manifest.read_bytes()
+    try:
+        until(lambda: name in unstarted.unreadable_inspections(odd.project), 60)
+        shown = plant.stopped(odd, unstarted.INSPECTIONS)[0]
+        assert shown["inspections"] == [name] and client.get(run).status_code == 503
+        if live:   # it comes while the file cannot be read
+            (plant.place / "cam1" / "meanwhile.png").write_bytes(shade(90))
+        # What the model says of a photo after the stop began is not kept: that photo is still to be judged.
+        assert live or stopped == [True] and judged == [*names[:2]] and [one is None for one in stored] == [False, True, True]
+        assert inspection.ledger().get(name).state == "running"
+        if lost:
+            manifest.write_text(json.dumps({key: json.loads(kept)[key] for key in ("id", "task")}), encoding="utf-8")
+    finally:
+        backs[0]()
+    if lost:
+        time.sleep(3)   # some rounds
+        saw = dict(unreadable=list(unstarted.unreadable_inspections(odd.project)), state=inspection.ledger().get(name).state)
+        manifest.write_bytes(kept)
+        assert saw == dict(unreadable=[name], state="running")
+    until(lambda: name not in unstarted.unreadable_inspections(odd.project), 60)
+    # A list of the inspections would start the worker by itself: none is asked for before this inspection went on.
+    until(lambda: len(results()) == (2 if live else 3) and None not in results(), 30)
+    assert results()[0] == stored[0]   # judged before the stop, and not again
+    if live:
+        plant.sees(odd, "later")
+        assert client.get(run).json().get("stopReason") is None and len(records()) == 3
+    else:
+        until(lambda: inspection.ledger().get(name).state == "completed", 30)
+        assert judged == [*names[:2], *names[1:]] and len(records()) == 3 and client.get(run).json()["processed"] == 3
+    assert stopped_now(plant, odd) is None
+
+
 @pytest.mark.parametrize("words, waits", (
     ("database is locked", True), ("database table is busy", True), ("database or disk is full", True),
     ("unable to open database file", False), ("disk I/O error", False), ("attempt to write a readonly database", False)))
@@ -269,7 +339,10 @@ def ledger_of(part):
 
 
 def damaged_ledger(part):
-    """Its pages are other bytes. The heading stays, so that it opens."""
+    """Its pages are other bytes. The heading stays, so that it opens.
+    It is given back in the same file, which is never empty meanwhile. A running server that opens an empty one finds a valid
+    ledger without tables, lays them out, and may start the project without the list of its copied files. And a live
+    inspection keeps the file open: after a rename it would still read the damaged one, and stop at its next photo."""
     file = ledger_of(part)
     with closing(sqlite3.connect(file)) as db:
         db.execute("pragma wal_checkpoint(truncate)")
@@ -281,7 +354,9 @@ def damaged_ledger(part):
     def back():
         for more in file.parent.glob(file.name + "-*"):
             more.unlink()
-        file.write_bytes(kept)
+        with file.open("r+b") as out:
+            out.write(kept)
+            out.truncate()
     return back
 
 
@@ -624,3 +699,29 @@ def test_an_inspection_that_does_not_open_keeps_no_list_from_anybody(plant, memb
 def spec_of(project, run):
     with inspection.connection(inspection.home(project) / run_id(run)) as db:
         return db.execute("select spec from run").fetchone()[0]
+
+
+def test_a_fault_in_status_is_an_unknown_summary_and_never_a_restore(plant, monkeypatch, caplog):
+    odd, status = plant.odd, inspection.status
+    name = run_id(odd.run)
+
+    def broken(root, *args, **kwargs):
+        if root.name == name:
+            raise TypeError("summary arithmetic")
+        return status(root, *args, **kwargs)
+
+    monkeypatch.setattr(inspection, "status", broken)
+    caplog.clear()
+    for _ in range(2):
+        page = plant.client.get("/api/v2/home").raise_for_status().json()
+        assert not unstarted.unreadable_inspections(odd.project)
+        assert {i["name"] for i in page["items"]} == {"Other"}
+        assert [i["reason"] for i in page["stoppedProjects"]] == [unstarted.SUMMARY]
+    assert len([r for r in caplog.records if name in r.getMessage() and r.exc_info]) == 1
+
+    clock = unstarted.time.monotonic() + 1
+    monkeypatch.setattr(unstarted, "time", SimpleNamespace(monotonic=lambda: clock))
+    for count in [2, 2, 3]:
+        clock += unstarted.SAY_AGAIN_SECONDS
+        assert not unstarted.inspection_unreadable(odd.project, name, TypeError("summary arithmetic"))
+        assert len([r for r in caplog.records if name in r.getMessage() and r.exc_info]) == count
