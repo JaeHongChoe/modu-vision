@@ -23,7 +23,11 @@ export function UpgradeNotices({
   const api = useApi();
   const canAcknowledge = project.access?.actions.includes('manage') ?? true;
   const acknowledge = useMutation({
-    mutationFn: () => api.acknowledgeUpgradeNotices(project.id),
+    mutationFn: (items: NonNullable<OperationsStatus['unreadNotices']>['items']) =>
+      api.acknowledgeUpgradeNotices(
+        project.id,
+        items.map(({ channel, deliveryId, foundAt }) => ({ channel, deliveryId, foundAt })),
+      ),
     onSettled: () => onChanged(),
   });
   const withdrawal = status?.exceptionWithdrawal;
@@ -99,7 +103,11 @@ export function UpgradeNotices({
       )}
       <div className="row">
         {canAcknowledge ? (
-          <Button size="sm" disabled={acknowledge.isPending} onClick={() => acknowledge.mutate()}>
+          <Button
+            size="sm"
+            disabled={acknowledge.isPending}
+            onClick={() => acknowledge.mutate(unread?.items ?? [])}
+          >
             {M.upgradeNotices.acknowledge}
           </Button>
         ) : (

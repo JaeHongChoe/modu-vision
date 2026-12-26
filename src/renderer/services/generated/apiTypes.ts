@@ -4455,6 +4455,16 @@ export type ShapeConverterRequest = {
   device?: string;
 };
 
+export type ShownNotice = {
+  deliveryId: number;
+  channel: "webhook" | "mail";
+  foundAt: string;
+};
+
+export type ShownNotices = {
+  items: Array<ShownNotice>;
+};
+
 export type SimilarRequest = {
   photoId: string;
   box?: [number, number, number, number] | null;
@@ -5318,6 +5328,7 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/ocr/region-draft": RegionDraftUpdate;
   "POST /api/v2/projects/{project_id}/operations-status/pass-copies/acknowledge": PassCopyAcknowledgement;
   "PUT /api/v2/projects/{project_id}/operations-status/pass-criterion": ReviewedCriterionChange;
+  "POST /api/v2/projects/{project_id}/operations-status/upgrade-notices/acknowledge": ShownNotices;
   "PUT /api/v2/projects/{project_id}/pass-criterion": PassCriterionChange;
   "POST /api/v2/projects/{project_id}/photo-organize/apply": PhotoInfoChange;
   "POST /api/v2/projects/{project_id}/photo-organize/assign": PhotoAssign;

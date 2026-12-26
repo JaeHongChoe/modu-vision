@@ -1341,8 +1341,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       http.get<PassCopyIssues | null>(
         `/projects/${projectId}/operations-status/pass-copies?offset=${offset}`,
       ),
-    async acknowledgeUpgradeNotices(projectId) {
-      await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`);
+    async acknowledgeUpgradeNotices(projectId, items) {
+      await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`, {
+        items,
+      });
     },
     async changePassCriterion(projectId, input, approvalRevision) {
       await http.json(`/projects/${projectId}/operations-status/pass-criterion`, {

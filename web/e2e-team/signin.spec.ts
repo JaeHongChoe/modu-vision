@@ -1009,3 +1009,42 @@ test('150% 배율(911x512)에서도 사용자 줄의 단추와 입력란이 옆�
     );
   }
 });
+
+test('사진 전송을 예약한 뒤 다른 계정으로 바뀌면 사진을 보내지 않는다', async ({
+  page,
+  browser,
+}) => {
+  const { context, people, project } = await prepare(browser, ['manager']);
+  try {
+    await page.goto('/');
+    await signIn(page, people[0]!);
+    await expect(today(page)).toBeVisible();
+    await page.goto(`/p/${project.id}/data`);
+    const uploads = requests(page);
+    let reserved = false;
+    await page.route('**/imports/reserve', async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await page.context().clearCookies();
+      const login = await page.request.post('/api/session/login', {
+        data: ADMIN,
+        headers: { Origin: new URL(page.url()).origin },
+      });
+      expect(login.status()).toBe(200);
+      reserved = true;
+      await route.fulfill({ response });
+    });
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: '사진 선택', exact: true }).first().click();
+    await (await chooser).setFiles({
+      name: 'part.png',
+      mimeType: 'image/png',
+      buffer: png(100, () => [120, 130, 140], 100),
+    });
+    await expect.poll(() => reserved).toBe(true);
+    await expect(today(page)).toBeVisible();
+    expect(uploads).not.toContain(`/api/v2/projects/${project.id}/imports`);
+  } finally {
+    await context.close();
+  }
+});

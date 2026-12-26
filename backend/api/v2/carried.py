@@ -644,10 +644,11 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
 def _counts(db, item, state):
     """Does the ledger let stand what people decided on this photo (``decision_records.unsupported``)? A good of one where
     it does not ends nobody's reject (J4-1). A reject counts whatever became of its record."""
-    row = None if item["reject"] else db.execute(
-        "select body from mes.decisions where id=?", (f"{item['run']}-{item['pid']}",)).fetchone()
-    if row is None:
+    if item["reject"]:
         return True
+    row = db.execute("select body from mes.decisions where id=?", (f"{item['run']}-{item['pid']}",)).fetchone()
+    if row is None:
+        return False   # an index entry alone cannot end an earlier reject of the same name
     record = record_recovery.readable(row[0])
     return record is not None and not decision_records.unsupported(record, state or {})
 
@@ -782,7 +783,12 @@ def keep_line_word(db, item, out, acted):
     word = line_word(item, out)
     known = db.execute("select 1 from mes.line_words where id=?", (item["decisionId"],)).fetchone()
     if not known and word is not None:
-        line_pixels(db, item, kept_picture(db, item.get("photoHash")))
+        try:
+            picture = kept_picture(db, item.get("photoHash"))
+        except TimeoutError as exc:
+            raise ApiV2Error(503, "storage_unavailable",
+                             "보관한 라인 사진을 제때 읽지 못했습니다. 잠시 뒤 다시 시도하십시오.") from exc
+        line_pixels(db, item, picture)
     record_recovery.answered(db, item, out)
     before = db.execute("select pixels,word,seq from mes.line_words where id=?", (item["decisionId"],)).fetchone()
     if (word is None and record_recovery.DAMAGED in (item.get("initialReasons") or []) and not out["standing"]["human"]):
@@ -1231,6 +1237,10 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
     row = db.execute("select source_run,source_pid,pixels,decision,state from mes.line_copies where id=?",
                      (identifier,)).fetchone()
     marker = item.get("sourceDecisionChanged") or {}
+    # A damaged later entry can hide the return from the folded history. Keep the return in the index:
+    # waiting() still asks LINE_WAITS whether somebody has to act.
+    if state == DECIDED and marker:
+        state = SETTLED
     if state is None or (row is None and state in (CARRIED, DECIDED)):
         db.execute("delete from mes.line_copies where id=?", (identifier,))
     elif row is None:
@@ -2866,7 +2876,8 @@ def waiting(project):
 
     waits = f"""from mes.line_copies c left join mes.decisions d on d.id=c.id
                 where c.state=? and case when json_valid(d.body) then json_extract(d.body,'$.verdict') end is not '불합격'
-                or c.state=? and case when json_valid(d.body) then {LINE_WAITS} end"""
+                or (c.state=? or (c.state='{DECIDED}' and c.reason is not null))
+                   and case when json_valid(d.body) then {LINE_WAITS} end"""
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return None, None

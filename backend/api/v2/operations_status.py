@@ -709,7 +709,8 @@ UPGRADE_NOTICES = ("exceptionWithdrawal", "missTargetReset", "minimumReset")
 
 
 @router.post("/operations-status/upgrade-notices/acknowledge", openapi_extra=policy("direct"))
-def acknowledge_upgrade_notices(project_id: str, request: Request) -> UpgradeNoticesAcknowledged:
+def acknowledge_upgrade_notices(project_id: str, request: Request,
+                                body: unread_notices.ShownNotices | None = None) -> UpgradeNoticesAcknowledged:
     """A manager or administrator has read what an upgrade turned off or reset (releases withdrawn, a looser miss-rate
     target or a lower stored-evaluation minimum put back) and which notices could not be read (``unread_notices``). Until then the notices stay, whichever model is operating."""
     from . import access
@@ -723,7 +724,7 @@ def acknowledge_upgrade_notices(project_id: str, request: Request) -> UpgradeNot
         if (directory / decision_records.FILE).is_file():
             with decision_records.connection(directory) as db:
                 db.execute("begin immediate")
-                seen += ["unreadNotices"] if unread_notices.confirm(db) else []
+                seen += ["unreadNotices"] if body and unread_notices.confirm(db, body) else []
         if seen:
             access.audit(state, request, "upgrade_notices_acknowledged", notices=seen)
     return UpgradeNoticesAcknowledged(acknowledged=len(seen))

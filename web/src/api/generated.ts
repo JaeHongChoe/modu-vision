@@ -4765,6 +4765,16 @@ export type SettlementState = {
   last?: LastSettlement | null;
 };
 
+export type ShownNotice = {
+  deliveryId: number;
+  channel: "webhook" | "mail";
+  foundAt: string;
+};
+
+export type ShownNotices = {
+  items: Array<ShownNotice>;
+};
+
 export type SimilarRequest = {
   photoId: string;
   box?: [number, number, number, number] | null;
@@ -7588,6 +7598,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
+    body?: ShownNotices | null;
     responses: {
       "200": UpgradeNoticesAcknowledged;
       "422": HTTPValidationError;

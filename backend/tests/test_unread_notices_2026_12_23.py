@@ -193,7 +193,8 @@ def test_a_damaged_notice_whose_record_cannot_be_read_either_is_named_until_it_i
     assert named["count"] == 1 and named["items"][0].items() >= dict(
         deliveryId=first, channel="webhook", decisionId=key(case.run), type=None).items()
     assert (first, "notice_unreadable") in {(oid, error) for oid, _, _, error, _ in case.receiver.attempts()}
-    done = case.api.post(case.base + "/operations-status/upgrade-notices/acknowledge").raise_for_status().json()
+    done = case.api.post(case.base + "/operations-status/upgrade-notices/acknowledge",
+                         json=dict(items=named["items"])).raise_for_status().json()
     assert done == dict(acknowledged=1) and overview(case) is None and kept(case.receiver.directory, first) == raw
 
 
@@ -296,14 +297,16 @@ def test_only_the_notices_on_the_page_are_confirmed(reviewers):
                        [(n, f"2026-01-01T00:00:{n:02d}Z") for n in range(21)])
     page = api.get(path).raise_for_status().json()["unreadNotices"]
     assert page["count"] == 21 and len(page["items"]) == 20
-    shown = [dict(channel=item["channel"], deliveryId=item["deliveryId"]) for item in page["items"]]
+    shown = [dict(channel=item["channel"], deliveryId=item["deliveryId"], foundAt=item["foundAt"]) for item in page["items"]]
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("insert into mes.unread_notices(channel,id,at,owed) values('webhook',?,'2026-01-02T00:00:00Z',1)",
                    (shown[0]["deliveryId"],))
+        db.execute("update mes.unread_notices set at='2026-01-03T00:00:00Z' where channel='mail' and id=?",
+                   (shown[1]["deliveryId"],))
     ack = path + "/upgrade-notices/acknowledge"
     assert api.post(ack, json=dict(items=shown)).raise_for_status().json() == {"acknowledged": 1}
     remaining = api.get(path).raise_for_status().json()["unreadNotices"]
-    assert remaining and remaining["count"] == 2
+    assert remaining and remaining["count"] == 3
     assert {item["channel"] for item in remaining["items"]} == {"mail", "webhook"}
     assert api.post(ack, json=dict(items=shown)).raise_for_status().json() == {"acknowledged": 0}
     assert api.post(ack).raise_for_status().json() == {"acknowledged": 0}

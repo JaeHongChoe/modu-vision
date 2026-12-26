@@ -14,7 +14,7 @@ from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import ledger, run_id
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import PASS, agreed, views, write
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
-from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, percent
+from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_record_recovery_2026_12_23 import answer, book, key, stored
@@ -55,7 +55,6 @@ def test_assignment_recount_on_a_change_of_settings(plant):
     check(result == 200, result)
 
 
-@finding("J5-2, R105: 원장에 없는 후속 판정이 같은 이름의 불합격을 끝냅니다")
 def test_a_later_record_missing_from_the_ledger(reviewers):
     api, other, base, project = reviewers
     first, _ = inspect(api, base, ("part.png", 90))
@@ -75,14 +74,15 @@ def test_a_later_record_missing_from_the_ledger(reviewers):
     check(seen == "reject", seen)
 
 
-@finding("J5-3, R106: 일부 이력용 표시가 원장에 있으면 파이썬과 SQL이 다르게 읽습니다")
 def test_a_full_record_with_a_summary_flag(plant):
     percent(plant.manager, plant.base, 0)
     run = inspected(plant, ("first", "OK"))
     row = stored(plant.project, key(run))
     row["overrideHistory"][0]["revision"] = 2
     assert not history_entries.legible(row)
+    assert history_entries.legible(dict(row, **{history_entries.LAST_ONLY: True}))
     row["lastEntryOnly"] = True
+    assert not history_entries.legible(row)
     write(plant.project, run, row)
     seen = views(plant, run)
     check(seen[0] == seen[1] and seen[3:5] == ("재검", "REVIEW"), seen)
@@ -240,7 +240,6 @@ def test_older_line_undo_as_a_disagreement():
     assert history_entries.of_line(entry, 2)
 
 
-@finding("J5-2, R105: 원장 행이 사라진 뒤 같은 이름의 후속 검사에 합격이 남습니다")
 def test_same_name_after_an_earlier_good_is_held(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
     from backend.tests.test_unreadable_evidence_2026_12_23 import words

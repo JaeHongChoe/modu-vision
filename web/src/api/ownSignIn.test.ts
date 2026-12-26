@@ -92,3 +92,33 @@ describe('이 문서의 로그인으로만 보낸다', () => {
     expect(sent).toEqual([]);
   });
 });
+
+it('다른 계정으로 바뀌면 다음 사진 묶음을 보내지 않는다', async () => {
+  const m = await load();
+  const { Http } = await import('./http/client');
+  const open = vi.fn();
+  vi.stubGlobal(
+    'XMLHttpRequest',
+    class {
+      upload = {};
+      open = open;
+      setRequestHeader = vi.fn();
+      status = 200;
+      responseText = '{}';
+      getResponseHeader = () => null;
+      onload = () => {};
+      send() {
+        this.onload();
+      }
+    },
+  );
+  m.holdSignIn('one');
+  const http = new Http();
+  const part = () => http.postFormWithProgress('/imports', new FormData(), vi.fn());
+  await part();
+  token('b');
+  who = () => Response.json({ id: 'two' });
+  await expect(part()).rejects.toThrow();
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(other).toHaveBeenCalledExactlyOnceWith(m.OTHER_PERSON);
+});
