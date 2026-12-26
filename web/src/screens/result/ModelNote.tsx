@@ -11,6 +11,11 @@ import { Button, LinkButton } from '../../components/Button';
 import { Fold } from '../../components/Fold';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { DesignateDialog } from '../operation/DesignateDialog';
+import {
+  FilesChangedNotice,
+  OperatingPill,
+  operatingStopped,
+} from '../operation/FilesChangedNotice';
 import { DesignationHistory } from '../operation/DesignationHistory';
 import { useResultModel } from './useResultModel';
 import { ReportButton, useRequestedReport } from './ReportButton';
@@ -85,6 +90,7 @@ export function ModelNote({
   const usedBlocked = pretrainedBlocked || pretrainingBlocks(used);
   const newerBlocked = pretrainingBlocks(newer);
   const inspection = inspectionNotice !== undefined;
+  const stopped = operatingStopped(project);
   if (models.isLoading) return <>{inspectionNotice}</>;
   if (models.isError)
     return (
@@ -144,6 +150,8 @@ export function ModelNote({
     Math.max(
       newer.metrics.test?.missed ?? 0,
       newer.metrics.val?.missed ?? 0,
+      newer.metrics.test?.misclassifiedDefects ?? 0,
+      newer.metrics.val?.misclassifiedDefects ?? 0,
       newer.metrics.test?.missedLocations ?? 0,
       newer.metrics.val?.missedLocations ?? 0,
     ) > 0;
@@ -159,7 +167,7 @@ export function ModelNote({
         <div className={readiness || inspection ? 'small stack' : 'model-note small stack'}>
           {!inspection ? (
             <p role="status">
-              <b>{M.label}</b> {identity} <Pill tone="ok">{M.current}</Pill> {!newer && list}
+              <b>{M.label}</b> {identity} <OperatingPill stopped={stopped} /> {!newer && list}
             </p>
           ) : (
             !newer && list
@@ -239,6 +247,7 @@ export function ModelNote({
   );
   return (
     <>
+      {!record && <FilesChangedNotice project={project} />}
       {readiness ? (
         <div className="model-note stack">
           {newer && canOperate && (
@@ -328,7 +337,7 @@ export function ModelNote({
             ) : inspectionState === 'blocked' ? (
               <Pill tone="warn">{I.gateBlockedTag}</Pill>
             ) : activeId ? (
-              <Pill tone="ok">{M.current}</Pill>
+              <OperatingPill stopped={stopped} />
             ) : (
               <Pill tone="warn">{M.none}</Pill>
             )}

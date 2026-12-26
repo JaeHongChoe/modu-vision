@@ -219,18 +219,32 @@ test('저장한 마스크도 되돌리기로 서버에서 이전 상태로 돌�
   const id = await segmentation('저장 되돌리기');
   await page.goto(`/p/${id}/data`);
   await expect(mask(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+  const examples = page.locator('.draft-examples');
+  await expect(examples).toContainText('지금은 0장입니다.');
   await paint(page, [0.2, 0.3], [0.6, 0.5]);
+  await expect(examples).toContainText('지금은 0장입니다.');
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText(/저장 전/)).toHaveCount(0);
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses ?? []).toEqual(['긁힘']);
+  // 저장만으로는 확인한 사진이 되지 않는다. 확인하면 다음 사진이 열리므로 돌아온다.
+  await expect(examples).toContainText('지금은 0장입니다.');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.getByRole('button', { name: '사진 확인 완료', exact: true }).click();
+  await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
+  await page.keyboard.press('[');
+  await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
+  await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+  await expect(examples).toContainText('지금은 1장입니다.');
   // 저장한 뒤에도 되돌릴 수 있다 (서버의 마스크를 저장 전 상태로 되돌린다)
   await expect(undo(page)).toBeEnabled();
   await expect(undo(page)).toHaveAttribute('title', /1단계 남음/);
   await undo(page).click();
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses ?? []).toEqual([]);
+  await expect(examples).toContainText('지금은 0장입니다.');
   await expect(redo(page)).toBeEnabled();
   await page.keyboard.press('Control+Shift+z');
   await expect.poll(async () => (await photosOf(id))[0]!.maskClasses ?? []).toEqual(['긁힘']);
+  await expect(examples).toContainText('지금은 1장입니다.');
 });
 
 test('박스 편집기: 되돌리기 단추가 남은 단계를 알려 주고, 할 것이 없으면 누를 수 없다', async ({
@@ -242,14 +256,20 @@ test('박스 편집기: 되돌리기 단추가 남은 단계를 알려 주고, �
   await upload(id, [{ name: 'blob.png', buffer: blobPhoto(4).buffer }]);
   await page.goto(`/p/${id}/data`);
   const boxes = page.locator('.stage button.box:not(.proposal)');
+  const examples = page.locator('.draft-examples');
+  await expect(examples).toContainText('지금은 0장입니다.');
   await expect(undo(page)).toBeDisabled();
   await expect(redo(page)).toBeDisabled();
   for (let i = 0; i < 3; i++) {
     await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+    await page.keyboard.press('Enter');
     await expect(boxes).toHaveCount(i + 1);
   }
   await expect(undo(page)).toHaveAttribute('title', /3단계 남음/);
   await expect(page.locator('.save-line')).toContainText('저장됨');
+  await expect(examples).toContainText('지금은 0장입니다.');
+  await page.keyboard.press('c');
+  await expect(examples).toContainText('지금은 1장입니다.');
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeDisabled();
   await page.keyboard.press('Shift+N');
   await expect(page.getByText(/박스가 있는 사진은 불량 없음으로 확인할 수 없습니다/)).toBeVisible();
@@ -267,6 +287,7 @@ test('박스 편집기: 되돌리기 단추가 남은 단계를 알려 주고, �
   await expect(undo(page)).toBeDisabled();
   await expect(page.locator('.save-line')).toContainText('저장됨');
   await expect.poll(async () => (await photosOf(id))[0]!.boxes?.length ?? 0).toBe(0);
+  await expect(examples).toContainText('지금은 0장입니다.');
 
   // O로 박스를 숨겨도 사진 칸 크기가 그대로다 (안내는 사진 위에 겹친다)
   const view = page.locator('.det-main .zs-viewport');
@@ -295,6 +316,10 @@ for (const task of ['detection', 'segmentation'] as const) {
     const current = page.locator('.strip .thumb[aria-current="true"]');
     await expect(current).toContainText('현재');
     await expect(current.locator('.tick,.flag')).toHaveCount(0);
+    // 옆줄의 작은 사진이 먼저 뜬다. 편집 사진에서 실제로 본 면적이 생길 때까지 기다린다.
+    await expect
+      .poll(async () => Number(await page.locator('.zs').getAttribute('data-share-seen')))
+      .toBeGreaterThan(0);
     await page
       .getByRole('button', {
         name: task === 'segmentation' ? '불량 없음으로 저장' : '불량 없음',
@@ -310,7 +335,7 @@ for (const task of ['detection', 'segmentation'] as const) {
   });
 }
 
-test('마스크를 놓자마자 저장해도 마지막 획이 있는 상태로 확인된다', async ({ page }) => {
+test('마스크를 놓자마자 저장해도 마지막 획까지 저장되고, 확인은 C로 한다', async ({ page }) => {
   const id = await segmentation('즉시 저장');
   await page.goto(`/p/${id}/data`);
   const area = mask(page);
@@ -325,11 +350,14 @@ test('마스크를 놓자마자 저장해도 마지막 획이 있는 상태로 �
   await page.mouse.up();
   await page.keyboard.press('Control+s');
   expect((await put).postDataJSON().strokes).toHaveLength(1);
+  await expect.poll(async () => (await photosOf(id))[0]!.maskClasses).toEqual(['긁힘']);
+  await expect(page.locator('.save-line')).toContainText('저장됨');
+  expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
   await expect
     .poll(async () => (await photosOf(id)).find((p) => p.reviewed)?.maskClasses)
     .toEqual(['긁힘']);
-  await expect(page.locator('.save-line')).toContainText('저장됨');
-  await page.keyboard.press(']');
   await expect(page.getByText('2 / 2', { exact: true }).first()).toBeVisible();
   await expect(page.locator('.save-line')).toContainText('칠한 뒤 사진을 넘기거나');
 });
@@ -376,10 +404,14 @@ test('마스크를 그리는 중에는 확인하지 않고 저장을 시작하�
   } finally {
     release();
   }
+  await expect.poll(async () => (await photosOf(id))[0]!.maskClasses).toEqual(['긁힘']);
+  await expect(page.locator('.save-line')).toContainText('저장됨');
+  expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
   await expect
     .poll(async () => (await photosOf(id)).find((p) => p.reviewed)?.maskClasses)
     .toEqual(['긁힘']);
-  await expect(page.locator('.save-line')).toContainText('저장됨');
 });
 
 async function maskInk(page: Page) {
@@ -449,7 +481,12 @@ for (const format of ['마스크 PNG', 'LabelMe JSON']) {
     await page.goto(`/p/${id}/data`);
     await expect(mask(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
     await paint(page, [0.2, 0.3], [0.6, 0.5]);
-    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+    // 확인한 사진만 내려받는다. C로 확인하면 다음 사진이 열리므로 돌아온다.
+    await page.keyboard.press('c');
+    await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
+    await page.keyboard.press('[');
+    await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
     const download = page.getByRole('button', { name: format, exact: true });
     await expect(download).toBeEnabled();
     const photo = (await photosOf(id))[0]!;
@@ -490,6 +527,7 @@ async function openTwoPhotos(page: Page, name: string) {
   );
   await page.goto(`/p/${id}/data`);
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   return id;
 }
 
@@ -521,6 +559,7 @@ test('다른 사진에서 충돌이 나도 보류된 박스가 다른 사람의 
   const add = page.getByRole('button', { name: '+ 박스 추가', exact: true });
   await page.route('**/annotation', (r) => r.abort('connectionreset'), { times: 1 });
   await add.click();
+  await page.keyboard.press('Enter');
   await page.keyboard.press(']');
   await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
   await expect(page.locator('.save-line')).toContainText(first!);
@@ -537,6 +576,7 @@ test('다른 사진에서 충돌이 나도 보류된 박스가 다른 사람의 
     );
   }
   await add.click();
+  await page.keyboard.press('Enter');
   await expect(page.locator('.save-line')).toContainText('최신 박스를 불러왔습니다');
   await page.keyboard.press('[');
   await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
@@ -561,23 +601,37 @@ test('앞선 사진의 박스 저장 오류는 다음 사진을 저장한 뒤에
   const add = page.getByRole('button', { name: '+ 박스 추가', exact: true });
   await page.route('**/annotation', (r) => r.abort('connectionreset'), { times: 1 });
   await add.click();
+  await page.keyboard.press('Enter');
   await page.keyboard.press(']');
   await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
   await expect(page.locator('.save-line')).toContainText(first!);
   await add.click();
-  await expect.poll(async () => (await photosOf(id)).filter((p) => p.reviewed).length).toBe(1);
+  await page.keyboard.press('Enter');
+  const stored = async () => (await photosOf(id)).filter((p) => p.boxes?.length === 1).length;
+  await expect.poll(stored).toBe(1);
   await expect(page.locator('.save-line')).toContainText(first!);
   await page.getByRole('button', { name: '다시 저장' }).click();
-  await expect.poll(async () => (await photosOf(id)).filter((p) => p.reviewed).length).toBe(2);
+  await expect.poll(stored).toBe(2);
   await expect(page.locator('.save-line.error')).toHaveCount(0);
+  const checked = async () => (await photosOf(id)).filter((p) => p.reviewed).length;
+  expect(await checked()).toBe(0);
+  await page.keyboard.press('c');
+  await expect.poll(checked).toBe(1);
+  await page.getByRole('button', { name: new RegExp('^' + first!) }).click();
+  await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
+  await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
+  await expect.poll(checked).toBe(2);
 });
 
 test('원본을 받기 전에 목록에서 편집할 박스를 고를 수 없다', async ({ page }) => {
   const id = await openTwoPhotos(page, '박스 편집 준비');
   await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+  await page.keyboard.press('Enter');
   await expect(page.locator('.save-line')).toContainText('저장됨');
   const saved = await photosOf(id);
-  const first = saved.find((p) => p.reviewed)!;
+  const first = saved.find((p) => p.boxes?.length)!;
   let unlock!: () => void;
   const wait = new Promise<void>((resolve) => {
     unlock = resolve;
@@ -609,7 +663,10 @@ test('마지막 박스를 지우거나 되돌리면 불량 없음 확인 전까�
   const add = page.getByRole('button', { name: '+ 박스 추가', exact: true });
   for (const key of ['Delete', 'Control+z']) {
     await add.click();
+    await page.keyboard.press('Enter');
     await expect(saved).toContainText('저장됨');
+    // 방금 추가한 박스는 클릭해 고른 뒤에 Delete로 지운다.
+    if (key === 'Delete') await page.locator('.stage button.box').click();
     await page.keyboard.press(key);
     await expect(page.locator('.stage button.box')).toHaveCount(0);
     await expect(saved).toContainText('저장됨');
@@ -638,6 +695,7 @@ test('마지막 영역을 지운 뒤 다음 사진으로 넘어가도 불량 없
   await expect(page.locator('.strip .flag')).toHaveCount(0);
   await page.keyboard.press('[');
   await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
   await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
   expect((await photosOf(id)).filter((photo) => photo.reviewed)).toHaveLength(1);
@@ -652,24 +710,28 @@ for (const task of ['detection', 'segmentation'] as const) {
       const id = await segmentation('미확인 마스크 목록');
       await page.goto(`/p/${id}/data`);
       await expect(mask(page)).toHaveAttribute('aria-busy', 'false');
+      await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     }
     await page.getByRole('button', { name: '미확인만', exact: true }).click();
     const next = page.getByRole('button', { name: '다음 미확인 사진', exact: true });
     await expect(next).toHaveCount(0);
-    if (task === 'detection')
+    if (task === 'detection') {
       await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
-    else {
+      await page.keyboard.press('Enter');
+    } else {
       await paint(page, [0.2, 0.3], [0.3, 0.3]);
       await page.keyboard.press('Control+s');
     }
     await expect(page.locator('.save-line')).toContainText('저장됨');
     await expect(page.locator('.nav-pos')).toHaveText('1 / 2');
-    await expect(page.locator('.strip .flag')).toHaveCount(0);
-    await expect(page.getByText('현재 사진 확인됨', { exact: true })).toBeVisible();
-    await next.click();
+    await expect(page.getByText('현재 사진 확인됨', { exact: true })).toHaveCount(0);
+    // 저장은 확인이 아니다. C로 확인하면 다음 미확인 사진이 열리고, 확인한 사진은 목록에서 빠진다.
+    await page.keyboard.press('c');
     await expect(page.locator('.nav-pos')).toHaveText('2 / 2');
+    await expect(page.locator('.strip .flag')).toHaveCount(0);
     await expect(page.locator('.strip [aria-pressed="true"]')).toHaveCount(1);
     await expect(next).toHaveCount(0);
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await page.getByRole('button', { name: /^불량 없음/ }).click();
     await expect(page.getByText('확인하지 않은 사진이 없습니다.')).toBeVisible();
     await expect(next).toHaveCount(0);
@@ -726,8 +788,10 @@ for (const task of ['박스', '마스크']) {
       'PUT',
     );
     blockNext(true);
-    if (box) await addBox.click();
-    else await page.keyboard.press('Control+s');
+    if (box) {
+      await addBox.click();
+      await page.keyboard.press('Enter');
+    } else await page.keyboard.press('Control+s');
     const alert = page.locator('.save-line[role=alert]');
     await expect(alert).toContainText(
       box ? '최신 박스를 불러오지 못했습니다' : '최신 마스크를 불러오지 못했습니다',
@@ -767,6 +831,7 @@ test('사진 찾기에서 저장에 실패한 박스를 잃지 않고 다시 저
   await expect(page.locator('.strip-organize')).toContainText('조건에 맞는 사진 2장만 보입니다.');
   await page.route('**/annotation', (r) => r.abort('connectionreset'), { times: 1 });
   await page.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: '다시 저장' })).toBeVisible();
   await expect(search).toBeDisabled();
   await expect(page.getByLabel('촬영일 시작', { exact: true })).toBeDisabled();
@@ -896,5 +961,11 @@ test('브라우저에 마스크 복구본을 남기지 못하면 편집 화면�
   await expect(page.getByText(/복구본을 확인하지 못했습니다/)).toBeVisible();
   await expect(page.getByText('저장 전 1획')).toBeVisible();
   await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect
+    .poll(async () => (await photosOf(id)).filter((p) => p.maskClasses?.includes('긁힘')))
+    .toHaveLength(1);
+  expect((await photosOf(id)).some((p) => p.reviewed)).toBe(false);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
   await expect.poll(async () => (await photosOf(id)).filter((p) => p.reviewed)).toHaveLength(1);
 });

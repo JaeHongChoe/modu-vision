@@ -248,7 +248,7 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
   await expect(box).toContainText('백업 기준 시각 ' + (await stamp(full.snapshotAt)));
   await expect(box).toContainText('마지막 판정 시각 ' + (await stamp(full.latestDecisionAt)));
   await expect(box).toContainText('판정 번호별 첫 판정 기준');
-  await expect(box).toContainText('시험 검사 포함');
+  await expect(box).toContainText('비운영 검사 포함');
   await expect(box).toContainText('판정 수정 시각 제외');
   await expect(box).toContainText('백업 기준 시각부터 복원 완료까지');
   await expect(box).toContainText('출하를 보류');
@@ -698,7 +698,7 @@ test('관리 요약은 조치할 알림 수와 복원 뒤 웹훅 수신 확인�
   await expect(alerts).toContainText('복원 당시 웹훅 설정이 제외되었습니다.');
   await expect(alerts).toContainText('시험 전송');
   await expect(alerts).not.toContainText('정상');
-  await expect(alerts.getByRole('link')).toHaveAttribute('href', '/admin/line-keys');
+  await expect(alerts.getByRole('link')).toHaveAttribute('href', '/admin/line-keys#webhook-title');
   await expect(alerts.getByRole('link')).toHaveText('라인 연동 열기');
   await expect(alerts.getByRole('link')).toHaveAccessibleName('라인 연동 열기');
   resetItems = ['assistant'];

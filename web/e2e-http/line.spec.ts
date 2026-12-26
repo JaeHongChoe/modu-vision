@@ -9,8 +9,15 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { partImage } from './images';
-import { api, call, detectionImage, shot, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  detectionImage,
+  shot,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드의 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보.
@@ -51,14 +58,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     name: 'e2e 실시간',
     task: 'classification',
   });
-  await upload(
-    id,
-    Array.from({ length: 24 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 12 ? 'OK' : 'NG') + '/' + i + '.png',
-      buffer: partImage(i + 40, i >= 12),
-    })),
-  );
+  await uploadGoodAndBad(id, 'OK', 'NG');
   const model = await trainFast(id);
   // 실시간 검사는 운영 모델로만 시작한다
   await api(`/projects/${id}/models/${model}/active`, { reason: '실시간 검사 시험' }, 'PUT');
@@ -71,6 +71,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     for (const path of ['', '/watch']) {
       await page.goto(`/p/${id}/operate/inspect${path}`);
       if (!path) await page.getByRole('radio', { name: '서버 폴더' }).check();
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
       const start = page.getByRole('button', {
         name: path ? '실시간 검사 시작' : '검사 시작',
         exact: true,
@@ -131,6 +132,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.goto(`/p/${id}/operate/inspect`);
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();
   await expect(page.getByText(/임시 이름\(예: 사진\.jpg\.tmp\)/)).toBeVisible();
   await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
@@ -202,7 +204,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       await inputs.getByRole('button', { name: '실시간 검사 다시 불러오기' }).click();
       await valid();
 
-      await overview.getByText('기준 및 예외 변경').click();
+      await overview.getByText('기준 변경').click();
       const reason = overview.getByRole('textbox', { name: '변경 사유', exact: true });
       await reason.fill('저장 전 기준 재확인');
       await overview.getByLabel('최소 불량 사진 수', { exact: true }).fill('50');
@@ -308,7 +310,8 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
   const csvText = readFileSync((await (await csv).path())!, 'utf8');
   expect(csvText.charCodeAt(0)).toBe(0xfeff);
-  expect(csvText).toContain('판정 번호,시각,프로젝트,출처');
+  // 시각 열 제목에 표시 시간대를 적는다 (저장은 UTC)
+  expect(csvText).toMatch(/판정 번호,시각\([A-Za-z_/+-]+\),프로젝트,출처/);
   expect(csvText.split('\n').filter((l) => l.includes('cam-')).length).toBe(8);
   const jsonl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON 줄로 내려받기' }).click();
@@ -366,7 +369,13 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
   await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
-  await expect(page.getByText('꺼짐', { exact: true })).toBeVisible();
+  // 같은 화면의 메일 알림 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
+  await expect(
+    page
+      .locator('[aria-labelledby="webhook-title"]')
+      .getByRole('definition')
+      .filter({ hasText: /^꺼짐$/ }),
+  ).toBeVisible();
 
   // API 키: 발급하면 한 번만 보이고, 서버가 인정하며, 회수한다
   await page.goto('/admin/line-keys');

@@ -1,4 +1,5 @@
 """Bridge the owned backend worker to a separate GetiTune interpreter."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -65,8 +66,8 @@ def train(spec, callback, cancelled):
         recipe = dict(paths=paths,tileSize=256,overlap=32,merge="max",epochs=1,device=device,
                       pretrained=True,backbone="resnet18.a1_in1k", autoBackbone=not options.get("advanced"))
     elif spec["task"] == "segmentation":
-        from backend.engine.segmentation_geometry import measure
-        samples = json.loads((Path(spec["dataset_path"])/"samples.json").read_text(encoding="utf-8"))
+        from backend.engine.segmentation_geometry import measure, read_samples
+        samples = read_samples(spec["dataset_path"])
         advanced = options.get("advanced") or {}
         if patch:
             geometry = {}
@@ -294,8 +295,12 @@ def epoch_record(callback, text, epochs):
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):
+    from backend.api.v2.model_manifests import prove_inputs
     from backend.engine.patchcore_runtime import evaluate
     import numpy as np
+    given = [(str(source/row["file"]), row) for row in rows if row["split"] != "train"]
+    prove_inputs(root.name, "anomaly", [(path, row["photoId"], row["name"]) for path, row in given],
+                 {path: row["sha256"] for path, row in given if row.get("sha256")})
     evidence = []
     for row in rows:
         if cancelled.is_set():
@@ -306,7 +311,9 @@ def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.js
         try:
             scores, peaks = evaluate(root,source/row["file"],row["shapes"])
             item.update(score=float(scores.max()),polygons=peaks)
-            np.save(root/(row["photoId"]+".scores.npy"),scores,allow_pickle=False)
+            target = root/(row["photoId"]+".scores.npy")
+            np.save(target,scores,allow_pickle=False)
+            item["scoresDigest"] = hashlib.sha256(target.read_bytes()).hexdigest()
         except Exception as exc:
             item.update(score=None,polygons=[],error=type(exc).__name__)
         evidence.append(item)

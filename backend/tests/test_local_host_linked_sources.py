@@ -152,6 +152,16 @@ def test_copy_race_preserves_failed_receipt_and_never_returns_source(tmp_path,mo
     assert (f.source/'linked-class').is_symlink() and not f.controller.grants.rows
 
 
+def limit_with_free_handles(count):
+    """The limit of open files that leaves ``count`` handles free, whatever this process has open already. (The limit is on
+    the number of a handle, and a new one takes the lowest number that is free.)"""
+    import itertools
+    import os
+    import sys
+    taken={int(name) for name in os.listdir('/dev/fd' if sys.platform=='darwin' else '/proc/self/fd')}
+    return next(itertools.islice((number for number in itertools.count() if number not in taken),count-1,None))+1
+
+
 def test_snapshot_directory_handles_are_bounded_for_many_classes(tmp_path):
     import resource
     f=fixture(tmp_path)
@@ -159,7 +169,7 @@ def test_snapshot_directory_handles_are_bounded_for_many_classes(tmp_path):
         directory=f.source/f'class-{index}';directory.mkdir();(directory/'image.png').write_bytes(b'fixture')
     plan=f.preview().json();previous=resource.getrlimit(resource.RLIMIT_NOFILE)
     try:
-        resource.setrlimit(resource.RLIMIT_NOFILE,(min(64,previous[0]),previous[1]))
+        resource.setrlimit(resource.RLIMIT_NOFILE,(min(limit_with_free_handles(64),previous[0]),previous[1]))
         result=f.materialize(plan)
     finally:resource.setrlimit(resource.RLIMIT_NOFILE,previous)
     assert result.status_code==200,result.text

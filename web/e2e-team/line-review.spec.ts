@@ -4,6 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
+import { operationStamp } from '../src/domain/operationTime';
+
+test.use({ timezoneId: 'Asia/Seoul' });
 
 test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡기·판정 충돌과 되돌리기를 구분한다', async ({
   page,
@@ -78,16 +81,20 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     };
     const first = await infer(2981, true);
     const second = await infer(2982, false);
+    const { timeZone } = await request(base + '/operation-day');
     const lines = async () =>
       (await request(base + '/review')).items.filter((i: { kind: string }) => i.kind === 'line');
     expect(await lines()).toHaveLength(2);
+    const received = (await lines()).find((item: { id: string }) => item.id === 'line/' + first);
+    const stamp = operationStamp(received.at, timeZone, true);
+    expect(stamp).toBeTruthy();
     page.setDefaultTimeout(15_000);
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto('/');
     const list = page.getByRole('region', { name: '재검 확인' });
     const row = list.locator('.queue-row', { hasText: name }).filter({ hasText: '라인 재검' });
     await expect(row).toContainText('2장');
-    const photoUrl = '**/line-decisions/' + first + '/photo';
+    const photoUrl = '**/line-decisions/' + first + '/photo*';
     await page.route(photoUrl, (route) => route.abort('connectionfailed'));
     await row.getByRole('button', { name: /라인 재검 맡고 확인 시작/ }).click();
     await expect(page).toHaveURL(new RegExp('/operate/inspect/line/' + first + '$'));
@@ -95,6 +102,8 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     const fail = review.getByRole('button', { name: '불합격으로 확정', exact: true });
     const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
     await expect(review.getByRole('alert')).toContainText('사진');
+    await expect.soft(review).toContainText('서버 시간대 ' + timeZone);
+    await expect.soft(review).toContainText(stamp!);
     await expect(fail).toBeDisabled();
     await expect(pass).toBeDisabled();
     await page.keyboard.press('f');
@@ -102,6 +111,10 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     await review.getByRole('button', { name: '대기 목록 보기' }).click();
     const pending = page.getByRole('dialog', { name: '라인 재검 대기 목록' });
     await expect(pending).toContainText('부품 번호 2981');
+    await expect.soft(pending).toContainText('서버 시간대 ' + timeZone);
+    await expect
+      .soft(pending.getByRole('row').filter({ hasText: '부품 번호 2981' }))
+      .toContainText(stamp!);
     await expect(pending).toContainText('부품 번호 2982');
     await pending.getByRole('button', { name: /표면-2982.png/ }).click();
     await expect(page).toHaveURL(new RegExp('/operate/inspect/line/' + second + '$'));
@@ -151,6 +164,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
       revision: 0,
       verdict: 'NG',
     });
+    await expect(pass).toBeEnabled();
     await page.keyboard.press('p');
     await expect(review.getByRole('alert')).toContainText('다시 확인');
     await expect(pass).toBeDisabled();
@@ -254,6 +268,67 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
       await expect(
         manager.getByRole('button', { name: '불합격으로 확정', exact: true }),
       ).toBeEnabled();
+
+      // 맡기는 확정과 함께 끝난다: 되돌리기(Z)는 맡기 없이 보내고, 되돌린 기록은 다시 맡아 이어서 확인한다.
+      await request(base + '/review/settings', 'PUT', { secondCheckPercent: 100 });
+      const record = (await lines()).find((r: { partId: string }) => r.partId === '3001').id;
+      const holder = async () =>
+        (await request(base + '/review?kind=line&includeClaimed=true')).items.find(
+          (r: { id: string }) => r.id === record,
+        )?.claimedBy;
+      const asManager = async (action: string) =>
+        manager.request.post('/api/v2' + base + '/review/actions', {
+          headers: {
+            'X-CSRF-Token': await manager.evaluate(
+              () =>
+                document.cookie
+                  .split('; ')
+                  .find((part) => part.startsWith('__Host-mv-csrf='))!
+                  .split('=')[1]!,
+            ),
+            Origin: new URL(manager.url()).origin,
+          },
+          data: { item: record, action },
+        });
+      await request(base + '/review/actions', 'POST', { item: record, action: 'claim' });
+      let revision = 0;
+      for (const size of [
+        { width: 1366, height: 768 },
+        { width: 1920, height: 1080 },
+      ]) {
+        await page.setViewportSize(size);
+        await page.goto('/p/' + id + '/operate/inspect/' + record);
+        await expect(fail).toBeEnabled();
+        await page.keyboard.press('f');
+        await expect(review).toContainText('불합격으로 확정했습니다.');
+        const undo = page.waitForRequest(
+          (r) => r.method() === 'PUT' && r.url().endsWith('/confirmation'),
+        );
+        await page.keyboard.press('z');
+        revision += 1;
+        expect((await undo).postDataJSON()).toEqual({ revision, verdict: null });
+        revision += 1;
+        await expect(fail).toBeEnabled();
+        expect(await holder()).toBe('admin');
+        await expect(review.getByRole('button', { name: '맡기 해제' })).toBeVisible();
+      }
+      // 합격을 저장하면 다른 사람이 바로 맡을 수 있고, 맡은 동안에는 되돌릴 수 없다.
+      await expect(pass).toBeEnabled();
+      await page.keyboard.press('p');
+      await expect(review).toContainText('한 번 더');
+      await expect(pass).toBeEnabled();
+      await page.keyboard.press('p');
+      await expect(review).toContainText('다른 사람이 확인할 때까지 재검으로 남습니다');
+      expect((await asManager('claim')).status()).toBe(200);
+      await page.keyboard.press('z');
+      await expect(review.getByRole('alert')).toContainText('다른 사람이 검토 중입니다');
+      expect((await asManager('release')).status()).toBe(200);
+      await request(
+        base + '/line-decisions/' + record.slice('line/'.length) + '/confirmation',
+        'PUT',
+        { revision: revision + 1, verdict: null },
+      );
+      expect(await holder()).toBeNull();
     } finally {
       await ctx.close();
     }

@@ -6,10 +6,12 @@ from pydantic import BaseModel
 
 
 AlertKind = Literal[
-    "input_stopped", "backup_failed", "backup_overdue", "low_disk_space",
-    "designation_removed", "drift_alert", "reject_suspended",
+    "input_stopped", "frozen_camera", "backup_failed", "backup_overdue", "low_disk_space",
+    "designation_removed", "model_files_changed", "drift_alert", "reject_suspended", "pass_copy_missing",
+    "line_pass_withdrawn", "drift_watch", "passes_changed",
 ]
-_KINDS = frozenset(get_args(AlertKind))
+# Delivery, retention during an outage and the public retry lists must agree on every alert type.
+ALERT_KINDS = frozenset(get_args(AlertKind))
 
 
 class RetryingAlert(BaseModel):
@@ -33,18 +35,20 @@ def webhook_enabled(db) -> bool:
 
 # Turning the webhook off preserves operating alerts, even before the first
 # attempt. Match the same retention rule as decision_records.configure.
+# (Of an entry that cannot be read the kind is not known: ``unread_notices`` takes it out at the next round.)
+_KIND = "case when json_valid(o.body) then json_extract(o.body,'$.type') end"
 _HELD = f"""from mes.outbox o where o.id in (select id from mes.alert_first_failure)
-            or json_extract(o.body,'$.type') in ({','.join('?' for _ in _KINDS)})"""
+            or {_KIND} in ({','.join('?' for _ in ALERT_KINDS)})"""
 
 
 def held_count(db) -> int:
-    return db.execute("select count(*) " + _HELD, tuple(_KINDS)).fetchone()[0]
+    return db.execute("select count(*) " + _HELD, tuple(ALERT_KINDS)).fetchone()[0]
 
 
 def held(db) -> list[RetryingAlert]:
-    rows = db.execute("select o.id, json_extract(o.body,'$.type'), o.attempts " + _HELD + " order by o.id desc",
-                      tuple(_KINDS))
-    return [RetryingAlert(deliveryId=oid, type=kind if kind in _KINDS else None, attempts=attempts)
+    rows = db.execute(f"select o.id, {_KIND}, o.attempts " + _HELD + " order by o.id desc",
+                      tuple(ALERT_KINDS))
+    return [RetryingAlert(deliveryId=oid, type=kind if kind in ALERT_KINDS else None, attempts=attempts)
             for oid, kind, attempts in rows]
 
 
@@ -55,8 +59,8 @@ def count(db, *, mail: bool) -> int:
 def pending(db, *, mail: bool) -> list[RetryingAlert]:
     # The body may contain private input names. Only known categories leave the ledger.
     partial = "exists(select 1 from mes.mail_accepted where outbox_id=f.id)" if mail else "0"
-    rows = db.execute(f"select f.id, json_extract(o.body,'$.type'), o.attempts, {partial} " +
+    rows = db.execute(f"select f.id, {_KIND}, o.attempts, {partial} " +
                       _pending(mail=mail) + " order by f.id desc")
-    return [RetryingAlert(deliveryId=oid, type=kind if kind in _KINDS else None,
+    return [RetryingAlert(deliveryId=oid, type=kind if kind in ALERT_KINDS else None,
                           attempts=attempts, partial=bool(accepted))
             for oid, kind, attempts, accepted in rows]
