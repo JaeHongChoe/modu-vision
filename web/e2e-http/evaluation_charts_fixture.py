@@ -72,9 +72,9 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
     (root / "classifier.onnx").touch()
-    meta = {"classes": labels}
+    # As a training of now writes it: without it such a model passes nothing. The line lies above both defects that it calls good.
+    meta = {"classes": labels, "passGate": {"cutoff": .8739 if held_out else .7401, "normalClass": "OK"}}
     if held_out:
-        meta["passGate"] = {"cutoff": .8739, "normalClass": "OK"}
         rows[-2][2], rows[-1][2] = .92, .53
     (root / "model_meta.json").write_text(json.dumps(meta))
     (root / "validation_scores.json").write_text(json.dumps(rows))

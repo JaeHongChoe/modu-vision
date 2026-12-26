@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { PassButton } from '../../domain/reviewOpinion';
 import { ConfirmGate, MIN_DWELL_MS, type ConfirmToken, type Gate } from './confirmGate';
 
 /** 가려졌는지 다시 살피는 간격. 다른 창이 사진을 덮는 일은 브라우저가 알려 주지 않는다. */
@@ -177,6 +178,8 @@ export function usePendingPass(armed: number | null) {
 export type ConfirmGuard = ReturnType<typeof useConfirmGate> & {
   /** 지금 이 화면이 확정을 받을 사진 (사진이 아직 그려지지 않았으면 null) */
   photo: string | null;
+  /** 이 사진의 합격을 한 번 더 눌러야 하면 그 사유 (첫 확인과 같은 조건으로 한 장씩 확인 화면이 정한다) */
+  passAsks?: ((button: PassButton) => string) | null;
 };
 
 /** 두 사람 확인처럼 한 장씩 확인 화면 안에 놓인 확정 칸도 같은 문을 쓴다. */

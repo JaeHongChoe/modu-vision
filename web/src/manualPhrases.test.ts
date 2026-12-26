@@ -63,6 +63,8 @@ const FROM_SERVER: Record<string, string> = {
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',
+  '두 사람 확인 이력': 'backend/api/v2/report_tables.py',
+  '동의 후 되돌림': 'backend/api/v2/report_tables.py',
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',

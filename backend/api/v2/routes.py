@@ -1734,7 +1734,8 @@ def delete_label(project_id: str, label: str, request: Request):
             raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 이름표입니다. "
                              "두 사람이 해당 사진을 확정한 뒤 지울 수 있습니다. 이름은 바꿀 수 있습니다.")
         _refuse_while_busy(request, project, "이름표를 지울")
-        was_normal = store.normal_label(state) == name   # in the spelling of the label, as long as it is there
+        # In the spelling of the label, as long as it is there; a label that only looks like it ends the role as well.
+        was_normal = store.normal_label(state) == name or store.leaves_good_role_behind(state, name)
         state["labels"] = [n for n in state.get("labels", []) if n != name]
         if was_normal:
             from .access import require_action, role
@@ -2721,8 +2722,9 @@ def _evaluate_classes(request, project, model_id, model, entry, search, held_out
 def _field_policy(project, model_id, model, state):
     from . import field_evidence
     facts = _validation_policy(model, state)
-    from .verdict import NO_VALID_CUTOFF
-    if not facts or facts.get("reason") in NO_VALID_CUTOFF:
+    from .verdict import NO_VALID_CUTOFF, OF_TRAINING
+    # A comparison reads the model with its own validation: answers that are kept with an evaluation know no field evidence.
+    if not facts or facts.get("reason") in NO_VALID_CUTOFF or state.get(OF_TRAINING):
         return facts
     if facts.get("source") == "training_crossfit":
         normal = model.metadata.get("passGate", {}).get("normalClass")
@@ -2751,7 +2753,8 @@ def _validation_policy(model, state, *, scores=None):
             groups = [None] * len(rows)
         facts = policy(rows, normal, model.metadata, groups, state, model.root.name)
     elif rows is not None:
-        facts = rule.validation_policy(rows, normal, state.get("review_threshold"), model.metadata.get("targetReviewShare"))
+        facts = rule.validation_policy(rows, normal, state.get("review_threshold"), model.metadata.get("targetReviewShare"),
+                                       own=rule.own_good_class(state, normal, model.metadata))
     else:
         return None
     # Preserve the underlying approval/hold decision. Count pass candidates at
@@ -3288,7 +3291,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     if held:
         decision = "REVIEW"
     return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
-            "verdict": decision, "heldModelGood": held}
+            "verdict": decision, "heldModelGood": held,
+            **({"reason": "normal_label_changed"} if held and not rule.own_good_class(state, normal, metadata) else {})}
 
 
 @router.put("/projects/{project_id}/photos/{photo_id}/annotation", responses=output.json_response(output.PhotoChanged), openapi_extra=policy('write', detection.Annotation))
@@ -3863,7 +3867,8 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         # original thresholds and evaluation, and publish this evidence as a separate record.
         state.update(labels=list(dict.fromkeys([*store.all_labels(live), *(p["label"] for p in included.values() if p.get("label"))])),
                      normal_label=store.normal_label(live),
-                     normal_aliases=live.get("normal_aliases", []), explicit_roles=store.explicit_roles(live))
+                     normal_aliases=live.get("normal_aliases", []), explicit_roles=store.explicit_roles(live),
+                     normalLabelRequired=bool(live.get("normalLabelRequired")))
     options = {"evaluationOf": job["manifestDigest"]}
     if project["task"] == "classification":
         options["normalRevision"] = live.get("normalRevision", 0)
@@ -3887,6 +3892,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   and not inspection_region.evaluation_answers(project["task"], state).defective)
     if no_defects:
         scores["missed"] = None
+    foreign = bool(scores and scores.pop("foreignGood", False))   # the passes of such a model are held at every door
     share = evaluated / len(cohort)
     report = dict(id=uuid.uuid4().hex, modelId=model_id, manifestDigest=digest, trainingManifestDigest=job["manifestDigest"],
                   label="현재 이름표로 다시 평가", evaluatedAt=time.time(),
@@ -3894,7 +3900,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   originalTotal=len(cohort), evaluated=evaluated, excluded=len(excluded), exclusions=excluded,
                   excludedPhotos=[dict(id=pid, name=cohort[pid]["file"]) for pid in sorted(excluded)],
                   coverage=share, partial=share < 0.9 or bool(failed),
-                  rankingAllowed=share >= 0.9 and not failed and not no_defects, metrics=scores,
+                  rankingAllowed=share >= 0.9 and not failed and not no_defects and not foreign, metrics=scores,
                   recordedMisses=dict(total=len(kept), unreadable=sum(row["unreadable"] for row in kept),
                                       photos=[row for row in kept if row["reason"] or row["unreadable"]],
                                       unreadModels=len(evidence.unread)))

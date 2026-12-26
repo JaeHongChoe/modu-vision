@@ -1028,6 +1028,85 @@ def second_in_review(request, project_id, jid, pid, body):
     return True
 
 
+def own_agreement(db, state, jid, pid, user, *, agreed=None):
+    """The number of ``user``'s agreement with the decision that stands on this photo, when an undo by them takes that
+    agreement back: they gave it as the second person, and nobody has said anything about the photo since. Else None.
+    While the check is off nothing waits for a second person and there is no agreement to take back: the decision stands
+    on the first person's word, and an undo by somebody else is a disagreement with it (``inspection.undo_target``).
+    ``db``: the run. ``agreed``: whether the second check of the photo ended in an agreement, when the caller knows."""
+    results = state.get("reviewResults")
+    if not review_claims.checking(state) or not isinstance(results, dict):
+        return None
+    revision = inspection.decision_revision(db, dict(id=pid))
+    found = next((key for number in range(revision, 0, -1)
+                  if isinstance(answer := results.get(key := f"second/inspection/{jid}-{pid}/{number}"), dict)
+                  and answer.get("action") == "agree" and answer.get("who") == user), None)
+    if found is None:
+        return None
+    answers = inspection.carry.region_answers(db, pid)
+    latest = (revision, answers[-1]["id"] if answers else 0)
+    if (results[found].get("afterRevision"), results[found].get("afterRegion")) != latest:
+        return None
+    if agreed is None:
+        agreed = "agreed" in (outcome for _, outcome in review_claims.inspection_check_outcomes(db, state, jid, [pid]))
+    return found if agreed else None
+
+
+@line_stops.announces(lambda given: True)   # the pass waits again, and holds the same picture on the line, as an undo does
+def undo_agreement(request, project_id, jid, pid, revision, expected_policy, records=None):
+    """The second person takes back their agreement, the latest entry of the photo (``own_agreement``). The photo is what
+    it was before the answer: the first person's decision waits for a second person, who may be the same one again. The
+    answer stays on record with who took it back and when (``review_claims.undone_answers``). True when it was; False: there is
+    no such agreement, and the undo is one like any other (``inspection.change_decision``). ``records``: what the caller
+    expects of it (``review_claims.require_records``)."""
+    project, user = routes._project(request), inspection.actor(request)
+    root = inspection.context(request, jid)
+
+    def mine(state):
+        with inspection.connection(root) as db:
+            return own_agreement(db, state, jid, pid, user)
+
+    # Asked without the lock first: most undos are of a person's own decision.
+    if mine(store.metadata(project)[0]) is None:
+        return False
+    with store.project_lock(project):
+        if (item := mine(store.metadata(project)[0])) is None:
+            return False
+        with inspection.connection(root) as db:
+            decision_records.attach(db, store.v2_dir(project))
+            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            if expected_policy != inspection.policy_revision(jid, spec, db):
+                raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
+            if revision != inspection.decision_revision(db, dict(id=pid)):
+                raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
+            review_claims.require_records(records, verdicts.UNDO)
+            if check := decision_records.check_before_save.get():
+                check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))   # as in ``second_in_review``
+        with field_reviews.transaction(project) as state:
+            answer = review_claims.take_answer_back(state, item, user, now())
+            state["inspectionReviewRevision"] = uuid4().hex   # the evidence that rests on the agreement is counted again
+            if answer.get("decision") == "OK" and not answer.get("sorting"):
+                # As for the agreement itself: the notice is queued first and rendered under the project lock, after the
+                # commit below. A receiver that was told the pass gets its correction.
+                decision_records.announce(store.v2_dir(project), f"{jid}-{pid}")
+            with inspection.connection(root) as db:
+                decision_records.begin_run_write(db, root)
+                inspection.carried.require_compared(project)
+                live_copies.take_back(project, db, root, pid, "decision_changed", user, state=state, judged=True)
+        request.state.inspection_check_state = store.metadata(project)[0]
+    live_copies.settle(project, join=True)
+    return True
+
+
+def expected_records(request, jid, pid, revision):
+    """What an undo that does not say it (``undo_inspection``) is taken to expect. Taking an agreement back leaves the
+    number of the photo as it was, so the same request sent twice passes that check and would be a disagreement with the
+    first person: from somebody who took their agreement back at this number only an undo is expected. Else None: every
+    other undo gives the photo a new number, and a repeat is refused by it."""
+    state = store.metadata(routes._project(request))[0]
+    return "undo" if review_claims.took_back(state, jid, pid, revision, inspection.actor(request)) else None
+
+
 def _act(project_id, request, body, *, take=False):
     """``take``: the person did not take the item before; it is theirs for this one step unless somebody else has it."""
     project=routes._project(request)
@@ -1069,11 +1148,19 @@ def _act(project_id, request, body, *, take=False):
                 raise ApiV2Error(404,"not_found","검토 항목을 찾을 수 없습니다.")
             if owner == user and row["kind"] == "second" and body.action in ("agree", "disagree", "decide"):
                 body = second_opinion(project, state, user, row, body, blind_second_check(state))
+                if (body.action == "agree" and row.get("source") == "inspection" and not row.get("sorting")
+                        and row.get("decision") != "NG"):
+                    # No pass is stored on a photo with an action nobody can read, whoever sends it.
+                    with inspection.connection(inspection.context(request, row["run"])) as db:
+                        inspection.require_readable(db, int(row["photoId"]))
                 # Whether the first opinion was displayed to this person before theirs is stored with it. Everyone in a
                 # sorting inspection could read it, and a manager or an administrator before they took the check.
                 unaware = row.get("source") == "inspection" and not row.get("sorting") and access.unaware(
                     state, getattr(request.state, "team_actor", None),
                     *inspection.said_before(request, row["run"], int(row["photoId"]), int(body.item.rsplit("/", 1)[1])))
+                # Once they had agreed they were shown the first opinion. That they took it back changes nothing of it.
+                unaware = unaware and not any(answer.get("who") == user
+                                              for answer in review_claims.undone_answers(state, body.item))
             if takeover:
                 if owner in (None, user):
                     raise ApiV2Error(409, "invalid_review", "다른 사람이 맡은 항목을 선택하십시오.")

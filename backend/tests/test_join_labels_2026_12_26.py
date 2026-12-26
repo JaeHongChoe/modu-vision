@@ -48,7 +48,7 @@ def test_a_frozen_region_survives_when_the_only_test_photo_is_a_carried_miss(mis
 
 
 @pytest.mark.parametrize("classes", [["불량"], ["Fine", "정상", "불량"]])
-def test_a_cached_comparison_without_one_good_class_sends_a_recorded_miss_to_review(tmp_path, monkeypatch, classes):
+def test_a_cached_reevaluation_without_one_good_class_sends_a_recorded_miss_to_review(tmp_path, monkeypatch, classes):
     from backend.engine import getitune_runtime
 
     project = dict(task="classification", models_dir=str(tmp_path))
@@ -59,9 +59,11 @@ def test_a_cached_comparison_without_one_good_class_sends_a_recorded_miss_to_rev
                  jobs={"m": dict(evaluation=result)})
     monkeypatch.setattr(inspection_region, "same_as_training", lambda *_: True)
     monkeypatch.setattr(getitune_runtime, "classifier", lambda *_: None)
-    score, = training_options._score(None, project, ["m"], "test", state, comparison=True)["models"]
+    # The names above are today's, as in routes._reevaluate. A comparison uses the frozen training names.
+    score, = training_options._score(None, project, ["m"], "test", state)["models"]
     call, = score["photos"]
     assert score["review"] == 1 and call["verdict"] == call["modelVerdict"] == "REVIEW"
+    assert score["missed"] is None and call["missed"] is None and score["foreignGood"] is True
 
 
 def assert_defect(state, name, *remaining):
@@ -158,3 +160,50 @@ def test_a_deleted_good_label_is_not_an_undo_target(site):
     answer = place.api.post(place.base + "/photos/move/undo", json=dict(revisions=revisions)).raise_for_status().json()
     assert set(answer["changedSince"]) == set(ids) and not answer["items"]
     assert store.normal_label(place.state()) is None and OLD not in store.all_labels(place.state())
+
+
+def test_comparison_counts_a_carried_miss_equally_from_saved_and_fresh_answers(site, monkeypatch):
+    from pathlib import Path
+    from shutil import copytree
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from backend.engine.getitune_runtime import Classifier
+    from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import MODEL
+
+    place = site(GOOD)
+    place.train(passGate=None)
+    project, state = place.project, place.state()
+    fresh = "job_fresh_answers"
+    root = Path(project["models_dir"])
+    copytree(root / MODEL, root / fresh)
+    # The old defect name is good now. Only the recorded miss distinguishes it from a good photo.
+    pid = next(key for key, photo in state["photos"].items() if photo["label"] == GOOD)
+    state["photos"][pid]["recordedMiss"] = dict(carried=True, count=1, reason="removed")
+    digest = model_manifests.freeze(project, state, {})
+    with store.transaction(project) as live:
+        saved = live["jobs"][MODEL]
+        saved["manifestDigest"] = digest
+        store.add_job(live, fresh, "training", last_state="done", manifestDigest=digest,
+                      splitCounts=saved["splitCounts"])
+
+    truth, seen = {}, []
+    for photo in state["photos"].values():
+        with Image.open(store.photo_path(project, photo)) as image:
+            truth[image.convert("RGB").tobytes()] = photo["label"]
+
+    def predict(self, image):
+        seen.append(truth[image.convert("RGB").tobytes()])
+        return seen[-1], .99
+
+    monkeypatch.setattr(Classifier, "predict", predict)
+    request = SimpleNamespace(app=place.api.app.state.core, state=SimpleNamespace(), headers={})
+    result = training_options.compare(request, project, [MODEL, fresh])
+    assert len(seen) == len(truth) == 50  # Only the second model had to answer.
+    assert next(p for p in result["photos"] if p["id"] == pid)["defective"] is True
+    kept, now = result["models"]
+    counts = ("total", "missed", "falseRejects", "flaggedGood", "review", "wrong")
+    assert [kept[k] for k in counts] == [now[k] for k in counts] == [50, 1, 0, 0, 0, 1]
+    for score in (kept, now):
+        assert [call["photoId"] for call in score["photos"] if call["missed"]] == [pid]

@@ -1,6 +1,11 @@
 """Select a supervised pass cutoff from cross-fitted training predictions."""
 
 
+def learned_good(normal):
+    """The class that the record of a model names as the good one it learned. With two of them nobody can tell which one it is."""
+    return normal[0] if len(normal) == 1 else None
+
+
 def training_cutoff(scores, normal, groups, review_share, miss_target):
     """The pass line lies above every training defect group, however many there are, or there is no line.
 

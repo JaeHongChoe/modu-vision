@@ -649,7 +649,7 @@ def word_in(record, run, pid, pixels):
     kind = act.get("kind")
     # (Any other first reason is the model's own: the photo is back at its re-check and waits for nobody's word.)
     unnamed = waits is None and (not reasons or reasons[0] in ("changed_evidence", "legacy_model_inputs", *INPUT_GUIDANCE))
-    if (waits in (verdicts.UNDONE, verdicts.SETTLEMENT_OPEN, BEHIND) or kind == verdicts.DISAGREE
+    if (waits in (verdicts.UNDONE, verdicts.SETTLEMENT_OPEN, BEHIND, UNMATCHED) or kind == verdicts.DISAGREE
             or kind == verdicts.RETURN and act.get("reason") == BEHIND
             or unnamed and kind in (verdicts.UNDO, verdicts.LEGACY)):
         return [(run, pid, pixels, name, HELD_WORD, 0, trial, 0, None)], [(run, pid)]

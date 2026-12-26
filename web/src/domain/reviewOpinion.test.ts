@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { reviewFlow } from '../messages.review';
 import { shortcuts } from '../messages.workscreen';
 import type { InspectionRow } from '../api/inspection';
-import { modelOpinion, overturned, passConfirmation, passNeedsConfirm } from './reviewOpinion';
+import {
+  modelOpinion,
+  overturned,
+  passAsksTwice,
+  passConfirmation,
+  passNeedsConfirm,
+} from './reviewOpinion';
 import { previousDecisionLine } from './inspection';
 
 const row = (over: Partial<InspectionRow>): InspectionRow => ({
@@ -14,6 +20,34 @@ const row = (over: Partial<InspectionRow>): InspectionRow => ({
   reviewedAt: null,
   decisionRevision: 0,
   ...over,
+});
+
+describe('합격을 한 번 더 누르는 조건 (첫 확인과 두 사람 확인이 함께 쓴다)', () => {
+  const good = { lean: 'good' as const, line: '', hidden: false };
+  it('모델이 양품으로 보았고 다른 사유가 없는 사진만 한 번에 받는다', () => {
+    expect(passAsksTwice(row({}), good, false)).toBe(false);
+    expect(passAsksTwice(undefined, null, false)).toBe(false);
+    for (const over of [
+      { needsReview: true },
+      { rejectedBefore: true },
+      { verdict: 'NG' as const },
+      { reason: 'legacy_model_inputs' },
+      { handoutStop: { code: 'x', message: '내보낼 수 없습니다.' } },
+      { decisionSourceRun: 'run', decision: 'NG' },
+    ])
+      expect(passAsksTwice(row(over), good, false)).toBe(true);
+    expect(passAsksTwice(row({}), good, true)).toBe(true);
+    expect(passAsksTwice(row({}), { ...good, lean: 'defect' }, false)).toBe(true);
+    expect(passAsksTwice(row({}), { ...good, lean: 'unknown' }, false)).toBe(true);
+  });
+  it('앞선 불합격만 사유이면 그 사실을 말하고, 화면의 단추 이름과 키를 쓴다', () => {
+    const text = passConfirmation(row({ rejectedBefore: true }), good, false, null, {
+      key: 'A',
+      label: '판정에 동의',
+    });
+    expect(text).toMatch(/^이 사진은 앞서 불합격으로 판정된 적이 있습니다[.]/);
+    expect(text).toContain('‘판정에 동의’(A)을 한 번 더 누르십시오.');
+  });
 });
 
 describe('합격을 한 번 더 확인하는 사유', () => {
@@ -30,6 +64,10 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     [
       { returnedFor: 'deleted_inspection_reject' },
       '삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다.',
+    ],
+    [
+      { returnedFor: 'record_unmatched', decisionRevision: 3 },
+      '판정 기록에 해석할 수 없는 항목이 있거나 두 사람 확인을 대조할 수 없어 합격으로 두지 않습니다.',
     ],
     [
       { returnedFor: 'source_decision_waiting' },

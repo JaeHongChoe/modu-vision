@@ -382,6 +382,10 @@ describe('검토 순서와 번호', () => {
     expect(nextPending(sorted, 0)).toBe(1);
     expect(nextPending(sorted, 1)).toBe(0);
     expect(nextPending([row(1)], 0)).toBe(-1);
+    // 확정이 남아 있어도 다시 판정해야 끝나는 사진으로는 간다. 두 번째 확인만 남은 합격으로는 가지 않는다.
+    const waits = { ...row(2), decision: 'REVIEW' };
+    expect(nextPending([row(1), { ...waits, settledPassAsks: true }], 0)).toBe(1);
+    expect(nextPending([row(1), { ...waits, secondCheck: 'pending' as const }], 0)).toBe(-1);
     // 이 화면에서 이미 확정을 누른 번호는 목록이 다시 읽히기 전에도 건너뛴다
     expect(nextPending(sorted, 0, new Set([5]))).toBe(-1);
   });

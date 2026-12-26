@@ -872,10 +872,40 @@ def test_queue_claims_and_history_tell_nothing_said_under_both_first_votes(revie
     assert len(_under_both_first_votes(reviewers)) == 2
 
 
-@finding("Part B (C4): 첫 판정이 합격인지 불합격인지에 따라 두 번째 사람의 재검 목록이 달라집니다")
+def _read_by(api, base, run, pid):
+    """Everything an inspector reads of one photo: its place in the queue, its row and its record. Left out: the number of
+    the photo, which everybody is told because an answer has to name it, and the addresses."""
+    def shown(found):
+        return [{key: value for key, value in one.items() if key not in ("decisionRevision", "revision") and not key.lower().endswith("url")}
+                for one in found]
+    get = lambda path: api.get(path).raise_for_status().json()["items"]  # noqa: E731
+    return dict(queue=shown(r for r in get(base + "/review") if r.get("photoId") == str(pid)),
+                rows=shown(r for path in ("/rows?order=defect", "/photos") for r in get(run + path) if r["id"] == pid),
+                record=shown(r for r in get(base + "/decisions") if r["decisionId"] == f"{run_id(run)}-{pid}"))
+
+
+# Part B (C4) as decided (2026-12-23): a reject is told to everybody at once, so the two lists differ by it and are not
+# asked to be equal. What says nothing is the pass that waits (the next test).
 def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
     views = _under_both_first_votes(reviewers)
-    check(views[0] == views[1], views)
+    assert [(queue, claimed) for queue, _, claimed in views] == [(["1"], "1"), (["2"], "2")]   # the pass, never the reject
+    assert all(sorted(order) == [1, 2] for _, order, _ in views)
+
+
+def test_a_pass_that_waits_reads_like_a_photo_nobody_has_decided(reviewers):
+    """P7, R302. The other photo is rejected, which is told at once. The project holds no other inspection: a picture that
+    waits elsewhere has a reason of its own before anybody decides it here."""
+    api, other, base, _ = reviewers
+    percent(api, base, 100)
+    run = upload(api, base, ["c.png", "d.png"])
+    summary = terminal(api, run)
+    before = [_read_by(other, base, run, pid) for pid in (1, 2)]
+    assert all(all(said.values()) for said in before)
+    decide(api, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    decide(api, run, summary, 2, "NG", 0).raise_for_status()
+    waits, rejected = (_read_by(other, base, run, pid) for pid in (1, 2))
+    assert waits == before[0]
+    assert rejected != before[1] and {row["decision"] for row in rejected["rows"]} == {"NG"}
 
 
 # R6-28: its scenario is removed by C3 and C1. Kept (adjusted by the worker, listed in the report), asserting the

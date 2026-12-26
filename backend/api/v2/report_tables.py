@@ -304,6 +304,11 @@ def model_rows(request, project, model_id):
             if recipe.get("mode") == "sorting":
                 # With no good class the inspection worker tests the project cutoff, even for a trial run.
                 policy = dict(mode="sorting", reviewThreshold=store.review_threshold(recipe["policyState"]))
+            elif project["task"] == "classification" and inspection.lacks_one_good_class(
+                    project, recipe["policyState"], model_id=model_id, learned=(result.get("confusion") or {}).get("labels")):
+                # At every door each photo of such a model goes to a person, its rejects too, for this reason.
+                policy.update(automaticPassSuspended=True, fieldReason="normal_label_changed", everyPhotoAsked=(
+                    "normal_label_required" if recipe["policyState"].get("normalLabelRequired") else "normal_label_changed"))
         else:
             policy = inspection.run_policy(project, model_id, state) or {}
     if result.get("family") == "patch":
@@ -367,6 +372,10 @@ def model_rows(request, project, model_id):
     if replay and entry.get("manifestDigest") and policy.get("reviewThreshold") is None:
         rows = [dict(row, verdict=None) for row in rows]
         policy_known = False
+    if policy.get("everyPhotoAsked"):
+        # Which of them the model misses is not measured: nobody can tell which of its answers mean good.
+        rows = [dict(row, verdict="REVIEW", verdictAtThreshold=None, defective=None, reason=policy["everyPhotoAsked"]) for row in rows]
+        policy_known = bool(rows)
     return result, state, entry, policy, rows, policy_known
 
 
@@ -569,15 +578,21 @@ def inspection_checks(current, jid, histories, human, person, timestamp):
     if not isinstance(results, dict):
         return table, "두 사람 확인 기록을 읽을 수 없습니다."
     prefix = f"second/inspection/{jid}-"
-    total = review_claims.inspection_check_version(current, jid)
+    total = sum(key.startswith(prefix) for key in results)
     if not total:
         return table, None
     # The sample rate may have changed. Match the stored check without resampling or
     # transferring an earlier opinion to a later correction of the same photo.
-    agreed = 0
+    agreed = withdrawn = 0
     for pid, revisions in histories.items():
         for row in revisions:
             key = f"{prefix}{pid}/{row['revision']}"
+            for given in review_claims.undone_answers(current, key):
+                if review_claims.second_check_matches(given, key, jid, row):
+                    withdrawn += 1   # its author took it back: listed, and no agreement in any number
+                    table.rows.append([pid, row["revision"], human(pid, row["decision"]), person(row["actor"]),
+                                       person(given["who"]), f"동의 후 되돌림({timestamp(given['undone']['at'])})",
+                                       timestamp(given["at"]), review_claims.BASIS_LABELS[review_claims.basis_of(given)]])
             check = results.get(key)
             if not review_claims.second_check_matches(check, key, jid, row):
                 continue
@@ -587,7 +602,9 @@ def inspection_checks(current, jid, histories, human, person, timestamp):
                                person(check["who"]), "동의" if agree else "다른 의견", timestamp(check["at"]),
                                review_claims.BASIS_LABELS[review_claims.basis_of(check)]])
     linked = len(table.rows)
-    summary = f"동의 {agreed:,}건 · 다른 의견 {linked - agreed:,}건" if linked else "판정과 대조한 기록 없음"
+    summary = f"동의 {agreed:,}건 · 다른 의견 {linked - agreed - withdrawn:,}건" if linked else "판정과 대조한 기록 없음"
+    if withdrawn:
+        summary += f" · 동의 후 되돌림 {withdrawn:,}건"
     if total > linked:
         summary += f" · 대조 불가 {total - linked:,}건"
     return table, summary

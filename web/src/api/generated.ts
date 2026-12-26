@@ -2025,13 +2025,17 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | "record_unmatched" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
+  secondOpinionOwn?: boolean;
   settledPassAsks?: boolean;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
+  rejectOnly?: boolean;
+  rejectedBefore?: boolean;
+  ownEarlierVerdict?: "OK" | "NG" | null;
   disputedDecision?: string | null;
   disputedOpinion?: string | null;
   settlement?: SettlementState | null;
@@ -2597,6 +2601,7 @@ export type LastSettlement = {
   by: string | null;
   at: string | null;
   disputedSince: boolean;
+  canUndo?: boolean;
 };
 
 export type LastTraining = {
@@ -4955,11 +4960,13 @@ export type Settlement = {
   reason: string;
   revision: number;
   policyRevision: string;
+  visibleMs?: number | null;
 };
 
 export type SettlementState = {
   canSettle: boolean;
   toSettle: boolean;
+  rejects?: number;
   last?: LastSettlement | null;
 };
 
@@ -6584,6 +6591,7 @@ export interface Operations {
     query: {
       revision: number;
       policyRevision: string;
+      records?: "undo" | "disagreement" | null;
     };
     responses: {
       "200": InspectionPhoto;

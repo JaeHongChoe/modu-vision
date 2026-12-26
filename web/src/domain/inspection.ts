@@ -320,6 +320,15 @@ export function reviewReason({
 export const isPending = (row: InspectionRow): boolean =>
   !row.handled && (row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null));
 
+/**
+ * 목록이 재검으로 보이고 사람의 판정을 기다리는 사진인가. 확정하지 않은 재검과, 사람이 합격으로 확정했지만 다시 판정해야
+ * 끝나는 사진(기록을 대조할 수 없는 합격, 불합격만 받는 사진)이다. 두 번째 사람의 확인만 남은 합격은 들지 않는다.
+ */
+export const asksDecision = (row: InspectionRow): boolean =>
+  isPending(row) ||
+  row.settledPassAsks === true ||
+  (row.rejectOnly === true && row.decision !== 'NG');
+
 /** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
 export const availableReview = (
   rows: readonly InspectionRow[],
@@ -375,6 +384,7 @@ export function recheckReason(row: InspectionRow): string | null {
     row.returnedFor === 'record_behind' ||
     row.returnedFor === 'region_defect' ||
     row.returnedFor === 'deleted_inspection_reject' ||
+    row.returnedFor === 'record_unmatched' ||
     row.returnedFor === 'carried_pass_ended'
   )
     return reasons[row.returnedFor];
@@ -563,7 +573,11 @@ export const canOverride = (row: InspectionRow): boolean =>
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
 export const canDecide = (row: InspectionRow): boolean =>
-  isPending(row) || isCarried(row) || canOverride(row) || row.settledPassAsks === true;
+  asksDecision(row) || isCarried(row) || canOverride(row);
+
+/** 되돌리기를 서버가 받는가. 이전 서버는 알려 주지 않으므로 받는 것으로 둔다. */
+export const canUndo = (row: InspectionRow): boolean =>
+  row.decision !== null && row.undoRecords !== null;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {
@@ -714,7 +728,7 @@ export function nextPending(
   for (let i = 1; i <= rows.length; i++) {
     const j = (from + i) % rows.length;
     const r = rows[j];
-    if (j !== from && r && isPending(r) && !claimed.has(r.id)) return j;
+    if (j !== from && r && asksDecision(r) && !claimed.has(r.id)) return j;
   }
   return -1;
 }

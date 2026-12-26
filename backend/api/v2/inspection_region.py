@@ -551,12 +551,11 @@ def check_approval(project, model_id, state, expected_revision):
     if model_id and project.get("task") == "classification" and state.get("normal_label"):
         # A saved evaluation or an approval for another good class cannot open a pass.
         from backend.engine.getitune_runtime import classifier
-        from .verdict import project_normal_classes
+        from .verdict import own_good_class, project_normal_classes
         runtime = classifier(model_id, Path(project["models_dir"]))
         if runtime is not None:
             normal = project_normal_classes(runtime.metadata["classes"], dict(state, photos=state.get("photos", {})))
-            gate = runtime.metadata.get("passGate")
-            if len(normal) != 1 or (gate is not None and gate.get("normalClass") not in normal):
+            if not own_good_class(state, normal, runtime.metadata):
                 raise ApiV2Error(409, "normal_label_changed",
                                  "양품 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
     reason = pass_context(project, model_id, state).get("regionHold")

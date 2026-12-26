@@ -289,7 +289,7 @@ def mark_schema(db, *, touch=False):
         db.execute("""create table main.change_mark(
             id integer primary key check(id=1), mark text not null, began text, first text)""")
         db.execute("insert into main.change_mark select 1, m, m, m from (select lower(hex(randomblob(12))) as m)")
-    bump = "begin update change_mark set mark=lower(hex(randomblob(12))); end"
+    bump = BUMP
     columns = {row[1] for row in db.execute("pragma main.table_info(photos)")}
     watched = ",".join(name for name in ("decision", "reviewer", "reviewedAt", "result") if name in columns)
     db.execute(f"create trigger if not exists main.mark_photos_update after update{' of ' + watched if watched else ''} "
@@ -298,9 +298,25 @@ def mark_schema(db, *, touch=False):
     if "evidence" in tables:
         for event in ("insert", "update", "delete"):
             db.execute(f"create trigger if not exists main.mark_evidence_{event} after {event} on evidence {bump}")
+    mark_actions(db)
     if touch:
         db.execute("update main.change_mark set mark=lower(hex(randomblob(12)))")
     return True
+
+
+BUMP = "begin update change_mark set mark=lower(hex(randomblob(12))); end"
+
+
+def _events(table):
+    return {f"mark_{table}_{event}" for event in ("insert", "update", "delete")}
+
+
+def mark_actions(db):
+    """The mark moves with what each row of a history means (``photo_history.ACTIONS``) as well. An inspection of an earlier
+    version gets this with its next decision, or when it is read again: a start does not read it for that (``_mark``)."""
+    if marked(db) and db.execute("select 1 from main.sqlite_master where name='decision_actions' and type='table'").fetchone():
+        for event in ("insert", "update", "delete"):
+            db.execute(f"create trigger if not exists main.mark_actions_{event} after {event} on decision_actions {BUMP}")
 
 
 def marked(db):
@@ -339,7 +355,10 @@ def _mark(root, lacks=None):
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
             names = {row[0] for row in db.execute(
                 "select name from sqlite_master where name in ('change_mark','evidence') or name like 'mark!_%' escape '!'")}
-            if "change_mark" not in names or len(names - {"change_mark", "evidence"}) != (5 if "evidence" in names else 2):
+            # All of its triggers, by name: a later version may have added some of its own. Those of ``mark_actions`` came
+            # later: none of them is as good as all.
+            needed = {"change_mark", "mark_photos_update", "mark_photos_delete"} | (_events("evidence") if "evidence" in names else set())
+            if not needed <= names or names & (later := _events("actions")) not in (set(), later):
                 return None
             row = db.execute("select mark from change_mark").fetchone()
             return row[0] if row and not (lacks and lacks(db)) else None
@@ -802,8 +821,9 @@ def index_rows(run, pid, name, details, out, trial, agreed=None):
     The one rule for the decision route, the return of a repeat and the reading after a start, a restore
     or an upgrade. A decision in dispute keeps its weight (marked); a decision that is held for a person
     is no decision that stands, except a re-check an undo left (a person's decision taken back, none confirmed
-    since) or one whose latest word cannot be shown (``record_recovery.BEHIND``): it weighs on the same picture as a
-    dispute (``HELD_WORD``) until a person decides the photo again. So does a photo that stands as an earlier version left it
+    since), one whose latest word cannot be shown (``record_recovery.BEHIND``) or one beside an action nobody can read
+    (``UNMATCHED``: it may have been a reject): it weighs on the same picture as a dispute (``HELD_WORD``) until a person
+    decides the photo again. So does a photo that stands as an earlier version left it
     with a defect opinion that counts (R300: a dispute of the first versions, which named no decision), and one that waits
     although a second person's agreement with a reject still counts (``agreed``: R301, ``agreed_left``, asked only then);
     a repeat is indexed as a copy of its original."""
@@ -817,8 +837,9 @@ def index_rows(run, pid, name, details, out, trial, agreed=None):
     region = (([(run, pid, pixels, name, "NG", seq, int(bool(trial)), 0, fingerprint)], [(run, pid)])
               if out.get("regionDefect") else ([], []))
     waits = out.get("decision") is None or out.get("needsReview")
-    if not out.get("regionDefect") and (out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND)
-                                        or waits and (out.get("earlierDefect") or agreed and agreed())):
+    if not out.get("regionDefect") and (
+            out.get("returnedFor") in (verdicts.UNDONE, record_recovery.BEHIND, record_recovery.UNMATCHED)
+            or waits and (out.get("earlierDefect") or agreed and agreed())):
         return ([(run, pid, pixels, name, HELD_WORD, seq, int(bool(trial)), int(bool(out.get("sorting"))),
                   fingerprint)], [(run, pid)], [])
     if waits:
