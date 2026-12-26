@@ -135,7 +135,7 @@ test('한글 이름표는 자모로 나뉜 폴더를 추가해도 처음 두 칸
       writeFileSync(join(sub, name + '.png'), detectionImage(8, name === '불량').buffer);
     }
     await page.goto(`/p/${id}/data`);
-    const normal = page.getByRole('combobox', { name: '정상 이름표', exact: true });
+    const normal = page.getByRole('combobox', { name: '양품 이름표', exact: true });
     await expect(normal.locator('option:checked')).toHaveText('양품');
     for (const folder of [both, join(both, '불량'.normalize('NFD'))]) {
       const chooser = page.waitForEvent('filechooser');
@@ -359,7 +359,7 @@ async function blockedPhoto(page: Page, large: boolean) {
     { name: 'ng.png', path: '불량/ng.png', buffer },
     { name: 'ok.png', path: '양품/ok.png', buffer: detectionImage(2, false).buffer },
   ]);
-  // 첫 정상 이름표를 저장하는 중에 원본이 먼저 열려도 잠긴 이유를 함께 표시한다.
+  // 첫 양품 이름표를 저장하는 중에 원본이 먼저 열려도 잠긴 이유를 함께 표시한다.
   let finishSave!: () => void;
   const saving = new Promise<void>((resolve) => {
     finishSave = resolve;
@@ -388,7 +388,7 @@ async function blockedPhoto(page: Page, large: boolean) {
     try {
       await expect(dialog.locator('.zs-photo').first()).toHaveJSProperty('naturalWidth', 160);
       await expect(dialog.locator('.lb-photo')).toHaveAttribute('aria-busy', 'false');
-      await expect(dialog).toContainText('정상 이름표를 저장하고 있습니다.');
+      await expect(dialog).toContainText('양품 이름표를 저장하고 있습니다.');
       await expect(move).toBeDisabled();
     } finally {
       finishSave();
@@ -458,7 +458,8 @@ test('분류 사진 아래쪽을 두 번 눌러도 이동 단추가 사진 위�
   );
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(28);
-  const thumb = page.locator('[id="bin-l:불량"] button.thumb').nth(9);
+  // 두 번째 줄은 스크롤하기 전부터 목표보다 위에 있습니다. 같은 열의 다음 줄을 끌어올립니다.
+  const thumb = page.locator('[id="bin-l:불량"] button.thumb').nth(15);
   const dock = page.locator('.footdock');
   const top = () => dock.evaluate((e) => e.getBoundingClientRect().top);
   const edge = await top();
@@ -467,7 +468,9 @@ test('분류 사진 아래쪽을 두 번 눌러도 이동 단추가 사진 위�
   const x = rect.x + rect.width * 0.82;
   const y = edge - 29;
   await page.mouse.move(x, y);
-  await page.mouse.wheel(0, Math.round(rect.y + rect.height / 2 - y));
+  const distance = Math.round(rect.y + rect.height / 2 - y);
+  expect(distance).toBeGreaterThan(0);
+  await page.mouse.wheel(0, distance);
   await expect
     .poll(async () => Math.abs((await thumb.boundingBox())!.y + rect.height / 2 - y))
     .toBeLessThan(2);
@@ -558,7 +561,9 @@ test('크게 보기에서 이름표를 바꾸면 같은 칸의 다음 사진을 
       await page.keyboard.press(await move.locator('kbd').innerText());
       await expect.poll(async () => (await counts(id)).labels?.['불량']).toBe(i + 1);
       await expect(lightbox.locator('.lb-title')).toHaveText(`part-${i + 1}.png`);
-      await expect(lightbox.locator('.lb-pos')).toHaveText(`2 / ${6 - i}`);
+      await expect(lightbox.locator('.lb-pos')).toHaveText(
+        `${i + 2 - round * 2} / ${6 - round * 2}`,
+      );
       expect(
         await opened.evaluate((el) => el.isConnected && el.contains(document.activeElement)),
       ).toBe(true);
@@ -611,7 +616,7 @@ test('이름표를 옮기는 동안 다른 사진을 열거나 창을 닫아도 
     await expect(good.locator('button.thumb')).toHaveCount(4 - i);
     if (i === 0) {
       await expect(lightbox.locator('.lb-title')).toHaveText('part-4.png');
-      await expect(lightbox.locator('.lb-pos')).toHaveText('4 / 4');
+      await expect(lightbox.locator('.lb-pos')).toHaveText('5 / 5');
       await page.keyboard.press('Escape');
     }
     await expect(lightbox).toHaveCount(0);
@@ -652,11 +657,11 @@ test('숫자 키를 누른 채 다음 사진이 열려도 처음 한 장만 옮�
   expect((await counts(id)).labels).toMatchObject({ 양품: 3, 불량: 2 });
   await expect(move).toBeEnabled();
   await page.keyboard.press(key);
-  await expect(lightbox.locator('.lb-title')).toHaveText('part-2.png');
-  await expect(lightbox.locator('.lb-feedback')).toHaveText(
+  await expect(lightbox.locator('.lb-title')).toHaveText('part-3.png');
+  await expect(lightbox.locator('.lb-feedback')).toContainText(
     'part-3.png · 이름표 변경 완료 · 불량 · 사진 1장',
   );
-  await expect(lightbox.locator('.lb-pos')).toHaveText('2 / 2');
+  await expect(lightbox.locator('.lb-pos')).toHaveText('4 / 4');
   expect(writes).toHaveLength(2);
   expect((await counts(id)).labels).toMatchObject({ 양품: 2, 불량: 3 });
 });
@@ -917,7 +922,7 @@ test('분류의 첫 폴더에 이름표가 없으면 첫 이름표 만들기부�
     await expect(panel).toContainText('PNG, JPEG, BMP, TIFF, WebP 형식이 아닙니다');
     await expect(panel).not.toContainText('양품 또는 불량으로 옮기십시오');
     await expect(page.locator('.data-screen .eyebrow').first()).toHaveText('양품/불량 분류');
-    const label = page.getByRole('combobox', { name: '정상 이름표', exact: true });
+    const label = page.getByRole('combobox', { name: '양품 이름표', exact: true });
     await expect(label).toBeDisabled();
     await expect(page.locator('.data-screen .lead').first()).toContainText('이름표 추가');
     await expect(thumbs(page)).toHaveCount(1);

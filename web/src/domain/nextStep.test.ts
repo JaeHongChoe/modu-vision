@@ -13,6 +13,7 @@ import {
   modelGate,
   passLineProjects,
 } from './nextStep';
+import { passHold } from '../api/homeHooks';
 import { anomaly, inspection } from '../messages';
 import { evidence as E } from '../messages.evidence';
 import { applyBar } from '../messages.review';
@@ -150,6 +151,13 @@ describe('오늘: 담당자의 자동 합격 줄', () => {
     ).toEqual(['a', 'b']);
   });
 
+  it('평가 중이라 아직 모르는 프로젝트도 줄이 있다', () => {
+    const held = new Map([['a', null]]);
+    expect(passLineProjects([p('a', true), p('b', true)], held).map((x) => x.id)).toEqual(['a']);
+    expect(passHold(held, 'a')).toBeNull();
+    expect(passHold(held, 'b')).toBe(false);
+  });
+
   it('작업자에게는 줄이 없다 (재검이 먼저)', () => {
     expect(passLineProjects([p('a', false)], new Map([['a', true]]))).toEqual([]);
   });
@@ -209,7 +217,7 @@ describe('단위는 제목과 같다', () => {
 
 describe('사전 학습 파일 없이 학습한 모델은 지정할 수 있다고 하지 않는다', () => {
   const next = (value: string) => ({ recall: null, next: value }) as never;
-  it('서버 설정으로 끈 모델도 위치 검증을 통과해야 시험 검사를 알린다', () => {
+  it('서버 설정으로 끈 모델도 위치 검증을 통과해야 비운영 검사를 알린다', () => {
     const allowed = { recall: null, next: 'pretrainedServer' } as const;
     expect(serverTrialOnly(allowed)).toBe(true);
     expect(inspectionBlock(allowed)).toBeNull();

@@ -26,7 +26,7 @@ export const install = {
     manageOnly: '설치 명령은 프로젝트 담당자에게 표시됩니다.',
     blocked: {
       gpu_inspection_required:
-        '검사 판정이 GPU에서 실행되고 있지 않아 TensorRT를 쓸 수 없습니다. 먼저 위의 조치로 GPU 판정을 사용할 수 있게 하십시오.',
+        '검사 판정이 GPU에서 실행되고 있지 않아 TensorRT를 쓸 수 없습니다. 사용하려면 서버 관리자가 서버 설정에서 검사 전용 GPU를 지정하고 서비스를 다시 시작해야 합니다.',
       gpu_inspection_active:
         'GPU 판정과 OpenVINO를 같은 환경에서 사용할 수 없습니다. GPU 판정을 유지하려면 TensorRT를 검토하십시오.',
       gpu_runtime_installed:

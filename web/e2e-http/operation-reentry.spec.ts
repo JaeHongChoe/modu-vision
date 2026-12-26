@@ -1,6 +1,17 @@
 import { expect, test } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { partImage } from './images';
-import { api, trainFast, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  switchableRoute,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확인 조건을 표시한다', async ({ page }) => {
   test.setTimeout(300_000);
@@ -10,18 +21,13 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
     normalLabel: '양품',
   });
   const path = '/projects/' + id;
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   const designate = async (model: string) =>
     api(path + '/models/' + model + '/active', { reason: '재지정 후 자동 합격 보류 확인' }, 'PUT');
   const first = await trainFast(id);
   await designate(first);
+  // 다시 지정한 뒤 이 모델로 검사하는 사진이 합격 후보여야 자동 합격 없이 재검으로 간다.
+  await requirePassCandidates(id, first, { 재지정: partImage(700, false) });
   const last = await trainFast(id);
   expect(last).not.toEqual(first);
   await designate(last);
@@ -67,8 +73,8 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
   await expect.soft(status).toContainText(number(first));
   await expect(status).toContainText('보류');
   await expect(status).toContainText('재지정 후');
-  await expect(status).toContainText('불량 97묶음');
-  await expect(status).toContainText('양품 1묶음');
+  await expect(status).toContainText('불량 부품 97개');
+  await expect(status).toContainText('양품 부품 1개');
   await expect(status.getByRole('link', { name: '누적 근거 보기' })).toHaveAttribute(
     'href',
     '/p/' + id + '/result#pass-evidence',
@@ -77,48 +83,12 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
   const section = page.getByRole('heading', { name: '이전 운영 모델을 다시 지정할 때' });
   await expect(section).toBeFocused();
   await expect(section).toBeInViewport();
-  // 별도 세션의 재검을 반영하되 새 조회가 실패하면 오래된 합격 근거를 현재 상태로 보이지 않는다.
-  await page.goto(overview);
-  await expect(status).toContainText('불량 97묶음');
-  await expect(page.locator('[aria-labelledby="op-todo"]')).toContainText('확인할 사진이 없습니다');
+  // 권한이 낮은 역할의 화면. 단일 사용자 서버는 역할을 내지 않으므로(역할은 팀 서버에서만 생긴다) 실제 프로젝트 응답의
+  // 접근 정보만 바꾼다. 재지정 근거는 아직 확인한 사진이 없어 놓칠 수 있는 비율을 계산할 수 없다.
   const projectUrl = '**/api/v2' + path;
-  const runsUrl = '**/api/v2' + path + '/inspections?archive=available';
-  let interrupted = false;
-  await page.route(projectUrl, async (route) => {
-    if (interrupted) return route.abort('connectionreset');
-    const response = await route.fetch();
-    const data = await response.json();
-    Object.assign(data.validationPolicy.reentryEvidence, { missed: 1, missRateUpper95: 1 });
-    Object.assign(data.validationPolicy.fieldEvidence, { missed: 9, approximateUnits: true });
-    await route.fulfill({ response, json: data });
-  });
-  await page.route(runsUrl, async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    data.items = [{ id: 'review', state: 'needs_review', reviewCount: 4 }];
-    await route.fulfill({ response, json: data });
-  });
-  await page.clock.fastForward(31_000);
-  await expect.soft(status).toContainText('놓친 불량이 있어');
-  await expect(status).toContainText('놓친 불량 1');
-  await expect(status).not.toContainText('현장 확인 누적');
-  await expect.soft(page.locator('[aria-labelledby="op-todo"]')).toContainText('재검 4장');
-  interrupted = true;
-  await page.clock.fastForward(31_000);
-  const retryEvidence = status
-    .getByRole('alert')
-    .filter({ hasText: '자동 합격 근거를 다시 읽지 못했습니다' });
-  await expect.soft(retryEvidence).toBeVisible();
-  await expect.soft(status).not.toContainText('불량 97묶음');
-  await expect(status.locator('a[href*="#pass-evidence"]')).toHaveCount(0);
-  interrupted = false;
-  await retryEvidence.getByRole('button', { name: '다시 시도' }).click();
-  await expect(retryEvidence).toHaveCount(0);
-  await expect(status).toContainText('놓친 불량이 있어');
-  await page.unroute(projectUrl);
-  await page.unroute(runsUrl);
+  const setProject = await switchableRoute(page, projectUrl);
   for (const role of ['viewer', 'inspector'] as const) {
-    await page.route(projectUrl, async (route) => {
+    setProject(async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       data.access = {
@@ -141,19 +111,92 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
       'href',
       /\/help\/auto-pass#/,
     );
-    await expect(page.getByText('기준 및 예외 변경', { exact: true })).toHaveCount(0);
-    await page.unroute(projectUrl);
+    await expect(page.getByText('기준 변경', { exact: true })).toHaveCount(0);
   }
+  setProject();
 
+  // 별도 세션의 재검을 반영하되 새 조회가 실패하면 오래된 합격 근거를 현재 상태로 보이지 않는다.
+  await page.goto(overview);
+  await expect(status).toContainText('불량 부품 97개');
+  await expect(page.locator('[aria-labelledby="op-todo"]')).toContainText('확인할 사진이 없습니다');
+  // 다른 세션에서 사람이 재지정 뒤의 사진을 확인했다(reentry_fixture): 보류한 사진 둘은 불량, 모델이 합격으로 본 사진
+  // 하나는 불량(놓친 불량), 하나는 양품. 서버가 이 기록으로 재지정 근거를 다시 센다. 서버는 도착 순서로 앞선 확인이
+  // 모두 끝난 묶음까지만 잡은 불량과 양품으로 세므로(놓친 불량은 바로 센다), 아래의 확인하지 않은 검사보다 먼저 기록한다.
+  await promisify(execFile)(
+    (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
+    ['-m', 'web.e2e-http.reentry_fixture', join(process.env.MV_E2E_TMP!, 'projects'), id, first],
+    { cwd: resolve('..'), encoding: 'utf8' },
+  );
+  // 다시 지정한 모델로 검사한 사진은 자동 합격 없이 사람에게 간다.
+  const form = new FormData();
+  for (const i of [0, 1])
+    form.append(
+      'files',
+      new Blob([new Uint8Array(partImage(700 + i, false))]),
+      '재지정' + i + '.png',
+    );
+  const started = await call<{ id: string }>(path + '/models/' + first + '/inspections/upload', {
+    method: 'POST',
+    body: form,
+  });
+  expect(started.status).toBeLessThan(300);
+  const run = await until(
+    '재지정 뒤 검사',
+    () =>
+      api<{ state: string; processed: number; reviewCount: number }>(
+        path + '/inspections/' + started.body.id,
+      ),
+    (r) => r.processed === 2 && r.state !== 'running' && r.state !== 'accepted',
+  );
+  expect(run.reviewCount).toBeGreaterThan(0);
+  type Reentry = {
+    caught: number | null;
+    missed: number | null;
+    confirmedGood: number | null;
+    missRateUpper95: number | null;
+  };
+  const reentry = (await api<{ validationPolicy: { reentryEvidence: Reentry } }>(path))
+    .validationPolicy.reentryEvidence;
+  expect(reentry).toMatchObject({ caught: 2, missed: 1, confirmedGood: 1 });
+  expect(reentry.missRateUpper95).toBeGreaterThan(0.05);
+  await page.clock.fastForward(31_000);
+  await expect.soft(status).toContainText('놓친 불량이 있어');
+  await expect(status).toContainText('놓친 불량 부품 1개');
+  await expect(status).not.toContainText('현장 확인 누적');
+  await expect(status).not.toContainText(/불량 부품 \d+개를 더/);
+  await expect
+    .soft(page.locator('[aria-labelledby="op-todo"]'))
+    .toContainText('재검 ' + run.reviewCount + '장');
+  setProject((route) => route.abort('connectionreset'));
+  await page.clock.fastForward(31_000);
+  const retryEvidence = status
+    .getByRole('alert')
+    .filter({ hasText: '자동 합격 근거를 다시 읽지 못했습니다' });
+  await expect.soft(retryEvidence).toBeVisible();
+  await expect.soft(status).not.toContainText('놓친 불량 부품 1개');
+  await expect(status.locator('a[href*="#pass-evidence"]')).toHaveCount(0);
+  setProject();
+  await retryEvidence.getByRole('button', { name: '다시 시도' }).click();
+  await expect(retryEvidence).toHaveCount(0);
+  await expect(status).toContainText('놓친 불량이 있어');
+  await expect(status).toContainText('보류');
+
+  // 서버가 보내지 않는 응답 모양: 확인 수를 읽지 못한 기록과, 놓침 없이 필요한 불량을 모두 채운 경계값. 실제 응답의 재지정
+  // 근거만 바꿔 화면이 보류를 유지하는지 확인한다.
   for (const [change, message] of [
-    [
-      { caught: 2, missed: 1, confirmedGood: 1, additionalZeroMissDefectsNeeded: 200 },
-      '놓친 불량이 있어',
-    ],
     [{ missed: null }, '확인 수를 불러오지 못했습니다'],
-    [{ caught: 97, additionalZeroMissDefectsNeeded: 0, missRateUpper95: 0.0499 }, '양품 1묶음'],
+    [
+      {
+        caught: 97,
+        missed: 0,
+        confirmedGood: 0,
+        additionalZeroMissDefectsNeeded: 0,
+        missRateUpper95: 0.0499,
+      },
+      '양품 부품 1개',
+    ],
   ] as const) {
-    await page.route('**/api/v2' + path, async (route) => {
+    setProject(async (route) => {
       const response = await route.fetch();
       const data = await response.json();
       Object.assign(data.validationPolicy.reentryEvidence, change);
@@ -162,7 +205,7 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
     await page.goto(overview);
     await expect(status).toContainText(message);
     await expect(status).toContainText('보류');
-    await expect(status).not.toContainText(/불량 (97|200)묶음을 더/);
-    await page.unroute('**/api/v2' + path);
+    await expect(status).not.toContainText(/불량 부품 (97|200)개를 더/);
   }
+  await page.unrouteAll({ behavior: 'wait' });
 });

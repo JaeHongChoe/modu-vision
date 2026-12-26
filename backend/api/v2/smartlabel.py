@@ -9,6 +9,7 @@ import os
 import select
 import subprocess
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -25,6 +26,9 @@ from .errors import ApiV2Error, not_found
 router = APIRouter(prefix="/projects/{project_id}")
 _lock = threading.Lock()
 _process = None
+# One request takes no longer than this, the wait for the request before it included.
+LIMIT_S = 120
+_ran_out = 0  # how many requests the engine left without an answer for the whole limit
 
 
 def shutdown():
@@ -38,9 +42,19 @@ def shutdown():
 atexit.register(shutdown)
 
 
+def unavailable():
+    return ApiV2Error(503, "smartlabel_unavailable", "스마트 라벨링 엔진을 확인하십시오.")
+
+
 def infer(payload):
-    global _process
-    with _lock:
+    global _process, _ran_out
+    until, seen = time.monotonic() + LIMIT_S, _ran_out
+    if not _lock.acquire(timeout=LIMIT_S):
+        raise unavailable()
+    try:
+        if _ran_out != seen:
+            # The request before this one ran into the limit: the engine does not answer.
+            raise unavailable()
         try:
             if _process is None or _process.poll() is not None:
                 _process = subprocess.Popen(
@@ -59,16 +73,18 @@ def infer(payload):
                 )
             _process.stdin.write(json.dumps(payload) + "\n")
             _process.stdin.flush()
-            if not select.select([_process.stdout], [], [], 120)[0]:
+            left = max(0, until - time.monotonic())
+            if not select.select([_process.stdout], [], [], left)[0]:
+                _ran_out += 1
                 raise TimeoutError
             data = json.loads(_process.stdout.readline())
             if not isinstance(data, dict) or "error" in data:
                 raise ValueError("Smart labeling worker failed")
         except (KeyError, OSError, ValueError) as exc:
             shutdown()
-            raise ApiV2Error(
-                503, "smartlabel_unavailable", "스마트 라벨링 엔진을 확인하십시오."
-            ) from exc
+            raise unavailable() from exc
+    finally:
+        _lock.release()
     if data.get("empty") is True:
         raise ApiV2Error(422, "no_proposal", "표시할 영역이 없습니다.")
     return data
@@ -99,6 +115,8 @@ class SmartProposal(BaseModel):
     tightBox: tuple[int, int, int, int]
     rotatedBox: list[tuple[float, float]]
     score: float
+    # Kinds of the areas already on the photo that lie under the proposal: accepting it replaces them there.
+    replaces: list[str] = []
 
 
 class SmartDecisionResult(BaseModel):
@@ -186,6 +204,20 @@ def one_photo(db, photo_id):
     return json.loads(row[0])
 
 
+def shown(photo):
+    """The proposal as a person sees it, with the kinds it lies over."""
+    proposal = photo.get("smartProposal")
+    if not proposal or not photo.get("maskPng") or not proposal["maskPng"]:
+        return proposal
+    with (
+        Image.open(io.BytesIO(base64.b64decode(photo["maskPng"]))) as mask,
+        Image.open(io.BytesIO(base64.b64decode(proposal["maskPng"]))) as area,
+    ):
+        under = mask.histogram(area.convert("L"))
+    classes = photo.get("maskClasses", [])
+    return dict(proposal, replaces=[name for i, name in enumerate(classes, 1) if under[i]])
+
+
 def mask_version(photo):
     return hashlib.sha256(photo.get("maskPng", "").encode("ascii")).hexdigest()
 
@@ -223,7 +255,7 @@ def create_smart_proposal(
             digest=inputs["digest"],
         )
         db.execute("UPDATE photos SET body=? WHERE id=?", (json.dumps(photo), photo_id))
-        return photo["smartProposal"]
+        return shown(photo)
 
 
 @router.get("/photos/{photo_id}/smart-proposal", openapi_extra=policy("direct"))
@@ -232,7 +264,7 @@ def get_smart_proposal(
 ) -> SmartProposal | None:
     project = project_for(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
-        return one_photo(db, photo_id).get("smartProposal")
+        return shown(one_photo(db, photo_id))
 
 
 @router.post(

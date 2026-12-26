@@ -1,0 +1,53 @@
+/* 서버 폴더를 고르기 전의 안내 한 줄과 고른 폴더의 전체 이름. 선택 상자와 단추가 한 줄에 있으면 그 아래에 두어,
+   폴더를 고를 때 단추가 자리를 옮기지 않게 한다. */
+.folder-required {
+  color: var(--text);
+}
+.row > .folder-required,
+.row > .folder-selected {
+  order: 1;
+  flex-basis: 100%;
+}
+/* 두 시작 화면: 고른 폴더의 서버 경로. 한 줄에 두고 가운데를 줄인다. 너비를 0에서 늘려, 긴 경로가 카드를 넓히지 않게 한다. */
+.folder-path-line {
+  display: flex;
+  gap: var(--s-1);
+  width: 0;
+  min-width: 100%;
+  white-space: nowrap;
+}
+.folder-path-line > bdi {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  user-select: all;
+}
+.folder-path-line > bdi > span {
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+/* 두 시작 화면의 시작 막대(.footbar.sticky): 시작할 수 없는 까닭과 폴더 다시 확인을 단추 옆에 두어, 막대가 가리는 것이
+   시작 전에 읽어야 하는 말이 되지 않게 한다. 문장이 길어도 단추를 아래 줄로 밀지 않는다. */
+.start-bar > div:first-child {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.folder-answer {
+  display: flex;
+  align-items: last baseline;
+  gap: var(--s-3);
+}
+/* 누르는 자리는 글자보다 높다. 다음 줄의 문장이 그 아래쪽을 덮지 않게 한다 */
+.folder-answer > button {
+  position: relative;
+  flex: none;
+  margin-block: calc(-1 * var(--s-2));
+}
+/* 키보드로 옮긴 초점과 새로 나타난 안내가 막대 아래에 들어가지 않는다 */
+:root:has(.start-bar) {
+  scroll-padding-bottom: 8rem;
+}

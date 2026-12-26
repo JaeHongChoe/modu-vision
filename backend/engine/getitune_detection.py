@@ -5,19 +5,25 @@ from functools import cached_property
 import json
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
+from backend.engine import model_files, training_files
 from backend.engine.checkpoint_paths import trusted_job_dir
-
 
 from backend.engine.getitune_portable import detect, iou, rect, MAX_BOXES
 
 
+OWN_EVALUATION = "detection_evaluation.json"   # at the threshold of the model itself
+
+
 class Detector:
+    files = None  # model_files.ModelFiles once bound
+
     def __init__(self, project, model_id):
         models = Path(project["models_dir"]).resolve()
         root = trusted_job_dir(model_id, project_models_dir=models)
@@ -28,7 +34,30 @@ class Detector:
                 raise ValueError("모델 파일을 확인하십시오.")
         self.root = root
         self.project = project
-        self.meta = json.loads((root / "model_meta.json").read_text(encoding='utf-8'))
+        self.meta = model_files.settings(root / "model_meta.json")
+
+    @property
+    def overflow_score(self):
+        """The overflow score of the last photo this thread predicted: line photos may share one detector.
+
+        AttributeError where this thread predicted none: None means "within the box limit", which nobody checked."""
+        return self._calls().overflow_score
+
+    @overflow_score.setter
+    def overflow_score(self, value):
+        self._calls().overflow_score = value
+
+    def _calls(self):
+        return self.__dict__.setdefault("_per_thread", threading.local())
+
+    def load_files(self, files):
+        """Judge from these bytes only: the settings and every session are taken from them now."""
+        from .enhancement_runtime import from_files
+        self.meta = files.json("model_meta.json")
+        self.session = files.session("detector.onnx")
+        if "orientation.onnx" in files:
+            self.orientation = files.session("orientation.onnx")
+        self.enhancement = from_files(files, self.meta)
 
     @cached_property
     def session(self):
@@ -59,27 +88,93 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
-    def saved_evaluation(self, override=None):
+    def saved_evaluation(self, override=None, *, finish=False):
+        """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
+        written once, before the model is designated, and never again while the model is the operating one. For
+        another threshold setting the counts that decide are kept in the project record (``model_binding``).
+
+        An operating model that lost this file is not the one that was designated, and every page says so. One
+        whose identity was recorded without it keeps the evaluation outside its folder (``evaluation_jobs.keep``)."""
+        from backend.api.v2 import evaluation_jobs, model_binding, store
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
-        path = self.root / "detection_evaluation.json"
-        if cutoff != detection_threshold(self.meta):
-            path = self.root / "detection_evaluation_override.json"
+        own = cutoff == detection_threshold(self.meta)
+        stored = self.root / OWN_EVALUATION
+        path = stored if own else self.root / "detection_evaluation_override.json"
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
-        if path.is_file():
-            saved = json.loads(path.read_text(encoding="utf-8"))
-            if saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff:
+
+        def valid(text):
+            saved = json.loads(text) if text is not None else {}
+            return saved if saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff else None
+
+        files = model_files.bundle(self.root)
+        if files is not None:
+            if own:
+                # Nothing that was evaluated counts as nothing found: it opens no pass.
+                return valid(model_files.stored(path)) or dict(
+                    countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
+            if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
+                return kept
+        if not finish and not stored.is_file() and evaluation_jobs.for_a_page():
+            model_binding.require_evidence(self.project, self.root.name, OWN_EVALUATION, False)
+
+        def beside():
+            """Whether the evaluation must not become a file of the model."""
+            return own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+
+        def have():
+            if path.is_file() and (saved := valid(path.read_text(encoding="utf-8"))):
                 return saved
-        result = self.evaluate(cutoff)
+            return evaluation_jobs.kept(self.project, self.root.name, cutoff) if beside() else None
+
+        def make():
+            detector, noted = self, None
+            if beside():
+                noted = evaluation_jobs.basis(self.project, self.root.name)
+                detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
+            result = detector.evaluate(cutoff)
+            if beside():
+                evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
+                return result
+            return self._write(path, result, valid if own else None)
+
+        def job():
+            """The results of a project with a threshold of its own read two evaluations. One job makes both."""
+            for each in cutoffs:
+                self.saved_evaluation(each)
+
+        setting = store.metadata(self.project)[0].get("review_threshold")
+        cutoffs = sorted({cutoff, detection_threshold(self.meta), detection_threshold(self.meta, setting)})
+        return evaluation_jobs.evaluated(self.project, self.root.name, tuple(cutoffs), have, make, job=job)
+
+    def _write(self, path, result, valid):
+        """``valid``: another reader may have finished the same evaluation first, and that one is kept."""
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(result, stream, ensure_ascii=False)
+            if valid:
+                try:
+                    os.link(temporary, path)
+                    return result
+                except FileExistsError:
+                    if saved := valid(path.read_text(encoding="utf-8")):
+                        return saved
+                except OSError:
+                    pass  # a file system without links
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        if getattr(self, "project", None):
+            # The next cut-off replaces this file. What it shows a model would have passed is recorded first.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.refresh(self.project)
         return result
+
+    def finish_evaluation(self):
+        """The evaluation at the model's own threshold, made and kept when there is none yet."""
+        return self.saved_evaluation(finish=True)
 
     def evaluate(self, cutoff=None):
         from backend.api.v2.verdict import detection_threshold
@@ -87,8 +182,11 @@ class Detector:
         classes = self.meta["classes"]
         counts = {c: dict(found=0, missed=0, false=0) for c in classes}
         mistakes = []
-        recipe = json.loads((self.root / "getitune-input.json").read_text(encoding="utf-8"))
+        recipe = training_files.recipe(self.project["project_dir"], json.loads(
+            (self.root / "getitune-input.json").read_text(encoding="utf-8")), ("val",))
         rows = recipe["rows"]
+        from backend.api.v2.model_manifests import prove
+        prove(self.project, self.root.name, [(row[0], row[3], row[4]) for row in rows], recipe.get("snapshotDigests"))
         oriented_rows = []
         total = 0
         limited = 0

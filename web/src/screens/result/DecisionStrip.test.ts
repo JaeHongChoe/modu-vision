@@ -27,6 +27,7 @@ describe('검출·분할의 판단 요약: 놓친 불량은 하나, 위치 수�
     const figure = denseMissedFigure({ missed: 2, defects: 27, missedLocations: 3 }, null);
     expect(figure?.value).toBe('2 / 27장');
     expect(figure?.locations).toBe('위치를 찾지 못한 불량 사진 3장');
+    expect(figure?.places).toBeNull();
     expect(figure?.bad).toBe(true);
   });
 
@@ -34,6 +35,8 @@ describe('검출·분할의 판단 요약: 놓친 불량은 하나, 위치 수�
     const figure = denseMissedFigure({ missed: 0, defects: 27, missedLocations: 4 }, null);
     expect(figure?.line).toBe('평가에서 놓친 불량 없음');
     expect(figure?.locations).toBe('위치를 찾지 못한 불량 사진 4장');
+    // 나쁨 표시는 0장이 아니라 이 수의 것이다
+    expect(figure?.places).toBe(4);
     expect(figure?.bad).toBe(true);
   });
 
