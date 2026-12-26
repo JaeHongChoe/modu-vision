@@ -885,13 +885,18 @@ def _read_by(api, base, run, pid):
 
 
 # Part B (C4) as decided (2026-12-23): a reject is told to everybody at once, so the two lists differ by it and are not
-# asked to be equal. What says nothing is the pass that waits: it reads like a photo nobody has decided (P7, R302).
+# asked to be equal. What says nothing is the pass that waits (the next test).
 def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
     views = _under_both_first_votes(reviewers)
     assert [(queue, claimed) for queue, _, claimed in views] == [(["1"], "1"), (["2"], "2")]   # the pass, never the reject
     assert all(sorted(order) == [1, 2] for _, order, _ in views)
 
+
+def test_a_pass_that_waits_reads_like_a_photo_nobody_has_decided(reviewers):
+    """P7, R302. The other photo is rejected, which is told at once. The project holds no other inspection: a picture that
+    waits elsewhere has a reason of its own before anybody decides it here."""
     api, other, base, _ = reviewers
+    percent(api, base, 100)
     run = upload(api, base, ["c.png", "d.png"])
     summary = terminal(api, run)
     before = [_read_by(other, base, run, pid) for pid in (1, 2)]

@@ -76,7 +76,8 @@ def test_the_undo_of_an_agreement_is_announced_to_the_line_before_it_waits(waiti
     monkeypatch.setattr(review_queue, "own_agreement", noting(asked))
     monkeypatch.setattr(review_claims, "take_answer_back", noting(taken))
     undo_photo(waiting.other, waiting, SECOND).raise_for_status()
-    assert len(seen) == 3 and all(seen), seen   # before the lock, under it, and at the write
+    # Twice for the word beside the button (``undoRecords``), which holds nothing; before the lock, under it, at the write.
+    assert seen[1:4] == [True] * 3 and not any(seen[:1] + seen[4:]), seen
     assert not line_stops.waiting(project)
 
 

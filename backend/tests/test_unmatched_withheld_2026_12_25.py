@@ -218,6 +218,18 @@ def test_the_photo_is_a_re_check_for_the_second_person_with_the_reason(reviewers
         assert (answer.status_code, answer.json()["code"]) == (503, "records_differ"), answer.text
         return
     answer.raise_for_status()
+    end = listed(case.api, case.run)[1]
+    if name == "no history rows":   # the file found that the records differ: the rows are written again from the record
+        # before the decision, and it answers a pass that waits, like any other. Without the file: the next test.
+        assert (end["decision"], end["verdict"], end["disputedDecision"]) == (None, "REVIEW", "OK"), end
+        return
+    assert end["decision"] == "NG", end
+
+
+def test_a_reject_on_a_pass_without_its_rows_counts_at_once_when_nothing_was_compared(reviewers, monkeypatch):
+    case = passed(reviewers, monkeypatch, UNMATCHED_PASSES["no history rows"])
+    row = listed(case.other, case.run)[1]
+    decide(case.other, case.run, case.summary, 1, "NG", row["decisionRevision"], visibleMs=600).raise_for_status()
     assert listed(case.api, case.run)[1]["decision"] == "NG"
 
 
