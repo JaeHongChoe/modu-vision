@@ -821,9 +821,7 @@ export function ReviewMode({
         </div>
         <div className="row">
           {!check && !more?.syncError && (remaining > 0 || (!sorting && !inFlight && !undoing)) && (
-            <span className="review-remaining">
-              {RF.remaining(remaining)}
-            </span>
+            <span className="review-remaining">{RF.remaining(remaining)}</span>
           )}
           {!check && !more?.syncError && tally.second > 0 && (
             <span className="small muted">{RL.waiting(tally.second, remaining)}</span>
@@ -1236,7 +1234,9 @@ export function ReviewMode({
                     </span>
                     {!canUndo(row) && !rejectOnly && <span className="muted">{RF.noUndo}</span>}
                     <span className="muted">
-                      {!canUndo(row) ? null : team && !processFailed && (!mine || row.secondCheck) ? (
+                      {!canUndo(row) ? null : team &&
+                        !processFailed &&
+                        (!mine || row.secondCheck) ? (
                         <CurrentSecondCheck projectId={project.id} run={run} row={row} />
                       ) : (
                         !mine && RF.savedNote

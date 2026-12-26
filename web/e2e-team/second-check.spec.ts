@@ -194,9 +194,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       );
       await expect(second.getByRole('button', { name: '검사 시작', exact: true })).toHaveCount(0);
       await expect(second.getByRole('columnheader', { name: '상태 · 확정한 사람' })).toBeVisible();
-      await expect(
-        second.getByRole('cell', { name: /^확인 대기(?: · |$)/ }).first(),
-      ).toBeVisible();
+      await expect(second.getByRole('cell', { name: /^확인 대기(?: · |$)/ }).first()).toBeVisible();
       const source = new RegExp(`/photos/${Number(first.replace(/[^0-9]/g, ''))}/view/base[.]jpg`);
       const pass = second.getByRole('button', { name: '합격으로 확정', exact: true });
       const fail = second.getByRole('button', { name: '불합격으로 확정', exact: true });

@@ -93,6 +93,9 @@ describe('이견 정리 창의 두 판정', () => {
 
   it('불합격이 남은 사진은 불합격과 합격이다', () => {
     expect(settlementSides(recorded)).toEqual({ standing: 'NG', opinion: 'OK' });
+  });
+});
+
 describe('기록하는 중이라는 표시는 서버의 답을 알면 끝난다', () => {
   const after = (...actions: MarkAction[]): DecisionMarks => actions.reduce(decisionMarks, noMarks);
   const sent = (choice: string, over: Partial<InspectionRow> = {}, at = 100): MarkAction => ({

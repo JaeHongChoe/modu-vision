@@ -274,7 +274,9 @@ test('한 사람이 합격으로 확정한 사진은 확인 대기에 남고, �
           await confirmKey(second, 'f');
           await expect.poll(() => posts.length).toBe(1);
           await second.keyboard.press('z');
-          await expect(second.locator('.toast').filter({ hasText: '판정을 저장하는 중입니다.' })).toBeVisible();
+          await expect(
+            second.locator('.toast').filter({ hasText: '판정을 저장하는 중입니다.' }),
+          ).toBeVisible();
         } finally {
           release();
         }
@@ -291,7 +293,11 @@ test('한 사람이 합격으로 확정한 사진은 확인 대기에 남고, �
         await confirmKey(second, 'f');
         expect(posts).toHaveLength(1);
         await second.keyboard.press('Escape');
-        await second.locator(`[data-inspection-row="${previous.replace(/\D/g, '')}"]`).getByRole('button').first().click();
+        await second
+          .locator(`[data-inspection-row="${previous.replace(/\D/g, '')}"]`)
+          .getByRole('button')
+          .first()
+          .click();
         await expect(number).toHaveText(previous);
         await expect(reject).toBeEnabled();
         await decide(second, 'f');

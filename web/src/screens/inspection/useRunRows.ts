@@ -256,7 +256,8 @@ export function useRunRows(
     ),
     /** 목록을 다시 읽는 중이다: 판정이 바뀐 사진이 잠시 어느 목록에도 없을 수 있다 */
     refreshing: fetching || changed,
-    loading: !between && (queries.some((q) => q.isLoading) || (!rows.length && (changed || fetching))),
+    loading:
+      !between && (queries.some((q) => q.isLoading) || (!rows.length && (changed || fetching))),
     error: queries.find((q) => q.isError)?.error ?? null,
     hasMore: queries.some((q) => q.hasNextPage),
     loadingMore: queries.some((q) => q.isFetchingNextPage),
