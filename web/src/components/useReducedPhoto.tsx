@@ -13,13 +13,7 @@ import { personAct, type PersonAct } from './personAct';
 export const QUESTION_READ_MS = 1000;
 
 /** 원본 해상도로 실제로 본 자리가 있어야 한다. 앞 사진에서 이어진 확대 배율은 세지 않는다. */
-export function useSeenAtFull({
-  photoId,
-  ready,
-}: {
-  photoId: string | undefined;
-  ready: boolean;
-}) {
+export function useSeenAtFull({ photoId, ready }: { photoId: string | undefined; ready: boolean }) {
   const stage = useRef<StageHandle>(null);
   const [seenId, setSeenId] = useState<string>();
   const opened = useRef<number | null>(null);
@@ -47,9 +41,8 @@ export function useSeenAtFull({
     queueMicrotask(() => {
       if (!live) return;
       const now = read();
-      opened.current = now?.enlarged && (now.scaleBrowserPixels ?? 0) >= 1
-        ? now.scaleBrowserPixels
-        : null;
+      opened.current =
+        now?.enlarged && (now.scaleBrowserPixels ?? 0) >= 1 ? now.scaleBrowserPixels : null;
       note();
     });
     return () => {

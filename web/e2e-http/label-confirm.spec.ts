@@ -311,7 +311,9 @@ for (const viewport of [
     test('원본을 기다리는 100% 화면에서 불량 없음은 다시 묻는다', async ({ page }) => {
       const id = await project('detection', '원본 대기', largePhotos());
       let release!: () => void;
-      const held = new Promise<void>((resolve) => { release = resolve; });
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       await page.route('**/photos/*/full.jpg', async (route) => {
         await held;
         await route.continue();
