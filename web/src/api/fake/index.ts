@@ -8,6 +8,7 @@ import { simulatedAccess, fakeProjectAccess } from './access';
 import type { QueueItem } from '../projectAccess';
 import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeLabelQuality } from './labelQuality';
+import { fakeLabelRequests } from './labelRequests';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
 import { createFakeLineResponse } from './lineResponse';
@@ -1311,6 +1312,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
   });
   const labelQuality = fakeLabelQuality((id) => rec(id).dataset, organize);
+  const labelRequests = fakeLabelRequests(
+    (id) => rec(id).dataset,
+    (id) => api.getResults(id),
+    (id) => rec(id).project.normalLabel,
+  );
   const fieldReservations = new Map<string, Map<string, 'training' | 'holdout'>>();
   const reservations = (id: string) => {
     let rows = fieldReservations.get(id);
@@ -1569,6 +1575,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       secondDone,
     ),
     labelQuality: labelQuality.api,
+    labelRequests,
     capabilities: {
       teamSettings: true,
       simulatedAdministrator: access.role === 'admin',
@@ -2123,9 +2130,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
-    async resolveWrongPhoto(projectId, wrongId, action: WrongAction, _correction, reason) {
+    async resolveWrongPhoto(projectId, wrongId, action: WrongAction) {
       const r = rec(projectId);
-      r.resolved[wrongId] = resolutionText(action) + (reason ? ' · ' + reason : '');
+      r.resolved[wrongId] = resolutionText(action);
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
@@ -2639,6 +2646,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           partial: evaluated / 7 < 0.9,
           // 분류 모델의 채점: 맞힌 수와 틀린 수
           metrics: { total: evaluated, correct: evaluated - 1, wrong: 1 },
+          recordedMisses: { total: 0, unreadable: 0, photos: [], unreadModels: 0 },
+          labelChanges: {
+            since: reevaluations.get(modelId)?.length ? 'evaluation' : 'training',
+            compared: evaluated,
+            changed: 0,
+            toGood: 0,
+            toDefect: 0,
+            renamed: 0,
+            people: [],
+            openRequests: (await labelRequests.list(projectId, 'open', 1)).total,
+          },
         };
         const list = [item, ...(await api.evaluations!.list(projectId, modelId))];
         reevaluations.set(modelId, list);

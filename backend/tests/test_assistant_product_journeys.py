@@ -90,6 +90,17 @@ def approve(client, rid, tool, **target):
     respond(client, rid, "approval", event, approve=True)
 
 
+def started_job(client, rid, tool):
+    """The job an approved tool call started, once the assistant has its answer."""
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        for event in client.get(f"{BASE}/runs/{rid}/events").json()["events"]:
+            if event["type"] == "result" and event.get("operationId", "").startswith(tool + "_"):
+                return event["result"]["id"]
+        time.sleep(0.05)
+    pytest.fail(f"{tool} started no job")
+
+
 def checked(session, project, path, **body):
     response = session[1].post(f"{API}/{project}{path}", json=body)
     response.raise_for_status()
@@ -212,6 +223,11 @@ def test_search_three_and_keep_fewest_misses(product_session):
     ]
     rid, scripted = start_journey(session, "후보 3개를 같은 검증 사진에서 비교하고 미검이 가장 적은 모델을 선택하십시오.", steps, project=project)
     approve(c, rid, "search_models", project_id=project, maxRuns=3, candidates=options)
+    # Nearly all the time goes into three real CPU trainings, one after another: 30 s each on a quiet machine, up to
+    # six minutes on one with five runnable tasks per core. So wait for the search itself, with the bound the other
+    # real CPU trainings have (test_getitune_journey.trained), and then for the assistant's next card.
+    search = started_job(c, rid, "search_models")
+    assert wait_job(c, project, search, timeout=600, while_moving=True)["state"] == "done"
     activate = wait(c, rid, "approval")["events"][-1]
     winner = activate["target"]["model_id"]
     approve(c, rid, "activate_model", project_id=project, model_id=winner)

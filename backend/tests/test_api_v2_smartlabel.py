@@ -198,3 +198,91 @@ def test_worker_empty_reply_and_failures_have_distinct_codes(monkeypatch, reply,
         smartlabel.infer({})
     assert (exc.value.status, exc.value.code) == (status, code)
     assert (smartlabel._process is None) == (status == 503)
+
+
+def test_proposal_names_the_kinds_it_would_replace(server, monkeypatch):
+    _, api = server
+    pid = create(api, "겹친 종류", "segmentation")
+    root = f"/api/v2/projects/{pid}"
+    wait(api, pid, api.post(root + "/imports", files=sample(1)).json()["id"])
+    (photo,) = api.get(root + "/photos").json()["items"]
+    url = root + "/photos/" + photo["id"] + "/smart-proposal"
+    for x, name in ((2, "scratch"), (40, "dent")):
+        api.post(root + "/labels", json={"name": name}).raise_for_status()
+        stroke = {"kind": "rectangle", "cls": name, "points": [[x, 60], [x + 20, 80]]}
+        revision = api.get(root + "/photos").json()["items"][0]["revision"]
+        api.put(photo["maskUrl"], json={"revision": revision, "reviewed": False, "base": "current",
+                                        "strokes": [stroke]}).raise_for_status()
+    buf = io.BytesIO()
+    area = Image.new("1", (96, 96))
+    area.paste(1, (45, 65, 55, 75))  # inside "dent" only
+    area.save(buf, "PNG")
+    monkeypatch.setattr(
+        smartlabel,
+        "infer",
+        lambda req: dict(maskPng=base64.b64encode(buf.getvalue()).decode(), polygons=[], tightBox=[45, 65, 10, 10],
+                         rotatedBox=[], score=0.9),
+    )
+    made = api.post(url, json={"box": [44, 64, 56, 76]}).json()
+    assert made["replaces"] == ["dent"]
+    assert api.get(url).json() == made
+
+
+@pytest.fixture
+def engine_script(tmp_path, monkeypatch):
+    """A stand-in engine: the shell script given is started in place of the engine's Python."""
+    def start(body, limit):
+        script = tmp_path / "engine"
+        script.write_text("#!/bin/sh\n" + body)
+        script.chmod(0o755)
+        monkeypatch.setenv("MODU_SMARTLABEL_PYTHON", str(script))
+        monkeypatch.setattr(smartlabel, "LIMIT_S", limit)
+        smartlabel.shutdown()
+
+    yield start
+    smartlabel.shutdown()
+
+
+def ask_at(delays):
+    """Send one request at each time and give (seconds it took, code of the refusal or None) for each."""
+    import threading
+    import time
+
+    results = [None] * len(delays)
+
+    def ask(i, delay):
+        time.sleep(delay)
+        start = time.monotonic()
+        code = None
+        try:
+            smartlabel.infer({})
+        except smartlabel.ApiV2Error as exc:
+            code = exc.code
+        results[i] = (time.monotonic() - start, code)
+
+    threads = [threading.Thread(target=ask, args=item) for item in enumerate(delays)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    return results
+
+
+def test_a_request_that_waited_is_refused_as_soon_as_the_one_before_ran_into_the_limit(engine_script):
+    engine_script("exec sleep 60\n", 2)
+    first, second, third = ask_at([0, 1, 1.2])
+    assert {code for _, code in (first, second, third)} == {"smartlabel_unavailable"}
+    assert 1.9 <= first[0] < 3
+    # Refused with the first one, not after a limit of its own.
+    assert second[0] < 1.9 and third[0] < 1.7
+    # The next request finds a new engine and is not refused for what happened before it.
+    (later,) = ask_at([0])
+    assert 1.9 <= later[0] < 3
+
+
+def test_the_wait_for_the_request_before_counts_into_the_limit(engine_script):
+    engine_script('while read -r line; do sleep 1.5; echo "{}"; done\n', 2)
+    first, second = ask_at([0, 0.2])
+    assert first[1] is None and first[0] < 2
+    assert second[1] == "smartlabel_unavailable"
+    assert 1.9 <= second[0] < 2.6

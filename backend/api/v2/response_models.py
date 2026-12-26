@@ -812,6 +812,9 @@ class ModelResponse(BaseModel):
     splitCounts: dict[str, int] | None
     searchId: str | None
     validationOnly: bool
+    # Recorded misses that had left the project when this model was trained. Its first result does not contain them;
+    # comparisons and re-evaluations do. None: not counted at that time.
+    recordedMissesLeftOut: int | None = None
     metrics: dict[str, ModelMetric | None]
     speed: str | None
     createdAt: float
@@ -906,6 +909,51 @@ def json_response(model, status=200):
 
 
 
+class LabelChangePerson(BaseModel):
+    # Who asked for a confirmed change, otherwise who last saved the photo's label.
+    changedBy: str | None
+    # None: nobody else confirmed the change.
+    confirmedBy: str | None
+    count: int
+
+
+class LabelChanges(BaseModel):
+    """Labels that differ between this evaluation and the one before it, over the photos both used."""
+    since: Literal["training", "evaluation"]
+    sinceEvaluationId: str | None = None
+    compared: int
+    # Of these, photos the previous evaluation did not use: compared with the training record instead.
+    returned: int = 0
+    changed: int
+    # None: this inspection has no good label, so there is no direction to count.
+    toGood: int | None
+    toDefect: int | None
+    # Only the name of the label was changed for the whole project.
+    renamed: int
+    people: list[LabelChangePerson]
+    # Requests on these photos still waiting for another person: evaluated with the original label.
+    openRequests: int
+
+
+class RecordedMissPhoto(BaseModel):
+    id: str
+    name: str
+    # Why the record was used instead of the photo's label: it left the project, has no finished label, or says good
+    # or marks another place without the agreement of two people. None: only the picture itself could not be read.
+    reason: Literal["removed", "unlabelled", "good", "moved"] | None = None
+    unreadable: bool = False
+
+
+class RecordedMisses(BaseModel):
+    """Photos counted as defects because an evaluation recorded that a model would have passed them."""
+    total: int
+    # The picture is gone, or nobody can read what was recorded of it: counted as a miss, not left out.
+    unreadable: int
+    photos: list[RecordedMissPhoto]
+    # Models with a stored result that cannot be interpreted: their misses may be more. Absent on older records.
+    unreadModels: int | None = None
+
+
 class ManifestEvaluation(BaseModel):
     id: str
     modelId: str
@@ -923,3 +971,6 @@ class ManifestEvaluation(BaseModel):
     partial: bool
     rankingAllowed: bool
     metrics: ComparedModel | None
+    # Absent on records made before the comparison was stored: not recorded, not zero.
+    labelChanges: LabelChanges | None = None
+    recordedMisses: RecordedMisses | None = None

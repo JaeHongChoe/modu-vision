@@ -433,6 +433,10 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('목차의 쪽은 모두 있고 제목이 설명서의 첫 제목과 같다', () => {
+    const entries = [...read('').matchAll(/^(\d+)\. \[.+?\]\(([\w-]+)\.md\)/gm)];
+    expect(entries.map((m) => [Number(m[1]), m[2]])).toEqual(
+      pages.map(({ slug }, i) => [i + 1, slug]),
+    );
     for (const page of pages) {
       const first = parseMarkdown(read(page.slug)).find((b) => b.kind === 'heading');
       expect(first && first.kind === 'heading' ? first.text : '', page.slug).toBe(page.title);

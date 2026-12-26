@@ -78,7 +78,12 @@ def read_all(app, api, base, queries, **names):
     found = {}
     for url, params in urls.items():
         answer = api.get(url, params=params)
-        found[url.replace(project, "PROJECT")] = dict(body(answer), status=answer.status_code, **{
+        fields = body(answer)
+        if url == base + "/disk-usage" and answer.status_code == 200:
+            # Other writers may change free space between the second and third reads.
+            free = fields.pop(".freeBytes")
+            assert type(free) is int and free >= 0, free
+        found[url.replace(project, "PROJECT")] = dict(fields, status=answer.status_code, **{
             name: answer.headers.get(name) for name in ("content-disposition", "x-total-count")})
     return found
 

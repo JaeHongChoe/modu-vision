@@ -1,4 +1,11 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
@@ -29,6 +36,22 @@ export interface Confirmed {
   boxes: number;
 }
 
+/**
+ * 확인을 저장하기 전에 편집기에 묻는 것. C, 옆 칸의 단추, Shift+N이 모두 이 물음을 지난다: 한 동작은 한 사진만 확인하고,
+ * 줄여 본 사진을 불량 없음으로 저장하려면 두 번 눌러야 한다 (useReducedPhoto.tsx).
+ */
+export interface ConfirmRules {
+  /** 화면에 보이는, 저장되거나 저장할 박스의 수 */
+  boxes: () => number;
+  /** 이 누름을 세지 않는다 (사진이 방금 나왔거나 이미 한 장을 확인한 누름이다) */
+  refused: () => boolean;
+  /** 불량 없음으로 저장해도 되는가. 안 되면 편집기가 이유를 보인다. */
+  noDefect: () => boolean;
+  spend: () => void;
+  /** 다른 사람이 바꾼 이 사진의 박스를 다시 읽었다. 그 박스를 볼 시간이 지난 누름만 센다. */
+  changed: (photoId: string) => void;
+}
+
 interface Options {
   projectId: string;
   photoId: string | undefined;
@@ -44,6 +67,8 @@ interface Options {
    * 저장이 끝나면 그 사진의 최신 리비전을 쓴다.
    */
   settle?: () => Promise<{ ok: boolean; revision?: number }>;
+  /** 편집기의 규칙은 이 훅보다 뒤에 만들어지므로 ref로 받는다 */
+  rules: MutableRefObject<ConfirmRules>;
   /** 화면에 그려진 사진의 크기. 수정 중 화살표 이동을 화면 1 px / 10 px로 맞춘다. */
   stagePx?: () => StagePx | null;
 }
@@ -63,6 +88,7 @@ export function useProposalReview({
   directionEnabled = false,
   notify,
   settle,
+  rules,
   stagePx,
 }: Options) {
   const query = usePhotoPrelabel(projectId, photoId, enabled);
@@ -127,7 +153,13 @@ export function useProposalReview({
   const send = useCallback(
     async (
       action: ReviewInput['action'],
-      extra: { proposal?: Proposal; box?: ReviewInput['box']; folded?: boolean } = {},
+      extra: {
+        proposal?: Proposal;
+        box?: ReviewInput['box'];
+        folded?: boolean;
+        /** 확인을 누른 때 화면에 박스가 없었다 */
+        none?: boolean;
+      } = {},
     ): Promise<PhotoPrelabel | null> => {
       if (paused || !view || !batch) return null;
       const decision = action !== 'shown';
@@ -154,26 +186,33 @@ export function useProposalReview({
           }
         }
         if (action === 'confirm') {
-          // 확인은 서버에 저장된 박스로 남는다. 화면의 박스와 수가 다르면 단추가 말한 것과 다른 것이 저장된다.
+          // 확인은 서버에 저장된 박스로 남고, 사람이 본 것의 기록이다. 화면의 박스와 이 검수의 답이 다른 때의 것이면
+          // (수가 같아도 다른 사람이 옮겼거나 종류를 바꿨을 수 있다) 저장하지 않고 다시 읽는다.
           const page = cache.getQueryData<Dataset>(keys.dataset(projectId));
           const boxes =
             page?.kind === 'detection'
               ? (page.annotations[photo.id]?.boxes.length ?? 0)
               : view.photo.boxes.length;
-          if (!changed && boxes !== view.photo.boxes.length) {
+          const older =
+            page?.kind === 'detection' &&
+            (page.annotations[photo.id]?.revision ?? 0) !== view.photo.revision;
+          if (
+            (!changed && (older || boxes !== view.photo.boxes.length)) ||
+            (boxes === 0) !== Boolean(extra.none)
+          ) {
             await Promise.all([
               cache.invalidateQueries({ queryKey: prelabelKeys.photo(projectId, photo.id) }),
               cache.invalidateQueries({ queryKey: keys.dataset(projectId) }),
             ]);
+            rules.current.changed(photo.id);
             notify(N.boxesDiffer);
             return null;
           }
           if (extra.folded && boxes === 0) {
             // 옆 칸이 접혀 있으면 불량 없음이라고 말하는 단추도 답도 없다. 말하지 않은 것은 저장하지 않는다.
-            const already = !changed && view.photo.reviewed && batch.confirmedAt !== null;
             const refused =
               batch.proposals.length > 0 && batch.proposals.every((p) => p.status === 'rejected');
-            notify(already ? N.confirmedNone(null) : N.foldedNone(refused));
+            notify(N.foldedNone(refused));
             return null;
           }
         }
@@ -209,6 +248,7 @@ export function useProposalReview({
             e instanceof ApiError && (e.code === 'prelabel_stale' || e.code === 'proposal_decided');
           if (decision && stale) {
             retry.current.delete(batchKey);
+            rules.current.changed(photo.id);
             // 이전 사진의 응답은 지금 수정하는 제안을 취소하지 않는다.
             if (timer.current === clock) setEditBox(null);
           } else if (decision) retry.current.set(batchKey, { signature, input });
@@ -222,7 +262,7 @@ export function useProposalReview({
         }
       }
     },
-    [projectId, paused, view, batch, batchKey, review, notify, settle, cache],
+    [projectId, paused, view, batch, batchKey, review, notify, settle, rules, cache],
   );
 
   // 표시 기록은 한 번만 보낸다. 응답을 받기 전의 첫 검수도 같은 사진에서 그 뒤에 이어 보낸다.
@@ -254,18 +294,21 @@ export function useProposalReview({
     setSelected(nextProposalId(ordered, selected, step));
   };
   const store = async (folded: boolean): Promise<Confirmed | null> => {
-    const saved = ordered.length > 0 ? null : await send('confirm', { folded });
+    const { boxes, refused, noDefect, spend } = rules.current;
+    if (!batch || ordered.length > 0 || refused()) return null;
+    const none = boxes() === 0;
+    // 접은 채로는 불량 없음을 저장하지 않는다: 물을 것도 없고 send가 이유를 말한다.
+    if (!(none && folded)) {
+      if (none && !noDefect()) return null;
+      spend();
+    }
+    const saved = await send('confirm', { folded, none });
     return saved && { boxes: saved.photo.boxes.length };
   };
-  /** 사진 확인. 단추와 편집기의 `불량 없음`(Shift+N)이 부른다. 저장한 것을 돌려준다. */
+  /** 사진 확인. 옆 칸의 단추와 `불량 없음`(Shift+N)으로 편집기가 부른다. 저장한 것을 돌려준다. */
   const confirm = () => store(false);
-  /** C 키. 옆 칸이 접혀 있으면 불량 없음은 저장하지 않고, 박스가 있으면 저장한 뒤 알림으로 답한다. */
-  const confirmByKey = async (): Promise<Confirmed | null> => {
-    const folded = panels.current === 0;
-    const saved = await store(folded);
-    if (folded && saved) notify(N.confirmedBoxes(null, saved.boxes));
-    return saved;
-  };
+  /** C 키로 편집기가 부른다. 옆 칸이 접혀 있으면 불량 없음은 저장하지 않는다. 답은 편집기가 한다. */
+  const confirmByKey = () => store(panels.current === 0);
   const addBox = (box: Box) => {
     if (!size) return Promise.resolve(null);
     return send('add', { box: pixelBox(box, size) });
@@ -278,7 +321,7 @@ export function useProposalReview({
     setEditBox({ ...proposalBox(target, size), ...changed, id });
   };
 
-  // 키보드: 입력 칸에 글자를 쓰는 중에는 가로채지 않는다. 사진 넘기기([ ])·종류(1–9)·불량 없음(Shift+N)은
+  // 키보드: 입력 칸에 글자를 쓰는 중에는 가로채지 않는다. 사진 넘기기([ ])·종류(1–9)·사진 확인(C)·불량 없음(Shift+N)은
   // 편집기가 맡는다(모든 사진 화면에 같은 키).
   useLayoutEffect(() => {
     if (!enabled || paused || !batch) return;
@@ -317,7 +360,6 @@ export function useProposalReview({
       else if (key === 'r') reject();
       else if (key === 'n') next(1);
       else if (key === 'p') next(-1);
-      else if (key === 'c') void confirmByKey();
       else return;
       e.preventDefault();
     };

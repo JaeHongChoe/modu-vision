@@ -38,6 +38,18 @@ async function open(page: Page, t: Tally, file: string) {
     .getByRole('button', { name: new RegExp('^' + esc(file)) })
     .click();
   t.clicks++;
+  await appeared(page, file);
+}
+
+/**
+ * 고른 사진이 화면에 나올 때까지 기다린다. 편집기는 사진을 불러오는 동안 끌기와 누르기를 받지 않는다. 스크립트는 사진이
+ * 나오기 전에 끌 수 있어 그 박스가 생기지 않았다(R132). 사람처럼 '사진을 불러오는 중…'이 사라진 뒤에 그린다.
+ */
+async function appeared(page: Page, file: string) {
+  const main = page.locator('.det-main');
+  await expect(main.locator('img.zs-photo').first()).toHaveAttribute('alt', file);
+  await expect(main.getByText('사진을 불러오는 중…')).toHaveCount(0, { timeout: 30_000 });
+  await expect(main.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** 원본 픽셀 사각형을 사진 위에서 끈다 */
@@ -118,6 +130,7 @@ async function drawMissing(
 
 async function confirmDetection(page: Page, t: Tally, id: string, photoId: string) {
   if (await reviewed(id, photoId)) return;
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('c');
   t.keys++;
   await expect.poll(() => reviewed(id, photoId), { intervals: [50] }).toBe(true);
@@ -133,7 +146,7 @@ async function padsHand(page: Page) {
       await drag(page, t, stage, [x, y, SIDE, SIDE]);
       await expect(page.locator('.save-line')).toContainText('저장됨');
     }
-    await expect.poll(() => reviewed(id, ids[i]!), { intervals: [50] }).toBe(true);
+    await confirmDetection(page, t, id, ids[i]!);
   }
   t.report('pads-hand', await padsQuality(id, files));
 }
@@ -358,7 +371,8 @@ async function segQuality(
 }
 
 async function saveMask(page: Page, t: Tally, id: string, photoId: string) {
-  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
   t.keys++;
   await expect.poll(() => reviewed(id, photoId), { intervals: [50] }).toBe(true);
 }
@@ -369,7 +383,7 @@ async function segHand(page: Page) {
   t.keys++;
   for (const [i, f] of files.entries()) {
     if (i) await open(page, t, f.name);
-    // 사진을 넘기면 도구가 브러시로 돌아간다 (기준 커밋과 같다): 다각형을 다시 고른다
+    // 도구는 사진을 넘겨도 남지만, 기준 커밋과 같은 수로 재려고 사진마다 다각형을 누른다
     await stage.focus();
     await page.keyboard.press('p');
     t.keys++;

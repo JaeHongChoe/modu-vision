@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import re
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import record_recovery
 from .alert_retries import ALERT_KINDS, AlertKind
@@ -116,7 +116,19 @@ def listed(db):
         for oid, channel, kind, decision, at in rows[:SHOWN]]) if rows else None
 
 
-def confirm(db):
-    """A manager has read the list. The bytes stay. Returns how many were on it."""
-    return db.execute("update mes.unread_notices set seen=? where owed=1 and seen is null",
-                      (datetime.now(timezone.utc).isoformat(),)).rowcount
+class ShownNotice(BaseModel):
+    deliveryId: int = Field(strict=True, ge=0, le=2**63 - 1)
+    channel: Literal["webhook", "mail"]
+    foundAt: str
+
+
+class ShownNotices(BaseModel):
+    items: list[ShownNotice] = Field(max_length=SHOWN)
+
+
+def confirm(db, page):
+    """Only this page. A delivery number may have been used again since the manager saw it."""
+    now = datetime.now(timezone.utc).isoformat()
+    return db.executemany("""update mes.unread_notices set seen=? where owed=1 and seen is null
+                             and channel=? and id=? and at=?""",
+                          [(now, n.channel, n.deliveryId, n.foundAt) for n in page.items]).rowcount

@@ -43,7 +43,7 @@ def _seconds(request, rows: list[dict]) -> float | None:
         if left is None:
             return None
         total += left
-    return round(total, 1)
+    return round(total, 1) or None  # still waiting: do not report zero seconds
 
 
 def _left(request, row: dict) -> float | None:

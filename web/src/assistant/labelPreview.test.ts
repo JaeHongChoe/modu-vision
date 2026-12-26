@@ -1,6 +1,12 @@
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { StaticRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { describeApproval, describeStep } from './describe';
 import { labelChanges, labelReceipt, missingPreview } from './labelPreview';
+import { approvalPreview } from './approvalPreview';
+import { RunTimeline } from './RunTimeline';
+import type { ServerEvent } from './types';
 import { invalidationsFor } from './sync';
 import { emptyTimeline, foldEvents, type StepItem, type ApprovalItem } from './timeline';
 import { call, failed, ok } from './testEvents';
@@ -71,7 +77,9 @@ describe('도우미가 미리 본 이름표의 적용 범위', () => {
     ]) {
       const item = { ...request, target: altered };
       expect(labelChanges(item)).toBeNull();
-      expect(describeApproval(item, emptyTimeline())).toEqual([missingPreview]);
+      expect(describeApproval(item, emptyTimeline())).toEqual([
+        '이름표 미리보기와 확인 상태를 확인할 수 없습니다. 거절한 뒤 다시 미리 보십시오.',
+      ]);
     }
   });
   it('서버 폴더의 미리보기는 별도 승인하고 확인한 자료의 즉시 학습과 건너뛸 이름을 경고한다', () => {
@@ -154,5 +162,147 @@ describe('도우미가 미리 본 이름표의 적용 범위', () => {
       }
     }
     expect(labelReceipt({ applied: true }).join(' ')).not.toContain('0장');
+  });
+
+  // 이미 있는 사진에 이름표를 넣는 가져오기: 7장 중 5장에 넣고(2장은 바꾸고, 그중 1장은 지우고), 2장은 그대로 둔다.
+  const onto = {
+    ...labelPreview,
+    matchedPhotos: 7,
+    emptyPhotos: 1,
+    duplicatePhotos: 6,
+    clipped: 0,
+    dropped: 0,
+    unmatchedFiles: 0,
+    mergedClasses: 0,
+    eligiblePhotos: 5,
+    eligibleMatches: 5,
+    attached: 4,
+    new: 1,
+    keptConfirmed: 1,
+    keptUnconfirmed: 1,
+    replaced: 2,
+    replacedConfirmed: 1,
+    cleared: 1,
+    protected: 0,
+    repeated: 0,
+    skippedCopies: 0,
+    addedCopies: 0,
+    confirmedEmpty: 1,
+    unknownNames: 0,
+    faultyLines: 0,
+  };
+  const card = (change: object) => ({
+    ...request,
+    target: { ...target, reviewed: true, labelPreview: { ...onto, ...change } },
+  });
+
+  it('이미 있는 사진에 넣을 수, 그대로 둘 수, 바꾸거나 지울 수를 카드가 말한다', () => {
+    const lines = labelChanges(card({}))!;
+    expect(lines.slice(1, 8)).toEqual([
+      '사진 7장 중 이름표 자료와 연결된 사진 7장',
+      '이름표를 넣을 기존 사진 4장 · 새로 추가할 사진 1장',
+      '이미 이름표가 있어 그대로 두는 사진: 확인 1장 · 미확인 1장',
+      '이름표를 바꿀 사진 2장 (그중 확인한 사진 1장)',
+      '그중 1장은 지금 있는 표시를 지우고 불량 없음으로 저장합니다.',
+      '표시 없이 불량 없음으로 확인할 사진 1장',
+      '이름표가 없는 사진 1장',
+    ]);
+    expect(lines.join(' ')).not.toContain('중복 사진');
+    expect(labelChanges(card({ skippedCopies: 6 }))).toContain(
+      '이미 있는 사진과 같은 사진 6장은 건너뜁니다.',
+    );
+    expect(labelChanges(card({ addedCopies: 6 }))).toContain(
+      '이미 있는 사진과 같은 사진 6장도 하나 더 추가합니다.',
+    );
+  });
+  it('그대로 두는 사진 때문에 줄어든 수를 잘못된 집계로 보지 않고, 맞지 않는 수는 승인하지 않는다', () => {
+    // 이미 있는 사진 두 장에는 짝이 없다: 가져올 사진이 아니므로 확인 대기로도 세지 않는다.
+    const lines = labelChanges(card({ matchedPhotos: 5 }))!;
+    expect(lines.join(' ')).not.toContain('연결되지 않은 사진');
+    for (const wrong of [
+      { attached: 5 },
+      { replacedConfirmed: 3 },
+      { cleared: 3 },
+      { replaced: 5 },
+      { eligibleMatches: 6 },
+      { keptConfirmed: undefined },
+      { unknownNames: -1 },
+    ])
+      expect(labelChanges(card(wrong))).toBeNull();
+  });
+  it.each([
+    ['모르는 이름', { unknownNames: 2 }, '정해야 하는 이름이 2개'],
+    ['읽을 수 없는 줄', { faultyLines: 3 }, '읽을 수 없는 줄이 3개'],
+  ])(
+    '%s이 있으면 카드를 승인할 수 없고 가져오기 화면으로 가라는 문장이 있다',
+    (_, change, said) => {
+      const inProject = (altered: object) => {
+        const one = card(altered);
+        return { ...one, target: { ...one.target, project_id: 'p' } };
+      };
+      const item = inProject(change);
+      const why = missingPreview(item);
+      expect(why).toContain(said);
+      expect(why).toContain('‘이름표 가져오기’에서');
+      expect(labelChanges(item)).toBeNull();
+      expect(approvalPreview(item, 'p')).toEqual({ warning: why });
+      expect(describeApproval(item, emptyTimeline())).toEqual([why]);
+      const receipt = labelReceipt({ applied: false, labelPreview: { ...onto, ...change } });
+      expect(receipt).toContain(why);
+      const shown = (target: object) =>
+        renderToStaticMarkup(
+          h(
+            StaticRouter,
+            { location: '/' },
+            h(RunTimeline, {
+              timeline: foldEvents(emptyTimeline(), [
+                {
+                  type: 'approval',
+                  requestId: 'r',
+                  text: '',
+                  tool: item.tool!,
+                  target,
+                } as ServerEvent,
+              ]),
+              state: 'approval',
+              project: 'p',
+              projectName: '검사',
+              choices: {},
+              isAdmin: false,
+              unavailable: false,
+              onAnswer: async () => null,
+              onDecide: async () => null,
+              onAttach: async () => true,
+              onStopTraining: async () => null,
+              trainingJob: null,
+              settingsHref: '/admin/assistant',
+            }),
+          ),
+        );
+      expect(shown(item.target)).toContain(why);
+      // 승인할 수 없는 카드의 단추는 어느 작업에서나 눌리지 않는 상태로 그린다.
+      const approve = /<button[^>]*disabled=""[^>]*>(<[^>]+>)*승인하고 실행/;
+      expect(shown(item.target)).toMatch(approve);
+      expect(shown(inProject({}).target)).toContain('승인하고 실행');
+      expect(shown(inProject({}).target)).not.toMatch(approve);
+    },
+  );
+  it('파일의 사진이 모두 이미 있어 바꿀 것이 없으면 승인할 것이 없다', () => {
+    const nothing = { attached: 0, new: 0, eligiblePhotos: 0, eligibleMatches: 0 };
+    const none = { ...nothing, replaced: 0, replacedConfirmed: 0, cleared: 0, emptyPhotos: 0 };
+    expect(labelChanges(card(none))).toBeNull();
+    expect(missingPreview(card(none))).toContain('새로 추가하거나 바꿀 것이 없습니다.');
+  });
+  it('저장한 뒤에는 기존 사진에 넣은 수와 바꾸거나 지운 수를 말한다', () => {
+    const done = { applied: true, reviewed: true, labelPreview: onto };
+    expect(labelReceipt({ ...done, added: 1 }).slice(0, 4)).toEqual([
+      '기존 사진 4장에 이름표를 저장하고 사진 1장을 새로 추가했습니다.',
+      '이미 이름표가 있어 그대로 둔 사진: 확인 1장 · 미확인 1장',
+      '이름표를 바꾼 사진 2장 (그중 확인한 사진 1장)',
+      '그중 1장은 있던 표시를 지우고 불량 없음으로 저장했습니다.',
+    ]);
+    const only = { ...onto, new: 0, eligiblePhotos: 4, eligibleMatches: 4 };
+    const [first] = labelReceipt({ ...done, labelPreview: only, added: 0 });
+    expect(first).toBe('기존 사진 4장에 이름표를 저장했습니다. 새로 추가한 사진은 없습니다.');
   });
 });

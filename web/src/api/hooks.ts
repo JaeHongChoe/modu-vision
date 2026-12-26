@@ -470,8 +470,7 @@ export function useMovePhotos(projectId: string) {
       target: string;
       onProgress?: (done: number, total: number) => void;
       revisions?: Record<string, number>;
-      reason?: string | undefined;
-    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.reason),
+    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions),
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
@@ -569,6 +568,18 @@ export function useReloadEditedPhoto(projectId: string) {
   return useMutation({ mutationFn: useReadEditedPhoto(projectId) });
 }
 
+/**
+ * 저장의 답을 목록에 넣는다. 저장을 보낸 뒤에 시작한 목록 읽기(다시 연결됨, 올리기 끝남)는 저장 전의 이름표를 담고도 저장의
+ * 답보다 늦게 올 수 있다. 그 답은 버리고 저장의 답을 넣은 뒤 다시 읽는다. 그러지 않으면 저장한 박스가 화면에서 사라진다.
+ */
+async function putSaved(qc: QueryClient, projectId: string, put: (d: Dataset) => Dataset) {
+  const queryKey = keys.dataset(projectId);
+  const reading = qc.isFetching({ queryKey }) > 0;
+  if (reading) await qc.cancelQueries({ queryKey });
+  qc.setQueryData<Dataset>(queryKey, (previous) => previous && put(previous));
+  if (reading) void qc.invalidateQueries({ queryKey });
+}
+
 export function useSaveAnnotation(projectId: string) {
   const readPhoto = useReadEditedPhoto(projectId);
   const api = useApi();
@@ -589,9 +600,9 @@ export function useSaveAnnotation(projectId: string) {
         );
       }
     },
-    onSuccess: ({ annotation, readiness }, { photo }) => {
-      qc.setQueryData<Dataset>(key, (previous) =>
-        previous?.kind === 'detection'
+    onSuccess: async ({ annotation, readiness }, { photo }) => {
+      await putSaved(qc, projectId, (previous) =>
+        previous.kind === 'detection'
           ? {
               ...previous,
               readiness,
@@ -764,9 +775,7 @@ export function useResolveWrongPhoto(projectId: string) {
       wrongId: string;
       action: WrongAction;
       correction?: WrongPhoto['correction'];
-      /** 놓친 불량을 양품으로 바꿀 때 사람이 적은 사유 */
-      reason?: string;
-    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction, v.reason),
+    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction),
     onSuccess: (r) => {
       qc.setQueryData(keys.results(projectId), r);
       void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
@@ -855,11 +864,11 @@ export function useSaveMask(projectId: string) {
         );
       }
     },
-    onSuccess: ({ mask, readiness }, { photoId }) => {
+    onSuccess: async ({ mask, readiness }, { photoId }) => {
       if (mask.reviewed) void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
       void refreshDraftExamples(qc, projectId);
-      qc.setQueryData<Dataset>(key, (previous) =>
-        previous?.kind === 'segmentation'
+      await putSaved(qc, projectId, (previous) =>
+        previous.kind === 'segmentation'
           ? { ...previous, readiness, masks: { ...previous.masks, [photoId]: mask } }
           : previous,
       );

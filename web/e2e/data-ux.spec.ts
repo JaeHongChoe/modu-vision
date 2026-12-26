@@ -72,7 +72,7 @@ test('사진을 크게 보고 화살표로 넘기며, 숫자 키로 그 자리�
   await expect(toBad).toBeEnabled();
   await page.keyboard.press(await toBad.locator('kbd').innerText());
   await expect(page.getByText(/^이름표 변경 완료 · .+ · 사진 1장$/)).toBeVisible();
-  await expect(dialog.locator('.lb-pos')).toHaveText(new RegExp(`^1 / ${before - 1}$`));
+  await expect(dialog.locator('.lb-pos')).toHaveText(new RegExp(`^2 / ${before}$`));
 });
 
 test('업로드 중에는 진행과 취소가 보이고, 취소하면 무엇이 남았는지 말한다', async ({ page }) => {

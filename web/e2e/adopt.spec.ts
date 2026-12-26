@@ -360,6 +360,7 @@ test.describe('영역 분할: 예측 마스크와 이름표 내보내기', () =>
     await expect(png).toBeDisabled();
     await expect(page.getByText(/확인하지 않은 사진은 내보낼 수 없습니다/)).toBeVisible();
     // 불량 없음으로 확인하면 내려받을 수 있다
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
     await page.getByRole('button', { name: '이전' }).click();
     await expect(png).toBeEnabled();

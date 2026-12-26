@@ -1,4 +1,3 @@
-import { particle } from './domain/josa';
 import { num } from './domain/num';
 import { recheckPart } from './messages.inspect';
 /**
@@ -170,10 +169,10 @@ export const reviewFlow = {
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
   savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
-  /** 검사 이력에 해석할 수 없는 항목이 있는 사진: 불합격만 저장되고 되돌릴 수 없다 (서버 rejectOnly) */
+  /** 검사 이력에 해석할 수 없거나 판정 기록과 다른 항목이 있는 사진: 불합격만 저장되고 되돌릴 수 없다 (서버 rejectOnly) */
   rejectOnly: {
     before: '불합격으로 확정하면 이 검사에서 되돌릴 수 없습니다.',
-    after: '검사 이력에 해석할 수 없는 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
+    after: '검사 이력에 해석할 수 없거나 판정 기록과 내용이 다른 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
   },
   noUndo: '서버에 저장했습니다. 이 확정은 되돌릴 수 없습니다.',
   rejectOnlyKeys: (overlay: boolean) =>
@@ -376,19 +375,4 @@ export const assistantUx = {
   moreInfo: '자세히',
   attach: '사진 첨부',
   attachOpen: '사진 첨부 열기',
-} as const;
-
-/** 결과 화면: 놓친 불량의 이름표를 양품으로 바꾸기 전 확인 */
-export const relabelGood = {
-  bulk: (n: number) =>
-    `선택한 사진 ${n}장에 모델이 놓친 불량이 포함되어 있습니다. 모두 양품으로 바꾸면 다음 학습부터 양품으로 쓰입니다.`,
-  title: (good: string) => `놓친 불량의 이름표를 '${good}'${particle(good, '으로/로')} 바꿉니다`,
-  body: (defect: string, good: string) =>
-    `이 사진은 지금 '${defect}' 사진입니다. '${good}'${particle(good, '으로/로')} 바꾸면 모델이 놓친 불량이 학습과 평가 자료에서 빠지고, 다음 학습부터 양품으로 쓰입니다.`,
-  when: '사진을 크게 보고 실제로 양품이며 처음 이름표가 잘못 붙었다고 확인한 때에만 바꾸십시오. 판단이 어려우면 바꾸지 말고 담당자에게 확인을 요청하십시오.',
-  reason: '바꾸는 사유',
-  reasonHint: '예: 확대해 보니 이물이 아니라 조명 반사임. 두 글자 이상 적어야 바꿀 수 있습니다.',
-  minReason: 2,
-  keep: '바꾸지 않음',
-  confirm: (good: string) => `'${good}'${particle(good, '으로/로')} 변경`,
 } as const;

@@ -11,11 +11,11 @@ import sqlite3
 
 import pytest
 
-from backend.api.v2 import decision_records, inspection, store
+from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_carried_decisions import ledger
 from backend.tests.test_copy_folders_follow_2026_12_23 import REVIEW
-from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
+from backend.tests.test_crosscheck_verdict import decide, look, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
 from backend.tests.test_secondcheck_undo_2026_12_24 import kept_actions, listed, set_action, undo_photo
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
@@ -214,3 +214,123 @@ def test_an_entry_that_no_version_wrote_marks_nothing(reviewers, monkeypatch):
         db.execute("update mes.decisions set body=json_set(body,'$.overrideHistory[0].act.kind','x') where id=?", (case.id,))
     exits.compared_again(case)
     assert marks(case) == [] and set(in_every_place(case).values()) == {exits.REJECT}
+
+
+def test_a_marked_photo_gets_the_reject_that_the_older_file_does_not_know(reviewers, monkeypatch, tmp_path_factory):
+    """Both at once: the file is put back from before a reject, and an action in it says something else than the record."""
+    case, act, _ = undone(reviewers, monkeypatch)
+    older = tmp_path_factory.mktemp("older") / "run.sqlite"
+    with closing(sqlite3.connect(case.root / "run.sqlite")) as db, closing(sqlite3.connect(older)) as copy:
+        db.backup(copy)
+    act("B:NG").raise_for_status()
+    reject = entries(case)[3]
+    with closing(sqlite3.connect(older)) as copy, closing(sqlite3.connect(case.root / "run.sqlite")) as db:
+        copy.backup(db)
+    assert marks(case) == [] and len(kept_actions(case.project, case.run, 1)) == 4   # row 0 and three acts, without the reject
+    for _ in range(3):
+        exits.compared_again(case)
+        assert [mark[:3] for mark in marks(case)] == [("action", 1, "2")]
+        assert set(in_every_place(case).values()) == {exits.REJECT}
+        said = entries(case)
+        assert [entry["decision"] for entry in said] == ["OK", None, "OK", "NG"] and said[3]["actor"] == reject["actor"]
+        assert (said[1]["act"], said[1]["doubted"]) == (None, True)
+    assert act("B:undo").status_code == act("A:OK").status_code == 409
+
+
+@pytest.mark.parametrize("steps, row", [("A:NG B:OK A:undo", 1), ("A:NG B:OK A:undo", 2), ("A:NG B:OK A:undo", 3), ("A:NG B:undo", 2)])
+def test_a_marked_photo_stays_what_it_is_at_every_later_comparison(reviewers, monkeypatch, steps, row):
+    """The record that says ``doubted`` explains no reject away (``record_recovery._explains``), and the index was written with
+    it: the next comparison finds nothing that is missing."""
+    case, act = three_people(reviewers, monkeypatch, check=0)
+    for step in steps.split():
+        act(step).raise_for_status()
+    own = json.loads(kept_actions(case.project, case.run, 1)[row])
+    text = dict(kind="legacy", seq=own["seq"], state=dict(verdict="REVIEW", decision=entries(case)[row - 1]["decision"], reviewer=None, reviewedAt=None))
+    set_action(case.project, case.run, 1, row, json.dumps(text))
+    said = []
+    for _ in range(3):
+        exits.compared_again(case)
+        said.append((in_every_place(case), len(entries(case)), len(marks(case))))
+    assert said[0] == said[1] == said[2] and exits.PASS not in said[0][0].values(), said
+
+
+# ------------------------------------------------------------------ what a refused act asks for while a comparison runs
+
+def test_what_a_refused_act_names_while_a_comparison_runs_is_compared_after_it(reviewers, monkeypatch):
+    case, _, _ = undone(reviewers, monkeypatch)
+    rebuild, meanwhile = carried.rebuild, [lambda: carried.ask_again(store.v2_dir(case.project), case.root.name, read=True)]
+
+    def slow(*given, **named):
+        rebuild(*given, **named)
+        if meanwhile:
+            meanwhile.pop()()   # this inspection was looked at already, and its change mark did not move
+
+    monkeypatch.setattr(carried, "rebuild", slow)
+    started_again(case)
+    assert not meanwhile
+    assert set(in_every_place(case).values()) == {REVIEW} and len(marks(case)) == 1
+    assert carried.ready(case.project) and not carried._read_again
+
+
+def test_what_a_refused_act_named_is_asked_again_when_the_comparison_fails(reviewers, monkeypatch):
+    case, act, _ = undone(reviewers, monkeypatch)
+    rebuild, asked = carried.rebuild, []
+
+    def failing(project, **named):
+        asked.append(set(named["gaps"]))
+        if len(asked) == 1:
+            raise OSError("the disk")
+        rebuild(project, **named)
+
+    monkeypatch.setattr(carried, "rebuild", failing)
+    monkeypatch.setattr(carried, "RETRY_SECONDS", 0)
+    assert act("M:undo").status_code == 409
+    with pytest.raises(OSError):
+        carried.ensure(case.project)
+    assert marks(case) == []
+    assert set(in_every_place(case).values()) == {REVIEW} and len(marks(case)) == 1
+    assert asked[:2] == [{case.root.name}] * 2 and not carried._read_again
+
+
+# ------------------------------------------------------------------ another opinion that is the first one
+
+@pytest.mark.parametrize("verdict, answered", [("OK", (422, "invalid_decision")), ("banana", (422, "invalid_decision")), ("NG", (200, None)), (None, (200, None))])
+def test_another_opinion_is_another_word(reviewers, monkeypatch, verdict, answered):
+    case, act = three_people(reviewers, monkeypatch)
+    act("A:OK").raise_for_status()
+    second = second_check(case)
+    second("claim").raise_for_status()
+    before = kept_actions(case.project, case.run, 1)
+    answer = second("disagree", **({} if verdict is None else dict(verdict=verdict)))
+    assert (answer.status_code, answer.json().get("code")) == answered, answer.text
+    assert (kept_actions(case.project, case.run, 1) == before) is (answered[0] != 200)
+    assert not listed(case.api, case.run)[1].get("rejectOnly")
+
+
+@pytest.mark.parametrize("verdict", ["OK", "NG", "banana", None])
+def test_a_blind_check_answers_the_same_whatever_the_other_opinion_says(reviewers, monkeypatch, verdict):
+    """Two answers would tell the first opinion, which this person is not shown."""
+    case, act = three_people(reviewers, monkeypatch)
+    act("A:OK").raise_for_status()
+    second = second_check(case, blind=True)
+    second("claim").raise_for_status()
+    answer = second("disagree", **({} if verdict is None else dict(verdict=verdict)))
+    assert (answer.status_code, answer.json()["code"]) == (409, "blind_second_check"), answer.text
+
+
+@pytest.mark.parametrize("verdict, status", [("OK", 422), ("NG", 200), (None, 200)])
+def test_another_opinion_in_a_sorting_inspection_is_another_class(reviewers, monkeypatch, verdict, status):
+    api, other, base, project = reviewers
+    api.patch(base, json=dict(normalLabel=None)).raise_for_status()   # no label means good here
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
+    stand_in(monkeypatch, lambda name: dict(prediction="OK", confidence=.99, verdict=None))
+    run = upload(api, base, ["a.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "OK", listed(api, run)[1]["decisionRevision"], override=True).raise_for_status()
+    item, = [found for found in other.get(base + "/review").raise_for_status().json()["items"] if found["kind"] == "second"]
+    assert item["sorting"]
+    look(other, run, 1)
+    send = lambda action, **more: other.post(base + "/review/actions", json=dict(item=item["id"], action=action, **more))  # noqa: E731
+    send("claim").raise_for_status()
+    answer = send("disagree", **({} if verdict is None else dict(verdict=verdict)))
+    assert answer.status_code == status and (status == 200 or answer.json()["code"] == "invalid_decision"), answer.text

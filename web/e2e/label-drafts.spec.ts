@@ -178,7 +178,7 @@ test.describe('라벨 초안', () => {
       page.getByText('초안 1개를 채택했습니다. 사진 확인은 따로 하십시오.').first(),
     ).toBeVisible();
     await expect(page.getByText('칠한 종류: 균열')).toBeVisible();
-    await expect(page.getByText('아직 확인하지 않음')).toBeVisible();
+    await expect(page.getByText('확인 전', { exact: true })).toBeVisible();
     await expect(page.locator('.draft-layer .draft-shape')).toHaveCount(0);
     await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
   });
