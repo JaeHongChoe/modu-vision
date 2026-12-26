@@ -134,7 +134,7 @@ def test_a_deleted_run_whose_passes_wait_for_a_second_person_names_that_cause(tm
     facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
                  reason="miss_bound_exceeded")
     state = {"archivedInspections": {"run": {"at": "old", "deletedAt": "deleted"}}}
-    with ledger.connection(tmp_path) as db:
+    with ledger.connection(field_dir) as db:
         cfg = config()
         for ident, person in (("run-1", "one"), ("run-2", None), ("other-1", "one")):
             item = dict(inspect(db, cfg, ident, score=.9), source="run", runId=ident.partition("-")[0], rowId=int(ident[-1]),

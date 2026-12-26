@@ -2384,6 +2384,7 @@ export type HomeRun = {
 };
 
 export type HomeSummary = {
+  places: number;
   items: Array<HomeProject>;
   uncounted?: Array<UncountedProject>;
   trainingDevice?: TrainingDeviceState | null;

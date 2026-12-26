@@ -401,7 +401,7 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       const last = review.getByRole('heading', { name: '마지막 이견 정리' });
       await expect(form).toHaveCount(0);
       await expect(last).toBeVisible();
-      expect((await stored(first.run)).verdict).toBe('NG');
+      expect((await stored(first.run)).decision).toBe('NG');
 
       // 다시 연결했을 때의 두 목록을 실제 서버에서 따로 받는다. 불합격만 늦게 돌려준다.
       const list = (verdict: string) => (url: URL) =>
