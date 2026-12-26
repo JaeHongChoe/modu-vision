@@ -1,0 +1,165 @@
+/**
+ * 운영 현황의 변화 감지 칸: 최근 사진이 운영 모델의 평가 사진과 달라졌는지 한 상태로 알린다.
+ * 상태는 정상 · 주의 · 자동 합격 보류 세 가지이며, 판단할 사진이 모자라면 판단 전으로 둔다.
+ * 용어는 messages.ts의 용어집을 따른다 (운영 모델, 재검, 합격 후보, 자동 합격 보류).
+ */
+import { num } from './domain/num';
+
+type Key =
+  'score' | 'brightness' | 'contrast' | 'sharpness' | 'pixels' | 'reviewRate' | 'rejectRate';
+
+const pct = (v: number) => `${Math.round(v * 100).toLocaleString('ko-KR')}%`;
+
+export const driftWatch = {
+  title: '변화 감지',
+  lead: '최근 사진을 기준과 비교합니다. 변화가 감지되면 알리고, 설정한 단계에 이르면 자동 합격을 보류합니다.',
+  daily: '날짜별 판정 변화',
+  manual: '설명서',
+  loading: '변화 감지 상태를 불러오는 중입니다.',
+  failed: '변화 감지 상태를 불러오지 못했습니다.',
+  retry: '다시 불러오기',
+  states: {
+    normal: '정상',
+    incomplete: '확인 필요',
+    caution: '주의',
+    held: '자동 합격 보류',
+    collecting: '판단 전',
+    no_reference: '비교 기준 없음',
+    no_model: '운영 모델 없음',
+  } as Record<string, string>,
+  issues: {
+    calculation: '변화 감지 계산에 실패했습니다. 자동으로 다시 시도합니다.',
+    missing:
+      '일부 항목의 기준이나 최근 측정값이 부족합니다. 자세히에서 항목별 사진 수를 확인하십시오.',
+    notice: '알림 등록이 지연되고 있습니다. 자동으로 다시 시도합니다.',
+    unscored: (n: number) =>
+      `판정하지 못한 사진 ${num(n)}장을 비교에서 제외했습니다. 입력과 라인 연결을 확인하십시오.`,
+  },
+  headline: {
+    unknown:
+      '보류 원인이 된 항목의 범위 복귀 여부를 판단할 수 없습니다. 보류를 유지하고 측정 상태를 확인하십시오.',
+    incomplete: '정상 여부를 판단할 수 없습니다. 다음 검사 주기에 다시 확인합니다.',
+    normal: (n: number) => `최근 사진 ${num(n)}장이 평가 사진과 같은 범위에 있습니다.`,
+    collecting: (n: number, required: number) =>
+      `판단에 필요한 사진 ${num(required)}장 중 ${num(n)}장을 받았습니다. 그 전에는 판단하지 않습니다.`,
+    noReference:
+      '이 운영 모델에는 비교 기준이 없습니다. 기준은 운영 모델을 지정할 때 평가 결과로 만듭니다.',
+    smallReference:
+      '평가 사진이 적어 비교할 수 없습니다. 양품 평가 사진이 30장 이상인 모델을 지정하십시오.',
+    noModel: '운영 모델을 지정하면 그 모델의 평가 사진과 최근 사진을 비교합니다.',
+    recovered:
+      '측정값은 평가 사진의 범위로 돌아왔습니다. 원인을 확인했다면 담당자가 보류를 해제하십시오.',
+  },
+  /** 무엇이 달라졌는지: 화면의 한 문장 */
+  measure: {
+    names: {
+      score: '모델 점수',
+      brightness: '밝기',
+      contrast: '대비',
+      sharpness: '선명도',
+      pixels: '사진 크기',
+      reviewRate: '재검 비율',
+      rejectRate: '불합격 후보 비율',
+    } as Record<Key, string>,
+    score: (n: number, up: boolean) =>
+      `최근 사진 ${num(n)}장의 모델 점수가 평가 때와 달라졌습니다. ${up ? '불량 쪽으로 옮겨 갔습니다.' : '양품 쪽으로 옮겨 갔습니다.'}`,
+    input: (
+      name: string,
+      n: number,
+      outside: number,
+      share: number,
+      up: boolean,
+      source: 'training' | 'evaluation' | null,
+    ) =>
+      `최근 사진 ${num(n)}장 중 ${num(outside)}장(${pct(share)})의 ${name}가 ${source === 'training' ? '학습' : source === 'evaluation' ? '평가' : '기준'} 사진의 범위를 벗어났습니다. 대부분 ${up ? '높아졌습니다' : '낮아졌습니다'}.`,
+    rate: (name: string, n: number, rate: number, reference: number) =>
+      `최근 사진 ${num(n)}장의 ${name}이 ${pct(rate)}로, 평가 때의 ${pct(reference)}보다 높습니다.`,
+  },
+  since: (at: string) => `${at}부터 이 상태입니다.`,
+  heldSince: (at: string, n: number | null) =>
+    `${at}에 자동 합격을 보류했습니다${n ? ` (판단한 사진 ${num(n)}장)` : ''}. 합격 후보는 사람이 확인합니다.`,
+  window: (from: string, to: string) => `비교한 사진: ${from} ~ ${to}`,
+  next: {
+    label: '다음 할 일',
+    camera: '카메라 위치, 렌즈의 오염, 조명과 노출이 기준 사진을 촬영할 때와 같은지 점검하십시오.',
+    collect: '최근 사진을 모아 이름표를 붙이고, 운영 모델이 맞게 판정하는지 확인하십시오.',
+    retrain:
+      '최근 사진에 이름표를 붙여 학습에 더한 뒤 다시 학습하고, 새 모델을 운영 모델로 지정하십시오.',
+    reference: '비교 기준을 만들면 다음 사진부터 비교합니다.',
+    wait: '검사를 계속하십시오. 사진이 모이면 자동으로 판단합니다.',
+    none: '할 일이 없습니다.',
+    cameraLink: '촬영 안내',
+    collectLink: '현장에서 배운 것',
+    retrainLink: '학습',
+  },
+  chart: {
+    title: (name: string) => `${name}의 구간별 사진 비율`,
+    reference: '기준 사진',
+    recent: '최근 사진',
+    caption:
+      '기준 사진을 같은 수로 나눈 구간마다 최근 사진이 얼마나 들어갔는지 보여 줍니다. 막대가 기준선에서 멀수록 많이 달라진 것입니다.',
+    low: '낮음',
+    high: '높음',
+  },
+  release: {
+    open: '확인하고 보류 해제…',
+    title: '변화 감지의 자동 합격 보류 해제',
+    body: '원인을 확인한 내용을 적으십시오. 해제는 기록에 남습니다. 해제한 뒤 받은 사진으로 다시 판단하며, 설정한 단계에 이르면 다시 보류합니다. 다른 이유의 자동 합격 보류는 그대로 남습니다.',
+    note: '확인한 내용',
+    placeholder: '예: 조명을 교체하고 같은 조건으로 다시 촬영함',
+    confirm: '보류 해제',
+    cancel: '취소',
+    done: '보류를 해제했습니다. 해제한 뒤 받은 사진으로 다시 판단합니다.',
+    manager: '보류 해제와 보류 시점 변경은 프로젝트 담당자나 관리자만 할 수 있습니다.',
+  },
+  build: {
+    button: '비교 기준 만들기',
+    done: '비교 기준을 만들었습니다.',
+  },
+  details: {
+    summary: '자세히',
+    table: '항목별 비교',
+    measure: '항목',
+    recent: '최근 사진',
+    reference: '기준 사진',
+    judgement: '판단',
+    levels: ['범위 안', '주의', '큰 변화'] as const,
+    notMeasured: '판단 전',
+    measured: (n: number) => ` · 측정 ${num(n)}장`,
+    referenceSmall: '평가 사진이 적어 비교하지 않음',
+    windowSmall: (n: number, required: number) => `사진 ${num(n)}/${num(required)}장`,
+    score: (psi: number, p: number) => `분포 차이 PSI ${psi.toFixed(2)} · 우연일 확률 ${pValue(p)}`,
+    share: (share: number, expected: number) =>
+      `범위 밖 ${pct(share)} (변화가 없을 때 약 ${pct(expected)})`,
+    rate: (rate: number, reference: number) => `${pct(rate)} (평가 때 ${pct(reference)})`,
+    method:
+      '모델 점수는 평가 사진의 양품을 기준으로 분포 차이(PSI)와 두 표본 검정(콜모고로프-스미르노프)을 함께 봅니다. 밝기·대비·선명도·사진 크기는 기준 사진의 가운데 98% 범위를 벗어난 사진의 비율을, 재검·불합격 후보 비율은 평가 때 비율과의 차이를 봅니다. 최근 사진이 100장 미만이면 판단하지 않습니다. 사진 크기와 두 비율의 최고 단계는 주의입니다.',
+    referenceInfo: (at: string, score: number, input: number, training: boolean) =>
+      `비교 기준: ${at}에 만듦 · 양품 평가 사진 ${num(score)}장의 점수 · ${training ? '학습' : '평가'} 사진 ${num(input)}장의 밝기·대비·선명도·크기`,
+    history: '보류 기록',
+    events: {
+      placed: (level: number) => `자동 합격 보류 (${level >= 2 ? '큰 변화' : '주의'})`,
+      released: (actor: string, note: string) => `${actor} 계정이 해제: ${note}`,
+      designation_cleared: () => '운영 모델 지정으로 끝남',
+    },
+  },
+  settings: {
+    title: '자동 합격을 보류할 때',
+    severe: '크게 달라졌을 때 (기본)',
+    caution: '주의부터',
+    off: '보류하지 않고 알리기만',
+    save: '저장',
+    saved: '저장했습니다. 이미 보류한 자동 합격은 해제할 때까지 그대로 둡니다.',
+    note: {
+      severe: '주의 단계는 알리기만 합니다. 큰 변화가 감지되면 자동 합격을 보류합니다.',
+      caution: '주의 단계부터 자동 합격을 보류합니다.',
+      off: '새로운 변화는 알리기만 합니다. 기존 보류는 그대로 유지합니다.',
+    },
+  },
+} as const;
+
+function pValue(p: number): string {
+  if (p < 0.0001) return '0.01% 미만';
+  if (p < 0.01) return `${(p * 100).toFixed(2)}%`;
+  return pct(p);
+}

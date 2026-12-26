@@ -105,23 +105,73 @@ def box_hits(predictions, targets, cutoff):
     return len(matches["matches"])
 
 
-def evaluation_rows(project, entry):
+def evaluation_rows(project, entry, *, splits=None):
+    """The photos of the model's frozen manifest to evaluate: the test photos, without any the validation photos.
+    ``splits``: all photos of these splits instead. Each is compared with what the manifest says of it."""
     from pathlib import Path
-    from . import model_manifests
+    from backend.engine.training_files import ChangedPicture
+    from . import inspection_region, model_manifests
     from .errors import ApiV2Error
 
     digest = entry["manifestDigest"]
     source = model_manifests.directory(project, digest) / "photos"
     if source.resolve() != Path(entry["frozenSource"]).resolve():
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")
-    photos = model_manifests.read(project, digest)["state"]["photos"].values()
-    split = "test" if any(p.get("label") and p.get("split") == "test" for p in photos) else "val"
+    state = model_manifests.read(project, digest)["state"]
+    photos, region = state["photos"].values(), state.get(inspection_region.APPLIED)
+    if splits is None:
+        splits = ("test",) if any(p.get("label") and p.get("split") == "test" for p in photos) else ("val",)
     rows = []
     for photo in photos:
-        if not photo.get("label") or photo.get("split") != split:
+        if not photo.get("label") or photo.get("split") not in splits:
             continue
         path = source / store.photo_folder(photo) / photo["file"]
-        if path.resolve() != path or not path.is_relative_to(source) or not path.is_file() or store.sha256_file(path) != photo["sha256"]:
-            raise ApiV2Error(409, "photo_integrity", "평가 사진의 원본을 확인하십시오.")
-        rows.append((str(path), photo["label"], split))
+        there = path.resolve() == path and path.is_relative_to(source) and path.is_file()
+        try:
+            changed = model_manifests.frozen_difference(project, photo, path, region) if there else "photo"
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise ApiV2Error(409, "manifest_integrity", model_manifests.UNREADABLE_REGION) from None
+        if changed:
+            raise model_manifests.refusal(ChangedPicture(photo.get("name") or photo["file"], changed))
+        rows.append((str(path), photo["label"], photo["split"]))
     return rows
+
+
+def rows_after_a_move(project, model, entry):
+    """All photos of a model that was trained at another place, or None: they are not proven, so the refusal by the
+    fingerprint of its receipt stands. That fingerprint holds the path of the training folder and the times of its
+    files, so no model keeps it through a restore.
+
+    The proof: the receipt names a frozen manifest that this project holds, every photo of it is as it was, nothing
+    else lies in the folder or in the labels kept beside it, and the reader that made the list for the training finds
+    the same photos, labels, split and classes now."""
+    from backend.api.routes_dataset import STUDIO_ANNOTATIONS_DIR
+    from backend.engine.annotation_storage import dataset_overlay_scopes
+    from backend.engine.checkpoint_paths import completed_job_receipt
+    from backend.engine.dataset_fingerprint import _files_under
+    from backend.engine.dataset_loaders import ClassificationDataset
+    from backend.engine.training_files import present
+    from . import model_manifests
+
+    digest = entry.get("manifestDigest")
+    receipt = completed_job_receipt(model.root) or {}
+    trained_on = receipt.get("source_dataset_path")
+    if not digest or entry.get("validationOnly") or not trained_on or not receipt.get("dataset_fingerprint"):
+        return None
+    source = model_manifests.directory(project, digest) / "photos"
+    if present(project["project_dir"], trained_on) != source:
+        return None
+    splits = ("train", "val", "test")
+    frozen = evaluation_rows(project, entry, splits=splits)
+    try:
+        found = [(str(path), dataset.classes[index], split) for split in splits
+                 for dataset in (ClassificationDataset(source, split=split),) for path, index in dataset.samples]
+        beside = [path for scope in dataset_overlay_scopes(source, STUDIO_ANNOTATIONS_DIR)
+                  for path in _files_under(scope) if path.relative_to(scope).parts[0] != "metadata"]
+        lying = sorted(map(str, _files_under(source)))
+    except (OSError, ValueError):
+        return None
+    if (beside or lying != sorted(path for path, _, _ in frozen) or sorted(found) != sorted(frozen)
+            or {label for _, label, _ in found} != set(model.metadata["classes"])):
+        return None
+    return found

@@ -12,6 +12,8 @@ interface ConfirmDialogProps {
   body: ReactNode;
   keepLabel: string;
   confirmLabel: string;
+  /** 지우거나 되돌리기 어려운 일이 아니면 'primary' */
+  tone?: 'danger' | 'primary';
   onConfirm: () => void;
   'data-help'?: string;
 }
@@ -24,6 +26,7 @@ export function ConfirmDialog({
   body,
   keepLabel,
   confirmLabel,
+  tone = 'danger',
   onConfirm,
   'data-help': helpHref,
 }: ConfirmDialogProps) {
@@ -47,7 +50,7 @@ export function ConfirmDialog({
                 <Button>{keepLabel}</Button>
               </AlertDialog.Cancel>
               <AlertDialog.Action asChild>
-                <Button variant="danger" onClick={onConfirm}>
+                <Button variant={tone} onClick={onConfirm}>
                   {confirmLabel}
                 </Button>
               </AlertDialog.Action>
