@@ -254,7 +254,7 @@ for (const viewport of [
 
       const before = await places();
       const photo = await heading(page).innerText();
-      // 아래 줄의 종류를 고르려고 포인터를 올려 둔다. 안내가 나타나면 윗줄의 종류가 그 밑으로 내려온다.
+      // 종류를 고르려고 포인터를 올려 둔다. 안내가 나타나면 사진 칸이 그만큼 줄어 단추는 제자리에 남는다.
       const labels = await kinds.evaluateAll((all) =>
         all.map((b) => b.getAttribute('aria-label')!),
       );
@@ -264,7 +264,9 @@ for (const viewport of [
         window.runFaults.refuse = { getInspection: refused };
       }, UNREACHABLE);
       // 그 누름은 버린다. 고른 종류로 옮겨 곧바로 누른 것도 버리고, 0.5초 뒤의 누름은 받는다.
-      expect(await pressWhen('alert', target, labels[2])).toBe(labels[0]);
+      expect(await pressWhen('alert', target, labels[2])).toBe(labels[2]);
+      // 종류가 많은 낮은 창에서는 단추도 줄어든 칸에 맞춰 조금 낮아진다. 그 밖에는 자리와 크기가 그대로다.
+      if (count === 4 || viewport.width === 1920) expect(await places()).toEqual(before);
       await expect.poll(decided).toBe('[종류 3]');
       await expect(heading(page)).not.toHaveText(photo);
       await expect(kinds.first()).toBeEnabled();
@@ -374,7 +376,7 @@ for (const viewport of WINDOWS)
       const box = (await page.locator(selector).nth(nth).boundingBox())!;
       return [box.x + box.width / 2, box.y + box.height / 2];
     };
-    // 안내가 나타나면 종류 3이 있던 자리에 종류 1이 온다.
+    // 안내가 나타나도 종류 3은 제자리에 있다.
     const kind = await middle('.decide-btn.kind', 2);
     const photo = await middle('.review-image');
     const labels = await page
@@ -399,7 +401,7 @@ for (const viewport of WINDOWS)
       name: string,
       from: Point,
       act: () => Promise<unknown>,
-      { records = '', on = labels[0], late = false, frames = false, before = async () => {} } = {},
+      { records = '', on = labels[2], late = false, frames = false, before = async () => {} } = {},
     ) =>
       test.step(name, async () => {
         for (let tries = 1; ; tries++) {
@@ -460,7 +462,7 @@ for (const viewport of WINDOWS)
     });
     await attempt('안내보다 먼저 누르고 나중에 뗀 포인터', kind, () => mouse.up(), {
       before: () => mouse.down(),
-      on: labels[2]!,
+      records: '[종류 3]',
     });
 
     // 0.5초가 지난 누름과 자리와 관계없는 누름은 받는다.
@@ -472,7 +474,7 @@ for (const viewport of WINDOWS)
         await afterNotice(page, 500);
         await click();
       },
-      { late: true, records: '[종류 1]' },
+      { late: true, records: '[종류 3]' },
     );
     await attempt(
       '손가락, 0.55초',
@@ -481,7 +483,7 @@ for (const viewport of WINDOWS)
         await afterNotice(page, 550);
         await tap();
       },
-      { late: true, records: '[종류 1]' },
+      { late: true, records: '[종류 3]' },
     );
     await attempt('숫자 키', photo, () => keyboard.press('3'), { records: '[종류 3]', on: '' });
     await attempt('초점이 있는 단추의 Enter', photo, () => keyboard.press('Enter'), {
@@ -574,6 +576,8 @@ interface Control {
   name: string;
   /** 안내와 함께 자리가 바뀌었다 */
   moved: boolean;
+  /** 안내와 같은 부모 안에서 안내보다 뒤에 있다 */
+  below: boolean;
   /** 누름과 click이 화면까지 갔다 */
   taken: boolean;
 }
@@ -597,6 +601,7 @@ const pressEverything = (page: Page) =>
           const nameOf = (e: Element) =>
             (e.getAttribute('aria-label') ?? (e.textContent!.trim() || e.tagName)).slice(0, 40);
           const pressAll = () => {
+            const line = document.querySelector('.run-read-notice')!;
             for (const type of ['pointerdown', 'click'])
               document.addEventListener(type, arrive, true);
             const table = [...before].map(([e, was]) => {
@@ -611,6 +616,10 @@ const pressEverything = (page: Page) =>
                 moved: (['x', 'y', 'width', 'height'] as const).some(
                   (side) => Math.abs(now[side] - was[side]) > 0.5,
                 ),
+                below:
+                  line.parentElement!.contains(e) &&
+                  !line.contains(e) &&
+                  !!(line.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING),
                 taken: arrived > 0,
               };
             });
@@ -650,7 +659,7 @@ const pressEverything = (page: Page) =>
 const ABOVE = '줄보다 앞에 있는 단추';
 for (const viewport of WINDOWS)
   for (const [scene, open] of Object.entries(SCENES))
-    test(`안내와 함께 움직인 단추는 모두 받지 않고 제자리의 단추는 받는다: ${scene}, ${viewport.width}`, async ({
+    test(`안내 아래의 단추는 움직이지 않은 것도 0.4초 동안 받지 않고 그 밖의 단추는 받는다: ${scene}, ${viewport.width}`, async ({
       page,
     }) => {
       await page.setViewportSize(viewport);
@@ -670,21 +679,22 @@ for (const viewport of WINDOWS)
 
       const { first, second, at, gone } = await pressEverything(page);
       expect(gone).toEqual([]);
-      const names = (all: Control[], moved: boolean) =>
-        all.filter((c) => c.moved === moved).map((c) => c.name);
-      const moved = names(first, true);
+      const names = (all: Control[], below: boolean) =>
+        all.filter((c) => c.below === below).map((c) => c.name);
+      const below = names(first, true);
       for (const name of wanted)
         expect(
-          moved.some((m) => m.includes(name)),
+          below.some((m) => m.includes(name)),
           name,
         ).toBe(true);
       expect(names(first, false)).toEqual(expect.arrayContaining([ABOVE, '도우미 접기']));
-      const wrong = (all: Control[]) => all.filter((c) => c.moved === c.taken);
+      expect(first.filter((c) => c.moved && !c.below)).toEqual([]);
+      const wrong = (all: Control[]) => all.filter((c) => c.below === c.taken);
       expect.soft(wrong(first)).toEqual([]);
       if (at < IN_TIME) expect.soft(wrong(second)).toEqual([]);
       const still = names(first, false);
       const description =
-        `움직인 것 ${moved.length}: ${moved.join(', ')} / 제자리 ${still.length}: ${still.join(', ')}` +
+        `안내 아래 ${below.length}: ${below.join(', ')} / 그 밖 ${still.length}: ${still.join(', ')}` +
         ` / 두 번째 누름 ${Math.round(at)} ms`;
       test.info().annotations.push({ type: '누른 단추', description });
     });

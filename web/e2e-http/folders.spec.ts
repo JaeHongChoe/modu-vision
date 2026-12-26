@@ -915,7 +915,8 @@ test('서버·프로젝트 목록과 학습 장치를 다시 읽을 수 있고 �
     await page.route(pattern, (r) => r.abort('connectionreset'));
     await page.goto('/admin/' + path);
     const retry = page.getByRole('button', { name: '다시 시도', exact: true });
-    await expect(retry, area).toHaveCount(1);
+    // 앞선 시험이 만든 프로젝트가 백 개를 넘으면 목록이 오는 데 몇 초가 걸린다. 여기서 재는 것은 속도가 아니다.
+    await expect(retry, area).toHaveCount(1, { timeout: 30_000 });
     await expect(page.getByRole('alert').filter({ hasText: area }).first()).toBeVisible();
     await expect(page.getByText(/프로젝트가 없습니다/)).toHaveCount(0);
     await page.unroute(pattern);

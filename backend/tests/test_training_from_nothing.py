@@ -1,4 +1,8 @@
 """One length for a classification training that starts from nothing, whatever strength arrives (R161)."""
+import json
+from math import ceil
+import os
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -52,7 +56,7 @@ def test_the_length_follows_the_training_photos_and_not_the_strength(server_of, 
     for device, batch, rounds in (("cuda:0", 16, gpu), ("cpu", 8, processor)):
         preset, options = sent(server_of(device), state, speed)
         assert (preset, options["epochs"], options["batch_size"]) == ("precision", rounds, batch)
-        steps = rounds * scratch_recipe.steps_per_round(training, batch)
+        steps = rounds * scratch_recipe.steps_per_round(training, batch, 2)
         assert steps >= scratch_recipe.MINIMUM_STEPS and rounds % 5 == 0
         # Five rounds fewer would not do, unless it is the length of the thorough strength.
         assert rounds == 25 or (rounds - 5) * steps / rounds < scratch_recipe.MINIMUM_STEPS
@@ -60,9 +64,62 @@ def test_the_length_follows_the_training_photos_and_not_the_strength(server_of, 
 
 
 def test_the_steps_are_counted_as_the_engine_counts_them():
-    """getitune_fit.py: a batch is never larger than the training photos, and the last one may be smaller."""
-    assert [scratch_recipe.steps_per_round(n, 16) for n in (0, 9, 16, 17, 32, 33)] == [0, 1, 1, 2, 2, 3]
-    assert scratch_recipe.rounds(9, 16) == 100
+    """Every label equally often, a batch never larger than the training photos, and the last one may be smaller."""
+    assert [scratch_recipe.steps_per_round(n, 16, 2) for n in (0, 9, 16, 17, 18, 32, 33, 34)] == [0, 1, 1, 1, 2, 2, 2, 3]
+    assert [scratch_recipe.steps_per_round(n, 8, 3) for n in (3, 8, 9, 11, 12, 24, 26, 27)] == [1, 1, 2, 2, 2, 3, 3, 4]
+    assert scratch_recipe.rounds(9, 16, 2) == 100
+
+
+@pytest.mark.parametrize("labels", [2, 3, 7])
+def test_every_number_of_photos_gets_the_steps(labels):
+    """R410: 9, 17 or 25 photos of two labels with 8 a step got 50, 70 and 75 steps, and 75 could end without a model."""
+    for photos in range(labels, 200):
+        for batch in (4, 8, 16):
+            real = ceil((photos - photos % labels) / min(photos, batch))
+            assert scratch_recipe.rounds(photos, batch, labels) * real >= scratch_recipe.MINIMUM_STEPS, (photos, batch)
+
+
+@pytest.mark.parametrize("device, train, rounds", [("cpu", (13, 12), 35), ("cuda:0", (9, 8), 100), ("cuda:0", (17, 16), 50)])
+def test_a_start_with_photos_left_over_is_longer(server_of, device, train, rounds):
+    state = dict(labels=["양품", "불량"], photos={
+        f"{label}{n}": dict(label=label, split="train" if n < count else "val", sha256=f"{label}{n}")
+        for label, count in zip(("양품", "불량"), train) for n in range(count + 3)})
+    request = server_of(device)
+    assert sent(request, state, "fast")[1]["epochs"] == rounds
+    facts = routes._scratch_facts(request, PROJECT, state, "fast")
+    assert (facts["photos"], facts["rounds"]) == (sum(train), rounds) and facts["steps"] >= facts["minimumSteps"]
+
+
+@pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
+def test_the_engine_makes_as_many_steps():
+    """Its own sampler behind the loader it uses, so that a new version which draws in another way is noticed."""
+    sets = [([13, 12], 8), ([9, 8], 16), ([9, 9], 16), ([17, 16], 16), ([14, 14], 16), ([30, 3], 16), ([9, 9, 8], 8), ([1, 1], 8)]
+    code = """
+import json, sys
+from torch.utils.data import DataLoader
+from getitune.data.samplers.balanced_sampler import BalancedSampler
+
+class Photos:
+    def __init__(self, each):
+        self.labels = [label for label, count in enumerate(each) for _ in range(count)]
+    def __len__(self):
+        return len(self.labels)
+    def __getitem__(self, index):
+        return index
+    def get_idx_list_per_classes(self):
+        return {label: [i for i, one in enumerate(self.labels) if one == label] for label in set(self.labels)}
+
+def steps(each, batch):
+    photos = Photos(each)
+    return sum(1 for _ in DataLoader(photos, batch_size=min(len(photos), batch), sampler=BalancedSampler(photos)))
+
+print(json.dumps([steps(*one) for one in json.loads(sys.argv[1])]))
+"""
+    done = subprocess.run([os.environ["MODU_GETITUNE_PYTHON"], "-I", "-c", code, json.dumps(sets)],
+                          capture_output=True, text=True, encoding="utf-8", timeout=300)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert json.loads(done.stdout.splitlines()[-1]) == [
+        scratch_recipe.steps_per_round(sum(each), batch, len(each)) for each, batch in sets]
 
 
 def test_every_strength_that_can_arrive_is_the_same_training(server_of, monkeypatch):
@@ -143,7 +200,7 @@ def test_the_advanced_settings_know_the_length_of_a_start_from_nothing(server_of
     # As the catalogue calls it: a project of the store has no folder of training photos of its own yet.
     project = dict(task="classification", project_dir=str(tmp_path))
     assert scratch_recipe.choice(server_of("cuda:0", file=True), project, photos(24)) == dict(
-        photos=34, rounds=35, batchSize=16, minimumSteps=100)
+        photos=34, labels=2, rounds=35, batchSize=16, minimumSteps=100)
 
 
 def test_the_page_names_the_file_that_would_change_the_training(server_of, monkeypatch):
@@ -188,7 +245,7 @@ def test_the_settings_of_the_sample_hold_only_for_the_photos_it_came_with(server
     # One photo of their own among them, and every photo their own: the rule of every other project.
     mixed = dict(brought, photos={**brought["photos"], "own": dict(label="양품", split=None, sha256="own")})
     for state in (mixed, photos(24)):
-        assert trained(state) == (None, scratch_recipe.rounds(scratch_recipe.training_photos(state), 16), 16)
+        assert trained(state) == (None, scratch_recipe.rounds(scratch_recipe.training_photos(state), 16, 2), 16)
     # A photo without a label is not trained on and changes nothing.
     waiting = dict(brought, photos={**brought["photos"], "own": dict(label=None, split=None, sha256="own")})
     assert trained(waiting)[0] is not None

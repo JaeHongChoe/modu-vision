@@ -1963,8 +1963,8 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
                 and scratch_recipe.from_nothing(overrides["pretrained"], advanced)):
             state = input_state if input_state is not None else store.read_state(project)
             speed = "precise"  # one setting, whatever strength arrives
-            overrides["epochs"] = scratch_recipe.rounds(
-                scratch_recipe.training_photos(state), (advanced and advanced.batchSize) or batch)
+            photos, labels = scratch_recipe.training_set(state)
+            overrides["epochs"] = scratch_recipe.rounds(photos, (advanced and advanced.batchSize) or batch, labels)
     if product_engine and project.get("task") == "classification":
         from backend.api.v2.verdict import project_normal_classes
         state = input_state if input_state is not None else store.read_state(project)

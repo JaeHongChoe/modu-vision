@@ -5328,6 +5328,7 @@ export type ScoreSummary = {
 
 export type ScratchChoice = {
   photos: number;
+  labels: number;
   rounds: number;
   batchSize: number;
   minimumSteps: number;

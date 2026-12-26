@@ -40,6 +40,7 @@ export interface CatalogueModel {
   /** 분류 모델만: 사전 학습 없이 시작할 때 서버가 정하는 길이 (backend/api/v2/scratch_recipe.py) */
   fromNothing?: {
     photos: number;
+    labels: number;
     rounds: number;
     batchSize: number;
     minimumSteps: number;

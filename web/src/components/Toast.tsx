@@ -108,9 +108,9 @@ export function noticeSpot(
   ]) {
     if (win.width - side.left - side.right < MIN_STRIP) continue;
     tries.push(place(side, base));
-    // 그 칸의 아래쪽에 확정 단추가 있으면 단추 바로 위
-    const above = Math.min(...clear.map((c) => c.top));
-    if (Number.isFinite(above)) tries.push(place(side, () => win.height - above + BAR_GAP));
+    // 그 칸의 아래쪽에 확정 단추가 있으면 단추 바로 위. 거기에도 비켜 갈 것이 있으면 그 위로 하나씩 올라간다.
+    for (const top of clear.map((c) => c.top).sort((a, b) => b - a))
+      tries.push(place(side, () => win.height - top + BAR_GAP));
   }
   tries.push(place(usual, () => win.height - photo.top + BAR_GAP));
   tries.push(place(usual, (height) => win.height - photo.bottom - BAR_GAP - height));

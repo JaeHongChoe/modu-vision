@@ -8,6 +8,10 @@ whatever strength arrives. A model being left does not make it a usable model: 5
 Those were trainings on a GPU with 16 photos a step. With the length this file gives, 0 of 24 trainings on a GPU and
 0 of 12 on a processor (8 photos a step) ended without a model (section 23). Do not lower the 100: none of those 36
 had a usable round by 50 steps, 19 had none by 75, and in the 14 of exactly 100 steps the first came at 60 to 90.
+
+The steps are counted as the engine makes them. It draws every label equally often, so the photos that are left over
+when their number is divided by the labels are not drawn: 25 training photos of two labels are 24 a round, three steps
+of 8 and not four. Counted from all photos such a training got 75 steps and could end without a model.
 """
 from math import ceil
 import os
@@ -18,13 +22,17 @@ VALIDATED_EVERY = 5     # the engine validates every fifth round, so a length be
 MODELS = ("efficientnet_b0", "efficientnet_b3")
 
 
-def steps_per_round(photos, batch):
-    """As the engine counts (getitune_fit.py): a batch is never larger than the training photos, the last may be smaller."""
-    return ceil(photos / min(photos, batch)) if photos else 0
+def steps_per_round(photos, batch, labels):
+    """As the engine counts (``BalancedSampler``, getitune_fit.py): the same number of photos of each label, a batch never
+    larger than the training photos, and the last one may be smaller."""
+    if not photos:
+        return 0
+    drawn = max(photos // labels, 1) * labels
+    return ceil(drawn / min(photos, batch))
 
 
-def rounds(photos, batch):
-    needed = ceil(MINIMUM_STEPS / max(steps_per_round(photos, batch), 1))
+def rounds(photos, batch, labels):
+    needed = ceil(MINIMUM_STEPS / max(steps_per_round(photos, batch, labels), 1))
     return max(ROUNDS, ceil(needed / VALIDATED_EVERY) * VALIDATED_EVERY)
 
 
@@ -38,8 +46,14 @@ def with_splits(state):
     return state
 
 
+def training_set(state):
+    """The number of training photos, and of the labels they have."""
+    labels = [p["label"] for p in with_splits(state)["photos"].values() if p.get("label") and p.get("split") == "train"]
+    return len(labels), len(set(labels))
+
+
 def training_photos(state):
-    return sum(bool(p.get("label")) and p.get("split") == "train" for p in with_splits(state)["photos"].values())
+    return training_set(state)[0]
 
 
 def from_nothing(pretrained, advanced):
@@ -62,7 +76,7 @@ def facts(state, defaults, options=None):
             or options.get("model", MODELS[0]) not in MODELS or options.get("warmStart")
             or options.get("pretrained", defaults.get("pretrained"))):
         return None
-    photos = training_photos(state)
+    photos, labels = training_set(state)
     batch = options.get("batchSize", defaults["batch_size"])
     length = options.get("epochs", defaults["epochs"])
     # The fast classification would have trained. Its file is the one an installation can add, and the server's
@@ -74,7 +88,7 @@ def facts(state, defaults, options=None):
               else "file_missing")
     model = "frozen_resnet18" if fast else options.get("model", defaults["backbone"])
     return dict(reason=reason, model=model, photos=photos, batchSize=batch, rounds=length,
-                steps=length * steps_per_round(photos, batch), minimumSteps=MINIMUM_STEPS)
+                steps=length * steps_per_round(photos, batch, labels), minimumSteps=MINIMUM_STEPS)
 
 
 def choice(request, project, state):
@@ -91,5 +105,6 @@ def choice(request, project, state):
         return None
     if defaults.get("engine") != "getitune":
         return None
-    return dict(photos=training_photos(state), rounds=defaults["epochs"], batchSize=defaults["batch_size"],
+    photos, labels = training_set(state)
+    return dict(photos=photos, labels=labels, rounds=defaults["epochs"], batchSize=defaults["batch_size"],
                 minimumSteps=MINIMUM_STEPS)

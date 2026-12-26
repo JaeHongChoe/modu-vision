@@ -22,6 +22,7 @@ async function startRun(page: Page, query: string) {
   const helper = page.locator('.assistant-toggle[aria-expanded="true"]');
   if (await helper.count()) await helper.click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^(검사를 마쳤|자동 검사 후)/ }).waitFor();
 }
@@ -254,6 +255,7 @@ for (const screen of SCREENS) {
     await startRun(page, '');
     await page.getByRole('button', { name: '← 검사 목록' }).click();
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await page.getByRole('heading', { level: 1, name: /^자동 검사 후/ }).waitFor();
     await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
@@ -359,6 +361,8 @@ for (const [width, height] of [
       .click();
     const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
     await record.click();
+    // 두 번째 누름은 이 사진이 0.4초 보인 뒤에 받는다
+    await expect(record).toBeEnabled();
     await record.hover();
     const box = (await record.boundingBox())!;
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -605,6 +609,7 @@ test('합격의 자리: 표시된 영역과 이견 정리의 단추가 겹치지
   await startRun(page, '');
   await page.getByRole('button', { name: '← 검사 목록' }).click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^자동 검사 후/ }).waitFor();
   await page.getByRole('radio', { name: /^전체/ }).check({ force: true });

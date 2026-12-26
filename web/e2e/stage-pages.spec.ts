@@ -336,6 +336,7 @@ test('두 사람 확인의 합격도 일부만 보았으면 그 사유를 말하
 }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 15_000 });
   const reject = page.getByRole('button', { name: '불합격으로 확정' });

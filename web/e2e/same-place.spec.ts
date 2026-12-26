@@ -21,6 +21,7 @@ async function startRun(page: Page, query: string) {
   const helper = page.locator('.assistant-toggle[aria-expanded="true"]');
   if (await helper.count()) await helper.click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^(검사를 마쳤|자동 검사 후)/ }).waitFor();
   await page.getByRole('button', { name: '확인 시작' }).first().click();
