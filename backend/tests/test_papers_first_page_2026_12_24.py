@@ -14,7 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    access, inspection, inspection_counts, inspection_evidence, pass_stops, photo_history, report_cover, report_evaluation,
+    access, decision_records, inspection, inspection_counts, inspection_evidence, pass_stops, photo_history, report_cover,
+    report_evaluation,
     report_files, report_first_page, report_tables, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
@@ -350,6 +351,11 @@ def test_a_pass_of_the_released_version_stood_until_the_next_row(reviewers, acti
     summary = terminal(api, run)
     decide(api, run, summary, 1, "OK", 0).raise_for_status()
     as_released(project, run, 1)
+    # That version wrote no act in the ledger either. Leaving a current act opposite a frozen row
+    # would be two conflicting histories, which the next write must refuse.
+    with decision_records.connection(store.v2_dir(project)) as book:
+        assert book.execute("update mes.decisions set body=json_remove(body,'$.overrideHistory[0].act') where id=?",
+                            (run_id(run) + "-1",)).rowcount == 1
     with inspection.connection(inspection.home(project) / run_id(run)) as db:
         # A frozen action keeps the whole earlier result, including who spoke and when.
         spec = json.loads(db.execute("select spec from run").fetchone()[0])
@@ -752,17 +758,18 @@ def test_a_duration_is_rounded_half_up():
 
 
 def test_the_evaluation_sheet_says_how_many_good_photos_are_of_a_deleted_inspection(item):  # noqa: F811
-    run, kept = "c" * 32, "d" * 32
-    for number, folder in ((1, run), (2, run), (3, kept)):
-        item.add("OK", runId=folder, decisionId=f"{folder}-{number}", source="run", rowId=number)
-    # One picture of the deleted inspection was inspected in another one too: it can still be opened there.
+    run = "c" * 32
+    for number in (1, 2):
+        item.add("OK", runId=run, decisionId=f"{run}-{number}", source="run", rowId=number)
+    # Keep real line records beside the deleted inspection. A fictitious other inspection with no file
+    # would itself put the passes on hold. The line also has one picture of the deleted inspection.
+    item.add("OK")
     twice = hashlib.sha256(b"twice").hexdigest()
-    for number, folder in ((4, run), (5, kept)):
-        item.add("OK", runId=folder, decisionId=f"{folder}-{number}", photoHash=twice, source="run", rowId=number)
+    item.add("OK", runId=run, decisionId=f"{run}-4", photoHash=twice, source="run", rowId=4)
+    item.add("OK", photoHash=twice)
     item.add(None, count=2)
     assert item.preview()["photos"]["goodInDeletedRuns"] == 0
-    with store.transaction(item.project) as state:
-        state.setdefault("archivedInspections", {})[run] = dict(deletedAt=datetime.now(timezone.utc).isoformat())
+    item.deleted_run(run)
 
     made = item.create()
     assert made["photos"]["good"] == 4 and made["photos"]["goodInDeletedRuns"] == 2

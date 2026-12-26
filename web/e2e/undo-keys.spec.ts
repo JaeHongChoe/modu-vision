@@ -124,7 +124,7 @@ for (const size of SIZES)
         await expect(line(page)).not.toContainText('확정해 서버에');
         await expect(page.locator('.decide-status')).not.toContainText('확정함');
         await expect(page.locator('.decide-armed')).toHaveCount(0);
-        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left}장`);
         await expect(number(page)).toHaveText(a);
         // 사진을 본 뒤의 합격은 되돌린 사진에 기록된다
         expect(await pass(page)).toBe(a);
@@ -180,7 +180,7 @@ for (const size of SIZES)
       await undoThenHammer(page, 'key');
       await expect(page.getByText(`${a} · 확정을 되돌렸습니다.`, { exact: false })).toBeVisible();
       await expect(number(page)).toHaveText(a);
-      await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left + 1}장`);
+      await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 1}장`);
       const rows = await decidedInList(page);
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText(b);
@@ -203,7 +203,7 @@ for (const size of SIZES)
       ] as const) {
         await undoThenHammer(page, key);
         await expect(number(page)).toHaveText(open);
-        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left}장`);
       }
       await expect(page.locator('.decide-status')).not.toContainText('확정함');
       await expect(page.locator('.decide-armed')).toHaveCount(0);
@@ -256,16 +256,16 @@ for (const size of SIZES)
         await page.locator('.review[data-confirm-photo]').waitFor();
         await act(page);
         await expect(page.getByText(`${b} · 확정을 되돌렸습니다.`, { exact: false })).toBeVisible();
-        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left + 1}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 1}장`);
         await page.waitForTimeout(700);
         await expect(number(page)).toHaveText(b);
-        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left + 1}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 1}장`);
         // 사진이 보인 뒤에 새로 누르면 그다음 판정을 되돌린다
         await expect(line(page)).toContainText(`${c} · 합격으로 확정`);
         await expect(undoButton(page)).toBeEnabled();
         await page.keyboard.press('z');
         await expect(number(page)).toHaveText(c);
-        await expect(page.locator('.review-remaining')).toHaveText(`남은 재검 ${left + 2}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 2}장`);
         const rows = await decidedInList(page);
         await expect(rows).toHaveCount(1);
         await expect(rows).toContainText(a);
@@ -312,6 +312,7 @@ for (const size of SIZES)
     }) => {
       await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(
         '검사를 마쳤지만 확인할 사진이 남아 있습니다',
@@ -319,7 +320,7 @@ for (const size of SIZES)
       );
       await page.getByRole('button', { name: '확인 시작', exact: true }).click();
       await expect(number(page)).toHaveText('No. 13');
-      await expect(page.locator('.review-remaining')).toHaveText('남은 재검 8장');
+      await expect(page.locator('.review-remaining')).toHaveText('확인 대기 8장');
       const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
       for (let i = 0; i < 4 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
       expect(await pass(page)).toBe('No. 10');
@@ -347,7 +348,7 @@ for (const size of SIZES)
         }
         await expect(line(page)).toContainText(`${no} · ${word}으로 확정해 서버에 기록했습니다.`);
       }
-      await expect(page.locator('.review-remaining')).toHaveText('남은 재검 없음');
+      await expect(page.locator('.review-remaining')).toHaveText('확인 대기 없음');
       await expect(page.locator('.review-done')).toContainText('재검 사진을 모두 확정했습니다');
       await expect(number(page)).toHaveText('No. 26');
     });
@@ -357,6 +358,7 @@ for (const size of SIZES)
     }) => {
       await page.goto('/p/recent-screw/operate/inspect?fake=fast&review=second-inspection');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(
         '검사를 마쳤지만 확인할 사진이 남아 있습니다',

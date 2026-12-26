@@ -413,6 +413,16 @@ body{margin:0;padding:0 1px;max-width:none;font-size:9pt}
 .screen-note{display:none}
 .cover{max-width:none;margin:0;break-after:page;page-break-after:always}
 .kpi,.figure,.basis,.sign{break-inside:avoid}
+/* The two-person history and current inspection region can leave no room for the signatures.
+   Keep all facts and the same type size on longer covers. */
+.cover:has(.facts dt:nth-of-type(10)){
+  .cover-grid{grid-template-columns:1.5fr 1fr}
+  .cover-grid dl{gap:.1rem .45rem;line-height:1.3}
+  .notes{line-height:1.3}
+  .kpis{margin:.4rem 0}
+  .figures,.sign{margin-top:.4rem}
+  .sign-table tbody :is(th,td){height:2.25rem}
+}
 h2{break-after:avoid}thead{display:table-header-group}tr{break-inside:avoid}
 .detail tbody tr:nth-last-child(-n+3):not(:last-child){break-after:avoid}
 table{margin-bottom:.8rem}td,th{padding:.2rem}td img{max-height:64px}
