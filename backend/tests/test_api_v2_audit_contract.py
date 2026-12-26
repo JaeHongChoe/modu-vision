@@ -208,7 +208,8 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch, install
     _, api = server
     # Which files a server has decides whether the training would start from nothing; the case sets it itself.
     monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
-    monkeypatch.setattr(routes, "_pretrained", lambda task: installed)
+    own = training_options.available
+    monkeypatch.setattr(training_options, "available", lambda model: installed if model == "efficientnet_b0" else own(model))
     project = create(api)
     base = "/api/v2/projects/" + project
     monkeypatch.setattr(routes, "_training_profile", lambda request: "product")

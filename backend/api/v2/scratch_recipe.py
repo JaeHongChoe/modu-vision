@@ -73,8 +73,6 @@ def facts(state, defaults, options=None):
               else "environment_missing" if fast and training_options.available("resnet18.a1_in1k")
               else "file_missing")
     model = "frozen_resnet18" if fast else options.get("model", MODELS[0])
-    if reason == "file_missing" and not fast and training_options.available(model):
-        model = MODELS[0]   # both EfficientNet models start from their files only when this one is there (routes._pretrained)
     return dict(reason=reason, model=model, photos=photos, batchSize=batch, rounds=length,
                 steps=length * steps_per_round(photos, batch), minimumSteps=MINIMUM_STEPS)
 

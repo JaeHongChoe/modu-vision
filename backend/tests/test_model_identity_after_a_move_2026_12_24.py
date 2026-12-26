@@ -14,7 +14,7 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import model_binding, store
 from backend.engine import model_files
 from backend.tests.learnable_photos import imported_learnable
-from backend.tests.test_api_v2 import create, imported, png, train, wait
+from backend.tests.test_api_v2 import create, imported, png, train, wait, wait_for_model_timings
 from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 
 FORMS = ("today", "older")
@@ -57,6 +57,9 @@ def installation(tmp_path_factory):
     project = opened(root, pid)
     with store.transaction(project) as state:
         state["activeModelId"] = model
+    # The measurement that a finished training starts in the background opens the project's files, and makes them again
+    # in a folder that is being removed.
+    wait_for_model_timings()
     # The bytes, not a copy of the folder: the records inside name this place.
     kept = root.parent / "kept.tar"
     with tarfile.open(kept, "w") as tar:
@@ -269,3 +272,32 @@ def test_a_trained_model_judges_the_same_after_the_move(unlearned_is_kept, tmp_p
     moved(source, target, "older")
     project = opened(target, pid)
     assert recorded(project) == identity and model_binding.load(project, model).digests == before.digests
+
+
+def test_the_installation_waits_for_the_measurement_in_the_background(tmp_path_factory, monkeypatch):
+    """Twelve cases ended in their preparation: the folder was packed and removed while the model was still measured."""
+    import threading
+
+    from backend.api.v2 import model_timing
+
+    packing, measured, seen = threading.Event(), threading.Event(), []
+    measure, add = model_timing.measure, tarfile.TarFile.add
+
+    def slow(*args, **kwargs):
+        packing.wait(2)  # long enough for a preparation that does not wait to begin with the packing
+        try:
+            return measure(*args, **kwargs)
+        finally:
+            measured.set()
+
+    def pack(archive, name, *args, **kwargs):
+        if Path(archive.name).name == "kept.tar":
+            seen.append(measured.is_set())
+            packing.set()
+            wait_for_model_timings()  # the case itself leaves no measurement in a folder that goes
+        return add(archive, name, *args, **kwargs)
+
+    monkeypatch.setattr(model_timing, "measure", slow)
+    monkeypatch.setattr(tarfile.TarFile, "add", pack)
+    installation.__wrapped__(tmp_path_factory)
+    assert seen and seen[0]

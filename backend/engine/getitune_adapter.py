@@ -182,6 +182,12 @@ def train(spec, callback, cancelled):
             lookup = {(photos[pid]["label"], photos[pid]["file"]): min(ids)
                       for ids in part_groups(photos) for pid in ids}
             recipe["groups"] = {p: lookup[(label, Path(p).name)] for p,label,_ in recipe["rows"]}
+    model = advanced.get("model") or ("efficientnet_b0" if spec["task"] == "classification" else None)
+    if recipe["pretrained"] and not (anomaly or patch or frozen):
+        from backend.api.v2 import training_options
+        # The library would fetch a file that went away after the start was accepted. The dense models check theirs.
+        if model in training_options.CACHE_FILES and not training_options.available(model):
+            raise RuntimeError(f"‘{training_options.DISPLAY_NAMES[model]}’ 모델의 사전 학습 파일이 없습니다. 파일을 설치한 뒤 다시 학습하십시오.")
     if options.get("requirePassEvidence"):
         recipe["requirePassEvidence"] = True
     if anomaly:

@@ -82,10 +82,13 @@ def _edit_record(project, name, change):
 
 def _decisions(api, base, query=""):
     """The list of decisions as the page, the lines and the table give it. Each has every record."""
-    items = {row["name"]: row for row in api.get(base + "/decisions?format=json" + query).raise_for_status().json()["items"]}
+    page = api.get(base + "/decisions?format=json" + query).raise_for_status().json()["items"]
+    items = {row["name"]: row for row in page}
     lines = [json.loads(line) for line in api.get(base + "/decisions?format=jsonl" + query).raise_for_status().text.splitlines()]
     table = api.get(base + "/decisions?format=csv" + query).raise_for_status().content.decode("utf-8-sig")
     rows = {row["사진"]: row for row in csv.DictReader(io.StringIO(table))}
+    # Counted, since a name that came twice is one name in a set. The table has its line of headings.
+    assert (len(page), len(lines), len(list(csv.reader(io.StringIO(table))))) == (3, 3, 4)
     assert items.keys() == {row["name"] for row in lines} == rows.keys() == {"10.png", "20.png", "40.png"}
     return items, rows
 
@@ -115,9 +118,9 @@ def test_a_pass_criterion_of_another_form_takes_no_table_of_decisions(inspected,
     assert (rows["10.png"]["자동 합격 기준"], rows["10.png"]["자동 합격 예외 사유"]) == ("", reason)
 
 
-@pytest.mark.parametrize("stored, codes", [(5, []), (None, []), ([["x"]], []), ("low_confidence", []),
+@pytest.mark.parametrize("stored, codes", [(5, []), (None, []), ([["x"]], []), ("low_confidence", ["low_confidence"]), ("", []),
                                            ([["x"], "low_confidence"], ["low_confidence"])],
-                         ids=["a number", "null", "a list in the list", "a text", "a list beside a text"])
+                         ids=["a number", "null", "a list in the list", "a text", "an empty text", "a list beside a text"])
 def test_reasons_of_another_form_take_no_list_of_decisions_and_no_list_of_what_waits(inspected, stored, codes):
     api, project, base, _, _ = inspected
     waiting = sorted(row["photoName"] for row in api.get(base + "/review").raise_for_status().json()["items"])
@@ -128,6 +131,18 @@ def test_reasons_of_another_form_take_no_list_of_decisions_and_no_list_of_what_w
     assert [detail["code"] for detail in items["10.png"]["reasonDetails"]] == codes
     assert items["20.png"]["reasonDetails"][0]["message"] == THREE_LABELS
     assert sorted(row["photoName"] for row in api.get(base + "/review").raise_for_status().json()["items"]) == waiting
+
+
+@pytest.mark.parametrize("stored", [["changed_evidence"], "changed_evidence"], ids=["a list", "one text"])
+def test_one_stored_text_holds_a_record_as_the_list_does(inspected, stored):
+    """The reason was dropped with its form: a blocked record became an ordinary review, and a sorted one had its label."""
+    api, project, base, _, _ = inspected
+    _edit_record(project, "10.png", lambda body: dict(body, reasons=stored))
+    waiting = {row["photoName"]: row["kind"] for row in api.get(base + "/review").raise_for_status().json()["items"]}
+    assert waiting["10.png"] == "blocked" and waiting["20.png"] == "inspection"
+    record = dict(verdict="재검", reasons=stored, humanVerdict="A")
+    decision_records.sorting_result(record)
+    assert record["verdict"] == "재검"
 
 
 @pytest.mark.parametrize("policy", [[1], "text", 5], ids=["a list", "a text", "a number"])

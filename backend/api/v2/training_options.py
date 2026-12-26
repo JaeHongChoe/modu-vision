@@ -186,11 +186,17 @@ def available(model):
     return False
 
 
+def starts_from_file(model):
+    """Whether a training of this model starts from its own pretrained file. The file has to be there: the setting of
+    the server can only switch the files of these models off (0), and no training fetches one."""
+    return available(model) and (model not in CACHE_FILES or os.getenv("MODU_GETITUNE_PRETRAINED") != "0")
+
+
 @router.get("/projects/{project_id}/training/catalogue", responses=output.json_response(output.CatalogueResponse),
             openapi_extra=policy("read"))
 def training_catalogue(project_id: str, request: Request, speed: Literal["fast", "precise"] = "fast"):
     from . import store
-    from .routes import TrainingBody, _project, _pretrained, _training_preview
+    from .routes import TrainingBody, _project, _training_preview, _training_request
 
     project = _project(request)
     task = project["task"]
@@ -247,7 +253,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                     [True]
                     if anomaly
                     else [False, True]
-                    if model in CACHE_FILES and _pretrained(task)
+                    if starts_from_file(model)
                     else [False]
                 ),
                 warmStart=supports_warm_start(task, model),
@@ -290,6 +296,16 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                 augmentationLevels=None,measurement=None,
                                 codeLicence=dict(status="approved",name="Apache-2.0",source="https://github.com/huggingface/pytorch-image-models/blob/main/LICENSE"),
                                 weightLicence=dict(status="approved",name="Apache-2.0",source="https://huggingface.co/timm/"+backbone)))
+    # Of a classification the default can be another model, so each of these shows the settings of its own training.
+    own = {}
+    if task == "classification" and defaults.get("engine") == "getitune":
+        for model in MODELS[task]:
+            try:
+                own[model] = _training_request(
+                    request, {**project, "source_dataset_dir": str(store.photos_dir(project))}, speed, model=model,
+                    input_state=state, advanced=Advanced(model=model)).config_overrides
+            except ApiV2Error:  # 빠른 분류 has an engine of its own, and it can be the only one
+                break
     has_inspection_training = any(j["kind"] == "training" and job_model_kind(j) == "inspection"
                                   for j in state["jobs"].values())
     for entry in entries:
@@ -307,9 +323,10 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         elif anomaly:
             values.update(inputSize=256, seed=42)
         else:
+            mine = own.get(model, {} if defaults.get("frozen_backbone") else defaults)
             values.update(
-                epochs=defaults.get("epochs"), batchSize=defaults.get("batch_size"),
-                inputSize=None if task == "segmentation" else defaults.get(
+                epochs=mine.get("epochs"), batchSize=mine.get("batch_size"),
+                inputSize=None if task == "segmentation" else mine.get(
                     "input_size", 224 if task == "classification" else None
                 ),
                 augmentation="standard", seed=472,
@@ -322,7 +339,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         elif task == "classification" and model not in PATCH_MODELS:
             total = sum(bool(p.get("label")) for p in state["photos"].values())
             values["splitRatios"] = [.7, .15, .15] if total >= 30 else [.75, .25, 0]
-        values["pretrained"] = model == "rfdetr_nano_obb" or anomaly or model in PATCH_MODELS or (model in CACHE_FILES and _pretrained(task))
+        values["pretrained"] = model == "rfdetr_nano_obb" or anomaly or model in PATCH_MODELS or starts_from_file(model)
         values["warmStart"] = None
         if model in PATCH_MODELS or task == "segmentation":
             entry["synthesis"] = Synthesis.model_json_schema()
@@ -349,8 +366,6 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         for entry in entries:
             if entry["model"] in scratch_recipe.MODELS and scratch:
                 entry["fromNothing"] = scratch
-                if not entry["defaults"]["pretrained"]:
-                    entry["defaults"].update(epochs=scratch["rounds"], batchSize=scratch["batchSize"])
         installed = frozen_available()
         if defaults.get("frozen_backbone"):
             default = "frozen_resnet18"
@@ -498,7 +513,7 @@ def resolve(task, options, defaults, device, *, enforce_memory=True):
                 and not value
                 or task != "anomaly"
                 and value
-                and (model not in CACHE_FILES or not defaults.get("pretrained"))
+                and not starts_from_file(model)
             ):
                 invalid(
                     "이 모델의 서버 설정에서 요청한 사전학습 방식을 사용할 수 없습니다."
@@ -530,9 +545,7 @@ def resolve(task, options, defaults, device, *, enforce_memory=True):
     if task == "anomaly" and not available(model):
         invalid("서버에 이 백본의 사전학습 파일이 없습니다.")
     if task != "anomaly":
-        result.setdefault(
-            "pretrained", bool(defaults["pretrained"] and model in CACHE_FILES)
-        )
+        result.setdefault("pretrained", starts_from_file(model))
         if "warmStart" in result:
             if values.get("pretrained"):
                 invalid("이전 모델 가중치와 외부 사전학습 가중치 중 하나만 선택하십시오.")
@@ -1125,13 +1138,12 @@ class Search(BaseModel):
 
 
 def search_choices(project, state):
-    """Every candidate the server can choose for a search, in the order it takes them. A model that would start from
-    its file is none of them while the file is missing: the engine would have to fetch it."""
-    from .routes import _pretrained
-
+    """Every candidate the server can choose for a search, in the order it takes them. A model without its file is none
+    of them beside one that starts from its file."""
     task = project["task"]
-    needs_file = task == "anomaly" or task == "classification" and _pretrained(task)
-    models = [m for m in MODELS[task] if not needs_file or available(m)]
+    models = list(MODELS[task])
+    if task in ("anomaly", "classification"):
+        models = [m for m in models if starts_from_file(m)] or (models if task == "classification" else [])
     if task == "detection":
         labels = [b for p in state["photos"].values() if p.get("reviewed") for b in p.get("boxes", [])]
         if labels and all(b.get("rotated") for b in labels):

@@ -15,9 +15,9 @@ def server_of(monkeypatch):
     def make(device, *, file=False):
         monkeypatch.setattr(routes, "_training_profile", lambda request: "product")
         monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: device)
-        monkeypatch.setattr(routes, "_pretrained", lambda task: file)
+        monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
         monkeypatch.setattr(training_options, "frozen_available", lambda: False)
-        monkeypatch.setattr(training_options, "available", lambda model: False)
+        monkeypatch.setattr(training_options, "available", lambda model: file and model == "efficientnet_b0")
         return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     return make
 
@@ -99,7 +99,8 @@ def test_no_candidate_from_nothing_beside_one_that_has_its_file(server_of, monke
     """R283: the question is asked for every candidate, not for the default alone."""
     request = server_of("cuda:0", file=other)
     monkeypatch.setattr(training_options, "frozen_available", lambda: fast)
-    monkeypatch.setattr(training_options, "available", lambda model: fast and model == "resnet18.a1_in1k")
+    monkeypatch.setattr(training_options, "available",
+                        lambda model: {"resnet18.a1_in1k": fast, "efficientnet_b0": other}.get(model, False))
     monkeypatch.setattr(store, "read_state", lambda project: photos(24, labels))
     monkeypatch.setattr(routes, "_prepare_split", lambda *args: None)
     plans = [p.model_dump(exclude_none=True) for p in automatic_training.candidates(request, PROJECT, budget)]

@@ -626,3 +626,100 @@ Nothing was cut off.
 - S492 and R323 are not mine.
 
 No process of mine is left on the server or on the Mac.
+
+## 15. Sixth round, 26 December 2026
+
+The examiner accepted the fifth round. This small round takes four of the open rows (R356, R351, R358, R359) and one decision of the coordinator about the one button (R357). Each point has its own commits. No other branch was merged.
+
+### What was built
+
+- **The server plans no model whose file is missing (R356).** `search_choices` leaves out a classification model without its file while the server starts classification from files. With the file of 분류 경량형 alone, the search for which the server chooses now plans 경량형 at 128 and 224 pixels; with a budget of 4 it plans three candidates (also 320), because one model has only three sizes. **The automatic training in the same state** never planned 정밀형: it compares 빠른 분류, or 경량형 where the file of 빠른 분류 is missing, with 경량형 in its three other settings. The same case holds that. A server that is told to use the files (`MODU_GETITUNE_PRETRAINED=1`) and has none of them now refuses this search with a sentence that names the missing file.
+- **Stored values of another form (R351).** The new file `stored_values.py` holds the one check. It is asked where the recipe of an inspection is read, where a pass criterion is read, and where the reasons of a kept record are read. A policy that is no object, a criterion that is no object, a rule that is no text and a reason that is no text count as not kept. Nothing is caught around a reader, and nothing that is stored is changed. The number of the policy (`policyRevision`) is the same for every reader, so a photo of such an inspection can still be decided. Section 14 named one open place; that sentence is corrected.
+- **The one button above 5,195 training photos (R357).** It takes 분류 경량형 when the file of 경량형 is there, otherwise 빠른 분류 when its file is there, and starts from nothing only when neither is there. The estimate, the check before the start, the automatic training at every strength and the refused search follow, because all of them ask the same function. The setting `MODU_GETITUNE_PRETRAINED=1` does not count as the file: without the file of 경량형 빠른 분류 stays the default there too. The refused search ends with the one button at every size; its other ending is gone. Without any file the start page now names the file of 빠른 분류 at every size, since this file alone is enough. The catalogue, `README.md`, `quality.md`, `deploy.md`, `STATUS.md` and `quality-defaults.md` say the new rule.
+- **직접 지정 (R358).** Both halves were built. The form begins with the default model of the project. A candidate that starts from nothing says why with the sentence of a single training, and below the candidates one note gives the limit of such a model and what to do. The facts come from the server with the estimate of each candidate. When the file of 경량형 is there and the one of 정밀형 is not, a chosen 정밀형 also says that its file is missing. Such a candidate can still be started, because a person chose it.
+- **`model_not_ready` (R359).** The sentence is "학습이 끝나지 않았거나 학습 결과 파일이 없는 모델이어서 판정하지 않았습니다." No case holds that every code of a door has a sentence, so I did not add one.
+
+### Is 빠른 분류 fit for a large number of photos?
+
+I measured the trainer itself on the development server, on three processor cores, with generated photos of 96x96 pixels:
+
+| Training photos | Time | Highest use of memory |
+| --- | --- | --- |
+| 5,250 | 84 s | 1.6 GB |
+| 20,000 | 296 s | 8.5 GB |
+
+Time is no reason against it. Memory is none at these sizes, but it grows by about 0.46 GB for each 1,000 photos, because all features are held at once. By this line, which I did not measure further, a server with 16 GB would reach its limit at about 35,000 training photos. This is the number for the coordinator: up to there I see no reason against the default, and above it the trainer should first learn to work in parts. The limit was there before for whoever chose 빠른 분류 in 고급 학습.
+
+### Cases
+
+Every new or changed backend case was also run against the program of `ed2b413bd` and failed there, except the states that were right before.
+
+| Row | Cases | What they hold |
+| --- | --- | --- |
+| R356 | `test_search_the_server_chooses.py` | the file of 경량형 alone, with and without the file of 빠른 분류, with budgets of 2 and 4, for the search, the catalogue and the automatic training; a server told to use files it does not have |
+| R351 | `test_reason_of_the_photo.py` | all six rows of the examiner's table: the decision list as json, jsonl and csv, also for one inspection; 재검; the detail, the photos, the rows, the file and the report of an inspection; a decision on a photo of such an inspection |
+| R357 | `test_search_the_server_chooses.py` | 5,196 training photos in the four states of files: the one button, the estimate, the check before the start, three strengths of the automatic training, the catalogue and the search; the setting to use files without the file |
+| R358 | the same file, `training.test.ts`, `status-reads.spec.ts` | the estimate of a candidate gives the facts of the check before the start; the first two candidates; the form at 1366x768 and 1920x1080 |
+| R359 | `test_crosscheck_perf_2026_12_20.py` | the answer of the line carries the sentence |
+
+These expectations changed, each in the commit of its point or in a commit that names it:
+
+- `test_reason_of_the_photo.py`: the csv is now asked for in every case of a kept record. Before, it was left out for a policy that is no object. Stricter.
+- `test_quality_default_classifier.py`: the number of photos decides only beside the file of 경량형. Without it 빠른 분류 stays the default. The case now also says that this file is there, because the setting alone does not count.
+- `test_training_from_nothing.py`: above that number the page names the file of 빠른 분류, no longer the one of 경량형.
+- `test_search_the_server_chooses.py`: the case of the refused search above that number expected 고급 학습 as the way on. It now expects the one button.
+- `test_v2_training_options.py`: the changed sentence of the catalogue.
+- `test_api_v2_audit_contract.py`: the whole answer of the estimate holds the facts of a start from nothing. Stricter.
+- `status-reads.spec.ts`: the first case of the search form chooses its two candidates itself, because the form no longer opens with two sizes of 경량형 there.
+
+Marks: 162 lines with skip, 39 with xfail and 16 with importorskip in the backend tests, and 54 skips and similar marks in the web tests, the same numbers before and after. None moved.
+
+### Runs of the sixth round
+
+| Lane | What | Result |
+| --- | --- | --- |
+| Server, new cases against the program of `ed2b413bd` | `test_reason_of_the_photo.py` | 15 failed as expected, 11 passed |
+| | `test_search_the_server_chooses.py` | 8 failed as expected, 12 passed |
+| | `test_quality_default_classifier.py`, `test_training_from_nothing.py` | 2 failed as expected, 34 passed |
+| | `test_crosscheck_perf_2026_12_20.py`, the cases with `error or write` | 1 failed as expected, 4 passed |
+| Server, code of `e52a7476f` to `dfbafcb27` | `test_reason_of_the_photo.py` | 26 passed |
+| | the search, the default classifier, from nothing, crosscheck_perf, operation trends | 150 passed |
+| | `test_one_verdict_at_every_exit.py`, hold reasons, second opinion, decision summary, review claims (the queue), label queue | 296 passed, 31 xfailed |
+| | audit contract, training options, candidate before its answer, automatic training, with real trainings | 82 passed, 1 failed: the whole answer of the estimate, repaired in `a0b730fb4` |
+| Server, code of `a0b730fb4` | `test_api_v2_audit_contract.py` | 10 passed |
+| | web: types, eslint, vitest for `src/domain`, `src/screens/train` and `src/api` | no error; 1,343 passed |
+| | browser file `status-reads.spec.ts` | 11 passed |
+| Server, the setting without the file, against the program of `4688d75e0` | the new case of `test_search_the_server_chooses.py` | 1 failed as expected |
+| Server, code of the last commit of R357 | the search and the default classifier | 22 passed |
+| | from nothing and training options | 84 passed |
+| | audit contract and automatic training | 22 passed |
+| Server, `68bffdde2`, the wide selection | 271 further backend files that read a changed part, one process for each file, four at a time | 7,577 passed, 66 xfailed, 34 skipped, 2 failed and 12 errors in three files, see below |
+| Server, those three files again, on `68bffdde2` and on `ed2b413bd` | `test_model_identity_after_a_move_2026_12_24.py` whole, and the failed cases of the other two | 18, 1 and 2 passed on each of the two programs |
+| Hosted, `68bffdde2` | the seven changed test files of the backend, `test_candidate_before_its_answer.py` and the report cover (run 51845318316) | 240 passed, none failed, 8 skipped, because a hosted machine has no training engine |
+| | the web job: types, lint, all unit tests, build (run 51845570158) | success |
+
+The report cover file ran on the server together with from nothing and the training options: 136 passed and 1 failed, the old sentence of the catalogue, repaired in the commit of R357. I also ran the script of the examiner against the new program: 95 reads and the reports with every value of another form gave nothing worse than the untouched record. A kept record of the line with such values was read through 10 doors with the same result, and its verdict was always 재검. This script is not in the tree.
+
+Three files did not pass in the wide selection. None of the failures came back in the second run, on either program:
+
+- `test_model_identity_after_a_move_2026_12_24.py`: 12 cases ended in their preparation. The removal of the folder of an earlier case stopped with "Directory not empty".
+- `test_copy_folders_follow_2026_12_23.py::test_a_publication_the_server_did_not_finish_gets_its_receipt_at_the_start`: the database answered "disk I/O error" at a commit.
+- `test_patch_classification.py::test_region_journey[detection]`: the training of the case ended as failed. The output of the test cut the reason off, and its folder is gone, so I cannot name the cause.
+
+I did not find the causes. I read the first two as effects of the machine or of the cases, because the lines in which they stopped are not changed in this round; the third I can only call not repeated. Whoever sees one of them again at the gate should keep the output.
+
+A first try of the wide selection on the hosted lane was cancelled by the time limit of 120 minutes there and gives no result. The whole backend suite did not run in this round.
+
+### Pages looked at
+
+I looked at the form of 후보 시험 in the pictures of the browser file: 직접 지정 at 1366x768 in the light theme and at 1920x1080 in both themes, and the refused search at both sizes in the light theme. The first candidate is 빠른 분류, the cause stands under its candidate, the note stands above the button, and nothing is cut off. The browser file made eight pictures; I did not look at the other three, all in the dark theme.
+
+### What is left
+
+- The codes `unsupported_model`, `model_deleted`, `line_model_mode` and `not_found` have no sentence in the list of the line either. The task named one code, so I left them.
+- A person can name 정밀형 as a candidate while only the file of 경량형 is there. The form says so, but the start is not refused, and the engine would then try to fetch the file.
+- A server told to use files (`MODU_GETITUNE_PRETRAINED=1`) that has neither the file of 경량형 nor the one of 빠른 분류 still lets the one button and the automatic training take 경량형 as if its file were there, at every number of photos. It was so before.
+- The memory of 빠른 분류 above about 35,000 training photos, as written above.
+- The fixed waits of 600 seconds in the browser files (the examiner's N5) are not part of this round.
+
+No process of mine is left on the development server or on this machine, and my working copy on the server is removed. One of my commands wrote a small file with counts into the temporary folder of the server's system, outside the project's folder, and removed it at once.

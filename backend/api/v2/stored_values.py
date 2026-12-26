@@ -35,5 +35,7 @@ def run_spec(db):
 
 
 def reason_codes(reasons):
-    """The reasons of a record: a list of texts."""
+    """The reasons of a record: a list of texts. One text is that reason: it may be the one that holds the record."""
+    if isinstance(reasons, str):
+        return [reasons] if reasons else []
     return [code for code in reasons if isinstance(code, str)] if isinstance(reasons, list) else []

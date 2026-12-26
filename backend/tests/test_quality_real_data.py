@@ -147,16 +147,24 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
 
 
 def test_pretrained_preset_uses_operator_cache_and_explicit_setting(tmp_path, monkeypatch):
-    from backend.api.v2.routes import _pretrained
+    from backend.api.v2.training_options import starts_from_file
     monkeypatch.setenv("PRETRAINED_WEIGHTS_CACHE_DIR", str(tmp_path))
     monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
-    assert not _pretrained("classification")
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))  # where the library of 정밀형 looks for its file
+    light, fine = "efficientnet_b0", "efficientnet_b3"
+    assert not starts_from_file(light)
     (tmp_path / "efficientnet_b0-0752-0e386130.pth").touch()
-    assert _pretrained("classification") and not _pretrained("detection")
+    # R379: a file answers for its own model alone, and 1 means the same as no setting.
+    for setting in (None, "1"):
+        if setting:
+            monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", setting)
+        assert starts_from_file(light) and not starts_from_file(fine) and not starts_from_file("yolox_tiny")
+    (tmp_path / "hub/checkpoints").mkdir(parents=True)
+    (tmp_path / "hub/checkpoints/efficientnet_b3_rwightman-b3899882.pth").touch()
+    (tmp_path / "efficientnet_b0-0752-0e386130.pth").unlink()
+    assert starts_from_file(fine) and not starts_from_file(light)
     monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "0")
-    assert not _pretrained("classification")
-    monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "1")
-    assert not _pretrained("detection")
+    assert not starts_from_file(fine) and not starts_from_file(light)
 
 
 def test_gpu_input_uses_training_box_scale():

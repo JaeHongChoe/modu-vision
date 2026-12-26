@@ -246,13 +246,7 @@ function SearchForm({
   const settled = manual && !invalid && estimates.every((q) => q.isSuccess);
   // 파일 없이 처음부터 학습하는 후보는 단일 학습과 같은 문장으로 시작 전에 알린다.
   const scratch = estimates.map((q) => q.data?.fromNothing ?? null);
-  // 다른 모델의 파일만 있는 서버에서 고른 모델: 파일로 시작해야 하지만 이 서버에는 그 파일이 없다.
-  const causes = models.map((m, i) => {
-    if (scratch[i]) return scratchCause(scratch[i]);
-    return m?.fromNothing && m.defaults?.pretrained && !m.pretrainedAvailable
-      ? scratchCause({ reason: 'file_missing', model: m.model })
-      : null;
-  });
+  const causes = scratch.map((facts) => facts && scratchCause(facts));
   const firstScratch = scratch.find((facts) => facts !== null);
   const total = settled ? totalSeconds(estimates.map((q) => q.data?.estimatedSeconds)) : null;
   return (

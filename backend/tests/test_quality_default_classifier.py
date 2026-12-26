@@ -9,7 +9,7 @@ def test_the_default_classifier_and_explicit_finetuning(monkeypatch):
     monkeypatch.setattr(training_options, "frozen_available", lambda: True)
     # R357: the number of photos decides only where the file of 분류 경량형 is there; without it the default stays.
     installed = [True]
-    monkeypatch.setattr(routes, "_pretrained", lambda task: installed[0])
+    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
     monkeypatch.setattr(training_options, "available", lambda model: installed[0] and model == "efficientnet_b0")
     project = dict(task="classification", source_dataset_dir="/unused")
     state = dict(photos={"1": {"label": "ok","split":"train"}, "2": {"label": "ng","split":"train"}}, labels=["ok", "ng"])

@@ -67,6 +67,15 @@ def test_result_and_line_item_are_both_enforced():
     assert released["verdict"] == "재검" and released["reasons"] == ["pass_candidate_held"]
 
 
+def test_a_model_that_is_not_ready_passes_nothing():
+    """R379, row 22: the third list that has to know a reason with which no photo was judged."""
+    for verdict in ("OK", "REVIEW"):
+        assert pass_invariant.decide("classification", verdict=verdict, reason="model_not_ready", authority=None) == (
+            "REVIEW", "model_not_ready", False)
+    item = dict(verdict="합격", reasons=["model_not_ready"])
+    assert pass_invariant.enforce_line(item, "classification") == dict(verdict="재검", reasons=["model_not_ready"])
+
+
 @pytest.mark.parametrize("task", ["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"])
 @pytest.mark.parametrize("model", [None, "resnet50", "patch_resnet", "oriented_yolox_tiny"])
 def test_no_type_and_no_model_has_an_exception(task, model):

@@ -1745,19 +1745,6 @@ def _getitune_device(request: Request, variable="MODU_GETITUNE_PYTHON", *, code=
     return f"cuda:{index}"
 
 
-def _pretrained(task: str) -> bool:
-    if task in ("detection", "segmentation"):
-        from backend.engine.training_recipes import initialization
-        return initialization(task)["initialization"] == "pretrained"
-    setting = os.environ.get("MODU_GETITUNE_PRETRAINED")
-    if setting is not None:
-        return setting == "1"
-    data = Path(os.environ.get("VISION_AI_STUDIO_USER_DATA_DIR") or Path.home() / ".modu_vision")
-    cache = Path(os.environ.get("PRETRAINED_WEIGHTS_CACHE_DIR") or data / "getitune-weights")
-    filename = "yolox_tiny_8x8.pth" if task == "detection" else "efficientnet_b0-0752-0e386130.pth"
-    return (cache / filename).is_file()
-
-
 def _training_request(request: Request, project: dict, speed: str, patch=False, *, detection_geometry=None, model=None, input_state=None,
                       advanced=None):
     from backend.api.routes_training import TrainingStartRequest
@@ -1787,8 +1774,8 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
         # measure in 8 of 18 trainings and the fine-tuned network with its file in 2 of 54
         # (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 15).
         # Above the measured size 분류 경량형 is the default, but only with its file: no training the server chooses starts
-        # from nothing while a model with its file can be trained (R357). The setting alone is not the file.
-        other = _pretrained("classification") and training_options.available("efficientnet_b0")
+        # from nothing while one of these two has its file (R357).
+        other = training_options.starts_from_file("efficientnet_b0")
         eligible = (len(labels) >= 2 and len(store.all_labels(state)) == len(labels)
                     and (len(train) <= training_options.FROZEN_MAX_TRAIN_PHOTOS or not other))
         if model == "frozen_resnet18" or (model is None and eligible):
@@ -1839,7 +1826,8 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
     else:
         batch = 16 if device.startswith("cuda") else 8
         overrides = {"engine": "getitune", "backbone": "efficientnet_b0", "epochs": 5 if speed == "fast" else 25,
-                     "batch_size": batch, "pretrained": _pretrained("classification")}
+                     "batch_size": batch, "pretrained": training_options.starts_from_file(
+                         model if model in training_options.MODELS["classification"] else "efficientnet_b0")}
         if (project.get("task") == "classification" and not patch
                 and scratch_recipe.from_nothing(overrides["pretrained"], advanced)):
             state = input_state if input_state is not None else store.read_state(project)
@@ -1897,7 +1885,8 @@ def _scratch_facts(request, project, state, speed, advanced=None):
     try:
         _prepare_split(project, state, None)
         config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))}, speed,
-                                   input_state=state, advanced=advanced, model="recipe" if advanced else None)
+                                   input_state=state, advanced=advanced,
+                                   model=(advanced.model or "recipe") if advanced else None)
     except ApiV2Error:  # no engine or no usable GPU: the page says that instead
         return None
     chosen = sample_recipe.settings(project, state, config, advanced, advanced is not None)

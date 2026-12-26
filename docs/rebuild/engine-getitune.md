@@ -47,7 +47,7 @@ Linux의 두 환경 모두 opencv-python-headless 4.14.0.94 및 PyAV 19.0.2를 �
 
 빠르게 만들기는 최대 5에포크, 정밀하게 만들기는 최대 25에포크다. 빠른 설정은 데이터와 라벨을 고친 뒤 짧게 돌려볼 때, 정밀 설정은 같은 사진을 더 오래 학습하고 검증 F1으로 체크포인트를 고를 때 사용한다. 둘 다 RGB 224×224, FP32, 시드 472, 로더 워커 0개이며 CPU에서 배치 상한 8과 Torch 스레드 4개를 사용한다. CUDA에서는 장치 예약의 가시 범위에서 GPU 하나를 사용하고 배치 상한을 16으로 올린다. macOS에서는 CPU를 사용한다. 에포크 수와 배치 크기가 현장 불량 판별에 적합한지는 실제 사진으로 평가해야 한다.
 
-`MODU_GETITUNE_PRETRAINED=1`이면 pytorchcv의 ImageNet 가중치를 받는다. 기본값은 0이다. 모델 폴더의 `classifier.onnx`와 `model_meta.json`에는 각각 단일 이미지 그래프와 추론 설정을 저장한다. 설정에는 클래스 순서, 입력 크기, RGB 정규화 평균·표준편차, 레시피, 프리셋, 엔진 버전, 사용 장치, 사전학습 여부와 가중치 출처가 들어간다. 백엔드는 ONNX Runtime CPU로 로짓을 구하고 softmax의 최댓값을 확신도로 쓴다. 시험 분할이 있으면 시험 사진, 없으면 체크포인트를 고른 검증 사진으로 정답 수·혼동 행렬·오답 사진을 계산한다. 판정은 기존 클래스 역할 규칙을 따른다.
+서버에 해당 모델의 사전 학습 파일이 있으면 그 파일로 시작하고, 없으면 처음부터 학습한다. `MODU_GETITUNE_PRETRAINED=0`은 있는 파일도 쓰지 않게 하고, `1`은 지정하지 않은 것과 같다. 학습은 파일을 내려받지 않는다(2026-12-26). 모델 폴더의 `classifier.onnx`와 `model_meta.json`에는 각각 단일 이미지 그래프와 추론 설정을 저장한다. 설정에는 클래스 순서, 입력 크기, RGB 정규화 평균·표준편차, 레시피, 프리셋, 엔진 버전, 사용 장치, 사전학습 여부와 가중치 출처가 들어간다. 백엔드는 ONNX Runtime CPU로 로짓을 구하고 softmax의 최댓값을 확신도로 쓴다. 시험 분할이 있으면 시험 사진, 없으면 체크포인트를 고른 검증 사진으로 정답 수·혼동 행렬·오답 사진을 계산한다. 판정은 기존 클래스 역할 규칙을 따른다.
 
 GetiTune 코드는 Apache-2.0이다. EfficientNet 가중치 파일의 이용 허락은 미결이다. Linux의 FFmpeg 구성은 위 설치 기록에 있다. macOS 스파이크에서는 OpenCV에 포함된 FFmpeg의 GPL 빌드 문자열을 확인했다. 배포 판단과 상세 인벤토리는 [스파이크](../../spikes/getitune/README.md)에 기록했다.
 
@@ -133,7 +133,7 @@ MODU_GETITUNE_PYTHON="$MV_DATA/envs/engine-cuda/bin/python" "$VISION_AI_PYTHON" 
   -m spikes.getitune.benchmark_v2 "$TMPDIR/c200" cuda classification 200 fast precise
 ```
 
-셸에서 `MODU_GETITUNE_PRETRAINED=1`을 추가하면 가중치를 켜고 같은 프로젝트에서 다시 실행한다. 각 행의 모델 메타데이터, 결과 응답, 판정 응답과 시간은 해당 디렉터리의 `results.jsonl`에 쌓인다.
+벤치마크는 `MODU_GETITUNE_PRETRAINED`를 지정하지 않으면 `0`을 넘긴다. 사전 학습 파일을 둔 서버에서 셸에 `MODU_GETITUNE_PRETRAINED=1`을 추가하면 그 파일로 시작해 같은 프로젝트에서 다시 실행한다. 각 행의 모델 메타데이터, 결과 응답, 판정 응답과 시간은 해당 디렉터리의 `results.jsonl`에 쌓인다.
 
 물리 카드 1번만 노출한 별도 서버에서 `--device auto`로 분류 32장을 학습했다. 20.0초 만에 완료했고 모델에는 내부 장치 cuda:0과 가시 카드 1장이 기록됐다.
 

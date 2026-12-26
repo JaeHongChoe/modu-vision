@@ -31,7 +31,6 @@ def ready(server, monkeypatch):  # noqa: F811
         """``other`` is the file of 분류 경량형, ``fine`` the one of 분류 정밀형 (as ``other`` where the case does not say)."""
         files = {"resnet18.a1_in1k": fast, "efficientnet_b0": other, "efficientnet_b3": other if fine is None else fine}
         monkeypatch.setattr(training_options, "available", lambda model: files[model] if model in files else installed(model))
-        monkeypatch.setattr(routes, "_pretrained", lambda task: other)
         monkeypatch.setattr(training_options, "frozen_available", lambda: fast)
         pid = create(api, "서버가 고르는 후보")
         project = dict(_project(app, pid), source_dataset_dir="/unused")
@@ -88,16 +87,54 @@ def test_a_model_whose_file_is_missing_is_in_no_plan_of_the_server(ready, fast, 
     assert len(plans) == budget and {plan.model for plan in plans} == {None}  # None is the default of the one button
 
 
-def test_a_server_told_to_use_files_it_does_not_have_chooses_none(ready, monkeypatch):
-    from backend.api.v2 import routes
+@pytest.mark.parametrize("setting", [None, "1", "0"], ids=["no setting", "1", "0"])
+@pytest.mark.parametrize("other, fine", [(True, True), (True, False), (False, True), (False, False)],
+                         ids=["both files", "the file of 경량형", "the file of 정밀형", "neither file"])
+@pytest.mark.parametrize("fast", [True, False], ids=["빠른 분류 there", "빠른 분류 missing"])
+def test_every_place_asks_for_the_own_file_of_the_model(ready, monkeypatch, fast, other, fine, setting):
+    """R379: the file of 경량형 answered for 정밀형 too, and MODU_GETITUNE_PRETRAINED=1 for a file nobody had looked for.
+    Now a model starts from its file when that file is there and the setting does not switch it off."""
+    from backend.api.v2 import automatic_training, routes, store
 
-    api, project, path = ready(fast=False, other=False)
-    monkeypatch.setattr(routes, "_pretrained", lambda task: True)  # MODU_GETITUNE_PRETRAINED=1 without a file
-    said = api.get(path + "/catalogue").json()["searchRefusal"]
-    answer = _search(api, path, maxRuns=2)
-    assert answer.status_code == 422 and answer.json()["message"] == said == (
-        "이 서버가 고를 수 있는 모델의 사전 학습 파일이 없어 후보 시험을 시작하지 않습니다. "
-        "후보를 비교하려면 관리자가 먼저 ‘분류 경량형’ 모델의 사전 학습 파일을 설치해야 합니다.")
+    api, project, path = ready(fast=fast, other=other, fine=fine)
+    if setting is not None:
+        monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", setting)
+    files = {"efficientnet_b0": other, "efficientnet_b3": fine}
+    starts = {model: there and setting != "0" for model, there in files.items()}
+
+    catalogue = api.get(path + "/catalogue").raise_for_status().json()
+    shown = {m["model"]: m for m in catalogue["models"]}
+    for model, own in starts.items():
+        # The page prints whether the file is there, also while the setting switches it off.
+        assert shown[model]["pretrainedAvailable"] == files[model]
+        assert shown[model]["pretrainedChoices"] == ([False, True] if own else [False])
+        assert shown[model]["defaults"]["pretrained"] == own
+        body = {"advanced": {"model": model}}
+        for door in ("/preflight", "/estimate"):
+            facts = api.post(path + door, json=body).raise_for_status().json().get("fromNothing")
+            assert (facts and (facts["reason"], facts["model"])) == (
+                None if own else ("server_disabled" if setting == "0" else "file_missing", model)), (door, model)
+        asked = api.post(path + "/preflight", json={"advanced": {"model": model, "pretrained": True}})
+        assert asked.status_code == (200 if own else 422)  # nobody can ask for a file that is not there
+
+    # The one button and what the automatic training compares it with: 경량형, never without its file beside a file.
+    one = api.post(path + "/preflight", json={}).raise_for_status().json()["fromNothing"]
+    assert (one is None) == (fast or starts["efficientnet_b0"])
+    plans = automatic_training.candidates(None, project, 4)
+    assert len(plans) == (4 if starts["efficientnet_b0"] else 1)
+    for plan in plans[1:]:
+        config = routes._training_request(None, project, "fast", model="recipe", advanced=plan,
+                                          input_state=store.read_state(project)).config_overrides
+        assert config["pretrained"] is True
+
+    # The search for which the server chooses: the models with their files, or both from nothing when nothing else can.
+    chosen = [model for model in starts if starts[model]] or ([] if fast else list(starts))
+    answer = _search(api, path, maxRuns=4)
+    if chosen:
+        assert _chosen(answer) == [(model, size) for size in (128, 224, 320) for model in chosen][:4]
+        assert catalogue["searchRefusal"] is None
+    else:
+        assert answer.status_code == 422 and answer.json()["message"] == catalogue["searchRefusal"]
 
 
 def test_named_candidates_are_the_choice_of_the_person(ready):
@@ -117,10 +154,22 @@ def test_the_estimate_of_a_candidate_says_that_it_starts_from_nothing(ready):
         assert said[model] == api.post(path + "/preflight", json=body).raise_for_status().json()["fromNothing"]
     assert said["frozen_resnet18"] is None
     assert (said["efficientnet_b0"]["reason"], said["efficientnet_b0"]["model"]) == ("file_missing", "efficientnet_b0")
-    # The file of 분류 정밀형 alone changes nothing: the one that is missing is named, not the one that is there.
-    api, project, path = ready(fast=True, other=False, fine=True)
-    facts = api.post(path + "/estimate", json={"advanced": {"model": "efficientnet_b3"}}).raise_for_status().json()["fromNothing"]
-    assert (facts["reason"], facts["model"]) == ("file_missing", "efficientnet_b0")
+
+
+def test_a_named_candidate_without_its_file_is_taken_and_starts_from_nothing(ready):
+    """R379: beside the file of 경량형 정밀형 was sent to the engine as a start from a file that nobody has."""
+    from backend.api.v2 import routes, store, training_options
+
+    api, project, path = ready(fast=False, other=True, fine=False)
+    named = [dict(model="efficientnet_b0", inputSize=128), dict(model="efficientnet_b3", inputSize=128)]
+    said = [api.post(path + "/estimate", json={"advanced": one}).raise_for_status().json().get("fromNothing") for one in named]
+    assert said[0] is None and (said[1]["reason"], said[1]["model"]) == ("file_missing", "efficientnet_b3")
+    assert _chosen(_search(api, path, maxRuns=2, candidates=named)) == [("efficientnet_b0", 128), ("efficientnet_b3", 128)]
+    for one, own in zip(named, (True, False)):
+        plan = training_options.Advanced(**one)
+        config = routes._training_request(None, project, "fast", model=plan.model, advanced=plan,
+                                          input_state=store.read_state(project)).config_overrides
+        assert training_options.resolve("classification", plan, config, "cpu")["pretrained"] is own
 
 
 def test_a_server_that_is_told_not_to_use_the_file_says_so(ready, monkeypatch):
@@ -174,12 +223,51 @@ def test_above_the_size_of_the_default_the_one_button_takes_a_model_whose_file_i
 
 
 def test_above_that_size_the_setting_alone_is_not_the_file(ready, monkeypatch):
-    """R357: MODU_GETITUNE_PRETRAINED=1 without the file of 분류 경량형. The engine would have had to fetch it."""
+    """R357: MODU_GETITUNE_PRETRAINED=1 without the file of 분류 경량형, at the size at which it would be the default."""
     from backend.api.v2 import routes, store
 
     api, project, path = ready(fast=True, other=False, photos=LARGE + 40,
                                split=lambda i: "train" if i < LARGE else ("val", "test")[i // 2 % 2])
-    monkeypatch.setattr(routes, "_pretrained", lambda task: True)
+    monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "1")
     chosen = routes._training_request(None, project, "fast", input_state=store.read_state(project)).config_overrides
     assert chosen["backbone"] == "frozen_resnet18"
     assert api.get(path + "/catalogue").raise_for_status().json()["default"] == "frozen_resnet18"
+
+
+@pytest.mark.parametrize("fast", [True, False], ids=["빠른 분류 is the default", "경량형 is the default"])
+@pytest.mark.parametrize("other, fine", [(True, True), (True, False), (False, True), (False, False)])
+@pytest.mark.parametrize("speed", ["fast", "precise"])
+def test_each_model_shows_the_settings_it_trains_with(ready, fast, other, fine, speed):
+    """Row 21: beside 빠른 분류 경량형 was shown with the 256 pixels and the one round of that model; it trains with 224."""
+    from backend.api.v2 import routes, store, training_options
+
+    api, project, path = ready(fast=fast, other=other, fine=fine)
+    models = api.get(path + "/catalogue", params={"speed": speed}).raise_for_status().json()["models"]
+    for shown in (m for m in models if m["model"].startswith("efficientnet")):
+        plan = training_options.Advanced(model=shown["model"])
+        config = routes._training_request(None, project, speed, model=plan.model, advanced=plan,
+                                          input_state=store.read_state(project)).config_overrides
+        options = training_options.resolve("classification", plan, config, "cpu")
+        batch, size = training_options.memory_inputs("classification", options, config)
+        assert size == 224 and options["pretrained"] == shown["defaults"]["pretrained"]
+        assert {key: shown["defaults"][key] for key in ("inputSize", "batchSize", "epochs")} == {
+            "inputSize": size, "batchSize": batch, "epochs": config["epochs"]}
+
+
+@pytest.mark.parametrize("model", ["efficientnet_b0", "efficientnet_b3"])
+def test_a_file_that_went_away_before_the_training_began_is_not_fetched(tmp_path, monkeypatch, model):
+    """R379: the start was accepted with the file. The library would fetch what it does not find."""
+    from types import SimpleNamespace
+
+    from backend.api.v2 import training_options
+    from backend.engine import getitune_adapter
+
+    monkeypatch.setattr(getitune_adapter, "ClassificationDataset", lambda *a, **k: SimpleNamespace(samples=[], classes=["NG", "OK"]))
+    monkeypatch.setattr(training_options, "available", lambda name: False)
+    monkeypatch.setattr(getitune_adapter.subprocess, "Popen", lambda *a, **k: pytest.fail("the engine was started"))
+    monkeypatch.setenv("MODU_GETITUNE_PYTHON", "/unused")
+    spec = dict(task="classification", preset="fast", dataset_path=str(tmp_path), output_dir=str(tmp_path), device="cpu",
+                config_overrides=dict(engine="getitune", epochs=1, batch_size=8, pretrained=True, getitune_device="cpu",
+                                      advanced=dict(model=model, pretrained=True)))
+    with pytest.raises(RuntimeError, match="사전 학습 파일이 없습니다"):
+        getitune_adapter.train(spec, SimpleNamespace(on_training_start=lambda info: None), None)
