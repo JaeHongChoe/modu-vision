@@ -132,7 +132,13 @@ test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 
   await page.getByRole('button', { name: /IMG_012/ }).click();
   await ready(page);
   await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
-  await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
+  // 시험용 그림은 마스크보다 작아서 원본 해상도로 본 면적이 없다.
+  const noDefect = page.getByRole('button', { name: '불량 없음으로 저장' });
+  await noDefect.click();
+  await expect(page.locator('.reduced-photo')).toContainText('한 번 더 누르십시오.');
+  await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
+  await page.waitForTimeout(1100);
+  await noDefect.click();
   await expect(
     page.getByText('12번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
   ).toBeVisible();
