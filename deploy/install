@@ -21,6 +21,22 @@ case ${MV_TLS:-} in
     ""|self-signed) ;;
     *) echo "MV_TLS에는 self-signed만 지정할 수 있습니다(인증서가 없을 때 자체 서명 인증서를 만듭니다)." >&2; exit 2;;
 esac
+# The addresses people will type in the browser: names or IP addresses, separated by spaces or commas. Each is named
+# in the self-signed certificate and in the command that registers the service. MV_TLS_NAME is the former name.
+# MV_LINK_ADDRESS says which of them every link uses (alert mail, company sign-in, assistant); without it, the first.
+read -r -a addresses <<< "$(tr ',' ' ' <<< "${MV_ADDRESSES:-${MV_TLS_NAME:-}}")"
+usable_address() { [[ $1 =~ ^[A-Za-z0-9.:-]+$ ]]; }
+for address in "${addresses[@]}"; do
+    usable_address "$address" || {
+        echo "MV_ADDRESSES에는 https://와 포트 없이 서버 이름이나 IP 주소만 빈칸으로 나누어 적으십시오: $address" >&2
+        exit 2
+    }
+done
+link=${MV_LINK_ADDRESS:-}
+if [[ -n $link && " ${addresses[*]} " != *" $link "* ]]; then
+    echo "MV_LINK_ADDRESS에는 MV_ADDRESSES에 적은 주소 가운데 하나를 그대로 적으십시오: $link" >&2
+    exit 2
+fi
 first=1
 [[ -x .team-backend/bin/python ]] && first=0
 mkdir -p "$data"
@@ -100,6 +116,14 @@ fi
 MV_DATA="$data" deploy/install-optional
 (cd web && npm ci && VITE_API=http VITE_TEAM_AUTH=1 npm run build)
 .team-backend/bin/python -m backend.team_server init --data "$data" --admin "${MV_ADMIN:-admin}"
+if ((first && !${#addresses[@]})) && [[ -t 0 && -t 1 ]]; then
+    echo "사용자가 브라우저에 입력할 서버 주소를 적으십시오. 서버 이름과 IP 주소를 빈칸으로 나누어 모두 적습니다."
+    echo "  적지 않은 주소로는 로그인할 수 없습니다. 예: vision.example.internal 192.0.2.10 (나중에 정하려면 Enter)"
+    read -r -a addresses -p "서버 주소: " || true
+    for address in "${addresses[@]}"; do
+        usable_address "$address" || { echo "  쓸 수 없는 주소라 건너뜁니다: $address" >&2; addresses=(); break; }
+    done
+fi
 # HTTPS: the server does not start without a certificate. Offer a self-signed one on the first installation.
 if [[ ! -e $data/tls/server.crt && ! -e $data/tls/server.key ]]; then
     if [[ -z ${MV_TLS:-} ]] && ((first)) && [[ -t 0 && -t 1 ]]; then
@@ -107,12 +131,35 @@ if [[ ! -e $data/tls/server.crt && ! -e $data/tls/server.key ]]; then
         case $answer in [yY]*) MV_TLS=self-signed;; esac
     fi
     if [[ ${MV_TLS:-} == self-signed ]]; then
-        MV_DATA="$data" deploy/self-signed-cert ${MV_TLS_NAME:+--name "$MV_TLS_NAME"}
+        names=()
+        for address in "${addresses[@]}"; do names+=(--name "$address"); done
+        MV_DATA="$data" deploy/self-signed-cert "${names[@]}"
     else
         echo "HTTPS 인증서가 아직 없습니다($data/tls/server.crt)."
         echo "  운영: docs/deploy.md 2절을 따라 발급받은 인증서를 두십시오."
         echo "  시험·시연: deploy/self-signed-cert로 자체 서명 인증서를 바로 만들 수 있습니다(설치 때 MV_TLS=self-signed)."
     fi
 fi
+# A certificate made by an earlier version can sign for other sites, and every PC that trusts it would believe them.
+if MV_DATA="$data" deploy/self-signed-cert --signs-others; then
+    echo "이전 판이 만든 자체 서명 인증서는 다른 사이트의 인증서에도 서명할 수 있어 새 인증서로 바꿉니다."
+    MV_DATA="$data" deploy/self-signed-cert --renew
+elif openssl x509 -in "$data/tls/server.crt" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE'; then
+    echo "경고: 서버의 인증서가 다른 사이트의 인증서에도 서명할 수 있습니다. 이 인증서를 신뢰한 PC는 서버의 개인 키로 서명한 모든 사이트를 신뢰합니다." >&2
+    echo "  직접 만든 인증서라 바꾸지 않았습니다. 서버 이름만 증명하는 인증서로 바꾸고 PC에서 이전 인증서를 제거하십시오(docs/deploy.md 2절)." >&2
+fi
 printf '%s\n' "$selection" > "$receipt"
+if ((${#addresses[@]})); then
+    command="deploy/install-service --host 0.0.0.0 --port 8443"
+    for address in "${addresses[@]}"; do
+        [[ $address != *:* ]] || address="[$address]"
+        command+=" --origin https://$address:8443"
+    done
+    if [[ -n $link ]]; then
+        [[ $link != *:* ]] || link="[$link]"
+        command+=" --link-origin https://$link:8443"
+    fi
+    echo "정한 주소로 여는 상시 서비스는 다음 명령으로 등록합니다. 주소를 더하거나 바꿀 때도 이 명령을 씁니다(docs/deploy.md 3절)."
+    echo "  $command"
+fi
 echo "설치를 마쳤습니다. HTTPS 인증서($data/tls/server.crt)를 확인한 뒤 deploy/run 또는 deploy/install-service로 서버를 시작하십시오."

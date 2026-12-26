@@ -286,6 +286,7 @@
 | `POST /api/v2/sample-project` | 직접 사용 | direct | — | 구성원 | operate | 개인 연습용 샘플 프로젝트는 시작 화면에서 사용자가 직접 만듭니다. |
 | `GET /api/v2/server/admin-summary` | 직접 사용 | direct | — | 관리자 | admin | 관리 요약은 관리 화면 첫 화면에서 확인합니다. |
 | `GET /api/v2/server/backups` | 직접 사용 | direct | — | 관리자 | admin | 백업 기록은 관리 화면의 저장 공간에서 확인합니다. |
+| `GET /api/v2/server/certificate` | 직접 사용 | direct | — | 관리자 | admin | 서버 인증서의 만료일은 관리 화면 첫 화면에서 확인합니다. |
 | `GET /api/v2/server/disk-usage` | `server_disk_usage` | read | — | 관리자 | admin | — |
 | `GET /api/v2/server/gpus` | `server_gpus` | read | — | 구성원 | read | — |
 | `GET /api/v2/server/gpus/settings` | `get_gpu_settings` | read | — | 구성원 | read | — |
@@ -309,5 +310,5 @@
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
 
-전체 304개 중 도구 182개.
+전체 305개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

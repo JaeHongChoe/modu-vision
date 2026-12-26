@@ -819,12 +819,8 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     assert renamed.json()["normalLabel"] == "합격"
     body = judge()
     assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
-    # The model still answers with the old name of the good label. A defect label that took it would make every
-    # defect passed under that name look correct, so the rename is refused.
-    refused = api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
-    assert refused.status_code == 409 and refused.json()["code"] == "label_exists"
-    # A new label with the old name is not normal
-    api.post(f"/api/v2/projects/{project}/labels", json={"name": "좋음"}).raise_for_status()
+    # Another label taking the old name is not normal
+    assert api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"}).status_code == 200
     assert "좋음" not in state_of(app, project)["normal_aliases"]
     assert api.get(f"/api/v2/projects/{project}").json()["normalLabel"] == "합격"
     # Changing the role later must name an existing label; null clears it

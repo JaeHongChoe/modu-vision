@@ -1689,14 +1689,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -4394,7 +4394,7 @@ export type RetentionTrashRequest = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -4648,6 +4648,12 @@ export type Send = {
   decisionId: string;
   flagged?: boolean;
   decisionRevision?: number | null;
+};
+
+export type ServerCertificate = {
+  state: "none" | "valid" | "ending" | "ended" | "unreadable";
+  daysLeft?: number | null;
+  endsOn?: string | null;
 };
 
 export type ServerDiskReport = {
@@ -5132,7 +5138,7 @@ export type UnlinkedRejects = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | null;
   decisionId?: string | null;
   foundAt: string;
 };
@@ -6073,6 +6079,7 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/trainings/{run_id}/curves": TrainingCurves;
   "GET /api/v2/server/admin-summary": AdminSummary;
   "GET /api/v2/server/backups": BackupOverview;
+  "GET /api/v2/server/certificate": ServerCertificate;
   "GET /api/v2/server/disk-usage": ServerDiskReport;
   "GET /api/v2/server/gpus": GPUInventory;
   "GET /api/v2/server/gpus/settings": GPUSettingsView;

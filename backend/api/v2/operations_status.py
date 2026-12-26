@@ -18,7 +18,7 @@ from . import (
     line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import watch
+from . import server_certificate, watch
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -838,6 +838,7 @@ def queue_alerts(project, *, now=None):
     active.update({("storage", issue): (None, dict(
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
     )) for issue in current["storageIssues"]})
+    active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
         if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):

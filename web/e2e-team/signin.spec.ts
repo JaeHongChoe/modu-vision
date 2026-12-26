@@ -801,7 +801,7 @@ test('만든 임시 비밀번호로 추가한 사람이 로그인하고, 비밀�
     await make.click();
     values.push(await field.inputValue());
   }
-  expect(values[0]).not.toBe(values[1]);
+  expect(values[0] !== values[1]).toBe(true);
   await expect(field).toBeFocused();
   // 브라우저가 관리자의 비밀번호로 저장하겠느냐고 묻는 암호 칸이 이 양식에는 없다
   await expect(form.locator('input[type=password]')).toHaveCount(0);
@@ -825,12 +825,12 @@ test('만든 임시 비밀번호로 추가한 사람이 로그인하고, 비밀�
 
   await form.getByRole('button', { name: '사용자 추가' }).click();
   const handover = page.getByRole('group', { name: `‘${username}’에게 전달할 임시 비밀번호` });
-  await expect(handover).toContainText(values[1]!);
-  await expect(field).toHaveValue('');
+  await expect.poll(async () => (await handover.innerText()).includes(values[1]!)).toBe(true);
+  await expect.poll(async () => (await field.inputValue()) === '').toBe(true);
   const kept = await page.evaluate(() =>
     JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
   );
-  for (const value of values) expect(kept).not.toContain(value);
+  for (const value of values) expect(kept.includes(value)).toBe(false);
 
   const own = await browser.newContext({
     baseURL: process.env.MV_TEAM_URL,
@@ -846,7 +846,7 @@ test('만든 임시 비밀번호로 추가한 사람이 로그인하고, 비밀�
   }
   await handover.getByRole('button', { name: '화면에서 지우기' }).click();
   await expect(handover).toHaveCount(0);
-  expect(await page.content()).not.toContain(values[1]!);
+  expect((await page.content()).includes(values[1]!)).toBe(false);
 });
 
 test('사용자 목록에서 재설정한 임시 비밀번호로 그 사람이 로그인하고, 비밀번호는 전달할 때까지만 화면에 있다', async ({
@@ -875,12 +875,12 @@ test('사용자 목록에서 재설정한 임시 비밀번호로 그 사람이 �
       await make.click();
       values.push(await field.inputValue());
     }
-    expect(values[0]).not.toBe(values[1]);
+    expect(values[0] !== values[1]).toBe(true);
     await expect(field).toBeFocused();
     await row.getByRole('button', { name: '비밀번호 재설정' }).click();
     const handover = page.getByRole('group', { name: `‘${username}’에게 전달할 임시 비밀번호` });
-    await expect(handover).toContainText(values[1]!);
-    await expect(field).toHaveValue('');
+    await expect.poll(async () => (await handover.innerText()).includes(values[1]!)).toBe(true);
+    await expect.poll(async () => (await field.inputValue()) === '').toBe(true);
     await expect(row).toContainText('임시 비밀번호');
     // 다른 칸에 입력해 결과 문장이 사라져도 전달하기 전의 비밀번호는 남는다
     await page.getByLabel('사용자 찾기').fill(username);
@@ -889,8 +889,8 @@ test('사용자 목록에서 재설정한 임시 비밀번호로 그 사람이 �
       JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
     );
     for (const value of values) {
-      expect(kept).not.toContain(value);
-      expect(logs.join('\n')).not.toContain(value);
+      expect(kept.includes(value)).toBe(false);
+      expect(logs.join('\n').includes(value)).toBe(false);
     }
     const person = await own.newPage();
     await person.goto('/');
@@ -898,7 +898,7 @@ test('사용자 목록에서 재설정한 임시 비밀번호로 그 사람이 �
     await expect(person.getByRole('heading', { name: '새 비밀번호 정하기' })).toBeVisible();
     await handover.getByRole('button', { name: '화면에서 지우기' }).click();
     await expect(handover).toHaveCount(0);
-    expect(await page.content()).not.toContain(values[1]!);
+    expect((await page.content()).includes(values[1]!)).toBe(false);
   } finally {
     await own.close();
     await context.close();

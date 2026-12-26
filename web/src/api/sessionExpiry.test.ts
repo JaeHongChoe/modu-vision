@@ -76,6 +76,15 @@ describe('로그인 만료', () => {
     expect(readUnsaved()).toBeNull();
   });
 
+  it('변경에 필요한 쿠키가 없다는 403은 로그인이 끝난 것으로, 권한이 없다는 403은 그대로 둡니다', () => {
+    checkSession(403, null, { method: 'POST', path: '/projects' });
+    expect(events).toEqual([]);
+    checkSession(403, 'missing', { method: 'POST', path: '/projects' });
+    expect(events).toEqual([
+      { reason: 'missing', unsaved: { label: M.unsavedKinds.other, at: expect.any(Number) } },
+    ]);
+  });
+
   it('계정 요청과 성공한 응답은 남기지 않고, 모르는 까닭은 ended로 봅니다', () => {
     checkSession(200, null, { method: 'POST', path: '/projects' });
     checkSession(401, 'strange', { method: 'POST', path: '/api/session/activity' });

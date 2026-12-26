@@ -265,7 +265,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   expect(leaks).toEqual([]);
   const dist = process.env.MV_E2E_WEB_DIST as string;
   for (const f of readdirSync(join(dist, 'assets')))
-    expect(readFileSync(join(dist, 'assets', f), 'utf8')).not.toContain(token());
+    expect(readFileSync(join(dist, 'assets', f), 'utf8').includes(token())).toBe(false);
   expect(errors).toEqual([]);
 });
 
