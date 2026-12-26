@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { png } from '../e2e-http/images';
+import { png, writeFolder } from '../e2e-http/images';
 
 /**
  * 한 PC를 여러 사람이 이어 쓸 때: 로그인하면 오늘에서 시작하고, 앞사람의 화면·요청·초안은 남지 않는다.
@@ -1034,13 +1034,11 @@ test('사진 전송을 예약한 뒤 다른 계정으로 바뀌면 사진을 보
       reserved = true;
       await route.fulfill({ response });
     });
+    const button = page.getByRole('button', { name: '폴더 선택' }).first();
+    await expect(button).toBeVisible();
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: '사진 선택', exact: true }).first().click();
-    await (await chooser).setFiles({
-      name: 'part.png',
-      mimeType: 'image/png',
-      buffer: png(100, () => [120, 130, 140], 100),
-    });
+    await button.click();
+    await (await chooser).setFiles(writeFolder(test.info().outputDir, 2));
     await expect.poll(() => reserved).toBe(true);
     await expect(today(page)).toBeVisible();
     expect(uploads).not.toContain(`/api/v2/projects/${project.id}/imports`);
