@@ -463,3 +463,19 @@ def test_a_process_or_line_key_does_not_add_a_browser_address(build):
         refused = client.post(base + path, headers={**line, **outside})
         assert refused.status_code == 403 and refused.json()['code'] == 'address_not_allowed', path
         assert client.post(base + path, headers=line).status_code not in (401, 403), path
+
+
+def test_listener_called_directly_treats_one_address_as_one_entry(build):
+    from backend.team_server import COOKIE, TeamAccess
+
+    app = build()
+    core, accounts = app.state.core, app.state.accounts
+    team = TeamAccess(core, core, accounts, NAME, app.state.session_policy)
+    client = TestClient(team, base_url=NUMBER)
+    session = accounts.login(WHO['username'], PASSWORD, transport='cookie')
+    client.cookies.set(COOKIE, session['token'])
+    headers = {'Origin': NAME, 'X-CSRF-Token': session['csrf_token']}
+    body = {'name': 'A', 'task': 'classification'}
+    assert client.post('/api/v2/projects', headers=headers, json=body).status_code == 201
+    refused = client.post('/api/v2/projects', headers={**headers, 'Origin': NAME[:-1]}, json=body)
+    assert refused.status_code == 403 and refused.json()['details']['addresses'] == [NAME]

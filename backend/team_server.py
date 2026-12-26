@@ -179,7 +179,9 @@ def address_answer(code, origins):
 
 class TeamAccess:
     def __init__(self, app, core, accounts, origins, policy):
-        self.app, self.core, self.accounts, self.origins, self.policy = app, core, accounts, origins, policy
+        self.app, self.core, self.accounts, self.policy = app, core, accounts, policy
+        # Direct callers also pass a single origin. Membership must compare whole addresses.
+        self.origins = (origins,) if isinstance(origins, str) else tuple(origins)
         # When the listener-wide total is used up, each address still gets its first few attempts in the minute,
         # so a handful of addresses cannot shut everyone else out (a person who knows the password gets in). The
         # reserve has its own ceiling: at most 480 password checks a minute in all (security review RV-2).
