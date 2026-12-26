@@ -551,3 +551,16 @@ def test_web_fixture_is_the_servers_answer(seeded):
     if os.environ.get("MV_WRITE_PREVIEW_FIXTURE") == "1":
         FIXTURE.write_text(text, encoding="utf-8")
     assert json.loads(FIXTURE.read_text(encoding="utf-8")) == json.loads(text)
+
+
+def test_search_does_not_keep_a_zero_from_an_unreadable_detector(seeded):
+    from backend.api.v2 import search_jobs
+
+    _, api, project_of = seeded
+    project = project_of(create(api, "검출 후보", "detection"))
+    seed_detector(project)
+    row = dict(jobId=MODEL, validation=dict(total=len(DETECTION_SCORES), falseRejects=0, missed=1))
+    assert search_jobs._candidate_view(row, project)["validation"] == row["validation"]
+    (Path(project["models_dir"]) / MODEL / "detection_evaluation.json").write_text("{")
+    assert search_jobs._candidate_view(row, project)["validation"] is None
+    assert row["validation"]["falseRejects"] == 0

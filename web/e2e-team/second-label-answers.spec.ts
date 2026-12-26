@@ -38,6 +38,44 @@ const dialog = (page: Page) => page.getByRole('alertdialog');
 const open = async (page: Page, plate: Plate) =>
   (await send(page, `${plate.project}/review/questions`)).value.items as { reason: string }[];
 
+// 이 사진은 전체를 보느라 원본보다 작게 보인다. 축소 안내를 읽은 다음 따로 한 번 더 누른다.
+async function noDefect(page: Page) {
+  await expect(page.locator('.stage, .mask-stage').first()).toHaveAttribute('aria-busy', 'false', {
+    timeout: 60_000,
+  });
+  const none = page.getByRole('button', { name: /^불량 없음/ });
+  const reduced = page.locator('.reduced-photo');
+  await page.waitForTimeout(500);
+  if (!(await reduced.isVisible())) await none.click();
+  await expect(reduced).toBeVisible();
+  await page.waitForTimeout(1100);
+  await none.click();
+}
+
+test('영역에서 답을 기다리면 빈 마스크도 불량 없음으로 안내하지 않는다', async ({
+  page,
+  browser,
+}) => {
+  const errors: string[] = [];
+  const { context, second, userId } = await twoPeople(page, browser, SIZES[0], errors);
+  try {
+    const plate = await plateProject(page, userId, 'segmentation', [], 0, { confirmed: false });
+    await second.goto(`/p/${plate.id}/data`);
+    await ask(second, QUESTION);
+    await expect(notice(second)).toContainText(QUESTION);
+    const before = await stored(page, plate);
+    await noDefect(second);
+    await expect(dialog(second)).toContainText(QUESTION);
+    await dialog(second).getByRole('button', { name: '답을 기다리기' }).click();
+    await expect.poll(async () => (await stored(page, plate)).revision).toBeGreaterThan(before.revision);
+    expect((await stored(page, plate)).reviewed).toBeFalsy();
+    await expect(second.locator('.toast', { hasText: '불량 없음으로 표시했습니다' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
 for (const size of SIZES) {
   const at = `${size.width}×${size.height}`;
 
@@ -59,9 +97,7 @@ for (const size of SIZES) {
       await capture(second, 'question-open');
 
       // 답 없이 확인할지 묻는다. 기다리기로 하면 사진은 확인 전으로 남는다
-      const none = second.getByRole('button', { name: /^불량 없음/ });
-      await second.waitForTimeout(500);
-      await none.click();
+      await noDefect(second);
       await expect(dialog(second)).toContainText('답을 기다리는 사진을 확인하시겠습니까?');
       await expect(dialog(second)).toContainText(QUESTION);
       await capture(second, 'question-confirm-asks');
@@ -78,8 +114,7 @@ for (const size of SIZES) {
       await second.reload();
       await expect(notice(second)).toContainText(QUESTION);
       await second.route(questions, (route) => route.abort());
-      await second.waitForTimeout(500);
-      await none.click();
+      await noDefect(second);
       await expect(
         second
           .getByText('담당자에게 물은 내용이 있는지 확인하지 못해 이름표를 확정하지 않았습니다.')
@@ -89,8 +124,7 @@ for (const size of SIZES) {
       expect((await stored(page, plate)).reviewed).toBeFalsy();
       await capture(second, 'question-unread');
       await second.unroute(questions);
-      await second.waitForTimeout(500);
-      await none.click();
+      await noDefect(second);
       await expect(dialog(second)).toContainText(QUESTION);
       await dialog(second).getByRole('button', { name: '답을 기다리기' }).click();
       expect((await stored(page, plate)).reviewed).toBeFalsy();
@@ -169,8 +203,7 @@ for (const size of SIZES) {
       await expect(second.getByText('이 사진에 관한 답 1건')).toBeVisible();
 
       // 답이 온 사진은 묻지 않고 확인한다
-      await second.waitForTimeout(500);
-      await none.click();
+      await noDefect(second);
       await expect.poll(async () => (await stored(page, plate)).reviewed).toBe(true);
       await expect(dialog(second)).toHaveCount(0);
       await second.goto('/');
@@ -209,7 +242,8 @@ for (const size of SIZES) {
       }
       await second.keyboard.press('Enter');
       await expect(second.getByText('저장 전 1획')).toBeVisible();
-      await second.keyboard.press('Control+s');
+      // 저장과 확인은 다르다. 확인을 직접 눌러야 대기 중인 질문에 답할 수 있다.
+      await second.getByRole('button', { name: '사진 확인 완료' }).click();
       await expect(dialog(second)).toContainText(QUESTION);
       await dialog(second).getByRole('button', { name: '답을 기다리기' }).click();
       // 그린 영역은 남고 확인만 기다린다

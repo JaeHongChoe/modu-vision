@@ -106,17 +106,22 @@ def hold(project, entry, view):
 def _candidate_view(row, project=None):
     """A failed candidate carries the same short cause as a failed training; its raw error stays for administrators."""
     # Older detector searches stored zero false rejects even with no good validation photos.
-    if (project and project.get("task") == "detection" and row.get("jobId")
-            and (row.get("validation") or {}).get("falseRejects") == 0):
-        from . import stored_results
+    if project and project.get("task") == "detection" and row.get("jobId") and row.get("validation"):
+        from . import missed_evidence, stored_results
         from .training_options import detector_history
+        model = row["jobId"]
         try:
-            training = stored_results.row(project, row["jobId"])
-        except ApiV2Error:
-            training = {}
-        validation = detector_history(training, None, row["validation"])
-        if validation is not None:
-            row = dict(row, validation=validation)
+            entry = store.job_entry(project, model)
+        except ApiV2Error as exc:
+            if exc.code != "not_found":
+                raise
+            # A search can outlive its candidate. There is no record to check the old zero against.
+            validation = None
+        else:
+            validation = missed_evidence.or_unknown(
+                project, model, lambda: detector_history(
+                    stored_results.row(project, model, entry), Path(project["models_dir"]) / model, row["validation"], project))
+        row = dict(row, validation=validation)
     if not row.get("error"):
         return row
     from .training_history import explain

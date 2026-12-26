@@ -456,7 +456,8 @@ export function SegmentationEditor({
       return toast(S.maskPaintedNoDefect);
     if (act.refused() || !reduced.pass()) return;
     act.spend();
-    send(reviewedAfter(info.reviewed, { kind: 'confirm' }), () => {
+    send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
+      if (!mask.reviewed) return;
       toast(board.markedNone(cur + 1));
       const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
       if (next) setPhotoId(next);

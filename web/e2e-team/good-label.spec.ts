@@ -102,7 +102,7 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
       (window as unknown as { heldAt: number }).heldAt += ms;
     }, ms);
   await confirm.click();
-  await later(650);
+  await later(950);
   await confirm.click();
   await expect(confirm).toBeVisible();
   expect(sent).toEqual([]);

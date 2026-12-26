@@ -74,6 +74,11 @@ for (const [width, height] of [
       dialog.getByText(/서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오/),
     ).toBeVisible();
     await look('unread-choice-details');
+
+    await page.goto('/');
+    const resume = page.getByRole('region', { name: '이어하기' });
+    await expect(resume).toHaveAttribute('aria-busy', 'false');
+    await look('unread-start');
   });
 
 for (const [width, height] of [

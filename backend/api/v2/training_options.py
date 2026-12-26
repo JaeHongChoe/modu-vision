@@ -1762,6 +1762,8 @@ def detector_history(entry, folder, metric, project=None):
     """Do not fill a failed search or partial saved evaluation with zeros from the location table."""
     from .localization_gate import incomplete, limited_photos
 
+    if "training" in stored_results.kinds(getattr(entry, "damaged", None) or ()):
+        raise stored_results.Unread()
     saved = entry.get("frozenResults") or entry.get("resultSummary") or {}
     if not saved and folder is not None and project is not None:
         saved = stored_results.file(project, folder.name, "detection_evaluation.json") or {}
