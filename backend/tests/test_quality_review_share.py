@@ -46,15 +46,18 @@ def test_release_bound_counts_parts_and_requires_59_independent_defects():
     assert missed["additionalZeroMissDefectsNeeded"] > 0
 
 
-def test_override_is_specific_to_the_observed_release_evidence():
+def test_no_override_releases_a_classification_candidate_even_with_matching_evidence():
+    # A release written for exactly the evidence observed (same model, cutoff, counts and target) used to open
+    # automatic pass; since the policy "a defect must never be missed" only a new evaluation or verified field
+    # evidence does, so the record is ignored whatever it says.
     from backend.api.v2.classification_gate import policy
     meta = {"classes": ["ok","ng"], "passGate": {"normalClass": "ok", "cutoff": .9}}
     record = dict(enabled=True, modelId="m", threshold=.9, reason="miss_bound_exceeded",
                   missRateTarget=.05, independentDefects=1, independentMisses=0)
     rows = [["ng","ng",.99],["ng","ok",.99]]
     state = {"autoOkOverride": record}
-    assert not policy(rows, {"ok"}, meta, ["part",None], state, "m")["reviewAllNormal"]
-    assert policy(rows, {"ok"}, meta, ["part","other"], state, "m")["reviewAllNormal"]
+    for groups in (["part", None], ["part", "other"]):
+        assert policy(rows, {"ok"}, meta, groups, state, "m")["reviewAllNormal"], groups
 
 
 def test_new_anomaly_evidence_gate_uses_independent_parts_and_keeps_good_only_mode():
@@ -79,36 +82,38 @@ def test_new_anomaly_evidence_gate_uses_independent_parts_and_keeps_good_only_mo
     assert anomaly.decision(.01,anomaly.assessment(val+held[:8], {}, "m", .1))=="OK"
 
 
-def test_crossfit_cutoff_respects_target_and_independent_training_groups():
+def test_crossfit_cutoff_admits_no_training_defect():
     from backend.engine.pass_cutoff import training_cutoff
     scores = [.91]*100 + [1.]*8 + [.9927]*568
     normal = [True]*100+[False]*576
     result = training_cutoff(scores, normal, range(len(scores)), .1, .05)
-    assert result["cutoff"] == .9928 and result["allowedTrainingMisses"] == 8
+    assert result["cutoff"] is None and result["allowedTrainingMisses"] == 0   # eight defects score at the top
+    below = training_cutoff([min(s, .9999) for s in scores], normal, range(len(scores)), .1, .05)
+    assert below["cutoff"] == 1. and below["trainingDefectGroups"] == 576
     small = training_cutoff(scores, normal, list(range(100)) + [100]*576, .1, .05)
-    assert small["cutoffMethod"]=="zero_observed" and small["cutoff"] is None
-    assert training_cutoff(scores, normal, range(len(scores)), .1, .001)["cutoff"] is None
+    assert small["cutoffMethod"]=="above_every_training_defect" and small["cutoff"] is None
 
 
 def test_live_operating_evidence_is_scoped_to_requested_model(monkeypatch, tmp_path):
     from backend.api.v2 import routes
+    from backend.api.v2.store import miss_rate_target as store_target
     from backend.engine import getitune_runtime
-    target = {"missRateTarget": .3}
+    target = {"missRateTarget": .05}
     monkeypatch.setattr(routes.store, "read_state", lambda project: target)
     monkeypatch.setattr(getitune_runtime, "classifier", lambda model_id, root: model_id)
     def facts(model, state):
         assert model == "designated"
-        return dict(independentDefects=12, independentMisses=0, missRateUpper95=.221,
-                    reason=None if state["missRateTarget"] >= .221 else "miss_bound_exceeded")
+        return dict(independentDefects=12, independentMisses=0, missRateUpper95=.04,
+                    reason=None if store_target(state) >= .04 else "miss_bound_exceeded")
     monkeypatch.setattr(routes, "_validation_policy", facts)
     monkeypatch.setattr(routes, "_anomaly_data", lambda project, model, state: (None, [], facts(model, state)))
     for task in ("classification", "anomaly"):
         project = dict(task=task, models_dir=tmp_path)
         assert routes._operating_evidence(project, "old", {})["status"] == "no_evidence"
-        stored = {"missRateUpper95": .221}
+        stored = {"missRateUpper95": .04}
         if task == "classification":
             stored = {"validationPolicy": stored}
-        for value, status in ((.3, "open"), (.05, "held")):
+        for value, status in ((.05, "open"), (.02, "held")):
             target["missRateTarget"] = value
             view = routes._operating_evidence(project, "designated", stored)
             assert (view["modelId"], view["caught"], view["missRateTarget"], view["status"]) == ("designated",12,value,status)
@@ -126,3 +131,41 @@ def test_reassigned_good_class_holds_pass_instead_of_requesting_more_defects():
     meta["passGate"]["cutoff"] = None
     matched = classification_gate.policy(rows, {"a"}, meta, list(range(80)), state, "m")
     assert matched["reason"] == "no_training_pass_cutoff" and matched["reviewAllNormal"]
+
+
+def test_more_photos_are_the_advice_only_for_a_model_that_takes_its_cutoff_from_them():
+    """An EfficientNet model never has a pass cutoff; one from nothing is told apart from one with a file (R161)."""
+    from backend.api.v2 import classification_gate, field_evidence, report_cover, verdict
+    rows, groups = [["a", "a", .99]] * 80, list(range(80))
+
+    def reason(remedy=None, **meta):
+        facts = classification_gate.policy(rows, {"a"}, {"classes": ["a", "b"], "passGate": {
+            "normalClass": "a", "cutoff": None}, **meta}, groups, state, "m")
+        assert facts["reviewAllNormal"] and facts["additionalZeroMissDefectsNeeded"] is None
+        assert field_evidence.configuration("m", facts, {}) is None
+        assert facts["reason"] in report_cover.HELD_REASONS
+        assert facts["remedy"] == remedy
+        return facts["reason"]
+
+    state = {"labels": ["a", "b"]}
+    fast = "fast_classifier"
+    assert reason(engine="frozen_classifier", pretrained=True) == "no_training_pass_cutoff"
+    # The product fits a cutoff for two labels only, so with a third one photos are not what is missing (R224).
+    assert reason(engine="frozen_classifier", pretrained=True, classes=["a", "b", "c"],
+                  remedy=fast) == "more_than_two_labels"
+    assert reason(engine="getitune", pretrained=False, remedy=fast) == "trained_from_nothing"
+    assert reason(engine="getitune", pretrained=True, remedy=fast) == "model_without_pass_cutoff"
+    # What the earlier model began with is not known here.
+    assert reason(engine="getitune", pretrained=False,
+                  trainingOptions={"warmStart": "job_1"}, remedy=fast) == "model_without_pass_cutoff"
+    # With three labels no other training opens the pass either, and the labels are the reason for every model (S478).
+    state = {"labels": ["a", "b", "c"]}
+    for pretrained in (False, True):
+        assert reason(engine="getitune", pretrained=pretrained, classes=["a", "b", "c"]) == "more_than_two_labels"
+    # The project has a third label since: a fast classifier would no longer derive a cutoff here.
+    assert reason(engine="getitune", pretrained=False) == "trained_from_nothing"
+    # It stays the reason when another label is the good one now; the forecast still learns that the role changed.
+    changed = classification_gate.policy(rows, {"b"}, {"classes": ["a", "b", "c"], "passGate": {
+        "normalClass": "a", "cutoff": None}}, groups, state, "m")
+    assert changed["reason"] == "more_than_two_labels" and changed["normalLabelChanged"]
+    assert verdict.NO_CUTOFF_FAMILY < verdict.NO_VALID_CUTOFF

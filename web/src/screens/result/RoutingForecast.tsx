@@ -5,11 +5,13 @@ import { Link } from 'react-router-dom';
 import { useRoutingForecast, type RoutingForecast } from '../../api/routingForecast';
 import { result2 } from '../../messages.result2';
 import { common } from '../../messages';
-import { routing as M } from '../../messages.routing';
-import { evidence as E, routingHold } from '../../messages.evidence';
+import { classReview, routing as M } from '../../messages.routing';
+import { evidence as E, holdAdvice, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
 import { ForecastBasis } from '../operation/ForecastBasis';
 import { calibration as C } from '../../messages.calibration';
+import { countScope } from '../../messages.counts';
+import { neverOpens } from '../../domain/nextStep';
 
 /**
  * 지금 설정이 사람에게 보내는 양과 자동 합격에 아직 없는 근거, 그 근거를 얻는 가장 빠른 정당한 방법.
@@ -76,11 +78,13 @@ export function ReviewFigure({
         <>
           <strong className="decision-num">{M.deferred}</strong>
           <span className="decision-sub">
-            {f.regionMismatch
-              ? M.regionMismatch[f.regionMismatch]
-              : f.regionEvaluation
-                ? M.previousLabels
-                : regionHold[f.regionHold!]}
+            {f.regionHold === 'inspection_region_hidden'
+              ? regionHold[f.regionHold]
+              : f.regionMismatch
+                ? M.regionMismatch[f.regionMismatch]
+                : f.regionEvaluation
+                  ? M.previousLabels
+                  : regionHold[f.regionHold!]}
           </span>
         </>
       ) : gap ? (
@@ -109,7 +113,8 @@ export function ReviewFigure({
             )}
           {!all && ev && ev.photos > 0 && (
             <span className="decision-sub">
-              {M.workload(ev.photos, ev.review, ev.rejectSample, ev.split)}
+              {M.workload(ev.photos, ev.review, ev.rejectSample, ev.split)} (
+              {f?.held ? countScope.held : countScope.allowed})
             </span>
           )}
           {trial && (f?.auditPercent ?? 0) > 0 && <span className="decision-sub">{M.trial}</span>}
@@ -199,7 +204,7 @@ export function ForecastView({
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
-        (f.regionMismatch
+        (f.regionMismatch && f.regionHold !== 'inspection_region_hidden'
           ? M.regionMismatch[f.regionMismatch]
           : f.regionHold && regionHold[f.regionHold])}
       {projectId && variant !== 'dialog' && (
@@ -237,7 +242,10 @@ export function ForecastView({
   const stored = f.stored;
   const field = f.field;
   const fastest = holdNotice || designationBlocked ? [] : (f.fastest ?? []);
-  const missing = (!!stored && !stored.met) || (!!field && !field.met);
+  const tabled = !compact && !!f.progress;
+  // 합격 기준을 정하지 못하는 모델은 사진이나 확인을 더해도 열리지 않으므로 모자란 근거를 세지 않는다.
+  const missing =
+    !neverOpens(f.holdReason) && ((!!stored && !stored.met) || (!!field && !field.met));
   return (
     <section className="routing-forecast" aria-labelledby={titleId} data-testid="routing-forecast">
       <h3 id={titleId} className="h4">
@@ -268,7 +276,10 @@ export function ForecastView({
       {ev && !compact && (
         <dl className="routing-breakdown" aria-label={M.breakdownTitle(ev.photos, ev.split)}>
           <div>
-            <dt>{M.breakdownTitle(ev.photos, ev.split)}</dt>
+            <dt>
+              {M.breakdownTitle(ev.photos, ev.split)} (
+              {f.held ? countScope.held : countScope.allowed})
+            </dt>
             <dd>
               <span className="routing-count pass">
                 {all ? M.passCandidates(ev.passed) : M.breakdownPass(ev.passed)}
@@ -295,6 +306,10 @@ export function ForecastView({
       {holdNotice && (
         <p className="small">
           <strong>{holdNotice}</strong>
+          {/* 결과 확인에서는 근거 보기가 이 문장을 말한다 */}
+          {compact && f.holdReason && neverOpens(f.holdReason) && (
+            <> {holdAdvice(f.holdReason, f.remedy)}</>
+          )}
         </p>
       )}
       {unavailable && variant === 'dialog' && <p className="small">{E.field.deletedReview}</p>}
@@ -302,8 +317,9 @@ export function ForecastView({
       {f.held &&
         (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
           <div className="routing-missing">
-            <h4 className="routing-sub">{M.missingTitle}</h4>
-            {!missing ? (
+            {/* 결과 화면은 같은 카드의 조건 표(PassProgress)가 남은 근거를 보인다. 두 번 적지 않는다. */}
+            {!tabled && <h4 className="routing-sub">{M.missingTitle}</h4>}
+            {tabled ? null : !missing ? (
               f.regionMismatch !== 'held' && <p className="small">{M.nothingMissing}</p>
             ) : (
               <ul className="routing-list small">
@@ -312,6 +328,11 @@ export function ForecastView({
                     <li>{M.storedUnmeasured(stored.minimum)}</li>
                   ) : (
                     <li>
+                      {stored.misclassifiedDefects != null && (
+                        <strong className={stored.misclassifiedDefects ? 'warn-text' : undefined}>
+                          {classReview.count(stored.misclassifiedDefects)} ·{' '}
+                        </strong>
+                      )}
                       {M.storedLine(stored.defects, stored.minimum, stored.missed)}
                       {!!stored.missedLocations &&
                         ` · ${M.storedLocations(stored.missedLocations)}`}
@@ -319,11 +340,13 @@ export function ForecastView({
                         {' — '}
                         {stored.met
                           ? M.storedMet
-                          : stored.missed
-                            ? M.storedMissed
-                            : stored.missedLocations
-                              ? M.storedMissedLocations
-                              : M.storedNeed(stored.needed)}
+                          : stored.misclassifiedDefects
+                            ? M.classBlocked
+                            : stored.missed
+                              ? M.storedMissed
+                              : stored.missedLocations
+                                ? M.storedMissedLocations
+                                : M.storedNeed(stored.needed)}
                       </span>
                     </li>
                   ))}

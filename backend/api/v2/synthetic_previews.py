@@ -93,19 +93,19 @@ def _split_inputs(db, state):
     state["photos"] = {}
     for pid, label, split, digest, detail in db.execute(
         """SELECT id, label, split, digest,
-                  json_extract(body,'$.file','$.groupKey','$.reviewed','$.boxes','$.defectPixels')
+                  json_extract(body,'$.file','$.groupKey','$.reviewed','$.boxes','$.defectPixels','$.pixelSha256')
            FROM photos ORDER BY added,id"""
     ):
-        name, group, reviewed, boxes, pixels = json.loads(detail)
+        name, group, reviewed, boxes, pixels, content = json.loads(detail)
         state["photos"][pid] = dict(
-            file=name, label=label, split=split, sha256=digest, groupKey=group,
+            file=name, label=label, split=split, sha256=digest, pixelSha256=content, groupKey=group,
             reviewed=reviewed, boxes=boxes or [], defectPixels=pixels or {},
         )
 
 
 def source_page(project, actor, body):
     """Eligible first. Keep protected good photos visible, with selection disabled."""
-    from . import access, photo_pages, photo_tags
+    from . import access, missed_evidence, photo_pages, photo_tags
 
     with store.project_lock(project), photo_pages.connection(project) as db:
         state, _ = photo_pages.metadata(db)
@@ -118,12 +118,14 @@ def source_page(project, actor, body):
         offset = int(body.cursor or 0)
         photo_tags.ensure(db)
         sql, args = photo_tags.joined(photo_tags.where(db, body.filter, project["task"]))
+        evidence = missed_evidence.load(project, dict(state, jobs=photo_pages.records(db, "jobs")), db)
         _split_inputs(db, state)
         matched = {row[0] for row in db.execute(f"SELECT p.id FROM photos p{sql}", args)} if sql else None
 
     photos = state["photos"]
     normal = _normal_classes(project, state)
-    good = [pid for pid, photo in photos.items() if _confirmed_good(photo, normal)]
+    good = [pid for pid, photo in photos.items()
+            if missed_evidence.good_example(photo, _confirmed_good(photo, normal), evidence.of(pid, photo))]
     training = _training_ids(project, state) if good else set()
     ids = [pid for pid in good if matched is None or pid in matched]
     ids.sort(key=lambda pid: pid not in training)
@@ -172,6 +174,7 @@ def _marked_preview(image, mask):
 
 
 def generate(project, body):
+    from . import missed_evidence
     from .routes import _photo
     from .lifecycle import check_space
 
@@ -187,7 +190,8 @@ def generate(project, body):
         return p
 
     p = training_photo(body.photoId)
-    if not _confirmed_good(p, _normal_classes(project, state)):
+    if not missed_evidence.good_example(p, _confirmed_good(p, _normal_classes(project, state)),
+                                        missed_evidence.load(project, state).of(body.photoId, p)):
         raise ApiV2Error(422, "good_photo_required", "검토된 양품을 선택하십시오.")
     pool = []
     opts = body.options.model_dump()

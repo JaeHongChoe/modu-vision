@@ -1,0 +1,130 @@
+"""A comparison is allowed to open a frozen test set only after the reviewer sees its scope."""
+
+import pytest
+from fastapi import HTTPException
+
+from backend.api.v2 import model_manifests, store
+from backend.assistant.comparison_preview import NOT_COMPARABLE, preview_comparison
+from backend.assistant.tool_help import PROVIDER_NAMES
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
+from backend.tests.test_api_v2 import wait as wait_job
+from backend.tests.test_assistant_product_journeys import API, product_session, respond, start_journey  # noqa: F401
+from backend.tests.test_team_assistant import session, wait  # noqa: F401
+
+pytest_plugins = ["backend.tests.test_team_server"]
+
+
+@pytest.fixture
+def recorded(tmp_path, monkeypatch):
+    project = {"project_dir": str(tmp_path), "task": "classification"}
+    entries = {mid: {"kind": "training", "last_state": "done", "manifestDigest": mid}
+               for mid in ("job_101010", "job_202020")}
+    photos = {mid: {"first": {"split": "val", "sha256": "one"}} for mid in entries}
+    monkeypatch.setattr(store, "metadata", lambda _: ({}, None))
+    monkeypatch.setattr(store, "job_entry", lambda _, mid: entries[mid])
+    monkeypatch.setattr(model_manifests, "read", lambda _, digest: {"state": {"photos": photos[digest]}})
+    return project, entries, photos
+
+
+def test_validation_fallback_and_mismatched_snapshots(recorded):
+    project, entries, photos = recorded
+    user = {"administrator": True}
+    card = preview_comparison(project, user, list(entries))
+    assert card["comparisonSplit"] == "val"
+    assert "검증 사진 1장" in " ".join(card["writeChange"]["lines"])
+    photos["job_101010"]["first"]["sha256"] = "different"
+    with pytest.raises(HTTPException) as exc:
+        preview_comparison(project, user, list(entries))
+    assert exc.value.detail == NOT_COMPARABLE
+    photos["job_101010"]["first"] = {"split": "test", "sha256": "one"}
+    with pytest.raises(HTTPException) as exc:
+        preview_comparison(project, user, list(entries))
+    assert exc.value.detail == NOT_COMPARABLE
+
+
+def test_parent_reader_uses_childs_recorded_test_cohort(recorded):
+    project, entries, photos = recorded
+    project["task"] = "text_reading"
+    entries["job_101010"].update(ocr=True, manifestDigest=None)
+    entries["job_202020"].update(ocrTune=True, parent="job_101010")
+    photos["job_202020"]["second"] = {"split": "test", "sha256": "two"}
+    card = preview_comparison(project, {"administrator": True}, list(entries))
+    assert card["comparisonSplit"] == "test"
+    assert "시험 사진 1장의 저장된 문자 읽기 성적" in " ".join(card["writeChange"]["lines"])
+
+
+def test_comparison_names_the_holdout_before_opening_it(product_session):  # noqa: F811
+    _, client = product_session
+    project = client.post(API, json={"name": "비교", "task": "classification", "normalLabel": "OK"}).json()["id"]
+    base = f"{API}/{project}"
+    imported_learnable(client, project)
+    # Named: from nothing the automatic training has one candidate, and a comparison needs two models (R283).
+    search = client.post(base + "/training/search", json=dict(maxRuns=2, candidates=[
+        dict(SMALL_RECIPE, augmentation=augmentation) for augmentation in ("none", "standard")]))
+    search.raise_for_status()
+    ranked = wait_job(client, project, search.json()["id"])
+    assert ranked["state"] == "done" and ranked["split"] == "val"
+    models = [entry["modelId"] for entry in ranked["models"]]
+    assert len(models) == 2
+
+    def inventory():
+        return client.get(base + "/models").json()["items"]
+
+    before = inventory()
+    count = before[0]["splitCounts"]["test"]
+
+    def unopened():
+        return all(not item["testPhotoUses"] and not item["metrics"]["test"] for item in inventory())
+
+    assert count and unopened()
+    rid, _ = start_journey(product_session, "프로젝트 사진 수만 알려 주십시오.", [
+        ("final", {"text": "사진 32장입니다."}),
+    ], project=project)
+    summary = wait(client, rid, "done", "failed")
+    assert summary["state"] == "done" and unopened()
+    assert not any(event.get("operationId", "").startswith("model_results_") for event in summary["events"])
+
+    def request(prompt, ids):
+        rid, _ = start_journey(product_session, prompt, [
+            (PROVIDER_NAMES.get("compare_models", "compare_models"),
+             {"project_id": project, "body": {"models": ids}}),
+            ("final", {"text": "두 모델을 비교했습니다."}),
+        ], project=project)
+        reply = wait(client, rid, "approval", "failed")
+        return rid, reply["events"][-1]
+
+    rid, card = request("두 후보를 비교해 주십시오.", models)
+    assert card["type"] == "approval"
+    lines = " ".join(card["target"]["writeChange"]["lines"])
+    assert f"시험 사진 {count}장" in lines and "독립적인 최종 성능 근거" in lines
+    assert all(mid.removeprefix("job_")[:6] in lines for mid in models)
+    assert unopened()
+    respond(client, rid, "approval", card, approve=False)
+    assert unopened()
+    for message, ids, reason in (
+        ("검증 사진으로 두 모델을 비교하십시오.", models, "assistant_validation_only"),
+        ("시험 사진을 사용하지 말고 비교하십시오.", models, "assistant_validation_only"),
+        ("두 모델을 비교하십시오.", [models[0]] * 2, "assistant_not_comparable"),
+        ("두 모델을 비교하십시오.", [models[0], "job_missing"], "assistant_not_comparable"),
+    ):
+        _, blocked = request(message, ids)
+        assert blocked["type"] == "error" and blocked["reason"] == reason
+    assert unopened()
+
+    rid, card = request("따로 둔 시험 사진으로 두 후보를 비교하십시오.", models)
+    respond(client, rid, "approval", card, approve=True)
+    completed = wait(client, rid, "done", "failed")
+    assert completed["state"] == "done"
+    result, = (event["result"] for event in completed["events"]
+               if event["type"] == "result" and event["operationId"].startswith("compare_models_"))
+    assert [item["modelId"] for item in result["models"]] == models
+    assert "photos" not in result
+    for item in result["models"]:
+        assert "photos" not in item
+        assert 0 < item["defects"] <= item["total"] == count
+        assert 0 <= item["missed"] <= item["misclassifiedDefects"] <= item["defects"]
+        assert item["misclassifiedDefects"] <= item["wrong"]
+    assert all(item["testPhotoUses"] == ["comparison"] for item in inventory())
+    rid, card = request("같은 모델을 다시 비교하십시오.", models)
+    assert "이미" in " ".join(card["target"]["writeChange"]["lines"])
+    respond(client, rid, "approval", card, approve=False)

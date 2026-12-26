@@ -66,6 +66,10 @@
 .facts li.bad::before {
   background: var(--fail);
 }
+/* 저장된 평가의 일부만 읽은 결과: 맞힌 수를 합격 색으로 강조하지 않는다 */
+.result-page.is-partial .facts li.ok::before {
+  background: var(--text-3);
+}
 .advice {
   margin-top: var(--s-4);
   display: flex;
@@ -106,6 +110,26 @@
 .wrong .ph svg {
   width: 100%;
   height: 100%;
+}
+.wrong-copy {
+  min-width: 0;
+}
+.wrong-file {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  max-width: 100%;
+  margin-bottom: var(--s-1);
+  text-align: left;
+}
+.wrong-file span:first-child {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.wrong-file span:last-child {
+  white-space: nowrap;
+  font-size: var(--fs-sm);
 }
 .wrong .vs {
   display: flex;
@@ -256,6 +280,9 @@ table.cm {
 .cm td.hit {
   background: var(--pass-bg);
   font-weight: 700;
+}
+.result-page.is-partial .cm td.hit {
+  background: none;
 }
 .cm td.miss {
   background: var(--fail-bg);
@@ -996,6 +1023,10 @@ button.ph-zoom:focus-visible {
 .region-check-link {
   display: inline-block;
 }
+/* 결과 위의 알림: 운영 모델 파일 변경, 가림 없이 학습한 모델, 비교하지 않고 지정한 모델 */
+.result-page > [role='status'] {
+  margin: 0 0 var(--s-3);
+}
 .result-context {
   display: flex;
   align-items: baseline;
@@ -1006,6 +1037,9 @@ button.ph-zoom:focus-visible {
 }
 .result-context .result-model-line {
   margin: 0;
+}
+.result-region-kept {
+  visibility: hidden;
 }
 .result-area-failed {
   font-weight: 600;
@@ -1030,8 +1064,11 @@ button.ph-zoom:focus-visible {
 .result-context:has(.result-region) {
   row-gap: var(--s-2);
 }
-.result-context:has(.result-region) + .screen {
+.result-context:has(.result-region) ~ .screen {
   gap: var(--s-4);
+}
+.result-context + .warn {
+  margin-bottom: var(--s-5);
 }
 
 /* ===== 판단 요약: 쓸 수 있는가 · 무엇을 놓치는가 · 사람이 얼마나 확인하는가 ===== */
@@ -1062,6 +1099,10 @@ button.ph-zoom:focus-visible {
 /* 사진 수와 표본을 불러와도 그 아래의 근거 보기 단추가 움직이지 않도록 한다. */
 .decision-card[data-figure='review'] {
   min-height: 146px;
+}
+/* 분류의 오분류 수와 저장 기준의 놓친 불량을 두 줄로 보이는 결과에서도, 재검 예상량을 읽는 동안과 읽은 뒤의 높이를 같게 둔다. */
+.decision-cards.has-classification .decision-card[data-figure='miss'] {
+  min-height: 168px;
 }
 .decision-card.is-ok {
   border-left-color: var(--pass);
@@ -1095,6 +1136,39 @@ button.ph-zoom:focus-visible {
 }
 .decision-card[data-figure='miss'].is-bad .decision-num {
   color: var(--fail);
+}
+/* 놓친 불량은 0장이고 위치만 못 찾은 결과: 두 수를 같은 크기로 두고 나쁨 색은 위치 수에만 쓴다. */
+.decision-card[data-figure='miss'].is-bad .decision-num.is-zero {
+  color: inherit;
+}
+/* 위의 0장과 같은 차례로 읽도록 수를 먼저, 이름을 그 아래에 보인다. */
+.decision-sub:has(> .decision-places) {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+}
+.decision-places {
+  font-size: var(--fs-display);
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--fail);
+}
+.decision-classification {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: baseline;
+  gap: 2px var(--s-2);
+  font-size: var(--fs-sm);
+}
+.decision-classification strong {
+  text-align: right;
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#wrong-good {
+  scroll-margin-block-start: calc(var(--header-h) + var(--s-4));
 }
 .decision-sub {
   font-size: var(--fs-sm);
@@ -1255,6 +1329,14 @@ button.ph-zoom:focus-visible {
   margin-top: var(--s-3);
 }
 
+.tp-tiles > .tp-raw {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.tp-effects:empty {
+  display: none;
+}
+
 /* ===== 넓은 화면의 결과 확인: 1,600px 이상에서 본문을 넓혀 길이를 줄인다 ===== */
 @media (min-width: 1600px) {
   main:has(> .result-page) {
@@ -1285,9 +1367,7 @@ button.ph-zoom:focus-visible {
     grid-area: tiles;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .result-page .threshold-preview > .tp-unmeasured,
-  .result-page .threshold-preview > .tp-cost,
-  .result-page .threshold-preview > .tp-clear {
+  .result-page .threshold-preview > .tp-effects {
     grid-area: cost;
   }
   .result-page .threshold-preview > .tp-chart {
@@ -1380,11 +1460,32 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   padding: var(--s-4) var(--s-5);
 }
+/* 낮은 화면에서 내용이 길어도 지정과 취소는 창 아래에 늘 보인다.
+   Tab으로 옮긴 초점이 그 줄에 가리지 않도록 창은 줄의 높이(40px 단추와 위아래 여백)와 초점 테두리만큼 더 스크롤한다. */
+.designation-dialog {
+  --dd-acts-pad: var(--s-2);
+  scroll-padding-bottom: calc(40px + 2 * var(--dd-acts-pad) + var(--s-2));
+}
+.designation-dialog .modal-acts {
+  position: sticky;
+  bottom: 0;
+  padding-block: var(--dd-acts-pad);
+  background: var(--surface);
+}
+/* 표가 제 폭을 다 쓰고도 확인할 양이 옆에 들어갈 때만 나란히 두고, 아니면 표 아래로 내린다. */
 .dd-figures {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(228px, 0.62fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--s-3);
   align-items: stretch;
+}
+.dd-figures > .table-scroll {
+  flex: 2 1 auto;
+  min-width: 0;
+}
+.dd-table th:first-child {
+  min-width: 9em;
+  word-break: keep-all;
 }
 .dd-table td.num,
 .dd-table td.num > div {
@@ -1394,7 +1495,8 @@ button.ph-zoom:focus-visible {
 }
 .dd-table td.num > div {
   font-size: var(--fs-md);
-  white-space: nowrap;
+  word-break: keep-all;
+  text-wrap: balance;
 }
 .dd-table .dd-normal {
   display: block;
@@ -1412,6 +1514,7 @@ button.ph-zoom:focus-visible {
   color: var(--fail);
 }
 .dd-daily {
+  flex: 1 1 228px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1447,12 +1550,6 @@ button.ph-zoom:focus-visible {
     gap: var(--s-2);
   }
 }
-@media (max-width: 730px) {
-  .dd-figures {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 /* ===== 불량 위치 검출 안내(학습·오늘 화면): 숫자 세 칸 (components/TrainingNotices.tsx LocationNotice) ===== */
 .notice-figures {
   display: grid;
@@ -1521,4 +1618,24 @@ button.ph-zoom:focus-visible {
 .patch-controls {
   gap: var(--s-2);
   overflow-wrap: anywhere;
+}
+/* 모델이 본 곳 (분류): 목록 칸의 작은 사진 위에 겹친다 */
+.wrong .ph {
+  position: relative;
+}
+.explanation-list-toggle {
+  gap: var(--s-2) var(--s-4);
+  flex-wrap: wrap;
+  margin-block: var(--s-2) var(--s-3);
+}
+.explanation-controls {
+  gap: var(--s-2);
+}
+.explanation-layer {
+  object-fit: fill;
+}
+.wrong .ph img.explanation-thumb {
+  background: transparent;
+  object-fit: cover;
+  opacity: 0.8;
 }

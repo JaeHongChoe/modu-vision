@@ -149,9 +149,15 @@ describe('개수와 빈 상태', () => {
   });
 
   it('사진이 하나도 없으면 비어 있다', () => {
-    expect(isEmptyDataset({ kind: 'classification', photos: {}, labels: [], unlabeled: [] })).toBe(
-      true,
-    );
+    expect(
+      isEmptyDataset({
+        kind: 'classification',
+        photos: {},
+        labels: [],
+        unlabeled: [],
+        settingsRevision: null,
+      }),
+    ).toBe(true);
     expect(isEmptyDataset(smallDataset())).toBe(false);
     expect(isEmptyDataset(detectionDataset(0, 0))).toBe(true);
   });
@@ -175,7 +181,7 @@ describe('개수와 빈 상태', () => {
   });
 });
 
-describe('정상 이름표', () => {
+describe('양품 이름표', () => {
   it('이름으로 정상을 알아볼 수 있는 이름표가 하나일 때만 알아본다', () => {
     expect(recognisedNormalLabel(['양품', '불량'])).toBe('양품');
     expect(recognisedNormalLabel(['NG', 'OK'])).toBe('OK');
@@ -183,13 +189,14 @@ describe('정상 이름표', () => {
     expect(recognisedNormalLabel(['나사', '너트'])).toBeNull();
     expect(recognisedNormalLabel(['양품', '정상'])).toBeNull();
   });
-  it('정상 이름표가 있는 프로젝트에서만 이름표에 색을 준다', () => {
+  it('양품 이름표가 있는 프로젝트에서만 이름표에 색을 준다', () => {
     expect(labelTone(null, '양품')).toBeUndefined();
     expect(labelTone(null, '정상', ['양품', '정상'])).toBe('ok');
     expect(labelTone(null, '정상-불량', ['정상'])).toBe('bad');
     expect(labelTone(null, '양품', [])).toBeUndefined();
     expect(labelTone('양품', '양품')).toBe('ok');
     expect(labelTone('OK', 'ok')).toBe('ok');
+    expect(labelTone('양품'.normalize('NFD'), '양품')).toBe('ok');
     expect(labelTone('양품', '불량')).toBe('bad');
   });
 });

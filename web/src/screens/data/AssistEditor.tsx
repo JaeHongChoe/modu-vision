@@ -2,6 +2,7 @@ import { useStagePhoto } from '../../components/useStagePhoto';
 import { KeyHelp } from './KeyHelp';
 import { photoWork as W } from '../../messages.photowork';
 import {
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -9,25 +10,38 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ApiError, useApi, type Photo } from '../../api';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, useApi, useReloadEditedPhoto, type Photo } from '../../api';
 import type { Prompt, SmartProposal } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { ZoomStage } from '../../components/ZoomStage';
 import { boxColorStyle } from '../../domain/boxColors';
 import { photoRenditions } from '../../domain/photoRenditions';
 import { assist as M } from '../../messages.assist';
+import type { AssistLeave } from './useAssistLeave';
+import { useRefusedDrag } from './useDrawnEarly';
+import type { EarlyCause } from '../../messages.labeledit';
+
+/** 이 시간이 지나도 제안이 오지 않으면 기다리지 않아도 된다고 알린다 */
+const LATE_MS = 5000;
 
 type Point = [number, number];
 interface Props {
   project: string;
   photo: Photo;
+  /** 편집기와 배율·자리를 잇는 이름 */
+  viewKey: string;
   label: string;
   classes: string[];
   mask?: boolean;
   allowed: boolean;
   active: boolean;
-  acceptPending: Ref<() => Promise<boolean>>;
+  /** 사진을 떠날 때 부른다: 남은 제안을 채택하고, 채택하지 못했으면 그 까닭을 돌려준다 */
+  acceptPending: Ref<() => Promise<AssistLeave>>;
+  /** 방금 떠난 사진의 제안을 채택하지 않은 까닭 (다음 동작까지 보인다) */
+  note?: string;
+  /** 이 사진에 아직 저장하지 않은 변경이 있다 */
+  changed?: boolean;
   disabled: boolean;
   children: ReactNode;
   onMode: (active: boolean) => void;
@@ -35,72 +49,147 @@ interface Props {
   revision: number;
   beforeAccept?: () => Promise<void>;
   onAccepted: (proposal: SmartProposal, revision: number) => void;
+  /** 기다리면 풀리는 이유로 끈 박스를 받지 않았다 */
+  onRefused: (cause: EarlyCause) => void;
 }
 export function AssistEditor({
   project,
   photo,
+  viewKey,
   label,
   classes,
   mask,
   allowed,
   active,
   acceptPending,
+  note,
+  changed = false,
   disabled,
   children,
   revision,
   beforeAccept,
   onAccepted,
+  onRefused,
   onBusy,
   onMode,
 }: Props) {
-  const { smart, site } = useApi();
-  const inventory = useQuery({
-    queryKey: ['gpus'],
-    queryFn: () => site!.getGpus(),
-    enabled: !!site && allowed && active,
+  const { smart, drafts } = useApi();
+  const qc = useQueryClient();
+  const { mutate: reload } = useReloadEditedPhoto(project);
+  // 도구를 고른 때에 이 서버가 제안을 만들 수 있는지 안다. 첫 박스를 그린 뒤에야 알리지 않는다 (초안과 같은 조회).
+  const engines = useQuery({
+    queryKey: ['label-drafts', project, 'engines'],
+    queryFn: () => drafts!.engines(project),
+    enabled: !!drafts && allowed && active,
   });
+  const missing = engines.data !== undefined && engines.data.outline.engine !== 'sam';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [remove, setRemove] = useState(false);
   const [tile, setTile] = useState(false);
   const [draft, setDraft] = useState<[Point, Point] | null>(null);
-  const [local, setLocal] = useState<SmartProposal | null | undefined>();
+  /** 제안을 기다리는 중. 채택·제외(busy)와 달리 아무것도 잠그지 않는다: 도구를 끄거나 다른 사진으로 갈 수 있다. */
+  const [waiting, setWaiting] = useState(false);
+  const [late, setLate] = useState(false);
+  /** 이 사진의 표시가 바뀌어 앞서 만든 제안을 거두었다 */
+  const [gone, setGone] = useState(false);
+  /** 지금 기다리는 요청. 도구를 끄거나 사진을 떠나면 앞선 요청의 결과를 이 화면에 알리지 않는다. */
+  const turn = useRef(0);
+  /** 거두는 요청. 새 제안은 그 뒤에 청한다: 서버는 만드는 사이 남은 제안이 바뀌면 새 제안을 거절한다. */
+  const withdrawn = useRef<Promise<unknown>>(undefined);
   const start = useRef<Point | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
   const guard = useRef(false);
   const hovering = useRef(false);
+  const proposalKey = ['smart-proposal', project, photo.id];
   const read = useQuery({
-    queryKey: ['smart-proposal', project, photo.id],
+    queryKey: proposalKey,
     queryFn: () => smart!.read(project, photo.id),
     enabled: active && !!smart,
     retry: false,
     refetchOnWindowFocus: false,
     staleTime: 0,
   });
-  const proposal = local === undefined ? read.data : local;
+  // 다시 읽는 동안에는 전에 읽어 둔 제안을 보이지 않는다: 보이지 않은 제안은 사진을 옮겨도 채택하지 않는다.
+  const latest = (read.isSuccess && !read.isFetching && read.data) || null;
+  // 제안은 만든 때의 표시에 대한 것이다. 사진의 표시가 바뀌었으면 채택하지 않고, 사람을 붙잡지도 않는다.
+  const outdated = !!latest && !busy && (changed || latest.revision !== revision);
+  const proposal = outdated ? null : latest;
+  const spentId = outdated && latest.revision < revision ? latest.id : null;
+  const aheadId = outdated && latest.revision > revision ? latest.id : null;
+  const replaced = proposal?.replaces?.filter((c) => c !== label) ?? [];
   const size = photo.original;
 
   const renditions = photoRenditions(photo);
   const image = useStagePhoto(photo.id, renditions.base, active && !photo.inputIssue);
-  const blocked = disabled || busy || read.isFetching || !!read.error || !image.ready;
-  const run = async (fn: () => Promise<void>) => {
-    if (guard.current || !allowed || blocked) return false;
+  const asking = waiting || read.isFetching;
+  const blocked = disabled || missing || busy || asking || !!read.error || !image.ready;
+  /** 도구가 없거나 읽지 못했거나 사진을 받지 못한 이유는 화면에 이미 있다. */
+  const early: EarlyCause | null =
+    !blocked || missing || read.error || image.failed
+      ? null
+      : !image.ready
+        ? 'photo'
+        : asking
+          ? 'proposal'
+          : 'saving';
+  const refusedDrag = useRefusedDrag(onRefused);
+  /** 서버가 지금 가진 제안. 기다리던 화면을 떠난 뒤에 온 답도 여기에 두어, 그 사진으로 돌아오면 보인다. */
+  const keep = async (value: SmartProposal | null) => {
+    await qc.cancelQueries({ queryKey: proposalKey });
+    qc.setQueryData(proposalKey, value);
+  };
+  /** 쓸 수 없는 제안을 서버에서도 거둔다. 거두지 못하면 사진을 다시 열 때 다시 거둔다. */
+  const withdraw = (id: string) => {
+    setGone(true);
+    void keep(null);
+    withdrawn.current = smart
+      ?.decide(project, photo.id, id, { action: 'reject' })
+      .catch(() => undefined);
+  };
+  useEffect(() => {
+    if (spentId) withdraw(spentId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 제안마다 한 번만 거둔다
+  }, [spentId]);
+  // 이 화면이 읽은 뒤에 다른 사람이 저장한 표시로 만든 제안이다. 그 표시를 먼저 받아 보인다.
+  useEffect(() => {
+    if (aheadId && !changed) reload(photo.id);
+  }, [aheadId, changed, photo.id, reload]);
+  useEffect(() => {
+    if (!asking) return;
+    const timer = setTimeout(() => setLate(true), LATE_MS);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [asking]);
+  const forget = () => {
+    turn.current++;
+    setWaiting(false);
+  };
+  useEffect(
+    () => () => {
+      turn.current++;
+    },
+    [],
+  );
+  const said = (e: unknown) =>
+    e instanceof ApiError && e.code === 'smartlabel_unavailable'
+      ? M.unavailable
+      : e instanceof Error
+        ? e.message
+        : M.failed;
+  const run = async <T,>(fn: () => Promise<T>) => {
+    if (guard.current || !allowed || blocked) return undefined;
     guard.current = true;
     setBusy(true);
     onBusy(true);
     setError('');
     try {
-      await fn();
-      return true;
+      return await fn();
     } catch (e) {
-      setError(
-        e instanceof ApiError && e.code === 'smartlabel_unavailable'
-          ? M.unavailable
-          : e instanceof Error
-            ? e.message
-            : M.failed,
-      );
-      return false;
+      setError(said(e));
+      return undefined;
     } finally {
       guard.current = false;
       setBusy(false);
@@ -109,30 +198,43 @@ export function AssistEditor({
   };
   const apply = async (accept: boolean) => {
     if (!proposal || !smart || !allowed) throw new Error(M.cannotApply);
-    if (accept && proposal.revision !== revision) throw new Error(M.photoChanged);
     if (accept) await beforeAccept?.();
-    const result = await smart.decide(project, photo.id, proposal.id, {
-      action: accept ? 'accept' : 'reject',
-      label,
-    });
-    if (accept) {
-      await onAccepted(proposal, result.revision);
-    }
-    setLocal(null);
     setRemove(false);
+    try {
+      const result = await smart.decide(project, photo.id, proposal.id, {
+        action: accept ? 'accept' : 'reject',
+        label,
+      });
+      if (accept) await onAccepted(proposal, result.revision);
+      await keep(null);
+      return 'done';
+    } catch (e) {
+      // 다른 사람이 먼저 이 사진의 표시를 바꿨거나 이 제안을 처리했다.
+      if (!(e instanceof ApiError) || !['revision_conflict', 'not_found'].includes(e.code)) throw e;
+      if (accept) withdraw(proposal.id);
+      else void qc.invalidateQueries({ queryKey: proposalKey });
+      reload(photo.id);
+      return 'void';
+    }
   };
   const decide = (accept: boolean) => run(() => apply(accept));
-  useImperativeHandle(
-    acceptPending,
-    () => async () =>
-      !active || (!guard.current && !read.isFetching && (!proposal || (await decide(true)))),
-  );
+  useImperativeHandle(acceptPending, () => async (): Promise<AssistLeave> => {
+    if (!active) return 'go';
+    if (guard.current) return 'stay';
+    if (waiting) return 'left';
+    if (outdated || gone) return 'void';
+    if (!proposal) return 'go';
+    if (disabled || missing) return 'left';
+    const done = await decide(true);
+    return done === 'done' ? 'go' : (done ?? 'stay');
+  });
   if (photo.inputIssue)
     return (
       <div className="editor-input-issue" role="status">
         <div>
           <b>{photo.file}</b>
           <p>{W.format.reason[photo.inputIssue]}</p>
+          {active && note && <p>{note}</p>}
         </div>
       </div>
     );
@@ -147,6 +249,26 @@ export function AssistEditor({
       ),
     ];
   };
+  const ask = async (body: Prompt) => {
+    const mine = ++turn.current;
+    setWaiting(true);
+    try {
+      await withdrawn.current;
+      const next = await smart.prompt(project, photo.id, body);
+      // 새 제안이 왔으니 거둔 제안의 문장은 끝난다. 남으면 새 제안이 바꿀 종류를 가리고, 사진을 옮길 때 채택하지 않는다.
+      setGone(false);
+      await keep(next);
+    } catch (e) {
+      if (mine !== turn.current) return;
+      if (e instanceof ApiError && e.code === 'revision_conflict') {
+        setError(M.promptLost);
+        reload(photo.id);
+        void qc.invalidateQueries({ queryKey: proposalKey });
+      } else setError(said(e));
+    } finally {
+      if (mine === turn.current) setWaiting(false);
+    }
+  };
   const submit = ([x, y]: Point, [r, b]: Point, subtract: boolean) => {
     start.current = null;
     setDraft(null);
@@ -157,9 +279,12 @@ export function AssistEditor({
           [proposal && (remove || subtract) ? 'negative' : 'positive']: [[r, b]],
           refine: !!proposal,
         };
+    setGone(false);
     void run(async () => {
       if (proposal && dragged) await apply(true);
-      setLocal(await smart.prompt(project, photo.id, { ...body, tile }));
+      return true;
+    }).then((ok) => {
+      if (ok) void ask({ ...body, tile });
     });
   };
   const box = draft
@@ -179,7 +304,9 @@ export function AssistEditor({
           disabled={busy || (!active && (disabled || !label))}
           title={M.toggleTitle}
           onClick={() => {
-            setLocal(undefined);
+            forget();
+            // 켤 때 지우면, 도구를 끈 사이에 거둔 제안을 말하지 않는다.
+            if (active) setGone(false);
             setError('');
             onMode(!active);
           }}
@@ -223,26 +350,12 @@ export function AssistEditor({
             name={photo.file}
             mode="editor"
             stable
-            // 안내와 진행 상태는 사진 아래쪽에 겹친다 (문장이 바뀌어도 사진 칸이 움직이지 않는다)
-            notice={
-              image.notice ?? (
-                <>
-                  <p className="assist-lead">
-                    {M.lead}
-                    {inventory.data?.devices.length === 0 ? M.cpuOnly : M.cpuMaybe}
-                  </p>
-                  <p role="status">
-                    {error ||
-                      read.error?.message ||
-                      (busy || read.isFetching ? M.busy : proposal ? M.ready : M.first)}
-                  </p>
-                </>
-              )
-            }
+            notice={image.notice}
             {...image.stage}
             adjustScope={mask ? 'mask-editor' : 'detection-editor'}
-            rememberKey={(mask ? 'mask-editor:' : 'detection-editor:') + photo.id}
+            rememberKey={viewKey}
             onGestureStart={() => {
+              refusedDrag.cancel();
               start.current = null;
               setDraft(null);
             }}
@@ -252,7 +365,9 @@ export function AssistEditor({
               tabIndex={0}
               role="group"
               aria-label={M.stageAria}
+              aria-busy={(!image.ready && !image.failed) || early !== null}
               onPointerDown={(e) => {
+                refusedDrag.press(e, early);
                 if (blocked || !e.isPrimary || e.button !== 0) return;
                 e.currentTarget.focus();
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -262,6 +377,7 @@ export function AssistEditor({
                 if (start.current) setDraft([start.current, point(e)]);
               }}
               onPointerUp={(e) => {
+                refusedDrag.release(e, start.current ? early : null);
                 if (start.current && !blocked) submit(start.current, point(e), e.shiftKey);
               }}
               onKeyDown={(e) => {
@@ -298,6 +414,7 @@ export function AssistEditor({
               onPointerEnter={() => (hovering.current = true)}
               onPointerLeave={() => (hovering.current = false)}
               onLostPointerCapture={() => {
+                refusedDrag.cancel();
                 start.current = null;
                 setDraft(null);
               }}
@@ -367,6 +484,38 @@ export function AssistEditor({
               )}
             </div>
           </ZoomStage>
+          {/* 안내와 진행 상태는 사진 아래에 둔다: 사진을 가리지 않고, 문장이 바뀌어도 사진 칸이 움직이지 않는다 */}
+          <div className="assist-status">
+            {note ? (
+              <p role="status">{note}</p>
+            ) : (
+              !missing && (
+                <p>
+                  {M.lead}
+                  {engines.data?.outline.device === 'cpu' && M.cpuOnly}
+                </p>
+              )
+            )}
+            <p role={missing ? 'alert' : 'status'}>
+              {missing
+                ? M.unavailable
+                : error ||
+                  read.error?.message ||
+                  (late
+                    ? M.late
+                    : gone || (outdated && !aheadId)
+                      ? M.gone
+                      : aheadId
+                        ? M.photoChanged
+                        : busy || asking
+                          ? M.busy
+                          : replaced.length
+                            ? M.replaces(replaced, label)
+                            : proposal
+                              ? M.ready
+                              : M.first)}
+            </p>
+          </div>
           <div className="assist-actions">
             <Button size="sm" disabled={blocked || !proposal} onClick={() => decide(true)}>
               {M.accept} <kbd>A</kbd>

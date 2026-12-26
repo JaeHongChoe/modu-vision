@@ -1,7 +1,23 @@
+import { GoodLabelWaitingNote } from '../access/GoodLabelWaitingNote';
+import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { useLabelOrder } from './useLabelOrder';
+import { useLabelWalk } from './useLabelWalk';
+import { useUndoLabels } from '../../api/labelUndo';
+import {
+  ASK_ABOVE,
+  afterGiving,
+  differsFromImported,
+  moveQuestion,
+  pressDuringSave,
+  refusedAtStay,
+  stayReason,
+} from '../../domain/labelWalk';
+import type { MoveQuestion, View } from '../../domain/labelWalk';
+import { changedSince, NAMED, unknownCount, type SentPhoto } from '../../domain/moveConflict';
+import { classBoard as K } from '../../messages.classboard';
 import { ExpertFlag, PhotoClaimSlot } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
 import {
@@ -21,8 +37,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
+  GoodLabelWaiting,
   useAddLabel,
   useAnomalyGroup,
+  useApi,
   useDeleteLabel,
   useRenameLabel,
   useCapabilities,
@@ -31,6 +49,7 @@ import {
   useRemovePhotos,
   type ClassificationDataset,
   keys,
+  type Dataset,
   type Label,
   type Photo,
   type Project,
@@ -42,13 +61,14 @@ import { useNarrow } from '../../useNarrow';
 import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { FolderIcon, LockIcon } from '../../components/icons';
-import { PhotoLightbox, type LightboxAction } from '../../components/PhotoLightbox';
+import { PhotoLightbox, type LightboxAction, type PressedBy } from '../../components/PhotoLightbox';
 import { PhotoThumb } from '../../components/PhotoThumb';
 import { ProgressBar } from '../../components/ProgressBar';
 import { Tag } from '../../components/Tag';
-import { usePageToast } from '../../components/Toast';
+import { usePageToast, useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import {
+  asksNormalLabel,
   classificationReadiness,
   classificationWarnings,
   synthesisEntry,
@@ -58,6 +78,7 @@ import {
   UNLABELED,
   duplicatePairCount,
   duplicatePairs,
+  labelKey,
   labelSize,
   labelTone,
   totalPhotoCount,
@@ -77,9 +98,8 @@ import { organize as O } from '../../messages.organize';
 import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
+import { NormalQuestion } from './NormalQuestion';
 import { useOrganizeContext } from './useOrganize';
-import { UploadPanel } from './UploadPanel';
-import type { Uploader } from './useUpload';
 
 // 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
 // 아주 좁은 화면은 이동과 나머지 동작을 같은 서랍에 둔다.
@@ -134,7 +154,7 @@ interface BoardProps {
   dataset: ClassificationDataset;
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
-  uploader: Uploader;
+  uploading: boolean;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
   onImport: (files: File[]) => void;
   onReadError: () => void;
@@ -173,7 +193,7 @@ const BoardThumb = memo(function BoardThumb({
       onToggle={(e) => handlers.current.click(bin, photo.id, e.shiftKey)}
       onZoom={() => handlers.current.zoom(bin, photo.id)}
       flag={photo.duplicateOf ? M.duplicateFlag : undefined}
-      ariaLabel={`${photo.file}${photo.duplicateOf ? M.duplicateAria : ''}`}
+      ariaLabel={`${photo.file}${photo.duplicateOf ? M.duplicateAria : ''}${photo.importedLabel ? `, ${K.imported(photo.importedLabel)}` : ''}`}
       draggable={draggable}
       onDragStart={(e) => handlers.current.dragStart(photo.id, e)}
       onDragEnd={() => handlers.current.dragEnd()}
@@ -191,8 +211,17 @@ const BoardThumb = memo(function BoardThumb({
   );
 });
 
-type ZoomTarget = { bin: string; id: string };
-type Advance = { from: ZoomTarget; to: ZoomTarget | null };
+const NO_IDS: readonly string[] = [];
+/** 크게 보기에서 저장하는 사진(보던 모습 그대로)과 저장한 뒤 열 사진 */
+type Advance = { from: Photo; to: string | null };
+/** 앞 사진을 저장하는 동안 누른 키 하나 */
+type Waiting = { photo: Photo; label: Label };
+/** 여러 장을 옮긴 뒤의 알림. left가 있으면 되돌릴 수 있다 */
+type Taken = { text: string; left?: Record<string, number>; partial?: boolean };
+
+/** 서버가 까닭을 말하고 거절했다. 답을 받지 못했거나 서버 오류이면 저장되었는지 알 수 없다 */
+const refusedByServer = (err: unknown): err is ApiError =>
+  err instanceof ApiError && err.code !== 'unreachable' && !err.code.startsWith('http-5');
 
 interface Bin {
   key: string;
@@ -210,18 +239,21 @@ export function ClassificationBoard({
   project,
   dataset,
   base,
-  uploader,
+  uploading,
   onPick,
   onImport,
   onReadError,
 }: BoardProps) {
-  /** 학습 준비·점검·정상 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
+  /** 학습 준비·점검·양품 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
   const organize = useOrganizeContext();
   const navigate = useNavigate();
   const toast = usePageToast();
   const qc = useQueryClient();
-  const { setNormal, saveNormal } = normal;
+  const { setNormal, saveNormal, revision, declined } = normal;
+  /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
+  const [answeredNormal, setAnsweredNormal] = useState(false);
+  const wantedNormal = setNormal.variables?.label;
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -230,6 +262,25 @@ export function ClassificationBoard({
   const manage = project.access?.actions.includes('manage') ?? true;
   const fixedRoles = dataset.anomaly !== undefined;
   const move = useMovePhotos(projectId);
+  const undo = useUndoLabels(projectId);
+  const api = useApi();
+  const { labelUndo } = api;
+  const lastingToast = useToast();
+  /** 저장하고 있는 사진 (크게 보기가 아니면 빈 글자). 다시 그리기 전에 누른 키도 이것으로 가린다 */
+  const inFlight = useRef<string | null>(null);
+  const [waiting, setWaiting] = useState<Waiting | null>(null);
+  const [notApplied, setNotApplied] = useState<{
+    file: string;
+    text: string;
+    /** 머문 사진에 누른 숫자 키. 머문 사진의 줄이 이 말을 함께 한다 */
+    stayed?: boolean;
+  } | null>(null);
+  const [taken, setTaken] = useState<Taken | null>(null);
+  const [question, setQuestion] = useState<
+    (MoveQuestion & { label: Label | undefined; file: string; go: () => void }) | null
+  >(null);
+  /** 이 화면에 한 번이라도 표시한 사진 */
+  const seen = useRef(new Set<string>());
   const location = useLocation();
   const request = location.state as { photoId?: string; linked?: boolean } | null;
   const requested = request?.photoId;
@@ -240,7 +291,9 @@ export function ClassificationBoard({
   const binLoading = filtered ? Boolean(organize?.loadingBins) : loadBin.isPending;
   const work = organize?.work ?? null;
   const remove = useRemovePhotos(projectId);
-  const [reviewDuplicates, setReviewDuplicates] = useState(false);
+  // 학습 시작 전 점검이 이름표가 다른 중복 사진을 알리면 이 화면으로 와서 정리 창을 바로 연다 (?duplicates=1).
+  const openedWithDuplicates = new URLSearchParams(location.search).get('duplicates') === '1';
+  const [reviewDuplicates, setReviewDuplicates] = useState(openedWithDuplicates);
   const addLabel = useAddLabel(projectId);
   const renameLabel = useRenameLabel(projectId);
   const deleteLabel = useDeleteLabel(projectId);
@@ -254,9 +307,23 @@ export function ClassificationBoard({
     ids: string[];
     target: string;
     label?: Label;
+    sent: SentPhoto[];
   } | null>(null);
+  /** 충돌한 뒤에 읽은 목록. listed가 아니면 화면의 목록은 충돌 전의 것이다. 읽는 동안에는 null */
+  const [conflictReads, setConflictReads] = useState<{
+    listed: boolean;
+    extra: ClassificationDataset[];
+  } | null>(null);
+  const conflictOf = useRef<readonly SentPhoto[] | null>(null);
   useEffect(() => {
-    if (retryMove) conflictNotice.current?.focus();
+    if (!retryMove) return;
+    // 크게 보기가 닫히면서 초점을 섬네일로 돌려놓은 다음에 옮긴다. 먼저 옮기면 스크롤한 화면 밖에 남는다.
+    // 위에 붙어 있는 머리글에 가리지 않게 화면 가운데로 가져온다.
+    const timer = setTimeout(() => {
+      conflictNotice.current?.focus({ preventScroll: true });
+      conflictNotice.current?.scrollIntoView({ block: 'center' });
+    }, 0);
+    return () => clearTimeout(timer);
   }, [retryMove]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef<string | null>(null);
@@ -278,13 +345,14 @@ export function ClassificationBoard({
     legacy != null ||
     (operate &&
       (project.task === 'goodbad' ||
-        (project.task === 'kinds' && (requestedRole || !!project.normalLabel))));
+        (project.task === 'kinds' &&
+          (requestedRole || !!project.normalLabelRequired || !!project.normalLabel))));
   useEffect(() => {
     if (!requestedRole || !showNormal) return;
     normalControl.current?.scrollIntoView({ block: 'nearest' });
     normalControl.current?.focus({ preventScroll: true });
   }, [requestedRole, showNormal]);
-  const [zoom, setZoom] = useState<ZoomTarget | null>(() =>
+  const [zoom, setZoom] = useState<View | null>(() =>
     requested
       ? {
           id: requested,
@@ -300,10 +368,14 @@ export function ClassificationBoard({
   const zoomOpen = useRef(false);
   useLayoutEffect(() => {
     zoomOpen.current = Boolean(zoom);
-    if (!zoom) setZoomMessage(null);
+    if (!zoom) {
+      setZoomMessage(null);
+      setNotApplied(null);
+    }
   }, [zoom]);
   const notifyPhoto = (id: string, text: string, failed = false) => {
-    if (zoomOpen.current) setZoomMessage({ file: dataset.photos[id]?.file ?? '', text, failed });
+    const file = walk.current(id)?.file ?? '';
+    if (zoomOpen.current) setZoomMessage({ file, text, failed });
     else toast(text);
   };
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -312,7 +384,7 @@ export function ClassificationBoard({
     if (requested && request?.linked && zoom?.id === requested)
       void navigate(location, { replace: true, state: null });
   }, [requested, request?.linked, zoom?.id, navigate, location]);
-  const [pendingRole, setPendingRole] = useState<string | undefined>();
+  const [pendingRole, setPendingRole] = useState<{ value: string; seen: string | null }>();
   const trained = Boolean(project.activeModelId || project.latestModelId);
   const dragIds = useRef<string[] | null>(null);
   const labelInput = useRef<HTMLInputElement>(null);
@@ -337,6 +409,13 @@ export function ClassificationBoard({
     for (const b of bins) for (const id of b.ids) m.set(id, b.key);
     return m;
   }, [bins]);
+  const walk = useLabelWalk(
+    zoom?.bin ?? null,
+    bins.find((b) => b.key === zoom?.bin)?.ids ?? NO_IDS,
+    dataset.labels,
+    (id) => dataset.photos[id],
+    binOf,
+  );
 
   // 도우미 승인 카드의 `화면에서 보기`: 주소의 show=사진번호,… 를 선택 상태로 보이고 첫 사진으로 스크롤한다.
   const [search, setSearch] = useSearchParams();
@@ -429,18 +508,43 @@ export function ClassificationBoard({
     },
   };
 
-  const moveTo = (ids: string[], target: string, label?: Label, advance?: Advance) => {
-    if (moving || binLoading || work?.busy) return;
-    const real = ids.filter((id) => binOf.get(id) !== target);
+  /** 놓친 불량을 양품으로 옮기려다 거절된 사진: 확인을 요청하고, 나머지는 그다음에 옮긴다 */
+  const [asking, setAsking] = useState<(AskBatch & { moveRest: () => void }) | null>(null);
+  const moveTo = (
+    ids: string[],
+    target: string,
+    label?: Label,
+    advance?: Advance,
+    confirmed = false,
+  ) => {
+    if (inFlight.current !== null || moving || binLoading || work?.busy) return;
+    // 크게 보기는 키를 누를 때 보던 사진과 그 판을 그대로 쓴다. 그사이 바뀌었으면 서버가 거절한다.
+    const photoOf = (id: string) => (advance?.from.id === id ? advance.from : walk.current(id));
+    const real = ids.filter((id) => walk.place(id) !== target);
+    const question = !confirmed && moveQuestion(real, photoOf, seen.current, label?.name);
+    if (question) {
+      const go = () => moveTo(ids, target, label, advance, true);
+      setQuestion({ ...question, label, file: photoOf(real[0]!)?.file ?? '', go });
+      return;
+    }
     setRetryMove(null);
     setZoomMessage(null);
+    setTaken(null);
     if (real.length === 0) return;
     const revisions = Object.fromEntries(
       real.flatMap((id) => {
-        const revision = dataset.photos[id]?.revision;
+        const revision = photoOf(id)?.revision;
         return revision === undefined ? [] : [[id, revision]];
       }),
     );
+    const sent = real.map((id): SentPhoto => {
+      const place = walk.place(id);
+      const label = dataset.labels.find((l) => l.id === place)?.name ?? null;
+      return { id, file: photoOf(id)?.file ?? '', revision: revisions[id], label };
+    });
+    inFlight.current = advance?.from.id ?? '';
+    const from = advance ? (walk.place(advance.from.id) ?? UNLABELED) : UNLABELED;
+    if (advance) walk.hold(advance.from, from);
     setMoving({ done: 0, total: real.length, advance });
     move.mutate(
       {
@@ -453,12 +557,31 @@ export function ClassificationBoard({
         onSuccess: () => {
           setSelected((s) => new Set([...s].filter((id) => !real.includes(id))));
           const message = label ? M.moved(real.length, label.name) : M.movedUnlabeled(real.length);
-          if (advance?.to) notifyPhoto(advance.from.id, message);
-          else toast(message);
-          if (advance) setZoom((z) => (z === advance.from ? advance.to : z));
+          // 되돌릴 때 보낼 판: 서버는 옮길 때마다 판을 하나 올린다.
+          const left = Object.fromEntries(real.map((id) => [id, (revisions[id] ?? 0) + 1]));
+          const canUndo = Boolean(labelUndo) && Object.keys(revisions).length === real.length;
+          if (advance) {
+            walk.give(advance.from, from, target);
+            notifyPhoto(advance.from.id, message);
+            setZoom((z) => afterGiving(z, advance.from.id, target, advance.to));
+          } else if (canUndo && real.length > ASK_ABOVE) setTaken({ text: message, left });
+          else toast(message, canUndo ? { label: K.undo, run: () => undoMove(left) } : undefined);
         },
         onError: (err) => {
-          if (isRevisionConflict(err)) {
+          if (stillWaiting.current) refuseWaiting(stillWaiting.current, isRevisionConflict(err));
+          const missed =
+            err instanceof ApiError && err.code === 'label_confirmation_required'
+              ? real.filter((id) => err.details?.includes(id) && revisions[id] !== undefined)
+              : [];
+          if (missed.length && label) {
+            const rest = real.filter((id) => !missed.includes(id));
+            setAsking({
+              photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
+              label: label.name,
+              rest: rest.length,
+              moveRest: () => rest.length > 0 && moveTo(rest, target, label, undefined, true),
+            });
+          } else if (isRevisionConflict(err)) {
             setZoom(null);
             setRetryMove({
               ids: real,
@@ -466,13 +589,153 @@ export function ClassificationBoard({
               label,
               reason: err.message,
               changed: err.code === 'revision_conflict',
+              sent,
             });
+            readConflict(sent);
           } else notifyPhoto(real[0]!, err instanceof ApiError ? err.message : M.moveFailed, true);
         },
-        onSettled: () => setMoving(null),
+        onSettled: () => {
+          inFlight.current = null;
+          setMoving(null);
+        },
       },
     );
   };
+
+  /** 충돌한 뒤 다시 읽은 목록에 없는 사진은 한 장씩 읽어 지금 이름표를 말한다 */
+  const readConflict = (sent: readonly SentPhoto[]) => {
+    setConflictReads(null);
+    conflictOf.current = sent;
+    const key = keys.dataset(projectId);
+    const fresh = qc.getQueryData<Dataset>(key);
+    // 다시 읽지 못했으면 가진 목록은 충돌 전의 것이다.
+    const listed = !qc.getQueryState(key)?.isInvalidated;
+    const photos = listed && fresh?.kind === 'classification' ? fresh.photos : {};
+    const unread = sent.filter(({ id }) => !(id in photos)).slice(0, NAMED);
+    void Promise.allSettled(unread.map(({ id }) => api.getDataset(projectId, id))).then((found) => {
+      if (conflictOf.current !== sent) return;
+      const extra = found.flatMap((r) =>
+        r.status === 'fulfilled' && r.value.kind === 'classification' ? [r.value] : [],
+      );
+      setConflictReads({ listed, extra });
+    });
+  };
+
+  /** 여러 장을 한 요청으로 되돌린다. 서버는 되돌릴 수 있는 사진을 모두 되돌리거나 한 장도 되돌리지 않는다. */
+  const undoMove = (left: Record<string, number>) => {
+    if (inFlight.current !== null || undo.isPending) return;
+    const all = Object.keys(left).length;
+    setTaken({ text: K.undoing });
+    undo.mutate(left, {
+      onSuccess: ({ restored, changed }) => {
+        const done = Object.keys(restored).length;
+        setTaken({
+          text: changed.length ? K.undonePart(all, done, changed.length) : K.undone(done),
+          partial: changed.length > 0,
+        });
+      },
+      onError: (err) =>
+        setTaken(
+          refusedByServer(err)
+            ? { text: K.undoRefused(all, err.message), partial: true, left }
+            : { text: K.undoUnknown, partial: true },
+        ),
+    });
+  };
+
+  /** 크게 보기의 Z: 이 보기에서 마지막에 붙인 이름표를 되돌리고 그 사진을 연다 */
+  const undoLast = (photo: Photo, by: PressedBy) => {
+    if (by === 'stray') {
+      setNotApplied({ file: photo.file, text: K.strayUndo });
+      return;
+    }
+    const entry = walk.last;
+    if (!entry || inFlight.current !== null || undo.isPending) return;
+    const { id } = entry.photo;
+    setNotApplied(null);
+    undo.mutate(
+      { [id]: entry.after },
+      {
+        onSuccess: ({ restored }) => {
+          const revision = restored[id];
+          if (revision === undefined) walk.forget(entry);
+          else walk.takeBack(entry, revision);
+          setZoom((z) => z && { bin: z.bin, id });
+          const label = dataset.labels.find((l) => l.id === entry.from)?.name ?? M.unlabeled;
+          notifyPhoto(id, revision === undefined ? K.undoChanged : K.undoneOne(label), !revision);
+        },
+        onError: (err) => notifyPhoto(id, refusedByServer(err) ? err.message : K.undoUnknown, true),
+      },
+    );
+  };
+
+  const blocked =
+    uploading ||
+    group.isPending ||
+    binLoading ||
+    setNormal.isPending ||
+    remove.isPending ||
+    undo.isPending ||
+    Boolean(work?.busy);
+
+  /* 저장하는 동안 크게 보기에서 누른 키 하나: 앞 저장이 끝나면 그때 보던 사진에 쓴다. */
+  const refuseWaiting = ({ photo, label }: Waiting, closing: boolean) => {
+    setWaiting(null);
+    setNotApplied({ file: photo.file, text: K.notStored(label.name) });
+    if (closing || !zoomOpen.current) lastingToast(`${photo.file} · ${K.notStored(label.name)}`);
+  };
+  const stillWaiting = useRef<Waiting | null>(null);
+  stillWaiting.current = waiting;
+  const giveWaiting = () => {
+    if (!waiting) return;
+    setWaiting(null);
+    moveTo([waiting.photo.id], waiting.label.id, waiting.label, {
+      from: waiting.photo,
+      to: walk.next(waiting.photo.id),
+    });
+  };
+  const applyWaiting = useRef(giveWaiting);
+  applyWaiting.current = giveWaiting;
+  const turn = waiting !== null && !moving && !blocked;
+  useEffect(() => {
+    if (turn) applyWaiting.current();
+  }, [turn]);
+  // 다른 화면으로 떠나면 기다리던 키는 저장되지 않는다. 다음 화면에서도 보이는 알림으로 말한다.
+  useEffect(
+    () => () => {
+      const left = stillWaiting.current;
+      if (left) lastingToast(`${left.photo.file} · ${K.notStored(left.label.name)}`);
+    },
+    [lastingToast],
+  );
+  const pressLabel = (photo: Photo, label: Label, by: PressedBy) => {
+    if (by === 'stray') {
+      setNotApplied({ file: photo.file, text: K.strayClick });
+      return;
+    }
+    if (refusedAtStay(zoom, photo.id, by)) {
+      setNotApplied({ file: photo.file, text: K.keyRefused, stayed: true });
+      return;
+    }
+    const saving = inFlight.current;
+    const answer = pressDuringSave({
+      photo: photo.id,
+      saving: saving || null,
+      waiting: waiting !== null,
+      blocked: blocked || saving === '',
+      question: differsFromImported(photo, label.name),
+    });
+    setNotApplied(answer === 'refuse' ? { file: photo.file, text: refusal('disabled') } : null);
+    if (answer === 'keep') setWaiting({ photo, label });
+    if (answer === 'give')
+      moveTo([photo.id], label.id, label, { from: photo, to: walk.next(photo.id) });
+  };
+  const refusal = (why: 'disabled' | 'loading') =>
+    inFlight.current !== null || undo.isPending
+      ? K.saving
+      : why === 'loading'
+        ? K.loading
+        : K.working;
 
   /** 칸 전체 선택: 서버가 칸을 나눠 주었다면 나머지 사진을 먼저 받는다. */
   const selectWholeBin = (key: string, select: boolean) => {
@@ -562,33 +825,15 @@ export function ClassificationBoard({
   );
   const total = totalPhotoCount(dataset);
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
-  const busy =
-    moving !== null ||
-    uploader.busy ||
-    group.isPending ||
-    binLoading ||
-    setNormal.isPending ||
-    remove.isPending ||
-    Boolean(work?.busy);
+  const busy = moving !== null || waiting !== null || blocked;
 
   /** 남의 사진은 관리 권한이 있어야 제외할 수 있다 (서버 access.can_delete_photo와 같다) */
   const excludable = manage || [...selected].every((id) => dataset.photos[id]?.canDelete);
 
   /* ---------- 크게 보기 ---------- */
   const zoomBin = zoom ? bins.find((b) => b.key === zoom.bin) : undefined;
-  const zoomPhotos: Photo[] = useMemo(
-    () =>
-      (zoomBin?.ids ?? []).map((id) => dataset.photos[id]).filter((p): p is Photo => Boolean(p)),
-    [zoomBin, dataset.photos],
-  );
-  // 서버에서 갱신한 칸이 로컬 이동 완료보다 먼저 그려질 수 있다. 직접 옮긴 사진을
-  // 계속 보고 있을 때만 같은 칸의 다음 사진으로 창과 키보드 초점을 유지한다.
-  const advance = moving?.advance;
-  const viewing =
-    advance && moving.done === moving.total && zoom === advance.from && move.isSuccess
-      ? advance.to
-      : zoom;
-  const zoomIndex = viewing ? zoomPhotos.findIndex((p) => p.id === viewing.id) : -1;
+  const zoomPhotos = walk.photos;
+  const zoomIndex = zoom ? zoomPhotos.findIndex((p) => p.id === zoom.id) : -1;
   // 다른 창에서 옮기거나 제외한 사진을 첫 번째 사진으로 바꾸어 보여 주지 않는다.
   useEffect(() => {
     if (zoom && zoomIndex < 0 && !moving) setZoom((z) => (z === zoom ? null : z));
@@ -606,6 +851,16 @@ export function ClassificationBoard({
         },
       );
   };
+  const changedPhotos = retryMove
+    ? changedSince(retryMove.sent, [dataset, full, ...(conflictReads?.extra ?? [])])
+    : [];
+  const unknownPhotos =
+    retryMove && conflictReads
+      ? unknownCount(retryMove.sent, [
+          ...(conflictReads.listed ? [dataset, full] : []),
+          ...conflictReads.extra,
+        ])
+      : 0;
   const lostMove =
     retryMove &&
     (retryMove.ids.some((id) => !binOf.has(id)) ||
@@ -618,19 +873,74 @@ export function ClassificationBoard({
       pressed: selected.has(p.id),
       onAction: () => setSelected((s) => toggleOne(s, p.id)),
     },
-    ...dataset.labels.slice(0, 9).map((l, i) => ({
-      key: l.id,
-      label: LB.moveTo(l.name),
-      shortcut: String(i + 1),
-      disabled: busy || binOf.get(p.id) === l.id,
-      onAction: () => {
-        // 옮기면 이 칸에서 빠지므로 같은 자리의 다음 사진을 보여 준다.
-        const nextId = zoomPhotos[zoomIndex + 1]?.id ?? zoomPhotos[zoomIndex - 1]?.id ?? null;
-        if (zoom)
-          moveTo([p.id], l.id, l, { from: zoom, to: nextId ? { ...zoom, id: nextId } : null });
-      },
-    })),
+    ...walk.keys.flatMap((kind) => {
+      const l = dataset.labels.find((x) => x.id === kind.id);
+      const shortcut = walk.keyOf(kind.id);
+      if (!l || !shortcut) return [];
+      const same = walk.place(p.id) === l.id;
+      // 다른 사진을 저장하는 동안에는 한 번 더 받아 둔다 (pressDuringSave).
+      const free = !blocked && !waiting && (!moving || (moving.advance?.from.id ?? p.id) !== p.id);
+      return {
+        key: l.id,
+        label: LB.moveTo(l.name),
+        shortcut,
+        disabled: same || !free,
+        onAction: (by: PressedBy) => pressLabel(p, l, by),
+        onRefused: (why: 'disabled' | 'loading') => {
+          if (!same || !free) setNotApplied({ file: p.file, text: refusal(why) });
+        },
+      };
+    }),
+    ...(labelUndo && walk.last
+      ? [
+          {
+            key: 'undo',
+            label: K.undo,
+            shortcut: 'z',
+            anytime: true,
+            disabled: busy,
+            aim: `${walk.last.photo.id}:${walk.last.after}`,
+            onAction: (by: PressedBy) => undoLast(p, by),
+            onRefused: () => setNotApplied({ file: p.file, text: refusal('disabled') }),
+          },
+        ]
+      : []),
   ];
+
+  const zoomed = zoom && zoomPhotos[zoomIndex];
+  if (zoomed) seen.current.add(zoomed.id);
+  const mine = zoomed && walk.lastOf(zoomed.id);
+  /** 이 보기에서 이름표를 붙인 사진을 다시 열었을 때의 줄 */
+  const stored = mine && {
+    file: zoomed.file,
+    text: K.given(dataset.labels.find((l) => l.id === walk.place(zoomed.id))?.name ?? M.unlabeled),
+  };
+  /** Z가 되돌릴 사진. 보고 있는 사진과 다를 수 있으므로 이름을 말한다 */
+  const undoHint = labelUndo && mine && walk.last && K.undoHint(walk.last.photo.file);
+  const complete = (zoomBin?.ids.length ?? 0) >= (zoomBin?.total ?? 0);
+  const atEnd = mine && zoomIndex === zoomPhotos.length - 1 && complete;
+  /** 이름표를 붙인 뒤 머문 사진의 줄. 머문 순간부터 보이고, 다른 숫자 키를 누르면 거절한 까닭이 된다 */
+  const stayedLine =
+    zoomed && zoom.stayed !== undefined
+      ? K.stayed(
+          stayReason({
+            next: walk.next(zoomed.id),
+            complete,
+            atEnd: zoomIndex === zoomPhotos.length - 1,
+          }),
+          dataset.labels.find((l) => l.id === zoom.stayed)?.name ?? M.unlabeled,
+          Boolean(labelUndo),
+        )
+      : null;
+  const refusedHere = stayedLine !== null && notApplied?.stayed === true;
+
+  /** 가져온 이름표(미확인)의 이름마다의 사진 수와, 그 가운데 아직 만들지 않은 이름 */
+  const imported = Object.entries(full.importedLabels ?? {});
+  const known = new Set(full.labels.map((l) => labelKey(l.name)));
+  const missing = imported.map(([name]) => name).filter((name) => !known.has(labelKey(name)));
+
+  /** 많은 사진을 옮긴 알림. 스크롤한 자리에서도 보이게 선택 막대의 자리에 두고, 사진을 고르는 동안에는 비켜 준다 */
+  const notice = selected.size === 0 ? taken : null;
 
   const onlyLabel = full.labels.length === 1 ? full.labels[0] : undefined;
   const needsTarget =
@@ -679,12 +989,42 @@ export function ClassificationBoard({
       </div>
     ));
 
+  const labelNames = full.labels.map((l) => l.name);
+  const asksNormal =
+    operate &&
+    !fixedRoles &&
+    !training.active &&
+    readiness.ready &&
+    asksNormalLabel(project, labelNames, { declined });
+  const askHere = asksNormal && manage;
+  const refused = setNormal.isError
+    ? !(setNormal.error instanceof ApiError)
+      ? M.normalFailed
+      : setNormal.error.code !== 'policy_changed'
+        ? setNormal.error.message
+        : askHere
+          ? M.normalAskChanged
+          : M.normalConflict
+    : null;
   const readinessNote = (
     <span className="why">
       {work?.progress ? (
         <b>{work.progress}</b>
       ) : setNormal.isPending ? (
         <span role="status">{M.normalSaving}</span>
+      ) : asksNormal ? (
+        manage ? (
+          <b>{M.normalAsk}</b>
+        ) : (
+          M.normalAskManager
+        )
+      ) : answeredNormal && readiness.ready && project.normalLabel && !training.readyNote ? (
+        <span role="status">
+          {M.normalAsked(
+            project.normalLabel,
+            labelNames.filter((name) => name !== project.normalLabel),
+          )}
+        </span>
       ) : (readiness.ready || trySynthesis) && training.readyNote ? (
         training.readyNote
       ) : experiment ? (
@@ -704,9 +1044,15 @@ export function ClassificationBoard({
 
   return (
     <>
-      {/* 올리는 중·끝난 뒤에는 진행과 요약. 남은 허용량 줄은 아래 사진 추가 칸 안에 둔다 */}
-      <UploadPanel uploader={uploader} allowance={false} />
-      {uploader.state.phase !== 'running' && (
+      {asking && (
+        <AskLabelDialog
+          projectId={project.id}
+          batch={asking}
+          onClose={() => setAsking(null)}
+          onSent={asking.moveRest}
+        />
+      )}
+      {!uploading && (
         <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
           <span className="drop-row">
             <FolderIcon />
@@ -734,6 +1080,13 @@ export function ClassificationBoard({
               retryMove.label?.name,
             )}
           </p>
+          {changedPhotos.slice(0, NAMED).map(({ id, file, before, label }) => (
+            <p key={id}>
+              <bdi>{file}</bdi> · {K.changedSince(before, label)}
+            </p>
+          ))}
+          {changedPhotos.length > NAMED && <p>{K.changedMore(changedPhotos.length - NAMED)}</p>}
+          {unknownPhotos > 0 && <p>{K.unknownNow(unknownPhotos, changedPhotos.length > 0)}</p>}
           <p>{retryMove.reason}</p>
           {lostMove && <p>{data.reselectLabelMove}</p>}
           <div className="acts">
@@ -749,6 +1102,12 @@ export function ClassificationBoard({
             </Button>
           </div>
         </div>
+      )}
+      {imported.length > 0 && (
+        <p className="small" role="note">
+          <b>{K.importedCount(imported)}</b>{' '}
+          {missing.length ? K.importedMissing(missing) : K.importedHow}
+        </p>
       )}
       <div className="board-summary">
         <div className="summary" aria-label={M.summaryLabel}>
@@ -911,6 +1270,7 @@ export function ClassificationBoard({
                     <Button
                       size="sm"
                       disabled={busy}
+                      aria-label={K.moveSelectedAria(selected.size - inBin, label.name)}
                       onClick={() => moveTo([...selected], key, label)}
                     >
                       {M.moveSelected(selected.size - inBin)}
@@ -923,6 +1283,7 @@ export function ClassificationBoard({
                       {shown.map((id) => {
                         const p = dataset.photos[id];
                         if (!p) return null;
+                        seen.current.add(id);
                         return (
                           <BoardThumb
                             key={id}
@@ -931,7 +1292,11 @@ export function ClassificationBoard({
                             pressed={selected.has(id)}
                             current={current === id && selected.has(id)}
                             draggable={!busy}
-                            reason={unl ? reason(id) : undefined}
+                            reason={
+                              [p.importedLabel && K.imported(p.importedLabel), unl && reason(id)]
+                                .filter(Boolean)
+                                .join(' · ') || undefined
+                            }
                             handlers={handlers}
                           />
                         );
@@ -997,7 +1362,8 @@ export function ClassificationBoard({
                 disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
                 onChange={(e) => {
                   const value = e.currentTarget.value;
-                  if (legacy || trained || project.task === 'kinds') setPendingRole(value);
+                  if (legacy || trained || project.task === 'kinds')
+                    setPendingRole({ value, seen: revision });
                   else saveNormal(value);
                 }}
               >
@@ -1020,18 +1386,25 @@ export function ClassificationBoard({
                       : M.normalUnset}
               </p>
               {legacy && operate && manage && (
-                <Button size="sm" disabled={setNormal.isPending} onClick={() => setPendingRole('')}>
+                <Button
+                  size="sm"
+                  disabled={setNormal.isPending}
+                  onClick={() => setPendingRole({ value: '', seen: revision })}
+                >
                   {M.normalLegacyStop}
                 </Button>
               )}
-              {setNormal.isError && (
+              {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
+                <GoodLabelWaitingNote
+                  waiting={setNormal.error}
+                  label={wantedNormal}
+                  onConfirm={(misses) => saveNormal(wantedNormal, setNormal.variables?.revision, misses)}
+                />
+                refused && !askHere && (
                 <p className="small" role="alert">
-                  {setNormal.error instanceof ApiError
-                    ? setNormal.error.code === 'policy_changed'
-                      ? M.normalConflict
-                      : setNormal.error.message
-                    : M.normalFailed}
+                  {refused}
                 </p>
+                )
               )}
             </div>
           )}
@@ -1074,12 +1447,32 @@ export function ClassificationBoard({
           ))}
           {!fixedRoles && <p className="small muted">{M.splitNote}</p>}
           <p className="small muted">{M.selectHelp}</p>
-          {selected.size > 0 && <div className="small">{readinessNote}</div>}
+          {(selected.size > 0 || notice) && <div className="small">{readinessNote}</div>}
         </aside>
       </div>
 
       {/* 사진을 고른 동안 학습 안내는 자동 점검에 두고 그 자리에 선택 동작을 보인다. */}
       <div className="footdock">
+        {notice && (
+          <div className="selbar undobar" role={notice.partial ? 'alert' : 'status'}>
+            <b>{notice.text}</b>
+            {notice.left && (
+              <Button
+                size="sm"
+                className="to"
+                disabled={busy}
+                onClick={() => undoMove(notice.left!)}
+              >
+                {K.undo}
+              </Button>
+            )}
+            {notice.text !== K.undoing && (
+              <Button size="sm" onClick={() => setTaken(null)}>
+                {K.close}
+              </Button>
+            )}
+          </div>
+        )}
         {selected.size > 0 && (
           <div className="selbar" role="region" aria-label={M.selectedBar}>
             {moving ? (
@@ -1186,20 +1579,64 @@ export function ClassificationBoard({
           </div>
         )}
         <div className="footbar sticky">
-          {selected.size === 0 && readinessNote}
-          <NextTrainingButton
-            variant={training.operate ? 'primary' : 'default'}
-            title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
-            disabled={!operate || (!readiness.ready && !trySynthesis) || busy}
-            onClick={() =>
-              navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
-            }
-          >
-            {training.label}
-          </NextTrainingButton>
+          {askHere && selected.size === 0 && !setNormal.isPending ? (
+            <NormalQuestion
+              key={revision}
+              labels={full.labels}
+              disabled={busy}
+              error={refused}
+              onAnswer={(name) => {
+                setAnsweredNormal(true);
+                saveNormal(name);
+              }}
+            />
+          ) : (
+            <>
+              {selected.size === 0 && readinessNote}
+              <NextTrainingButton
+                variant={training.operate && !training.settings ? 'primary' : 'default'}
+                title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
+                disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
+                onClick={() =>
+                  navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
+                }
+              >
+                {training.label}
+              </NextTrainingButton>
+            </>
+          )}
         </div>
       </div>
 
+      <ConfirmDialog
+        open={question !== null}
+        onOpenChange={(open) => {
+          if (!open) setQuestion(null);
+        }}
+        title={
+          !question
+            ? ''
+            : question.imported && question.differing && question.label
+              ? K.replaceImported(question.imported, question.label.name)
+              : K.moveTitle(question.count, question.label?.name)
+        }
+        body={
+          !question
+            ? ''
+            : question.imported
+              ? K.replaceBody(question.file)
+              : [
+                  K.unseen(question.unseen),
+                  question.differing > 0 && K.differing(question.differing),
+                  question.label && K.confirms,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+        }
+        keepLabel={common.cancel}
+        confirmLabel={question?.imported ? K.replace : K.move}
+        onConfirm={() => question?.go()}
+      />
       {reviewDuplicates && (
         <DuplicateReviewDrawer
           key={projectId}
@@ -1214,11 +1651,11 @@ export function ClassificationBoard({
           if (!open) setPendingRole(undefined);
         }}
         title={M.normalConfirm}
-        body={M.normalChange(project.normalLabel, pendingRole || null, legacy != null)}
+        body={M.normalChange(project.normalLabel, pendingRole?.value || null, legacy != null)}
         keepLabel={common.cancel}
         confirmLabel={M.normalSave}
         onConfirm={() => {
-          if (pendingRole !== undefined) saveNormal(pendingRole);
+          if (pendingRole) saveNormal(pendingRole.value, pendingRole.seen);
         }}
       />
       <ConfirmDialog
@@ -1244,34 +1681,78 @@ export function ClassificationBoard({
         <PhotoLightbox
           photos={zoomPhotos}
           index={zoomIndex}
-          total={zoomBin?.total}
+          total={zoomBin && zoomBin.total + walk.stayed}
           onNearEnd={zoomMore}
           loadingMore={binLoading}
           onIndex={(i) => {
             const p = zoomPhotos[i];
-            if (p) {
-              setZoomMessage(null);
-              setZoom({ bin: zoom.bin, id: p.id });
-            }
+            // 끝 사진에서 누른 End, 첫 사진에서 누른 Home은 사진을 떠나지 않는다. 머문 사진의 줄과 규칙을 그대로 둔다.
+            if (!p || p.id === zoom.id) return;
+            setZoomMessage(null);
+            setNotApplied(null);
+            setZoom({ bin: zoom.bin, id: p.id });
           }}
           onClose={() => setZoom(null)}
           feedback={
-            zoomMessage && (
-              <p
-                className={zoomMessage.failed ? 'form-error small' : 'small'}
-                role={zoomMessage.failed ? 'alert' : 'status'}
-              >
-                <bdi>{zoomMessage.file}</bdi> · <span>{zoomMessage.text}</span>
-              </p>
+            (zoomMessage || notApplied || waiting || walk.newKind || stored) && (
+              <>
+                {stored && !zoomMessage && (
+                  <p className="small">
+                    <bdi>{stored.file}</bdi> · <span>{stored.text}</span>
+                  </p>
+                )}
+                {zoomMessage && (
+                  <p
+                    className={zoomMessage.failed ? 'form-error small' : 'small'}
+                    role={zoomMessage.failed ? 'alert' : 'status'}
+                  >
+                    <bdi>{zoomMessage.file}</bdi> · <span>{zoomMessage.text}</span>
+                  </p>
+                )}
+                {stayedLine && (
+                  <p
+                    key={refusedHere ? 'refused' : 'stayed'}
+                    className={refusedHere ? 'form-error lb-stayed' : 'lb-stayed'}
+                    role={refusedHere ? 'alert' : 'status'}
+                  >
+                    <bdi>{zoomed?.file}</bdi> ·{' '}
+                    <span>
+                      {refusedHere && `${K.keyRefused} `}
+                      {stayedLine}
+                    </span>
+                  </p>
+                )}
+                {!stayedLine && (undoHint || atEnd) && (
+                  <p className="small muted">
+                    {[undoHint, atEnd && K.lastPhoto].filter(Boolean).join(' ')}
+                  </p>
+                )}
+                {waiting && (
+                  <p className="small" role="status">
+                    <bdi>{waiting.photo.file}</bdi> · <span>{K.waiting(waiting.label.name)}</span>
+                  </p>
+                )}
+                {notApplied && !notApplied.stayed && (
+                  <p className="form-error small" role="alert">
+                    <bdi>{notApplied.file}</bdi> · <span>{notApplied.text}</span>
+                  </p>
+                )}
+                {walk.newKind && (
+                  <p className="small" role="status">
+                    {K.newKind(walk.newKind.name, walk.keyOf(walk.newKind.id))}
+                  </p>
+                )}
+              </>
             )
           }
           caption={(p) => {
-            const l = dataset.labels.find((x) => x.id === binOf.get(p.id));
+            const l = dataset.labels.find((x) => x.id === walk.place(p.id));
             return (
               <span className="vs">
                 <Tag small tone={l?.tone ?? (l ? toneOf(l.name) : undefined)}>
                   {l?.name ?? M.unlabeled}
                 </Tag>
+                {p.importedLabel && !l && <b className="small">{K.imported(p.importedLabel)}</b>}
                 {setNormal.isPending && (
                   <span className="small" role="status">
                     {M.normalSaving}

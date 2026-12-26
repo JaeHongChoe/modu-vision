@@ -55,7 +55,6 @@ const ROWS: PrelabelBudgetRow[] = [
 }));
 
 interface PhotoState {
-  revision: number;
   version: string;
 }
 
@@ -71,7 +70,7 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
   const state = (project: string, photo: string): PhotoState => {
     const key = `${project}:${photo}`;
     let s = photoState.get(key);
-    if (!s) photoState.set(key, (s = { revision: 1, version: hex(key) }));
+    if (!s) photoState.set(key, (s = { version: hex(key) }));
     return s;
   };
   const speed = (ms: number) => ms / deps.speedUp;
@@ -158,7 +157,8 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
     return {
       photo: {
         id: photoId,
-        revision: s.revision,
+        // 서버처럼 사진의 리비전은 하나다: 목록의 것과 같다.
+        revision: ann?.revision ?? 0,
         photoVersion: s.version,
         ...SIZE,
         reviewed: ann?.reviewed ?? false,
@@ -282,10 +282,15 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
         staleOnce = false;
         // 응답 전 다른 사진으로 넘어가는 검수 경로도 재현할 수 있게 한다.
         await sleep(1600);
-        s.revision += 1;
+        const { photos, annotations } = deps.photos(projectId);
+        const moved = annotations[photoId] ?? { reviewed: false, boxes: [] };
+        const at = photos.find((p) => p.id === photoId);
+        if (at)
+          deps.setAnnotation(projectId, at, { ...moved, revision: (moved.revision ?? 0) + 1 });
         throw new ApiError('prelabel_stale', friendlyMessage('prelabel_stale', ''));
       }
-      if (input.revision !== s.revision || input.photoVersion !== s.version || batch !== list[0])
+      const revision = deps.photos(projectId).annotations[photoId]?.revision ?? 0;
+      if (input.revision !== revision || input.photoVersion !== s.version || batch !== list[0])
         throw new ApiError('prelabel_stale', friendlyMessage('prelabel_stale', ''));
       const proposal = input.proposalId
         ? batch.proposals.find((p) => p.id === input.proposalId)
@@ -316,7 +321,6 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
             },
           ],
         });
-        s.revision += 1;
         batch.confirmedAt = null;
         batch.confirmedBy = null;
       };
@@ -355,7 +359,6 @@ export function createFakePrelabel(deps: Deps): PrelabelApi {
             reviewed: true,
             revision: (prior.revision ?? 0) + 1,
           });
-          s.revision += 1;
         }
         batch.confirmedAt = new Date().toISOString();
         batch.confirmedBy = 'worker';

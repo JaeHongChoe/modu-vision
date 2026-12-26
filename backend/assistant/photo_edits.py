@@ -169,3 +169,172 @@ def import_counts(raw):
             isinstance(row, dict) and row.get("reason") == "unsupported_format" for row in skipped
         ),
     }
+
+
+# Writes that can change the class of a photo or of a detection box. Each one waits for a human approval card that
+# shows how many photos change and from which class to which (owner decision, security cross-check XS-4).
+CLASS_CHANGES = ("patch_photo", "bulk_move", "put_annotation")
+MISSED_ON_PAGE = " 사진은 ‘사진과 이름표’ 화면에서 직접 확인하십시오."
+LABEL_REQUEST_DECISION = "이름표 확인 요청은 다른 사람이 사진을 직접 보고 화면에서 확정합니다. 도우미는 맡기와 맡기 해제만 할 수 있습니다."
+
+
+def decides_label_request(body):
+    """A person confirms a requested label while looking at the photo, never through a card without it."""
+    return (isinstance(body, dict) and str(body.get("item", "")).startswith("correction/")
+            and body.get("action") not in ("claim", "release", "takeover"))
+
+
+CLASS_CHANGE_UNAVAILABLE = "바꿀 사진과 이름표를 확인할 수 없습니다. 사진 목록을 다시 읽은 뒤 요청하십시오."
+CLASS_CHANGE_CHANGED = "확인한 뒤 사진의 이름표나 박스가 바뀌어 저장하지 않았습니다. 최신 내용을 다시 읽은 뒤 요청하십시오."
+
+
+def class_change_body(name, body):
+    """What the card states besides the counts. Photo ids and boxes stay in the approved call itself."""
+    if not isinstance(body, dict):
+        raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
+    if name == "put_annotation":
+        return {"reviewed": body.get("reviewed")} if isinstance(body.get("reviewed"), bool) else {}
+    return {key: body[key] for key in ("label", "groupKey") if key in body}
+
+
+def _class_request(name, args):
+    from pydantic import ValidationError
+
+    from backend.api.v2 import detection, store
+    from backend.api.v2.routes import MovePhotosBody, PhotoPatchBody
+
+    body = args.get("body")
+    try:
+        if name == "bulk_move":
+            parsed = MovePhotosBody.model_validate(body)
+            ids, label, relabel = list(dict.fromkeys(parsed.ids)), parsed.label, True
+        elif name == "patch_photo":
+            parsed = PhotoPatchBody.model_validate(body)
+            ids, label, relabel = [args["photo_id"]], parsed.label, "label" in parsed.model_fields_set
+        else:
+            parsed = detection.Annotation.model_validate(body)
+            ids, label, relabel = [args["photo_id"]], None, False
+    except (ValidationError, KeyError, TypeError):
+        raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE) from None
+    if any(not isinstance(pid, str) or not store.PHOTO_ID.fullmatch(pid) for pid in ids):
+        raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
+    return parsed, ids, label, relabel
+
+
+def class_change_preview(core, user, name, args):
+    """Current classes of exactly the photos in the request, read under the project lock with the caller's access."""
+    from collections import Counter
+
+    from backend.api.v2 import access, label_requests, photo_pages, store
+    from backend.api.v2.errors import ApiV2Error
+
+    parsed, ids, label, relabel = _class_request(name, args)
+    scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+    project = core.state.context_registry.local_project(args["project_id"], scoped)
+    if not store.is_v2_project(Path(project["project_dir"])):
+        raise HTTPException(404, CLASS_CHANGE_UNAVAILABLE)
+    try:
+        with store.project_lock(project), photo_pages.connection(project) as db:
+            state, _ = photo_pages.metadata(db)
+            access.require_action(access.role(state, user), "label")
+            photos = {pid: json.loads(raw) for pid, raw in db.execute(
+                "SELECT id,body FROM photos WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+            # The routes refuse to turn a defect that a model missed into a good photo. Refuse it before the card
+            # too, so nobody is asked to approve what only a second person may confirm.
+            clears = name == "put_annotation" and parsed.reviewed and not parsed.boxes
+            if clears or relabel and label:
+                state["photos"] = photos
+                state["jobs"] = photo_pages.records(db, "jobs")
+            for pid in photos:
+                access.check_photo_claim(scoped, state, pid)
+            if relabel or name == "put_annotation":
+                label_requests.refuse_open(dict(state, photos=photos), ids, label_requests.identity(scoped))
+            if relabel and label is not None and project["task"] != "anomaly":
+                # The spelling the route will store (an existing label matched without regard to case).
+                label = store.clean_label(label)
+                names = set(state.get("labels", [])) | {
+                    row[0] for row in db.execute("SELECT DISTINCT label FROM photos WHERE label IS NOT NULL")}
+                if label not in names:
+                    # The same matching the route uses (store.find_label) on the catalogue's labels.
+                    key = store.label_key(label)
+                    label = store.distinct_labels([n for n in names if store.label_key(n) == key]).get(key) or label
+            if len(photos) == len(ids):
+                if relabel:
+                    label_requests.refuse_label(project, state, ids, label)
+                elif clears:
+                    label_requests.refuse_missed_to_good(
+                        project, state, photos, {ids[0]: dict(photos[ids[0]], boxes=[], reviewed=True)})
+    except ApiV2Error as exc:
+        page = MISSED_ON_PAGE if exc.code == "label_confirmation_required" else ""
+        raise HTTPException(exc.status, exc.message + page) from None
+    if len(photos) != len(ids):
+        raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
+    # The card must describe the photos as the assistant read them; a newer save by someone else wins.
+    if name == "bulk_move":
+        expected = dict(parsed.revisions or {})
+    elif name == "put_annotation" or relabel:
+        expected = {ids[0]: parsed.revision}
+    else:
+        expected = {}
+    if any(photos[pid].get("revision", 0) != expected.get(pid) for pid in expected if pid in photos) or (
+            name == "bulk_move" and set(ids) - expected.keys()):
+        raise RevisionError("revision_conflict")
+    changes, unchanged, moved = Counter(), 0, []
+    if name == "put_annotation":
+        stored = {box.get("id"): box for box in photos[ids[0]].get("boxes", []) if isinstance(box, dict)}
+        saved = {box.id: box.model_dump(exclude_none=True) for box in parsed.boxes}
+        for box in stored.keys() | saved.keys():
+            old, new = (stored.get(box) or {}).get("cls"), (saved.get(box) or {}).get("cls")
+            if old != new:
+                changes[(old, new)] += 1
+            elif _box_record(stored.get(box)) != _box_record(saved.get(box)):
+                # Same class, any other stored value (place, size, angle, head, or a later attribute): the card
+                # lists the whole record before → after (security review RV-9, S2-2).
+                moved.append({"cls": new, "before": _box_record(stored.get(box)),
+                              "after": _box_record(saved.get(box))})
+            else:
+                unchanged += 1
+    elif relabel:
+        for pid in ids:
+            old = photos[pid].get("label")
+            if old == label:
+                unchanged += 1
+            else:
+                changes[(old, label)] += 1
+    summary = dict(
+        task=project["task"], unit="box" if name == "put_annotation" else "photo", photoCount=len(ids),
+        changes=[{"from": old, "to": new, "count": count}
+                 for (old, new), count in sorted(changes.items(), key=lambda item: (item[0][0] or "", item[0][1] or ""))],
+        unchanged=unchanged,
+    )
+    if relabel and label and parsed.reason:
+        summary["reason"] = parsed.reason.strip()
+    if name == "put_annotation":
+        summary["boxCount"] = len(parsed.boxes)
+        summary["moved"] = sorted(moved, key=lambda row: (row["cls"] or "", json.dumps(row, sort_keys=True)))
+    return {"classChange": summary}
+
+
+def _box_record(box):
+    """Every stored value of one box, so a new attribute cannot change without appearing on the card.
+
+    Numbers are rounded to 0.1 pixel. The box id is the match key and is not itself a change.
+    """
+    if not isinstance(box, dict):
+        return {}
+    # The id matches the two sides. A class change is counted on its own line, so it is not repeated here.
+    return {key: _box_value(value) for key, value in sorted(box.items()) if key not in {"id", "cls"}}
+
+
+def _box_value(value):
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        return round(float(value), 1)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return {key: _box_value(item) for key, item in sorted(value.items())}
+    if isinstance(value, (list, tuple)):
+        return [_box_value(item) for item in value]
+    return value

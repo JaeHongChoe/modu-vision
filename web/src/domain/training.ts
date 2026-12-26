@@ -15,7 +15,30 @@ import type {
 } from '../api/training';
 import { isPatchModel, isExperimentalModel } from '../api/training';
 import { missCounts as MC, training as M } from '../messages';
+import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
+
+/**
+ * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나다
+ * (서버 scratch_recipe.steps_per_round와 같은 셈). 회차를 비우면 서버가 충분한 길이를 정한다.
+ */
+export function shortScratch(
+  options: AdvancedOptions,
+  scratch: NonNullable<CatalogueModel['fromNothing']>,
+  dataset?: Dataset,
+): { epochs: number; needed: number } | null {
+  const { epochs, splitRatios } = options;
+  const labelled =
+    dataset?.kind === 'classification'
+      ? dataset.labels.reduce((n, l) => n + (l.count ?? l.photoIds.length), 0)
+      : 0;
+  const photos =
+    splitRatios && labelled ? Math.round(labelled * (splitRatios[0] ?? 1)) : scratch.photos;
+  if (epochs == null || photos < 1) return null;
+  const perRound = Math.ceil(photos / Math.min(photos, options.batchSize ?? scratch.batchSize));
+  const needed = Math.ceil(scratch.minimumSteps / perRound);
+  return epochs < needed ? { epochs, needed } : null;
+}
 
 type SearchModel = Pick<CatalogueModel, 'model' | 'trainable' | 'ranges' | 'defaults'>;
 export interface SearchChoice {
@@ -54,6 +77,16 @@ export function nextSearchChoice(
     }
   }
   return { model: (models[0] ?? catalogue[0])?.model ?? '', inputSize: '' };
+}
+
+/** ‘직접 지정’을 열 때의 두 후보. 첫 후보는 이 프로젝트의 기본 모델이다. */
+export function firstSearchChoices(
+  catalogue: readonly SearchModel[],
+  preferred: string | undefined,
+): SearchChoice[] {
+  const start = catalogue.find((m) => m.model === preferred && m.trainable);
+  const first = start ? { model: start.model, inputSize: '' } : nextSearchChoice(catalogue, []);
+  return [first, nextSearchChoice(catalogue, [first])];
 }
 
 /** 검출처럼 일반 학습이 검증 성적만 저장할 때도 모델 비교와 보정 확인은 시험 사진을 쓴다. */
@@ -123,7 +156,7 @@ export function onlySelectedCandidate(job: Pick<SearchJob, 'selectedModelId' | '
   );
 }
 
-/** 현재의 정상 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
+/** 현재의 양품 이름표와 독립적으로 당시 실제로 기록한 지표를 따른다. */
 export function searchScores(
   rows: readonly Pick<CandidateValidation, 'failed' | 'missed' | 'wrong' | 'total'>[],
 ) {
@@ -154,7 +187,7 @@ export function secondsText(seconds: number): string {
   return s ? `${m}분 ${s}초` : `${m}분`;
 }
 
-/** 모델 기록이 동결 특징 분류기(이어 학습·위치 설명 없음)인가 */
+/** 모델 기록이 동결 특징 분류기(이어 학습 없음)인가 */
 export const isFastClassifier = (model: string | null | undefined): boolean =>
   typeof model === 'string' && model.startsWith('frozen_');
 
@@ -517,7 +550,8 @@ export const isKnownSetting = (key: string): boolean => key in M.settings;
 export function candidateSettings(options: AdvancedOptions): string {
   const changes: string[] = [];
   for (const [key, value] of Object.entries(options)) {
-    if (value == null || key === 'model') continue;
+    // 파일이 있는 모델은 원래 그 파일로 시작하므로, 끈 경우에만 표시한다.
+    if (value == null || key === 'model' || (key === 'pretrained' && value === true)) continue;
     if (key === 'synthesis') {
       changes.push(
         M.candidateSynthesis(isPatchModel(options.model) ? null : options.synthesis?.targetClass),
@@ -585,7 +619,10 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (m.correct != null && m.missed == null && m.wrong == null)
     parts.push(M.metricCorrect(m.correct));
   if (m.failed) parts.push(M.metricFailed(m.failed));
-  return parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head;
+  if (m.notRecomputed != null) parts.push(M.metricNotRecomputed(m.notRecomputed));
+  const errors =
+    m.misclassifiedDefects == null ? '' : `${classReview.count(m.misclassifiedDefects)} · `;
+  return errors + (parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head);
 }
 
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */

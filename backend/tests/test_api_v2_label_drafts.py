@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 
 from backend.api.v2 import label_drafts
 from backend.engine import similar_regions as engine
-from backend.tests.test_api_v2 import create, server, wait
+from backend.tests.test_api_v2 import create, server, state_of, wait
 
 PARTS = [(20, 30), (90, 34), (160, 28), (40, 110), (130, 118)]
 
@@ -200,6 +200,67 @@ def test_similar_drafts_bulk_accept_and_conflicts(server, no_sam):
     for d in left:
         api.post(base + "/label-drafts/decide", json=dict(items=[dict(photoId=first["id"], revision=2, reject=[d["id"]])]))
     assert api.get(base + "/photos/" + first["id"] + "/label-drafts").json()["drafts"] == []
+
+
+def test_accepted_draft_keeps_its_origin_until_a_person_changes_the_box(server, no_sam):
+    """Accept, undo, accept again, edit: what the store says about the box and how many accepted drafts it counts."""
+    app, api = server
+    pid = create(api, "초안 기록", "detection")
+    base = f"/api/v2/projects/{pid}"
+    for name in ("part", "other"):
+        api.post(base + "/labels", json={"name": name}).raise_for_status()
+    (photo,) = upload(api, pid, [part_photo(5)])
+    seed = dict(id="seed", cls="part", x=20, y=30, w=25, h=25)
+
+    def stored():
+        row = state_of(app, pid)["photos"][photo["id"]]
+        return {b["id"]: b.get("origin") for b in row["boxes"]}, row.get("labelDrafts", {}).get("accepted")
+
+    def view():
+        return next(p for p in api.get(base + "/photos").json()["items"] if p["id"] == photo["id"])
+
+    def put(boxes, reviewed=False):
+        # As the page sends them: an upright box says so, for the store keeps a rotation nobody mentions.
+        saved = api.put(base + f"/photos/{photo['id']}/annotation",
+                        json=dict(revision=view()["revision"], reviewed=reviewed,
+                                  boxes=[{"rotated": None, **box} for box in boxes]))
+        assert saved.status_code == 200, saved.text
+        return view()["boxes"]
+
+    put([seed])
+    drafts = api.post(base + "/label-drafts/similar",
+                      json=dict(photoId=photo["id"], boxId="seed", photoIds=[photo["id"]])).json()["photos"][0]["drafts"]
+    ids = [d["id"] for d in drafts[:2]]
+    api.post(base + "/label-drafts/decide",
+             json=dict(items=[dict(photoId=photo["id"], revision=1, accept=ids)])).raise_for_status()
+    accepted = view()["boxes"]
+    assert stored() == ({"seed": None, ids[0]: "draft", ids[1]: "draft"}, 2)
+    # Undo: the page stores the boxes from before the acceptance.
+    put([seed])
+    assert stored() == ({"seed": None}, 0)
+    # Again: the page stores the accepted boxes as it had them; confirming the photo changes no box.
+    put(accepted)
+    assert stored() == ({"seed": None, ids[0]: "draft", ids[1]: "draft"}, 2)
+    put(accepted, reviewed=True)
+    assert stored() == ({"seed": None, ids[0]: "draft", ids[1]: "draft"}, 2)
+    # Another box is moved: the drafts stay drafts.
+    put([dict(accepted[0], x=21), *accepted[1:]])
+    assert stored()[0] == {"seed": None, ids[0]: "draft", ids[1]: "draft"}
+    # Each change by a person ends it, and undoing the change brings it back. The acceptance is still counted.
+    for change in (dict(x=accepted[1]["x"] + 1), dict(w=accepted[1]["w"] - 1), dict(cls="other"),
+                   dict(rotated=dict(cx=accepted[1]["x"] + accepted[1]["w"] / 2, cy=accepted[1]["y"] + accepted[1]["h"] / 2,
+                                     width=accepted[1]["w"], height=accepted[1]["h"], angle=0))):
+        put([accepted[0], dict(accepted[1], **change), accepted[2]])
+        assert stored() == ({"seed": None, ids[0]: None, ids[1]: "draft"}, 2), change
+        put(accepted)
+        assert stored() == ({"seed": None, ids[0]: "draft", ids[1]: "draft"}, 2), change
+    # A renamed kind is no change of the box, and a deleted box is no longer an accepted one.
+    api.patch(base + "/labels/part", json={"name": "piece"}).raise_for_status()
+    renamed = view()["boxes"]
+    put(renamed)
+    assert stored() == ({"seed": None, ids[0]: "draft", ids[1]: "draft"}, 2)
+    put(renamed[:2])
+    assert stored() == ({"seed": None, ids[0]: "draft"}, 1)
 
 
 def test_segmentation_similar_from_area_and_box_conversion(server, no_sam):

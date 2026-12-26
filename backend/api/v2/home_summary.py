@@ -1,21 +1,22 @@
 """Home cards from catalog metadata and aggregate inspection results."""
 import json
 import sqlite3
+from itertools import islice
 from pathlib import Path
 import time
 from typing import Literal
 
 from .designation import PassCriterion, needs_pretrained_file
-from .paging import Limit, Offset, project_page
+from .paging import Limit, Offset, visible_projects
 from .response_models import ProjectTask, TrainingDeviceState
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, inspection, photo_pages, routes, store
-from .errors import ApiV2Error
-from . import operations_status
+from . import access, evaluation_jobs, inspection, model_binding, photo_pages, routes, store
+from .errors import ApiV2Error, NotKnownYet
+from . import operations_status, unstarted
 
 router = APIRouter()
 
@@ -61,6 +62,7 @@ class HomeProject(BaseModel):
     reviewCount: int
     needsReviewCount: int
     automaticPassHeld: bool | None = None
+    automaticPassUnknown: bool = False   # a job makes the evaluation that decides it
     automaticRejectHeld: bool | None = None
     passAuthority: Literal["verified", "manager_release", "unverified_pass"] | None = None
     passReason: str | None = None
@@ -69,6 +71,10 @@ class HomeProject(BaseModel):
     latestInputNotice: operations_status.InputStoppedNotice | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
+    waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
+    copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
+        None, description="for whoever manages the project: copies wait because the output folder they are for is not "
+                          "confirmed as the registered one")
 
 
 class StorageWarning(BaseModel):
@@ -81,6 +87,9 @@ class HomeSummary(BaseModel):
     items: list[HomeProject]
     trainingDevice: TrainingDeviceState | None = None
     storageWarning: StorageWarning | None = None
+    # The projects that are missing in ``items`` because they could not be started or read, and those with an inspection
+    # that cannot be read.
+    stoppedProjects: list[unstarted.StoppedProject] = []
 
 
 # The result screen says not to inspect with a spatial model whose validation photos were mostly not located.
@@ -96,38 +105,27 @@ def should_retrain(project, model_id, *, approval_missing=False):
     if project.get("task") not in ("detection", "segmentation") or not project.get("models_dir"):
         return False
     from backend.engine.training_recipes import recorded_pretrained_status
+    from . import missed_evidence, stored_results
     from .localization_gate import segmentation_counts, sufficient_localization, validation_recall
 
-    def saved(name):
-        path = Path(project["models_dir"]) / model_id / name
-        if not path.is_file() or path.is_symlink():
-            return None
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-
-    status = recorded_pretrained_status(saved("model_meta.json") or {}) or {}
+    status = recorded_pretrained_status(missed_evidence.or_unknown(
+        project, model_id, lambda: stored_results.described(project, model_id, "model_meta.json"), {})) or {}
     if status.get("used") is not False and approval_missing:
         return True
     if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
         return True
-    if project["task"] == "detection":
-        result = saved("detection_evaluation.json")
-        counts = (result or {}).get("perClass")
-    else:
-        # The engine saves the photo rows as a list; the result screen reads the same rows.
-        rows = saved("segmentation-results.json")
-        result = {"photos": rows} if isinstance(rows, list) and rows else None
-        counts = None
-    try:
-        if project["task"] == "segmentation" and result:
-            counts = segmentation_counts(rows)
-        if not isinstance(counts, dict) or not counts:
-            return False
-        recall = validation_recall(project["task"], result, counts)
-    except (KeyError, TypeError, AttributeError):
+    detection = project["task"] == "detection"
+    # A damaged result says neither yes nor no. The list of models names it.
+    result = missed_evidence.or_unknown(project, model_id, lambda: stored_results.file(
+        project, model_id, "detection_evaluation.json" if detection else "segmentation-results.json"))
+    if not result:
         return False
+    if not detection:
+        result = {"photos": result}  # The engine saves the photo rows as a list; the result screen reads the same rows.
+    counts = result.get("perClass") if detection else segmentation_counts(result["photos"])
+    if not counts:
+        return False
+    recall = validation_recall(project["task"], result, counts)
     if recall is None:
         return True
     located = recall["object"]
@@ -140,7 +138,9 @@ def should_retrain(project, model_id, *, approval_missing=False):
 def review_queue(runs):
     """Prefer real inspection work while preserving newest-first order within each group."""
     pending = [run for run in runs if run["reviewCount"]]
-    first = next((run for run in pending if not run.get("trial")), next(iter(pending), None))
+    # An inspection with a first decision left goes before one that only waits for second persons.
+    first = next(iter(sorted(pending, key=lambda run: (not run.get("firstDecisions", run["reviewCount"]),
+                                                       bool(run.get("trial"))))), None)
     return first, sum(run["reviewCount"] for run in pending if run.get("trial"))
 
 
@@ -152,6 +152,10 @@ def _ready_for_training(task, counts):
     if task in ("anomaly", "detection", "segmentation"):
         return counts.get("ready", False)
     return counts["total"] > counts.get("unlabeled", counts["total"])
+
+
+class _UnknownInspection(Exception):
+    """The fault is already logged with its inspection number."""
 
 
 def summarize(project, actor=None):
@@ -168,20 +172,33 @@ def summarize(project, actor=None):
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
     required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    runs, names = [], {}
+    from . import carried
+
+    runs, names, passes = [], {}, carried.held_passes(project, state)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
-                or root.is_symlink() or not (root / "run.sqlite").is_file()):
+                or root.is_symlink() or not store.run_file(root)):
             continue
         try:
-            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names)
+            run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
+                                    check_state=state, held_passes=passes, reader=(actor or {}).get("username", "process-token"))
+            # ``reviewCount`` is the photos that are a re-check now, for every reader and like every other page. The part
+            # of it that only waits for a second person, or for the author of a reject who is somebody else, decides here
+            # which inspection is opened first and is not told.
+            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0) - run.pop("othersRejectCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
+            unstarted.summary_read(project, root.name)
         except inspection.UnlinkedInspection:
             continue
-        except sqlite3.OperationalError:
-            if (root / "run.sqlite").is_file():
-                raise
+        except ApiV2Error:
+            raise
+        except Exception as exc:
+            if store.run_file(root):
+                if unstarted.passing(exc):
+                    raise
+                if not unstarted.inspection_unreadable(project, root.name, exc):
+                    raise _UnknownInspection from exc
     runs.sort(key=lambda run: (run["createdAt"] or "", run["id"]), reverse=True)
     latest = next(iter(runs), None)
     review_run, trials = review_queue(runs)
@@ -203,12 +220,19 @@ def summarize(project, actor=None):
     else:
         stage, action = "model", "train_model"
     reject_held = held = notice = config = authority = pass_reason = criterion = None
+    unknown = False
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
         policy_state = dict(state, photos={}, labels=sorted(
             set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold
         ))
-        facts = inspection.run_policy(project, designated, policy_state) or {}
-        held = facts.get("automaticPassSuspended")
+        with evaluation_jobs.only_looking():
+            try:
+                facts = inspection.run_policy(project, designated, policy_state)
+            except NotKnownYet as pending:
+                facts, unknown = None, not pending.failed
+        # Without a policy an inspection leaves every pass to a person, so the page says "held".
+        held = None if unknown else True if facts is None else facts.get("automaticPassSuspended")
+        facts = facts or {}
         reject_held = facts.get("automaticRejectHeld")
         criterion = facts.get("passCriterion") or {}
         pass_reason = criterion.get("reason") if held is False else None
@@ -231,6 +255,10 @@ def summarize(project, actor=None):
             project, designated, policy_state
         ) == "sorting":
             held = reject_held = criterion = authority = pass_reason = None
+            unknown = False
+        if (unknown or held is not None) and model_binding.changed_at(state):
+            # every photo waits until it is designated again
+            held, unknown, authority, pass_reason = True, False, None, None
     if notice and not notice.get("lineDecisionId"):
         run_id = notice.get("runId") or (notice.get("decisionId") or "").partition("-")[0]
         if state.get("archivedInspections", {}).get(run_id, {}).get("deletedAt"):
@@ -245,7 +273,13 @@ def summarize(project, actor=None):
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
-    return dict(trialReviewCount=trials, automaticPassHeld=held, automaticRejectHeld=reject_held,
+    hold = None
+    if access.role(state, actor) in ("admin", "manager"):
+        from . import live_copies
+        why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
+        hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
+    return dict(copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
+                trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
@@ -255,11 +289,34 @@ def summarize(project, actor=None):
 @router.get("/home", openapi_extra=policy("read"))
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
-    items = []
-    for project in project_page(request, offset, limit):
-        item = summarize(project, actor)
+    items, seen = [], []
+    from . import carried
+    from .carried import CHECK_RUNNING
+    # A project whose start raised is left out before the page is cut: a page with fewer items than its limit is the last
+    # one for whoever reads them all. ``unstarted.listed`` names it.
+    started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"]))
+    for project in islice(started, offset, None):
+        try:
+            # Counts, passes and the next review are not answered from a project whose inspections are still
+            # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.
+            if not carried.ready(project) and access.role(store.metadata(project)[0], actor):
+                carried.require_ready(project, named=True)
+            item = summarize(project, actor)
+        except Exception as exc:
+            if getattr(exc, "code", None) == CHECK_RUNNING:
+                raise
+            # Whatever it is, it keeps the page from nobody: the project is named, and the next one takes its place on the
+            # page. The log has the cause, and the loop finds out whether the project stands (``unstarted.look_at_ledger``).
+            if not isinstance(exc, _UnknownInspection):
+                unstarted.say(store.v2_dir(project), "The first page goes on without a project", exc)
+            unstarted.leave_out(request, project)
+            continue
+        unstarted.works(store.v2_dir(project), "The first page goes on without a project")
+        seen.append(project)
         if item is not None:
             items.append(item)
+        if len(seen) == limit:
+            break
     from . import training_device
     from .lifecycle import DISK_MESSAGE, capacity
 
@@ -270,4 +327,5 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     )):
         warning = dict(message=DISK_MESSAGE, freeBytes=free, minimumFreeBytes=minimum)
     # The device is shown on the home screen only when training cannot start because of it.
-    return {"items": items, "trainingDevice": training_device.problem(request), "storageWarning": warning}
+    return {"items": items, "trainingDevice": training_device.problem(request), "storageWarning": warning,
+            "stoppedProjects": unstarted.listed(request, seen)}

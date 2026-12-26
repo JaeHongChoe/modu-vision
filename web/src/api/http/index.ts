@@ -1,7 +1,13 @@
 import { classificationReadinessByCount } from '../../domain/checks';
 import { photoWork as W } from '../../messages.photowork';
-import type { EvaluationCharts, OperationsStatus, RoutingForecast } from '../generated';
+import type {
+  EvaluationCharts,
+  OperationsStatus,
+  PassCopyIssues,
+  RoutingForecast,
+} from '../generated';
 import { createHttpCalibration } from '../calibration';
+import { createHttpEvaluationSheets } from '../evaluationSheets';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import type {
   FieldSettings,
@@ -11,16 +17,21 @@ import type {
 } from '../generated';
 import { fieldService } from '../field';
 import { trendsService } from '../trends';
+import { lineResponseService } from '../lineResponse';
+import { lineOriginalsService } from '../lineOriginals';
 import { accelerationService } from '../acceleration';
 import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
 import { projectAccessHttp } from '../projectAccess';
 import { labelQualityHttp } from '../labelQuality';
+import { labelRequestsHttp } from '../labelRequests';
+import { labelUndoHttp } from '../labelUndo';
 import {
   ApiError,
   type Api,
   type Dataset,
   type DeletedModelSummary,
+  type Explanation,
   type FailedFile,
   type ImportInput,
   type Photo,
@@ -39,11 +50,13 @@ import type {
   InspectionFolders,
   InspectionRow,
   InspectionRowPage,
+  UnjudgedPhotos,
   InspectionRowQuery,
   InspectionRun,
   InspectionSource,
 } from '../inspection';
 import type {
+  AutomaticEstimate,
   CandidateEstimate,
   ModelComparison,
   ModelDescription,
@@ -59,10 +72,16 @@ import type {
   SegmentationReadiness,
   SegmentationResults,
 } from '../segmentation';
+import { heldReason } from '../../domain/heldReason';
 import { readPackage } from '../../domain/zip';
 import { SAMPLE_PROJECT_NAME } from '../../messages.home';
 import { evidence } from '../../messages.evidence';
-import { createHttpEvaluations, inputChangesFromServer, settleEvaluation } from './evaluationHttp';
+import {
+  createHttpEvaluations,
+  inputChangesFromServer,
+  settledResults,
+  settleEvaluation,
+} from './evaluationHttp';
 import {
   maskInfo,
   segmentationDataset,
@@ -75,7 +94,7 @@ import { newIdempotencyKey } from '../../domain/idempotency';
 import { duplicateSelection, labelKey } from '../../domain/dataset';
 import { anomalyFolderLabel, anomalyFolderRoles } from '../../domain/importRoles';
 import { fileAtBytes, originalNames, photosIn, pinPath, planUpload } from '../../domain/uploadPlan';
-import { sameInspectionChoice } from '../inspection';
+import { sameInspectionChoice, shownFor } from '../inspection';
 import {
   anomaly as A,
   common,
@@ -92,7 +111,7 @@ import {
   detectionJudgment,
   detectionResults,
 } from './detectionMapping';
-import { Http, SkippedUpload, type ClientOptions } from './client';
+import { filenameOf, Http, SkippedUpload, type ClientOptions } from './client';
 import { predictUpload } from './predictUpload';
 import { createHttpPrelabel } from './prelabelHttp';
 import { createHttpOrganize } from './organizeHttp';
@@ -164,6 +183,28 @@ async function labelCall<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * 연속 확정으로 연결이 다 차면 표시용 사진이 저장 뒤에서 기다립니다.
+ * 같은 서버의 연결 6개 중 2개를 사진과 목록에 쓸 수 있도록 확정은 최대 4개씩 보냅니다.
+ * 빈 자리가 나면 먼저 누른 사진부터 보냅니다.
+ * 본문, 로그인 확인과 요청 머리글은 대기하기 전에 Http에서 만듭니다.
+ */
+function decisionTransport(send: typeof fetch = (...args) => fetch(...args)): typeof fetch {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return async (...args) => {
+    if (active < 4) active++;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await send(...args);
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
 const RETRIES = 2;
 
 const notReady = (what: string) => new ApiError('not-available', common.notAvailable(what));
@@ -174,6 +215,7 @@ const notReady = (what: string) => new ApiError('not-available', common.notAvail
  */
 export function createHttpApi(options: HttpApiOptions = {}): Api {
   const http = new Http(options);
+  const decisions = new Http({ ...options, fetch: decisionTransport(options.fetch) });
   const pollMs = options.pollMs ?? 1000;
   const marked = new Map<string, Set<Step>>();
   const progress = new Map<string, { epoch: number; epochs: number }>(); // 작업 id → 마지막으로 안 진행
@@ -182,13 +224,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   /* ---------- 서버 읽기 ---------- */
   const fetchPhotoPage = (projectId: string, cursor: string | null, limit = PAGE) =>
     http.get<ServerPhotoPage>(
-      `/projects/${projectId}/photos?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+      `/projects/${projectId}/photos?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}&order=name`,
     );
 
   const photoUrl = (p: ServerPhoto): string => p.thumbnailUrl;
 
   /**
-   * 프로젝트를 읽을 때 받은 ETag. 판정 기준·정상 이름표를 저장할 때 If-Match로 보내므로, 읽은 뒤 다른 곳에서
+   * 프로젝트를 읽을 때 받은 ETag. 판정 기준·양품 이름표를 저장할 때 If-Match로 보내므로, 읽은 뒤 다른 곳에서
    * 바뀌었다면 서버가 409 policy_changed로 거절한다 (오래된 화면이 새 기준을 덮어쓰지 않는다).
    */
   const etags = new Map<string, string>();
@@ -211,7 +253,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   async function patchSettings(
     id: string,
     settings:
-      | { normalLabel: string | null }
+      | { normalLabel: string | null; unsettledMisses?: number }
       | { directionEnabled: boolean }
       | { reviewThreshold: number | null }
       | Omit<PassTargetsChange, 'expectedRevision'>,
@@ -220,7 +262,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     const { data, headers } = await http.patchWithHeaders<ServerProject>(
       `/projects/${id}`,
       settings,
-      expectedRevision ? { 'If-Match': expectedRevision } : ifMatch(id),
+      expectedRevision
+        ? { 'If-Match': expectedRevision }
+        : 'normalLabel' in settings
+          ? {}
+          : ifMatch(id),
     );
     const tag = headers.get('etag');
     if (tag) etags.set(id, tag);
@@ -294,6 +340,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         p.validationPolicy,
         p.activeModelId ?? p.latestModelId,
       );
+    if (p.automaticPassState) out.passState = p.automaticPassState;
     if (p.task === 'anomaly' && p.validationPolicy && 'reason' in p.validationPolicy)
       out.anomalyPolicy = {
         ...(typeof p.validationPolicy.releaseRevision === 'string'
@@ -314,8 +361,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     return out;
   };
 
-  const fetchCounts = (projectId: string) =>
-    http.get<ServerCountsOnly>(`/projects/${projectId}/photos/counts`);
+  /** 이름표와 사진 수, 그리고 서버가 그것을 센 때의 설정 번호 */
+  const fetchCounts = async (projectId: string) => {
+    const { data, headers } = await http.getWithHeaders<ServerCountsOnly>(
+      `/projects/${projectId}/photos/counts`,
+    );
+    return { ...data, settingsRevision: headers.get('x-mv-settings-revision') };
+  };
 
   /** 조건에 맞는 사진을 want장까지 쪽을 이어 받는다. */
   async function fetchFiltered(projectId: string, query: string, want: number) {
@@ -324,7 +376,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     do {
       const limit = Math.max(1, Math.min(PAGE, want - items.length));
       const page: ServerPhotoPage = await http.get<ServerPhotoPage>(
-        `/projects/${projectId}/photos?${query}&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        `/projects/${projectId}/photos?${query}&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}&order=name`,
       );
       items.push(...page.items);
       cursor = page.nextCursor;
@@ -352,7 +404,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     all = false,
     target?: string,
   ): Promise<{ dataset: Dataset }> {
-    const { counts, duplicateCount, inputIssues } = await fetchCounts(projectId);
+    const { counts, duplicateCount, inputIssues, settingsRevision } = await fetchCounts(projectId);
     const loaded = (dataset: Dataset) => ({
       dataset: inputIssues ? { ...dataset, inputIssues } : dataset,
     });
@@ -439,7 +491,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           : fetchFiltered(projectId, b.query, Math.min(b.total, depthOf(projectId, b.key))),
       ),
     );
-    return loaded(datasetFromServer(await linked(pages.flat()), counts, photoUrl, duplicateCount));
+    return loaded({
+      ...datasetFromServer(await linked(pages.flat()), counts, photoUrl, duplicateCount),
+      settingsRevision,
+    });
   }
 
   function requireProject(id: string): void {
@@ -531,6 +586,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   const api: Api = {
     projectAccess: projectAccessHttp(http),
     labelQuality: labelQualityHttp(http),
+    labelRequests: labelRequestsHttp(http),
+    labelUndo: labelUndoHttp(http),
     capabilities: {
       teamSettings: import.meta.env.VITE_TEAM_AUTH === '1',
       readFiles: true,
@@ -550,25 +607,38 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       normalLabel: true,
     },
 
-    async listProjects() {
-      const { items } = await http.collection<{ items: ServerProject[] }>('/projects', 500);
-      return items
-        .filter(
-          (p) =>
-            p.task === 'classification' ||
-            p.task === 'detection' ||
-            p.task === 'anomaly' ||
-            p.task === 'segmentation' ||
-            p.task === 'text_reading' ||
-            p.task === 'image_enhancement',
-        )
-        .map((p) =>
-          summaryFromServer(
-            p,
-            taskOf(p),
-            p.coverUrl ? { id: `${p.id}-cover`, file: M.coverFile, url: p.coverUrl } : null,
-          ),
-        );
+    async listProjects(preview) {
+      const projects = [];
+      let first = true;
+      for await (const { items } of http.pages<{ items: ServerProject[] }>(
+        '/projects',
+        (page) => page.items.length,
+        500,
+        preview?.signal,
+        preview ? 5 : 100,
+      )) {
+        const rows = items
+          .filter(
+            (p) =>
+              p.task === 'classification' ||
+              p.task === 'detection' ||
+              p.task === 'anomaly' ||
+              p.task === 'segmentation' ||
+              p.task === 'text_reading' ||
+              p.task === 'image_enhancement',
+          )
+          .map((p) =>
+            summaryFromServer(
+              p,
+              taskOf(p),
+              p.coverUrl ? { id: `${p.id}-cover`, file: M.coverFile, url: p.coverUrl } : null,
+            ),
+          );
+        if (first && items.length >= 5) preview?.first(rows.slice(0, 5));
+        projects.push(...rows);
+        first = false;
+      }
+      return projects;
     },
 
     async getSampleInfo() {
@@ -580,6 +650,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           unavailableTasks: {
             text_reading: common.serverUnreachable,
             image_enhancement: common.serverUnreachable,
+            anomaly: common.serverUnreachable,
           },
         }));
       // 사진 수는 서버가 알려 준 묶음의 실제 장수. 이전 서버는 주지 않아 묶음의 기본 24장으로 말한다.
@@ -592,6 +663,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         unavailableTasks: {
           reading: caps.unavailableTasks?.text_reading,
           enhancement: caps.unavailableTasks?.image_enhancement,
+          anomaly: caps.unavailableTasks?.anomaly,
         },
       };
     },
@@ -625,6 +697,16 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return toProject(await freshProject(id));
     },
 
+    async projectFound(id) {
+      try {
+        await http.get<ServerProject>(`/projects/${id}`);
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'not_found') return false;
+        throw e;
+      }
+    },
+
     async renameProject(id, name) {
       requireProject(id);
       const p = await projectCall(() =>
@@ -640,9 +722,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
 
-    async setNormalLabel(id, label) {
+    async setNormalLabel(id, label, revision, unsettledMisses) {
       requireProject(id);
-      const p = await projectCall(() => patchSettings(id, { normalLabel: label }));
+      // 뒤에서 새로 읽은 번호로 대신 보내지 않는다. 사람이 본 이름표의 번호가 없으면 서버가 거절한다.
+      const p = await projectCall(() =>
+        patchSettings(id, { normalLabel: label, unsettledMisses }, revision ?? undefined),
+      );
       return toProject(p);
     },
 
@@ -729,6 +814,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       let done = 0;
       let bytesDone = 0;
       let added = 0;
+      let recordedDefects = 0;
       let lastError: ApiError | null = null;
       let failCode = 'import-failed';
       const receivedPaths: string[] = [];
@@ -842,6 +928,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         }
         if (job && job.state === 'done') {
           added += job.import?.added ?? 0;
+          recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
@@ -912,6 +999,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         skipped: skippedAll.length,
         skippedLines: skippedLines(skippedAll),
         ...(plan.loneFolder ? { loneFolder: plan.loneFolder } : {}),
+        ...(recordedDefects ? { recordedDefects } : {}),
         failed,
         cancelled,
         ...(interrupted ? { interrupted, receivedPaths, retryOriginal } : {}),
@@ -924,7 +1012,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       onProgress?.(0, photoIds.length);
       if (photoIds.length > 0)
         await projectCall(() =>
-          http.post(`/projects/${projectId}/photos/move`, { ids: photoIds, label, revisions }),
+          http.post(`/projects/${projectId}/photos/move`, {
+            ids: photoIds,
+            label,
+            revisions,
+          }),
         );
       onProgress?.(photoIds.length, photoIds.length);
       return (await loadDataset(projectId)).dataset;
@@ -1026,7 +1118,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               id: b.id,
               cls: b.cls,
               // 회전 박스는 픽셀 좌표와 그 외접 사각형(서버가 1e-3 안에서 같아야 받는다)을 보낸다.
-              ...(b.rotated ? { rotated: b.rotated, ...envelope(b.rotated) } : toPixels(b, size)),
+              // 축 정렬 박스는 null로 알린다: 빼고 보내면 서버는 외접 사각형이 같은 회전을 그대로 둔다.
+              ...(b.rotated
+                ? { rotated: b.rotated, ...envelope(b.rotated) }
+                : { rotated: null, ...toPixels(b, size) }),
             })),
           }),
         },
@@ -1095,7 +1190,20 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               estimateRuns: estimate.basis.samples.length,
             }
           : { estimatedMinutes: null };
-      const known = estimate?.labelChecks ? { ...time, labelChecks: estimate.labelChecks } : time;
+      const checks = {
+        ...(estimate?.conflictingDuplicates
+          ? { conflictingDuplicates: estimate.conflictingDuplicates }
+          : {}),
+        ...(estimate?.designationBlocker
+          ? { designationBlocker: estimate.designationBlocker }
+          : {}),
+        ...(estimate?.fromNothing ? { fromNothing: estimate.fromNothing } : {}),
+        ...(estimate?.singleReason ? { singleReason: estimate.singleReason } : {}),
+        ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
+      };
+      const known = estimate?.labelChecks
+        ? { ...time, ...checks, labelChecks: estimate.labelChecks }
+        : { ...time, ...checks };
       if ('boxesPerClass' in counts) {
         return {
           ...(estimate?.initializationWarning
@@ -1169,6 +1277,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(options.advanced && Object.keys(options.advanced).length > 0
           ? { advanced: options.advanced }
           : {}),
+        ...(options.confirmations?.length ? { confirmations: options.confirmations } : {}),
       });
       return mapJob(raw);
     },
@@ -1228,6 +1337,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         { advanced },
       );
     },
+    estimateAutomatic(projectId, runs) {
+      return http.post<AutomaticEstimate>(
+        `/projects/${projectId}/training/estimate?automaticRuns=${runs}`,
+        {},
+      );
+    },
     describeModel(projectId, modelId, description) {
       return projectCall(() =>
         http.patch<ModelDescription>(
@@ -1266,6 +1381,18 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async retryOperationalAlert(projectId, deliveryId) {
       await http.post(`/projects/${projectId}/operations-status/alerts/${deliveryId}/retry`);
     },
+    async acknowledgePassCopies(projectId, input) {
+      await http.post(`/projects/${projectId}/operations-status/pass-copies/acknowledge`, input);
+    },
+    listPassCopies: (projectId, offset) =>
+      http.get<PassCopyIssues | null>(
+        `/projects/${projectId}/operations-status/pass-copies?offset=${offset}`,
+      ),
+    async acknowledgeUpgradeNotices(projectId, items) {
+      await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`, {
+        items,
+      });
+    },
     async changePassCriterion(projectId, input, approvalRevision) {
       await http.json(`/projects/${projectId}/operations-status/pass-criterion`, {
         method: 'PUT',
@@ -1287,7 +1414,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
           body: JSON.stringify(
             input.automatic
-              ? { candidateBudget: input.maxRuns, speed: input.maxRuns === 4 ? 'precise' : 'fast' }
+              ? {
+                  candidateBudget: input.maxRuns,
+                  speed: input.maxRuns === 4 ? 'precise' : 'fast',
+                  ...(input.confirmations?.length ? { confirmations: input.confirmations } : {}),
+                }
               : input,
           ),
         }),
@@ -1343,25 +1474,47 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async getResults(projectId) {
+    async getResults(projectId, onWait) {
       const { modelId, trial, task, canExport } = await latestModel(projectId);
       const selection = { modelId, trial };
       const path = `/projects/${projectId}/models/${modelId}/results`;
       // 실험용 패치 모델의 결과는 어느 작업에서나 같은 경로에서 다른 모양으로 온다 (family: 'patch').
-      const raw = await http.get<unknown>(
+      const raw = await settledResults<unknown>(
+        http,
+        projectId,
         task === 'classification' ? `${path}?includeCurrentLabels=true` : path,
+        pollMs,
+        onWait,
       );
       // 선택을 확인한 직후 다른 화면에서 지운 경우, 삭제 당시 요약을 현재 판정으로 넘기지 않는다.
       if ((raw as { deletedAt?: string }).deletedAt)
         throw new ApiError('model_deleted', friendlyMessage('model_deleted', ''));
       // 평가를 읽는 사이 운영 지정이나 최신 후보가 바뀌었는지 목록 전체를 기다리지 않고 확인합니다.
       await latestModel(projectId, selection, R.modelChanged);
-      const { evaluationFacts, inputFormatBlocked, modelDisplayName } = raw as Pick<
+      const {
+        evaluationFacts,
+        inputFormatBlocked,
+        modelDisplayName,
+        regionLostInTraining,
+        designatedUncompared,
+        unreadResults,
+      } = raw as Pick<
         Results,
-        'evaluationFacts' | 'inputFormatBlocked' | 'modelDisplayName'
+        | 'evaluationFacts'
+        | 'inputFormatBlocked'
+        | 'modelDisplayName'
+        | 'regionLostInTraining'
+        | 'designatedUncompared'
+        | 'unreadResults'
       >;
+      const said = {
+        ...(regionLostInTraining ? { regionLostInTraining } : {}),
+        ...(designatedUncompared ? { designatedUncompared } : {}),
+      };
       const empty = {
+        ...said,
         selection,
+        ...(unreadResults && { unreadResults }),
         score: null,
         headline: { before: '', highlight: '', after: '' },
         facts: [],
@@ -1397,6 +1550,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           (raw as { operatingEvidence?: unknown }).operatingEvidence,
         );
         return {
+          ...said,
           selection,
           ...detectionResults(ev, dataset, passEvidence?.reason, (m) => ({
             id: m.photoId,
@@ -1411,6 +1565,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           })),
           evaluationFacts:
             ev.countsComplete === false || (ev.truncatedPhotos ?? 0) > 0 ? null : evaluationFacts,
+          ...(unreadResults && { unreadResults }),
           passEvidence,
         };
       }
@@ -1475,8 +1630,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       }
       return {
         ...resultsFromServer(raw as ServerEvaluation, photoUrl, {}, canExport),
+        ...said,
         selection,
         evaluationFacts,
+        ...(unreadResults && { unreadResults }),
       };
     },
 
@@ -1556,7 +1713,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           ...measurement,
           verdict: A.verdict[j.verdict],
           tone: j.verdict === 'OK' ? 'ok' : j.verdict === 'NG' ? 'bad' : 'recheck',
-          reason: j.reason ? (P.reasons[j.reason] ?? '') : '',
+          reason: j.reason ? (P.reasons[j.reason] ?? heldReason(j.reason)) : '',
         };
       if ('overlayUrl' in j)
         return {
@@ -1608,15 +1765,25 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async getInspectionFolders(projectId): Promise<InspectionFolders> {
       const outputNames: Record<string, string> = Object.create(null);
-      const folders: InspectionFolders = { input: [], output: [], outputNames };
+      const inputs: NonNullable<InspectionFolders['inputs']> = [];
+      const outputHolds: NonNullable<InspectionFolders['outputHolds']> = Object.create(null);
+      const folders: InspectionFolders = {
+        input: [],
+        inputs,
+        output: [],
+        outputNames,
+        outputHolds,
+      };
       const count = (page: InspectionFolders) => new Set([...page.input, ...page.output]).size;
       for await (const page of http.pages<InspectionFolders>(
         `/projects/${projectId}/inspection-folders`,
         count,
       )) {
         folders.input.push(...page.input);
+        inputs.push(...(page.inputs ?? []));
         folders.output.push(...page.output);
         Object.assign(outputNames, page.outputNames);
+        Object.assign(outputHolds, page.outputHolds);
       }
       return folders;
     },
@@ -1674,7 +1841,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       );
     },
     decideInspection(projectId, runId, rowId, decision, guard): Promise<InspectionRow> {
-      return http.post<InspectionRow>(
+      // 사진 번호(주소)와 화면이 보인 기록 번호(revision)를 함께 보낸다: 그사이 사진의 판정 기록이 바뀌었으면
+      // 서버가 409(revision_conflict)로 거절하고, 다른 사진에 적용되지 않는다.
+      // 사진이 보인 시간(visibleMs)은 서버가 그 확정과 같은 기록에 남기고, 0.4초 미만의 합격은 거절한다.
+      // 길게 적어도 서버가 사진을 보낸 기록을 대신하지 않는다.
+      return decisions.post<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/decision`,
         {
           decision,
@@ -1682,6 +1853,25 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           policyRevision: guard.policyRevision,
           closureReason: guard.closureReason,
           override: guard.override,
+          visibleMs: shownFor(guard.visibleMs),
+        },
+      );
+    },
+    closeInspectionRecord(projectId, runId, rowId, note): Promise<InspectionRow> {
+      return decisions.post<InspectionRow>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/handled`,
+        { note },
+      );
+    },
+    settleInspection(projectId, runId, rowId, decision, reason, guard): Promise<InspectionRow> {
+      return http.post<InspectionRow>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/settlement`,
+        {
+          decision,
+          reason,
+          revision: guard.revision,
+          policyRevision: guard.policyRevision,
+          visibleMs: shownFor(guard.visibleMs),
         },
       );
     },
@@ -1690,6 +1880,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         revision: String(guard.revision),
         policyRevision: guard.policyRevision,
       });
+      if (guard.records) query.set('records', guard.records);
       return http.delete<InspectionRow>(
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/decision?${query}`,
       );
@@ -1722,7 +1913,18 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     },
     inspectionCsvUrl(projectId, runId) {
       return http.url(
-        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/results.csv?timeZone=${encodeURIComponent(http.timeZone)}`,
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/results.csv`,
+      );
+    },
+    async downloadInspectionCsv(projectId, runId) {
+      const { blob, headers } = await http.blobWithHeaders(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/results.csv`,
+      );
+      return { blob, filename: filenameOf(headers, `${runId}.csv`) };
+    },
+    listUnjudgedPhotos(projectId, runId, after = 0): Promise<UnjudgedPhotos> {
+      return http.get<UnjudgedPhotos>(
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/unjudged?after=${after}`,
       );
     },
     copyInspection(projectId, runId, folder): Promise<InspectionCopy> {
@@ -1754,6 +1956,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         `/projects/${encodeURIComponent(projectId)}/models/${encodeURIComponent(modelId)}/evaluation-charts`,
       );
     },
+    explanation: (url) => http.get<Explanation>(url.replace(/^\/api\/v2(?=\/)/, '')),
     routingForecast: (projectId, modelId) =>
       http.get<RoutingForecast>(
         `/projects/${encodeURIComponent(projectId)}/models/${encodeURIComponent(modelId)}/routing-forecast`,
@@ -1766,8 +1969,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     organize: createHttpOrganize(http),
     field: fieldService(http, pollMs),
     trends: trendsService(http),
+    lineResponse: lineResponseService(http),
+    lineOriginals: lineOriginalsService(http),
     acceleration: accelerationService(http),
     calibration: createHttpCalibration(http),
+    evaluationSheets: createHttpEvaluationSheets(http),
     site: createHttpSite(http, async (id, expected) => (await latestModel(id, expected)).modelId),
     trainingInsight: createHttpTrainingInsight(http),
   };

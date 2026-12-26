@@ -68,6 +68,18 @@ describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
       });
     });
   }
+  it('양품 지정이 끝나면 지정할 수 있는 역할에만 답하는 곳을 안내한다', () => {
+    const p = { ...row, normalLabelRequired: true };
+    for (const role of [undefined, 'manager', 'admin', 'team', 'labeller', 'inspector', 'viewer']) {
+      const item = { ...p, access: role ? simulatedAccess(role) : undefined };
+      expect(nextStep(item, next('start_inspection'))).toEqual(
+        !role || role === 'manager' || role === 'admin'
+          ? { text: '다음: 양품 이름표 확인', path: '/p/p/data#normal-label' }
+          : { text: '다음: 결과 확인', path: '/p/p/result' },
+      );
+      expect(nextStep(item, next('review_inspection')).path).toBe('/p/p/operate/inspect/1');
+    }
+  });
   it('사진 복원에는 지원하지 않는 운영 검사 대신 복원 결과를 안내한다', () => {
     expect(nextStep({ ...row, task: 'enhancement' }, next('start_inspection'))).toEqual({
       text: '다음: 결과 확인',

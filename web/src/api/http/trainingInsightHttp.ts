@@ -1,4 +1,9 @@
-import type { ModelTimingStatus, TrainingCurves, TrainingInsightApi } from '../trainingInsight';
+import type {
+  MeasuredTimes,
+  ModelTimingStatus,
+  TrainingCurves,
+  TrainingInsightApi,
+} from '../trainingInsight';
 import type { Http } from './client';
 import { splitJobId } from './mapping';
 
@@ -18,5 +23,11 @@ export function createHttpTrainingInsight(http: Http): TrainingInsightApi {
     getModelTiming: (p, m) => http.get<ModelTimingStatus>(`${base(p)}/models/${enc(m)}/timing`),
     measureModelTiming: (p, m) =>
       http.post<ModelTimingStatus>(`${base(p)}/models/${enc(m)}/timing`),
+    getMeasuredTimes: async (p) =>
+      (
+        await http.get<{ measuredTimes?: MeasuredTimes | null }>(
+          `${base(p)}/training/estimate?measuredTimes=true`,
+        )
+      ).measuredTimes ?? {},
   };
 }

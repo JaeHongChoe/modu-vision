@@ -60,6 +60,19 @@ def state_file(project: dict) -> Path:
     return v2_dir(project) / "state.json"
 
 
+def file_there(path):
+    """Is this file of an inspection there, as a file? False as well for one in a folder nobody may enter, where
+    ``Path.is_file`` raises: one inspection that does not open keeps no list from anybody. (Whether it is a link:
+    ``os.path.islink``, which answers in the same way.)"""
+    return os.path.isfile(path)
+
+
+def run_file(root):
+    """The same of the inspection's own file. One that is there and does not open is found by the follow-up loop
+    (``unstarted.inspections_again``) or by whoever asks ``unstarted.does_not_open``."""
+    return file_there(root / "run.sqlite")
+
+
 def is_v2_project(project_dir: Path) -> bool:
     return (Path(project_dir) / "v2" / "state.json").is_file()
 
@@ -87,11 +100,22 @@ def read_legacy(project: dict) -> dict:
     return data
 
 
+def preview_state(project: dict) -> dict:
+    """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
+    from .photo_pages import preview_connection, metadata, records
+
+    with project_lock(project), preview_connection(project) as db:
+        state, _ = metadata(db)
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+
+
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
-        finish_partitions(db,project,state)
+        from .approval_revision import previewing
+        if not previewing.get():
+            finish_partitions(db,project,state)
         return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
@@ -139,6 +163,11 @@ def photo_folder(photo):
     return photo.get("storageFolder") or photo["label"]
 
 
+def without_photos(settings: dict, counts: dict) -> dict:
+    """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
+    return dict(settings, photos={}, labels=[*dict.fromkeys([*settings.get("labels", []), *(counts.get("labels") or {})])])
+
+
 def all_labels(state: dict) -> List[str]:
     """Labels with photos plus labels created empty (state["labels"]); an empty label has no folder, so the engine
     never sees a class without photos."""
@@ -157,8 +186,32 @@ def register_search(db):
 
 
 def label_key(name: str) -> str:
-    """Compare canonical equivalents. Keep the original text in file names, classes and model records."""
+    """The one answer to "the same name": names with equal keys are one name, whatever their Unicode form or case. Every
+    comparison of label names uses it, but for ``role_key``. File names, classes and model records keep the original
+    text."""
     return search_text(name).casefold()
+
+
+def role_key(name: str) -> str:
+    """Which spellings have the good role: the recorded ones, without regard to case. Narrower than ``label_key``: two
+    labels of an old project can differ in their Unicode form only, and an update must never give the good role to the
+    one that the operator did not approve. A label that comes back in another form keeps the old one among its earlier
+    names, so its models are read as before."""
+    return name.casefold()
+
+
+def same_label(one: str, other: str) -> bool:
+    return label_key(one) == label_key(other)
+
+
+def named(names, name: str) -> Optional[str]:
+    """The one of ``names`` that is ``name``. Two labels of an old project can look the same: the one with exactly this
+    spelling goes first."""
+    return name if name in names else next((other for other in names if same_label(other, name)), None)
+
+
+def looks_like(one: str, other: str) -> bool:
+    return one.casefold() == other.casefold() or label_key(one) == label_key(other)
 
 
 def distinct_labels(names):
@@ -177,12 +230,13 @@ def find_label(state: dict, label: str) -> Optional[str]:
     if label in names:
         return label
     key = label_key(label)
-    matches = [name for name in names if label_key(name) == key]
+    matches = [name for name in names if same_label(name, label)]
     return distinct_labels(matches).get(key)
 
 
 def canonical_label(state: dict, label: str) -> str:
-    return find_label(state, label) or label
+    from .label_names import folded
+    return folded(state, label)
 
 
 def normal_label(state: dict) -> Optional[str]:
@@ -190,9 +244,7 @@ def normal_label(state: dict) -> Optional[str]:
     recorded = state.get("normal_label")
     if not recorded:
         return None
-    # Saved models use the approval's original case-insensitive comparison. Folder normalization must
-    # never give an old model class a normal role that the operator did not approve.
-    return next((name for name in all_labels(state) if name.casefold() == recorded.casefold()), recorded)
+    return next((name for name in all_labels(state) if role_key(name) == role_key(recorded)), recorded)
 
 
 def explicit_roles(state: dict) -> bool:
@@ -204,14 +256,30 @@ def normal_names(state: dict) -> Optional[List[str]]:
     """None means sorting was chosen. Only legacy projects with no role policy return an empty list."""
     current = normal_label(state)
     if current:
-        return [current, *state.get("normal_aliases", [])]
+        from .label_names import good_aliases
+        return [current, *good_aliases(state)]
     return None if explicit_roles(state) else []
+
+
+CRITERION_EVENTS = "criterionEvents"
+
+
+def criterion_event(state: dict, kind: str, actor: str) -> None:
+    """Record when a part of the criterion in use was changed (evaluation_sheets.py counts only later evidence).
+
+    A change back is one more event. Without an operating model nothing is judged by the setting yet, and its
+    designation is an event of its own."""
+    from datetime import datetime, timezone
+    if state.get("activeModelId"):
+        state[CRITERION_EVENTS] = [*state.get(CRITERION_EVENTS, []), dict(
+            kind=kind, at=datetime.now(timezone.utc).isoformat(), actor=actor)][-200:]
 
 
 def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
+    criterion_event(state, "normal_label", actor)
     state["normalRevision"] = state.get("normalRevision", 0) + 1
-    invalidate_pass_exceptions(state, actor, "정상 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
+    invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
 
 
@@ -230,15 +298,81 @@ def invalidate_pass_exceptions(state: dict, actor: str, reason: str, *, changed_
             reason=reason, allowException=False, **({"origin": origin} if origin else {})))
 
 
+def leaves_good_role_behind(state: dict, label: str) -> bool:
+    """``label`` goes, and it only looks like the recorded good label, which no label of today carries: the role would stay on a
+    name that nobody has, for whichever label takes it next."""
+    recorded = state.get("normal_label")
+    return bool(recorded) and normal_label(state) not in all_labels(state) and looks_like(recorded, label)
+
+
+def ask_for_good_label(state: dict, reason: str, *, actor="server", origin=None) -> None:
+    """The good role ends without another one, and nothing passes until a person names the good label."""
+    from datetime import datetime, timezone
+    criterion_event(state, "normal_label", actor)
+    state.update(explicit_roles=True, normal_label=None, normal_aliases=[], normalLabelRequired=True,
+                 normalRevision=state.get("normalRevision", 0) + 1)
+    invalidate_pass_exceptions(state, actor, "양품 이름표를 확인할 수 없어 자동 합격 예외를 해제했습니다.", origin=origin)
+    state.setdefault("passCriterionHistory", []).append(dict(
+        at=datetime.now(timezone.utc).isoformat(), actor=actor, modelId=state.get("activeModelId"), normalLabel=None,
+        reason=reason, **({"origin": origin} if origin else {})))
+
+
+def end_missing_role(project: dict, state: dict, labels, trained, *, origin=None) -> bool:
+    """The good label is in no list and on no photo (``labels``): its role ends. Without a training (``trained()``) nobody can
+    tell: the good label of a new project is chosen before any label is there."""
+    good = state.get("normal_label")
+    if (project["task"] != "classification" or not good
+            or good.casefold() in {label.casefold() for label in labels} or not trained()):
+        return False
+    ask_for_good_label(
+        state, f"양품 이름표(‘{good}’)가 사진과 이름표 목록에 없어 양품 지정을 해제하고 자동 합격과 라인 검사를 중지했습니다.", origin=origin)
+    return True
+
+
+def label_taken(state: dict, name: str) -> None:
+    """Another label has this name, or had it: it is no earlier name of the good label any more, in no capitals."""
+    from .label_names import end
+    aliases = state.get("normal_aliases") or []
+    ended = [alias for alias in aliases if role_key(alias) == role_key(name)]
+    if ended:
+        end(state, ended)
+        state["normal_aliases"] = [alias for alias in aliases if alias not in ended]
+        invalidate_normal_role(state, "server")
+
+
 def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> None:
     if label == state.get("normal_label") and explicit_roles(state):
         return  # Re-saving the current choice must preserve its earlier names.
     if state.get("activeModelId") or label != state.get("normal_label") or state.get("normal_aliases"):
         invalidate_normal_role(state, actor)
+    from . import label_names
+    label_names.keep_aliases(state)
     if label:
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
-    state["normal_aliases"] = []
+    state["normal_aliases"] = label_names.earlier_names(state, label)
+    state["normal_aliases"] = label_names.good_aliases(state)
+
+
+DEFAULT_MISS_RATE_TARGET = .05
+
+
+def miss_rate_target(state: dict) -> float:
+    """The miss-rate target in force: the project's own, but never looser than the shipped default.
+
+    A manager may tighten it freely. A looser value (stored by an earlier version) is not honored: it would open
+    automatic pass on less evidence than the default asks for."""
+    value = state.get("missRateTarget")
+    return DEFAULT_MISS_RATE_TARGET if value is None else min(float(value), DEFAULT_MISS_RATE_TARGET)
+
+
+def require_target_within_default(value) -> None:
+    """Refuse a miss-rate target looser than the shipped default, for everyone."""
+    if value is not None and value > DEFAULT_MISS_RATE_TARGET + 1e-12:
+        raise ApiV2Error(422, "miss_rate_target_too_loose",
+                         f"불량을 놓칠 수 있는 비율의 목표는 기본값({DEFAULT_MISS_RATE_TARGET:.0%})보다 느슨하게 정할 수 없습니다. "
+                         f"{DEFAULT_MISS_RATE_TARGET:.0%} 이하의 값을 입력하십시오.",
+                         details={"maximum": DEFAULT_MISS_RATE_TARGET})
 
 
 def review_threshold(state: dict) -> float:
@@ -247,23 +381,18 @@ def review_threshold(state: dict) -> float:
     return DEFAULT_REVIEW_THRESHOLD if value is None else float(value)
 
 
-def label_taken(state: dict, name: str) -> None:
-    """A label (re)named to an old name of the normal label is a different label now: drop that alias."""
-    aliases = state.get("normal_aliases", [])
-    state["normal_aliases"] = [a for a in aliases if label_key(a) != label_key(name)]
-    if aliases != state["normal_aliases"]:
-        invalidate_normal_role(state, "server")
-
-
 def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     """Update the label and move existing files through the catalogue's recovery journal."""
     from .moves import apply
     selected = [pid for pid, photo in state["photos"].items() if photo["label"] == old]
     was_normal = normal_label(state) == old
+    if not was_normal and leaves_good_role_behind(state, old):
+        ask_for_good_label(state, f"양품 이름표(‘{state['normal_label']}’)와 같게 보이는 이름표의 이름이 바뀌어 양품 지정을 해제하고 "
+                                  "자동 합격과 라인 검사를 중지했습니다.")
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
-    label_taken(state, new)
     if was_normal:
-        aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
+        criterion_event(state, "normal_label", "server")
+        aliases = [a for a in [old, *state.get("normal_aliases", [])] if role_key(a) != role_key(new)]
         state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
     apply(project, state, selected, new, keep_old_labels=False)
 
@@ -357,28 +486,35 @@ def assign_splits(state: dict) -> bool:
     by_label: Dict[str, List[str]] = {}
     for pid in sorted(labeled):
         by_label.setdefault(state["photos"][pid]["label"], []).append(pid)
-    # Previously assigned photos retain their split. Route identical bytes to the
-    # same split on future imports, even if a user gives a duplicate another label.
+    # Previously assigned photos retain their split. Route identical bytes and the photos of one part to the
+    # same split on future imports, even if a user gives one of them another label.
+    def same(photo):
+        return [(field, photo[field]) for field in ("sha256", "pixelSha256", "groupKey") if photo.get(field)]
     prior = {}
     for pid in sorted(labeled):
         photo = state["photos"][pid]
-        if photo.get("sha256") and photo.get("split") in ratios:
-            prior.setdefault(photo["sha256"], photo["split"])
+        if photo.get("split") in ratios:
+            for key in same(photo):
+                prior.setdefault(key, photo["split"])
     for label, ids in sorted(by_label.items()):
         pending = [pid for pid in ids if state["photos"][pid].get("split") not in ("train", "val", "test")]
         if not pending:
             continue
         random.Random(f"{SPLIT_SEED}:{label}").shuffle(pending)
         counts = {name: sum(state["photos"][pid].get("split") == name for pid in ids) for name in ratios}
+        parts = {state["photos"][pid].get("groupKey") for pid in ids}
         for pid in pending:
             total = sum(counts.values()) + 1
             # The split furthest below its share takes the photo; validation first so a small label gets one.
             order = ["val", "test", "train"]
             best = max((name for name in order if ratios[name] > 0),
                        key=lambda name: (ratios[name] * total - counts[name], -order.index(name)))
-            digest = state["photos"][pid].get("sha256")
-            if digest:
-                best = prior.setdefault(digest, best)
+            keys = same(state["photos"][pid])
+            if len(parts) == 1 and None not in parts:
+                best = "train"  # every photo of this label shows one part: without it the label could not be learned
+            best = next((prior[key] for key in keys if key in prior), best)
+            for key in keys:
+                prior.setdefault(key, best)
             state["photos"][pid]["split"] = best
             counts[best] += 1
             changed = True
@@ -399,16 +535,59 @@ def add_job(state: dict, job_id: str, kind: str, **extra) -> None:
     state["jobs"][job_id] = {"kind": kind, "created_at": time.time(), **extra}
 
 
+class JobRow(dict):
+    """The row of a job. ``mark`` says which state of the catalogue it was read from, and ``damaged`` which of its results
+    are, once they were checked (``stored_results``). A copy made with ``dict`` knows neither."""
+    mark = damaged = None
+
+
+def catalogue_mark(project: dict):
+    """What the catalogue is now. SQLite counts every commit in the header of the file."""
+    try:
+        with (v2_dir(project) / "catalog.sqlite").open("rb") as stream:
+            info, counter = os.fstat(stream.fileno()), stream.read(28)[24:]
+        return info.st_ino, info.st_size, info.st_mtime_ns, counter
+    except OSError:
+        return None
+
+
+_readings: ContextVar[dict | None] = ContextVar("job_readings", default=None)
+
+
+@contextmanager
+def one_reading() -> Iterator[None]:
+    """Within it ``job_entry`` reads and parses the row of a job once, until something is committed to the catalogue. With
+    many kept comparisons one reading takes long. Whoever is given the row does not write into its parts."""
+    token = _readings.set({})
+    try:
+        yield
+    finally:
+        _readings.reset(token)
+
+
 def job_entry(project: dict, job_id: str) -> dict:
     """The job if it was started for this project through v2; any other id is 404."""
     if not isinstance(job_id, str) or len(job_id) > 128:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
+    from .approval_revision import previewing
     from .photo_pages import connection
+    mark = None if previewing.get() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
+    kept, key = _readings.get(), (str(project["project_dir"]), job_id)
+    if kept is not None and mark and key in kept and kept[key].mark == mark:
+        entry = JobRow(kept[key])
+        entry.mark = mark
+        return entry
     with connection(project) as db:
         row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
     entry = json.loads(row[0]) if row else None
     if entry is None:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
+    entry = JobRow(entry)
+    entry.mark = mark
+    if kept is not None and mark:
+        kept[key] = entry
+        entry = JobRow(entry)
+        entry.mark = mark
     return entry
 
 
@@ -432,10 +611,10 @@ def safe_relative_path(raw: object) -> PurePosixPath:
 def edit_job(project, jid):
     from . import photo_pages
     with project_lock(project), photo_pages.connection(project) as db:
-        entry = job_entry(project,jid)
+        entry = dict(job_entry(project,jid))
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db,{jid:entry})
+        photo_pages.insert_jobs(db,{jid:entry},project)
 
 
 def metadata(project):

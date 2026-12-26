@@ -1,0 +1,145 @@
+import { expect, test } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
+import { partImage } from '../e2e-http/images';
+import { capture, SIZES } from './small-defect';
+import { importPhotos, login, saveGoodLabel, send, train } from './two-people';
+
+/**
+ * 양품 이름표를 잘못 고른 채 학습하고 평가하면 양품 사진이 놓친 불량으로 남는다. 혼자 일하는 담당자가 선택을
+ * 바로잡을 때 서버는 한 번 거절하고 장수를 알리며, 화면은 읽을 시간이 지난 누르기만 확정으로 보낸다.
+ * 놓친 불량의 기록은 그대로 남는다. 사진은 시험이 만든 합성 PNG다.
+ */
+test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
+
+test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 확인하고, 기록은 남는다', async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize(SIZES[0]);
+  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+
+  const images = (prefix: string, n: number, seed: number, defect: boolean) =>
+    Array.from({ length: n }, (_, i) => ({
+      name: `${prefix}-${i}.png`,
+      data: partImage(seed + i, defect),
+    }));
+  // wrong: 잘못 고른 양품 이름표, right: 나중에 바로잡아 고를 이름표
+  const prepare = async (wrong: string, right: string) => {
+    const name = '처음 선택 ' + randomBytes(3).toString('hex');
+    const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
+    expect(created.status).toBe(201);
+    const id: string = created.value.id;
+    const project = '/projects/' + id;
+    // 두 이름표에 같은 모양을 섞는다.
+    await importPhotos(page, id, images('bad', 120, 5000, true), '불량');
+    await importPhotos(page, id, images('good', 60, 6000, false), '정상');
+    await importPhotos(page, id, images('doubt', 40, 7000, true), '정상');
+    expect((await saveGoodLabel(page, project, wrong)).status).toBe(200);
+    const model = await train(page, id, { speed: 'fast' });
+    const { mistakes } = (await send(page, `${project}/models/${model}/results`)).value as {
+      mistakes: { photo: { id: string }; truth?: string }[];
+    };
+    return { id, project, wrong, right, missed: mistakes.filter((m) => m.truth === right) };
+  };
+  // 짧게 학습한 모델은 거의 모든 사진을 한 이름표로 판정하기도 하며, 어느 쪽인지는 실행마다 다르다.
+  // 모델이 고른 이름표를 양품으로 잘못 정한 쪽에서만 놓친 불량이 나오므로 두 쪽을 번갈아 준비한다.
+  let ready = await prepare('불량', '정상');
+  for (const [wrong, right] of [
+    ['정상', '불량'],
+    ['불량', '정상'],
+    ['정상', '불량'],
+  ] as const)
+    if (!ready.missed.length) ready = await prepare(wrong, right);
+  const { id, project, missed, wrong, right } = ready;
+  expect(missed.length).toBeGreaterThan(0);
+
+  const good = async () => (await send(page, project)).value.normalLabel as string | null;
+  await page.goto(`/p/${id}/data`);
+  const select = page.getByLabel('양품 이름표', { exact: true });
+  await expect(select).toHaveValue(wrong);
+  await select.selectOption(right);
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: '양품 이름표 변경', exact: true })
+    .click();
+  const notice = page.locator('.normalbox').getByRole('alert');
+  await expect(notice).toContainText('모델이 찾지 못한 불량으로 남은 사진이');
+  const count = Number(/사진이 (\d+)장/.exec((await notice.textContent())!)![1]);
+  expect(count).toBeGreaterThanOrEqual(missed.length);
+  await expect(notice).toContainText('이 기록은 남고, 사진마다 확정할 때까지 불량으로 셉니다');
+  await expect(select).toHaveValue(wrong);
+  expect(await good()).toBe(wrong);
+  const confirm = notice.getByRole('button', { name: `${count}장을 불량으로 두고 지정` });
+  for (const size of [...SIZES].reverse()) {
+    await page.setViewportSize(size);
+    await confirm.scrollIntoViewIfNeeded();
+    await capture(page, 'good-label-1-waiting');
+  }
+
+  // 안내가 나오자마자 누른 것은 보내지 않는다. 시계를 멈추어, 느린 실행에서도 같은 때에 누르게 한다.
+  await page.reload();
+  await select.selectOption(right);
+  await page.evaluate(() => {
+    const held = performance.now();
+    const clock = window as unknown as { heldAt: number };
+    clock.heldAt = held;
+    performance.now = () => clock.heldAt;
+  });
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: '양품 이름표 변경', exact: true })
+    .click();
+  await expect(confirm).toBeVisible();
+  const sent: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH') sent.push(r.postData() ?? '');
+  });
+  const later = (ms: number) =>
+    page.evaluate((ms) => {
+      (window as unknown as { heldAt: number }).heldAt += ms;
+    }, ms);
+  await confirm.click();
+  await later(650);
+  await confirm.click();
+  await expect(confirm).toBeVisible();
+  expect(sent).toEqual([]);
+  await later(100);
+  await confirm.click();
+  await expect(select).toHaveValue(right);
+  await expect(notice).toHaveCount(0);
+  expect(sent.map((body) => JSON.parse(body))).toEqual([
+    { normalLabel: right, unsettledMisses: count },
+  ]);
+  expect(await good()).toBe(right);
+  await capture(page, 'good-label-2-changed');
+
+  // 놓친 불량의 기록은 남아 있고, 이제 양품이라고 제안할 수 있다
+  const check = (await send(page, `${project}/label-requests/photo/${missed[0]!.photo.id}`)).value;
+  expect(check.missed).toBe(true);
+  expect(check.proposals).toContainEqual({ kind: 'label', label: right });
+
+  // 결과 화면의 수, 재검 예상, 오판정 사진의 묶음은 같은 말을 한다
+  await page.goto(`/p/${id}/result`);
+  const group = page.getByRole('region', { name: '불량을 양품으로 오분류' });
+  await expect(group).toBeVisible();
+  const grouped = Number(/([\d,]+)장/.exec(await group.locator('.count').innerText())![1]);
+  expect(grouped).toBeGreaterThanOrEqual(missed.length);
+  await expect(page.getByText(`불량을 양품으로 오분류 ${grouped}장`).first()).toBeVisible();
+  // 새 양품 이름표의 사진이 모두 놓친 불량으로 남으면 시험 사진에 양품이 없다고 말한다
+  await expect(page.getByText(/^시험 (\d+장 중 재검|사진에 양품이 없어)/)).toBeVisible();
+  await expect(page.getByText(/^시험 양품 .*불합격 후보입니다/)).toHaveCount(0);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await capture(page, 'good-label-3-result');
+    await group
+      .locator('.wrong-group-head')
+      .evaluate((head) => head.scrollIntoView({ block: 'center' }));
+    await expect(group.locator('img').first()).toBeVisible();
+    await capture(page, 'good-label-4-result-groups');
+  }
+  expect(errors).toEqual([]);
+});
