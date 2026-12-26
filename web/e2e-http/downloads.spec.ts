@@ -78,8 +78,8 @@ async function refusedThenLarge(
     const received = page.waitForEvent('download');
     await button.click();
     const file = await received;
-    if (projectName)
-      expectLedgerName(file.suggestedFilename(), projectName, filename.split('.')[1]);
+    const ext = filename.slice(filename.lastIndexOf('.') + 1);
+    if (projectName) expectLedgerName(file.suggestedFilename(), projectName, ext);
     else expect(file.suggestedFilename()).toBe(filename);
     expect((await readFile(await file.path())).length).toBe(large.length);
   });
