@@ -201,7 +201,9 @@ def confirmed_parts(db, key, since, received=None):
 def _confirmed_from_records(db, key, since, received=0):
     # Keep the gate's conservative links and holds even if an assignment is incomplete.
     rows = list(field_evidence._records(db, key))
-    first = min((a["assignedAt"] for row in rows if "assignedAt" in (a := row["fieldAssignment"])), default=None)
+    # A damaged assignment can bar a linked part but cannot establish the start of the window.
+    first = min((a["assignedAt"] for row in rows if not row.get("assignmentUnread")
+                 and "assignedAt" in (a := row["fieldAssignment"])), default=None)
     rows = field_evidence.received_since(rows, received)
     counted = []
     field_evidence.summarize(rows, counted=counted)

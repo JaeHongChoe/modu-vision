@@ -256,7 +256,9 @@ def test_an_unreadable_sample_is_not_a_confirmed_part(tmp_path):
         record(db, cfg, "broken", days=5, group="broken")
         record(db, cfg, "whole", days=1, group="whole")
         db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment.config','damaged') where id='broken'")
-        assert progress.confirmed_parts(db, cfg["key"], 0) == (1, (NOW - timedelta(days=1)).timestamp())
+        expected = (1, (NOW - timedelta(days=1)).timestamp())
+        assert progress.confirmed_parts(db, cfg["key"], 0) == expected
+        assert progress._confirmed_from_records(db, cfg["key"], 0) == expected
 
 
 def test_kept_progress_matches_the_records_after_each_decision(tmp_path):

@@ -134,8 +134,9 @@ describe('해석할 수 없는 항목이 있는 사진', () => {
   });
 
   it('목록이 재검으로 보이는 동안 머리글이 남은 재검이 없다고 말하지 않는다', () => {
-    const heading = (row: InspectionRow) =>
-      /확인 대기 (?:없음|\d+장)/.exec(shown(row).text)?.[0];
+    const heading = (row: InspectionRow) => {
+      return /확인 대기 (?:없음|\d+장)/.exec(shown(row).text)?.[0];
+    };
     for (const [, state] of STATES)
       expect(heading(photo({ ...state, rejectOnly: true, undoRecords: null }))).toBe(
         RF.remaining(1),

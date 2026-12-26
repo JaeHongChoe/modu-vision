@@ -351,7 +351,10 @@ def test_a_pass_of_the_released_version_stood_until_the_next_row(reviewers, acti
     decide(api, run, summary, 1, "OK", 0).raise_for_status()
     as_released(project, run, 1)
     with inspection.connection(inspection.home(project) / run_id(run)) as db:
-        meta = dict(frozen=dict(kind=verdicts.LEGACY, state=dict(decision="OK")),
+        # A frozen action keeps the whole earlier result, including who spoke and when.
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        recorded = photo_history.stored(db, 1, photo_history.row_of(db, 1), inspection_evidence.read(db, 1), spec)
+        meta = dict(frozen=dict(kind=verdicts.LEGACY, state=recorded),
                     unverified=dict(kind=verdicts.DECIDE, verdict="OK", unverified=True)).get(action)
         if meta:
             db.execute("insert into decision_actions values(1,1,?)", (json.dumps(meta),))
@@ -652,8 +655,9 @@ def test_an_answer_of_the_second_check_list_shows_the_verdict_it_disagrees_with(
     second_check(api, base, 100)
     run = upload(api, base, ["a.png", "b.png"])
     summary = terminal(api, run)
-    decide(api, run, summary, 1, "OK", 0).raise_for_status()
-    disagree(other, base, vote="NG")
+    # Only the manager sees the second-check list for a blind pass. An inspector sees an ordinary re-check.
+    decide(other, run, summary, 1, "OK", 0).raise_for_status()
+    disagree(api, base, vote="NG")
     decide(api, run, summary, 2, "NG", 0).raise_for_status()
     disagree(other, base, vote="OK")
     settle(api, run, summary, "NG", 2, pid=2).raise_for_status()
@@ -749,14 +753,12 @@ def test_a_duration_is_rounded_half_up():
 
 def test_the_evaluation_sheet_says_how_many_good_photos_are_of_a_deleted_inspection(item):  # noqa: F811
     run, kept = "c" * 32, "d" * 32
-    decided = lambda pid: dict(source="run", rowId=pid, overrideHistory=[  # noqa: E731
-        dict(pid=pid, revision=1, event="decision", decision="OK", actor="inspector", at=item.clock.isoformat())])
     for number, folder in ((1, run), (2, run), (3, kept)):
-        item.add("OK", runId=folder, decisionId=f"{folder}-{number}", **decided(number))
+        item.add("OK", runId=folder, decisionId=f"{folder}-{number}", source="run", rowId=number)
     # One picture of the deleted inspection was inspected in another one too: it can still be opened there.
     twice = hashlib.sha256(b"twice").hexdigest()
     for number, folder in ((4, run), (5, kept)):
-        item.add("OK", runId=folder, decisionId=f"{folder}-{number}", photoHash=twice, **decided(number))
+        item.add("OK", runId=folder, decisionId=f"{folder}-{number}", photoHash=twice, source="run", rowId=number)
     item.add(None, count=2)
     assert item.preview()["photos"]["goodInDeletedRuns"] == 0
     with store.transaction(item.project) as state:
