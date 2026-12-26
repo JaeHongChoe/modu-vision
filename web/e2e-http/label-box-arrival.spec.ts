@@ -320,32 +320,17 @@ async function dismiss(page: Page) {
   await expect(lineOf(page)).toHaveCount(0);
 }
 
-/** 사진 위의 알림은 단추만 누름을 받는다: 글자 위에서 끌어도 그 아래의 사진에 박스가 그려진다. */
-async function onlyItsButton(page: Page) {
+/* 공용 알림은 사진을 피해 뜬다. 알림의 단추와 사진의 그리기를 모두 쓸 수 있다. */
+async function besidePhoto(page: Page, pad: readonly [number, number]) {
   const notice = page.locator('.toast', { hasText: '확인 전입니다' });
+  await notice.locator('.toast-action').click({ trial: true });
   const n = (await notice.boundingBox())!;
-  const b = (await notice.locator('.toast-action').boundingBox())!;
-  const hit = (x: number, y: number) =>
-    page.evaluate(
-      ([x, y]) => {
-        const at = document.elementFromPoint(x!, y!);
-        return at?.closest('.toast-action')
-          ? 'button'
-          : at?.closest('.toast')
-            ? 'notice'
-            : at?.closest('.det-main .stage')
-              ? 'photo'
-              : (at?.className ?? '');
-      },
-      [x, y],
-    );
-  expect(await hit(b.x + b.width / 2, b.y + b.height / 2)).toBe('button');
-  expect(await hit(n.x + n.width * 0.25, n.y + n.height / 2)).toBe('photo');
+  const p = (await page.locator('.det-main .zs-viewport').boundingBox())!;
+  expect(
+    n.x + n.width <= p.x || n.x >= p.x + p.width || n.y + n.height <= p.y || n.y >= p.y + p.height,
+  ).toBe(true);
   const before = await boxesOf(page).count();
-  await page.mouse.move(n.x + n.width * 0.25, n.y + n.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(n.x + n.width * 0.25 - 60, n.y + n.height / 2 - 60, { steps: 4 });
-  await page.mouse.up();
+  await drag(page, pad);
   await expect(boxesOf(page)).toHaveCount(before + 1);
 }
 
@@ -392,11 +377,11 @@ for (const size of SIZES) {
     const [n, l] = [(await notice.boundingBox())!, (await lineOf(page).boundingBox())!];
     expect(n.x + n.width <= l.x || n.y + n.height <= l.y || n.y >= l.y + l.height).toBe(true);
     await look(page, 'early-boxes-other');
-    await onlyItsButton(page);
+    await besidePhoto(page, files[0]!.pads[0]!);
     await dismiss(page);
   });
 
-  test(`${size.width}x${size.height} › 편집 칸을 접은 때에도 사진 위의 알림은 단추만 누름을 받는다`, async ({
+  test(`${size.width}x${size.height} › 편집 칸을 접어도 알림은 사진을 가리지 않고 단추가 동작한다`, async ({
     page,
   }) => {
     await page.setViewportSize(size);
@@ -411,7 +396,7 @@ for (const size of SIZES) {
     await expect(stageOf(page)).toHaveAttribute('aria-busy', 'false');
     await expect(page.locator('.toast', { hasText: '확인 전입니다' })).toBeVisible();
     await look(page, 'folded-notice');
-    await onlyItsButton(page);
+    await besidePhoto(page, files[1]!.pads[0]!);
     // 단추는 그대로 듣는다.
     await page.locator('.toast-action').click();
     await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
