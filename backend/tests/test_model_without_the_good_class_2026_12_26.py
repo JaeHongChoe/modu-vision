@@ -119,7 +119,7 @@ def name_still_taken(place, monkeypatch, record):
     return GOOD, OLD
 
 
-@pytest.mark.parametrize("record", [pytest.param(lambda name: {}, id="no pass line"),
+@pytest.mark.parametrize("record", [pytest.param(lambda name: dict(passGate=None), id="no pass line"),
                                     pytest.param(lambda name: dict(passGate=dict(cutoff=.5, normalClass=name)), id="pass line")])
 @pytest.mark.parametrize("change", [
     pytest.param(defect_name_becomes_good, id="name of a defect"),
@@ -142,7 +142,7 @@ def test_what_a_person_finds_on_such_a_photo_is_no_evidence_for_the_model(site, 
     """The model calls a part good, the hold takes that back, and a person says 불합격. That is no defect that the model caught, also
     when a label of today takes the earlier name later and the model has one good class again."""
     place = site(OLD)
-    defect_had_an_earlier_name(place, monkeypatch, lambda name: {}, gone="renamed")
+    defect_had_an_earlier_name(place, monkeypatch, lambda name: dict(passGate=dict(cutoff=.5, normalClass=GOOD)), gone="renamed")
     monkeypatch.setattr(Classifier, "predict", lambda self, image: (GOOD, .99))
     with store.transaction(place.project) as state:
         state["fieldAuditPercent"] = 100   # each photo is a sample that a person looks at

@@ -849,6 +849,47 @@ def test_a_disk_that_refuses_the_photo_of_a_part_is_an_error_as_before(line, mon
     assert not list(line.glob("*.jpg")) and not list(line.glob(".run-1-7*")) and collector.counts["delivered"] == 0
 
 
+class PhotoFromBeforeTheTrigger(AssertionError):
+    pass
+
+
+@pytest.mark.xfail(strict=True, raises=PhotoFromBeforeTheTrigger,
+                   reason="free run: the stream's delay changes with every connection and can exceed settle afterwards")
+def test_free_run_keeps_to_its_part_when_a_reconnected_stream_is_slower(line):
+    """The delay of an RTSP stream is not a property of the installation: it is fixed anew at every connection.
+
+    Measured with the real chain of test_rtsp.py at 15 frames a second: 2 to 8 whole frames (0.13 to 0.53 s), much the
+    same for as long as the connection lasts. So a settle time longer than the delay measured at commissioning can be
+    shorter than the delay after the next reconnect. The clock then dates every frame too late by the difference,
+    trusts itself, and a photo taken before the part was armed, of the part before it, is used for this one.
+    """
+    source, collector = make(line, "free", settle=.3)
+
+    def stream(lag):
+        now = time.monotonic()
+        for i in range(8):
+            source.shot(now - .6 + i / 15, lag=lag)
+        run_for(collector, .02)
+        while source.queue:
+            collector.step(wait=.002)
+
+    stream(lag=3 / 15)                            # as commissioned: settle is longer than the delay
+    assert collector.clock.trusted()
+    source.fail_next = CameraLost("stream ended")
+    while source.opens < 2:
+        collector.step(wait=.002)
+    stream(lag=6 / 15)
+    assert collector.clock.trusted()
+    at = arm(line, 13, "run-1-13", deadline=5)
+    source.shot(at + .32, lag=6 / 15, label="before")   # taken 0.08 s before the part was armed
+    source.shot(at + .75, lag=6 / 15, label="ours")
+    while not (line / "run-1-13.jpg").exists() and time.monotonic() < at + 5:
+        collector.step(wait=.002)
+    # No photo at all would be a recheck and safe; a photo of the part before is not.
+    if (line / "run-1-13.jpg").exists() and (line / "run-1-13.jpg").read_bytes() == b"frame-before":
+        raise PhotoFromBeforeTheTrigger("the part was given a photo taken 0.08 s before it was armed")
+
+
 def test_software_trigger_fires_once_and_ignores_older_frames(line):
     source, collector = make_software(line)
     at = arm(line, 9, "run-1-9")

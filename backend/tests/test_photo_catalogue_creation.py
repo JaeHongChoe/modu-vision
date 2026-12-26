@@ -135,7 +135,7 @@ def test_completing_a_catalogue_keeps_the_photos_it_already_holds(tmp_path):
 def test_a_creation_that_fails_leaves_nothing_behind(tmp_path, monkeypatch):
     project = new_project(tmp_path, ["p_1"])
 
-    def stop(*_):
+    def stop(*_, **__):
         raise sqlite3.OperationalError("disk I/O error")
 
     with monkeypatch.context() as patch:

@@ -32,7 +32,7 @@ def classifier(station, monkeypatch):
     project, mid = station.project, "job_sample"
     with store.transaction(project) as state:
         store.add_job(state, mid, "training", last_state="done")
-        state.update(activeModelId=mid, normal_label="OK", designationHistory=[
+        state.update(activeModelId=mid, normal_label="OK", labels=["OK", "NG"], designationHistory=[
             dict(modelId=mid, at="2026-01-01T00:00:00+00:00")])
     root = Path(project["models_dir"]) / mid
     write_model(root)

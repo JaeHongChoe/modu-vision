@@ -25,7 +25,7 @@
   --font:
     'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', '맑은 고딕', 'Noto Sans KR',
     'Noto Sans CJK KR', 'Nanum Gothic', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --mono: ui-monospace, 'SF Mono', 'D2Coding', Menlo, Consolas, monospace;
+  --mono: ui-monospace, 'SF Mono', 'D2Coding', Menlo, Consolas, 'Malgun Gothic', monospace;
   --r: 8px;
   --r-sm: 6px;
   --gap: 24px;

@@ -370,7 +370,7 @@ function specificPreview(
     case 'import_staged_labels':
     case 'import_labels_folder': {
       const lines = labelChanges(item);
-      return lines ? { lines } : { warning: missingPreview };
+      return lines ? { lines } : { warning: missingPreview(item) };
     }
     case 'patch_photo':
     case 'bulk_move':

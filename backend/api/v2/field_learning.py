@@ -244,7 +244,7 @@ def _present_truths(project, state, frozen):
     re-check (its own record supports the good no longer, with the check on or off: ``decision_records.unmatched``),
     waits for its second person, or reads a reject that only the model gave. So does one whose record is not there or
     cannot be read: it holds the comparison by name (``_waiting``), and every other photo keeps its answer. A
-    photo frozen as a reject stays one, and waits only for a second person."""
+    photo frozen as a reject stays one unless it is waiting for confirmation or its capture is unproven."""
     ids = {item["decisionId"]: digest for digest, item in frozen.items()}
     # A freeze of an earlier version may name no decision of the ledger; its source is unknown in any case (``_restore``).
     truths = {digest: None if item.get("decision") == "OK" and "trial" in item else item.get("decision")
@@ -263,7 +263,7 @@ def _present_truths(project, state, frozen):
 
 
 def _present_truth(row, item, stops):
-    if _unsettled(row, stops.state):
+    if verdicts.capture_unproven(row) or _unsettled(row, stops.state):
         return None
     if item.get("decision") != "OK" or item.get("sorting") or row.get("sorting"):
         return item.get("decision")
@@ -322,6 +322,8 @@ def _why(request, project, state, row, blind):
     """``(code, sentence)`` of a record that waits; the sentence is None for the ones in ``WAITS``."""
     if decision_records.hidden_review(row, state, blind):
         return "waits", None
+    if verdicts.capture_unproven(row):
+        return verdicts.CAPTURE_UNPROVEN, UNPROVEN
     if row.get("verdict") == inspection.LABEL["NG"]:
         return ("second_reject" if _unsettled(row, state) else "model_reject"), None
     if _unsettled(row, state) and not decision_records.unmatched(row, state):
@@ -738,7 +740,8 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
                                               and originals[row["decisionId"]].reason is None
                                               and row["decisionId"] not in unproven),
              originalReason=UNPROVEN if row["decisionId"] in unproven else originals[row["decisionId"]].message,
-             holdoutReason=None if parts.get(row.get("photoHash")) else UNNUMBERED) for row in page["items"]])
+             holdoutReason=UNPROVEN if row["decisionId"] in unproven else
+             None if parts.get(row.get("photoHash")) else UNNUMBERED) for row in page["items"]])
 
 
 UNNUMBERED = "부품 번호 없이 받은 사진이라 고정 평가에 넣을 수 없습니다. 학습에 쓰는 다른 사진이 같은 부품인지 확인할 수 없기 때문입니다. 이름표 후보로는 보낼 수 있습니다."

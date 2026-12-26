@@ -104,7 +104,8 @@ def seed(project_dir, method, second=False):
         if method in ("binary", "classes"):
             # Policy reads the saved classes and validation scores without running inference.
             (model_dir / "classifier.onnx").touch()
-            (model_dir / "model_meta.json").write_text(json.dumps({"classes": result["confusion"]["labels"]}))
+            (model_dir / "model_meta.json").write_text(json.dumps({
+                "classes": result["confusion"]["labels"], "passGate": {"cutoff": .6, "normalClass": "OK"}}))
             # Replay the same cohort as the saved confusion matrix at the active criterion.
             scores = [["OK", "OK", .95], ["NG", "OK", 1.]]
             if cohort == "zero":
@@ -118,7 +119,7 @@ def seed(project_dir, method, second=False):
         key = "resultSummary" if cohort == "legacy" else "frozenResults"
         with store.transaction(project) as state:
             if method in ("binary", "classes"):
-                state["normal_label"] = "OK"
+                state.update(normal_label="OK", labels=list(result["confusion"]["labels"]))
             if method == "anomaly":
                 state["review_threshold"] = result["threshold"]
             summary = {key: result}

@@ -1110,7 +1110,7 @@ def test_designation_requires_current_evaluation(server, task):
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["activeModelId"] = model
-        state["normal_label"] = "OK"
+        state.update(normal_label="OK", labels=["OK", "NG", "a", "b"] if task in ("binary", "classes") else [])
         state[designation.HISTORY] = [dict(modelId=model, validation=dict(defects=31, missed=0))]
     base = f"/api/v2/projects/{pid}"
 
@@ -1500,6 +1500,7 @@ def test_search_validation_miss_needs_reason_even_with_clean_test_result(server,
     result = dict(modelId=model, task="classification", split="test", total=4,
                   confusion=dict(labels=["OK", "NG"], cells=[[2, 0], [0, 2]]))
     with store.transaction(project) as state:
+        state["labels"] = ["OK", "NG"]
         store.set_normal_label(state, "OK")
         store.add_job(state, model, "training", last_state="done", frozenResults=result, searchId="search")
         store.add_job(state, "search", "search", last_state="done",

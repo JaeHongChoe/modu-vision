@@ -352,3 +352,26 @@ def test_only_the_reader_reads_the_table_of_photos():
 def test_the_search_finds_a_direct_read(read):
     assert table_users(f'def reader(db):\n    """About field_images."""\n    return {read}\n') == {"reader"}
     assert table_users('def reader(db):\n    """About field_images."""\n    # field_images\n') == set()
+
+
+def test_a_slow_disk_cannot_block_an_old_record_or_silently_lose_its_picture(kept, monkeypatch):
+    digest = kept.put(REVIEW, png(31))
+    release, ended = threading.Event(), threading.Event()
+    read = kept_line_photos._read
+
+    def delayed(*args):
+        try:
+            release.wait(4)
+            return read(*args)
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(kept_line_photos, "_read", delayed)
+    with kept.open("attached") as db:
+        try:
+            with pytest.raises(TimeoutError):
+                kept_picture(db, digest)
+        finally:
+            release.set()
+            assert ended.wait(2)
+        assert kept_picture(db, digest)

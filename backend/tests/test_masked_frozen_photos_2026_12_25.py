@@ -176,19 +176,22 @@ def test_the_writer_paints_with_the_same_steps(tmp_path):
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 def test_an_automatic_training_with_a_masked_region_shows_its_test_photos(tmp_path):
     """The whole way with the engine of the product, as a person starts it."""
-    from backend.tests.test_api_v2 import create, imported, wait
+    from backend.tests.learnable_photos import imported_learnable
+    from backend.tests.test_api_v2 import create, wait
     from backend.tests.test_evaluation_after_a_move_2026_12_25 import mask_the_right_half
-    from backend.tests.test_getitune_journey import live_daemon
+    from backend.tests.test_getitune_journey import EVERY_CANDIDATE, live_daemon
 
-    with live_daemon(tmp_path) as start:
+    with live_daemon(tmp_path, setup=EVERY_CANDIDATE) as start:
         api, _ = start()
         pid = create(api)
-        imported(api, pid, per_label=16)
+        imported_learnable(api, pid)
         mask_the_right_half(api, pid)
         started = api.post(f"/api/v2/projects/{pid}/training", json=dict(candidateBudget=2))
         assert started.status_code == 202, started.text
+        # A training from nothing has one setting (scratch_recipe), so without the feature model it is one candidate.
+        planned = 2 if api.get(f"/api/v2/projects/{pid}/training/catalogue").json()["default"] == "frozen_resnet18" else 1
         done = wait(api, pid, started.json()["id"], timeout=1200, while_moving=True)
-        assert done["state"] == "done" and [row["state"] for row in done["candidates"]] == ["done"] * 2, done
+        assert done["state"] == "done" and [row["state"] for row in done["candidates"]] == ["done"] * planned, done
         page = api.get(f"/api/v2/projects/{pid}/models/{done['selectedModelId']}/results")
         assert page.status_code == 200, page.text
         assert page.json()["split"] == "test" and page.json()["total"] and not page.json()["usedForSelection"]

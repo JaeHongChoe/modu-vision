@@ -4,6 +4,7 @@ import type {
   DuplicateFrames,
   InspectionInput,
   InspectionModelSwitch,
+  InspectionStatus,
   PassCriterion,
   RegionReview,
   ReplacedPhotos,
@@ -66,6 +67,12 @@ export interface InspectionPace {
 export interface InspectionRun {
   /** 실시간 검사는 가장 최근 묶음에 적용한 규칙입니다. 각 사진은 자신의 접수 시점을 따릅니다. */
   appliedRegion?: AppliedInspectionRegion | null;
+  /** 결과를 지금 저장할 수 없어 기다린다. 저장할 수 있게 되면 서버가 이어서 한다. */
+  waitsForFile?: InspectionStatus['waitsForFile'];
+  /** 사람이 불합격으로 판정한 사진의 번호에 이제 다른 사진이 있다 (검사 하나를 읽을 때만) */
+  displacedRejects?: InspectionStatus['displacedRejects'];
+  /** 그 사진의 전체 장수 (목록은 최근 것만 담는다) */
+  displacedRejectCount?: InspectionStatus['displacedRejectCount'];
   id: string;
   modelId: string;
   /** 검사 내용에 함께 저장한 이름. 목록의 현재 이름과 다를 수 있다. */
@@ -83,6 +90,8 @@ export interface InspectionRun {
   reviewCount: number;
   /** reviewCount 가운데 두 번째 사람의 확인만 남은 합격. 그 사진이 일반 재검으로 나오는 검사자에게는 오지 않는다. */
   unconfirmedPassCount?: number | null;
+  /** reviewCount 가운데 합격으로 판정했지만 다른 사람이 같은 사진에 준 불합격으로 보류한 사진. 그 사람만 끝낼 수 있다. */
+  othersRejectCount?: number | null;
   /** 사진 없이 남아 사람이 처리 완료로 닫은 기록 수. counts.REVIEW와 processed에 그대로 들어 있고 reviewCount에는 없다. */
   handledCount?: number;
   /** 합계가 그대로여도 다른 사람이 확인하거나 처리 완료로 닫은 기록이 있으면 달라지는 검사별 변경 번호 */
@@ -242,6 +251,9 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 현재 판정에 대한 서버 설명. 사람이 확정한 뒤에는 처음 재검으로 온 이유와 다를 수 있다. */
   reasonCode?: string | null;
   reasonMessage?: string | null;
+  /** 모델이 양품으로 본 사진을 재검으로 보낸 까닭이 모델에 있을 때: 합격 기준을 정하지 못하는 모델이라 근거가 쌓여도 열리지 않는다 */
+  passHoldReason?:
+    'trained_from_nothing' | 'model_without_pass_cutoff' | 'more_than_two_labels' | null;
   /**
    * 서버가 매긴 불량 가능성 (분류: 양품 예측이면 1 − 확신도, 불량 예측이면 확신도, 이상 영역: 점수).
    * null은 점수가 없어 사람이 꼭 봐야 하는 사진(처리 오류 등), 없음(undefined)은 이전 서버다.
@@ -266,7 +278,7 @@ export interface InspectionRow extends AnomalyThresholds {
    * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
    * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
    * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
-   * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때 온다. 그 밖의 재검토에는 없다.
+   * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때, 판정 기록에 해석할 수 없는 항목이 있을 때 온다. 그 밖의 재검토에는 없다.
    */
   returnedFor?:
     | 'source_decision_changed'
@@ -279,13 +291,18 @@ export interface InspectionRow extends AnomalyThresholds {
     | 'settlement_open'
     | 'region_defect'
     | 'deleted_inspection_reject'
+    | 'record_unmatched'
     | null;
   /** 현재 확정 차수에서 두 사람 확인 대상으로 뽑힌 사진입니다. */
   secondCheck?: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | null;
   /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
   secondOpinionBasis?: 'hidden' | 'readable' | 'unknown' | null;
+  /** 요청한 본인이 두 번째 사람으로 한 동의가 이 확정의 근거이다. 다른 사람에게는 누구의 동의인지 보내지 않는다. */
+  secondOpinionOwn?: boolean;
   /** 담당자가 합격으로 정리한 사진이 한 사람의 합격을 더 기다리고, 요청한 사람이 그 판정을 할 수 있다. */
   settledPassAsks?: boolean;
+  /** 다른 사람의 합격을 이 사람이 같은 사진에 준 불합격이 보류하고 있다. 이 사람이 다시 판정해야 끝난다. */
+  rejectIsOwn?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;
   /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */
@@ -296,6 +313,11 @@ export interface InspectionRow extends AnomalyThresholds {
    */
   undoRecords?: 'undo' | 'disagreement' | null;
   /**
+   * 검사 이력에 해석할 수 없는 항목이 있는 사진. 서버는 불합격만 저장하고, 저장한 불합격은 되돌리지 않는다. 합격,
+   * 되돌리기, 이견 정리, 영역 확인, 합격에 대한 동의는 거절한다(record_unmatched).
+   */
+  rejectOnly?: boolean;
+  /**
    * 사진이 기다리는 이견: 효력이 남아 있는 판정(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
    * 사람의 확정을 되돌리려 해 기록된 이견이면 없다). 담당자가 이견 정리로 남길 판정과 사유를 기록한다.
    */
@@ -303,6 +325,13 @@ export interface InspectionRow extends AnomalyThresholds {
   disputedOpinion?: string | null;
   /** 담당자와 관리자에게만: 정리할 이견이 있는지와 마지막 이견 정리. 이견도 정리도 없으면 없다. */
   settlement?: SettlementState | null;
+  /**
+   * 사람이 불합격으로 판정했거나, 이견이 있었거나, 담당자가 이견을 정리한 적이 있다 (판정한 사람이 되돌린 것도 센다).
+   * 누구의 판정인지와 몇 번인지는 보내지 않으며, 첫 의견이 있다는 뜻도 아니다. 이전 서버면 없다.
+   */
+  rejectedBefore?: boolean;
+  /** 사람을 기다리는 이 사진에 요청한 사람이 앞서 직접 내린 판정. 다른 사람의 판정은 보내지 않는다. */
+  ownEarlierVerdict?: 'OK' | 'NG' | null;
   /** 서버가 줄인 사진 (긴 변 256 px) */
   thumbnailUrl?: string;
   /** 크게 볼 사진 (긴 변 2048 px, 원본 그대로) */
@@ -367,6 +396,8 @@ export interface DecisionGuard {
   policyRevision: string;
   closureReason?: string;
   override?: boolean;
+  /** 되돌리기에만: 화면이 알린 기록(행의 undoRecords). 서버가 다른 것을 기록하게 되면 409로 거절한다. */
+  records?: 'undo' | 'disagreement';
   /**
    * 확정을 누른 순간까지 사진이 화면에 다 그려져 보인 시간(ms). 화면이 재서 넣고, 서버가 확정과 같은 기록에
    * 남긴다. 없으면 잰 값이 없는 확정으로 센다 (API·도우미·이전 화면).

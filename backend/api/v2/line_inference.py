@@ -446,7 +446,7 @@ def current_answer(project, first, *, data=None, name=None):
     if verdict == "합격" and told is None and line_answers.PASS_RELEASED:
         # Nobody knows what the line was told first. It may have been a reject, and then the part stays rejected.
         return _resend_not_passed(dict(current, overrideHistory=history), STOP_UNCONFIRMED)
-    now = dict(current, reasons=reasons, reasonDetails=reason_details(reasons, current.get("fieldAssignment")),
+    now = dict(current, reasons=reasons, reasonDetails=reason_details(reasons, current.get("fieldAssignment"), current),
                overrideHistory=history, regionDecisions=current.get("regionDecisions") or [])
     if first.get("partId") and not now.get("partId"):
         now["partId"] = first["partId"]  # kept with the request key by a version whose records did not say it
@@ -516,7 +516,7 @@ _not_passed = line_answers.not_passed
 def _never_answered(project, item, reason, *, commissioning=None):
     """The pass is on record as unconfirmed and is not given to the line: the answer and the record are a re-check."""
     _not_passed(item, reason)
-    item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+    item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"), item)
     if commissioning is None:
         line_answers.withhold(item["decisionId"], reason)
         return item
@@ -694,6 +694,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
         passed = False   # by the model alone, before any hold of this record
         original = still_carried(db, state, item, check) if item.get("carriedDecision") else None
         held_now = False
+        repeats.linked(db, data, pixels)
         if item.get("carriedDecision") and not original:
             # The original was changed or contradicted while this photo was being scored.
             item.update(verdict="재검", reasons=["changed_evidence"], decisionSourceRun=None, carriedDecision=None,
@@ -867,7 +868,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             stored = line_answers.opened(project, item, key=key, data=data, original=original if carries else None,
                                          check=check if carries else None)
             later = dict(notice_after=line_answers.NOTICE_SECONDS)
-            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"), item)
         notice = decision_records.save(db, stored, **later)
         if stored is not item:
             line_answers.noticed(item["decisionId"], notice)

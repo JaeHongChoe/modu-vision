@@ -7,6 +7,7 @@ import {
   type InspectionRun,
 } from '../api/inspection';
 import {
+  isProcessingFailed,
   watchChange,
   watchPeriods,
   inspectionOutlines,
@@ -41,6 +42,8 @@ import {
   runSource,
   reviewRank,
   runHeadline,
+  openReviewCount,
+  runStateText,
   sortForReview,
   suspicion,
   rankedForReview,
@@ -205,6 +208,18 @@ describe('검사 목록의 판정 출처', () => {
     expect(reviewReason(row(1, { reason: 'stored_evaluation_required' }))).toContain('저장 평가');
     expect(reviewReason(row(1, { reason: 'automatic_pass_override_revoked' }))).toContain('예외');
     expect(reviewReason(row(1, { reason: 'model_not_designated' }))).toContain('운영 모델');
+  });
+  it('합격 기준을 정하지 못하는 모델의 합격 후보에는 근거가 갖추어질 때까지라고 하지 않는다 (S478)', () => {
+    const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
+    expect(reviewReason(held)).toContain('갖추어질 때까지');
+    for (const [passHoldReason, says] of [
+      ['more_than_two_labels', '이름표가 3개 이상'],
+      ['trained_from_nothing', '사전 학습 파일 없이'],
+      ['model_without_pass_cutoff', '합격 기준을 정하지 않는'],
+    ] as const) {
+      expect(reviewReason({ ...held, passHoldReason })).toContain(says);
+      expect(reviewReason({ ...held, passHoldReason })).not.toContain('갖추어질 때까지');
+    }
   });
   it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
     for (const reason of ['reject_sample', 'audit_sample']) {
@@ -382,6 +397,10 @@ describe('검토 순서와 번호', () => {
     expect(nextPending(sorted, 0)).toBe(1);
     expect(nextPending(sorted, 1)).toBe(0);
     expect(nextPending([row(1)], 0)).toBe(-1);
+    // 확정이 남아 있어도 다시 판정해야 끝나는 사진으로는 간다. 두 번째 확인만 남은 합격으로는 가지 않는다.
+    const waits = { ...row(2), decision: 'REVIEW' };
+    expect(nextPending([row(1), { ...waits, settledPassAsks: true }], 0)).toBe(1);
+    expect(nextPending([row(1), { ...waits, secondCheck: 'pending' as const }], 0)).toBe(-1);
     // 이 화면에서 이미 확정을 누른 번호는 목록이 다시 읽히기 전에도 건너뛴다
     expect(nextPending(sorted, 0, new Set([5]))).toBe(-1);
   });
@@ -1182,4 +1201,35 @@ it('두 번째 의견은 어떤 조건에서 낸 것인지 함께 적는다', ()
   const unknown = secondCheckText('agreed', 'unknown');
   expect(unknown).toContain('기록 없음');
   expect(unknown).not.toMatch(/표시하지 않음|표시했거나/);
+});
+
+describe('기다리는 검사와 다른 사람의 불합격으로 보류한 합격', () => {
+  const waitsForFile = { since: '2026-12-26T03:00:00Z', reason: 'locked' as const, message: '' };
+
+  it('검사 중일 때만 저장 대기라고 말한다', () => {
+    expect(runStateText(run({ state: 'running', waitsForFile }))).toBe('저장 대기');
+    expect(runStateText(run({ state: 'running' }))).toBe('검사 중');
+    expect(runStateText(run({ state: 'stopping', waitsForFile }))).toBe('중지하는 중');
+    expect(runStateText(run({ state: 'paused', waitsForFile }))).toBe('일시 정지');
+    expect(reviewRunStatus(run({ state: 'running', waitsForFile }))?.text).toBe('저장 대기');
+  });
+
+  it('불합격을 판정한 사람에게만 다시 묻고, 모두에게 재검으로 센다', () => {
+    const others = run({ reviewCount: 3, othersRejectCount: 1 });
+    expect([openReviewCount(others), attentionCount(others)]).toEqual([2, 3]);
+    expect(reviewQueue([others])).toMatchObject({ total: 3, waiting: 1, others: 1 });
+    expect(runHeadline(run({ reviewCount: 1, othersRejectCount: 1 }))).toBe('heldReject');
+    expect(runHeadline(run({ reviewCount: 1 }))).toBe('attention');
+    const held = row(1, { verdict: 'REVIEW', decision: 'REVIEW', recordedVerdict: 'OK' });
+    expect(isPending(held)).toBe(false);
+    expect([isPending, canDecide].map((ask) => ask({ ...held, rejectIsOwn: true }))).toEqual([
+      true,
+      true,
+    ]);
+  });
+});
+
+it('모델이 준비되지 않아 판정하지 않은 사진은 사유만 있어도 처리 실패로 본다', () => {
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'model_not_ready' }))).toBe(true);
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'low_confidence' }))).toBe(false);
 });

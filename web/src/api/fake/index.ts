@@ -8,6 +8,7 @@ import { simulatedAccess, fakeProjectAccess } from './access';
 import type { QueueItem } from '../projectAccess';
 import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeLabelQuality } from './labelQuality';
+import { fakeLabelRequests } from './labelRequests';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
 import { createFakeLineResponse } from './lineResponse';
@@ -50,6 +51,7 @@ import {
   server as serverMessages,
 } from '../../messages';
 import { trainingState } from '../../messages.trainingState';
+import { rounds } from '../../messages.rounds';
 import { friendlyMessage } from '../errors';
 import { createFakePrelabel } from './prelabel';
 import { changedWhileWritten } from './line';
@@ -171,6 +173,8 @@ export interface FakeOptions {
   trainFail?: boolean;
   /** 학습 엔진이 오류로 끝난다 (작업자의 원문이 내부 문장이다: 예외 이름, 내부 파일 이름) */
   trainFailRaw?: boolean;
+  /** 파일 없이 끝까지 돌았지만 배운 것이 없는 학습 */
+  trainFailNothing?: boolean;
   /** 서버가 설정된 GPU를 쓸 수 없다 */
   gpuOff?: boolean;
   /** 검출·영역 분할의 사전 학습 파일이 서버에 없다 */
@@ -243,6 +247,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     gpuUnavailable: flags.has('gpu-unavailable'),
     trainFail: flags.has('train-fail'),
     trainFailRaw: flags.has('train-fail-raw'),
+    trainFailNothing: flags.has('train-fail-nothing'),
     gpuOff: flags.has('gpu-off'),
     noPretrained: flags.has('no-pretrained'),
     gpuHidden: flags.has('gpu-hidden'),
@@ -272,6 +277,14 @@ const ESTIMATE: Record<Speed, number> = { 빠르게: 2, 보통: 4, 꼼꼼하게:
 
 /** 작업자가 결과를 남기지 않고 끝났을 때 서버가 남기는 원문 (train-fail 장면) */
 const KILLED = 'Owned worker exited before terminal publication (exit -9)';
+/** 서버의 문장 (backend/engine/training_rounds.py의 NOTHING_LEARNED). 관리자가 아닌 사람에게 하는 말이다 */
+const NOTHING_LEARNED = [
+  rounds.failure.reason,
+  rounds.failure.fromNothing.member,
+  '그다음',
+  rounds.failure.next,
+].join(' ');
+
 /** 학습 엔진이 오류로 끝났을 때의 원문 (train-fail-raw 장면, 서버 getitune_adapter의 문장과 같은 꼴) */
 const ENGINE_FAILED =
   'RuntimeError: getitune 학습 엔진이 오류로 끝났습니다 (종료 코드 1). 자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.';
@@ -728,6 +741,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const reevaluations = new Map<string, Reevaluation[]>();
   let evaluationSeq = 0;
   const archives = new Map<string, { at: string; deletedAt: string | null }>();
+  /** 끝낸 두 사람 확인 (프로젝트/항목) */
+  const secondDone = new Set<string>();
+  const reopenSecond = (projectId: string, item: string) =>
+    secondDone.delete(`${projectId}/${item}`);
   const inspections = new FakeInspections(
     opts.speedUp,
     (id) => rec(id).project.task,
@@ -1107,7 +1124,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     const integrity = scene.has('integrity') && stage >= 1;
     // 학습 실패 장면: 모델 학습 칸에 들어서면 작업자가 결과 없이 끝난다.
     const killed =
-      Boolean(opts.trainFail || opts.trainFailRaw) &&
+      Boolean(opts.trainFail || opts.trainFailRaw || opts.trainFailNothing) &&
       stage >= 2 &&
       j.stopAt === undefined &&
       !j.cancelled;
@@ -1144,10 +1161,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         deviceNote: F.deviceNote,
         elapsedSeconds: elapsed * SIMULATED_FACTOR,
         timeLeft: { seconds: null, basis: 'done' },
-        error: opts.trainFailRaw ? ENGINE_FAILED : KILLED,
-        failureCause: opts.trainFailRaw
-          ? { code: 'unknown', detail: ENGINE_FAILED }
-          : { code: 'worker_stopped', detail: KILLED },
+        error: opts.trainFailNothing ? NOTHING_LEARNED : opts.trainFailRaw ? ENGINE_FAILED : KILLED,
+        failureCause: opts.trainFailNothing
+          ? { code: 'nothing_learned', detail: NOTHING_LEARNED }
+          : opts.trainFailRaw
+            ? { code: 'unknown', detail: ENGINE_FAILED }
+            : { code: 'worker_stopped', detail: KILLED },
       };
     if (integrity)
       return {
@@ -1307,6 +1326,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
   });
   const labelQuality = fakeLabelQuality((id) => rec(id).dataset, organize);
+  const labelRequests = fakeLabelRequests(
+    (id) => rec(id).dataset,
+    (id) => api.getResults(id),
+    (id) => rec(id).project.normalLabel,
+  );
   const fieldReservations = new Map<string, Map<string, 'training' | 'holdout'>>();
   const reservations = (id: string) => {
     let rows = fieldReservations.get(id);
@@ -1554,12 +1578,18 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           labelQuality.hooks.decided(id, item, action, reasons, note);
           // 서버처럼: 검사 사진의 다른 의견은 첫 확정을 풀어 재검으로 되돌린다.
           const photo = /^second\/inspection\/(.+)-(\d+)\/\d+$/.exec(item);
-          if (action === 'disagree' && photo?.[1] && photo[2])
-            inspections.disagreed(id, photo[1], Number(photo[2]));
+          if (photo?.[1] && photo[2])
+            inspections[action === 'disagree' ? 'disagreed' : 'agreed'](
+              id,
+              photo[1],
+              Number(photo[2]),
+            );
         },
       },
+      secondDone,
     ),
     labelQuality: labelQuality.api,
+    labelRequests,
     capabilities: {
       teamSettings: true,
       simulatedAdministrator: access.role === 'admin',
@@ -1950,7 +1980,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               designationBlocker: {
                 code: 'pretrained_required' as const,
                 message:
-                  '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. 학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.',
+                  '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. 학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.' +
+                  (d.kind === 'detection'
+                    ? ' 파일 없이 학습한 모델은 불량을 거의 찾지 못할 수 있으며, 그 결과로 검출 성능을 판단할 수 없습니다.'
+                    : ''),
                 howToRegister:
                   '서버 관리자가 관리 → 사전 학습 파일 화면에서 승인한 파일을 등록하면 운영에 지정할 수 있는 모델을 학습할 수 있습니다.',
               },
@@ -2114,9 +2147,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
-    async resolveWrongPhoto(projectId, wrongId, action: WrongAction, _correction, reason) {
+    async resolveWrongPhoto(projectId, wrongId, action: WrongAction) {
       const r = rec(projectId);
-      r.resolved[wrongId] = resolutionText(action) + (reason ? ' · ' + reason : '');
+      r.resolved[wrongId] = resolutionText(action);
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
@@ -2630,6 +2663,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           partial: evaluated / 7 < 0.9,
           // 분류 모델의 채점: 맞힌 수와 틀린 수
           metrics: { total: evaluated, correct: evaluated - 1, wrong: 1 },
+          recordedMisses: { total: 0, unreadable: 0, photos: [], unreadModels: 0 },
+          labelChanges: {
+            since: reevaluations.get(modelId)?.length ? 'evaluation' : 'training',
+            compared: evaluated,
+            changed: 0,
+            toGood: 0,
+            toDefect: 0,
+            renamed: 0,
+            people: [],
+            openRequests: (await labelRequests.list(projectId, 'open', 1)).total,
+          },
         };
         const list = [item, ...(await api.evaluations!.list(projectId, modelId))];
         reevaluations.set(modelId, list);
@@ -2826,7 +2870,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
     async undoInspection(projectId, runId, rowId, guard) {
       await sleep(80 / opts.speedUp);
-      return inspections.undo(projectId, runId, rowId, guard);
+      const left = inspections.undo(projectId, runId, rowId, guard);
+      // 서버처럼: 두 번째 의견을 되돌리면 그 확인이 다시 기다린다.
+      reopenSecond(projectId, `second/inspection/${runId}-${rowId}/${left.decisionRevision}`);
+      return left;
     },
     inspectionImageUrl(projectId, runId, rowId, overlay) {
       return inspections.imageUrl(projectId, runId, rowId, overlay);

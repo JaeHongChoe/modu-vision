@@ -4,6 +4,7 @@ The application is started for real (``with client``), with two projects. Each h
 the pass folder, and a watch that ran when the service stopped."""
 import json
 import logging
+import os
 import sqlite3
 import time
 from collections import Counter
@@ -142,8 +143,10 @@ def plant(team, tmp_path_factory, monkeypatch, caplog):  # noqa: F811
 
 
 def settings_are(part, body):
-    """As damage leaves them: without the triggers and indexes of the table, which would refuse this content."""
-    with closing(sqlite3.connect(part.settings)) as db, db:
+    """As damage leaves them: without the triggers and indexes of the table, which would refuse this content. In one
+    transaction: a running server that opens the settings between two of these steps makes the triggers again."""
+    with closing(sqlite3.connect(part.settings, timeout=30)) as db, db:
+        db.execute("begin immediate")
         for kind, name in db.execute("""select type,name from sqlite_master where tbl_name='meta' and sql is not null
                                         and type in ('trigger','index')""").fetchall():
             db.execute(f'drop {kind} "{name}"')
@@ -169,10 +172,14 @@ def files_of(part):
 
 
 def put_back(part, files):
-    for file in part.settings.parent.glob("catalog.sqlite*"):
+    """With one rename for each file. Deleted first and written again, the settings are missing for a moment: a running server
+    that looks then makes empty ones, its live inspection finds no operating model, and they can end up over the backup."""
+    for file in part.settings.parent.glob("catalog.sqlite-*"):
         file.unlink()
     for file, data in files.items():
-        file.write_bytes(data)
+        beside = file.with_name(".kept-" + file.name)
+        beside.write_bytes(data)
+        os.replace(beside, file)
 
 
 @pytest.mark.parametrize("damage", (no_json, no_object, no_database))

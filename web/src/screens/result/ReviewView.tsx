@@ -1,5 +1,6 @@
 import { JudgeError } from './JudgeError';
-import { RelabelGoodDialog, isMissedDefectToGood } from './RelabelGoodDialog';
+import { AskLabelButton, RequestNote, useCanAsk, useLabelRequests } from '../access/LabelRequest';
+import type { LabelRequestView } from '../../api/labelRequests';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   useCapabilities,
@@ -94,8 +95,6 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     : areaScope;
   usePageTitle(app.steps.result, project.name);
   const resolve = useResolveWrongPhoto(project.id);
-  /** 이름표를 양품으로 바꾸려는 놓친 불량 사진 (사유를 적어 확인한 뒤에만 바꾼다) */
-  const [toGood, setToGood] = useState<WrongPhoto | null>(null);
   const samples = useTestSamples(project.id);
   const judge = useJudgePhoto(project.id, choice);
   const judgeBox = useRef<HTMLDivElement>(null);
@@ -235,6 +234,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         <DecisionStrip
           project={project}
           verdict={verdict}
+          holdReason={evidence?.reason}
           missed={missedFigure}
           errorsLink={canShowErrors ? '#wrong-good' : undefined}
           boxLimit={R.dense?.next === 'boxLimit'}
@@ -270,6 +270,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       {R.detection && (
         // 검출의 오판정 사진은 본문 폭 전체의 격자로 둔다 (좁은 왼쪽 열에 쌓으면 화면이 끝없이 길어진다)
         <DetectionMistakeGrid
+          projectId={project.id}
           mistakes={R.detection.mistakes}
           currentLabels={Boolean(R.detection.currentLabels)}
           oriented={Boolean(R.detection.oriented)}
@@ -299,33 +300,10 @@ export function ReviewView({ project, results: R }: ReviewProps) {
                   ? { id: resolve.variables.wrongId, message: resolve.error.message }
                   : null
               }
-              onAction={(w, action) => {
-                if (
-                  action === 'relabel' &&
-                  isMissedDefectToGood(w, sorting ? null : project.normalLabel)
-                )
-                  setToGood(w);
-                else resolve.mutate({ wrongId: w.id, action, correction: w.correction });
-              }}
+              onAction={(w, action) =>
+                resolve.mutate({ wrongId: w.id, action, correction: w.correction })
+              }
             />
-            {!sorting && project.normalLabel && (
-              <RelabelGoodDialog
-                photo={toGood}
-                normalLabel={project.normalLabel}
-                busy={resolve.isPending}
-                onCancel={() => setToGood(null)}
-                onConfirm={(reason) => {
-                  if (!toGood) return;
-                  resolve.mutate({
-                    wrongId: toGood.id,
-                    action: 'relabel',
-                    correction: toGood.correction,
-                    reason,
-                  });
-                  setToGood(null);
-                }}
-              />
-            )}
             <details className="adv detail-metrics">
               <summary>{M.detailSummary}</summary>
               <div className="body">
@@ -548,6 +526,8 @@ function WrongList({
 }) {
   const groups = groupWrong(wrong, normalLabel);
   const flat = groups.flatMap((g) => g.items);
+  const { latest } = useLabelRequests(projectId);
+  const canAsk = useCanAsk(projectId);
   const [zoom, setZoom] = useState<number | null>(null);
   const [shown, setShown] = useState(WRONG_PAGE);
   // 모델이 본 곳: 목록에서는 꺼 두고, 크게 보기에서는 켜 둔다. 판정·점수·순서와 무관한 표시다.
@@ -618,6 +598,10 @@ function WrongList({
                 <WrongCard
                   key={w.id}
                   w={w}
+                  projectId={projectId}
+                  request={latest.get(w.photo.id)}
+                  canAsk={canAsk && w.actions.some((a) => a.action === 'relabel')}
+                  missed={g.kind === 'missed'}
                   showMap={listMaps}
                   index={i}
                   normalLabel={normalLabel}
@@ -700,6 +684,10 @@ function WrongList({
 
 function WrongCard({
   w,
+  projectId,
+  request,
+  canAsk,
+  missed,
   showMap,
   index,
   normalLabel,
@@ -712,6 +700,12 @@ function WrongCard({
   canEdit: boolean;
   issue?: string;
   w: WrongPhoto;
+  projectId: string;
+  /** 이 사진의 마지막 이름표 확인 요청 */
+  request?: LabelRequestView;
+  canAsk: boolean;
+  /** 모델이 놓친 불량. 양품으로 바로 바꾸는 단추를 두지 않고 다른 사람에게 확인을 맡긴다. */
+  missed: boolean;
   /** 목록 사진에 모델이 본 곳을 겹친다 */
   showMap: boolean;
   index: number;
@@ -752,6 +746,7 @@ function WrongCard({
         </div>
         <p className="why">{w.reason}</p>
         {w.currentLabelNote && <p className="small">{w.currentLabelNote}</p>}
+        {request && <RequestNote projectId={projectId} request={request} />}
         {issue && (
           <p className="small wrong-issue" role="alert">
             {issue}
@@ -760,22 +755,33 @@ function WrongCard({
         <div className="acts">
           {w.resolution ? (
             <Pill>{w.resolution}</Pill>
-          ) : (
-            w.actions
-              .filter((a) => canEdit && a.action === 'relabel')
-              .map((a) => (
-                <div className="row" key={a.action}>
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => onAction(a.action)}
-                    title={a.label}
-                  >
-                    {AB.relabelOnly}
-                  </Button>
-                  <span className="small muted">{a.label}</span>
-                </div>
-              ))
+          ) : request?.state === 'open' ? null : (
+            <>
+              {!missed &&
+                w.actions
+                  .filter((a) => canEdit && a.action === 'relabel')
+                  .map((a) => (
+                    <div className="row" key={a.action}>
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => onAction(a.action)}
+                        title={a.label}
+                      >
+                        {AB.relabelOnly}
+                      </Button>
+                      <span className="small muted">{a.label}</span>
+                    </div>
+                  ))}
+              {canAsk && (
+                <AskLabelButton
+                  projectId={projectId}
+                  photoId={w.photo.id}
+                  suggested={w.ai.label}
+                  disabled={busy}
+                />
+              )}
+            </>
           )}
         </div>
       </div>

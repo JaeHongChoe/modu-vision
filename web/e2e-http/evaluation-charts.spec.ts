@@ -61,7 +61,7 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
   expect([p.task, p.stricter, p.source, p.adjustable]).toEqual([
     'classification',
     'higher',
-    'server',
+    'training',
     true,
   ]);
   expect(p.photos).toHaveLength(16);

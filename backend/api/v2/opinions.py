@@ -43,6 +43,7 @@ settle a disagreement. Nobody else reads opinions out of a history: ``reading`` 
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -148,7 +149,8 @@ def settlement_state(said):
     last = said.settlement
     if last is None and not said.can_be_settled:
         return None
-    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle, last=last and dict(
+    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle,
+                rejects=sum(o.opinion == DEFECT for o in said.opinions), last=last and dict(
         decision=last.decision, reason=last.reason, by=last.person, at=last.at, disputedSince=last.disputed_since))
 
 
@@ -320,18 +322,23 @@ def _decided(event):
     return (event.get("verdict") if event["kind"] in (DECIDE, CARRIED) else None), bool(event.get("sorting"))
 
 
-def _kept(events, run, pid, results):
-    """What the catalogue keeps as a second person's answer to a decision of this photo, readable or not: ``(its index, the
-    action it is about, the answer, its key, that decision as ``review_claims.second_check_matches`` compares it)``. The
-    action has the kind, the verdict and the class of ``_decided``."""
+def _asked(events, run, pid):
+    """The decisions of this photo that a second person could answer: ``(its index, the action, the key of an answer to it,
+    that decision as ``review_claims.second_check_matches`` compares it)``. The action has the kind, the verdict and the
+    class of ``_decided``."""
     for index, event in enumerate(events):
         said, named = _decided(event)
-        if not said or not event.get("at"):
-            continue
-        key = f"second/inspection/{run}-{pid}/{event['rev']}"
-        if key in results:
-            yield (index, dict(event, verdict=said, sorting=named), results[key], key,
+        if said and event.get("at"):
+            yield (index, dict(event, verdict=said, sorting=named), f"second/inspection/{run}-{pid}/{event['rev']}",
                    dict(event="decision", decision=said, actor=event["actor"], at=event["at"], pid=pid))
+
+
+def _kept(events, run, pid, results):
+    """What the catalogue keeps as a second person's answer to a decision of this photo, readable or not: ``(its index, the
+    action it is about, the answer, its key, that decision)`` (``_asked``)."""
+    for index, event, key, row in _asked(events, run, pid):
+        if key in results:
+            yield index, event, results[key], key, row
 
 
 def _answers(events, run, pid, results):
@@ -340,6 +347,14 @@ def _answers(events, run, pid, results):
     for index, event, check, key, row in _kept(events, run, pid, results):
         if review_claims.second_check_matches(check, key, run, row):
             yield index, event, check
+
+
+def _taken_back(events, run, pid, state):
+    """The same of the answers that their authors took back (``review_claims.undone_answers``), the oldest first."""
+    for index, event, key, row in _asked(events, run, pid):
+        for check in review_claims.undone_answers(state, key):
+            if review_claims.second_check_matches(check, key, run, row):
+                yield index, event, check
 
 
 def _unclear(events, run, pid, state, trial):
@@ -449,12 +464,15 @@ def with_agreements(events, run, pid, state, trial):
     place in the order where it was given: the catalogue says after which revision and which region answer
     (``afterRevision``, ``afterRegion``). An agreement of an earlier version says neither, and its time is no order. It
     is read against passing: an agreement with a pass came at once after that pass, one with a reject as late as it
-    can have come. So is a different opinion that a version kept there alone (``different``, which asks for ``trial``)."""
+    can have come. So is a different opinion that a version kept there alone (``different``, which asks for ``trial``). An
+    agreement that its author took back is there with its undo right after it (``review_claims.undone_answers``): it says
+    nothing any more, and neither does what they had said before it."""
     results = state.get("reviewResults")
     if not isinstance(results, dict):
         return events
     found = []
-    for index, event, check in _answers(events, run, pid, results):
+    for index, event, check in sorted([*_taken_back(events, run, pid, state), *_answers(events, run, pid, results)],
+                                      key=lambda entry: entry[0]):
         if check["action"] == "agree" and (event["kind"] != LEGACY or event["verdict"] == DEFECT):
             # (A frozen pass is none, and an agreement makes it none either. One with a frozen reject is a defect opinion.)
             found.append((index, check, dict(rev=event["rev"], kind=AGREE, actor=check["who"], at=check["at"],
@@ -473,17 +491,28 @@ def with_agreements(events, run, pid, state, trial):
         else:
             place = _last_stood(events, index)
         places.append((place, agreement))
+        if undone := check.get("undone"):
+            places.append((place, dict(rev=agreement["rev"], kind=UNDO, actor=undone["who"], at=undone["at"],
+                                       target=agreement["rev"], apart=True)))
     return _inserted(events, places)
 
 
 def with_regions(events, answers):
     """The actions of an inspected photo with people's answers to its regions, each at the place in the order where it
     was given. ``answers``: the rows of the region history, oldest first (``inspection_evidence.region_answers``). One
-    without its place (``after``) was given after everything else, as far as anybody can tell."""
+    without its place (``after``) was given after everything else, as far as anybody can tell. A release never comes behind a
+    confirmation of the same region that follows it in the history: where its place says so, the place is damaged."""
+    answers, afters, confirmed = list(answers), [], {}
+    for answer in reversed(answers):
+        after, region = answer.get("after") if type(answer.get("after")) is int else math.inf, answer["evidenceHash"]
+        if answer["decision"] == "confirm":
+            confirmed[region] = min(after, confirmed.get(region, math.inf))
+        else:
+            after = min(after, confirmed.get(region, math.inf))
+        afters.append(after)
     places = []
-    for answer in answers:
-        after = answer.get("after")
-        place = _place(events, after, None) if type(after) is int else len(events) - 1
+    for answer, after in zip(answers, reversed(afters)):
+        place = _place(events, after, None) if after != math.inf else len(events) - 1
         places.append((place, dict(rev=f"region@{answer['id']}", kind=REGION, region=answer["id"], actor=answer.get("actor"),
                                    at=answer.get("at"), evidenceHash=answer["evidenceHash"], held=answer.get("held"),
                                    seq=answer.get("seq"), verdict=DEFECT if answer["decision"] == "confirm" else None)))
@@ -568,8 +597,9 @@ def read(events):
             continue
         if kind == UNDO:
             taken = next((entry for entry in [*live, *disputes] if name and entry[0] == name
-                          and entry[2]["rev"] == event.get("target") and not entry[2].get("apart")), None)
-            if taken is not None:   # an agreement (``apart``) has the number of its decision
+                          and entry[2]["rev"] == event.get("target")
+                          and bool(entry[2].get("apart")) == bool(event.get("apart"))), None)
+            if taken is not None:   # an agreement (``apart``) has the number of its decision, and an undo of its own
                 live = [entry for entry in live if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
                 disputes = [entry for entry in disputes if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
             continue

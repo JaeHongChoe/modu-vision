@@ -117,7 +117,7 @@ def test_a_line_disagreement_waits_in_review_until_a_manager_settles_it(reviewer
     queued = [item for item in api.get(base + "/review", params=dict(kind="line")).raise_for_status().json()["items"]
               if item["id"] == "line/line-pass"]
     assert [item["disagreement"] for item in queued] == [dict(
-        decision="NG", opinion="OK", settlement=dict(canSettle=True, toSettle=True, last=None))], queued
+        decision="NG", opinion="OK", settlement=dict(canSettle=True, toSettle=True, rejects=1, last=None))], queued
     assert send().raise_for_status().json()["verdict"] != "합격"
 
     refused = other.put(settlement, json=dict(revision=2, verdict="OK", reason=REASON))

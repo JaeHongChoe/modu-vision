@@ -27,7 +27,7 @@ from backend.assistant.catalogue import policy
 from backend import webhook_transport
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, notice_body, record_recovery, review_claims,
-    routes, store, verdicts,
+    routes, store, stored_values, verdicts,
 )
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
@@ -250,7 +250,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
             db, record.get("fieldAssignment"), record.get("modelId"))}
         rules |= {rule for rule, in db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],))}
         db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
-    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
+    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"), item)
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
                          (item["decisionId"],)).fetchone()
@@ -278,7 +278,7 @@ def skipped_frame(db, root, spec, number, name, digest, at, frozen, seen):
     ``at``: when it was skipped. ``seen``: when the folder scan first saw this publication."""
     from . import alert_mail, operation_trends
     reasons = ["duplicate_content"]
-    entry = dict(decisionId=f"{root.name}-skip-{number:012d}", runId=root.name, time=at, project=spec["projectId"],
+    entry = dict(decisionId=record_recovery.skip_key(root.name, number), runId=root.name, time=at, project=spec["projectId"],
                  source="watch", modelId=spec["modelId"], modelDisplayName=spec.get("modelDisplayName"),
                  modelVersion=(spec.get("policy") or {}).get("modelCreatedAt"), policy=None, policyVersion=None,
                  photoHash=digest, name=name, verdict="건너뜀", reasons=reasons, reasonDetails=reason_details(reasons),
@@ -371,7 +371,7 @@ def sorting_result(record):
     An evidence hold or a failed photo closed as rejected still takes precedence.
     """
     record["sorting"] = True
-    reasons = record.get("reasons", [])
+    reasons = stored_values.reason_codes(record.get("reasons"))
     if "changed_evidence" in reasons:
         return
     history = record.get("overrideHistory") or []
@@ -457,11 +457,13 @@ def derive(db, root, project_id, spec, pid, data=None):
                 if event["revision"] in notes:
                     event["closureReason"] = notes[event["revision"]]
         if history and db.execute("select 1 from sqlite_master where name='decision_actions'").fetchone():
-            acts = {revision: json.loads(body) for revision, body in db.execute(
-                "select revision,body from main.decision_actions where pid=? and revision>0", (pid,))}
+            from .photo_history import read_actions
+            acts = {revision: said for _, revision, said in read_actions(db, [pid])}
         for event in history:
             meta = acts.get(event["revision"])
             if meta is None:
+                if event["revision"] in acts:   # nobody can read it: ``history_entries.accepted`` takes no such entry
+                    event["act"] = None
                 continue
             # What the person did and meant, as a line record says it (``act``): the opinions are read from it
             # (``opinions``), and the row alone does not tell a dispute from an undo, nor what was disputed.
@@ -1426,8 +1428,63 @@ def hidden_review(row, state, reader):
         return check.get("state") == "pending" and check.get("first") != reader
     # The person whose decision waits is the one who made the decision that stands (``checked_entry``): after an
     # undo that is not the undo's author.
-    return bool(row.get("humanVerdict") and current_check(row, state) == "pending"
-                and checked_entry(row.get("overrideHistory") or []).get("actor") != reader)
+    if row.get("humanVerdict"):
+        said = checked_entry(row.get("overrideHistory") or [])
+        return (review_claims.withheld(current_check(row, state), row["humanVerdict"])
+                and (said.get("actor") if isinstance(said, dict) else None) != reader)
+    return _ended_unmatched(row, state, reader)
+
+
+NOT_MATCHED = (record_recovery.UNMATCHED, record_recovery.BEHIND)   # why a comparison ends a pass that it cannot match
+
+
+def _names(row, reasons):
+    return isinstance(row.get("reasons"), list) and any(reason in row["reasons"] for reason in reasons)
+
+
+def _ended_unmatched(row, state, reader):
+    """The same pass after a comparison found that it cannot be matched and ended it: the photo waits for a decision, and
+    the history beside it still says who passed it."""
+    return (row.get("source") in ("run", "watch") and review_claims.checking(state) and _names(row, NOT_MATCHED)
+            and _passed_by_another(row.get("overrideHistory"), reader))
+
+
+def _passed_by_another(history, reader):
+    said = next((entry for entry in reversed(history or []) if isinstance(entry, dict) and entry.get("decision") == "OK"), None)
+    return said is not None and said.get("actor") != reader
+
+
+def ended_unmatched(db, state, reader, reasons):
+    """The same question of photos of an inspection (``db``), whose rows have lost the pass: ``reasons`` is what each of them
+    waits for (``returnedFor``). That it had been a pass is then what the first person said, and is not told to ``reader``."""
+    odd = [pid for pid, reason in reasons.items() if reason in NOT_MATCHED]
+    if not odd or not reader or not state.get("secondCheckBlind", True) or not review_claims.checking(state) or not db.execute(
+            "select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone():
+        return set()
+    histories = {}
+    for pid, decision, actor in db.execute("""select pid,decision,actor from main.decisions
+            where pid in (select value from json_each(?)) order by pid,revision""", (json.dumps(odd),)):
+        histories.setdefault(pid, []).append(dict(decision=decision, actor=actor))
+    return {pid for pid, history in histories.items() if _passed_by_another(history, reader)}
+
+
+def _ends_with_the_second(directory, row, state):
+    """Does the answer of a second person end what this record waits for? The inspection is asked as well: until a comparison
+    the record is whole and knows nothing of an action there that nobody can read. A file that somebody else holds is
+    waited for a second, not the usual thirty: the reader gets the general sentence then."""
+    if row.get("source") == "api" or current_check(row, state) != "pending":
+        return row.get("source") == "api"
+    from . import inspection
+
+    run, pid = row.get("runId"), row.get("rowId")
+    root = directory / "inspections" / run if isinstance(run, str) and re.fullmatch("[a-f0-9]{32}", run) else None
+    if root is None or type(pid) is not int or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
+        return True
+    try:
+        with inspection.connection(root, timeout=1) as db:
+            return (pid, "unmatched") not in list(review_claims.inspection_check_outcomes(db, state, run, [pid]))
+    except (*ODD, sqlite3.Error):
+        return True
 
 
 def require_unmasked_document(project, state, reader):
@@ -1439,13 +1496,16 @@ def require_unmasked_document(project, state, reader):
     with connection(directory) as db:
         for (raw,) in db.execute("""select body from (select case when json_valid(body) then body end as body from mes.decisions)
                 where body is null or json_extract(body,'$.lineSecondCheck.state')='pending'
-                or (? and json_extract(body,'$.humanVerdict') is not null)""",
-                (review_claims.checking(state),)):
+                or (? and (json_extract(body,'$.humanVerdict') is not null or exists(
+                    select 1 from json_each(body,'$.reasons') where value in (?,?))))""",
+                (review_claims.checking(state), *NOT_MATCHED)):
             if raw is None:
                 raise ApiV2Error(403, "decision_unreadable", "읽을 수 없는 판정 기록이 있어 두 사람 확인을 기다리는 판정이 들어 "
                                  "있는지 확인할 수 없습니다. 보고서는 프로젝트 담당자에게 요청하십시오.")
-            if hidden_review(json.loads(raw), state, reader):
-                raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다.")
+            if hidden_review(row := json.loads(raw), state, reader):
+                # One that cannot be matched ends with a new decision, not with a second person's.
+                raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다." if _ends_with_the_second(directory, row, state) else
+                                 "두 사람 확인을 대조할 수 없는 판정이 있습니다. 그 사진을 다시 판정한 뒤 조회하거나 프로젝트 담당자에게 요청하십시오.")
 
 
 # What a record keeps once somebody acted on it: it tells a possible second person what was said, or that something was.
@@ -1492,7 +1552,7 @@ def _held_now(row, stop):
     if stop:
         pass_stops.put(row, stop)
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
-    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
+    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"), row)
     return row
 
 
@@ -1533,6 +1593,9 @@ def decision_response(request, project, rows, limit, format, moment=None):
     zone = display_zone(request)
     model_names = {}
     modes = {}
+    for row in rows:
+        if "reasons" in row:
+            row["reasons"] = stored_values.reason_codes(row["reasons"])
     reader = getattr(request.state, "review_reader", None)
     blind = getattr(request.state, "blind_reader", None)
     review_state = store.metadata(project)[0] if rows else None    # once for the whole answer
@@ -1565,7 +1628,8 @@ def decision_response(request, project, rows, limit, format, moment=None):
             entries = row.get("overrideHistory") or []
             row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
-                row.update(reasons=list(before), overrideHistory=[])
+                # That the record cannot be matched names nobody: the photo says it to everybody too.
+                row.update(reasons=row["reasons"] if _names(row, NOT_MATCHED) else list(before), overrideHistory=[])
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
             # The keys too are those of a record nobody decided. That of an inspected photo has its first answer and an
@@ -1625,7 +1689,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
             if col == "modelNumber":
                 val = model_number(row.get("modelId"))
             elif col in ("passRule", "exceptionReason"):
-                criterion = (row.get("policy") or {}).get("passCriterion") or {}
+                criterion = stored_values.pass_criterion(row.get("policy")) or {}
                 val = PASS_RULE_LABELS.get(criterion.get("rule")) if col == "passRule" else criterion.get("reason")
             elif col in ("time", "modelVersion"):
                 val = local_timestamp(val, zone)

@@ -48,6 +48,12 @@ export function labelImbalance(
   return ratio >= IMBALANCE_RATIO ? { most, least, ratio } : null;
 }
 
+/** 사진이 가장 적은 이름표가 ``enough``장보다 적으면 그 이름표. 사진이 없는 이름표는 다른 안내가 먼저 막는다. */
+export function fewestPhotos(ds: ClassificationDataset, enough: number): Label | null {
+  const least = [...ds.labels].sort((a, b) => labelSize(a) - labelSize(b))[0];
+  return least && labelSize(least) > 0 && labelSize(least) < enough ? least : null;
+}
+
 /** 자동 점검: 중복, 불균형, 적은 이름표, 이름표 없는 사진. 문제가 없으면 "준비 완료" 하나. */
 export function classificationWarnings(
   ds: ClassificationDataset,

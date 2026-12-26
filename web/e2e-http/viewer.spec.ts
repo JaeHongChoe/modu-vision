@@ -1,16 +1,7 @@
 import { request as send } from 'node:http';
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
-import { png } from './images';
-import {
-  api,
-  backend,
-  seedDetection,
-  sleep,
-  token,
-  trainFast,
-  until,
-  upload,
-} from './site-helpers';
+import { largePng } from './images';
+import { api, backend, seedDetection, token, trainFast, until, upload } from './site-helpers';
 
 /**
  * 진짜 백엔드의 공통 사진 뷰어 (1차 1-A): 20 MP 합성 사진으로 박스 편집기와 한 장씩 확인을 연다.
@@ -27,8 +18,9 @@ const H = 3648;
 /** 어두운 사각형: 원본 (3000, 2000)부터 100 × 100 px */
 const MARK = { x: 3000, y: 2000, size: 100 };
 
-function largePhoto(): Buffer {
-  return png(
+async function largePhotoFile(): Promise<Buffer> {
+  const start = Date.now();
+  const photo = await largePng(
     W,
     (x, y) => {
       if (x >= MARK.x && x < MARK.x + MARK.size && y >= MARK.y && y < MARK.y + MARK.size)
@@ -40,17 +32,7 @@ function largePhoto(): Buffer {
     },
     H,
   );
-}
-
-/**
- * 사진을 만드는 몇 초 동안 Node가 멈춘다. 서버는 5초 쉰 연결을 닫는데, 멈춘 동안에는 그것을 알 수 없어
- * 바로 다음 fetch가 닫힌 연결로 나가 'fetch failed (write EPIPE)'로 실패한다. 한 번 쉬어 닫힌 연결을 버리게 한다.
- */
-async function largePhotoFile(): Promise<Buffer> {
-  const start = Date.now();
-  const photo = largePhoto();
   console.log(`[viewer] 20 MP 사진을 만든 시간 ms: ${Date.now() - start}`);
-  await sleep(100);
   return photo;
 }
 

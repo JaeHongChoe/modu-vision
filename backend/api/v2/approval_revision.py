@@ -42,7 +42,7 @@ PARTS = (
     ("labels", "이름표", frozenset({
         "labels", "normal_label", "normal_aliases", "normalRevision", "normalLabelRequired", "normalLabelCleared",
         "explicit_roles", "labelAgreements", "labelAgreementThreshold", "labelRejections", "labelClaimsReconciled",
-        "expertFlags", "defectBook",
+        "expertFlags", "defectBook", "labelRequests", "labelRenames",
     })),
     ("models", "모델과 작업 기록", frozenset({
         "jobs", "activeModelId", "designationHistory", "designationRemoval", "keepRecentModels", "modelFiles",
@@ -158,7 +158,7 @@ def _scoped_parts(state, name, args):
             return {k: grouped[k] for k in ("photos", "labels", "reviews", "field")}
         if name in {"create_label", "delete_label", "rename_label", "create_snapshot", "import_photos",
                     "import_labels_folder", "import_staged_labels", "start_embeddings", "reindex_photos",
-                    "reserve_import", "propagate_smart_prompt", "generate_synthetic_preview"}:
+                    "ask_label_confirmation", "reserve_import", "propagate_smart_prompt", "generate_synthetic_preview"}:
             grouped = parts(relevant)
             return {k: grouped[k] for k in ("photos", "labels")}
         if name in {"set_access", "assign_role", "configure", "revoke_inference_key", "put_region_draft",

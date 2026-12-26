@@ -15,6 +15,8 @@ import { ConfirmDialog } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
+import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
+import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { HeatmapControls, HeatmapImage } from '../../components/HeatmapOverlay';
 import { Tag } from '../../components/Tag';
@@ -90,6 +92,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
           held,
           noDefects: anomalyDefects === 0,
         })}
+        holdReason={evidence?.reason}
         missed={missedFigure(
           anomalyMissed,
           anomalyDefects,
@@ -117,7 +120,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
         <div className="s4-grid">
-          <AnomalyPhotos facts={facts} fmt={fmt} />
+          <AnomalyPhotos projectId={project.id} facts={facts} fmt={fmt} />
           <div className="s4-side">
             <ThresholdCard
               key={`${facts.modelId}:${facts.threshold}`}
@@ -424,7 +427,16 @@ function PhotoCounts({ photos }: { photos: AnomalyPhoto[] }) {
   );
 }
 
-function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number) => string }) {
+function AnomalyPhotos({
+  projectId,
+  facts,
+  fmt,
+}: {
+  projectId: string;
+  facts: AnomalyResults;
+  fmt: (n: number) => string;
+}) {
+  const { latest } = useLabelRequests(projectId);
   const groups = groupAnomalyPhotos(facts.photos, facts.threshold);
   const flat = groups.flatMap((g) => g.items);
   const openable = flat.filter((p) => photoOf(p) !== null);
@@ -449,6 +461,7 @@ function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number)
           threshold={facts.threshold}
           startIndex={((index += g.items.length), index - g.items.length)}
           shown={shown}
+          requests={latest}
           onZoom={(p) => {
             const i = openable.indexOf(p);
             if (i >= 0) setZoom(i);
@@ -470,16 +483,23 @@ function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number)
           onIndex={setZoom}
           onClose={() => setZoom(null)}
           caption={() => <PhotoFacts p={row} fmt={fmt} threshold={facts.threshold} inline />}
-          controls={() =>
-            row.heatmapUrl ? (
-              <HeatmapControls
-                overlay={overlay}
-                opacity={opacity}
-                onOverlay={setOverlay}
-                onOpacity={setOpacity}
+          controls={() => (
+            <>
+              <PhotoLabelRequest
+                projectId={projectId}
+                photoId={row.photoId}
+                mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
               />
-            ) : null
-          }
+              {row.heatmapUrl && (
+                <HeatmapControls
+                  overlay={overlay}
+                  opacity={opacity}
+                  onOverlay={setOverlay}
+                  onOpacity={setOpacity}
+                />
+              )}
+            </>
+          )}
           image={(photo) => (
             <HeatmapImage
               src={photo.preview ?? photo.url}
@@ -508,9 +528,11 @@ function PhotoGroup({
   threshold,
   startIndex,
   shown,
+  requests,
   onZoom,
 }: {
   group: AnomalyGroup;
+  requests: ReadonlyMap<string, LabelRequestView>;
   fmt: (n: number) => string;
   threshold: number;
   startIndex: number;
@@ -570,6 +592,7 @@ function PhotoGroup({
               <div>
                 <p className="mono name">{p.name}</p>
                 <PhotoFacts p={p} fmt={fmt} threshold={threshold} />
+                <PhotoRequestState request={requests.get(p.photoId)} />
               </div>
             </article>
           );

@@ -69,6 +69,7 @@ export function CarryPanel({
   row,
   regionMode,
   locked,
+  rejectOnly = false,
   highlighted,
   onHighlight,
   onCompare,
@@ -78,6 +79,8 @@ export function CarryPanel({
   sorting: boolean;
   row: InspectionRow;
   locked: boolean;
+  /** 서버가 영역의 확인·해제를 받지 않는 사진. 재검 이유는 판정 옆에 이미 있다. */
+  rejectOnly?: boolean;
   regionMode: 'blind' | 'unmapped' | 'hidden' | 'visible';
   highlighted: number | null;
   onHighlight: (index: number) => void;
@@ -92,7 +95,8 @@ export function CarryPanel({
   const regions = regionMode === 'blind' ? [] : (row.regionDecisions ?? []);
   const visible = regionMode === 'visible';
   const carried = carriedDecisionOf(row);
-  if (!row.needsReview && !carried && regions.length === 0) return null;
+  const asks = row.needsReview && !rejectOnly;
+  if (!asks && !carried && regions.length === 0) return null;
   const source = carried ? formatShortId(carried.sourceRun) : '';
   const record = (index: number, decision: 'confirm' | 'dismiss', hash: string) => {
     if (locked || !visible || review.isPending) return;
@@ -122,7 +126,7 @@ export function CarryPanel({
     d === 'confirm' ? C.stateConfirm : d === 'dismiss' ? C.stateDismiss : C.stateNone;
   return (
     <div className="stack carry-panel">
-      {row.needsReview && (
+      {asks && (
         <div role="alert">
           <WarningBox
             tone="warn"
@@ -213,38 +217,40 @@ export function CarryPanel({
                     </span>
                   )}
                 </span>
-                <span className="row">
-                  <Button
-                    size="sm"
-                    aria-label={C.confirmAria(i + 1)}
-                    disabled={
-                      locked ||
-                      !visible ||
-                      review.isPending ||
-                      (r.decision === 'confirm' && !(r.defectStands && !r.ownDefect))
-                    }
-                    onClick={() => record(i, 'confirm', r.evidenceHash)}
-                  >
-                    {C.confirm}
-                  </Button>
-                  <Button
-                    size="sm"
-                    aria-label={C.dismissAria(i + 1)}
-                    disabled={
-                      locked ||
-                      !visible ||
-                      review.isPending ||
-                      (r.decision === 'dismiss' && !r.ownDefect)
-                    }
-                    onClick={() => record(i, 'dismiss', r.evidenceHash)}
-                  >
-                    {C.dismiss}
-                  </Button>
-                </span>
+                {!rejectOnly && (
+                  <span className="row">
+                    <Button
+                      size="sm"
+                      aria-label={C.confirmAria(i + 1)}
+                      disabled={
+                        locked ||
+                        !visible ||
+                        review.isPending ||
+                        (r.decision === 'confirm' && !(r.defectStands && !r.ownDefect))
+                      }
+                      onClick={() => record(i, 'confirm', r.evidenceHash)}
+                    >
+                      {C.confirm}
+                    </Button>
+                    <Button
+                      size="sm"
+                      aria-label={C.dismissAria(i + 1)}
+                      disabled={
+                        locked ||
+                        !visible ||
+                        review.isPending ||
+                        (r.decision === 'dismiss' && !r.ownDefect)
+                      }
+                      onClick={() => record(i, 'dismiss', r.evidenceHash)}
+                    >
+                      {C.dismiss}
+                    </Button>
+                  </span>
+                )}
               </li>
             ))}
           </ul>
-          <p className="small muted">{C.regionNote}</p>
+          {!rejectOnly && <p className="small muted">{C.regionNote}</p>}
         </div>
       )}
     </div>

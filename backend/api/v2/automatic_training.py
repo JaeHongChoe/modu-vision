@@ -2,6 +2,71 @@
 from . import anomaly, detection, store, training_options as options
 from .verdict import project_normal_classes
 
+# What a classification compares its one-button training with. Each of them is a training of the EfficientNet model: the
+# fast classifier has no setting of its own that could differ.
+FURTHER_CLASSIFICATION = (dict(augmentation="strong"), dict(inputSize=320), dict(augmentation="none"))
+
+
+# A search for which the server would choose the candidates (``picked``).
+REFUSED = "이 서버가 고르는 후보는 모두 사전 학습 파일 없이 처음부터 시작하므로 후보 시험을 시작하지 않습니다."
+FILE_FIRST = "후보를 비교하려면 관리자가 먼저 ‘분류 경량형’ 모델의 사전 학습 파일을 설치해야 합니다."
+SETTING_FIRST = "후보를 비교하려면 관리자가 먼저 서버의 사전 학습 설정을 확인해야 합니다."
+ONE_BUTTON = "지금 학습하려면 학습 화면에서 기본 모델 1개를 학습하십시오."
+
+
+def from_nothing(request, project, state, plan=None):
+    """Would this candidate start without learned weights? ``None`` asks it of the one-button training itself.
+    The answer is what the page says of such a start (``scratch_recipe.facts``), or None."""
+    from . import routes
+
+    return routes._scratch_facts(request, project, state, "fast", plan)
+
+
+def further(request, project, state):
+    """The candidates beside the one-button training of a classification. None of them starts from nothing: that takes
+    many times as long, and its model could be chosen although it can never pass a photo by itself."""
+    if from_nothing(request, project, state):
+        return []  # from nothing there is one setting (scratch_recipe), so there is nothing to compare it with
+    plans = [options.Advanced(**chosen) for chosen in FURTHER_CLASSIFICATION]
+    return [plan for plan in plans if not from_nothing(request, project, state, plan)]
+
+
+def single_reason(request, project, state):
+    """Why an automatic training of this classification trains one model at every strength, or None."""
+    if project["task"] != "classification" or further(request, project, state):
+        return None
+    return "from_nothing" if from_nothing(request, project, state) else "others_from_nothing"
+
+
+def picked(request, project, state, plans, budget):
+    """The candidates of a search for which the person named none, and why the server cannot choose two (or None).
+
+    As in the one-button training, no candidate starts from nothing while a model with its file can be trained;
+    without any such file the choice stays as it is. The search answers with the reason, and the catalogue gives it to
+    the form, which says it before the press."""
+    if project["task"] != "classification" or not options.frozen_available():
+        return plans[:budget], None
+    # The weights belong to the model, whatever its input size.
+    first = {plan.model: plan for plan in reversed(plans)}
+    nothing = {model: from_nothing(request, project, state, plan) for model, plan in first.items()}
+    chosen = [plan for plan in plans if not nothing[plan.model]][:budget]
+    if len(chosen) >= 2:
+        return chosen, None
+    way = SETTING_FIRST if nothing[plans[0].model]["reason"] == "server_disabled" else FILE_FIRST
+    return chosen, f"{REFUSED} {way} {ONE_BUTTON}"
+
+
+def kept(task, plans):
+    """A candidate that the server chose with a pretrained file names that file as its start. If the file is gone when
+    its turn comes, it ends with the reason, and never starts from nothing or from another model instead."""
+    def promise(plan):
+        network = plan.model or (options.default_network() if task == "classification" else options.MODELS[task][0])
+        if not options.starts_from_file(network):
+            return plan
+        return plan.model_copy(update=dict(pretrained=True, **({"model": network} if task == "classification" else {})))
+
+    return [promise(plan) for plan in plans]
+
 
 def candidates(request, project, budget):
     from . import routes
@@ -59,14 +124,17 @@ def candidates(request, project, budget):
         plans.extend([options.Advanced(inputMode="tile"), options.Advanced(inputSize=384, inputMode="whole"),
                       options.Advanced(inputSize=384, inputMode="combined")])
     else:
-        plans.extend([options.Advanced(augmentation="strong"), options.Advanced(inputSize=320),
-                      options.Advanced(augmentation="none")])
-    return plans[:budget]
+        plans.extend(further(request, project, state))
+    # The first one is the one-button training itself. It begins with the order and has no settings.
+    return plans[:1] + kept(task, plans[1:budget])
 
 
-def winner(rows):
-    """Compare identical validation photos. Keep the baseline on ties or missing evidence."""
-    baseline = rows[0]
+def winner(rows, *, baseline=True):
+    """Compare identical validation photos. Keep the baseline on ties or missing evidence.
+
+    ``baseline`` is False when the first candidate of the plan left no model or learned nothing. Then nothing has to
+    be improved on in every count: the candidate with the fewest missed defects is chosen, and the first of equals."""
+    has_baseline, baseline = baseline, rows[0]
     reference = baseline["validation"]
     keys = ["missed", "flaggedGood"] if reference.get("missed") is not None else []
     if reference.get("wrong") is not None:
@@ -87,7 +155,8 @@ def winner(rows):
                 or any(scores.get(k) is None for k in keys)):
             continue
         candidate_rank = rank(scores)
-        if candidate_rank < best_rank and all(a <= b for a, b in zip(candidate_rank, baseline_rank)):
+        if candidate_rank < best_rank and (not has_baseline
+                                           or all(a <= b for a, b in zip(candidate_rank, baseline_rank))):
             best, best_rank = row, candidate_rank
     return best
 
@@ -117,8 +186,11 @@ def evaluation_rows(project, entry, *, splits=None):
     source = model_manifests.directory(project, digest) / "photos"
     if source.resolve() != Path(entry["frozenSource"]).resolve():
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")
+    from .missed_evidence import flag
+    # Recorded misses that left the project are scored by comparisons and re-evaluations, from their originals.
     state = model_manifests.read(project, digest)["state"]
-    photos, region = state["photos"].values(), state.get(inspection_region.APPLIED)
+    region = state.get(inspection_region.APPLIED)
+    photos = [p for p in state["photos"].values() if not flag(p, "carried")]
     if splits is None:
         splits = ("test",) if any(p.get("label") and p.get("split") == "test" for p in photos) else ("val",)
     rows = []

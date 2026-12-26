@@ -35,7 +35,11 @@ interface ServerImportJob {
   id: string;
   state: string;
   stage?: string;
-  import?: { added: number; skipped: { name: string; reason: string }[] };
+  import?: {
+    added: number;
+    skipped: { name: string; reason: string }[];
+    recordedDefects?: number;
+  };
 }
 
 interface ImportResponse {
@@ -61,6 +65,9 @@ function body(options: LabelImportOptions, extra: Partial<ImportBody> = {}): Imp
     reviewed: options.reviewed,
     ...(options.reviewEmpty ? { reviewEmpty: true } : {}),
     ...(options.duplicatePolicy ? { duplicatePolicy: options.duplicatePolicy } : {}),
+    ...(options.replaceExisting ? { replaceExisting: true } : {}),
+    ...(options.replaceExisting && options.replaceConfirmed ? { replaceConfirmed: true } : {}),
+    ...(options.leaveOutFaulty ? { leaveOutFaulty: true } : {}),
     mapping: options.mapping,
     ...(options.firstCornerAtHead ? { firstCornerAtHead: true } : {}),
     ...extra,
@@ -94,6 +101,11 @@ export function createHttpExchange(http: Http): ExchangeApi {
   return {
     async previewLabels(projectId, source, options, signal) {
       return (await send(projectId, source, options, {}, signal)).preview;
+    },
+    async labelFolders(projectId) {
+      type Folders = Awaited<ReturnType<ExchangeApi['labelFolders']>>;
+      const url = `${base(projectId)}/label-imports/folders`;
+      return (await http.get<{ items: Folders }>(url)).items;
     },
     async importLabels(projectId, source, options, previewToken, onJob, signal) {
       // 먼저 작업 번호를 받아 두어야 보내는 도중에도 취소를 요청할 수 있다.
@@ -138,6 +150,9 @@ export function createHttpExchange(http: Http): ExchangeApi {
               state: job.state,
               added: job.import?.added ?? 0,
               skipped: job.import?.skipped ?? [],
+              ...(job.import?.recordedDefects
+                ? { recordedDefects: job.import.recordedDefects }
+                : {}),
             };
           }
           if (job.stage === 'waiting' && i >= 4) throw unknown();

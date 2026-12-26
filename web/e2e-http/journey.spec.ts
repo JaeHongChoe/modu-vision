@@ -1,4 +1,4 @@
-import { relabelWrong, resultInspection } from '../e2e/result-actions';
+import { resultInspection } from '../e2e/result-actions';
 import type { ModelResultsResponse, ModelsResponse } from '../src/api/generated';
 import type { SearchJob } from '../src/api/training';
 import type { AnomalyResults } from '../src/api/anomaly';
@@ -25,7 +25,7 @@ import type {
 import { expect, test, type Page } from '@playwright/test';
 import { partImage, png, writeFolder } from './images';
 import { chooseTask, openMoreTasks } from '../e2e/home';
-import { call, confirmScratchStart, resultWhileMoving } from './site-helpers';
+import { call, confirmScratchStart, pickStrength, resultWhileMoving } from './site-helpers';
 
 /**
  * 진짜 백엔드(/api/v2)와 HTTP 어댑터로 걷는 네 화면.
@@ -109,11 +109,14 @@ async function pickFolder(page: Page, folder: string) {
   await (await chooser).setFiles(folder);
 }
 
+/** 사전 학습 파일 없이 시작한 분류 학습은 100단계를 채울 때까지 이어진다 (R161). CPU에서 몇 분 걸린다. */
+const SCRATCH_MS = 480_000;
+
 test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 보고 새 사진을 판정한다', async ({
   page,
   request,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(4 * SCRATCH_MS + 300_000);
   const leaks = watchForToken(page);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -181,15 +184,14 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   // 3. 만들기 — 가장 빠른 설정
   await expect(page).toHaveURL(/\/train$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습 시작');
-  await page.getByText('학습 방식').click();
-  await page.getByRole('radio', { name: '빠르게' }).check({ force: true });
+  const chosen = await pickStrength(page, '빠르게');
   await expect(page.locator('.recap')).not.toContainText('예상 시간');
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중|학습 완료/);
   await expect(page.getByText('수 분 이상 걸릴 수 있습니다')).toBeVisible(); // 긴 학습 안내
   await shot(page, '3-train');
-  await resultWhileMoving(page, 180_000);
+  await resultWhileMoving(page, SCRATCH_MS);
   await expect(page).toHaveURL(/\/result$/);
 
   // 4. 결과 확인 — 서버의 평가와 같은 숫자
@@ -219,8 +221,10 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
 
   // 틀린 사진을 id로 처리: 서버에서 이름표가 옮겨진다. 결과는 학습할 때 고정한 자료의 값이라 숫자는 그대로이고
   // (model-manifests.md), 화면은 숫자가 학습 때 기록이라는 것과 바뀐 것은 다음 학습부터라는 것을 말한다.
-  if (ev.mistakes.length > 0) {
-    await relabelWrong(page, page.getByRole('button', { name: '이름표 바꾸기' }).first());
+  // 놓친 불량은 다른 사람이 확정해야 바뀌므로 과검출 사진이 있을 때만 확인한다 (label-confirmation.spec.ts).
+  const relabel = page.getByRole('button', { name: '이름표 바꾸기' }).first();
+  if (await relabel.count()) {
+    await relabel.click();
     await expect(page.locator('.wrong.fixed')).toHaveCount(1);
     await expect(page.locator('.wrong.fixed')).toContainText('다음 학습에 반영');
     await expect(page.locator('.usebar')).toContainText(
@@ -237,11 +241,13 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   // 같은 조건으로 끝난 학습이 생겼으므로, 다시 학습할 때는 서버의 실측으로 예상 시간을 보인다
   await page.goto(`/p/${projectId}/train`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습된 모델이 있습니다');
-  await page.getByText('학습 방식').click();
-  await expect(page.getByRole('radio', { name: '보통' })).toBeChecked();
-  await expect(page.locator('.recap')).not.toContainText('예상 시간');
-  await page.getByRole('radio', { name: '빠르게' }).check({ force: true });
-  await expect(page.locator('.recap')).toContainText('예상 시간 (빠르게)');
+  if (chosen) {
+    await page.getByText('학습 방식').click();
+    await expect(page.getByRole('radio', { name: '보통' })).toBeChecked();
+    await expect(page.locator('.recap')).not.toContainText('예상 시간');
+    await pickStrength(page, '빠르게');
+  }
+  await expect(page.locator('.recap')).toContainText(chosen ? '예상 시간 (빠르게)' : '예상 시간');
   await expect(page.locator('.recap')).toContainText(
     '같은 조건(사진 수·속도·장치)으로 끝난 학습 1번',
   );
@@ -263,7 +269,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   expect(leaks).toEqual([]);
   const dist = process.env.MV_E2E_WEB_DIST as string;
   for (const f of readdirSync(join(dist, 'assets')))
-    expect(readFileSync(join(dist, 'assets', f), 'utf8')).not.toContain(token());
+    expect(readFileSync(join(dist, 'assets', f), 'utf8').includes(token())).toBe(false);
   expect(errors).toEqual([]);
 });
 
@@ -280,20 +286,14 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 
   // 꼼꼼하게는 최대 네 후보를 비교한다. 실제 후보가 학습 중일 때 탐색을 멈춘다.
-  await page.getByText('학습 방식').click();
-  await page
-    .getByRole('radio', { name: '꼼꼼하게' })
-    .check({ force: true })
-    .catch(async () => {
-      await page.getByText('꼼꼼하게', { exact: true }).first().click();
-    });
+  const chosen = await pickStrength(page, '꼼꼼하게');
   const accepted = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/training'),
   );
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   const search = (await (await accepted).json()) as SearchJob;
-  expect(search).toMatchObject({ automatic: true, maxRuns: 4 });
+  expect(search).toMatchObject({ automatic: true, maxRuns: chosen ? 4 : 2 });
   const searchPath = `/projects/${projectId}/jobs/${search.id}`;
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
   await expect
@@ -369,13 +369,13 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
 
 /** 폴더를 올려 가장 빠르게 학습하고 결과 화면까지 간다. */
 async function trainFast(page: Page, folder: string) {
-  test.setTimeout(900_000);
+  test.setTimeout(4 * SCRATCH_MS + 300_000);
   await pickFolder(page, folder);
   await expect(page.getByText(/사진 \d+장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await resultWhileMoving(page, 180_000);
+  await resultWhileMoving(page, SCRATCH_MS);
   await expect(page).toHaveURL(/\/result$/);
 }
 
@@ -1086,6 +1086,8 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   for (let i = 0; i < 10; i++) {
     await button('불량 없음').click();
     await expect(page.getByText(`확인한 사진 ${i + 1} / 12`)).toBeVisible();
+    // 같은 단추를 0.5초 안에 다시 누르면 두 번 클릭이고, 두 번 클릭은 한 장만 확인한다.
+    await page.waitForTimeout(600);
   }
   await expect(
     page.getByText('학습하려면 확인한 사진 중 불량 박스가 있는 사진이 한 장 이상 필요합니다.'),
@@ -1127,6 +1129,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
     },
   );
   expect(conflict.ok()).toBeTruthy();
+  await stage.getByRole('button', { name: /긁힘 박스/ }).click();
   await stage.getByRole('button', { name: /긁힘 박스/ }).press('ArrowRight');
   await expect(page.getByRole('alert')).toContainText('최신 박스를 불러왔습니다');
   const originalStageWidth = (await stage.boundingBox())!.width;
@@ -1176,12 +1179,13 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   for (let i = 1; i < 8; i++) await draw(i);
   for (const name of samples.slice(10).map((s) => s.name)) {
     await page.getByRole('button', { name, exact: true }).click();
+    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await button('불량 없음').click();
     await expect(page.getByRole('button', { name: `${name}, 확인됨`, exact: true })).toBeVisible();
   }
   await page.getByRole('button', { name: /part-02.png/ }).click();
   await addClass('찍힘');
-  await stage.getByRole('button', { name: /긁힘 박스/ }).focus();
+  await stage.getByRole('button', { name: /긁힘 박스/ }).click();
   await button('찍힘').click();
   await expect(page.locator('.boxlist')).toContainText('1. 찍힘');
   await button('긁힘').click();

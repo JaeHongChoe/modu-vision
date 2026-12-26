@@ -247,6 +247,46 @@ CLASSIFIED = {  # shade: (truth, (prediction, confidence))
 }
 
 
+@pytest.mark.parametrize(("extra", "engine", "reason", "remedy"), [
+    ("dent", "frozen_classifier", "more_than_two_labels", None),
+    (None, "getitune", "trained_from_nothing", "fast_classifier"),
+])
+def test_a_held_pass_of_a_model_without_a_cutoff_is_not_promised_a_pass(
+        server, monkeypatch, tmp_path, extra, engine, reason, remedy):  # noqa: F811
+    """The photo, its record, the table, the report and the forecast give the one answer (S478)."""
+    from backend.api.v2 import decision_reasons, inspection
+    import backend.engine.getitune_runtime as runtime_module
+    app, api, pid, project = _held_project(server, monkeypatch, "classification")
+    for name in ("good", "defect", *([extra] if extra else [])):
+        api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
+    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "good"}).status_code == 200
+    root = tmp_path / "model"
+    root.mkdir()
+    fake = FakeClassifier(root, {10: ("good", 1.), 20: ("good", .9999), 40: ("defect", .55)}, cutoff=None)
+    fake.metadata.update(engine=engine, pretrained=False, classes=["defect", "good", *([extra] if extra else [])])
+    monkeypatch.setattr(runtime_module, "classifier", lambda *args, **kwargs: fake)
+    monkeypatch.setattr(inspection, "classifier", lambda *args, **kwargs: fake)
+    rows = _inspect(api, pid, [(f"{shade}.png", _image(shade)) for shade in (10, 20, 40)])
+    sentence = decision_reasons.NEVER_OPENS[reason]
+    held, unsure = rows["10.png"], rows["40.png"]
+    # The recorded code stays: the rules about held passes read it.
+    assert held["reason"] == held["reasonCode"] == "pass_candidate_held"
+    assert held["passHoldReason"] == reason and held["reasonMessage"] == sentence
+    # Without a cutoff the threshold is 100%, so any other confidence is "low". What holds the photo is the model.
+    assert rows["20.png"]["reason"] == "low_confidence" and rows["20.png"]["passHoldReason"] == reason
+    assert rows["20.png"]["reasonMessage"] == sentence
+    # A photo the model called a defect without being sure is the ordinary case.
+    assert unsure["reason"] == "low_confidence" and unsure["passHoldReason"] is None
+    assert unsure["reasonMessage"] == decision_reasons.MESSAGES["low_confidence"]
+    base = f"/api/v2/projects/{pid}"
+    run = base + "/inspections/" + api.get(base + "/inspections").json()["items"][0]["id"]
+    policy = api.get(run).json()["policy"]
+    assert (policy["noCutoffReason"], policy["cutoffRemedy"]) == (reason, remedy)
+    assert sentence in api.get(run + "/results.csv").content.decode("utf-8-sig")
+    record, = [r for r in api.get(base + "/decisions").json()["items"] if r["reasons"] == ["pass_candidate_held"]]
+    assert record["reasonDetails"] == [dict(code="pass_candidate_held", message=sentence)]
+
+
 @pytest.mark.parametrize("stricter", [None, .9998])
 def test_classification_report_and_inspection_agree_photo_by_photo(server, monkeypatch, tmp_path, stricter):  # noqa: F811
     from backend.api.v2 import inspection, report_tables, store

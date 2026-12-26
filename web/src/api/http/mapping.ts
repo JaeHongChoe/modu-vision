@@ -259,11 +259,14 @@ export function photoFromServer(p: ServerPhoto, url: string, canExport = true): 
   if (p.canDelete != null) out.canDelete = p.canDelete;
   if (p.revision != null) out.revision = p.revision;
   if (p.duplicateOf) out.duplicateOf = p.duplicateOf;
+  // 현장에서 온 제안(field)은 현장 확인 화면이 따로 다룬다.
+  if (p.label === null && p.pendingLabel && p.labelSource !== 'field')
+    out.importedLabel = p.pendingLabel;
   return out;
 }
 
 /**
- * 받아 둔 사진과 counts로 이름표 칸 데이터를 만든다. 이름표 순서는 counts.labels의 순서.
+ * 받아 둔 사진과 counts로 이름표 칸 데이터를 만든다. 이름표 순서는 만든 순서(counts.labelOrder).
  * 칸마다 서버가 센 전체 수(count)를 함께 둔다. 받아 둔 사진은 그 앞쪽 일부일 수 있다.
  */
 export function datasetFromServer(
@@ -274,7 +277,7 @@ export function datasetFromServer(
 ): ClassificationDataset {
   const byId: Record<string, Photo> = {};
   const byLabel = new Map<string, string[]>();
-  for (const name of Object.keys(counts.labels)) byLabel.set(name, []);
+  for (const name of counts.labelOrder ?? Object.keys(counts.labels)) byLabel.set(name, []);
   const unlabeled: string[] = [];
   for (const p of photos) {
     byId[p.id] = photoFromServer(p, urlOf(p));
@@ -295,6 +298,7 @@ export function datasetFromServer(
     kind: 'classification',
     photos: byId,
     labels,
+    ...(counts.importedLabels ? { importedLabels: counts.importedLabels } : {}),
     unlabeled,
     unlabeledCount: Math.max(counts.unlabeled, unlabeled.length),
     ...(duplicateCount === undefined ? {} : { duplicateCount }),
@@ -505,6 +509,8 @@ export function wrongFromMistake(
     confidence: m.confidence === null ? 0 : Math.round(m.confidence * 100),
     // 서버가 정답·예측·확신도로 지은 문장 그대로. 원인(조명·흠집 등)은 말하지 않는다.
     reason: m.summary,
+    ...(m.kind ? { kind: m.kind } : {}),
+    ...(current && !current.predictionAvailable ? { predictionGone: true } : {}),
     actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],
   };
   if (current === null) {

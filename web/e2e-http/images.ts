@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { deflateSync } from 'node:zlib';
+import { setImmediate } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { deflate, deflateSync } from 'node:zlib';
 
 /** 외부 라이브러리 없이 작은 RGB PNG를 만든다. */
 function crc32(buf: Buffer): number {
@@ -68,19 +70,17 @@ export function twoPageTiff(width: number, height: number): Buffer {
   return Buffer.concat([first, second]);
 }
 
-export function png(
-  size: number,
-  pixel: (x: number, y: number) => [number, number, number],
-  height = size,
-): Buffer {
-  const raw = Buffer.alloc((size * 3 + 1) * height);
-  for (let y = 0; y < height; y++) {
-    raw[y * (size * 3 + 1)] = 0;
-    for (let x = 0; x < size; x++) {
-      const [r, g, b] = pixel(x, y);
-      raw.set([r, g, b], y * (size * 3 + 1) + 1 + x * 3);
-    }
+type Pixel = (x: number, y: number) => [number, number, number];
+
+function fillRow(raw: Buffer, size: number, y: number, pixel: Pixel) {
+  raw[y * (size * 3 + 1)] = 0;
+  for (let x = 0; x < size; x++) {
+    const [r, g, b] = pixel(x, y);
+    raw.set([r, g, b], y * (size * 3 + 1) + 1 + x * 3);
   }
+}
+
+function pngFile(size: number, height: number, packed: Buffer): Buffer {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -88,9 +88,28 @@ export function png(
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw)),
+    chunk('IDAT', packed),
     chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+export function png(size: number, pixel: Pixel, height = size): Buffer {
+  const raw = Buffer.alloc((size * 3 + 1) * height);
+  for (let y = 0; y < height; y++) fillRow(raw, size, y, pixel);
+  return pngFile(size, height, deflateSync(raw));
+}
+
+/**
+ * 만드는 데 몇 초가 걸리는 큰 사진. png()와 같은 바이트를 돌려주지만 몇 줄마다 Node의 다른 일을 먼저 하게 한다.
+ * 그래야 그사이 서버가 닫은 연결을 fetch가 알고 버린다 (서버는 5초, fetch는 4초 쉰 연결을 닫는다).
+ */
+export async function largePng(size: number, pixel: Pixel, height = size): Promise<Buffer> {
+  const raw = Buffer.alloc((size * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    fillRow(raw, size, y, pixel);
+    if (y % 16 === 15) await setImmediate();
+  }
+  return pngFile(size, height, await promisify(deflate)(raw));
 }
 
 /** 시드가 다르면 바이트도 달라서 서버가 중복으로 보지 않는다. */
@@ -133,6 +152,15 @@ export function partImage(
 }
 
 /**
+ * 양품은 초록, 불량은 붉은 단색 사진. 사전 학습 파일이 없는 작은 모델도 가려 배운다. 짧은 자동 학습(5회차)은
+ * 종류마다 160장쯤 있어야 하고, 그보다 적으면 남길 회차가 없어 실패로 끝난다.
+ */
+export function colourImage(seed: number, defect: boolean): Buffer {
+  const [r, g, b] = defect ? ([200, 60, 50] as const) : ([110, 130, 60] as const);
+  return png(64, (x, y) => (x + y * 64 === seed % 4096 ? [0, 0, 0] : [r + (seed % 8), g, b]));
+}
+
+/**
  * dir/dataset/<이름표>/*.png 와 사진이 아닌 파일 하나. 반환: 올릴 폴더 경로.
  * labels: 이름표 폴더 이름들(기본 정상·불량). duplicate: 첫 이름표의 첫 사진을 다른 이름으로 한 번 더 넣는다.
  */
@@ -142,6 +170,7 @@ export function writeFolder(
   labels: readonly string[] = ['정상', '불량'],
   duplicate = false,
   seed = 100,
+  image = partImage,
 ): string {
   const root = join(dir, 'dataset');
   labels.forEach((label, li) => {
@@ -149,11 +178,11 @@ export function writeFolder(
     for (let i = 0; i < perLabel; i++)
       writeFileSync(
         join(root, label, `p${li}-${i + 1}.png`),
-        partImage(seed + li * 400 + i, li % 2 === 1),
+        image(seed + li * 400 + i, li % 2 === 1),
       );
   });
   if (duplicate && labels[0])
-    writeFileSync(join(root, labels[0], 'copy-of-first.png'), partImage(seed, false));
+    writeFileSync(join(root, labels[0], 'copy-of-first.png'), image(seed, false));
   writeFileSync(join(root, '메모.txt'), '사진이 아닌 파일 (서버가 제외해야 함)');
   return root;
 }

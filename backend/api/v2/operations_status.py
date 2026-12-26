@@ -18,7 +18,7 @@ from . import (
     line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import watch
+from . import server_certificate, watch
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -318,8 +318,9 @@ class UnlinkedReject(BaseModel):
     """검사 번호. 라인 기록이면 없다."""
     photoId: int | None
     name: str | None
-    why: Literal["picture", "record", "line"]
-    """picture: 사진을 확인할 수 없음, record: 사진의 결정 기록을 읽을 수 없음, line: 라인 기록을 읽을 수 없음."""
+    why: Literal["picture", "record", "line", "moved"]
+    """picture: 사진을 확인할 수 없음, record: 사진의 결정 기록을 읽을 수 없음, line: 라인 기록을 읽을 수 없음,
+    moved: 이 번호에 다른 사진이 있고 불합격으로 판정한 사진은 파일 내용으로만 알 수 있음 (carried.displace)."""
     at: str
     openable: bool
     """검사 결과를 열어 사진을 다시 판정할 수 있다."""
@@ -329,6 +330,20 @@ class UnlinkedRejects(BaseModel):
     """어느 사진의 것인지 확인할 수 없는 불합격 기록. 하나라도 있으면 합격을 내보내지 않는다 (pass_stops)."""
     count: int
     items: list[UnlinkedReject]
+
+
+class DisplacedReject(BaseModel):
+    run: str
+    photoId: int
+    name: str | None
+    """지금 이 번호에 있는 사진이 아니라 불합격으로 판정한 사진의 이름. 기록에서 읽을 수 없으면 없다."""
+    at: str
+
+
+class DisplacedRejects(BaseModel):
+    """불합격으로 판정한 사진의 번호에 이제 다른 사진이 있는 기록 (carried.displace). 그 불합격은 같은 사진의 합격을 계속 막는다."""
+    count: int
+    items: list[DisplacedReject]
 
 
 class ChangedRecord(BaseModel):
@@ -399,10 +414,13 @@ class OperationsStatus(BaseModel):
     singlePersonLinePasses: SinglePersonLinePasses | None = None
     legacyHistoryHeld: LegacyHistoryHeld | None = None
     unlinkedRejects: UnlinkedRejects | None = None
+    displacedRejects: DisplacedRejects | None = None
     # The newest changes that concerned many records at once.
     passesChanged: list[PassesChanged] = Field(default_factory=list)
     # The project cannot be started or read (nothing else is known then but ``passCopyIssues``), or an inspection cannot.
     stopped: unstarted.StoppedProject | None = None
+    # Inspections that cannot store their results for now and go on by themselves.
+    waitingInspections: list[unstarted.WaitingInspections] = Field(default_factory=list)
 
 
 class InputStoppedNotice(BaseModel):
@@ -611,6 +629,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
     if unstarted.unreadable_inspections(project):
         result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
+    result["waitingInspections"] = unstarted.waiting(project)
     if hasattr(request.app.state, "team_accounts"):
         from .lifecycle import backup_timer_enabled
         result["backupScheduleRequired"] = not backup_timer_enabled()
@@ -624,6 +643,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["singlePersonLinePasses"] = carried.single_passes(project)
         result["legacyHistoryHeld"] = carried.legacy_held(project)
         result["unlinkedRejects"] = carried.unlinked_rejects(project)
+        result["displacedRejects"] = carried.displaced_rejects(project)
         from . import access, live_copies
         # A server path is for those who can go and take the copy out.
         responsible = access.role(state, getattr(request.state, "team_actor", None)) in ("admin", "manager")
@@ -709,7 +729,8 @@ UPGRADE_NOTICES = ("exceptionWithdrawal", "missTargetReset", "minimumReset")
 
 
 @router.post("/operations-status/upgrade-notices/acknowledge", openapi_extra=policy("direct"))
-def acknowledge_upgrade_notices(project_id: str, request: Request) -> UpgradeNoticesAcknowledged:
+def acknowledge_upgrade_notices(project_id: str, request: Request,
+                                body: unread_notices.ShownNotices | None = None) -> UpgradeNoticesAcknowledged:
     """A manager or administrator has read what an upgrade turned off or reset (releases withdrawn, a looser miss-rate
     target or a lower stored-evaluation minimum put back) and which notices could not be read (``unread_notices``). Until then the notices stay, whichever model is operating."""
     from . import access
@@ -723,7 +744,7 @@ def acknowledge_upgrade_notices(project_id: str, request: Request) -> UpgradeNot
         if (directory / decision_records.FILE).is_file():
             with decision_records.connection(directory) as db:
                 db.execute("begin immediate")
-                seen += ["unreadNotices"] if unread_notices.confirm(db) else []
+                seen += ["unreadNotices"] if body and unread_notices.confirm(db, body) else []
         if seen:
             access.audit(state, request, "upgrade_notices_acknowledged", notices=seen)
     return UpgradeNoticesAcknowledged(acknowledged=len(seen))
@@ -817,6 +838,7 @@ def queue_alerts(project, *, now=None):
     active.update({("storage", issue): (None, dict(
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
     )) for issue in current["storageIssues"]})
+    active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
         if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):

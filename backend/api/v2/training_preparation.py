@@ -27,7 +27,9 @@ def recorded(project, ref):
     with contextlib.closing(sqlite3.connect(path(project, ref).as_uri() + "?mode=rw", uri=True)) as db:
         state, _ = photo_pages.metadata(db)
         photo_pages.finish_partitions(db, project, state)
-        return dict(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
+        from .missed_evidence import overlay
+        state = dict(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
+        return overlay(project, state, db)
 
 
 def update(project, jid, **fields):
@@ -192,6 +194,8 @@ def submit(request, project, speed, advanced):
         if advanced and advanced.classWeights is not None:
             from .training_options import require_class_weights
             require_class_weights(project["task"], counts, advanced)
+        from .training_options import require_weights
+        require_weights(project["task"], advanced)
         if project["task"] == "segmentation":
             from . import segmentation
             segmentation.require_training_classes(segmentation.active_classes(counts["photosPerClass"]), advanced)

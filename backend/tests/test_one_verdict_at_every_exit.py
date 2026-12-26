@@ -1758,7 +1758,7 @@ def test_the_hold_the_defects_and_the_dispute_are_three_answers(reviewers, monke
     with monkeypatch.context() as person:
         person.setattr(inspection, "actor", lambda request: "third")
         disputed = stand.decide(case.api, case.run, case.summary, 1, "OK", 1, override=True, visibleMs=600).raise_for_status().json()
-    assert disputed["settlement"] == dict(canSettle=True, toSettle=True, last=None)
+    assert disputed["settlement"] == dict(canSettle=True, toSettle=True, rejects=1, last=None)
     settle = lambda revision, verdict="OK": case.api.post(case.run + "/photos/1/settlement", json=dict(  # noqa: E731
         decision=verdict, reason="규격 안의 흠집", revision=revision, policyRevision=case.summary["policyRevision"]))
     assert settle(2).json()["code"] == "photo_not_shown"   # V12: who settles as good has opened the photo
@@ -1770,15 +1770,17 @@ def test_the_hold_the_defects_and_the_dispute_are_three_answers(reviewers, monke
         record = json.loads(db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()[0])
     said = opinions.reading(record, store.metadata(case.project)[0])
     assert not said.defect_counts and [o.opinion for o in said.opinions] == ["NG", "OK", "OK"]                    # the defects
-    last = dict(decision="OK", reason="규격 안의 흠집", by="admin", at=settled["reviewedAt"], disputedSince=False)
+    last = dict(decision="OK", reason="규격 안의 흠집", by="admin", at=settled["reviewedAt"], disputedSince=False,
+                canUndo=True)
     row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
-    assert row["settlement"] == dict(canSettle=True, toSettle=False, last=last)                                 # the dispute
+    assert row["settlement"] == dict(canSettle=True, toSettle=False, rejects=1, last=last)                                 # the dispute
     # Only a manager is told. The first person says defect again: asked again, with the last settlement beside it.
     member, = case.other.get(case.run + "/photos").raise_for_status().json()["items"]
     assert member["settlement"] is None
     stand.decide(case.other, case.run, case.summary, 1, "NG", 3, override=True).raise_for_status()
     row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
-    assert row["decision"] == "NG" and row["settlement"] == dict(canSettle=True, toSettle=True, last=dict(last, disputedSince=True))
+    assert row["decision"] == "NG" and row["settlement"] == dict(
+        canSettle=True, toSettle=True, rejects=1, last=dict(last, disputedSince=True, canUndo=False))
 
 
 def test_a_reject_over_a_pass_can_be_settled_like_a_pass_over_a_reject(reviewers, monkeypatch):

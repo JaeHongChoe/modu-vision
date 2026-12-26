@@ -101,11 +101,16 @@ def freeze(project, state, options, *, edit_baseline=None):
     from .inspection_region import APPLIED, applied, place_photo
     if applied(state):
         snapshot[APPLIED] = applied(state)
+    from .missed_evidence import flag
+    if state.get("labelRequests"):
+        # Marks being corrected for an open request are not truth until a second person confirms them.
+        from .label_requests import original_photos
+        snapshot["photos"] = original_photos(project, state)
     photos = snapshot["photos"]
     from .legacy_inputs import training_guard
     training_guard(sum(bool(photo.get("inputIssue")) for photo in photos.values()))
     if any(not photo.get("sha256") for photo in photos.values()):
-        photos = {pid: photo if photo.get("sha256") else seal_legacy_photo(project, photo)
+        photos = {pid: photo if photo.get("sha256") or flag(photo, "unreadable") else seal_legacy_photo(project, photo)
                   for pid, photo in photos.items()}
         snapshot["photos"] = photos
     manifest = dict(version=1, task=project["task"], state=snapshot, options=options)
@@ -130,8 +135,11 @@ def freeze(project, state, options, *, edit_baseline=None):
     try:
         folders = {}
         for photo in photos.values():
+            if flag(photo, "unreadable"):
+                continue  # A recorded miss without its picture is counted as a miss, not read.
             original = preserve(project, photo)
-            if project["task"] == "classification" and photo.get("label"):
+            # A recorded miss that left the project is evaluated, never learned from.
+            if project["task"] == "classification" and photo.get("label") and not flag(photo, "carried"):
                 folder = store.photo_folder(photo)
                 dest = stage / "photos" / folder / photo["file"]
                 if photo.get("storageFolder"):
@@ -415,7 +423,9 @@ def collect(project, state, protected_source=None):
     if pinned(project) or any(j.get("preparing") and j.get("last_state") in ("queued","running","stopping") for j in state["jobs"].values()):
         return  # Snapshot and its objects are pinned until preparation settles.
     keep = set(referenced(state))
-    live = {p["sha256"] for p in state["photos"].values()}
+    from .missed_evidence import hashes
+    recorded = hashes(project)
+    live = {p["sha256"] for p in state["photos"].values()} | (recorded or set())
     for digest in keep:
         live.update(p["sha256"] for p in read(project, digest)["state"]["photos"].values())
     root = store.v2_dir(project)
@@ -430,15 +440,16 @@ def collect(project, state, protected_source=None):
         if folder.name not in keep and folder.is_dir():
             shutil.rmtree(folder)
     for path in (root / "originals").glob("*/*"):
-        if path.name not in live:
+        if recorded is not None and path.name not in live:
             path.unlink(missing_ok=True)
 
 
 def _training_input(photo):
-    # A later reader recognizing an unsupported format is not a file or label edit.
-    if "inputIssue" not in photo:
+    # A later reader recognizing an unsupported format is not a file or label edit. Neither is the mark that a model
+    # missed this photo.
+    if "inputIssue" not in photo and "recordedMiss" not in photo:
         return photo
-    return {key: value for key, value in photo.items() if key != "inputIssue"}
+    return {key: value for key, value in photo.items() if key not in ("inputIssue", "recordedMiss")}
 
 
 def changes(project, state, active):
@@ -475,7 +486,9 @@ def changes(project, state, active):
                     split_only += 1
             edited.sort()
         added = sorted(current.keys() - frozen.keys())
-        removed = sorted(frozen.keys() - current.keys())
+        from .missed_evidence import flag
+        removed = sorted(pid for pid in frozen.keys() - current.keys()
+                         if not ("editBaseline" not in manifest and flag(frozen[pid], "carried")))
         result.append(dict(modelId=model, manifestDigest=ref, running=running,
                            active=model == active, added=added, removed=removed, edited=edited,
                            splitOnlyCount=split_only, count=len(added) + len(removed) + len(edited)))

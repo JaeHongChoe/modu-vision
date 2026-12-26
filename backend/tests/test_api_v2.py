@@ -150,7 +150,7 @@ def trained(server):
     app, api = server
     project = create(api, "검사 분류")
     job = imported(api, project)
-    assert job["import"] == {"added": 16, "skipped": []}
+    assert job["import"] == {"added": 16, "skipped": [], "recordedDefects": 0}
     listing = photos(api, project)
     assert listing["counts"] == {"total": 16, "train": 12, "val": 4, "test": 0, "unlabeled": 0,
                                  "labels": {"NG": 8, "OK": 8}}
@@ -721,8 +721,11 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     wrong = first["mistakes"][0]["photo"]
     other = "NG" if wrong["label"] == "OK" else "OK"
     if other == "OK":
-        refused = relabel(api, project, wrong, other)
-        assert refused.status_code == 422 and refused.json()["code"] == "correction_reason_required"
+        # A missed defect becomes good only with a second person. Another defect label is an ordinary correction.
+        refused = relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.")
+        assert refused.status_code == 409 and refused.json()["code"] == "label_confirmation_required"
+        other = "긁힘"
+        assert api.post(f"/api/v2/projects/{project}/labels", json={"name": other}).status_code in (200, 201)
     assert relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.").status_code == 200
     after = api.get(f"/api/v2/projects/{project}/models/{model}/results")
     assert after.status_code == 200, after.text
@@ -817,7 +820,7 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     body = judge()
     assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
     # Another label taking the old name is not normal
-    api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
+    assert api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"}).status_code == 200
     assert "좋음" not in state_of(app, project)["normal_aliases"]
     assert api.get(f"/api/v2/projects/{project}").json()["normalLabel"] == "합격"
     # Changing the role later must name an existing label; null clears it

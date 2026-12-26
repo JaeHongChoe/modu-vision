@@ -23,6 +23,7 @@ OWN_EVALUATION = "detection_evaluation.json"   # at the threshold of the model i
 
 class Detector:
     files = None  # model_files.ModelFiles once bound
+    cancelled = None  # the event of a training that may stop while its model is evaluated
 
     def __init__(self, project, model_id):
         models = Path(project["models_dir"]).resolve()
@@ -166,6 +167,10 @@ class Detector:
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        if getattr(self, "project", None):
+            # The next cut-off replaces this file. What it shows a model would have passed is recorded first.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.refresh(self.project)
         return result
 
     def finish_evaluation(self):
@@ -193,6 +198,8 @@ class Detector:
         for name, truth, split, pid, display in rows:
             if split != "val":
                 continue
+            if self.cancelled is not None and self.cancelled.is_set():
+                raise InterruptedError("The training was cancelled during its evaluation.")
             path = Path(name).resolve()
             if not path.is_relative_to(
                 (Path(self.project["project_dir"]) / "v2").resolve()

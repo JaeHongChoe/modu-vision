@@ -73,15 +73,21 @@ def day(person, base):
 
 
 def says_recheck(plant, run, *, checked):
-    """The photo in every reader the screens use, for every role that opens them."""
+    """The photo in every reader the screens use, for every role that opens them. With the check on, what the first person
+    said is kept from the second (``review_claims.withheld``): an ordinary re-check with the same reason."""
     identifier = run_id(run) + "-1"
     for person in (plant.manager, plant.second, plant.first):
+        withheld = checked and person is plant.second
         record = ledger(person, plant.base)[identifier]
-        assert (record["verdict"], record["recordedVerdict"], record["reasons"]) == (REVIEW, PASS, [CODE]), record
+        assert (record["verdict"], record.get("recordedVerdict"), record["reasons"]) == (REVIEW, None if withheld else PASS, [CODE]), record
         opened = person.get(run + "/photos", params=dict(after=0, limit=1)).json()["items"][0]
         for row in (photo(person, run), opened, person.get(run + "/rows").json()["items"][0]):
-            assert (row["decision"], row["recordedVerdict"], row["reasonCode"], row["reasonMessage"]) == (
-                "REVIEW", "OK", CODE, REASON), row
+            assert (row["reasonCode"], row["reasonMessage"]) == (CODE, REASON), row
+            if withheld:
+                assert (row["decision"], row["verdict"], row.get("recordedVerdict"), row["reviewer"]) == (None, "REVIEW", None, None), row
+                assert not row.get("settledPassAsks") and not row.get("secondCheck"), row
+                continue
+            assert (row["decision"], row["recordedVerdict"]) == ("REVIEW", "OK"), row
             assert row["settledPassAsks"] is True and row.get("secondCheck") == ("unmatched" if checked else None), row
         text = person.get(run + "/results.csv").raise_for_status().content.decode("utf-8-sig")
         line, = csv.DictReader(io.StringIO(text))

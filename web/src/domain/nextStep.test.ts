@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PassEvidence } from '../api/passEvidence';
+import { passEvidenceFromOperating, type PassEvidence } from '../api/passEvidence';
 import type { RoutingForecast } from '../api/routingForecast';
 import type { NextStep } from './denseReading';
 import {
@@ -15,7 +15,7 @@ import {
 } from './nextStep';
 import { passHold } from '../api/homeHooks';
 import { anomaly, inspection } from '../messages';
-import { evidence as E } from '../messages.evidence';
+import { evidence as E, holdAdvice } from '../messages.evidence';
 import { applyBar } from '../messages.review';
 import { weak } from '../messages.weak';
 
@@ -97,6 +97,10 @@ describe('보류의 주 행동은 원인을 따른다', () => {
 
   it('원인을 사진이나 학습으로 풀 수 없으면 주 단추를 두지 않는다', () => {
     expect(holdAction('unverifiable_inputs')).toBe('none');
+    // 합격 기준을 정하지 못하는 모델은 불량 사진을 더해도 같다 (R161).
+    expect(holdAction('trained_from_nothing')).toBe('none');
+    expect(holdAction('model_without_pass_cutoff')).toBe('none');
+    expect(holdAction('more_than_two_labels')).toBe('none');
     expect(holdAction('something_new')).toBe('none');
     expect(holdAction(null)).toBe('none');
   });
@@ -113,6 +117,29 @@ describe('보류의 주 행동은 원인을 따른다', () => {
       expect(inspection.reasons[r]).toBeTruthy();
     }
   });
+});
+
+it('합격 기준을 정하지 못하는 모델의 답은 하나이고, 파일은 자동 합격을 열 수 있을 때만 권한다 (S478)', () => {
+  for (const r of ['trained_from_nothing', 'model_without_pass_cutoff', 'more_than_two_labels']) {
+    expect(E.reason[r]).toBeUndefined();
+    expect(E.summary.held[r]).toBeTruthy();
+    expect(inspection.reasons[r]).toBeTruthy();
+    expect(holdAdvice(r, 'fast_classifier')).toContain('사전 학습 파일');
+    expect(holdAdvice(r)).toBe(E.opens.none);
+    expect(holdAdvice(r, null)).not.toContain('파일');
+  }
+  expect(holdAdvice('miss_bound_exceeded')).toBe(E.reason.miss_bound_exceeded);
+  expect(holdAdvice('something_new')).toBe(E.reason.other);
+  const operating = {
+    modelId: 'm',
+    status: 'held',
+    reason: 'trained_from_nothing',
+    missRateUpper95: null,
+  };
+  expect(passEvidenceFromOperating({ ...operating, remedy: 'fast_classifier' })?.remedy).toBe(
+    'fast_classifier',
+  );
+  expect(passEvidenceFromOperating({ ...operating, remedy: null })?.remedy).toBeUndefined();
 });
 
 describe('불량 검증 없음은 한 낱말이다', () => {
