@@ -145,6 +145,23 @@ def test_a_pass_that_has_only_waited_for_its_second_person_was_never_taken_back(
     assert said(tables, TAKEN_BACK) == said(tables, SENT_BACK) == []
 
 
+def test_unreadable_actions_do_not_break_the_report_or_turn_into_legacy_passes(reviewers):  # noqa: F811
+    from backend.tests.test_secondcheck_undo_2026_12_24 import set_action
+
+    api, _, base, project = reviewers
+    second_check(api, base, 100)
+    run = upload(api, base, ["first.png", "second.png", "third.png"])
+    summary = terminal(api, run)
+    for pid in (1, 2, 3):
+        decide(api, run, summary, pid, "OK", 0).raise_for_status()
+    set_action(project, run, 1, 1, "{")
+    set_action(project, run, 2, 1, json.dumps(dict(verdict="OK")))
+    set_action(project, run, 3, 0, "{")
+    tables = report(api, project, run)
+    assert [row["현재 판정"] for row in photos(tables).values()] == ["재검"] * 3
+    assert said(tables, TAKEN_BACK) == []
+
+
 def test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers(reviewers, monkeypatch, tmp_path):  # noqa: F811
     api, other, base, project = reviewers
     disputed_and_rejected(api, other, base)
@@ -483,6 +500,24 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
     page, _, _ = model_report(server, pid, model, tmp_path)
     assert "학습 후 사진 2장의 이름표나 파일이 바뀌었습니다." in page
     assert "이 평가 뒤에 시험 사진 1장이 다시 바뀌었습니다." in page
+
+
+def test_a_recorded_miss_is_not_a_photo_edit_after_reevaluation(monkeypatch):
+    from backend.api.v2 import model_manifests
+
+    photo = dict(label="defect", sha256="one", split="test")
+    state = dict(photos={"one": dict(photo, recordedMiss=dict(reason=None, count=1))})
+    monkeypatch.setattr(model_manifests, "read", lambda *_: {"state": state})
+    entry = dict(evaluations=[dict(manifestDigest="test", evaluatedAt=1, originalTotal=1, evaluated=1,
+                                   metrics=dict(total=1, missed=1, falseRejects=0, review=1))])
+
+    def detail(live):
+        return report_first_page._evaluated_again(dict(task="anomaly"), entry, {"one": live}, timezone.utc)[1]
+
+    assert "불량 사진 1장 중 놓친 불량 1장" in detail(photo)
+    assert "다시 바뀌었습니다" not in detail(photo)
+    for changed in (dict(photo, label="good"), dict(photo, sha256="two")):
+        assert "시험 사진 1장이 다시 바뀌었습니다" in detail(changed)
 
 
 def test_added_photos_alone_do_not_make_the_figures_wrong(server, tmp_path):  # noqa: F811

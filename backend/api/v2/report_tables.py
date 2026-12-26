@@ -658,7 +658,7 @@ def recover_anomaly_thresholds(db, periods):
 SPATIAL_COLUMNS = {"detection": "검출 박스 수", "segmentation": "분할 영역 수"}
 
 
-def held_at_intake(db):
+def held_at_intake(db, actions):
     """Photos an earlier inspection's hold sent to a person when they were inspected, whatever the model said then.
 
     Before the first action the hold is the present one; that action keeps the photo as it was until then
@@ -669,9 +669,8 @@ def held_at_intake(db):
     if acted:
         present += " and pid not in (select pid from decisions)"
     held = {row[0] for row in db.execute(present)} if table_exists(db, "evidence") else set()
-    if table_exists(db, "decision_actions"):
-        held |= {row[0] for row in db.execute(
-            "select pid from decision_actions where revision=0 and json_extract(body,'$.needsReview')=1")}
+    held.update(pid for (pid, revision), action in actions.items()
+                if revision == 0 and action and action.get("needsReview"))
     return held
 
 
@@ -786,7 +785,11 @@ def make_inspection(request, project, root, generated, job_id=None):
                 histories[row["pid"]].append(row)
                 changes.rows.append([row["pid"],row["revision"],{"undo": "되돌림", "disagreement": "다른 의견", "settlement": "이견 정리"}.get(row["event"], "판정"),
                                      human(row["pid"],row["previous"]),human(row["pid"],row["decision"]),person(row["actor"]),timestamp(row["at"])])
-        disputes = report_first_page.Disputes(db, current, jid, spec, histories, human, changes)
+        # The photo's own reader distinguishes an absent action (legacy) from an unreadable one.
+        from . import photo_history
+        actions = ({(pid, revision): action for pid, revision, action in photo_history.read_actions(db)}
+                   if table_exists(db, "decision_actions") else {})
+        disputes = report_first_page.Disputes(db, current, jid, spec, histories, human, changes, actions)
         if table_exists(db,"region_decisions"):
             for row in db.execute("select * from region_decisions order by pid,id"):
                 region_changes.rows.append([row["pid"],row["evidenceHash"],label(row["previous"]),
@@ -810,7 +813,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             info.rows.append(["두 사람 확인 이력", check_summary])
             reviewers.update(row[4] for row in checks.rows)
             moments.extend(row[6] for row in checks.rows)
-        intake_holds = held_at_intake(db)
+        intake_holds = held_at_intake(db, actions)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
         unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
         if not sorting:
@@ -819,7 +822,7 @@ def make_inspection(request, project, root, generated, job_id=None):
                 unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
                 heading = stops.heading
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
-        taken = report_first_page.TakenBack(db, current, jid, histories, spec.get("createdAt"))
+        taken = report_first_page.TakenBack(actions, current, jid, histories, spec.get("createdAt"))
         for raw in db.execute("select * from photos order by id"):
             pid = raw["id"]
             stored = raw["decision"]

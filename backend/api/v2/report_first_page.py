@@ -4,7 +4,6 @@ The tables behind the first page keep the rows. A sentence here counts rows of t
 the first page never says more than the tables of the same file show."""
 from __future__ import annotations
 
-import json
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -92,13 +91,9 @@ class TakenBack:
     its second person was re-check from the start, and a decision taken over from another inspection was given there:
     neither is counted here. ``created``: when the inspection was created."""
 
-    def __init__(self, db, state, run, histories, created=None):
+    def __init__(self, actions, state, run, histories, created=None):
         self.state, self.run, self.histories, self.created = state, run, histories, _moment(created)
-        tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
-        self.actions = {}
-        if "decision_actions" in tables:
-            for pid, revision, body in db.execute("select pid,revision,body from decision_actions"):
-                self.actions[pid, revision] = json.loads(body)
+        self.actions = actions
         self.passes, self.untold, self.others, self.reasons, self.waiting = [], [], [], {}, set()
         self.withdrawn = dict.fromkeys((MODEL_STOPPED, INPUT_REFUSED), 0)
 
@@ -147,6 +142,8 @@ class TakenBack:
             if row["decision"] != "OK" or row["event"] not in ("decision", "settlement"):
                 continue
             action = self.actions.get((pid, row["revision"]), {})
+            if action is None:   # An unreadable action is not a decision of an earlier version.
+                continue
             kind = action.get("kind")
             # A row without an action of its own was written by an earlier version, or stands for a decision that version
             # left without a history (``photo_history``: no action, what was left frozen, or ``unverified``).
@@ -232,18 +229,16 @@ class Disputes:
     who took a decision back and decided again is none. A row an earlier version wrote without its action stays as it
     is."""
 
-    def __init__(self, db, state, run, spec, histories, human, changes):
+    def __init__(self, db, state, run, spec, histories, human, changes, actions):
         self.db, self.state, self.run = db, state, run
         self.spec, self.sorting = spec, spec.get("mode") == "sorting"
         self.photos, self.settled = set(), {}   # settled: {photo: revision of its latest settlement}
-        actions = {}
-        if db.execute("select 1 from sqlite_master where type='table' and name='decision_actions'").fetchone():
-            actions = {(pid, revision): json.loads(body) for pid, revision, body in
-                       db.execute("select pid,revision,body from decision_actions")}
         reasons, disputed = {}, {}
         for row in changes.rows:
             pid, revision = row[0], row[1]
             action = actions.get((pid, revision), {})
+            if action is None:   # No claim about what the person did beyond the row that remains.
+                continue
             kind, word = action.get("kind"), lambda value, pid=pid: human(pid, value)
             stored = next((r for r in histories[pid] if r["revision"] == revision), None)
             if kind == verdicts.DISAGREE or (not action and stored is not None and stored["event"] == "decision"
@@ -402,7 +397,10 @@ def _evaluated_changes(project, found, photos, split):
 
 
 def _content(photo):
-    return {key: value for key, value in photo.items() if key not in ("inputIssue", "split")}
+    # Match the edit list. A miss recorded for scoring is evidence, not an edit of the photo.
+    from . import model_manifests
+
+    return {key: value for key, value in model_manifests._training_input(photo).items() if key != "split"}
 
 
 def _evaluated_again(project, entry, photos, zone):
