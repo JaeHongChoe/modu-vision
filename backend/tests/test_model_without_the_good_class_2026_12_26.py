@@ -203,7 +203,7 @@ def test_a_project_without_a_good_label_counts_its_good_classes_as_before(site, 
     with store.transaction(place.project) as state:
         for key in ("normal_label", "explicit_roles", "variant"):
             state.pop(key, None)
-    waits = dict(everywhere("REVIEW", "pass_candidate_held"), single=("OK", None))   # so before R368 too
+    waits = everywhere("REVIEW", "pass_candidate_held")   # The single photo now asks the same question.
     assert answers(place, monkeypatch, "good", "ok", CRACK) == {"good": waits, "ok": waits, CRACK: everywhere("NG")}
 
 

@@ -907,7 +907,9 @@ def hold_pass(result, project, recipe, state, field_config):
 
 def hold_for_drift(result, inherited_pass=False, region_hidden=False):
     from . import field_evidence
-    if not failed(result) and (inherited_pass or result.get("verdict") == "OK" or result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON)):
+    if not failed(result) and (inherited_pass or result.get("verdict") == "OK"
+                               or result.get("reason") in ("pass_candidate_held", inspection_region.CHANGED_REASON)
+                               or region_hidden and result.get("reason") == field_evidence.DRIFT_HOLD):
         result.update(verdict="REVIEW", reason=inspection_region.HIDDEN_REASON if region_hidden else field_evidence.DRIFT_HOLD,
                       heldModelGood=bool(result.get("heldModelGood") or result.get("verdict") == "OK"))
 

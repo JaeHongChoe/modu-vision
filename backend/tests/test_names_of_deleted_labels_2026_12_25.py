@@ -122,7 +122,7 @@ class Site:
 
 
 @pytest.fixture
-def site(tmp_path, monkeypatch):
+def site(tmp_path, monkeypatch, line_passes):
     """``build(good, twin)``: the finished project with the model in operation."""
     from backend.engine.getitune_runtime import Classifier
     from backend.team_server import make_app

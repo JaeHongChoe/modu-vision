@@ -57,7 +57,8 @@ def change(project, fields):
 
 
 def test_without_a_hold_a_photo_passes_at_every_door(site):  # noqa: F811
-    assert {door: verdict for door, (verdict, _) in site(NFC, NFD, missed=0).answers().items()} == dict.fromkeys(DOORS, "OK")
+    answers = site(NFC, NFD, missed=0).answers()
+    assert {door: verdict for door, (verdict, _) in answers.items()} == dict.fromkeys(DOORS, "OK"), answers
 
 
 @pytest.mark.parametrize("hold", HOLDS)
@@ -131,7 +132,7 @@ def test_the_single_photo_leaves_nothing_behind(site):  # noqa: F811
 # ---------------------------------------------------------------- the other kinds of model
 
 @pytest.fixture
-def doors(two, server, answering, monkeypatch):  # noqa: F811
+def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
     """``build(task)``: the finished model without a miss in operation, its evidence confirmed, and three doors."""
     counted = field_evidence.read
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))
@@ -180,7 +181,7 @@ KINDS = ("detection", "segmentation", "anomaly")
 @pytest.mark.parametrize("task", KINDS)
 def test_the_other_kinds_pass_without_a_hold(doors, task):
     answers, _ = doors(task)[1]()
-    assert {door: verdict for door, (verdict, _) in answers.items()} == dict.fromkeys(("upload", "single", "line"), "OK")
+    assert {door: verdict for door, (verdict, _) in answers.items()} == dict.fromkeys(("upload", "single", "line"), "OK"), answers
 
 
 @pytest.mark.parametrize("hold", HOLDS)
