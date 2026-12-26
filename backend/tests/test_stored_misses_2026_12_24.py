@@ -211,7 +211,8 @@ def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded):  # noqa: 
     imported(client, pid, per_label=designation.MINIMUM_FLOOR)
     base, project = f"/api/v2/projects/{pid}", project_of(pid)
     client.patch(base, headers=seen(client, base), json=dict(normalLabel="OK")).raise_for_status()
-    seed_classifier(project, dict(classes=["OK", "NG"]), [("OK", "OK", .99), ("NG", "NG", .98)] * 3)
+    seed_classifier(project, dict(classes=["OK", "NG"], passGate=dict(normalClass="OK", cutoff=.6)),
+                    [("OK", "OK", .99), ("NG", "NG", .98)] * 3)
     of = {label: [key for key, photo in store.read_state(project)["photos"].items() if photo["label"] == label]
           for label in ("OK", "NG")}
     with store.transaction(project) as state:
@@ -220,22 +221,26 @@ def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded):  # noqa: 
     store_results(project, (of["NG"][:3], "NG", "OK"), (of["OK"], "OK", "OK"))
     path = f"{base}/models/{MODEL}"
 
-    def shown():
+    def shown(*, changed=False):
         facts = client.get(path + "/results").json()["evaluationFacts"]
         preview = client.get(path + "/designation-preview").json()
         forecast = client.get(path + "/routing-forecast").json()
         listed, = client.get(base + "/models").json()["items"]
         # The expected work beside it, and the photo rows of the report, count the same photos as good.
         expected = forecast["evaluation"]
-        assert (expected["good"], expected["goodRejected"]) == (facts["total"] - facts["defects"], 0)
+        if changed:
+            # The old pass line cannot describe the workload of a different good class.
+            assert expected is None and forecast["holdReason"] == "normal_label_changed" and forecast["stored"] is None
+        else:
+            assert (expected["good"], expected["goodRejected"]) == (facts["total"] - facts["defects"], 0)
         assert criterion(project)["rule"] == "held"
         return [facts["misclassifiedDefects"], preview["candidate"]["misclassifiedDefects"],
                 preview["candidateTest"]["misclassifiedDefects"], listed["metrics"]["test"]["misclassifiedDefects"],
-                forecast["stored"]["misclassifiedDefects"], criterion(project)["facts"]["misclassifiedDefects"]]
+                None if changed else forecast["stored"]["misclassifiedDefects"], criterion(project)["facts"]["misclassifiedDefects"]]
 
     assert shown() == [3] * 6
     change_good(client, base, "NG")
-    assert shown() == [3] * 6
+    assert shown(changed=True) == [3, 3, 3, 3, None, 3]
 
 
 # ---------------------------------------------------------------- every place that hands the stored numbers out

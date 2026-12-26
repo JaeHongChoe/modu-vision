@@ -3515,18 +3515,19 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     if not rule.one_good_class(state, normal):   # ``inspection.lacks_one_good_class``
         return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
                 "verdict": "REVIEW", "reason": "normal_label_changed", "heldModelGood": False}
+    own = rule.own_good_class(state, normal, metadata)
     policy = missed_evidence.or_unknown(project, model_id, lambda: _field_policy(project, model_id, model, state),
                                         _unread_policy(state))
     threshold = store.review_threshold(state)
     if policy:
         threshold = policy["effectiveThreshold" if prediction in normal else "effectiveDefectThreshold"]
     decision = rule.verdict(prediction, confidence, normal, threshold)
-    held = decision == "OK" and (not policy or policy["reviewAllNormal"])
+    held = decision == "OK" and (not own or not policy or policy["reviewAllNormal"])
     if held:
         decision = "REVIEW"
     return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
             "verdict": decision, "heldModelGood": held,
-            **({"reason": "normal_label_changed"} if held and not rule.own_good_class(state, normal, metadata) else {})}
+            **({"reason": "normal_label_changed"} if prediction in normal and not own else {})}
 
 
 @router.put("/projects/{project_id}/photos/{photo_id}/annotation", responses=output.json_response(output.PhotoChanged), openapi_extra=policy('write', detection.Annotation))
@@ -3672,12 +3673,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
     output = dict(modelId=model_id, name=name, regions=[], score=None, verdict="REVIEW",
                   heatmapUrl=None, threshold=None, reason="model_evidence_unavailable", autoOkOverride=None)
     try:
-        if runtime is None:
+        with model_files.using(getattr(runtime, "files", None)):
             root, _, facts = _anomaly_data(project, model_id, policy_state)
-        else:
-            root, held = runtime.root, runtime.files
-            facts = _anomaly_facts(project, model_id, held.json("anomaly-results.json"),
-                                   held.json("patchcore-input.json"), policy_state)
         output.update(facts)
         from backend.engine.patchcore_runtime import evaluate, render
         from .image_cache import save_encoded_mask

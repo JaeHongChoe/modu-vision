@@ -51,7 +51,14 @@ def test_a_person_names_the_good_label_again(site, monkeypatch):  # noqa: F811
     place = recorded_in_other_letters(site)
     place.rename(APART, GOOD)
     save_good_label(place.api, place.base, GOOD).raise_for_status()
-    place.move(COMPOSED)
+    before = place.state()
+    refused = move_photos(place.api, place.project["id"], [row["id"] for row in place.scratches()], COMPOSED)
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_name_used")
+    assert place.state()["photos"] == before["photos"]
+    with store.transaction(place.project) as state:  # Made with an earlier version.
+        for photo in state["photos"].values():
+            if photo["label"] == SCRATCH:
+                photo.update(storageFolder=store.photo_folder(photo), label=COMPOSED)
     place.train()
     assert said(place, monkeypatch, GOOD, COMPOSED) == {GOOD: dict.fromkeys(DOORS, "OK"), COMPOSED: dict.fromkeys(DOORS, "NG")}
 

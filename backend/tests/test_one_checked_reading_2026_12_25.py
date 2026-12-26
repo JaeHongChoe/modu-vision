@@ -211,7 +211,7 @@ def answering(monkeypatch):
                                                               np.ones((image.size[1], image.size[0]), np.float32)))
     monkeypatch.setattr(Classifier, "predict", lambda self, image: ("OK", .99))
     monkeypatch.setattr(patchcore_runtime, "evaluate",
-                        lambda root, data: (np.linspace(.04, .05, 64 * 64).reshape(64, 64), None))
+                        lambda root, data, model=None: (np.linspace(.04, .05, 64 * 64).reshape(64, 64), None))
 
 
 @pytest.mark.parametrize("task", TASKS)

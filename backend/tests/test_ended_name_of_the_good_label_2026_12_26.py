@@ -204,7 +204,7 @@ def test_a_start_leaves_the_names_of_the_good_label_alone(site):  # noqa: F811
                          ids=["search", "several candidates"])
 def test_a_search_starts_after_the_good_label_was_renamed(server, monkeypatch, path, body):  # noqa: F811
     monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: "cpu")
-    monkeypatch.setattr(routes, "_pretrained", lambda task: True)
+    monkeypatch.setattr("backend.api.v2.training_options.available", lambda model: True)
     monkeypatch.setattr(search_jobs, "run", lambda *args, **kwargs: None)
     core, api = server
     pid = create(api)

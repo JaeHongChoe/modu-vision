@@ -57,7 +57,7 @@ class Site:
         class that is good at that moment, and with two or none of them no class (``pass_cutoff.learned_good``).
         ``passGate=None``: a model from before that record."""
         state = self.state()
-        order = sorted(state["photos"])
+        order = sorted(pid for pid, photo in state["photos"].items() if photo["label"])
         truths = [state["photos"][photo]["label"] for photo in order]
         classes = sorted(set(truths))
         answers = list(truths)

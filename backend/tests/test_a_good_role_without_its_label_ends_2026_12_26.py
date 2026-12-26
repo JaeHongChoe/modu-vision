@@ -39,7 +39,10 @@ def test_the_role_that_a_deletion_left_behind_ends_at_a_start(site, monkeypatch)
     told, = [row for row in state["passCriterionHistory"] if "이름표 목록에 없어" in row["reason"]]
     assert "‘FINE’" in told["reason"]
     assert (told["actor"], told["origin"], told["normalLabel"], told["modelId"]) == ("server", "upgrade", None, MODEL)
-    place.api.post(place.base + "/labels", json=dict(name=OLD)).raise_for_status()
+    refused = place.api.post(place.base + "/labels", json=dict(name=OLD))
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_name_used")
+    with store.transaction(place.project) as state:  # The old catalogue could have the new name.
+        state["labels"].append(OLD)
     assert not place.api.get(place.base).json().get("normalLabel")   # a new label is good only when somebody says so
     for answer in (OLD, CRACK):   # and no defect is left without a verdict, as sorting would leave it
         monkeypatch.setattr(Classifier, "predict", lambda self, image, answer=answer: (answer, .99))

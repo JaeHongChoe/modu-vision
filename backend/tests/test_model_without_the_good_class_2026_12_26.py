@@ -394,3 +394,13 @@ def test_an_inspection_that_started_before_the_change_keeps_its_reason(site, mon
     run = f"{place.base}/inspections/{sent.raise_for_status().json()['id']}"
     assert terminal(place.api, run)["mode"] == "inspection"
     assert [(row["verdict"], row["reasonCode"]) for row in place.api.get(run + "/photos").json()["items"]] == [ASKED, ASKED]
+
+
+@pytest.mark.parametrize("confidence", [.99, 1.])
+def test_an_open_policy_cannot_override_the_wrong_recorded_class(site, monkeypatch, confidence):  # noqa: F811
+    place = site(OLD)
+    name_still_taken(place, monkeypatch, lambda label: dict(passGate=dict(cutoff=.5, normalClass=label)))
+    monkeypatch.setattr(Classifier, "predict", lambda self, image: (GOOD, confidence))
+    monkeypatch.setattr(routes, "_field_policy", lambda *_: dict(effectiveThreshold=1., reviewAllNormal=False))
+    answer = routes._predict_from(None, place.project, MODEL, place.picture(), "part.png", policy_state=place.state(), runtime=None)
+    assert (answer["verdict"], answer["reason"]) == ASKED

@@ -159,10 +159,12 @@ def test_an_excluded_photo_of_a_deleted_twin_does_not_return_as_a_good_one(twins
     client.post(base + "/photos/exclude", json=dict(ids=of_twin)).raise_for_status()
     delete(client, base, TWIN).raise_for_status()
 
-    client.post(base + "/photos/restore", json=dict(ids=of_twin)).raise_for_status()
-
+    denied = client.post(base + "/photos/restore", json=dict(ids=of_twin))
+    refused(denied, "label_source_name_used")
+    assert TWIN in denied.json()["message"]
     state = store.read_state(project)
-    assert {state["photos"][photo]["label"] for photo in of_twin} == {TWIN} and store.normal_label(state) == GOOD
+    assert set(of_twin).isdisjoint(state["photos"]) and store.normal_label(state) == GOOD
+    assert client.get(base + "/photos/excluded").json()["total"] == len(of_twin)
 
 
 def test_a_deleted_good_label_keeps_its_name_when_the_twin_takes_its_last_one(twins):

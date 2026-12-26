@@ -214,7 +214,7 @@ def test_a_new_evaluation_after_a_rename_counts_the_class_under_its_old_name_as_
 def test_a_renamed_good_label_of_then_is_no_defect_of_the_record():
     state = dict(photos={}, labels=["정상", "금"], normal_label="금", normal_aliases=["균열"],
                  labelRenames=[["양품", "정상"], ["균열", "금"]])
-    record = type("Record", (), dict(roles_known=True, good=("양품",), truth=dict(label="균열")))()
+    record = type("Record", (), dict(roles_known=True, good={store.label_key("양품")}, truth=dict(label="균열")))()
     project = dict(task="classification")
     assert not missed_evidence.shows_defect(project, state, record, dict(label="정상"))
     assert missed_evidence.shows_defect(project, dict(state, normal_label=None, normal_aliases=[]), record, dict(label="금"))

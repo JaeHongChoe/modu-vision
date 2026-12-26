@@ -53,7 +53,7 @@ def test_a_cached_reevaluation_without_one_good_class_sends_a_recorded_miss_to_r
     from backend.engine import getitune_runtime
 
     project = dict(task="classification", models_dir=str(tmp_path))
-    row = dict(photoId="p", prediction=classes[0], confidence=.99)
+    row = dict(photoId="p", truth="불량", prediction=classes[0], confidence=.99)
     result = dict(split="test", predictionRows=[row], confusion=dict(labels=classes))
     state = dict(normal_label="정상", normal_aliases=["Fine"], labels=["정상", "불량"],
                  photos={"p": dict(label="불량", split="test", recordedMiss={"carried": True})},
@@ -143,7 +143,7 @@ def test_exchange_refuses_an_earlier_name_before_it_becomes_a_defect(site, monke
             pid, = [pid for pid, photo in state["photos"].items() if not photo.get("label")]
             state["photos"][pid]["pendingLabel"] = name
         answer = place.api.patch(f"{place.base}/photos/{pid}", json=dict(
-            label=name, revision=place.state()["photos"][pid]["revision"]))
+            label=name, revision=place.state()["photos"][pid].get("revision", 0)))
         assert (answer.status_code, answer.json()["code"]) == (409, "label_name_used")
         assert place.state()["photos"][pid]["pendingLabel"] == name
     with store.transaction(place.project) as state:
