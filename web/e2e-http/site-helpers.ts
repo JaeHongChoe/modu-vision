@@ -433,12 +433,7 @@ export function barImage(i: number) {
 }
 
 /** 전체 기간의 결정 기록에 프로젝트, 검색 여부, 저장 시각과 파일 형식이 모두 있어야 한다. */
-export function expectLedgerName(
-  filename: string,
-  project: string,
-  ext: string,
-  search = false,
-) {
+export function expectLedgerName(filename: string, project: string, ext: string, search = false) {
   const prefix = project + (search ? '_결정 기록 검색' : '_결정 기록');
   expect(filename.slice(0, prefix.length)).toBe(prefix);
   const title = filename.slice(prefix.length);
