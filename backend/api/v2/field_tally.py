@@ -99,20 +99,15 @@ def confirmed_parts(db, key, since, received=0):
     rule = db.execute("select rule,since from mes.field_tallies where key=?", (key,)).fetchone()
     if not rule or (rule[1] or 0) != received:
         return None
-    found = rule[:1]
+    rule_id = rule[0]
     # SQLite returns the id of the minimum place. Only an audit keeps its assignment time
     # in the tally, so get the first photo's actual timestamp from that one record.
-    identifier, _, held = db.execute("""select id,min(place),sum(drift) from mes.field_tally_rows
-                                       where rule=?""", found).fetchone()
+    identifier, _ = db.execute("""select id,min(place) from mes.field_tally_rows
+                                       where rule=?""", (rule_id,)).fetchone()
     if identifier is None:
         return None
     row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
     if not row or (first := field_evidence.assigned(json.loads(row[0])).get("assignedAt")) is None:
-        return None
-    # An unreadable assignment can join units in the conservative gate tally. Progress
-    # omits it entirely, including its links. Only drift rows can be unreadable (word).
-    if held and db.execute(f"""select 1 from mes.field_tally_rows r join mes.decisions d on d.id=r.id
-                              where r.rule=? and r.drift=1 and {field_evidence.ODD_ASSIGNMENT} limit 1""", found).fetchone():
         return None
     db.create_function("confirmation_time", 1, confirmation_time, deterministic=True)
     # The same units as _totals: never a unit with an excluded view, or a catch beyond
@@ -124,7 +119,7 @@ def confirmed_parts(db, key, since, received=0):
                                   where rule=? and pending=1 and old=0),x'ff')
           and r.counted=1 and r.defect=1
         group by u.unit having min(confirmation_time(r.changed))>=?
-    )""", (*found, *found, since)).fetchone()
+    )""", (rule_id, rule_id, since)).fetchone()
     return count, first
 
 

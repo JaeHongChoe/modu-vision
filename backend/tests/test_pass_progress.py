@@ -161,10 +161,12 @@ def test_pace_refuses_without_a_basis(args, status):
     assert out["status"] == status and "days" not in out
 
 
-def record(db, cfg, ident, *, days, verdict="NG", group=None, passed=False, excluded=False, **extra):
+def record(db, cfg, ident, *, days, verdict="NG", group=None, passed=False, excluded=False, received=None, **extra):
     at = (NOW - timedelta(days=days)).isoformat()
     a = dict(evidence.assign(db, cfg, ident, group, "run", None, excluded, passed, photo_score=.9),
              assignedAt=(NOW - timedelta(days=days)).timestamp())
+    if received is not None:
+        a.update(receivedAt=received, assignedAt=received)
     number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     said = dict(pid=number, revision=1, event="decision", decision=verdict, previous=None, actor="inspector", at=at)
     ledger.save(db, dict(decisionId=ident, time=at, modelId="m", reasons=[], photoHash=ident, runId="run", rowId=number,
@@ -273,16 +275,13 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         return decided(item, "NG", at)
 
     with ledger.connection(tmp_path) as db:
-        def check(item, parts, *, damaged=False):
+        def check(item, parts):
             ledger.save(db, item)
             for start in (0, since, since + .5):
                 expected = progress._confirmed_from_records(db, key, start)
                 # Exercise the kept query itself, so a silent fallback cannot pass this test.
                 kept = field_tally.confirmed_parts(db, key, start)
-                if damaged:
-                    assert kept is None  # an unreadable link must not join the two units
-                else:
-                    assert kept == expected
+                assert kept == expected
                 assert progress.confirmed_parts(db, key, start, received=0) == expected
             assert progress.confirmed_parts(db, key, since, received=0) == (parts, 1)
 
@@ -308,7 +307,9 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         check(defect(9, excluded=True), 2)
         link = defect(10, linkedBundles=["unit-3", "unit-7"])
         check(link, 1)
-        check(dict(link, fieldAssignment=dict(link["fieldAssignment"], config={})), 2, damaged=True)
+        # Even with an unreadable assignment the gate keeps these links and bars the unit.
+        check(dict(link, fieldAssignment=dict(link["fieldAssignment"], config={})), 0)
+        assert evidence._recount(db, key, None)["caught"] == 1  # only the old unit
         check(link, 1)
         change = defect(11, "not a date")
         check(change, 1)

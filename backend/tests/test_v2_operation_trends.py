@@ -997,3 +997,19 @@ def test_a_damaged_field_cannot_make_the_ledger_unreadable_or_hide_a_rejection(s
     assert result["uncertainRecords"] == 1
     assert result["totals"]["failed"] == result["failedPhotos"] == 1
     assert result["openLineReviews"] is None
+
+
+def test_an_unclear_answer_still_holds_the_pass_in_trends_and_deleted_inspections(tmp_path):
+    from backend.api.v2 import decision_records as ledger
+
+    # Switching off two-person checks cannot clear a kept answer that does not match.
+    state = dict(secondCheckPercent=0, reviewResults={"second/inspection/run-1/90": None})
+    row = decided(dict(line("run-1", "합격", human="OK"), source="run", runId="run", rowId=1))
+    assert ledger.pass_held(row, {}) is None
+    assert ledger.pass_held(row, state)
+    with ledger.connection(tmp_path) as db:
+        db.execute("insert or replace into mes.trend_ready values(?, 0, 1)", (trends.FILL_REVISION,))
+        ledger.save(db, row)
+        assert not list(trends._waiting_passes(db, {}, "1", ()))
+        assert [held["id"] for held in trends._waiting_passes(db, state, "1", ())] == ["run-1"]
+        assert trends._deleted_reviews(db, {"run"}, "2000", "2100", "active", state)[:2] == (1, 1)

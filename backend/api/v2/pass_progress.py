@@ -199,8 +199,9 @@ def confirmed_parts(db, key, since, received=None):
 
 
 def _confirmed_from_records(db, key, since, received=0):
-    rows = list(field_evidence.assignments(db, key))
-    first = min((a["assignedAt"] for row in rows if "assignedAt" in (a := field_evidence.assigned(row))), default=None)
+    # Keep the gate's conservative links and holds even if an assignment is incomplete.
+    rows = list(field_evidence._records(db, key))
+    first = min((a["assignedAt"] for row in rows if "assignedAt" in (a := row["fieldAssignment"])), default=None)
     rows = field_evidence.received_since(rows, received)
     counted = []
     field_evidence.summarize(rows, counted=counted)

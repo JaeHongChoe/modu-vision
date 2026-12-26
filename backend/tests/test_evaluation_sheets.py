@@ -208,6 +208,10 @@ def test_run_verdicts_wait_for_the_required_second_check(item, decision, group):
     sheet = item.preview()
     assert sheet["photos"]["unconfirmed"] == 1 and sheet["photos"][group] == before
     assert codes(sheet) == ["unconfirmed"]
+    # An unfinished second opinion holds a pass. The reject stands at once.
+    trends = item.api.get(item.base + "/operation-trends", params=dict(days=30)).raise_for_status().json()
+    assert sheet["load"]["waiting"] == trends["totals"]["pending"] == int(decision == "OK")
+    assert trends["deletedPending"] == sheet["load"]["waiting"]
 
 
 @pytest.mark.parametrize("source", ["api", "run"])

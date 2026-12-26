@@ -1,6 +1,6 @@
 import { inspection } from '../../messages';
 import { inspectionTask } from '../../domain/tasks';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   keys,
@@ -214,10 +214,29 @@ export function useRunRows(
     setPrevious({ processed, state, totals });
     if (changed) void qc.invalidateQueries({ queryKey: ['inspectionRows', projectId, run.id] });
   }, [busy, changed, previous.totals, totals, processed, state, projectId, run.id, qc]);
-  const rows: InspectionRow[] = sortForReview(
+  const listed: InspectionRow[] = sortForReview(
     mergeRows(...queries.map((q) => q.data?.pages.flatMap((p) => p.items) ?? [])),
     rank,
   );
+  // 마지막 한 장을 정리하면 재검 목록에서 먼저 빠지고 다른 판정 목록에 잠시 뒤 들어온다.
+  // 그 사이 확인 창을 다시 만들면 방금 한 정리도 예전 기록이 되어 Z로 되돌릴 수 없다.
+  const settled = useRef<{ project: string; run: string; row: InspectionRow } | null>(null);
+  const last = settled.current;
+  const between =
+    reviewing &&
+    !listed.length &&
+    (fetching || changed) &&
+    last?.project === projectId &&
+    last.run === run.id;
+  const rows = between ? [last.row] : listed;
+  useEffect(() => {
+    if (between) return;
+    const only = listed.length === 1 ? listed[0] : undefined;
+    settled.current =
+      reviewing && only?.settlement?.last?.canUndo
+        ? { project: projectId, run: run.id, row: only }
+        : null;
+  }, [reviewing, listed, between, projectId, run.id]);
   return {
     rows,
     includesPending,
@@ -237,7 +256,7 @@ export function useRunRows(
     ),
     /** 목록을 다시 읽는 중이다: 판정이 바뀐 사진이 잠시 어느 목록에도 없을 수 있다 */
     refreshing: fetching || changed,
-    loading: queries.some((q) => q.isLoading) || (!rows.length && (changed || fetching)),
+    loading: !between && (queries.some((q) => q.isLoading) || (!rows.length && (changed || fetching))),
     error: queries.find((q) => q.isError)?.error ?? null,
     hasMore: queries.some((q) => q.hasNextPage),
     loadingMore: queries.some((q) => q.isFetchingNextPage),

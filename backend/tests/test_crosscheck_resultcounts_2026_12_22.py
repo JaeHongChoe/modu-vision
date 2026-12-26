@@ -406,11 +406,8 @@ def test_pace_uses_the_receipt_boundary(tmp_path):
     since = (NOW - timedelta(days=4)).timestamp()
     cfg = dict(config(), reentryAt=since)
     with decision_records.connection(tmp_path) as db:
-        record(db, cfg, "older", days=1, group="earlier")
-        # The defect was confirmed yesterday, on an older receipt.
-        db.execute("""update mes.decisions set body=json_set(body,
-                      '$.fieldAssignment.receivedAt', ?, '$.fieldAssignment.assignedAt', ?)""",
-                   (since - 1, since - 1))
+        # Supply the old receipt before saving, so the stored tally sees the same record.
+        record(db, cfg, "older", days=1, group="earlier", received=since - 1)
         rows = list(field_evidence.assignments(db, cfg["key"]))
         fresh = field_evidence.summarize_reentry(rows, since)
         rate, _ = pass_progress.confirmed_parts(db, cfg["key"], since)
