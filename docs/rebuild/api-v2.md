@@ -195,6 +195,11 @@ type ApiError = {code: string, message: string}
 
 학습 시작 화면은 `GET /projects/:p/training/estimate?speed=fast`로 `{estimatedSeconds,basis}`를 받는다. 같은 서버에 저장된 완료 학습 중 과제·엔진·프로필·장치 설정·속도·사진 수가 일치하는 원장 실측 시간의 중앙값이다. `basis.samples`에 각 실행의 초와 현재 프로젝트에서 열 수 있는 작업 ID가 있다. 다른 프로젝트의 ID는 null이다. 표본이 없으면 두 필드 모두 null이다. 진행 화면은 작업의 `stage,elapsedSeconds`를 사용한다. 작업의 `timeEstimate.basis`가 `unmeasured`(이상 영역 학습이 진행 중)이면 남은 시간 수치는 없고 `remainingSeconds`는 null이며 화면은 경과 시간과 "남은 시간은 추정하지 않습니다"만 보인다. 마지막 단계는 `finishing`이다. 이상 영역 학습은 에폭 단위의 진행이 없어 속도나 이전 기록으로 남은 시간을 맞게 말할 수 없기 때문이다.
 
+`GET /projects/:p/training/estimate?measuredTimes=true`의 `measuredTimes`는 같은 과제에서 모델 종류별로 측정한 사진 한 장의 처리 시간입니다. 현재 프로젝트의 기록을 우선하고, 없으면 볼 수 있는 같은 과제의 다른 프로젝트를 최대 100개까지 확인합니다. 측정하지 않은 종류는 생략합니다.
+
+대기 중인 학습의 `trainingsAhead`는 앞선 학습 수이며 `trainingsAheadSeconds`는 그 학습들의 예상 잔여 시간(초)입니다. 확인할 수 없는 값은 각각 `null`입니다. 앞선 학습의 측정 기록이 부족하거나 남은 시간이 반올림하면 0초일 때도 시간은 `null`입니다.
+
+
 `speed`만 받는다. 기본 제품 설정은 EfficientNet-B0 224×224이며 `fast`는 최대 5에포크, `precise`는 최대 25에포크를 사용한다. 장치는 서버 시작 인수 `--device`(기본 auto)를 `get_device`로 해석한 값이다. 학습은 기존 `start_training` 함수를 직접 호출하고 대기열은 켜 둔다. 다른 프로젝트가 같은 장치를 쓰고 있으면 `queued`가 된다.
 
 단계와 시간: `stage`는 엔진이 보고한 사실로만 정한다. 학습은 대기열(`waiting`), 작업자 시작 후 첫 학습 단계 보고 전(`preparing`), epoch나 step이 보고된 뒤(`training`), 모든 회차가 끝나고 모델을 저장하는 동안(`finishing`) 순서다. 가져오기 단계는 위의 업로드 진행 계약을 따른다. `createdAt`·`startedAt`·`finishedAt`은 작업 원장(job ledger)의 사건 시각이다. `startedAt`은 처음 running이 된 시각, `finishedAt`은 끝 상태가 된 시각이다. 아직 기록이 없으면 null이다(학습 시작 직후 잠깐은 `startedAt`이 null일 수 있다). `elapsedSeconds`는 서버 시계로 잰 값이라 브라우저 시계 차이의 영향을 받지 않는다. 끝난 작업에서는 더 늘지 않는다. 중지된 학습은 작업자 종료와 예약 반환이 확인되어 `stopped`가 된 직후 잠깐 `finishedAt`이 null일 수 있다(원장의 끝 사건이 조금 늦게 기록된다).

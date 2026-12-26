@@ -334,6 +334,41 @@ for (const viewport of [
       await expect(question(page)).toHaveCount(0);
     });
 
+    test('검출: 처음부터 일부만 보인 사진을 줄였다가 100%로 돌아오면 물음이 끝난다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '처음부터 원본 배율', largePhotos());
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route('**/*', async (route) => {
+        if (route.request().resourceType() === 'image') await held;
+        await route.continue();
+      });
+      try {
+        await page.addInitScript((p) => localStorage.setItem(`mv.drafts.auto.${p}`, 'off'), id);
+        await page.goto(`/p/${id}/data`);
+        await expect(stage(page)).toBeVisible({ timeout: 20_000 });
+        await page.keyboard.press('Shift+0');
+        await expect(percent(page)).toHaveText('100%');
+      } finally {
+        release();
+      }
+      await expect(stage(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+      await look(page);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
+      await question(page).getByRole('button', { name: '사진 전체 보기' }).click();
+      await expect(percent(page)).not.toHaveText('100%');
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toContainText('줄여 보고 있습니다.');
+      await question(page).getByRole('button', { name: '100%로 보기' }).click();
+      await expect(percent(page)).toHaveText('100%');
+      await expect(question(page)).toHaveCount(0);
+      expect((await photo(id, 1)).reviewed).toBe(false);
+    });
+
     test('검출 g: 줄여 본 사진의 불량 없음은 한 번 더 묻고, 100%로 본 사진은 바로 기록한다', async ({
       page,
     }) => {
@@ -505,7 +540,9 @@ for (const viewport of [
       await expect(percent(page)).toHaveText(shown);
       await button.click();
       await expect(question(page)).toContainText(`사진을 ${shown}로 줄여 보고 있습니다.`);
-      await readQuestion(page);
+      await question(page).getByRole('button', { name: '100%로 보기' }).click();
+      await expect(percent(page)).toHaveText('100%');
+      await expect(question(page)).toHaveCount(0);
       expect((await photo(id, 2)).reviewed).toBe(false);
       await button.click();
       await at(page, 3, 3);

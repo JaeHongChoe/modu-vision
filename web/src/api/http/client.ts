@@ -3,6 +3,7 @@ import { askPhotosAgain } from '../photoAsk';
 import { record as R } from '../../messages.record';
 import { errorReferences, friendlyMessage } from '../errors';
 import { csrfHeaders, sessionCheck } from '../session';
+import { ownSignIn, signInIsOwn } from '../ownSignIn';
 import { reportStartCheck, START_CHECK_CODE } from '../startCheck';
 import { common } from '../../messages';
 import {
@@ -405,6 +406,10 @@ export class Http {
         if (signal?.aborted) throw new ApiError('aborted', common.cancelled);
         throw e;
       });
+    // 예약과 전송 사이에도 다른 탭에서 로그인할 수 있다. 확인을 기다리는 사이에 다시 바뀌어도 보내지 않는다.
+    if (!signInIsOwn() && (!(await ownSignIn()) || !signInIsOwn()))
+      throw new ApiError('aborted', common.cancelled);
+    if (signal?.aborted) throw new ApiError('aborted', common.cancelled);
     const url = this.url(path);
     return new Promise<T>((resolve, reject) => {
       const check = sessionCheck({ method: 'POST', path });

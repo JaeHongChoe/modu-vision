@@ -460,8 +460,9 @@ def test_an_import_that_fails_after_it_stored_photos_marks_the_folder(site, monk
     assert listed(api, project)["학습 사진"]["training"] is stored
 
 
-@pytest.mark.parametrize("error", [ApiV2Error(503, "storage_unavailable", "저장소 오류"), OSError("disk"),
-                                   sqlite3.OperationalError("database is locked")], ids=["api", "os", "database"])
+@pytest.mark.parametrize("error", [ApiV2Error(404, "not_found", "작업 없음"),
+                                   ApiV2Error(503, "storage_unavailable", "저장소 오류"), OSError("disk"),
+                                   sqlite3.OperationalError("database is locked")], ids=["missing", "api", "os", "database"])
 def test_an_import_stays_finished_when_its_job_cannot_be_read_for_the_record(site, monkeypatch, caplog, error):
     _, api, admin, shares = site
     register(admin, shares / "학습 사진 모음", "학습 사진")
@@ -489,7 +490,7 @@ def test_an_import_stays_finished_when_its_job_cannot_be_read_for_the_record(sit
     assert kept.status_code == 200 and kept.json()["state"] == job["state"] != "failed", kept.text
     # A job that is not there is no error of the record; everything else is written to the log.
     logged = [r for r in caplog.records if "could not be recorded" in r.getMessage()]
-    assert len(logged) == (0 if isinstance(error, ApiV2Error) else 1)
+    assert len(logged) == (0 if isinstance(error, ApiV2Error) and error.status == 404 else 1)
     assert listed(api, project)["학습 사진"]["training"] is False
 
 

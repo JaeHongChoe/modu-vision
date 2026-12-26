@@ -1,18 +1,18 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import { api, call, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  requirePassCandidates,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 /** 학습을 마쳤지만 운영 모델로 지정하지 않은 분류 프로젝트. 이 상태의 검사는 모두 비운영 검사다. */
 async function trainedProject(name: string) {
   const { id } = await api<{ id: string }>('/projects', { name, task: 'classification' });
-  await upload(
-    id,
-    Array.from({ length: 20 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 10 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 10, i >= 10),
-    })),
-  );
+  await uploadGoodAndBad(id);
   return { id, model: await trainFast(id) };
 }
 
@@ -107,6 +107,8 @@ test('결정 기록에서 고른 판정은 표와 주소, 내려받은 파일에
   await page.setViewportSize({ width: 1366, height: 768 });
   const { id, model } = await trainedProject('판정별 기록');
   await api(`/projects/${id}/models/${model}/active`, { reason: '합성 사진 시험' }, 'PUT');
+  // 모델이 불합격으로 보지 않는 사진이 있어야 판정별로 나눈 표가 전체와 다르다.
+  await requirePassCandidates(id, model, { '점검-11': partImage(7011, false) });
   const run = await inspect(id, model, 12);
   // 세 장은 사람이 불합격으로 확정한다. 나머지는 모델이 내린 판정 그대로 남는다.
   const photos = await api<{ items: { id: string; decisionRevision: number }[] }>(run + '/photos');

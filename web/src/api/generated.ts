@@ -1147,6 +1147,24 @@ export type DiskReport = {
   minimumFreeBytes: number;
 };
 
+export type DisplacedPhoto = {
+  photoId: number;
+  name?: string | null;
+  at: string;
+};
+
+export type DisplacedReject = {
+  run: string;
+  photoId: number;
+  name: string | null;
+  at: string;
+};
+
+export type DisplacedRejects = {
+  count: number;
+  items: Array<DisplacedReject>;
+};
+
 export type DraftCalibration = {
   photoId: string;
   texts: Array<string>;
@@ -1848,6 +1866,7 @@ export type HomeProject = {
   latestInputNotice?: InputStoppedNotice | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  waitsToStore?: boolean | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
 };
 
@@ -2030,6 +2049,7 @@ export type InspectionPhoto = {
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   secondOpinionOwn?: boolean;
   settledPassAsks?: boolean;
+  rejectIsOwn?: boolean;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
@@ -2119,6 +2139,7 @@ export type InspectionStatus = {
   modelInputReviewCount?: number;
   reviewCount: number;
   unconfirmedPassCount?: number | null;
+  othersRejectCount?: number | null;
   decisionVersion?: number;
   handledCount?: number;
   secondCheckVersion?: number | null;
@@ -2140,12 +2161,21 @@ export type InspectionStatus = {
   waitingForMarker?: number | null;
   duplicateFrames?: DuplicateFrames | null;
   replacedPhotos?: ReplacedPhotos | null;
+  waitsForFile?: InspectionWaits | null;
+  displacedRejectCount?: number | null;
+  displacedRejects?: Array<DisplacedPhoto> | null;
   pace?: InspectionPace | null;
   archivedAt?: string | null;
   pendingFieldReview?: boolean;
   deletedAt?: string | null;
   cleanupPending?: boolean;
   [key: string]: unknown;
+};
+
+export type InspectionWaits = {
+  since: string;
+  reason: "locked" | "full";
+  message: string;
 };
 
 export type JobResponse = {
@@ -3372,8 +3402,10 @@ export type OperationsStatus = {
   singlePersonLinePasses?: SinglePersonLinePasses | null;
   legacyHistoryHeld?: LegacyHistoryHeld | null;
   unlinkedRejects?: UnlinkedRejects | null;
+  displacedRejects?: DisplacedRejects | null;
   passesChanged?: Array<PassesChanged>;
   stopped?: StoppedProject | null;
+  waitingInspections?: Array<WaitingInspections>;
 };
 
 export type OrientedBudget = {
@@ -4970,6 +5002,16 @@ export type SettlementState = {
   last?: LastSettlement | null;
 };
 
+export type ShownNotice = {
+  deliveryId: number;
+  channel: "webhook" | "mail";
+  foundAt: string;
+};
+
+export type ShownNotices = {
+  items: Array<ShownNotice>;
+};
+
 export type SimilarRequest = {
   photoId: string;
   box?: [number, number, number, number] | null;
@@ -5388,7 +5430,7 @@ export type UnlinkedReject = {
   run: string | null;
   photoId: number | null;
   name: string | null;
-  why: "picture" | "record" | "line";
+  why: "picture" | "record" | "line" | "moved";
   at: string;
   openable: boolean;
 };
@@ -5486,6 +5528,13 @@ export type WaitingForFieldReview = {
   runId?: string | null;
   rowId?: number | string | null;
   decisionId?: string | null;
+};
+
+export type WaitingInspections = {
+  since: string;
+  reason: "locked" | "full";
+  message: string;
+  inspections: Array<string>;
 };
 
 export type WaitingTruth = {
@@ -7879,6 +7928,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
+    body?: ShownNotices | null;
     responses: {
       "200": UpgradeNoticesAcknowledged;
       "422": HTTPValidationError;

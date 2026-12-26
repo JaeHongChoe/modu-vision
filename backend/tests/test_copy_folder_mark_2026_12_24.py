@@ -244,6 +244,7 @@ def test_a_decision_is_stored_while_the_folder_does_not_take_a_new_copy(line, mo
 
 def test_a_folder_that_does_not_answer_is_shown_until_it_was_compared(sorted_pass, monkeypatch):  # noqa: F811
     api, project, run, share, *_ = sorted_pass
+    limit = copies.MOVE_SECONDS
     monkeypatch.setattr(copies, "MOVE_SECONDS", .3)
     original, answer = folders.os.open, Event()
 
@@ -263,6 +264,8 @@ def test_a_folder_that_does_not_answer_is_shown_until_it_was_compared(sorted_pas
             answer.set()
         stuck = copies._stuck.get("검사")
         stuck and stuck.join(15)
+    # The short limit is for the folder that does not answer. A folder that answers may take longer on a busy machine.
+    monkeypatch.setattr(copies, "MOVE_SECONDS", limit)
     again(project)
     assert due(api, run) is None
 

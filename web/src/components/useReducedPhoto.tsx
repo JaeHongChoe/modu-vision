@@ -23,7 +23,11 @@ export function useSeenAtFull({ photoId, ready }: { photoId: string | undefined;
     if (!ready || !photoId || !now) return false;
     // 열린 채로 일부만 보았으면 그 사진에서 다시 확대하거나 전체가 들어온 때부터 센다.
     if (opened.current !== null) {
-      if ((now.scaleBrowserPixels ?? 0) < 1) return false;
+      if ((now.scaleBrowserPixels ?? 0) < 1) {
+        // 처음과 배율이 달라졌다. 다시 확대하기 전에는 처음에 보인 일부를 세지 않는다.
+        opened.current = 0;
+        return false;
+      }
       if (now.enlarged && now.scaleBrowserPixels === opened.current) return false;
       opened.current = null;
     }

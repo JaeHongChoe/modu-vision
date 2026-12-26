@@ -12,6 +12,7 @@ long as it lasts. ``closed``: it is there and does not open; the loop waits one 
 and counts at once."""
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ import sqlite3
 import stat
 import threading
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -38,8 +39,9 @@ MESSAGES = {
     SETTINGS: "프로젝트 설정을 읽을 수 없습니다. " + RESTORE + "관리자가 백업에서 프로젝트 설정을 복원해야 합니다.",
     START: "서버가 이 프로젝트를 시작하지 못했습니다. " + RESTORE
            + "관리자가 서버 로그에서 원인을 확인하고 백업에서 프로젝트를 복원해야 합니다.",
-    INSPECTIONS: "파일을 읽을 수 없는 검사가 {count}건 있습니다. 이 검사는 다시 시작하지 않으며 이 검사의 합격은 재검으로 표시합니다. "
-                 "관리자가 백업에서 검사 파일을 복원해야 합니다.",
+    INSPECTIONS: "파일을 읽을 수 없는 검사가 {count}건 있습니다. 파일을 다시 읽을 수 있을 때까지 이 검사의 합격은 재검으로 표시합니다. "
+                 "진행 중이던 검사는 그때 자동으로 이어지며, 중지 사유가 표시된 실시간 검사만 다시 시작하십시오. 관리자가 파일의 "
+                 "권한을 확인하거나 백업에서 검사 파일을 복원해야 합니다.",
     SUMMARY: "이 프로젝트의 요약을 지금 읽을 수 없습니다. 잠시 후 자동으로 다시 시도합니다. 계속되면 관리자가 서버 로그에서 "
              "원인을 확인하십시오.",
 }
@@ -49,11 +51,22 @@ LEDGER = ("판정 기록 파일을 읽을 수 없어 이 프로젝트의 판정�
           + "사본은 검사에 남은 기록으로 찾으므로 합격 폴더를 직접 확인하십시오. 통보 주소도 같은 파일에 있어 이미 통보한 합격을 "
           "재검으로 정정하는 통보를 보내지 못합니다. 파일을 복원할 때까지 통보받은 곳에는 이전 합격이 그대로 남으니 담당자가 "
           "라인에 직접 알려야 합니다. 관리자가 백업에서 프로젝트를 복원해야 합니다.")
+# An inspection that cannot store what it judges now (``wait``). By what SQLite says of it: "locked" and "busy", or a full disk.
+WAITS = dict(
+    locked="다른 프로그램이 검사 파일을 사용하고 있어 결과를 저장하지 못합니다. 남은 사진은 판정하지 않고 기다리며, 저장할 수 있게 되면 "
+           "자동으로 이어서 처리합니다. 계속되면 관리자가 서버에서 이 파일을 사용하는 프로그램을 확인하십시오.",
+    full="서버의 저장 공간이 부족하여 검사 결과를 저장하지 못합니다. 남은 사진은 판정하지 않고 기다리며, 저장할 수 있게 되면 "
+         "자동으로 이어서 처리합니다. 관리자가 서버의 저장 공간을 확보해야 합니다.")
+# And a live inspection, which stops at an error and says why until a person starts it again (``watch_error``).
+STOPPED = ("다른 프로그램이 검사 파일을 사용하고 있거나 서버의 저장 공간이 부족하여 검사 결과를 저장하지 못했습니다. 서버의 저장 공간과 "
+           "이 파일을 사용하는 프로그램을 확인하십시오.")
 UNREADABLE = (sqlite3.Error, ValueError, TypeError, AttributeError, KeyError)
 _PASSING = ("locked", "busy", "disk is full")   # moments of a file that is well: waited for without a limit
 _CLOSED = ("unable to open", "disk i/o", "readonly", "read-only")   # it is there and does not open (rights, a folder in its place)
 ROUNDS = 2                # in how many rounds of the loop in a row a file did not open before it counts as unreadable
+ROOM_BYTES = 1 << 20      # what has to fit beside an inspection file before a full disk counts as over (``require_room``)
 CORRECTION_SECONDS = 60   # how long a project whose ledger is back waits at most for the corrections of its told passes
+SAY_AGAIN_SECONDS = 600    # after this a wait that goes on is in the log again, then after twice as long, and so on
 CHECK_SECONDS = 60        # not oftener than this is a whole ledger read for damage (``look_at_ledger``)
 _ROLE_KEYS = ("projectRoles", "projectOwner", "created_by", "accessMode", "teamDefaultRole")
 
@@ -63,6 +76,7 @@ _since = {}         # project store -> when a request first found its settings u
 _inspections = {}   # project store -> {inspection: when its file was found unreadable}
 _looked = {}        # that file -> its time and size when the follow-up loop read it last: it is read again when it changes
 _waiting = {}       # project store -> {inspection: [since when its file does not open, in how many rounds]}
+_unwritten = {}     # project store -> {inspection: dict(since=, reason=, say=, pause=): it cannot store what it judges (``wait``)}
 _nameless = {}      # project store -> in how many rounds its ``project.json`` could not be read (``project_of``)
 _ledgers = {}       # project store -> dict(rounds=, stamp=): its decision ledger cannot be read
 _suspects = {}      # project store -> when its whole ledger is read next, because something in the project met damage
@@ -84,6 +98,18 @@ class StoppedProject(BaseModel):
     reason: Literal["project_settings_unreadable", "project_not_started", "inspections_unreadable",
                     "project_summary_unavailable"]
     message: str
+    inspections: list[str]
+
+
+class InspectionWaits(BaseModel):
+    """An inspection cannot store what it judges now: another program has its file (``locked``) or the disk is ``full``."""
+    since: str
+    reason: Literal["locked", "full"]
+    message: str
+
+
+class WaitingInspections(InspectionWaits):
+    """All that wait for the same reason, since the first of them began to."""
     inspections: list[str]
 
 
@@ -206,7 +232,7 @@ def forget(app):
     """A start of the service begins: nothing of an earlier one in this process counts."""
     root = Path(app.state.project_dir).resolve()
     with _guard:
-        for known in (_starts, _since, _inspections, _waiting, _nameless, _ledgers, _suspects, _checked, _corrected, _roles, _marks):
+        for known in (_starts, _since, _inspections, _waiting, _unwritten, _nameless, _ledgers, _suspects, _checked, _corrected, _roles, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
         for key in [key for key in _failing if Path(key[0]).resolve().is_relative_to(root)]:
@@ -462,6 +488,68 @@ def waited_for(project, run):
         return run in _waiting.get(_key(project), {})
 
 
+def wait(project, run, exc):
+    """The worker of this inspection could not store what it judged: the file is busy or the disk is full (``passing``). It
+    tries again every few seconds, however long that lasts. The inspection says so meanwhile (``waits``), and the log has
+    it once, then after ``SAY_AGAIN_SECONDS`` and each time after twice as long."""
+    now, reason = time.monotonic(), "full" if "full" in str(exc).lower() else "locked"
+    with _guard:
+        kept = _unwritten.setdefault(_key(project), {}).setdefault(run, dict(since=_now(), reason=None, say=now, pause=SAY_AGAIN_SECONDS))
+        new, kept["reason"] = kept["reason"] != reason, reason
+        again = not new and now >= kept["say"]
+        if new or again:
+            kept["pause"] = SAY_AGAIN_SECONDS if new else 2 * kept["pause"]
+            kept["say"] = now + kept["pause"]
+    if new:
+        logging.getLogger(__name__).error("The inspection %s cannot store its results now and waits", run, exc_info=exc)
+    elif again:
+        logging.getLogger(__name__).error("The inspection %s still cannot store its results, since %s: %s", run, kept["since"], exc)
+
+
+def waited(project, run):
+    """It waits no longer: its worker ended, or stored something (``stored``)."""
+    with _guard:
+        return _unwritten.get(_key(project), {}).pop(run, None)
+
+
+def stored(project, run):
+    if kept := waited(project, run):
+        logging.getLogger(__name__).warning("The inspection %s can store its results again. It had waited since %s", run, kept["since"])
+
+
+def waits(project, run=None):
+    """``{inspection: dict(since, reason, message)}`` of those that cannot store their results now, or the one of ``run``."""
+    with _guard:
+        found = {name: dict(since=kept["since"], reason=kept["reason"], message=WAITS[kept["reason"]])
+                 for name, kept in _unwritten.get(_key(project), {}).items()}
+    return found if run is None else found.get(run)
+
+
+def waiting(project):
+    """``WaitingInspections`` of the project, for its operation status."""
+    found = {}
+    for run, kept in sorted(waits(project).items(), key=lambda item: item[1]["since"]):
+        found.setdefault(kept["reason"], dict(kept, inspections=[]))["inspections"].append(run)
+    return list(found.values())
+
+
+def require_room(root):
+    """Before the model judges a photo again for an inspection that waits: does the folder take a file as large as what is
+    stored for one? SQLite's words, whatever says no."""
+    probe = root / ".room"
+    try:
+        with probe.open("wb") as file:
+            file.write(bytes(ROOM_BYTES))
+            file.flush()
+            os.fsync(file.fileno())
+    except OSError as exc:
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise sqlite3.OperationalError("database or disk is full") from exc
+    finally:
+        with suppress(OSError):
+            probe.unlink(missing_ok=True)
+
+
 def does_not_open(root):
     """Why the file of this inspection does not open, asked without opening it, or None. One that is not there is lost,
     which is another case (``record_recovery.UNAVAILABLE``)."""
@@ -474,6 +562,15 @@ def does_not_open(root):
     if stat.S_ISLNK(mode) or stat.S_ISREG(mode) and os.access(root / "run.sqlite", os.R_OK):
         return None
     return sqlite3.OperationalError("unable to open database file")
+
+
+def shut(root, exc):
+    """Why the worker of this inspection ended with ``exc``, when that is only a file that does not open or takes no writes
+    now, or None. An error of the drive while it writes is no such thing: the file opens, and an inspection that went on
+    would meet it in every round, together with the comparison of the whole project."""
+    if passing(exc) or closed(exc) and "disk i/o" not in str(exc).lower():
+        return exc
+    return does_not_open(root)
 
 
 def file_error(exc):
@@ -490,10 +587,13 @@ def require_opening(root):
 def inspections_again(app, project):
     """In each round of the follow-up loop. An inspection whose file does not open is waited for once, and counts as
     unreadable from the second round on: its pass files leave the pass folder. One whose file can be read again is compared
-    with the ledger and resumes like at a start, and its pass files go back when their passes stand."""
+    with the ledger and resumes like at a start, and its pass files go back when their passes stand. Its worker needs the
+    whole record of the project, as ``inspection.start_project`` loads it: while that cannot be loaded the inspection waits."""
+    from backend.api.routes_project import _load_project_unfenced
+
     from . import carried, inspection, live_copies
 
-    key, home, back = _key(project), inspection.home(project), []
+    key, home, back, whole = _key(project), inspection.home(project), [], None
     met = {root.name: exc for root in (home.glob("[!.]*") if home.is_dir() and not home.is_symlink() else ())
            if not root.is_symlink() and (exc := does_not_open(root))}
     with _guard:
@@ -506,8 +606,13 @@ def inspections_again(app, project):
         for run, exc in new.items():
             if run not in deleted:
                 inspection_unreadable(project, run, exc)
+    if known or waiting:
+        with logged(key, "The inspections of the project cannot be resumed yet"):
+            loaded = _load_project_unfenced(Path(project["project_dir"]))
+            settings(loaded)
+            whole = loaded
     for run in known | set(waiting):
-        if run not in met and _reads_again(home / run, closed_before=run in waiting):
+        if whole and run not in met and _reads_again(home / run, closed_before=run in waiting):
             back.append(run)
     late = {}
     with _guard:
@@ -521,15 +626,21 @@ def inspections_again(app, project):
     if late:
         live_copies.starting(project)
     if back:
+        taken = []
         with _guard:
             for run in back:
-                for known in (_inspections, _waiting):
-                    known.get(key, {}).pop(run, None)
+                taken += [(known, run, known[key].pop(run)) for known in (_inspections, _waiting) if run in known.get(key, {})]
                 _looked.pop(str(home / run), None)
-        for run in back:
-            carried.ask_again(store.v2_dir(project), run)
-        live_copies.starting(project)
-        inspection.resume_inspections(app, inspection.project_request(app, project), project)
+        try:
+            for run in back:
+                carried.ask_again(store.v2_dir(project), run)
+            live_copies.starting(project)
+            inspection.resume_inspections(app, inspection.project_request(app, whole), whole)
+        except Exception:
+            with _guard:   # nobody else would try again: the next round does
+                for known, run, kept in taken:
+                    known.setdefault(key, {}).setdefault(run, kept)
+            raise
 
 
 def _reads_again(root, *, closed_before):

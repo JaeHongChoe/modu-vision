@@ -189,6 +189,8 @@ def test_the_list_names_why_an_unproven_photo_cannot_be_sent(line):
     unproven, sound = line.confirmed(png(74), partId="one"), line.confirmed(png(75), partId="two")
     taken_back(line, unproven)
     rows = line.api.get(line.base + "/field/line-photos").raise_for_status().json()["items"]
+    assert {r["decision"]["decisionId"]: r["holdoutReason"] for r in rows} == {
+        unproven["decisionId"]: field_learning.UNPROVEN, sound["decisionId"]: None}
     seen = {row["decision"]["decisionId"]: (row["originalAvailable"], row["originalReason"]) for row in rows}
     assert seen == {unproven["decisionId"]: (False, field_learning.UNPROVEN), sound["decisionId"]: (True, None)}
 
@@ -225,3 +227,14 @@ def test_the_line_pc_and_the_server_use_the_same_code_word():
     assert word in constant("python/modu_line/__init__.py", "PASS_WITHHELD")
     assert word in constant("python/modu_line/__init__.py", "NOT_DELIVERED")
     assert verdicts.capture_unproven({"source": "api", "capture": constant("gateway/gateway.py", "UNPROVEN")})
+
+
+def test_a_frozen_defect_without_capture_proof_holds_the_comparison(line):
+    item = line.confirmed(png(76), "NG", partId="one")
+    freeze(line, item).raise_for_status()
+    state = store.read_state(line.project)
+    frozen = state["fieldHoldout"]
+    assert list(field_learning._present_truths(line.project, state, frozen).values()) == ["NG"]
+    taken_back(line, item)
+    assert list(field_learning._present_truths(line.project, state, frozen).values()) == [None]
+    assert body_of(line, item)["verdict"] == "불합격"

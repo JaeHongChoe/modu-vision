@@ -10,7 +10,7 @@ import type { LabelQualityApi } from './labelQuality';
 import type { LabelChanges, LabelRequestsApi, RecordedMisses } from './labelRequests';
 import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
-import type { EffectiveAccess, OperationsStatus, ValidationFacts } from './generated';
+import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
 import type { RoutingForecast } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
@@ -1087,7 +1087,7 @@ export interface Api {
   /** 운영 현황의 사본 목록에서 offset부터 다음 쪽 */
   listPassCopies(projectId: string, offset: number): Promise<PassCopyIssues | null>;
   /** 업데이트가 끄거나 되돌린 자동 합격 설정의 알림을 담당자가 읽었다고 기록한다. 기록하면 운영 현황에서 빠진다. */
-  acknowledgeUpgradeNotices(projectId: string): Promise<void>;
+  acknowledgeUpgradeNotices(projectId: string, items: ShownNotice[]): Promise<void>;
   /** 운영 모델 지정 이력 (최근 것부터) */
   listDesignations(projectId: string): Promise<DesignationHistory>;
   /** 같은 요청을 다시 보낼 때는 같은 key를 쓴다. */

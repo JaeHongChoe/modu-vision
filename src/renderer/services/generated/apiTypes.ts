@@ -1288,6 +1288,18 @@ export type DismissRequest = {
   dismissed?: boolean;
 };
 
+export type DisplacedReject = {
+  run: string;
+  photoId: number;
+  name: string | null;
+  at: string;
+};
+
+export type DisplacedRejects = {
+  count: number;
+  items: Array<DisplacedReject>;
+};
+
 export type DraftCalibration = {
   photoId: string;
   texts: Array<string>;
@@ -2191,6 +2203,7 @@ export type HomeProject = {
   latestInputNotice?: InputStoppedNotice | null;
   awaitingReviewCount: number;
   trialReviewCount?: number;
+  waitsToStore?: boolean | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
 };
 
@@ -3343,8 +3356,10 @@ export type OperationsStatus = {
   singlePersonLinePasses?: SinglePersonLinePasses | null;
   legacyHistoryHeld?: LegacyHistoryHeld | null;
   unlinkedRejects?: UnlinkedRejects | null;
+  displacedRejects?: DisplacedRejects | null;
   passesChanged?: Array<PassesChanged>;
   stopped?: StoppedProject | null;
+  waitingInspections?: Array<WaitingInspections>;
 };
 
 export type OptimizeFlowRequest = {
@@ -4712,6 +4727,16 @@ export type ShapeConverterRequest = {
   device?: string;
 };
 
+export type ShownNotice = {
+  deliveryId: number;
+  channel: "webhook" | "mail";
+  foundAt: string;
+};
+
+export type ShownNotices = {
+  items: Array<ShownNotice>;
+};
+
 export type SimilarRequest = {
   photoId: string;
   box?: [number, number, number, number] | null;
@@ -5094,7 +5119,7 @@ export type UnlinkedReject = {
   run: string | null;
   photoId: number | null;
   name: string | null;
-  why: "picture" | "record" | "line";
+  why: "picture" | "record" | "line" | "moved";
   at: string;
   openable: boolean;
 };
@@ -5191,6 +5216,13 @@ export type VersionCreateRequest = {
   name: string;
   note?: string;
   dataset_path?: string | null;
+};
+
+export type WaitingInspections = {
+  since: string;
+  reason: "locked" | "full";
+  message: string;
+  inspections: Array<string>;
 };
 
 export type WaitingTruth = {
@@ -5597,6 +5629,7 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/ocr/region-draft": RegionDraftUpdate;
   "POST /api/v2/projects/{project_id}/operations-status/pass-copies/acknowledge": PassCopyAcknowledgement;
   "PUT /api/v2/projects/{project_id}/operations-status/pass-criterion": ReviewedCriterionChange;
+  "POST /api/v2/projects/{project_id}/operations-status/upgrade-notices/acknowledge": ShownNotices;
   "PUT /api/v2/projects/{project_id}/pass-criterion": PassCriterionChange;
   "POST /api/v2/projects/{project_id}/photo-organize/apply": PhotoInfoChange;
   "POST /api/v2/projects/{project_id}/photo-organize/assign": PhotoAssign;

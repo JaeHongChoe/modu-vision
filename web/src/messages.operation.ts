@@ -421,10 +421,21 @@ export const overview = {
     title: '지금 할 일',
     review: (n: number) => `재검 ${ko(n)}장`,
     /** 재검 전체를 나눈 수. 담당자와 보기 전용에게만 보인다. */
-    parts: (first: number, waiting: number) =>
-      first
-        ? `이 가운데 첫 판정이 필요한 사진 ${ko(first)}장, 두 번째 확인을 기다리는 사진 ${ko(waiting)}장`
-        : '모두 두 번째 확인을 기다리는 사진입니다.',
+    /** others: 같은 사진을 불합격으로 판정한 사람만 끝낼 수 있는 재검 (waiting에 들어 있다) */
+    parts: (first: number, waiting: number, others = 0) => {
+      const second = waiting - others;
+      if (!first && !others) return '모두 두 번째 확인을 기다리는 사진입니다.';
+      if (!first && !second)
+        return '모두 같은 사진을 불합격으로 판정한 사람이 다시 판정해야 하는 사진입니다.';
+      return `이 가운데 ${[
+        first > 0 && `첫 판정이 필요한 사진 ${ko(first)}장`,
+        second > 0 && `두 번째 확인을 기다리는 사진 ${ko(second)}장`,
+        others > 0 &&
+          `같은 사진을 불합격으로 판정한 사람이 다시 판정해야 하는 사진 ${ko(others)}장`,
+      ]
+        .filter(Boolean)
+        .join(', ')}`;
+    },
     startFirstAria: (start: string, n: number) => `${start} · 첫 판정이 필요한 사진 ${ko(n)}장`,
     linePhotos: (n: number) => `라인 재검 ${ko(n)}장`,
     linePhotoScope: '사진을 보관한 라인 판정 중 다른 사람이 맡은 건은 뺍니다.',
@@ -822,6 +833,7 @@ export const overview = {
       picture: '원본 사진을 확인할 수 없음',
       record: '결정 기록과 검사 파일을 읽을 수 없음',
       line: '라인 결정 기록을 읽을 수 없음',
+      moved: '사진 번호에 다른 사진이 저장되어 있음',
     },
     todo: {
       picture:
@@ -829,6 +841,8 @@ export const overview = {
       record:
         '서버 관리자에게 이 검사의 백업 복원을 요청하십시오. 복원한 뒤 서버를 다시 시작하면 다시 대조합니다.',
       line: '부품을 확인한 뒤 이 기록을 다시 판정하십시오. 불합격을 유지하려면 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
+      moved:
+        '불합격으로 판정한 사진 파일을 다시 검사하십시오. 불합격이 그 사진에 연결되고 이 안내가 없어집니다. 사진 파일이 없으면 부품을 확인하고 해당 검사를 보관한 뒤 삭제하십시오.',
       lineLost:
         '이 기록은 다시 판정할 수 없습니다. 서버 관리자에게 결정 기록의 백업 복원을 요청하십시오.',
     },
@@ -909,6 +923,25 @@ export const overview = {
     more: (count: number) => `그 밖에 ${num(count)}장이 더 있습니다.`,
   },
   /** 서버가 시작하지 못했거나 읽을 수 없는 프로젝트, 읽을 수 없는 검사 (stopped). 할 일은 서버 문장이 말한다 */
+  /** 지금 결과를 저장할 수 없어 기다리는 검사: 운영 현황과 검사 화면 */
+  waits: {
+    title: {
+      locked: '검사 결과를 저장하지 못하고 있습니다: 검사 파일 사용 중',
+      full: '검사 결과를 저장하지 못하고 있습니다: 서버 저장 공간 부족',
+    },
+  },
+  /** 불합격으로 판정한 사진의 번호에 다른 사진이 저장된 기록: 운영 현황과 검사 화면 */
+  displacedReject: {
+    title: '사진 번호가 다른 사진으로 바뀐 불합격 기록이 있습니다',
+    body: (count: number) =>
+      `검사 파일이 이전 상태로 돌아간 뒤 불합격으로 판정한 사진 ${num(count)}장의 번호에 다른 사진이 저장되었습니다. 이 불합격은 그대로 유지되어, 같은 사진은 어느 검사에서도 합격으로 처리하지 않습니다. 불합격을 해제하려면 그 판정을 한 사람이 같은 사진을 다시 검사하여 합격으로 판정하십시오.`,
+    /** 운영 현황에서만: 판정한 사람이 더는 판정할 수 없을 때 (한계 문서의 27번과 같다) */
+    closedAccount:
+      '판정한 사람의 계정을 사용 중지했으면 그 계정을 다시 사용 허용해 판정하게 하거나, 부품을 다시 촬영해 검사하십시오.',
+    listLabel: '번호가 바뀐 불합격 사진',
+    item: (name: string | null, run: string | null, photoId: number, at: string) =>
+      `${name ?? '이름을 알 수 없는 사진'}${run ? ` · 검사 ${formatShortId(run)}` : ''} · 사진 ${num(photoId)}번 · ${at} 판정`,
+  },
   stopped: {
     title: {
       project_settings_unreadable: '프로젝트 설정을 읽을 수 없습니다',

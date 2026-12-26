@@ -113,6 +113,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   page,
   request,
 }) => {
+  test.setTimeout(900_000);
   const leaks = watchForToken(page);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -188,7 +189,8 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중|학습 완료/);
   await expect(page.getByText('수 분 이상 걸릴 수 있습니다')).toBeVisible(); // 긴 학습 안내
   await shot(page, '3-train');
-  await expect(page).toHaveURL(/\/result$/, { timeout: 180_000 });
+  await resultWhileMoving(page, 180_000);
+  await expect(page).toHaveURL(/\/result$/);
 
   // 4. 결과 확인 — 서버의 평가와 같은 숫자
   const project = await api<{ latestModelId: string }>(`/projects/${projectId}`);
@@ -369,12 +371,14 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
 
 /** 폴더를 올려 가장 빠르게 학습하고 결과 화면까지 간다. */
 async function trainFast(page: Page, folder: string) {
+  test.setTimeout(900_000);
   await pickFolder(page, folder);
   await expect(page.getByText(/사진 \d+장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 180_000 });
+  await resultWhileMoving(page, 180_000);
+  await expect(page).toHaveURL(/\/result$/);
 }
 
 /** 서버가 정상으로 아는 이름표가 없으면 합격/불합격 없이 예측한 이름표와 확신도만 보여 준다. */

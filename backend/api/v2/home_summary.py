@@ -71,6 +71,7 @@ class HomeProject(BaseModel):
     latestInputNotice: operations_status.InputStoppedNotice | None = None
     awaitingReviewCount: int
     trialReviewCount: int = 0
+    waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
     copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
         None, description="for whoever manages the project: copies wait because the output folder they are for is not "
                           "confirmed as the registered one")
@@ -178,17 +179,20 @@ def summarize(project, actor=None):
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
     required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    runs, names = [], {}
+    from . import carried
+
+    runs, names, passes = [], {}, carried.held_passes(project, state)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
             continue
         try:
             run = inspection.status(root, project=project, model_entries=state["jobs"], model_names=names,
-                                    check_state=state)
+                                    check_state=state, held_passes=passes, reader=(actor or {}).get("username", "process-token"))
             # ``reviewCount`` is the photos that are a re-check now, for every reader and like every other page. The part
-            # of it that only waits for a second person decides here which inspection is opened first and is not told.
-            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0)
+            # of it that only waits for a second person, or for the author of a reject who is somebody else, decides here
+            # which inspection is opened first and is not told.
+            run["firstDecisions"] = run["reviewCount"] - run.pop("unconfirmedPassCount", 0) - run.pop("othersRejectCount", 0)
             if root.name not in archives or run["reviewCount"]:
                 runs.append(run)
         except inspection.UnlinkedInspection:
@@ -279,8 +283,8 @@ def summarize(project, actor=None):
         from . import live_copies
         why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
         hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
-    return dict(copyFolderHold=hold, trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown,
-                automaticRejectHeld=reject_held,
+    return dict(copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
+                trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,

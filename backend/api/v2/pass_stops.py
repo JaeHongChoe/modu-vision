@@ -471,7 +471,7 @@ def _unlinked_reject(stops, given):
         from . import inspection
 
         deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
-        return [(run, pid) for run, pid in stops.ledger.execute("select run,pid from mes.unlinked_words") if run not in deleted]
+        return [(run, pid) for run, pid in stops.ledger.execute("select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
 
     others = [photo for photo in stops.once("unlinked", found) if photo != given.photo]
     return record_recovery.UNLINKED if others else None

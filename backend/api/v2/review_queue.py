@@ -265,7 +265,7 @@ def _unreadable_photos(db):
     db.commit()  # the update opened a transaction, and the ledger cannot be detached inside one
 
 
-def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False):
+def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own_rejects=()):
     """Release the decision ledger before opening any run or yielding a partial page.
 
     Inspection commits update the run and ledger together. A reader holding a ledger
@@ -273,6 +273,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False):
     projection and the latest review event in SQLite's temporary store.
     Historical corrections without an explicit decision are not second checks.
     They may have no run reference, so exclude them before opening any run.
+    ``own_rejects``: passes that wait for the person asking (``carried.held_passes``).
     """
     if only_line:
         db.execute(f"""CREATE TEMP TABLE review_items AS
@@ -316,7 +317,8 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False):
         WHERE ({_LINE_WAITS})
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
-               OR whole IS NOT NULL))""", (json.dumps(answered), second_checks, second_checks))
+               OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?))))""",
+               (json.dumps(answered), second_checks, second_checks, json.dumps(list(own_rejects))))
     _unreadable_photos(db)
     db.execute("DETACH DATABASE mes")
 
@@ -366,7 +368,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         return dict(id=f"{kind}/{identifier}",kind=kind,**fields)
     def second(kind, identifier, first, value, revision, at=None, **fields):
         # With the check on every person's decision waits for a second person (review_claims.percent).
-        if not first or first == actor or not percent:
+        if not percent or not review_claims.may_confirm(first, actor):
             return
         key = review_claims.second_key(kind, identifier, revision, percent)
         if key is None:
@@ -375,6 +377,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         if not review_claims.answered(state.get("reviewResults", {}).get(item["id"]), kind):
             yield item
     run_names, specs = {}, {}
+    mine = {}   # the photos that somebody passed and that only the person asking can end: the reject that holds them is theirs
 
     def spec_of(run):
         """What an inspection was started with: None where it has no file any more, whose photos are shown all the same, and
@@ -415,10 +418,12 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 return
             if not db.execute("SELECT 1 FROM mes.decisions LIMIT 1").fetchone():
                 return
+            own_rejects = {f"{run}-{pid}" for run, photos in (carried.held_passes(project, state) if not only_line else {}).items()
+                           for pid, people in photos.items() if actor in people}
             # With the check on every person's pass is asked about anyway; switched off, only the ones somebody answered about.
             checking = review_claims.checking(state)
             _inspection_snapshot(db, second_checks=checking, answered=() if checking else review_claims.answered_photos(state),
-                                 only_line=only_line)
+                                 only_line=only_line, own_rejects=own_rejects)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
                  opinion, body) in db.execute(
@@ -490,6 +495,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if spec.get("mode") == "sorting" and not d.get("sorting"):
                     decision_records.sorting_result(d)
+                if did in own_rejects:
+                    mine[run, pid] = did, fields
                 # A row that SQLite reads and nobody else does is no whole record: the next comparison sets it aside.
                 record = decision_records.record_recovery.readable(whole)
                 if record is None:
@@ -537,7 +544,11 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         fields["sorting"] = True
                     yield from second("inspection", did, event.get("actor"), value, revision, at=event.get("at"), **fields)
     def pending():
-        yield from inspections()
+        for item in inspections():
+            mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
+            yield item
+        for did, fields in mine.values():
+            yield row("inspection", did, **fields, reason=verdicts.DELETED_REJECT, reasonText=reason_message(verdicts.DELETED_REJECT))
         if only_line or only_inspection:
             return
         corrections = label_requests.by_photo(state)

@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import platform
+import re
 import statistics
 import tempfile
 import threading
@@ -50,6 +51,7 @@ MEASURED_PROJECTS = 100
 MEASURED_MODELS = 30
 TASKS = ("classification", "detection", "segmentation", "anomaly")
 _measuring = threading.Lock()
+_writing = threading.Lock()
 _running: set[tuple[str, str]] = set()
 _background = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-timing")
 
@@ -120,13 +122,23 @@ def read(project: dict, model_id: str) -> dict | None:
 
 
 def _write(root: Path, record: dict) -> None:
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=root, prefix=f".{FILE}-", suffix=".tmp",
-                                     delete=False) as out:
-        json.dump(dict(record, version=VERSION), out, ensure_ascii=False, allow_nan=False)
-        out.flush()
-        os.fsync(out.fileno())
-        temporary = out.name
-    os.replace(temporary, root / FILE)
+    # Comparisons and manual measurements can finish together. Never remove a concurrent writer's file.
+    with _writing:
+        for path in root.glob(f".{FILE}-*.tmp"):
+            if not re.fullmatch(rf"\.{re.escape(FILE)}-[a-z0-9_]{{8}}\.tmp", path.name):
+                continue
+            try:
+                if path.is_file() and not path.is_symlink():
+                    path.unlink(missing_ok=True)
+            except OSError:
+                LOG.warning("An interrupted timing write could not be removed", exc_info=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=root, prefix=f".{FILE}-", suffix=".tmp",
+                                         delete=False) as out:
+            json.dump(dict(record, version=VERSION), out, ensure_ascii=False, allow_nan=False)
+            out.flush()
+            os.fsync(out.fileno())
+            temporary = out.name
+        os.replace(temporary, root / FILE)
 
 
 def _cpu_name() -> str | None:
@@ -412,9 +424,10 @@ def measured_times(request: Request, project: dict) -> dict[str, dict]:
 
     own = collect(project, {}, {})
     others: dict[str, dict] = {}
-    for other in islice(visible_projects(request), MEASURED_PROJECTS):
-        if other["id"] != project["id"] and other.get("task") == project["task"]:
-            collect(other, others, own)
+    eligible = (other for other in visible_projects(request)
+                if other["id"] != project["id"] and other.get("task") == project["task"])
+    for other in islice(eligible, MEASURED_PROJECTS):
+        collect(other, others, own)
     return {**others, **own}
 
 

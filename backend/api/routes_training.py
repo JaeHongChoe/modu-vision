@@ -2004,7 +2004,7 @@ def _worker_device(record) -> Optional[str]:
         from backend.engine.file_replace import read_text
         try:
             status = json.loads(read_text(Path(record.output_dir) / 'status.json'))
-        except (ValueError, OSError):
+        except (ValueError, OSError, RecursionError):
             return None
         value = status.get('device') if isinstance(status, dict) and status.get('job_id') == record.job_id else None
     return value if isinstance(value, str) and _DEVICE_NAME.fullmatch(value) else None
@@ -2012,14 +2012,17 @@ def _worker_device(record) -> Optional[str]:
 
 def _job_device_name(record):
     if record.remote_device_name:return record.remote_device_name
-    if record.status!='completed':return _worker_device(record) or (record.launch_spec or {}).get('device')
+    if record.status != 'completed':
+        spec = record.launch_spec
+        value = _worker_device(record) or (spec.get('device') if isinstance(spec, dict) else None)
+        return value if isinstance(value, str) and _DEVICE_NAME.fullmatch(value) else None
     try:
         output=Path(record.output_dir)
         receipt=json.loads((output/'job_receipt.json').read_text(encoding='utf-8'))
         metadata=json.loads((output/'model_meta.json').read_text(encoding='utf-8')) if (output/'model_meta.json').is_file() else {}
         value=receipt.get('device') or metadata.get('device') or _worker_device(record)
         return value if isinstance(value,str) and _DEVICE_NAME.fullmatch(value) else None
-    except (ValueError,OSError,TypeError,AttributeError):return None
+    except (ValueError,OSError,TypeError,AttributeError,RecursionError):return None
 
 @router.get("/status")
 def get_training_status(job_id: Optional[str] = Query(None), request: Request = None):

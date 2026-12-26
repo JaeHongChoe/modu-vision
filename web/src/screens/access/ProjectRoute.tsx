@@ -16,6 +16,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import {
   ApiError,
+  isOpenRun,
   refreshInspectionPolicy,
   type Results,
   useApi,
@@ -48,6 +49,7 @@ import { RunStatus } from '../inspection/RunStatus';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
 import { useFitHeight } from '../data/useFitHeight';
+import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { useReviewRows } from '../inspection/useRunRows';
 import { useReviewEntry, useReviewReturn } from '../inspection/useReviewEntry';
@@ -856,6 +858,10 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory projectId={project.id} run={run} />
         {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
+        {!!run.othersRejectCount && (
+          <p className="small">{inspection.heldReject(run.othersRejectCount)}</p>
+        )}
+        {isOpenRun(run) && run.waitsForFile && <WaitingNotice waits={run.waitsForFile} />}
       </div>
       <div className="row">
         {/* 상태와 장수의 글이 달라져도 단추가 움직이지 않도록 맨 앞에 둔다. */}
@@ -873,6 +879,13 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
       </div>
       {run.trial && <p className="small">{operation.trial.note}</p>}
+      {!!run.displacedRejects?.length && (
+        <DisplacedRejectNotice
+          projectId={project.id}
+          count={run.displacedRejectCount ?? run.displacedRejects.length}
+          items={run.displacedRejects}
+        />
+      )}
       <SecondCheckNotice projectId={project.id} run={run} />
       <RunRejectNotice run={run} />
       {!inspect && <p className="small muted">{L.rows.readOnly}</p>}
