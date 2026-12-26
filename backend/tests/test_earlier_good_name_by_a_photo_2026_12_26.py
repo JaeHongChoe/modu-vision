@@ -388,6 +388,7 @@ def test_a_project_of_an_earlier_version_is_repaired_when_it_is_opened(site, mon
     place = site(OLD)
     with earlier_version(monkeypatch):
         left_behind(place, OLD)
+    designation._repaired.pop(designation._catalogue(place.project)[0], None)  # The archive has a different catalogue.
     place.api.get(place.base).raise_for_status()
     assert place.state()["normal_aliases"] == [] and store.normal_label(place.state()) == GOOD
 

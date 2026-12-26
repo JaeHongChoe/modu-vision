@@ -121,3 +121,26 @@ def test_a_label_on_photos_alone_does_not_change_the_live_policy():
     recipe = dict(task="classification", classes=["OK", "Fine"], policyState=frozen)
     assert not inspection.crossed_good_classes(current, recipe)
     assert inspection.crossed_good_classes(store.without_photos(settings, {}), recipe)
+
+
+def test_the_log_is_read_once_per_question_and_again_after_a_change(monkeypatch):
+    from backend.api.v2 import label_names, store, verdict
+
+    state = dict(photos={}, labels=["B"], normal_label="B", normal_aliases=["A"], labelRenames=[["A", "B"]])
+    read, calls = label_names._history, []
+
+    def counted(log):
+        calls.append(tuple(map(tuple, log)))
+        return read(log)
+
+    monkeypatch.setattr(label_names, "_history", counted)
+    with label_names.one_reading():
+        assert store.normal_names(state) == ["B", "A"]
+        assert verdict.project_normal_classes(["a"], dict(state, labelRenames=[["A", "B"]])) == {"a"}
+        assert len(calls) == 1
+        state["labelRenames"].append(["A", "C"])
+        assert store.normal_names(state) == ["B"]
+        assert len(calls) == 2
+    with label_names.one_reading():
+        assert store.normal_names(state) == ["B"]
+        assert len(calls) == 3

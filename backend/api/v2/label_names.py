@@ -10,9 +10,12 @@ label too, also after another label took the name it was deleted under (R305).""
 import json
 import sqlite3
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
 from pathlib import Path
 
-from backend.contracts.josa import josa, particle
+from backend.contracts.josa import particle
 from . import store
 from .errors import ApiV2Error
 
@@ -22,7 +25,29 @@ VERDICTS = ("OK", "NG", "REVIEW")
 MANY = ("labels", "classes", "maskClasses", "perClass", "defectPixels")
 
 
+_reader = ContextVar("label_history_reader", default=None)
+
+
+@contextmanager
+def one_reading():
+    """Share a reading within one request. A changed log, even in the same list, always has another key."""
+    read = lru_cache(maxsize=64)(_history)
+    token = _reader.set(read)
+    try:
+        yield
+    finally:
+        _reader.reset(token)
+        read.cache_clear()
+
+
 def history(state):
+    """Read-only result. The settings may have been loaded several times during one request."""
+    log = state.get("labelRenames") or ()
+    read = _reader.get()
+    return read(tuple(map(tuple, log))) if read and log else _history(log)
+
+
+def _history(log):
     """The earlier names of every label, the latest first; the labels that were deleted, under their last name; and, for
     each deleted label whose last name another label has by now, the names that stay its own."""
     earlier, gone, apart = {}, set(), []
@@ -45,7 +70,7 @@ def history(state):
         if names := earlier.pop(label, None):
             apart.append(names)
 
-    for old, new in state.get("labelRenames") or ():
+    for old, new in log:
         if new is None:
             had(old)
             gone.add(old)
@@ -263,7 +288,7 @@ def others(project, state, names, label=None, db=None):
 def refuse_other(project, state, names, label=None, db=None):
     """No label takes a name that was another's. For an act with a field for the name."""
     if found := others(project, state, names, label, db):
-        raise ApiV2Error(409, "label_name_used", f"이 프로젝트에서 다른 이름표가 쓰던 이름입니다: {found[0]}. 다른 이름을 입력하십시오.",
+        raise ApiV2Error(409, "label_name_used", f"‘{found[0]}’{particle(found[0], '은/는')} 다른 이름표가 쓰던 이름이므로 다른 이름을 입력하십시오.",
                          details={"label": found[0]})
 
 
@@ -283,14 +308,14 @@ def refuse_source(project, state, names, source, db=None):
     if len(found) > 1:
         shown = [f"‘{name}’ → " + (f"‘{today[name]}’" if name in today else "다른 이름") for name in found[:5]]
         more = f" 외 {len(found) - 5}개" if len(found) > 5 else ""
-        text = (f"{josa(what, '은/는')} 이름을 바꿔야 가져올 수 있습니다: {', '.join(shown)}{more}. 이 프로젝트의 이름표가 전에 쓰던 "
-                f"이름이라 새 이름표로 만들 수 없습니다. 이름을 바꾼 뒤 {again}.")
+        text = (f"{what}에 다른 이름표의 이전 이름이 있으므로 다음과 같이 이름을 바꾼 뒤 {again}"
+                f" ({', '.join(shown)}{more}).")
     elif name := next(iter(today), None):
-        text = (f"{what} ‘{name}’의 이름을 ‘{today[name]}’{particle(today[name], '으로/로')} 바꾼 뒤 {again}. ‘{name}’"
-                f"{particle(name, '은/는')} 이름표 ‘{today[name]}’의 이전 이름입니다.")
+        text = (f"{what} ‘{name}’{particle(name, '은/는')} 이름표 ‘{today[name]}’의 이전 이름이므로 "
+                f"‘{today[name]}’{particle(today[name], '으로/로')} 바꾼 뒤 {again}.")
     else:
-        text = (f"{what} ‘{found[0]}’의 이름을 다른 이름으로 바꾼 뒤 {again}. 이 프로젝트의 다른 이름표가 전에 쓰던 이름이라 새 "
-                "이름표로 만들 수 없습니다.")
+        text = (f"{what} ‘{found[0]}’{particle(found[0], '은/는')} 다른 이름표가 쓰던 이름이므로 "
+                f"다른 이름으로 바꾼 뒤 {again}.")
     raise ApiV2Error(409, "label_source_name_used", text,
                      details={"names": [dict(name=name, label=today.get(name)) for name in found]})
 

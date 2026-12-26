@@ -1,14 +1,15 @@
 """The same label, frozen input and review rules apply on both sides of a label change."""
 import json
 
+import httpx
 import pytest
 
 from backend.api.v2 import (
-    approval_revision, automatic_training, inspection_region, missed_evidence, model_manifests,
+    approval_revision, automatic_training, designation, inspection_region, missed_evidence, model_manifests,
     photo_pages, store, training_options, verdict,
 )
-from backend.tests.test_api_v2 import move_photos, photos, wait
-from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, DOORS, GOOD, OLD, said, site  # noqa: F401
+from backend.tests.test_api_v2 import move_photos, photos
+from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, DOORS, GOOD, OLD, SCRATCH, said, site  # noqa: F401
 from backend.tests.test_label_requests import ask, missed, team  # noqa: F401
 from backend.tests.test_missed_evidence import confirm, freeze
 
@@ -74,7 +75,7 @@ def assert_defect(state, name, *remaining):
 
 
 @pytest.mark.parametrize("name", ["Fine", "FINE"])
-def test_new_copy_which_gets_a_recorded_defect_label_expires_the_good_alias(missed, name):
+def test_new_copy_cannot_restore_a_recorded_defect_under_a_good_alias(missed, name):
     _, api, pid, base, project, row = missed
     photo = store.read_state(project)["photos"][row["id"]]
     data = store.photo_path(project, photo).read_bytes()
@@ -87,9 +88,11 @@ def test_new_copy_which_gets_a_recorded_defect_label_expires_the_good_alias(miss
         db.execute("drop trigger missed_truths_update")
         db.execute("update missed_truths set body=?", (json.dumps(dict(json.loads(truth), label=name)),))
     sent = api.post(base + "/imports", files={"files": ("copy.png", data)}, data={"label": "정상"})
-    job = wait(api, pid, sent.raise_for_status().json()["id"])
-    assert job["import"]["recordedDefects"] == 1
-    assert_defect(store.read_state(project), name)
+    assert (sent.status_code, sent.json()["code"]) == (409, "label_name_used"), sent.text
+    assert name in sent.json()["message"]
+    state = store.read_state(project)
+    assert store.normal_names(state) == ["정상", "Fine"] and row["id"] not in state["photos"]
+    assert missed_evidence.load(project, state).unsettled()
 
 
 @pytest.mark.parametrize("withdraw", [True, False])
@@ -100,7 +103,11 @@ def test_a_request_can_only_use_a_label_in_the_catalogue_and_never_restores_an_a
     row = next(p for p in photos(api, pid)["items"] if p["label"] == "정상")
     proposal = dict(kind="label", label="FINE")
     assert ask(api, base, row, proposal).json()["code"] == "label_missing"
-    api.post(base + "/labels", json=dict(name="Fine")).raise_for_status()
+    denied = api.post(base + "/labels", json=dict(name="Fine"))
+    assert (denied.status_code, denied.json()["code"]) == (409, "label_name_used")
+    with store.transaction(project) as state:  # A project left by an earlier version.
+        state["labels"].append("Fine")
+    assert designation.migrate(project)
     request, = ask(api, base, row, proposal).raise_for_status().json()["items"]
     if withdraw:
         api.post(f"{base}/label-requests/{request['id']}/withdraw", json={}).raise_for_status()
@@ -113,8 +120,8 @@ def test_a_request_can_only_use_a_label_in_the_catalogue_and_never_restores_an_a
 
 @pytest.mark.parametrize("name", ["Fine", "FINE"])
 @pytest.mark.parametrize("mode", ["new", "attach", "pending"])
-def test_exchange_expires_an_earlier_name_when_it_becomes_a_defect(site, monkeypatch, name, mode):
-    from backend.tests.test_v2_label_io_round_trip import add_photos, bring_in
+def test_exchange_refuses_an_earlier_name_before_it_becomes_a_defect(site, monkeypatch, name, mode):
+    from backend.tests.test_v2_label_io_round_trip import add_photos, apply, preview
 
     place = site(OLD)
     place.rename(OLD, GOOD)
@@ -122,14 +129,28 @@ def test_exchange_expires_an_earlier_name_when_it_becomes_a_defect(site, monkeyp
     data = place.picture()
     if mode != "new":
         add_photos(place.api, project, [("copy.png", data)])
-    report, _ = bring_in(place.api, project, [(f"{name}/copy.png", data)],
-                         format="folders", reviewed=mode != "pending", mapping={name: name})
+    entries = [(f"{name}/copy.png", data)]
+    options = dict(format="folders", reviewed=mode != "pending", mapping={name: name})
+    before = place.state()
+    report = preview(place.api, project, entries, **options)
+    denied = apply(place.api, project, options, report)
+    assert denied.status_code == 409 and denied.json()["code"] in ("label_name_used", "label_source_name_used"), denied.text
+    assert name in denied.json()["message"] and place.state()["photos"] == before["photos"]
+    assert store.normal_names(place.state()) == [GOOD, OLD]
     assert (report["newPhotos"], report["attachedPhotos"]) == ((1, 0) if mode == "new" else (0, 1))
     if mode == "pending":
-        pid, = [pid for pid, photo in place.state()["photos"].items() if photo.get("pendingLabel") == name]
-        assert store.normal_names(place.state()) == [GOOD, OLD]
-        place.api.patch(f"{place.base}/photos/{pid}", json=dict(
-            label=name, revision=place.state()["photos"][pid]["revision"])).raise_for_status()
+        with store.transaction(place.project) as state:
+            pid, = [pid for pid, photo in state["photos"].items() if not photo.get("label")]
+            state["photos"][pid]["pendingLabel"] = name
+        answer = place.api.patch(f"{place.base}/photos/{pid}", json=dict(
+            label=name, revision=place.state()["photos"][pid]["revision"]))
+        assert (answer.status_code, answer.json()["code"]) == (409, "label_name_used")
+        assert place.state()["photos"][pid]["pendingLabel"] == name
+    with store.transaction(place.project) as state:
+        for photo in state["photos"].values():
+            if photo.get("label") == SCRATCH:
+                photo.update(storageFolder=store.photo_folder(photo), label=name)
+    assert designation.migrate(place.project)
     assert_defect(place.state(), name)
     place.train()
     assert said(place, monkeypatch, name) == {name: dict.fromkeys(DOORS, "NG")}
@@ -139,7 +160,14 @@ def test_exchange_expires_an_earlier_name_when_it_becomes_a_defect(site, monkeyp
 def test_a_board_undo_cannot_reinstate_the_old_good_role(site, monkeypatch, name):
     place = site(OLD)
     place.rename(OLD, GOOD)
-    place.move(name)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        place.move(name)
+    assert error.value.response.json()["code"] == "label_name_used"
+    with store.transaction(place.project) as state:
+        for photo in state["photos"].values():
+            if photo["label"] == SCRATCH:
+                photo.update(storageFolder=store.photo_folder(photo), label=name)
+    assert designation.migrate(place.project)
     assert_defect(place.state(), name)
     ids = [pid for pid, photo in place.state()["photos"].items() if photo["label"] == name]
     move_photos(place.api, place.project["id"], ids, CRACK).raise_for_status()

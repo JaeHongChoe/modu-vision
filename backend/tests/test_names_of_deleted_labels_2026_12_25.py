@@ -146,7 +146,7 @@ def site(tmp_path, monkeypatch):
         api.headers.update(login(api, "admin"))
         api.line = lambda: TestClient(team, base_url=ORIGIN)
 
-        def build(good, twin, *, missed=2, renamed=None):
+        def build(good, twin, *, missed=2, renamed=None, pass_line=True):
             """``renamed``: the twin was called this already when the model was evaluated."""
             pid = create(api, "옛 프로젝트")
             project = project_of(team.state.core, pid)
@@ -181,7 +181,10 @@ def site(tmp_path, monkeypatch):
             root = Path(project["models_dir"]) / MODEL
             root.mkdir(parents=True)
             (root / "classifier.onnx").touch()
-            (root / "model_meta.json").write_text(json.dumps(dict(classes=classes, passGate=dict(cutoff=.9, normalClass=good))), encoding="utf-8")
+            meta = dict(classes=classes)
+            if pass_line:
+                meta["passGate"] = dict(cutoff=.9, normalClass=good)
+            (root / "model_meta.json").write_text(json.dumps(meta), encoding="utf-8")
             (root / "validation_scores.json").write_text(json.dumps(answers), encoding="utf-8")
             with store.transaction(project) as state:
                 store.add_job(state, MODEL, "training", last_state="done", evaluation=result,

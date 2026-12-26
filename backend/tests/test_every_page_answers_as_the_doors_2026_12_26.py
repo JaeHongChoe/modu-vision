@@ -18,7 +18,7 @@ from backend.tests.test_crosscheck_verdict import terminal
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa: F401
     CRACK, DOORS, GOOD, MODEL, OLD, SCRATCH, site,
 )
-from backend.tests.test_model_without_the_good_class_2026_12_26 import never_learned, two_names
+from backend.tests.test_model_without_the_good_class_2026_12_26 import earlier_rename, never_learned, two_names
 
 ASKED = ("REVIEW", "normal_label_changed")
 CHANGES = pytest.mark.parametrize("change", [lambda place, patch: never_learned(place, patch, None), lambda place, patch: two_names(place)],
@@ -106,7 +106,7 @@ def test_a_comparison_reads_the_labels_of_the_training(site, monkeypatch, change
     else:
         place.move(CRACK)
         place.api.delete(place.base + "/labels", params=dict(label=SCRATCH)).raise_for_status()
-        place.rename(GOOD, SCRATCH)
+        earlier_rename(place, GOOD, SCRATCH, good=True)
     assert score() == before
     assert calls(before) == {GOOD: {"REVIEW" if record["passGate"] else "OK"}, CRACK: {"NG"}, SCRATCH: {"NG"}} and before["missed"] == 0
 
@@ -268,7 +268,7 @@ def test_a_model_of_an_earlier_format_is_known_by_the_classes_of_its_evaluation(
     assert single(place) == ("NG", None)
     assert "NG" in {row["verdict"] for row in report_rows(place)[4]}
     place.rename(CRACK, "흠집")
-    place.rename(OLD, CRACK)   # the model learned "균열" as a defect: two of its classes are good by their names now
+    earlier_rename(place, OLD, CRACK, good=True)   # the model learned "균열" as a defect: two of its classes are good by their names now
     assert single(place) == ASKED
     assert {(row["verdict"], row["reason"]) for row in report_rows(place)[4]} == {ASKED}
     assert forecast(place).get("evaluation") is None
@@ -320,14 +320,18 @@ def test_a_running_live_inspection_follows_a_rename_to_the_name_of_a_defect_clas
     place = running.place
     assert running.photo() == ("NG", None)
     revision = place.state().get("normalRevision", 0)
-    place.rename(OLD, SCRATCH)   # the model learned "긁힘" as a defect: two of its classes are good by their names now
+    earlier_rename(place, OLD, SCRATCH, good=True)   # the model learned "긁힘" as a defect: two of its classes are good by their names now
     assert place.state().get("normalRevision", 0) == revision
     assert single(place) == ASKED and running.photo() == ASKED
     assert running.switches() == [True]
     place.rename(SCRATCH, OLD)   # taken back: "긁힘" is an earlier name of the good label now, and stays one
     assert single(place) == ASKED and running.photo() == ASKED
     assert running.switches() == [True, True]
-    place.api.post(place.base + "/labels", json=dict(name=SCRATCH)).raise_for_status()   # a label of its own again
+    refused = place.api.post(place.base + "/labels", json=dict(name=SCRATCH))
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_name_used")
+    assert single(place) == ASKED and running.photo() == ASKED
+    with store.transaction(place.project) as state:
+        state["labels"].append(SCRATCH)  # only an earlier version could have made this a label of its own
     assert single(place) == ("NG", None) and running.photo() == ("NG", None)
 
 
@@ -350,7 +354,7 @@ def test_a_photo_that_is_judged_while_the_rename_happens_goes_to_a_person(site, 
 
     def predict(self, image):
         if not renamed:
-            renamed.append(place.rename(OLD, SCRATCH))
+            renamed.append(earlier_rename(place, OLD, SCRATCH, good=True))
         return CRACK, .99
     monkeypatch.setattr(Classifier, "predict", predict)
     sent = place.api.post(model(place) + "/inspections/upload", files=[("files", ("part.png", place.picture(), "image/png"))])

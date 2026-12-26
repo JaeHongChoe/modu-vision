@@ -1058,13 +1058,12 @@ def stored_pass_facts(project, state, model_id):
 
     try:
         folder = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
-        entry = store.job_entry(project, model_id)
+        entry = stored_results.row(project, model_id)
         # Re-evaluations use updated labels. Their metric "total" includes good
         # photos and their miss count follows the gated verdict. Neither establishes
         # a raw zero-miss comparison on the required number of defective photos.
         if entry.get("evaluations") or ("frozenResults" in entry and not entry["frozenResults"]):
             return None
-        entry = stored_results.row(project, model_id, entry)
         if entry.damaged:
             return None
         saved = _saved_results(project, folder, entry) if folder else None

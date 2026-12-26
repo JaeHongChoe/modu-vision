@@ -26,6 +26,7 @@ from typing import Annotated, Any, Literal, NamedTuple, Optional
 from pydantic import ConfigDict, Field, Strict, TypeAdapter
 from typing_extensions import Required, TypedDict
 
+from backend.engine import model_files
 from . import result_agreement, store
 from .errors import ApiV2Error
 
@@ -333,8 +334,14 @@ def _calls(rows):
 CALLS = Rows(CALL)
 
 
+def _held(path):
+    return model_files.bundle(path.parent) if path.name in model_files.SETTINGS else None
+
+
 def _content(path):
     try:
+        if (files := _held(path)) is not None:
+            return files.json(path.name)
         return json.loads(path.read_bytes().decode("utf-8"))
     except (OSError, ValueError, RecursionError):  # Gone meanwhile, cut, or nested without an end.
         raise Damaged from None
@@ -342,6 +349,8 @@ def _content(path):
 
 def there(path):
     """Whether the model has this result file. A link to one is one, as it always was: results are moved to another disk."""
+    if (files := _held(path)) is not None:
+        return path.name in files
     return path.is_file()
 
 
@@ -414,6 +423,8 @@ _kept, _guard, KEEP, SECONDS = OrderedDict(), threading.Lock(), 512, 60
 
 def _mark(path):
     """The identity of a file. A link has two: its own, and that of the file it leads to now."""
+    if (files := _held(path)) is not None:
+        return path.name, files.digests[path.name]
     own = path.lstat()
     return path.name, *((info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
                         for info in ((own, path.stat()) if stat.S_ISLNK(own.st_mode) else (own,)))
@@ -431,7 +442,9 @@ def _marks(project, model_id):
 
 
 def _key(project, model_id):
-    return str(project["project_dir"]), str(project.get("models_dir")), model_id
+    root = project.get("models_dir")
+    held = bool(root and model_files.bundle(Path(root) / model_id) is not None)
+    return str(project["project_dir"]), str(root), model_id, held
 
 
 def _known(project, model_id):
@@ -510,7 +523,10 @@ def file(project, model_id, name):
     path = Path(project["models_dir"]) / model_id / name
     if not there(path):
         return None
-    content = _content(path)
+    try:
+        content = _content(path)
+    except Damaged:
+        raise Unread() from None
     return _titled(content) if name in ("segmentation-results.json", "anomaly-results.json") else content
 
 

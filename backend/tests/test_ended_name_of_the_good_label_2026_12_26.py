@@ -95,7 +95,7 @@ def reject(place, monkeypatch, n=100):
     rows = place.api.get(run + "/photos", params=dict(limit=100)).raise_for_status().json()["items"]
     assert len(rows) == n
     for row in rows:
-        told = dict(decision="NG", revision=row.get("revision"), policyRevision=row.get("policyRevision"))
+        told = dict(decision="NG", visibleMs=700, revision=row.get("revision"), policyRevision=row.get("policyRevision"))
         sent = place.api.post(f"{run}/photos/{row['id']}/decision", json=told)
         assert sent.is_success, sent.text
 
@@ -169,6 +169,7 @@ def test_a_start_ends_a_name_that_only_the_log_knows_as_another_labels(left):
     rename(place, OLD)
     log = store.read_state(place.project)["labelRenames"]
 
+    designation._repaired.pop(designation._catalogue(place.project)[0], None)
     place.api.get(place.base).raise_for_status()  # A project from an archive is opened, and has no start.
 
     state = store.read_state(place.project)
@@ -217,3 +218,19 @@ def test_a_search_starts_after_the_good_label_was_renamed(server, monkeypatch, p
     assert sent.status_code == 202, sent.text
     policy = store.job_entry(project_of(core, pid), sent.json()["id"])["policy"]
     assert (policy["normal_label"], policy["normal_aliases"]) == ("양품", ["OK"])
+
+
+def test_a_project_page_reads_the_rename_log_once(site, monkeypatch):  # noqa: F811
+    place = site(OLD, SCRATCH, missed=0)
+    place.rename(OLD, GOOD).raise_for_status()
+    calls, read = [], label_names._history
+
+    def counted(log):
+        if log:
+            calls.append(tuple(map(tuple, log)))
+        return read(log)
+
+    monkeypatch.setattr(label_names, "_history", counted)
+    for n in (1, 2):
+        place.api.get(place.base).raise_for_status()
+        assert calls == [((OLD, GOOD),)] * n

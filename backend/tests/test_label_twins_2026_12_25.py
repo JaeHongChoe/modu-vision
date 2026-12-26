@@ -129,8 +129,7 @@ def test_a_folder_with_the_name_of_the_twin_is_not_the_good_one(twins, path):
     reply = refused(client.post(base + path), "label_source_name_used")
 
     assert reply["details"]["names"] == [dict(name=TWIN, label="x")]
-    assert reply["message"] == (f"사진 폴더 ‘{TWIN}’의 이름을 ‘x’(으)로 바꾼 뒤 재색인을 다시 선택하십시오. ‘{TWIN}’은(는) 이름표 ‘x’의 이전 "
-                                "이름입니다.")
+    assert reply["message"] == (f"사진 폴더 ‘{TWIN}’은(는) 이름표 ‘x’의 이전 이름이므로 ‘x’(으)로 바꾼 뒤 재색인을 다시 선택하십시오.")
     assert photos(client, pid)["counts"]["labels"] == before
     folder.rename(store.photos_dir(project) / "x")
     assert client.post(base + path).status_code == 200

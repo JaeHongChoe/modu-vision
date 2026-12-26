@@ -526,3 +526,19 @@ def test_no_get_route_fails_whatever_is_damaged(asked, server, task, operating):
                 failed.setdefault((answer.status_code, url.replace(base, "")), []).append(
                     (where, path, "gone" if value is GONE else str(value)[:20]))
     assert failed == {}
+
+
+def test_a_held_result_and_the_changed_folder_do_not_share_an_answer(asked):
+    from backend.engine import model_files
+
+    _, _, project = asked("anomaly")
+    root = Path(project["models_dir"]) / WHOLE
+    name = own_file("anomaly")
+    original = stored_results.file(project, WHOLE, name)
+    files = model_files.read(root)
+    (root / name).write_text("[5]")
+    assert stored_results.unread(project, WHOLE) == ("training",)
+    with model_files.using(files):
+        assert stored_results.unread(project, WHOLE) == ()
+        assert stored_results.file(project, WHOLE, name) == original
+    assert stored_results.unread(project, WHOLE) == ("training",)

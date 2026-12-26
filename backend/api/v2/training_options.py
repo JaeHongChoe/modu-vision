@@ -1639,11 +1639,9 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
         entry = store.JobRow(entry)
         entry.mark = mark
         entry = stored_results.row(project, model, entry)
-        meta = (
-            json.loads(meta_file.read_text(encoding="utf-8"))
-            if meta_file.is_file() and not meta_file.is_symlink() and meta_file.name not in (entry.damaged or ())
-            else {}
-        )
+        meta = missed_evidence.or_unknown(
+            project, model, lambda: stored_results.described(project, model, meta_file.name), {}
+        ) if not meta_file.is_symlink() else {}
         # What cannot be read of one model is unknown in its own row. The other rows do not depend on it.
         metrics = missed_evidence.or_unknown(project, model, lambda: recorded_metrics(project, folder, entry),
                                              {"val": None, "test": None})

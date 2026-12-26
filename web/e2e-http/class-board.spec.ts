@@ -153,6 +153,26 @@ for (const viewport of SIZES)
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
 
+    test('여러 장을 옮기는 중 양품 이름이 바뀌면 이전 이름을 다시 만들지 않는다', async ({ page }) => {
+      const id = await project('이름표 이동', ['양품', '긁힘'], 3);
+      await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
+      await page.goto(`/p/${id}/data`);
+      for (const n of [0, 1]) await page.getByRole('button', { name: title(n), exact: true }).click();
+      const release = await holdNextMove(page);
+      const sent = page.waitForRequest('**/photos/move');
+      await page.getByRole('button', { name: "선택한 2장을 '양품'으로 이동", exact: true }).click();
+      await sent;
+      try {
+        await api(`/projects/${id}/labels?label=${encodeURIComponent('양품')}`, { name: '정상' }, 'PATCH');
+      } finally {
+        release();
+      }
+      const message = '‘양품’은 다른 이름표가 쓰던 이름이므로 다른 이름을 입력하십시오.';
+      await expect(page.getByText(message, { exact: false }).first()).toBeInViewport();
+      await shot(page, 'refused-move');
+      expect(Object.values(await labels(id))).toEqual([null, null, null]);
+    });
+
     test('크게 보기를 연 채 종류가 생겨도 숫자 키 3은 같은 종류이고 새 키를 알린다', async ({
       page,
     }) => {

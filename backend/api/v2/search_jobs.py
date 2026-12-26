@@ -108,9 +108,10 @@ def _candidate_view(row, project=None):
     # Older detector searches stored zero false rejects even with no good validation photos.
     if (project and project.get("task") == "detection" and row.get("jobId")
             and (row.get("validation") or {}).get("falseRejects") == 0):
+        from . import stored_results
         from .training_options import detector_history
         try:
-            training = store.job_entry(project, row["jobId"])
+            training = stored_results.row(project, row["jobId"])
         except ApiV2Error:
             training = {}
         validation = detector_history(training, None, row["validation"])
@@ -243,7 +244,10 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 k: meta.get(k)
                 for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
             }
-            entry["policy"]["normal_aliases"] = label_names.good_aliases(store.without_photos(meta, counts))
+            roles = store.without_photos(meta, counts)
+            entry["policy"]["normal_aliases"] = label_names.good_aliases(roles)
+            if others := label_names.of_others(roles):
+                entry["policy"]["namesOfOthers"] = sorted(others)
             save(project, jid, entry)
             thread = threading.Thread(
                 target=copy_context().run,

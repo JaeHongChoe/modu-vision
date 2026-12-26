@@ -336,7 +336,8 @@ def _exclude(request, project, selection):
                 if source.is_file():
                     moves.record_exclusion(project, pid, source, target)
                     os.replace(source, target)
-                rows.append((pid, now, who, json.dumps(photo)))
+                saved = dict(photo, renames=len(state.get("labelRenames") or ()))
+                rows.append((pid, now, who, json.dumps(saved)))
                 if source.parent not in (store.unlabeled_dir(project), store.photos_dir(project)):
                     folders.add(source.parent)
             if project["task"] == "classification":
@@ -362,6 +363,7 @@ def _restore_record(project, state, photo) -> list[str]:
     added = []
     from . import label_names
     photo.update(missed_evidence.renamed(state, photo))
+    photo.pop("renames", None)
     if task == "classification" and photo.get("label") is not None:
         label = store.canonical_label(state, photo["label"])
         if label not in store.all_labels(state):

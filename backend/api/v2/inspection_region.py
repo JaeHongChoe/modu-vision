@@ -474,10 +474,15 @@ def _normal_changed(state, answers):
     return False  # Legacy projects without explicit roles use the model's original classes.
 
 
-def assessment(project, state, entry):
+def assessment(project, state, entry, model_id=None):
     """Only an intact, complete evaluation of the current region can release a region hold."""
     if not isinstance(entry, dict) or entry.get("deletedAt"):
         return None, INCOMPLETE
+    if model_id is not None:
+        from . import stored_results
+        entry = stored_results.row(project, model_id, entry)
+        if "evaluations" in entry.damaged:
+            return None, INCOMPLETE
     target = digest_of(state.get(KEY))
     directory = str(Path(project["project_dir"]).resolve())
     original = _manifest_region(directory, entry["manifestDigest"]) if entry.get("manifestDigest") else (
@@ -533,7 +538,7 @@ def pass_context(project, model_id, state):
         return {}
     try:
         entry = store.job_entry(project, model_id)
-        summary, reason = assessment(project, state, entry)
+        summary, reason = assessment(project, state, entry, model_id)
     except (ApiV2Error, OSError, ValueError, sqlite3.DatabaseError):
         summary, reason = None, INCOMPLETE
     if not state.get(KEY) and not reason:
@@ -650,7 +655,7 @@ def package_record(project, model_id):
     region = current(state)
     # A corrected answer can reveal a miss even on the original, unmasked whole photo.
     entry = store.job_entry(project, model_id)
-    summary, reason = assessment(project, state, entry)
+    summary, reason = assessment(project, state, entry, model_id)
     if not reason and geometry.is_whole(region) and same_as_training(project, model_id, state):
         return None
     rule = geometry.canonical(region)
@@ -878,7 +883,7 @@ def _model_status(request, project, state, model_id):
         return dict(modelId=model_id, evaluated=False, evaluatedRevisions=[], canReevaluate=False,
                     passesHeld=True, approvalBlockedBy=_blocked(state, INCOMPLETE))
     found = evaluated(project, model_id, entry)
-    summary, reason = assessment(project, state, entry)
+    summary, reason = assessment(project, state, entry, model_id)
     ok = digest_of(state.get(KEY)) in found and reason not in (INCOMPLETE, NORMAL_CHANGED) and (
         not summary or summary["evaluated"] > 0)
     name = _model_name(request, project, model_id, entry)

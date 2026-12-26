@@ -32,7 +32,8 @@ def create(client, base, name):
 
 def refused(reply, name):
     assert reply.status_code == 409 and reply.json()["code"] == "label_name_used", reply.text
-    assert reply.json()["message"] == f"이 프로젝트에서 다른 이름표가 쓰던 이름입니다: {name}. 다른 이름을 입력하십시오."
+    from backend.contracts.josa import particle
+    assert reply.json()["message"] == f"‘{name}’{particle(name, '은/는')} 다른 이름표가 쓰던 이름이므로 다른 이름을 입력하십시오."
 
 
 def folder_import(client, base, *labels):
@@ -40,7 +41,7 @@ def folder_import(client, base, *labels):
     return client.post(base + "/imports", files=files, data=data)
 
 
-RENAME_FOLDER = "폴더 ‘균열’의 이름을 ‘금’으로 바꾼 뒤 다시 가져오십시오. ‘균열’은 이름표 ‘금’의 이전 이름입니다."
+RENAME_FOLDER = "폴더 ‘균열’은 이름표 ‘금’의 이전 이름이므로 ‘금’으로 바꾼 뒤 다시 가져오십시오."
 
 
 def renamed_first(reply, message):
@@ -275,14 +276,13 @@ def test_a_refused_delivery_says_which_folder_to_rename_and_to_what(measured):
     before = store.read_state(project)["photos"].keys()
     assert renamed_first(folder_import(client, base, "균열", "얼룩"), RENAME_FOLDER) == [dict(name="균열", label="금")]
     both = renamed_first(folder_import(client, base, "균열", "오염"),
-                         "폴더는 이름을 바꿔야 가져올 수 있습니다: ‘균열’ → ‘금’, ‘오염’ → ‘얼룩’. 이 프로젝트의 이름표가 전에 쓰던 "
-                         "이름이라 새 이름표로 만들 수 없습니다. 이름을 바꾼 뒤 다시 가져오십시오.")
+                         "폴더에 다른 이름표의 이전 이름이 있으므로 다음과 같이 이름을 바꾼 뒤 다시 가져오십시오 "
+                         "(‘균열’ → ‘금’, ‘오염’ → ‘얼룩’).")
     assert both == [dict(name="균열", label="금"), dict(name="오염", label="얼룩")]
     with store.transaction(project) as state:
         state["labelRenames"] = [["오염", "얼룩"]]  # Renamed before renames were logged.
     assert renamed_first(folder_import(client, base, "균열"),
-                         "폴더 ‘균열’의 이름을 다른 이름으로 바꾼 뒤 다시 가져오십시오. 이 프로젝트의 다른 이름표가 전에 쓰던 이름이라 "
-                         "새 이름표로 만들 수 없습니다.") == [dict(name="균열", label=None)]
+                         "폴더 ‘균열’은 다른 이름표가 쓰던 이름이므로 다른 이름으로 바꾼 뒤 다시 가져오십시오.") == [dict(name="균열", label=None)]
     assert store.read_state(project)["photos"].keys() == before
     # Under the name of today the same delivery arrives.
     job = folder_import(client, base, "금").raise_for_status().json()
@@ -297,8 +297,7 @@ def test_reading_the_folders_again_says_the_same(measured, path):
     place.mkdir()
     (place / "new.png").write_bytes(png(dot=900))
     assert renamed_first(client.post(base + path),
-                         "사진 폴더 ‘균열’의 이름을 ‘금’으로 바꾼 뒤 재색인을 다시 선택하십시오. ‘균열’은 이름표 ‘금’의 이전 "
-                         "이름입니다.") == [dict(name="균열", label="금")]
+                         "사진 폴더 ‘균열’은 이름표 ‘금’의 이전 이름이므로 ‘금’으로 바꾼 뒤 재색인을 다시 선택하십시오.") == [dict(name="균열", label="금")]
     place.rename(store.photos_dir(project) / "금")
     assert client.post(base + path).status_code == 200
 

@@ -45,6 +45,14 @@ def test_proposal_review(server, monkeypatch):
     assert api.get(url).json() == proposal
     assert api.get(photo["maskUrl"]).content == original
     decision = url + "/" + proposal["id"]
+    from backend.tests.test_crosscheck_verdict import project_of
+    from backend.api.v2 import store
+    with store.transaction(project_of(server[0], pid)) as state:
+        state["labelRenames"] = [["old-pit", "pit"]]
+        state["jobs"]["job_before"] = dict(kind="training", last_state="done", evaluation=dict(labels=["old-pit"]))
+    refused = api.post(decision, json={"action": "accept", "label": "old-pit"})
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_name_used")
+    assert "old-pit" in refused.json()["message"] and api.get(photo["maskUrl"]).content == original
     assert (
         api.post(decision, json={"action": "accept", "label": "unknown"}).status_code
         == 422

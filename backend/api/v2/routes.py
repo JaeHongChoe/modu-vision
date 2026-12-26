@@ -1231,7 +1231,10 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                           or label not in known and label_names.folded(listed, label) == label}
             if project["task"] != "anomaly" and new_labels:
                 _refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
-                label_names.add(project, state, sorted(new_labels - returned), db,
+                # A recorded miss may bring its own class back. It cannot reclaim an earlier good name.
+                aliases = {store.role_key(value) for value in state.get("normal_aliases") or ()}
+                restored = {name for name in returned if name and store.role_key(name) not in aliases}
+                label_names.add(project, state, sorted(new_labels - restored), db,
                                 source=None if exchange is not None or forced_label is not None else
                                 "folder" if project["task"] == "classification" else "file")
             receiving.advance(project, jid, "committing", "indexing")
@@ -2820,7 +2823,7 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
                                                            or search.get("last_state") in search_jobs.TERMINAL))
 
     def have():
-        kept = store.job_entry(project, model_id).get("evaluation")
+        kept = _kept_evaluation(project, model_id)
         # A candidate opened while its search was still comparing kept a validation-only evaluation.
         return None if kept and held_out and not kept.get("heldOut") and kept.get("split") == "val" else kept
 
@@ -2831,6 +2834,13 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         return _evaluate_classes(request, project, model_id, model, entry, search, held_out)
 
     return evaluation_jobs.evaluated(project, model_id, "held out" if held_out else "own", have, make)
+
+
+def _kept_evaluation(project, model_id):
+    entry = stored_results.row(project, model_id)
+    if "evaluation" in entry.damaged:
+        raise stored_results.Unread()
+    return entry.get("evaluation")
 
 
 def _evaluate_classes(request, project, model_id, model, entry, search, held_out):
@@ -2856,7 +2866,7 @@ def _evaluate_classes(request, project, model_id, model, entry, search, held_out
             rows = rows_after_a_move(project, model, entry)
             if rows is None:
                 raise ApiV2Error(404, "dataset_changed", "학습 이후 데이터가 바뀌었습니다.")
-        kept = store.job_entry(project, model_id).get("evaluation")
+        kept = _kept_evaluation(project, model_id)
         if kept:
             return kept
         with model_manifests.refusing():
@@ -3612,10 +3622,9 @@ def _anomaly_data(project, model_id, policy_state=None, *, operating=True):
     if root and model_files.bundle(root) is None:
         with model_manifests.refusing():
             training_options.finish_evidence(project, root, "anomaly")
-    text = model_files.stored(root / "anomaly-results.json") if root else None
-    if text is None:
+    rows = stored_results.file(project, model_id, "anomaly-results.json") if root else None
+    if rows is None:
         raise not_found("이상 탐지 모델")
-    rows = stored_results.file(project, model_id, "anomaly-results.json")
     saved = stored_results.described(project, model_id, "patchcore-input.json")
     return root, rows, _anomaly_facts(project, model_id, rows, saved, policy_state, operating=operating)
 

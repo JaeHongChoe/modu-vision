@@ -53,7 +53,7 @@ for (const [width, height] of SIZES)
 
     await rename('양품', '균열');
     const refusal = page.getByText(
-      '이 프로젝트에서 다른 이름표가 쓰던 이름입니다: 균열. 다른 이름을 입력하십시오.',
+      '‘균열’은 다른 이름표가 쓰던 이름이므로 다른 이름을 입력하십시오.',
     );
     await expect(refusal).toBeVisible();
     const box = (await refusal.boundingBox())!;
@@ -85,7 +85,7 @@ for (const [width, height] of SIZES)
       'PATCH',
     );
     const wanted = (again: string) =>
-      `‘균열’의 이름을 ‘금’으로 바꾼 뒤 ${again}. ‘균열’은 이름표 ‘금’의 이전 이름입니다.`;
+      `‘균열’은 이름표 ‘금’의 이전 이름이므로 ‘금’으로 바꾼 뒤 ${again}.`;
     const look = async (name: string) => {
       if (process.env.MV_CAPTURE_DIR)
         await page.screenshot({ path: join(process.env.MV_CAPTURE_DIR, `${name}-${width}.png`) });

@@ -332,7 +332,9 @@ def _row(db, project, meta, model_id, fact):
     if project["task"] == "anomaly":
         truth["label"] = truth.get("label") or "defect"
     truth.setdefault("file", pid)
-    truth["renames"] = len(meta.get("labelRenames") or ())
+    # A frozen photo already had its name when that manifest was made.
+    source_state = state if pid in (state or {}).get("photos", {}) else meta
+    truth["renames"] = len(source_state.get("labelRenames") or ())
     return dict(kind="missed", sha256=truth.get("sha256"), pixels=truth.get("pixelSha256"), photo=pid, model=model_id,
                 source=source, truth=truth, at=time.time(),
                 body=dict(cutoff=fact["cutoff"], manifestDigest=fact["manifest"], regions=fact["regions"],
@@ -924,7 +926,10 @@ def present_name(state, name, names=None, *, renames=0):
             current = new
     if current in names:
         return current
-    return label_names.present(state, name, names) if not renames and current == name else name
+    # A list of good aliases does not establish a rename of this particular defect.
+    if not renames and current == name and state.get("labelRenames"):
+        return label_names.present(dict(state, normal_aliases=[]), name, names)
+    return name
 
 
 def renamed(state, photo, names=None):

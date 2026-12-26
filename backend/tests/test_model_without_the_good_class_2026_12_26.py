@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -49,7 +50,23 @@ def choose(place, label):
 def name_taken(place, monkeypatch, name):
     """A label of today takes the earlier name of the good label, on the road of every new label."""
     place.rename(OLD, GOOD)
-    renamed(place, name)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        renamed(place, name)
+    assert error.value.response.json()["code"] == "label_name_used"
+    earlier_rename(place, SCRATCH, name)
+    assert designation.migrate(place.project)
+
+
+def earlier_rename(place, old, new, *, good=False):
+    """What an older version wrote before the name was reserved at the door."""
+    with store.transaction(place.project) as state:
+        for photo in state["photos"].values():
+            if photo["label"] == old:
+                photo.update(storageFolder=store.photo_folder(photo), label=new)
+        state["labels"] = [new if name == old else name for name in state["labels"]]
+        state.setdefault("labelRenames", []).append([old, new])
+        if good:
+            state.update(normal_label=new, normal_aliases=[old])
 
 
 def found_at_a_start(place, monkeypatch, name):
@@ -86,7 +103,10 @@ def two_names(place):
     """The model learned "긁힘" as a defect. That label goes, and then the good label gets its name."""
     place.move(CRACK)
     place.api.delete(place.base + "/labels", params=dict(label=SCRATCH)).raise_for_status()
-    place.rename(OLD, SCRATCH)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        place.rename(OLD, SCRATCH)
+    assert error.value.response.json()["code"] == "label_name_used"
+    earlier_rename(place, OLD, SCRATCH, good=True)
 
 
 def defect_name_becomes_good(place, monkeypatch, record):
@@ -107,6 +127,9 @@ def defect_had_an_earlier_name(place, monkeypatch, record, *, gone):
             place.api.delete(place.base + "/labels", params=dict(label=OLD))   # a label that stood on photos only is gone already
         else:
             place.rename(OLD, "흠집")
+        # Only a project that did not yet log that act still has two candidates after the repair.
+        with store.transaction(place.project) as state:
+            state["labelRenames"] = [[OLD, GOOD]]
     place.restart()
     return GOOD, OLD
 
@@ -131,7 +154,14 @@ def test_a_model_with_two_good_classes_passes_nothing(site, monkeypatch, change,
     place = site(OLD)
     names = change(place, monkeypatch, record)
     state = place.state()
-    assert set(names) <= set(store.normal_names(state)) and state["activeModelId"] == MODEL
+    assert state["activeModelId"] == MODEL
+    if change is name_still_taken:
+        # Before the repair the reader already excludes the defect. Neither record authorizes the remaining class.
+        assert state["normal_aliases"] == [OLD] and store.normal_names(state) == [GOOD]
+        assert answers(place, monkeypatch, *names, CRACK) == {
+            GOOD: everywhere(*ASKED), OLD: everywhere("NG"), CRACK: everywhere("NG")}
+        return
+    assert set(names) <= set(store.normal_names(state))
     seen = len(place.runs)
     assert answers(place, monkeypatch, *names, CRACK) == dict.fromkeys([*names, CRACK], everywhere(*ASKED))
     assert {place.api.get(run).json()["mode"] for run in place.runs[seen:]} == {"inspection"}
@@ -158,7 +188,8 @@ def test_what_a_person_finds_on_such_a_photo_is_no_evidence_for_the_model(site, 
             sums = [field_evidence.summarize(field_evidence.assignments(db, key)) for key in keys]
         return sum(row["caught"] for row in sums), sum(row["missed"] for row in sums)
     assert found_by_a_person() == (0, 0)
-    renamed(place, OLD)   # "Fine" is a label of today: the model has one good class
+    earlier_rename(place, SCRATCH, OLD)
+    assert designation.migrate(place.project)   # "Fine" is a label of today: the model has one good class
     assert store.normal_names(place.state()) == [GOOD]
     assert found_by_a_person() == (0, 1)   # the same answer of the model on such a part is a miss
 

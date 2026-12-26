@@ -404,6 +404,12 @@ def model_root(project, model_id):
 
 def results(project, model_id, policy_state=None, held=None):
     """``held`` (``model_files.ModelFiles``): take the evaluation and the recipe from the files that judge the photo."""
+    from backend.engine import model_files
+    with model_files.using(held):
+        return _results(project, model_id, policy_state)
+
+
+def _results(project, model_id, policy_state):
     from backend.engine.segmentation_runtime import assessment
     from .detection import signature
 
