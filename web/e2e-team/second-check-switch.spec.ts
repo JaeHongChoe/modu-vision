@@ -126,6 +126,10 @@ test('두 사람 확인을 켜기 전에 재검이 되는 합격 중 삭제한 �
     const { policyRevision } = (await send(page, run)).value;
     const review = (await send(page, run + '/photos?current=true&verdict=REVIEW')).value.items;
     expect(review).toHaveLength(6);
+    // 실제 이 계정으로 사진을 열고 합격을 기록할 수 있는 시점까지 기다린다.
+    for (const photo of review)
+      expect((await send(page, `${run}/photos/${photo.id}/image`)).status).toBe(200);
+    await page.waitForTimeout(500);
     for (const [i, photo] of review.entries())
       expect(
         (

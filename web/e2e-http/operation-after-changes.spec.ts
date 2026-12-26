@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { OperationTrends } from '../src/api/generated';
 import { partImage } from './images';
-import { api, call, fixture, trainFast, until, upload } from './site-helpers';
+import { api, call, fixture, openPhotos, trainFast, until, upload } from './site-helpers';
 
 /**
  * 진짜 백엔드의 운영 현황과 운영 추이가 무엇을 센 수인지 말하는 세 경우: 판정을 마친 검사를 삭제한 뒤, 두 사람 확인을
@@ -93,6 +93,10 @@ test('삭제·두 사람 확인·모델 지정 뒤에도 운영 현황과 운영
   const counts = () => countsOf(id);
   expect(review).toHaveLength(6);
   // 사람이 모두 확정한다: 한 장은 불합격, 나머지는 한 사람의 합격
+  await openPhotos(
+    run,
+    review.map((photo) => photo.id),
+  );
   for (const [i, photo] of review.entries())
     await api(`${run}/photos/${photo.id}/decision`, {
       decision: i === 0 ? 'NG' : 'OK',

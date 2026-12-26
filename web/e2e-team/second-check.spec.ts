@@ -195,7 +195,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       await expect(second.getByRole('button', { name: '검사 시작', exact: true })).toHaveCount(0);
       await expect(second.getByRole('columnheader', { name: '상태 · 확정한 사람' })).toBeVisible();
       await expect(
-        second.getByRole('cell', { name: '확인 대기', exact: true }).first(),
+        second.getByRole('cell', { name: /^확인 대기(?: · |$)/ }).first(),
       ).toBeVisible();
       const source = new RegExp(`/photos/${Number(first.replace(/[^0-9]/g, ''))}/view/base[.]jpg`);
       const pass = second.getByRole('button', { name: '합격으로 확정', exact: true });
@@ -642,14 +642,14 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await expect(finish).not.toContainText('내려받');
     await expect(finish).not.toContainText('복사');
     await finish.getByRole('button', { name: '검사 결과로 돌아가기' }).click();
-    await expect(second.getByRole('cell', { name: '확인 대기', exact: true })).toHaveCount(0);
+    await expect(second.getByRole('cell', { name: /^확인 대기(?: · |$)/ })).toHaveCount(0);
     expect((await send(page, run)).value.reviewCount).toBe(0);
     // 새로고침하지 않은 관리자 창에도 검사자가 끝낸 작업을 반영한다.
     await expect(pending).toContainText('확인 대기 0장', { timeout: 25_000 });
     await expect(
       page
         .locator('table.run-table tbody tr')
-        .filter({ has: page.getByRole('cell', { name: '확인 대기', exact: true }) }),
+        .filter({ has: page.getByRole('cell', { name: /^확인 대기(?: · |$)/ }) }),
     ).toHaveCount(0);
     await test.step('두 번째 확인만 추가해도 이전 보고서임을 알리고 새 문서에 차수별 이력을 남긴다', async () => {
       const card = page.locator('.report-box');

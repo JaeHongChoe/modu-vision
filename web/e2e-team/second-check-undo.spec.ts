@@ -210,7 +210,9 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       await one.page.waitForTimeout(3_000); // 검사의 수를 다시 읽고 이 사진을 다시 대조하는 동안
       expect(
         await one.page.evaluate(() => (globalThis as unknown as { seen: string[] }).seen),
-      ).toEqual(['두 사람 확인 대기 · 다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.']);
+      ).toEqual([
+        '두 사람 확인 대기 · 직접 합격으로 확정한 사진입니다. 두 번째 확인은 다른 사람이 해야 하므로 여기에서 다시 확정할 수 없습니다. 바꾸려면 확정 되돌리기(Z)를 누르십시오.',
+      ]);
       // 둘째 사진은 앞선 판정이 없는 합격이다.
       await look(one.page, other.run + '/photos/1');
       const passed = await send(one.page, other.run + '/photos/1/decision', 'POST', {
