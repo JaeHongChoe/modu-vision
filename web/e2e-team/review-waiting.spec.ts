@@ -300,7 +300,8 @@ test('한 사람이 합격으로 확정한 사진은 확인 대기에 남고, �
           .click();
         await expect(number).toHaveText(previous);
         await expect(reject).toBeEnabled();
-        await decide(second, 'f');
+        // 같은 재검을 목록에서 열면 두 키를 모두 받는다. 크기마다 한 키씩 실제로 저장한다.
+        await decide(second, round === 0 ? 'f' : 'p');
         expect(posts).toHaveLength(2);
       });
     }
