@@ -49,6 +49,10 @@
   text-align: center;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
+/* 한꺼번에 확인에서 고르지 않은 초안의 번호 */
+.draft-tag.off {
+  opacity: 0.6;
+}
 .draft-tag.on {
   outline: 2px solid var(--on-photo);
 }
@@ -199,6 +203,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--s-2);
+}
+/* 제외와 채택은 줄이 바뀌어도 함께 오른쪽 끝에 있다 */
+.draft-review-decide {
+  display: flex;
+  gap: var(--s-2);
+  margin-left: auto;
 }
 .draft-grid {
   display: grid;

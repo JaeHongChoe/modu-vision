@@ -5,8 +5,9 @@ import threading
 import pytest
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import decision_records, inspection, store
+from backend.api.v2 import decision_records, inspection, photo_history, store
 from backend.tests.test_api_v2 import create, png, server, wait
+from backend.tests.test_operating_model import stand_in_weights
 
 
 def test_proposal_dedup_and_holdout_refusals(server):
@@ -181,6 +182,7 @@ def _exercise_comparison(server, monkeypatch, slow, held):
         digest = model_manifests.freeze(project, state, {})
         store.add_job(state,"candidate","training",usedFieldCandidates=True,last_state="done", manifestDigest=digest)
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
+    stand_in_weights(project, "candidate")
     release = threading.Event()
     if slow:
         from backend.api.v2 import evaluation_jobs
@@ -318,6 +320,15 @@ def test_only_pending_proposals_fill_the_review_pages(server):
     assert api.get(base + "/photos", params={"photoId": ""}).status_code == 422
 
 
+SAID_AT = "2026-01-02T00:00:00+00:00"   # with its offset, as every version writes a time
+
+
+def said_good(pid):
+    """The history of a person's pass as every version writes it: without one nobody signed the pass, and it is held."""
+    return [dict(event="decision", pid=pid, revision=1, actor="operator", at=SAID_AT,
+                 decision="OK", previous=None)]
+
+
 def test_proposals_and_holdouts_are_bound_to_the_displayed_review(server):
     app, api = server
     pid = create(api)
@@ -325,25 +336,33 @@ def test_proposals_and_holdouts_are_bound_to_the_displayed_review(server):
     root = inspection.home(project) / ("e" * 32)
     root.mkdir(parents=True)
     base = f"/api/v2/projects/{pid}/field"
+    acted = "insert into decisions(pid,revision,event,previous,decision,actor,at) values(?,?,'decision',?,?,'operator',?)"
     first, second = (root.name + "-" + str(i) for i in (1, 2))
     with inspection.connection(root) as db, decision_records.connection(store.v2_dir(project)) as ledger:
         db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
-        db.execute("create table decisions(pid integer, revision integer)")
+        # A whole inspection: the passes of one that cannot be read are held.
+        db.execute(photo_history.HISTORY)
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(dict(mode="inspection", createdAt="2026-01-01", modelId="model")),))
         for i, did in enumerate((first, second), 1):
             data = png(90 + i)
             (root / str(i)).write_bytes(data)
             db.execute("insert into photos values(?, ?, ?, 'OK','operator','2026-01-02')",
                        (i, f"{i}.png", json.dumps({"verdict": "REVIEW"})))
-            db.execute("insert into decisions values(?,1)", (i,))
+            db.execute(acted, (i, 1, None, "OK", SAID_AT))
             decision_records.save(ledger, dict(decisionId=did, time="2026-01-01", source="run", name=f"{i}.png",
-                                               photoHash=hashlib.sha256(data).hexdigest()))
+                                               photoHash=hashlib.sha256(data).hexdigest(), verdict="합격", humanVerdict="OK",
+                                               overrideHistory=said_good(i)))
+    with store.transaction(project) as state:   # a project without any model has lost its settings: no pass of it is one
+        store.add_job(state, "model", "training", last_state="done")
     body = {"decisionId": first, "decisionRevision": 1}
     proposed = api.post(base + "/candidates", json=body).json()
     assert proposed["proposedLabel"] == "OK"
     assert api.post(base + "/candidates", json=body).json() == proposed
     with inspection.connection(root) as db:
         db.execute("update photos set decision='NG', reviewedAt='2026-01-03'")
-        db.execute("insert into decisions values(1,3),(2,3)")
+        for i in (1, 2):
+            db.execute(acted, (i, 3, "OK", "NG", "2026-01-03"))
     stale = api.post(base + "/candidates", json=body)
     assert stale.status_code == 409 and stale.json()["code"] == "revision_conflict"
     frozen = {"decisionIds": [second], "decisionRevisions": {second: 1}}
@@ -378,7 +397,8 @@ def test_trial_proposals_keep_their_origin_and_compare_before_a_pass_hold(server
                    (json.dumps({"verdict": "REVIEW", "heldModelGood": True}),))
     with decision_records.connection(store.v2_dir(project)) as db:
         decision_records.save(db, dict(decisionId=did, time="2026-01-01", source="run", name="trial.png",
-                                       photoHash=digest, trial=True, modelVerdict="REVIEW", modelWouldPass=True))
+                                       photoHash=digest, trial=True, modelVerdict="REVIEW", modelWouldPass=True,
+                                       verdict="합격", humanVerdict="OK", overrideHistory=said_good(1)))
     body = {"decisionId": did}
     sent = api.post(base + "/field/candidates", json=body).json()
     event, = sent["provenance"]

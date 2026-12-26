@@ -59,6 +59,8 @@ class SweepPoint(BaseModel):
     threshold: float
     opened: OutcomeCounts
     held: OutcomeCounts
+    test: OutcomeCounts | None = None
+    """Recorded held-out photos at this criterion, before automatic-pass holds. Never used to choose a cutoff."""
 
 
 class ThresholdPreview(BaseModel):
@@ -141,7 +143,8 @@ def _thresholds(*extra):
 
 
 def _zero_miss(sweep, stricter):
-    safe = [point["threshold"] for point in sweep if point["opened"]["missed"] == 0]
+    safe = [point["threshold"] for point in sweep
+            if point["opened"]["defects"] and point["opened"]["missed"] == 0]
     if not safe:
         return None
     return min(safe) if stricter == "higher" else max(safe)
@@ -153,6 +156,7 @@ def _validation_rows(model_root):
 
 
 def _classification(project, model_id, entry, state, photos):
+    from backend.engine import training_files
     from backend.engine.getitune_runtime import classifier
     model = classifier(model_id, Path(project["models_dir"]))
     if model is None:
@@ -161,7 +165,7 @@ def _classification(project, model_id, entry, state, photos):
     if not normal:
         return None, "no_normal_label"
     rows = model.validation_scores()
-    facts = routes._validation_policy(model, state)
+    facts = routes._validation_policy(model, state, scores=rows)
     if not rows or not facts:
         return None, "no_validation_scores"
     rows = [tuple(row) for row in rows]
@@ -184,24 +188,32 @@ def _classification(project, model_id, entry, state, photos):
     fixed = ("training_cutoff" if no_cutoff else "review_all_normal" if not gate and facts.get("reviewAllNormal")
              else None)
 
-    def at(threshold, held):
-        if gate:
-            return verdict.validation_counts(rows, normal, threshold, fixed_defect, held)
-        defect = current_defect if threshold == current else threshold
-        return verdict.validation_counts(rows, normal, threshold, defect, held)
+    from .classification_assessment import test_rows
+    held_out = test_rows(entry, model.metadata["classes"])
 
-    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)))
+    def at(threshold, held, scores=rows):
+        if gate:
+            return verdict.validation_counts(scores, normal, threshold, fixed_defect, held)
+        defect = current_defect if threshold == current else threshold
+        return verdict.validation_counts(scores, normal, threshold, defect, held)
+
+    sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)),
+                  test=_counts(at(t, False, held_out)) if held_out else None)
              for t in _thresholds(current, facts.get("selectedThreshold"), *fine)]
-    # Validation scores follow the training recipe's validation rows in order (getitune_runtime).
+    # Validation scores follow the training recipe's validation rows in order (getitune_runtime). A move of the server
+    # leaves the paths in both lists as they were written; nothing is opened here, only the photo number is looked up.
+    def here(stored):
+        return training_files.present(project["project_dir"], stored) or Path(stored)
+
     listed = _validation_rows(model.root)
-    root = Path(entry.get("frozenSource") or store.photos_dir(project)).resolve()
+    root = here(entry.get("frozenSource") or store.photos_dir(project))
     mapping = entry.get("photos") or {}
     aligned = len(listed) == len(rows) and all(r[1] == s[0] for r, s in zip(listed, rows))
     preview_photos = []
     for index, (truth, predicted, score) in enumerate(rows):
         pid = name = None
         if aligned:
-            path = Path(listed[index][0])
+            path = here(listed[index][0])
             name = path.name
             if path.is_relative_to(root):
                 pid = photos.add(mapping.get(path.relative_to(root).as_posix()), name)
@@ -300,7 +312,9 @@ def charts(request, project, model_id):
             # Both scenarios vary only automatic pass. A reject stop still diverts every reject.
             preview["automaticRejectHeld"] = True
             for step in preview["sweep"]:
-                for counts in (step["opened"], step["held"]):
+                for counts in (step["opened"], step["held"], step.get("test")):
+                    if not counts:
+                        continue
                     counts["reviewGood"] += counts["rejected"]
                     counts["reviewDefect"] = counts["defects"] - counts["missed"]
                     counts["review"] = counts["reviewGood"] + counts["reviewDefect"]
@@ -310,7 +324,8 @@ def charts(request, project, model_id):
                 confusion=confusion, photos=photos.refs)
 
 
-@router.get("/evaluation-charts", responses=output.json_response(EvaluationCharts), openapi_extra=policy("read"))
+@router.get("/evaluation-charts", openapi_extra=policy("read"), responses=output.json_response(EvaluationCharts)
+            | output.json_response(output.EvaluationPending, 202))
 def evaluation_charts(project_id: str, model_id: str, request: Request):
     """Validation score distribution with counts at each threshold, and the photos behind each confusion cell."""
     return charts(request, routes._project(request), model_id)

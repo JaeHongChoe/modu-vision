@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   replaceEqualDeep,
+  skipToken,
   useInfiniteQuery,
   useMutation,
   useQueries,
@@ -10,6 +11,7 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 import type { DuplicateChoice } from '../domain/dataset';
+import { trainingInProgress } from '../domain/tasks';
 import type { OverrideInput } from './anomaly';
 import type { DesignationInput } from './designation';
 import { common, detection, segmentation } from '../messages';
@@ -35,6 +37,7 @@ import {
 } from './training';
 import { ApiError } from './types';
 import { isRevisionConflict, storageWarning } from './errors';
+import { inspectionInterval } from './inspectionPolling';
 import type {
   Annotation,
   Photo,
@@ -53,6 +56,7 @@ import type {
   FieldSettingsChange,
   PassTargetsChange,
   Project,
+  ProjectSummary,
 } from './types';
 
 /** 화면이 읽는 모든 서버 데이터는 이 파일의 훅을 거친다. */
@@ -61,11 +65,13 @@ export const keys = {
   sample: ['sample'] as const,
   project: (id: string) => ['project', id] as const,
   dataset: (id: string) => ['dataset', id] as const,
+  draftExamples: (id: string) => ['label-drafts', id, 'examples'] as const,
   labelClaim: (id: string) => ['review-queue', id, 'label-claim'] as const,
   photoMatches: (id: string) => ['organize', id, 'match'] as const,
   plan: (id: string, speed: Speed) => ['plan', id, speed] as const,
   job: (id: string) => ['job', id] as const,
   results: (id: string) => ['results', id] as const,
+  resultsChecking: (id: string) => ['results-checking', id] as const,
   samples: (id: string) => ['samples', id] as const,
   catalogue: (id: string) => ['catalogue', id] as const,
   models: (id: string) => ['models', id] as const,
@@ -226,9 +232,43 @@ export function useReviewThreshold(projectId: string, expectedRevision?: string)
 }
 
 /* ---------- 프로젝트 ---------- */
+const previewKey = ['today-first-projects'] as const;
+
+/** 이번에 연 오늘 화면에만 첫 쪽을 알린다. 권한·관리 작업이 쓰는 전체 목록에 섞지 않는다. */
+export function useFirstProjects() {
+  const preview = useQuery<ProjectSummary[]>({
+    queryKey: previewKey,
+    queryFn: skipToken,
+    gcTime: 0,
+  });
+  return preview.isFetchedAfterMount ? preview.data : undefined;
+}
+
 export function useProjects() {
   const api = useApi();
-  return useQuery({ queryKey: keys.projects, queryFn: () => api.listProjects() });
+  const cache = useQueryClient();
+  return useQuery<ProjectSummary[]>({
+    queryKey: keys.projects,
+    // 오늘 요약이 없는 어댑터에서도 학습을 마치면 이어하기 줄을 바꾼다.
+    refetchInterval: (q) =>
+      !api.site?.getHome &&
+      q.state.data?.some((p) => {
+        const state = p.lastTraining?.state;
+        return state === 'queued' || state === 'running' || state === 'stopping';
+      })
+        ? 15_000
+        : false,
+    queryFn: (context) => {
+      if (!cache.getQueryState(previewKey)) return api.listProjects();
+      const { signal } = context;
+      return api.listProjects({
+        signal,
+        first: (rows) => {
+          if (!signal.aborted) cache.setQueryData(previewKey, rows);
+        },
+      });
+    },
+  });
 }
 
 export function useSampleInfo() {
@@ -312,14 +352,21 @@ export function useCreateSampleProject() {
   });
 }
 
-export function useProject(id: string | undefined, options?: { retryStorageWarning?: boolean }) {
+export function useProject(
+  id: string | undefined,
+  options?: { retryStorageWarning?: boolean; watchModels?: boolean },
+) {
   const api = useApi();
   return useQuery({
     queryKey: keys.project(id ?? ''),
     queryFn: () => api.getProject(id as string),
     enabled: id !== undefined,
-    refetchInterval: (q) =>
-      options?.retryStorageWarning && storageWarning(q.state.error) ? 2000 : false,
+    refetchInterval: (q) => {
+      if (options?.retryStorageWarning && storageWarning(q.state.error)) return 2000;
+      if (q.state.data?.passState === 'unknown') return 5000; // 평가가 끝나면 상태를 바로 보인다
+      if (!options?.watchModels || !q.state.data) return false;
+      return trainingInProgress(q.state.data) ? 5000 : 20_000;
+    },
   });
 }
 
@@ -423,7 +470,8 @@ export function useMovePhotos(projectId: string) {
       target: string;
       onProgress?: (done: number, total: number) => void;
       revisions?: Record<string, number>;
-    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions),
+      reason?: string | undefined;
+    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.reason),
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
@@ -489,6 +537,13 @@ export function useDeleteLabel(projectId: string) {
   return useDatasetMutation(projectId, (labelId: string) => api.deleteLabel(projectId, labelId));
 }
 
+/** 저장 직전의 응답이 새 초안 시험 결과나 확인한 사진 수를 덮지 않게 한다. */
+async function refreshDraftExamples(qc: QueryClient, projectId: string) {
+  const queryKey = keys.draftExamples(projectId);
+  await qc.cancelQueries({ queryKey });
+  await qc.invalidateQueries({ queryKey });
+}
+
 /** 충돌한 사진까지 새로 읽는다. 이전 목록의 뒤쪽은 최신 상태의 근거가 아니다. */
 function useReadEditedPhoto(projectId: string) {
   const api = useApi();
@@ -499,6 +554,7 @@ function useReadEditedPhoto(projectId: string) {
       await qc.cancelQueries({ queryKey: key });
       const latest = await api.getDataset(projectId, photoId);
       qc.setQueryData(key, latest);
+      void refreshDraftExamples(qc, projectId);
       return (
         (latest.kind === 'detection' || latest.kind === 'segmentation') &&
         latest.photos.some((p) => p.id === photoId)
@@ -545,6 +601,7 @@ export function useSaveAnnotation(projectId: string) {
       );
       void qc.invalidateQueries({ queryKey: ['plan', projectId] });
       if (annotation.reviewed) void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
+      void refreshDraftExamples(qc, projectId);
       // 사전 박스 검수는 사진의 최신 리비전으로 보낸다.
       void qc.invalidateQueries({ queryKey: ['prelabelPhoto', projectId, photo.id] });
     },
@@ -558,6 +615,8 @@ export function useTrainingPlan(projectId: string, speed: Speed) {
     queryKey: keys.plan(projectId, speed),
     queryFn: () => api.getTrainingPlan(projectId, speed),
     refetchOnMount: 'always',
+    // 서버의 장치 확인 결과는 1분 동안 유지된다. 장치가 복구되면 현재 화면에서 다시 시작할 수 있다.
+    refetchInterval: (q) => (q.state.data?.deviceProblem ? 60_000 : false),
   });
   // 편집 후 다시 들어올 때 캐시에는 이전 사진 수와 장치 상태가 남아 있습니다.
   return {
@@ -605,7 +664,7 @@ export function useStartTraining(projectId: string) {
     mutationFn: (options: TrainingOptions) => api.startTraining(projectId, options),
     onSuccess: (job) => {
       qc.setQueryData(keys.job(job.id), job);
-      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      refreshProject(qc, projectId);
     },
   });
 }
@@ -663,11 +722,38 @@ export function useCancelTraining(projectId: string) {
 /* ---------- 결과 ---------- */
 export function useResults(projectId: string, enabled = true) {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: keys.results(projectId),
-    queryFn: () => api.getResults(projectId),
+    queryFn: () => {
+      let checked = false;
+      const checking = (now: boolean) => qc.setQueryData(keys.resultsChecking(projectId), now);
+      return api
+        .getResults(projectId, () => {
+          checked = true;
+          checking(true);
+        })
+        .finally(() => {
+          checking(false);
+          if (!checked) return;
+          // 확인하는 동안 프로젝트와 모델 목록은 이 모델에 대해 아무 말도 하지 않는다.
+          refreshProject(qc, projectId);
+          void qc.invalidateQueries({ queryKey: keys.catalogue(projectId) });
+          void qc.invalidateQueries({ queryKey: ['evaluationCharts', projectId] });
+        });
+    },
     enabled,
   });
+}
+
+/** 서버가 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 중인가 (사진이 많은 모델을 처음 열 때) */
+export function useResultsChecking(projectId: string) {
+  return useQuery({
+    queryKey: keys.resultsChecking(projectId),
+    queryFn: () => false,
+    enabled: false,
+    initialData: false,
+  }).data;
 }
 
 export function useResolveWrongPhoto(projectId: string) {
@@ -678,7 +764,9 @@ export function useResolveWrongPhoto(projectId: string) {
       wrongId: string;
       action: WrongAction;
       correction?: WrongPhoto['correction'];
-    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction),
+      /** 놓친 불량을 양품으로 바꿀 때 사람이 적은 사유 */
+      reason?: string;
+    }) => api.resolveWrongPhoto(projectId, v.wrongId, v.action, v.correction, v.reason),
     onSuccess: (r) => {
       qc.setQueryData(keys.results(projectId), r);
       void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
@@ -769,6 +857,7 @@ export function useSaveMask(projectId: string) {
     },
     onSuccess: ({ mask, readiness }, { photoId }) => {
       if (mask.reviewed) void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
+      void refreshDraftExamples(qc, projectId);
       qc.setQueryData<Dataset>(key, (previous) =>
         previous?.kind === 'segmentation'
           ? { ...previous, readiness, masks: { ...previous.masks, [photoId]: mask } }
@@ -851,8 +940,7 @@ export function useInspection(projectId: string, runId: string | undefined) {
     structuralSharing: shareInspectionData,
     enabled: runId !== undefined,
     // 팀원이 완료된 검사의 재검을 확정하거나 되돌릴 수 있다. 요약만 주기적으로 다시 읽는다.
-    refetchInterval: (q) =>
-      !storageWarning(q.state.error) && q.state.data && !isOpenRun(q.state.data) ? 10_000 : 1000,
+    refetchInterval: inspectionInterval,
   });
 }
 
@@ -896,7 +984,7 @@ export function shareInspectionRows(old: unknown, fresh: unknown) {
 export function useInspectionRows(
   projectId: string,
   runId: string | undefined,
-  verdict: InspectionVerdict | undefined,
+  verdict: InspectionVerdict | 'HANDLED' | undefined,
   /** defect: 서버가 불량 가능성 순서로 쪽을 나눈다 (쪽 경계와 무관하게 순서가 맞다) */
   order: 'id' | 'defect' = 'id',
   current = false,
@@ -925,6 +1013,18 @@ export function useInspectionRows(
 
 export const ROW_PAGE = 100;
 
+/** 중지한 검사가 판정하지 않은 사진. 목록을 펼친 뒤에만 읽는다. */
+export function useUnjudgedPhotos(projectId: string, runId: string, enabled: boolean) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['unjudgedPhotos', projectId, runId],
+    queryFn: ({ pageParam }) => api.listUnjudgedPhotos(projectId, runId, pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    enabled,
+  });
+}
+
 /**
  * 검사 사진의 확정·되돌리기는 현장 근거를 바꾼다 (자동 합격까지 남은 수, 표본, 다시 닫힘과 알림).
  * 프로젝트 상세·결과·첫 화면 요약을 새로 읽는다.
@@ -932,7 +1032,6 @@ export const ROW_PAGE = 100;
 function invalidateEvidence(qc: ReturnType<typeof useQueryClient>, projectId: string) {
   void qc.invalidateQueries({ queryKey: keys.project(projectId) });
   void qc.invalidateQueries({ queryKey: keys.results(projectId) });
-  void qc.invalidateQueries({ queryKey: ['home'] });
   void qc.invalidateQueries({ queryKey: ['rejectSafety', projectId] });
   void qc.invalidateQueries({ queryKey: ['calibration', projectId] });
 }
@@ -943,7 +1042,11 @@ function invalidateEvidence(qc: ReturnType<typeof useQueryClient>, projectId: st
  */
 const EVIDENCE_QUIET_MS = 1500;
 const evidenceTimers = new WeakMap<QueryClient, Map<string, ReturnType<typeof setTimeout>>>();
-const REVIEW_QUIET_MS = 450;
+/**
+ * 연달아 확정할 때 검사 요약은 확정이 잠시 멈춘 뒤 한 번 읽는다. 확정 보호(confirmGate.ts) 때문에 다음 확정은
+ * 사진이 보인 지 0.4초 뒤에야 받으므로, 확정 사이 간격(0.4초 + 사진 그리기)보다 길게 기다려야 묶인다.
+ */
+const REVIEW_QUIET_MS = 1000;
 function afterQuiet(qc: QueryClient, key: string, wait: number, work: () => void) {
   let timers = evidenceTimers.get(qc);
   if (!timers) evidenceTimers.set(qc, (timers = new Map()));
@@ -962,10 +1065,23 @@ function afterQuiet(qc: QueryClient, key: string, wait: number, work: () => void
   );
 }
 
-function invalidateEvidenceSoon(qc: QueryClient, projectId: string) {
-  afterQuiet(qc, JSON.stringify(keys.project(projectId)), EVIDENCE_QUIET_MS, () =>
-    invalidateEvidence(qc, projectId),
-  );
+/** `runId`: 확정한 검사. 그 검사를 읽지 못하는 동안에는 프로젝트도 다시 읽지 않는다. 읽지 못한 프로젝트가 열어 둔 확인 화면을 닫는다. */
+function invalidateEvidenceSoon(qc: QueryClient, projectId: string, runId: string) {
+  // 확정 전에 시작한 요약은 앞쪽에 이미 지난 판정이 담겼을 수 있다.
+  const previous = qc.getQueryState(['home']);
+  if (previous?.fetchStatus === 'fetching') void qc.cancelQueries({ queryKey: ['home'] });
+  afterQuiet(qc, JSON.stringify(keys.project(projectId)), EVIDENCE_QUIET_MS, () => {
+    const run = qc.getQueryCache().find({ queryKey: keys.inspection(projectId, runId) });
+    if (run?.isActive() && run.state.data !== undefined && run.state.error)
+      return invalidateEvidenceSoon(qc, projectId, runId);
+    invalidateEvidence(qc, projectId);
+    // 확정 뒤 오늘로 돌아가거나 직접 다시 읽었다면 그 요청을 끝까지 쓴다.
+    const current = qc.getQueryState(['home']);
+    if (current?.fetchStatus === 'fetching') return;
+    if (current?.status === 'success' && current.dataUpdateCount !== previous?.dataUpdateCount)
+      return;
+    void qc.invalidateQueries({ queryKey: ['home'] });
+  });
 }
 
 /**
@@ -1029,7 +1145,7 @@ export function settleDecision(
   });
   // 검사 목록은 다른 화면에 있다: 열려 있지 않으면 표시만 하고 그 화면을 열 때 읽는다.
   void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
-  invalidateEvidenceSoon(qc, projectId);
+  invalidateEvidenceSoon(qc, projectId, runId);
 }
 
 export function useDecideInspection(projectId: string, runId: string) {
@@ -1038,6 +1154,27 @@ export function useDecideInspection(projectId: string, runId: string) {
   return useMutation({
     mutationFn: (v: { rowId: number; decision: string; guard: DecisionGuard }) =>
       api.decideInspection(projectId, runId, v.rowId, v.decision, v.guard),
+    onSettled: (row) => settleDecision(qc, projectId, runId, row),
+  });
+}
+
+export function useCloseInspectionRecord(projectId: string, runId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { rowId: number; note: string }) =>
+      api.closeInspectionRecord(projectId, runId, v.rowId, v.note),
+    onSettled: (row) => settleDecision(qc, projectId, runId, row),
+  });
+}
+
+/** 담당자의 이견 정리 (남길 판정과 사유) */
+export function useSettleInspection(projectId: string, runId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { rowId: number; decision: string; reason: string; guard: DecisionGuard }) =>
+      api.settleInspection(projectId, runId, v.rowId, v.decision, v.reason, v.guard),
     onSettled: (row) => settleDecision(qc, projectId, runId, row),
   });
 }
@@ -1127,6 +1264,32 @@ export function useModels(projectId: string, enabled = true) {
     queryFn: () => api.listModels(projectId),
     enabled,
   });
+}
+
+/** 동료가 학습하거나 지정한 때에만 모델과 이력을 다시 읽습니다. 후보 하나가 끝난 뒤 선정도 따로 끝납니다. */
+export function useOperatingModels(project: Project, operate: boolean) {
+  const qc = useQueryClient();
+  const models = useModels(project.id, operate);
+  const version = JSON.stringify([
+    project.jobId,
+    project.status,
+    project.lastTraining?.id,
+    project.lastTraining?.state,
+    project.latestModelId,
+    project.latestAutoModelId,
+    project.activeModelId,
+    project.blockedModelIds,
+  ]);
+  const previous = useRef({ id: project.id, version, active: project.activeModelId });
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { id: project.id, version, active: project.activeModelId };
+    if (before.id !== project.id || before.version === version) return;
+    void qc.invalidateQueries({ queryKey: keys.models(project.id) });
+    if (before.active !== project.activeModelId)
+      void qc.invalidateQueries({ queryKey: keys.designations(project.id) });
+  }, [qc, project.id, version, project.activeModelId]);
+  return models;
 }
 
 /** 학습을 시작하기 전의 GPU 메모리 점검 (학습을 접수하지 않는다) */
