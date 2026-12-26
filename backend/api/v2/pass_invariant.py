@@ -16,7 +16,7 @@ RELEASES = ("manager_release", "unverified_pass")
 RELEASE_RULES = ("manager_exception", "legacy_allowance")
 HELD = "pass_candidate_held"
 FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error",
-            "model_not_ready", "training_history_unavailable")
+            "model_not_ready", "training_history_unavailable", "stored_unreadable")
 
 
 def decide(task, *, verdict, reason, authority, rule=None):

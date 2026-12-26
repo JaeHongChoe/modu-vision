@@ -1225,7 +1225,8 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=No
     except (TypeError, ValueError, AttributeError):
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)
     if said != PASS:
-        return Now(REJECT if said == REJECT else REVIEW, next(reversed(record.get("reasons") or ()), None), pixels=pixels)
+        reason = stored_values.UNREADABLE if stored_values.marks(record) else next(reversed(record["reasons"]), None)
+        return Now(REJECT if said == REJECT else REVIEW, reason, pixels=pixels)
     if project is None or state is None:
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True, pixels=pixels)
     held = decision_records.pass_held(record, state)

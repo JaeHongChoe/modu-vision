@@ -194,6 +194,7 @@ def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=
     from backend.api.v2 import line_inference
 
     item = stored_values.record(json.loads(raw)) if raw else {}
+    _require(target["verdict"] != "OK" or not stored_values.marks(item), stored_values.MESSAGE)
     actor = (user or {}).get("username", "process-token")
     # Whether somebody's pass waits on it or nobody decided: the same answer, or the refusal itself would tell.
     undecided = item.get("humanVerdict") is None and (item.get("lineSecondCheck") or {}).get("first") != actor
@@ -275,7 +276,7 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     return meta, out, waits
 
 
-def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None):
+def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None, root=None):
     """``plain``: this account, when somebody's pass waits for the second person and they are not told so
     (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
     it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``)."""
@@ -290,6 +291,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     # An older photo from a live input can belong to a different model.
     recipe = inspection.photo_recipe(db, spec, pid)
     stored_values.apply_photo(row, recipe)
+    _require(target.get("decision") != "OK" or row.get("reason") != stored_values.UNREADABLE, stored_values.MESSAGE)
     if plain:
         row = dict(row, verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
         evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
@@ -303,7 +305,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     _require(recipe.get("mode") in ("sorting", "inspection"))
     if name != "review_inspection" or target["decision"] != "NG" and not sorting:
         # No card for what the route refuses (``change_decision``): the tool answers with its reason.
-        inspection.require_readable(db, pid)
+        inspection.require_readable(db, root or Path(jid), pid)
     if class_prediction:
         _require(initial in recipe["classes"])
     else:
@@ -434,7 +436,7 @@ def decision_preview(core, user, name, target):
                         # Also the refusal of an unchanged answer would tell what the first person said.
                         raise HTTPException(409, HIDDEN)
                     view = _from_inspection(db, target, name, project, user, state,
-                                            reader if unseen else None)
+                                            reader if unseen else None, root)
                     raw = _snapshot(db, ident)
                     if hidden:
                         # The card shows the verdict every reader gets, not that the first person said something.

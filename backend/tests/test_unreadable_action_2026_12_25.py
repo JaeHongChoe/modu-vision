@@ -15,7 +15,7 @@ import pytest
 
 from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import (
-    calibration, carried, decision_records, field_evidence, history_entries, inspection, inspection_evidence, photo_history, store, verdicts,
+    calibration, carried, decision_records, doubted_values, field_evidence, history_entries, inspection, inspection_evidence, photo_history, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -370,8 +370,12 @@ def test_an_action_has_a_form_that_its_own_row_can_have(event, before, after, ki
             assert verdict != before
         if word in (SECOND, UNDONE) and before:
             assert verdict == before
-        if word == GOOD and after:
-            assert said["opinion"] == after
+        if word == GOOD:
+            assert said["opinion"] == after if after else said["opinion"]
+        if word == SECOND:
+            assert said["opinion"] != verdict   # what they think is another word than the one they dispute, if they said it
+        if word == UNDONE:
+            assert said["opinion"] is None
     # What an earlier version left: beside any row of a photo it acted on first, which has no row 0; with one, a start took it
     # from the ledger, and never as a decision.
     left = dict(kind="legacy", state=dict(LEFT, decision=after))
@@ -385,6 +389,31 @@ def test_a_confirmed_repeat_that_a_region_holds_is_read():
     """It repeats the word that stood, which no other decision does that left none, and says what it confirms."""
     row, said = ("decision", "OK", None), dict(kind="decide", verdict="OK")
     assert acted(dict(said, confirms=dict(sourceRun="a" * 32, sourcePhotoId=1)), row, 2) and not acted(said, row, 2)
+
+
+@pytest.mark.parametrize("target, read", [(1, True), (2, False), (3, False), (0, False), (-1, False), ("region@7", True), (None, True)])
+def test_an_action_is_about_an_earlier_one(target, read):
+    assert acted(dict(kind="undo", target=target), ("undo", "OK", None), 2) == read
+    assert acted(dict(kind="disagree", via="undo", verdict="OK", target=target), ("disagreement", "OK", None), 2) == read
+
+
+@pytest.mark.parametrize("modes, read", [(["sorting"], True), (["inspection"], False), (["inspection", "sorting"], True), ([], True), (None, True)], ids=str)
+def test_only_an_inspection_that_sorts_names_a_class(modes, read):
+    """The second one had a model that sorts before it was replaced; the last two do not say what they are."""
+    with sqlite3.connect(":memory:") as db:
+        db.execute(photo_history.HISTORY)
+        db.execute(photo_history.ACTIONS)
+        if modes is not None:
+            db.execute("create table run(spec text)")
+            db.execute("create table watch_models(previous_spec text)")
+            for table, mode in zip(("run", "watch_models"), modes):
+                db.execute(f"insert into {table} values(?)", (json.dumps(dict(mode=mode)),))
+        db.execute("insert into decisions values(1,1,'decision',null,'OK','a',?)", (at(1),))
+        said = dict(kind="decide", verdict="OK", sorting=True)
+        db.execute("insert into decision_actions values(1,1,?)", (json.dumps(said),))
+        assert [found for _, _, found in photo_history.read_actions(db)] == [said if read else None]
+        db.execute("update decision_actions set body=json_set(body,'$.sorting',json('false'))")
+        assert [found["sorting"] for _, _, found in photo_history.read_actions(db)] == [False]
 
 
 def at(minute):
@@ -403,16 +432,19 @@ ANSWERED_FIRST = [("decision", None, "OK", "a", at(1)), ("decision", "OK", "NG",
     ({}, 3, "OK", False), ({}, 0, "OK", False), ({}, None, "OK", False), ({}, "region@1", "OK", False),
     ({2: at(9)}, 1, "OK", False), ({2: at(11)}, 1, "OK", False),   # given after the reject, so it was about the reject
     ({2: at(0)}, 1, "OK", False),    # before the decision it answers
+    ({1: at(3), 3: ("decision", "NG", "OK", "a", at(9))}, 1, "OK", False),   # after the next decision, though before the last one
     ({1: None}, 1, "OK", False), ({2: "x"}, 1, "OK", False), ({1: "2026-12-17T09:09:00"}, 1, "OK", False),
 ], ids=str)
 def test_the_answer_that_a_start_enters_names_the_decision_it_was_about(change, target, verdict, read):
     with sqlite3.connect(":memory:") as db:
         db.execute(photo_history.HISTORY)
         db.execute(photo_history.ACTIONS)
-        for index, row in enumerate(ANSWERED_FIRST):
-            db.execute("insert into decisions values(1,?,?,?,?,?,?)", (index + 1, *row[:4], change.get(index, row[4])))
+        rows = [(*row[:4], change.get(index, row[4])) for index, row in enumerate(ANSWERED_FIRST)]
+        if 3 in change:   # one more decision before the answer was entered
+            rows.insert(2, change[3])
+        db.executemany("insert into decisions values(1,?,?,?,?,?,?)", [(number, *row) for number, row in enumerate(rows, 1)])
         said = dict(kind="disagree", via="second", verdict=verdict, target=target, seq=1)
-        db.execute("insert into decision_actions values(1,3,?)", (json.dumps(said),))
+        db.execute("insert into decision_actions values(1,?,?)", (len(rows), json.dumps(said)))
         assert [found for _, _, found in photo_history.read_actions(db)] == [said if read else None]
 
 
@@ -459,7 +491,7 @@ def test_an_order_number_that_is_none_cannot_be_read(seq):
 
 
 @pytest.mark.parametrize("name, wrong, right", [
-    ("target", ([], [1], {"a": 1}, 1.5, True), (1, 0, None, "region@12")),   # a disagreement with a rejected region names it
+    ("target", ([], [1], {"a": 1}, 1.5, True), (None, "region@12")),   # a rejected region; which row: ``test_an_action_is_about_an_earlier_one``
     ("verdict", ([], ["OK"], {"a": 1}, 5, 2 ** 70, True), ("OK", "scratch", None)),
     ("state", ([], [1], 5, 1.5, True, "x"), ({}, {"decision": "OK"}, None)),
 ])
@@ -802,9 +834,11 @@ def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypat
 @pytest.fixture(params=[True, False], ids=["", "any form"])
 def by_form(request, monkeypatch):
     """These two cases ask what the count says beside a text that is read. Every text that led there has a form that its row
-    cannot have, so they run a second time with the forms unknown: whoever finds another one finds the record asked."""
+    cannot have, and an entry in the record that contradicts it, so they run a second time with both unknown: whoever finds
+    another one finds the record asked."""
     if not request.param:
         monkeypatch.setattr(photo_history, "_belongs", lambda *a: True)
+        monkeypatch.setattr(doubted_values, "differing", lambda *a: [])
     return request.param
 
 
@@ -865,6 +899,31 @@ CLASSES = {
     "an objection beside the model's pass": ("B:NG A:OK", 2, LEFT_NOTHING, model_pass, 100),
     "an undo beside the model's pass": ("B:NG B:undo", 2, LEFT_NOTHING, model_pass, 100),
 }
+
+
+# One word of the second person's objection, changed: who thinks what, how it was said, whether it names a class, and which
+# action it takes back.
+ONE_WORD = {
+    "what they think": ("A:OK B:NG M:settle", 2, dict(opinion="OK"), 100),
+    "how it was said": ("A:OK B:undo M:settle", 2, dict(via="decide"), 0),
+    "a class": ("A:OK B:NG M:settle", 2, dict(sorting=True), 100),
+    "what is taken back": ("A:NG B:OK B:undo", 3, dict(target=4), 100),
+}
+
+
+@pytest.mark.parametrize("name", ONE_WORD)
+def test_one_changed_word_of_an_objection_makes_no_pass(reviewers, monkeypatch, name):
+    before, row, change, check = ONE_WORD[name]
+    case, act = three_people(reviewers, monkeypatch, check=check)
+    for step in before.split():
+        act(step).raise_for_status()
+    set_action(case.project, case.run, 1, row, json.dumps(json.loads(kept_actions(case.project, case.run, 1)[row]) | change))
+    for compared in (False, True):
+        if compared:
+            exits.compared_again(case)
+        found = in_every_place(case)
+        assert len(found) == 14 and exits.PASS not in found.values(), found
+    assert listed(case.api, case.run)[1]["rejectOnly"]
 
 
 @pytest.mark.parametrize("numbered", [True, False], ids=["with the row's order number", "without it"])

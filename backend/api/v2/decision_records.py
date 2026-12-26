@@ -422,7 +422,8 @@ def restore_sorting(record, directory, modes):
 
 def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     """Write the stored record of one inspected photo from the inspection, and note that the ledger is in step."""
-    from . import carried
+    from . import carried, doubted_values
+    doubted_values.note(db, pid, doubted_values.against_record(db, root.name, pid))   # before the record is written anew
     save(db, derive(db, root, project_id, spec, pid, data), field_state=field_state)
     carried.sync(db, root)
 
@@ -434,7 +435,7 @@ ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverif
 
 def derive(db, root, project_id, spec, pid, data=None):
     """The decision record that the inspection gives for one photo. Nothing is written."""
-    from . import inspection as runs
+    from . import doubted_values, inspection as runs
     attach(db, root.parent.parent)
     raw = item = runs.photo(db, pid)
     details = runs.carry.read(db, pid) or {}
@@ -474,6 +475,8 @@ def derive(db, root, project_id, spec, pid, data=None):
             if meta is None:
                 if event["revision"] in acts:   # nobody can read it: ``history_entries.accepted`` takes no such entry
                     event["act"] = None
+                    if (pid, str(event["revision"])) in doubted_values.marked(db, doubted_values.ACTION, [pid]):
+                        event[doubted_values.DOUBTED] = True   # an older copy of the inspection has no mark of it
                 continue
             # What the person did and meant, as a line record says it (``act``): the opinions are read from it
             # (``opinions``), and the row alone does not tell a dispute from an undo, nor what was disputed.
@@ -770,9 +773,7 @@ def _daily_rows(directory, lower, upper, answered):
     with reading(directory) as db:
         return db.execute("""
             select at, id, case when not """ + record_recovery.UNREADABLE + """ then json_array(
-                json_extract(body, '$.source', '$.runId', '$.verdict', '$.trial', '$.overrideHistory[#-1]',
-                    '$.sorting', '$.humanVerdict', '$.modelVerdict', '$.reasons', '$.prediction',
-                    '$.decisionSourceRun', '$.carriedDecision', '$.decisionId', '$.time', '$.modelId', ?),
+                json_extract(body, '$.overrideHistory[#-1]', ?),
                 json_type(body, '$.humanVerdict') is not null and json_type(body, '$.modelVerdict') is not null,
                 json_type(body, '$.overrideHistory') = 'array' and
                     (json_array_length(body, '$.overrideHistory') = 0 or
@@ -790,7 +791,7 @@ def _daily_rows(directory, lower, upper, answered):
                 case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
                 -- A person's pass on a photo that a second person answered about (``held_by_answer``).
                 case when """ + ANSWERED + """ then json(body) end,
-                json_remove(body,'$.regions','$.inputStats')
+                json_remove(body,'$.regions','$.inputStats','$.overrideHistory','$.fieldAssignment')
             ) end
             from mes.decisions where at >= ? and at < ? order by at, id
         """, (f"$.{verdicts.CAPTURE_FIELD}", json.dumps(answered), lower, upper)).fetchall()
@@ -834,13 +835,14 @@ def decision_summary(project_id: str, request: Request,
         if not payload:
             raise _summary_unavailable(identifier)
         fields, has_verdicts, history_valid, standing, settled, odd, answered, saved = json.loads(payload)
-        (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
-         prior, carried, stored_id, stamp, model_id, capture) = fields
+        latest, capture = fields
         read = stored_values.record(saved)
         verdict, reasons, run = read["verdict"], read["reasons"], read.get("runId")
+        source, stored_id, stamp = (read.get(key) for key in ("source", "decisionId", "time"))
+        trial, sorting, human, model = (read.get(key) for key in ("trial", "sorting", "humanVerdict", "modelVerdict"))
+        prediction, prior, carried = (read.get(key) for key in ("prediction", "decisionSourceRun", "carriedDecision"))
         if stored_values.marks(read) and not isinstance(odd, dict) and len(counts.unreadable) < NAMED:
             counts.unreadable.append(identifier)
-        trial, sorting, human, model = (read.get(key) for key in ("trial", "sorting", "humanVerdict", "modelVerdict"))
         if isinstance(odd, dict) and stored_id == identifier:   # an older record does not say that it only sorts
             restore_sorting(odd, directory, modes)
             odd = None if odd.get("sorting") and legible(odd) else odd
@@ -2309,7 +2311,7 @@ def _published(directory, notice):
     finally:
         lock.release()
     if answer is not None and answer["verdict"] != "합격" and item.get("verdict") == "합격":
-        item.update(verdict=answer["verdict"], reasons=answer.get("reasons") or [], humanVerdict=None,
+        item.update(verdict=answer["verdict"], reasons=stored_values.reason_codes(answer.get("reasons")), humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
     if stopped == pass_stops.UNREADABLE and not lost:
         raise CannotTell(stopped)

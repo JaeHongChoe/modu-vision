@@ -135,6 +135,8 @@ def conditions(project, model_id, state, applied, gate, held):
     facts = designation.stored_pass_facts(project, state, model_id)
     if facts is not None:
         facts = stored_values.evaluation(facts)
+        if stored_values.marks(facts):
+            facts = None   # no favourable count rests on an unreadable comparison
     compared = (facts or {}).get("defects")
     rows.append(count("stored_defects", designation.minimum_defects(state), facts.get("defects") if facts else None, "photo"))
     # No defect photo was compared: zero misses would be a claim nobody measured.

@@ -840,7 +840,7 @@ def _under_both_first_votes(reviewers):
     percent(api, base, 100)
     run = upload(api, base, ["a.png", "b.png"])
     summary = terminal(api, run)
-    views = []
+    views, order = [], [r["id"] for r in other.get(run + "/rows?order=defect").raise_for_status().json()["items"]]
     for revision, pair in enumerate([("OK", "NG"), ("NG", "OK")]):
         for pid, verdict in enumerate(pair, 1):
             decide(api, run, summary, pid, verdict, revision, override=True, visibleMs=700).raise_for_status()
@@ -865,6 +865,7 @@ def _under_both_first_votes(reviewers):
                    for r in ledger(other, base).values() if r.get("runId") == run_id(run))
         views.append(([r["photoId"] for r in queue], [r["id"] for r in rows], claimed[0]["photoId"]))
         other.post(base + "/review/actions", json=dict(item=queue[0]["id"], action="release")).raise_for_status()
+        assert views[-1][1] == order   # no place tells what was said
     return views
 
 
@@ -873,13 +874,16 @@ def test_queue_claims_and_history_tell_nothing_said_under_both_first_votes(revie
 
 
 def _read_by(api, base, run, pid):
-    """Everything an inspector reads of one photo: its place in the queue, its row and its record. Left out: the number of
-    the photo, which everybody is told because an answer has to name it, and the addresses."""
+    """Everything an inspector reads of one photo: its place in the queue and among the rows, its row and its record. Left
+    out: the number of the photo, which everybody is told because an answer has to name it, and the addresses."""
     def shown(found):
         return [{key: value for key, value in one.items() if key not in ("decisionRevision", "revision") and not key.lower().endswith("url")}
                 for one in found]
     get = lambda path: api.get(path).raise_for_status().json()["items"]  # noqa: E731
-    return dict(queue=shown(r for r in get(base + "/review") if r.get("photoId") == str(pid)),
+    place = lambda path, key, value: [r.get(key) for r in get(path)].index(value)  # noqa: E731
+    return dict(places=[place(run + "/rows?order=defect", "id", pid), place(run + "/photos", "id", pid)] + (
+                    [place(base + "/review", "photoId", str(pid))] if any(r.get("photoId") == str(pid) for r in get(base + "/review")) else []),
+                queue=shown(r for r in get(base + "/review") if r.get("photoId") == str(pid)),
                 rows=shown(r for path in ("/rows?order=defect", "/photos") for r in get(run + path) if r["id"] == pid),
                 record=shown(r for r in get(base + "/decisions") if r["decisionId"] == f"{run_id(run)}-{pid}"))
 
@@ -889,7 +893,7 @@ def _read_by(api, base, run, pid):
 def test_queue_order_claims_and_history_under_both_first_votes(reviewers):
     views = _under_both_first_votes(reviewers)
     assert [(queue, claimed) for queue, _, claimed in views] == [(["1"], "1"), (["2"], "2")]   # the pass, never the reject
-    assert all(sorted(order) == [1, 2] for _, order, _ in views)
+    assert all(sorted(order) == [1, 2] for _, order, _ in views)   # the same as before anybody voted (above)
 
 
 def test_a_pass_that_waits_reads_like_a_photo_nobody_has_decided(reviewers):
@@ -902,9 +906,10 @@ def test_a_pass_that_waits_reads_like_a_photo_nobody_has_decided(reviewers):
     before = [_read_by(other, base, run, pid) for pid in (1, 2)]
     assert all(all(said.values()) for said in before)
     decide(api, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert [_read_by(other, base, run, pid) for pid in (1, 2)] == before   # the places too
     decide(api, run, summary, 2, "NG", 0).raise_for_status()
     waits, rejected = (_read_by(other, base, run, pid) for pid in (1, 2))
-    assert waits == before[0]
+    assert {**waits, "places": None} == {**before[0], "places": None} and waits["places"][:2] == before[0]["places"][:2]
     assert rejected != before[1] and {row["decision"] for row in rejected["rows"]} == {"NG"}
 
 

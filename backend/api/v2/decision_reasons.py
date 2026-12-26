@@ -87,7 +87,7 @@ MESSAGES = {
     "first_answer_unknown": "이전 버전의 기록에서 라인에 처음 답한 판정을 확인할 수 없어 합격으로 두지 않습니다. 해당 부품을 새 요청으로 다시 검사하십시오.",
     "legacy_history": "이전 버전의 판정 기록으로는 되돌린 판정을 알 수 없어 합격으로 두지 않습니다. 사람이 다시 판정해야 합니다.",
     "record_behind": "검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 달라 합격으로 두지 않습니다. 판정 이력을 확인한 뒤 사람이 다시 판정해야 합니다.",
-    "record_unmatched": "판정 기록에 해석할 수 없는 항목이 있거나 두 사람 확인을 대조할 수 없어 합격으로 두지 않습니다. 사람이 다시 판정해야 합니다. 검사 이력의 항목을 해석할 수 없는 사진에는 불합격만 저장할 수 있습니다.",
+    "record_unmatched": "판정 기록을 확인할 수 없어 합격으로 두지 않습니다. 해석할 수 없는 항목이 있거나, 검사 이력과 내용이 다르거나, 두 사람 확인을 대조할 수 없는 경우입니다. 사람이 다시 판정해야 합니다. 앞의 두 경우에는 불합격만 저장할 수 있습니다.",
     "stored_unreadable": stored_values.MESSAGE,
     "record_damaged": "결정 기록이 손상되어 당시 판정을 확인할 수 없습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오.",
     "inspection_unavailable": "이 사진의 검사 파일이 없거나 읽을 수 없어 합격으로 두지 않습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오.",
@@ -148,5 +148,6 @@ def reason_message(code, assignment=None, judged=None):
 
 def reason_details(codes, assignment=None, judged=None):
     """``changed_evidence`` says that the record waits again; the code beside it says why, and is the one shown."""
+    codes = stored_values.reason_codes(codes)
     codes = [code for code in codes if code != "changed_evidence"] or codes
     return [dict(code=code, message=reason_message(code, assignment, judged)) for code in codes]

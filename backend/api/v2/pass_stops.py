@@ -219,7 +219,13 @@ class Stops:
             return UNREADABLE
         if record.get("fieldAssignment") is not None and not field_evidence.complete(record["fieldAssignment"]):
             return UNMATCHED
-        return self._asked(lambda: self._first(self._given(record), to_line))
+        def check():
+            given = self._given(record)
+            stop = self._first(given, to_line)
+            if not stop and given.source == PHOTO and self._receipt_marked(*given.photo):
+                return stored_values.UNREADABLE
+            return stop
+        return self._asked(check)
 
     def odd(self, record):
         """Is it this record alone that keeps ``reason`` from answering, and not the project around it?"""
@@ -352,6 +358,23 @@ class Stops:
             return False
         finally:
             self.state, self.ledger, self._known, self._reads, self._ahead = before
+
+    def _receipt_marked(self, run, pid):
+        """A pass read from the ledger alone must also have a readable original.
+        Ask by the photo primary key, never by scanning the other photos of a watch."""
+        from . import inspection
+
+        if run in inspection.deleted_run_ids(self.state):
+            return False
+        path = store.v2_dir(self.project) / "inspections" / run / "run.sqlite"
+        if os.path.islink(path) or not store.run_file(path.parent):
+            return True
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            db.execute("begin")
+            recipe = inspection.photo_recipe(db, stored_values.run_spec(db), pid)
+            row = db.execute("select result from photos where id=?", (pid,)).fetchone()
+            return bool(stored_values.marks(recipe) or row and row[0] is not None
+                        and stored_values.marks(stored_values.photo(json.loads(row[0]))))
 
     def _kept(self, run, pid):
         from . import inspection

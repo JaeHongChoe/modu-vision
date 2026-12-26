@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { ApiProvider, keys, type InspectionRow, type InspectionRun, type Project } from '../../api';
 import { createFakeApi } from '../../api/fake';
+import { RunStatus } from '../inspection/RunStatus';
 import { RunView } from '../inspection/RunView';
 import { InspectionDetail, LimitedRuns } from './ProjectRoute';
 
@@ -105,6 +106,21 @@ describe.each(['담당자', '검사자'] as const)('%s의 검사 화면', (role)
     expect(html).toContain('같은 사진을 불합격으로 판정한 사람이 다시 합격으로 판정해야');
     expect(html).not.toContain('검사를 마쳤습니다');
     expect(html).not.toContain('재검으로 남은 사진이 없습니다');
+  });
+
+  it('다른 의견이나 확인할 수 없는 기록으로 보류한 합격만 남은 검사도 마쳤다고 하지 않는다', () => {
+    const held = { reviewCount: 1, counts: { REVIEW: 1 }, unconfirmedPassCount: 1 };
+    const data = run({ state: 'completed', processed: 4, ...held });
+    const html = page(role, data);
+    expect(html).toContain('재검 1장은 합격으로 판정했지만 두 번째 사람의 다른 의견이 남아 있거나');
+    expect(html).not.toContain('검사를 마쳤습니다');
+    expect(html).not.toContain('재검으로 남은 사진이 없습니다');
+    expect(renderToStaticMarkup(<RunStatus run={data} />)).toContain('처리 완료 · 재검 대기');
+    const others = page(role, { ...data, reviewCount: 2, othersRejectCount: 1 });
+    expect(others).toContain('같은 사진을 불합격으로 판정한 사람이 다시 합격으로 판정해야');
+    expect(others).toContain(
+      '재검 1장은 합격으로 판정했지만 두 번째 사람의 다른 의견이 남아 있거나',
+    );
   });
 });
 

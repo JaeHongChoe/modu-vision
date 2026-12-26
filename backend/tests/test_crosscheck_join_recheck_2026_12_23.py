@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from backend.api.v2 import live_copies, store
 from backend.tests.test_carried_decisions import ledger, photo
 from backend.tests.test_copy_folders_follow_2026_12_23 import floor  # noqa: F401
+from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, first_pass, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, receipt
@@ -207,6 +208,11 @@ def test_notice_after_restart_with_no_receipt(reviewers, monkeypatch):
     check(received == ["재검"], received)
 
 
+def sent(case):
+    """Nothing is left to send. The sender of the server takes notices too: while it holds one, ``drain`` finds nothing to do."""
+    until(lambda: drain(case) or not case.receiver.queued())
+
+
 def test_reject_and_agreement_follow_after_restart(floor, monkeypatch):
     case = SimpleNamespace(receiver=Receiver(monkeypatch, floor.project))
     percent(floor.api, floor.base, 100)
@@ -214,13 +220,13 @@ def test_reject_and_agreement_follow_after_restart(floor, monkeypatch):
     floor.api.post(part.run + "/copy", json={"folder": "sorted"}).raise_for_status()
     floor.say(part, "OK")
     floor.second(part, "OK")
-    drain(case)
+    sent(case)
     floor.check(part, "합격", copies=2)
     assert case.receiver.verdicts(part.run)[-1:] == ["합격"]
     before = len(case.receiver.verdicts(part.run))
     floor.say(part, "NG")
     _restart(floor.project)
-    drain(case)
+    sent(case)
     floor.check(part, "불합격", copies=2)
     received = case.receiver.verdicts(part.run)[before:]
     check(received == ["불합격"], received)

@@ -262,7 +262,7 @@ def damaged(item):
 def judged(item):
     """Whether the model gave this photo a usable result (a time-out or an unreadable photo has none)."""
     from .anomaly import CAPTURE_FAULT
-    if CAPTURE_FAULT in [*(item.get("reasons") or []), *(item.get("initialReasons") or [])]:
+    if any(CAPTURE_FAULT in stored_values.reason_codes(item.get(key)) for key in ("reasons", "initialReasons")):
         return False  # the score describes a failed capture, not the part
     if item.get("modelVerdict") in ("OK", "NG") or item.get("modelWouldPass") is True:
         return True

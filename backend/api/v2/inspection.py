@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
-from . import carried, copy_verdict, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, shown, verdicts
+from . import carried, copy_verdict, doubted_values, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, shown, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
@@ -550,7 +550,7 @@ def watch_copy_label(root, db, pid, limit, *, recipe, project, asker=None):
     on, as ``asker.rests`` (``pass_stops.Stops.rests``)."""
     item = values(db.execute("select * from photos where id=?", (pid,)).fetchone())
     facts = carry.read(db, pid) or {}
-    item = checked_result(item, facts)
+    item = stored_values.apply_photo(checked_result(item, facts), recipe)
     now = copy_verdict.moment(db, project, root.name, recipe, ledger=db, photo_ids=[pid])
     label = copy_verdict.copy_verdict(live_copy_label(item, facts, recipe, limit), item, facts, now)[0]
     if asker is not None and now.stops is not None:
@@ -1759,7 +1759,7 @@ def _refuse_second_watch(request, source, identity, db=None):
     project_root = Path(request.app.state.project_dir).resolve()
     watches = [spec for job in ledger().active("inspection")
                if Path(job["project_key"]).resolve().parent == project_root
-               and (spec := json.loads(job["spec_json"])).get("watch")]
+               and (spec := stored_values.recipe(json.loads(job["spec_json"]))).get("watch")]
     if any(spec.get("watchFolderIdentity") == identity for spec in watches):
         raise _watch_in_use()
     if watches:
@@ -2365,7 +2365,8 @@ def inspection_status(project_id: str, jid: str, request: Request):
     state = getattr(request.state, "inspection_check_state", {})
     project = routes._project(request)
     summary = status(context(request, jid), project=project, check_state=state, tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request))
-    summary["secondCheckVersion"] = review_claims.inspection_check_version(state, jid)
+    summary["secondCheckVersion"] = review_claims.inspection_check_version(
+        state, jid, getattr(request.state, "blind_reader", None))
     if displaced := carried.displaced_rejects(project, jid):
         summary["displacedRejectCount"] = displaced["count"]
         summary["displacedRejects"] = [{key: item[key] for key in ("photoId", "name", "at")} for item in displaced["items"]]
@@ -2380,7 +2381,7 @@ def inspection_status(project_id: str, jid: str, request: Request):
 def cancel_inspection(project_id: str, jid: str, request: Request):
     project = routes._project(request)
     root = receipt(project, jid)
-    if json.loads(registered_job(project, jid)["spec_json"]).get("watch"):
+    if stored_values.recipe(json.loads(registered_job(project, jid)["spec_json"])).get("watch"):
         from .access import require_action, role
         state, _ = store.metadata(project)
         require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
@@ -3299,12 +3300,15 @@ def unmatched_pass(db, project, jid, spec, pid):
         decision_records.unmatched(record, state) or decision_records.held_by_answer(record, state))
 
 
-def require_readable(db, pid):
-    """Before anything but a reject is stored on a photo (``photo_history.unreadable``)."""
-    if not photo_history.unreadable(db, [pid]):
+def require_readable(db, root, pid):
+    """Before anything but a reject is stored on a photo (``photo_history.unreadable``, ``doubted_values``)."""
+    if doubted_values.against_record(db, root.name, pid):
+        # What is refused leaves no mark in the inspection: the comparison that is owed now writes it.
+        carried.ask_again(root.parent.parent, root.name, read=True)
+    elif not photo_history.unreadable(db, [pid]):
         return
-    raise ApiV2Error(409, "record_unmatched", "이 사진의 판정 기록에 해석할 수 없는 항목이 있어 합격 판정과 되돌리기, 이견 정리를 "
-                                              "저장할 수 없습니다. 불합격 판정만 저장할 수 있습니다.")
+    raise ApiV2Error(409, "record_unmatched", "이 사진의 검사 이력에 해석할 수 없거나 판정 기록과 내용이 다른 항목이 있어 합격 판정과 "
+                                              "되돌리기, 이견 정리를 저장할 수 없습니다. 불합격 판정만 저장할 수 있습니다.")
 
 
 @line_stops.announces(lambda given: given["decision"] != "OK")
@@ -3335,10 +3339,11 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         stale = (revision is None and current > 1) or (revision is not None and revision != current)
         # An action nobody can read, on any row: only a reject can be stored (in a sorting inspection, which has none, a
         # new class). The unreadable action stays where it is, so no later press ever makes the photo a pass.
-        unread = pid in photo_history.unreadable(db, [pid])
+        differ = doubted_values.against_record(db, jid, pid)
+        unread = bool(differ) or pid in photo_history.unreadable(db, [pid])
         if unread and not stale and (decision is None or settlement is not None
                                      or decision != "NG" and spec.get("mode") != "sorting"):
-            require_readable(db, pid)
+            require_readable(db, root, pid)
         if stale and not unread and disagreement and revision is not None and revision < current:
             # A second person disagrees with the decision they were shown, by its revision. An undo may have
             # brought that decision back after later rows (RV4-7): it is still the one to check while it stands.
@@ -3390,6 +3395,7 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         # Every action is appended to the photo's history and what stands is derived from the whole history
         # (verdicts.photo). Nothing is restored from a saved earlier state.
         seq = carried.next_seq(db)
+        doubted_values.note(db, pid, differ)
         history, event, meta, out = photo_action(
             db, project, jid, pid, spec, trial, user, decision=decision, closure_reason=closure_reason,
             disagreement=disagreement, settlement=settlement, opinion=opinion, revision=current + 1,
@@ -3468,7 +3474,7 @@ def review_region(project_id: str, jid: str, pid: int, index: int, request: Requ
         region = details["regions"][index]
         if region["evidenceHash"] != body.evidenceHash:
             raise ApiV2Error(409, "evidence_changed", "검사 영역이 변경되었습니다.")
-        require_readable(db, pid)
+        require_readable(db, root, pid)
         # A repeat whose original changed is taken back first, as before a decision.
         carried.require_not_queued(db, jid, pid)
         spec = stored_values.run_spec(db)
@@ -3940,7 +3946,7 @@ def _copy_label_now(db, row, spec, label_limit, now):
         now = replace(now, recipe=photo_recipe(db, spec, row["id"]))   # a watch can have changed its model since
     facts = dict(inputIssue=row["issue"], modelInputIssue=row["model_issue"], sourceRun=row["source_run"],
                  pixels=row["pixels"])
-    item = checked_result(values(row), facts)
+    item = stored_values.apply_photo(checked_result(values(row), facts), now.recipe)
     return item, *copy_verdict.copy_verdict(_copy_label(item, spec["mode"], label_limit), item, facts, now)
 
 

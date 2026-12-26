@@ -5,6 +5,8 @@ import sqlite3
 import pytest
 
 from backend.api.v2 import decision_records, report_cover, stored_values as sv
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401
+from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_reason_of_the_photo import (
     _decisions, _edit_record, _file, _report, _run_file, inspected, server,  # noqa: F401
 )
@@ -150,3 +152,85 @@ def test_reason_queries_read_codes_not_substrings():
             codes = sv.reason_codes(reasons)
             row = db.execute(f"select {first}, {has} from (select ? as body)", (json.dumps(dict(reasons=reasons)),)).fetchone()
             assert row == (next(iter(codes), None), "NG" in codes)
+
+
+def test_damaged_photos_and_records_between_readable_neighbours(inspected):
+    """One read of each door for a whole table, including scalar roots of a photo."""
+    import csv
+    import io
+    from backend.api.v2 import store
+
+    api, project, base, run, _ = inspected
+    counts = [dict(defects=30), dict(missed=0), *(dict(defects=30, missed=x) for x in BAD if type(x) is not int)]
+    criteria = [dict(rule=x) for x in BAD] + [dict(rule="stored_evaluation", facts=x) for x in counts]
+    policies = [dict(passCriterion=x) for x in criteria]
+    policies += [dict(automaticPassSuspended=x) for x in BAD if x is not None and type(x) is not bool]
+    policies += [dict(autoOkOverride=x) for x in BAD if x is not None]
+    records = [dict(policy=x) for x in (*BAD, *policies)]
+    records += [dict(verdict=x) for x in BAD]
+    records += [dict(reasons=x) for x in BAD if x not in ("false", [])]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        at, raw = db.execute("select at,body from mes.decisions order by id limit 1").fetchone()
+        original = dict(json.loads(raw), verdict="합격", reasons=["OK"])
+        for index, changes in enumerate(records):
+            name = f"extra-{index}"
+            body = dict(original, decisionId=name, name=name)
+            body.update(changes)
+            db.execute("insert into mes.decisions values(?,?,?)", (name, at, json.dumps(body)))
+    page = base + "/decisions?limit=1000&format="
+    items = api.get(page + "json").raise_for_status().json()["items"]
+    lines = [json.loads(line) for line in api.get(page + "jsonl").raise_for_status().text.splitlines()]
+    data = api.get(page + "csv").raise_for_status().content.decode("utf-8-sig")
+    table = list(csv.DictReader(io.StringIO(data)))
+    assert len(items) == len(lines) == len(table) == len(records) + 3
+    for item in items + lines:
+        if item["name"].startswith("extra-"):
+            assert item["verdict"] == "재검" and sv.UNREADABLE in item["reasons"], item["name"]
+    assert sum(sv.MESSAGE in row["사유"] for row in table) == len(records)
+
+    photos = [*BAD, *(dict(PHOTO, verdict=x) for x in BAD), *(dict(PHOTO, passCriterion=x) for x in criteria)]
+    photos += [dict(PHOTO, reason=x) for x in BAD if x is not None and x != "false"]
+    with sqlite3.connect(_run_file(project)) as db:
+        db.executemany("insert into photos(id,name,result) values(?,?,?)",
+                       ((i, f"extra-{i}.png", json.dumps(p)) for i, p in enumerate(photos, 4)))
+    total = len(photos) + 3
+    for suffix in ("/photos", "/rows", "/photos?current=true&verdict=REVIEW"):
+        rows = api.get(run + suffix).raise_for_status().json()["items"]
+        assert len(rows) == total
+        assert all(r["verdict"] == "REVIEW" and r["reasonMessage"] == sv.MESSAGE for r in rows[3:])
+    summary = api.get(run).raise_for_status().json()
+    assert summary["processed"] == total == summary["reviewCount"] == summary["counts"]["REVIEW"]
+    assert sum(sv.MESSAGE in str(row) for row in _file(api, run).values()) == len(photos)
+    state, page = _report(api, base, run)
+    assert state == "completed" and page.count(sv.MESSAGE) >= len(photos)
+
+
+def test_a_non_number_cannot_open_a_rule_or_supply_progress():
+    from backend.api.v2 import designation
+
+    state = dict(activeModelId="m")
+    for x in (*BAD, False):
+        assert designation.pass_criterion(state, "m", dict(defects=100, missed=x))["rule"] == "held"
+
+
+def test_a_confirmed_pass_requires_both_originals(reviewers, monkeypatch):
+    from backend.tests.test_one_verdict_at_every_exit import Case
+
+    case = Case(reviewers, monkeypatch).by_person()
+
+    def ledger():
+        return case.api.get(case.base + "/decisions").raise_for_status().json()["items"][0]
+
+    assert ledger()["verdict"] == "합격"
+    with sqlite3.connect(case.root / "run.sqlite") as db:
+        original, = db.execute("select result from photos where id=1").fetchone()
+        raw = json.dumps(dict(json.loads(original), reason={"name": "OK"}))
+        db.execute("update photos set result=? where id=1", (raw,))
+    assert ledger()["verdict"] == "재검"
+    assert case.api.get(case.run).raise_for_status().json()["counts"].get("OK", 0) == 0
+    with sqlite3.connect(case.root / "run.sqlite") as db:
+        assert db.execute("select result from photos where id=1").fetchone()[0] == raw
+        db.execute("update photos set result=? where id=1", (original,))
+        db.execute("update run set spec=json_set(spec,'$.policyState.labels',7)")
+    assert ledger()["verdict"] == "재검"
+    assert case.api.get(case.run + "/photos").raise_for_status().json()["items"][0]["verdict"] == "REVIEW"

@@ -87,6 +87,17 @@ def _objects(value):
     return isinstance(value, list) and all(isinstance(item, dict) for item in value)
 
 
+def _candidates(value):
+    return _objects(value) and all(
+        all(_count(part.get(k)) for k in ("x", "y", "width", "height", "area"))
+        and _number(part.get("peakScore"))
+        and (part.get("geometryScoreHash") is None or _text(part["geometryScoreHash"])) for part in value)
+
+
+def _handled(value):
+    return isinstance(value, dict) and all(_text(value.get(key)) for key in ("by", "at", "note"))
+
+
 def _labels(value):
     return isinstance(value, list) and all(_text(item) for item in value)
 
@@ -134,6 +145,8 @@ def _criterion(raw):
     value.fields(("minimumDefects", "ruleRevision", "regionRevision"), _count)
     value.fields(("reason", "exceptionReason"), _text)
     value.fields(("exceptionEnabled",), _boolean)
+    if value.get("rule") == "manager_exception" and not value.get("reason"):
+        value.wrong("reason")
     value.child("facts", evaluation)  # early stored_evaluation also wrote null
     return value
 
@@ -147,7 +160,8 @@ def pass_criterion(policy):
 
 def _override(raw):
     value = Read(raw)
-    value.fields(("writtenReason", "reason", "actor"), _text)
+    value.fields(("writtenReason", "reason", "actor", "modelId"), _text)
+    value.fields(("enabled",), _boolean)
     if not (value.get("reason") or value.get("writtenReason")):
         value.bad.add("")
     return value
@@ -177,7 +191,7 @@ def _policy(raw):
     value.fields(("reviewThreshold", "review_threshold", "defectThreshold", "missRateTarget", "savedThreshold",
                   "fieldAuditPercent", "secondCheckPercent", "fieldPendingHours"), _number)
     value.fields(("normalRevision", "passRuleRevision"), _count)
-    value.fields(("inspectionRegion",), lambda v: isinstance(v, dict))
+    value.fields(("inspectionRegion", "calibrations", "enhancement"), lambda v: isinstance(v, dict))
     value.child("reentryEvidence", _reentry)
     value.child("fieldConfig", _config)
     value.fields(("labels", "normal_aliases"), _labels, [])
@@ -201,7 +215,9 @@ def recipe(raw):
     if "classes" in spec and spec["classes"] is None:
         spec.wrong("classes", [])
     spec.fields(("trial", "holdCountRecorded"), _boolean, False)
-    spec.fields(("task", "createdAt", "folder", "displayName"), _text)
+    if "trial" in spec and spec["trial"] is None:
+        spec.wrong("trial", False)
+    spec.fields(("task", "createdAt", "folder", "displayName", "modelDisplayName"), _text)
     spec.fields(("watch",), lambda v: isinstance(v, dict))
     spec.setdefault("mode", "inspection")
     if spec.get("mode") not in ("inspection", "sorting"):
@@ -221,9 +237,10 @@ def record(raw):
         return raw
     item = Read(raw)
     item.child("policy", _policy)
-    item.fields(("passBasis", "alignment", "upright", "handled"), lambda v: isinstance(v, dict))
+    item.fields(("passBasis", "alignment", "upright", "handled", "inputStats"), lambda v: isinstance(v, dict))
     item.fields(("approximatePart", "sorting", "trial", "modelWouldPass", "fieldScoreValid", "wouldPass"), _boolean)
     item.fields(("score", "defectScore", "receivedAt"), _number)
+    item.fields(("normalRevision", "passRuleRevision", "regionRevision"), _count)
     item.fields(("prediction", "modelReason", "modelId", "modelVersion", "modelDisplayName", "policyVersion",
                  "photoHash", "runId", "partId", "publication", "discovery", "decisionSourceRun"), _text)
     item.fields(("regions", "regionDecisions"), _objects, [])
@@ -236,7 +253,7 @@ def record(raw):
                 continue  # some earlier inspections have no model reference
             item.wrong(key, "기록 없음")
     item.fields(("modelVerdict",), lambda v: v in WORDS)
-    if not item.get("sorting") and item.get("source") == "api":
+    if not item.get("sorting") and (item.get("source") == "api" or item.get("modelVerdict") in WORDS):
         item.fields(("humanVerdict",), lambda v: v in WORDS)
     else:
         item.fields(("humanVerdict",), _text)
@@ -257,8 +274,9 @@ def record(raw):
     codes = item.setdefault("reasons", [])
     if word in ("합격", "OK") and not item.get("policy") and (item.get("policyVersion") or item.get("policy") == {}):
         item.bad.add("policy")
-    if item.bad or word in ("합격", "OK"):
+    if item.bad or word in ("합격", "OK") or "NG" in codes:
         reject = (word in ("불합격", "NG") or "NG" in codes or "NG" in item.get("initialReasons", ())
+                  or item.bad and item.get("modelVerdict") == "NG"
                   or not item.get("sorting") and (item.get("humanVerdict") == "NG"
                   or item.get("initialVerdict") in ("불합격", "NG")))
         failure = next((code for code in codes if code in pass_invariant.FAILURES), None)
@@ -298,8 +316,12 @@ def photo(raw):
     result.fields(("reason", "processingError", "prediction", "name", "modelId"), _text)
     result.fields(("confidence", "score", "defectScore", "reviewThreshold", "failThreshold", "receivedAt"), _number)
     result.fields(("heldModelGood", "modelWouldPass"), _boolean)
-    result.fields(("boxes", "regions", "readings", "candidates"), _objects)
-    result.fields(("inspectionRegion", "enhancement", "handled"), lambda v: isinstance(v, dict))
+    if result.get("name") is None:
+        result.pop("name", None)   # the photo row itself still has its name
+    result.fields(("boxes", "regions", "readings"), _objects)
+    result.fields(("candidates",), _candidates)
+    result.fields(("handled",), _handled)
+    result.fields(("inspectionRegion", "enhancement"), lambda v: isinstance(v, dict))
     result.fields(("verdictAtThreshold",), lambda v: v in WORDS)
     if result.get("verdict") not in WORDS and not (result.get("verdict") is None and result.get("prediction")):
         result.wrong("verdict", "REVIEW")
@@ -308,7 +330,7 @@ def photo(raw):
     elif result.get("verdict") == "OK" and result.get("reason") in pass_invariant.FAILURES:
         result["verdict"] = "REVIEW"
     if result.bad:
-        reject = result.get("verdict") == "NG"
+        reject = result.get("verdict") == "NG" or result.get("verdictAtThreshold") == "NG"
         result.update(verdict="NG" if reject else "REVIEW", reason=UNREADABLE)
     return result
 

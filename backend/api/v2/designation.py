@@ -1150,7 +1150,9 @@ def pass_criterion(state, model_id, facts):
                   ruleRevision=state.get("passRuleRevision", 0), exceptionEnabled=False, exceptionReason=None)
     if not model_id or state.get("activeModelId") != model_id or state.get("normalLabelRequired"):
         return result
-    if facts and facts.get("missed") == 0 and not has_misses(facts) and facts.get("defects", 0) >= minimum:
+    from . import stored_values
+    facts = stored_values.evaluation(facts) if facts is not None else None
+    if facts and not stored_values.marks(facts) and not has_misses(facts) and facts["defects"] >= minimum:
         result.update(rule="stored_evaluation", reason=None)
     if result["rule"] != "held":
         from . import drift_watch

@@ -35,7 +35,7 @@ export function RunStatus({ run }: { run: InspectionRun }) {
           }
         >
           {run.state === 'completed' &&
-          (openReviewCount(run) > 0 || (!check && run.othersRejectCount))
+          (openReviewCount(run) > 0 || (!check && run.reviewCount > 0))
             ? inspection.processingDone
             : run.state === 'completed' && check
               ? checkState

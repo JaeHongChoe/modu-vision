@@ -789,7 +789,7 @@ def _line_stands(item, *, source_stands, contradicted):
         out.update(reasons=[reason], copyState="withdrawn")
     elif kind == "legacy":
         state = standing["by"].get("state") or {}
-        out.update(legacy=True, verdict=state.get("verdict") or "재검", reasons=list(state.get("reasons") or []),
+        out.update(legacy=True, verdict=state.get("verdict") or "재검", reasons=stored_values.reason_codes(state.get("reasons")),
                    humanVerdict=state.get("humanVerdict"), lineSecondCheck=state.get("lineSecondCheck"),
                    copyState="settled" if marked else "decided")
         if out["verdict"] != "불합격":

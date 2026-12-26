@@ -396,7 +396,8 @@ def current_answer(project, first, *, data=None, name=None):
     current = stored_values.record(original)
     if stored_values.marks(current) or stored_values.marks(first) or current["verdict"] != original.get("verdict"):
         if first["verdict"] == "불합격":
-            current.update(verdict="불합격", reasons=first["reasons"])
+            current["verdict"] = "불합격"
+            current["reasons"] = list(dict.fromkeys([*current["reasons"], *first["reasons"]]))
         elif stored_values.marks(first) and current["verdict"] == "합격":
             current.update(verdict="재검", reasons=[stored_values.UNREADABLE])
         current["reasonDetails"] = reason_details(current["reasons"])
@@ -541,6 +542,9 @@ def automatic_pass_held(project, state, record, ledger):
     """The entry ``line`` of ``pass_stops.CONDITIONS``: why a fresh request for this photo could not pass by itself any more
     (the gates ``record_line`` puts before the model's own pass), or None. Nothing is written. What depends on the input the
     photo came from is asked with ``intake(record).line_key`` (``current_controls``)."""
+    record = stored_values.record(record)
+    if stored_values.marks(record):
+        return stored_values.UNREADABLE
     model = record["modelId"]
     config = (record.get("policy") or {}).get("fieldConfig")
     if config:
@@ -633,6 +637,9 @@ def handed_out(answer):
     a person's decision and one that people settled, and none carries a pass in this release (``line_answers.PASS_RELEASED``).
     The record is not touched: a pass people settled stays one in lists, files, counts and notices. A new photo does not
     come this far as a pass (``record_line`` holds the candidate for a person first)."""
+    shown = stored_values.record(answer)
+    if stored_values.marks(shown) or shown["verdict"] != answer.get("verdict") or isinstance(answer.get("reasons"), str):
+        answer = dict(shown, reasonDetails=reason_details(shown["reasons"], shown.get("fieldAssignment")))
     if line_answers.PASS_RELEASED or answer["verdict"] != "합격":
         return answer
     return _resend_not_passed(answer, line_answers.PASS_NOT_RELEASED)
@@ -642,7 +649,7 @@ def _resend_not_passed(replay, reason, record=None):
     """This resend gets no pass. ``changedAfterFirstReply`` tells the caller what the first answer said: it may have
     reached the line. ``fieldAssignment`` is the ledger's (``record``: as it stands after the refusal)."""
     first = replay.get("changedAfterFirstReply") or dict(firstVerdict=replay["verdict"],
-                                                         firstReasons=replay.get("reasons") or [], changedAt=None)
+                                                         firstReasons=stored_values.reason_codes(replay.get("reasons")), changedAt=None)
     given = (record or replay).get("fieldAssignment")
     answer = _not_passed(dict(replay), reason)
     return dict(answer, reasonDetails=reason_details(answer["reasons"], given), changedAfterFirstReply=first,
@@ -1282,7 +1289,8 @@ def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Requ
             raise ApiV2Error(409, "decision_record_missing", "이 요청의 결정 기록을 찾을 수 없습니다.")
         item = json.loads(stored[0])
         line_answers.withdraw(db, project, item, body.reason, key=body.requestKey)
-        return dict(decisionId=item["decisionId"], verdict=item["verdict"], reasons=item.get("reasons") or [])
+        shown = stored_values.record(item)
+        return dict(decisionId=shown["decisionId"], verdict=shown["verdict"], reasons=shown["reasons"])
 
 
 # (ledger file, digest, mark of its last write, size) of the kept photos this process has read and decoded once
@@ -1610,6 +1618,8 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         db.execute("begin immediate")
         row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
         item = json.loads(row[0]) if row else {}
+        if body.verdict == "OK" and item and stored_values.marks(stored_values.record(item)):
+            raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
         # A withdrawn pass can be decided even when its photo was not kept: the part itself was checked.
         basis = confirmation_basis(item)
         if basis is None:
