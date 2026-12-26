@@ -1,6 +1,34 @@
 import { expect, it } from 'vitest';
 import { inputAlerts } from './inputAlerts';
 
+it('오늘 집계와 같은 서버 날짜로 마지막 사진과 연속 중복 경고를 표시한다', () => {
+  const row = {
+    id: 'device',
+    state: 'running' as const,
+    inputStopped: true,
+    modelMismatch: false,
+    lastPhotoAt: '2026-12-01T03:14:00Z',
+    modelId: null,
+    expectedIntervalSeconds: 30,
+  };
+  const duplicateFrames = {
+    consecutive: 0,
+    lastAlertAt: '2026-12-01T03:12:00Z',
+    skipped: 3,
+    recentNames: [],
+  };
+  const status = { activeModelId: null, watches: [{ ...row, duplicateFrames }], lineKeys: [row] };
+  const clock = { timeZone: 'UTC-06:00', legacy: false };
+  const alerts = inputAlerts(status, undefined, true, clock);
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]?.text).toContain('2026-11-30 21:12');
+  for (const alert of alerts) {
+    expect(alert.text).toContain('마지막 사진 · 2026-11-30 21:14');
+    expect(alert.text).toContain('서버 시간대 UTC-06:00');
+  }
+  expect(inputAlerts(status)[0]?.text).toContain('2026-12-01 03:14 (UTC)');
+});
+
 it('shows stopped input and model mismatch independently for each source', () => {
   const row = {
     id: 'one',
@@ -58,6 +86,22 @@ it('이름과 번호 앞 여덟 글자가 같은 장비의 라인 입력 경고�
     expect(alerts[i]?.text).toContain(i === 2 ? id.slice(0, 8) : id);
     expect(alerts[i]?.resume).toEqual({ id, line: true });
   });
+});
+
+it('판정에는 답하지만 사진 도착을 기록하지 못한 라인을 알린다', () => {
+  const row = {
+    id: 'first',
+    state: 'running' as const,
+    inputStopped: false,
+    modelMismatch: false,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+    activityIssue: '이 라인의 최근 사진 도착 시각을 기록하지 못했습니다.',
+  };
+  const status = { activeModelId: null, watches: [], lineKeys: [row] };
+  expect(inputAlerts(status).map((a) => a.text)).toEqual([`라인 first · ${row.activityIssue}`]);
+  expect(inputAlerts({ ...status, lineKeys: [{ ...row, activityIssue: null }] })).toEqual([]);
 });
 
 it('중지 사유는 남기고 권한과 관계없이 재개하라고 하던 안내는 분리한다', () => {

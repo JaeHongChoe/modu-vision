@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, type InspectionRow } from '../../api';
-import { currentLast, decisionError, remainingReview, undoTarget } from './useDecisions';
+import {
+  currentLast,
+  decisionError,
+  remainingReview,
+  settlementSides,
+  storedAs,
+  undoTarget,
+} from './useDecisions';
 
 const row = (over: Partial<InspectionRow> = {}): InspectionRow => ({
   id: 7,
@@ -40,6 +47,50 @@ describe('확정 직후의 되돌리기', () => {
   });
 });
 
+describe('저장한 뒤의 문장은 서버가 저장한 것을 따른다', () => {
+  const disputed = (opinion: string) =>
+    row({
+      needsReview: true,
+      disputedOpinion: opinion,
+      decisionRevision: 2,
+    } as Partial<InspectionRow>);
+
+  it('다른 사람의 불합격에 누른 합격은 확정이 아니라 다른 의견이다', () => {
+    expect(storedAs(disputed('OK'), 'OK')).toBe('disagreement');
+  });
+
+  it('다른 사람의 합격에 누른 불합격은 확정이 아니라 다른 의견이다', () => {
+    expect(storedAs(disputed('NG'), 'NG')).toBe('disagreement');
+  });
+
+  it('기록한 합격이 지금 재검이면 확정했다고 하지 않는다', () => {
+    expect(storedAs(row({ decision: 'REVIEW', decisionRevision: 1 }), 'OK')).toBe('waiting');
+    expect(storedAs(row({ needsReview: true, decisionRevision: 2 }), 'OK')).toBe('review');
+  });
+
+  it('현재 판정이 된 것만 확정이다', () => {
+    expect(storedAs(recorded, 'NG')).toBe('decided');
+  });
+});
+
+describe('이견 정리 창의 두 판정', () => {
+  it('서버가 이견으로 표시한 사진은 그 값을 쓴다', () => {
+    const pass = row({ disputedDecision: 'OK', disputedOpinion: 'NG' });
+    expect(settlementSides(pass)).toEqual({ standing: 'OK', opinion: 'NG' });
+    const undone = row({ disputedDecision: 'NG', disputedOpinion: null });
+    expect(settlementSides(undone)).toEqual({ standing: 'NG', opinion: null });
+  });
+
+  it('다른 사람의 불합격 의견으로 보류된 합격은 합격과 불합격이다', () => {
+    expect(settlementSides(row({ decision: 'REVIEW' }))).toEqual({ standing: 'OK', opinion: 'NG' });
+    expect(settlementSides(row({ decision: 'OK' }))).toEqual({ standing: 'OK', opinion: 'NG' });
+  });
+
+  it('불합격이 남은 사진은 불합격과 합격이다', () => {
+    expect(settlementSides(recorded)).toEqual({ standing: 'NG', opinion: 'OK' });
+  });
+});
+
 describe('남은 확인 수', () => {
   const base = {
     loaded: 40,
@@ -74,6 +125,13 @@ describe('남은 확인 수', () => {
 });
 
 describe('거절된 확정의 문장', () => {
+  it('이어받은 판정이 바뀌면 다른 곳에서 확정한 것으로 단정하지 않는다', () => {
+    const conflict = new ApiError('revision_conflict', '최신 검사 결과를 다시 확인하십시오.');
+    const copy = row({ decision: 'OK', decisionRevision: 1, decisionSourceRun: 'original' });
+    expect(decisionError(conflict, copy)).toContain('이어받은 판정이 바뀌어 기록하지 않았습니다.');
+    expect(decisionError(conflict, recorded)).toContain('다른 곳에서 먼저 확정되거나 되돌려져');
+  });
+
   it('다른 사람이 맡은 사진은 풀리는 때와 넘겨받는 곳을 말한다', () => {
     const text = decisionError(new ApiError('claimed', '다른 사람이 검토 중입니다.'));
     expect(text).toContain('다른 사람이 맡아 확인하는 사진입니다.');

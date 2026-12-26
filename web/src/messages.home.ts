@@ -7,9 +7,17 @@ import { num } from './domain/num';
 
 export const home = {
   title: '오늘',
-  summaryFailed:
-    '오늘의 검사 현황을 불러오지 못했습니다. 이어하기에는 프로젝트의 진행 상태만 반영합니다.',
+  summaryFailed: '오늘의 검사 현황을 불러오지 못했습니다.',
+  summaryUnreachable: '서버에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
+  summaryCaution:
+    '이어하기에는 프로젝트의 진행 상태만 반영합니다. 자동 합격 표시가 없으면 합격 허용으로 판단하지 마십시오.',
+  passUnknown: '자동 합격 상태 미확인',
   retrySummary: '오늘 요약 다시 불러오기',
+  recent: {
+    title: '최근 프로젝트 열기',
+    checking: '전체 목록과 다음 할 일을 확인하고 있습니다.',
+    ready: '아래에서 다음 할 일을 확인하십시오.',
+  },
   /** 서버가 샘플로 표시한 프로젝트의 꼬리표 */
   sampleTag: '샘플',
   sampleTagTitle: '샘플 사진으로 만든 연습용 프로젝트입니다. 지워도 실제 검사에는 영향이 없습니다.',
@@ -21,7 +29,7 @@ export const home = {
     runAt: (when: string) => `${when} 검사`,
     runUnknown: '시각 기록이 없는 검사',
     latestRun: (shortId: string, count: number, trial: boolean) =>
-      `재검이 남은 최근 ${trial ? '시험 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
+      `재검이 남은 최근 ${trial ? '비운영 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
     openingRun: (shortId: string, count: number) =>
       `이 중 ${num(count)}장이 있는 검사부터 확인 (번호 ${shortId})`,
     otherRuns: (n: number) => `다른 검사 ${num(n)}건에도 재검이 남아 있습니다.`,
@@ -32,6 +40,7 @@ export const home = {
 
   resume: {
     title: '이어하기',
+    openProject: '프로젝트 열기',
     find: '프로젝트 찾기',
     projectName: '이름으로 찾기',
     keyword: '이름의 일부를 입력하십시오',
@@ -46,6 +55,7 @@ export const home = {
     /** 프로젝트가 지금 어디까지 왔는지에 따라 다음 할 일 */
     next: {
       view: '다음: 사진과 이름표 보기',
+      normal: '다음: 양품 이름표 확인',
       data: '다음: 사진과 이름표 정리',
       train: '다음: 학습 시작',
       training: '다음: 학습 진행 확인',

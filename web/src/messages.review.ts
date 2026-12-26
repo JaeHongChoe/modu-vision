@@ -1,4 +1,5 @@
 import { num } from './domain/num';
+import { recheckPart } from './messages.inspect';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
  * 기존 용어는 바꾸지 않고 이 파일에서만 더한다.
@@ -10,7 +11,8 @@ export const shape = {
 
 export const lineReview = {
   independent: '모델의 판단은 표시하지 않습니다. 사진을 확대해 전체를 확인한 뒤 판정하십시오.',
-  notice: '장비에 이미 보낸 응답은 바뀌지 않습니다.',
+  notice:
+    '장비에 이미 보낸 응답은 바뀌지 않습니다. 같은 요청을 다시 보내면 판정이 달라질 수 있습니다. 이미 내보낸 부품이 있는지 확인하십시오.',
   next: '다음 사진 확인',
   done: '직접 확인할 라인 재검 사진이 더 없습니다.',
   unavailable:
@@ -19,7 +21,44 @@ export const lineReview = {
   reload: '최신 상태 확인',
   stale: '판정이 바뀌었습니다. 최신 상태를 다시 확인하십시오.',
   saved: (ok: boolean) => (ok ? '합격으로 확정했습니다.' : '불합격으로 확정했습니다.'),
+  /** 두 사람 확인 대상인 라인 사진: 한 사람의 합격은 다른 사람이 확인할 때까지 재검으로 남는다. */
+  savedPending:
+    '합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 남습니다.',
+  savedDisagreed:
+    '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 판정한 사람이 판정을 바꾸거나 담당자가 이견을 정리할 때까지 합격으로 처리하지 않습니다.',
+  /** 사진이 해당 부품의 것임을 증명할 수 없는 기록: 양품 의견은 남지만 합격이 되지 않는다. */
+  savedOpinion: '의견을 저장했습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
+  savedCheck:
+    '부품을 직접 확인한 기록을 남겼습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
   more: (n: number) => `확인 대기 ${num(n)}장`,
+  /** 사진을 보관하지 않은 라인 기록: 부품을 직접 확인하고 판정한다. */
+  noPhoto: {
+    tag: '사진 없음',
+    title: '사진이 보관되지 않은 기록입니다',
+    lead: '이 기록에는 볼 수 있는 사진이 없습니다. 아래 정보로 부품을 찾아 직접 확인한 뒤 판정하십시오.',
+    automatic: '라인에 자동으로 답한 판정',
+    reason: '재검이 된 사유',
+    part: '부품 번호',
+    received: '접수 시각',
+    unknown: '기록 없음',
+    /** 보관한 사진을 읽을 수 없는 기록: 사진 없는 기록과 똑같이 부품을 직접 확인하고 판정한다. */
+    unreadableTag: '사진을 읽을 수 없음',
+    unreadableTitle: '보관한 사진을 읽을 수 없는 기록입니다',
+    unreadableLead:
+      '보관한 사진이 손상되었거나 검사 당시의 사진과 달라 표시할 수 없습니다. 아래 정보로 부품을 찾아 직접 확인한 뒤 판정하십시오.',
+    /** 이 기록을 보낸 라인 키. 이 정보를 저장하기 전의 기록에는 없다. */
+    sender: '보낸 라인 키',
+    senderNamed: (name: string, id: string) => `${name} (키 번호 ${id})`,
+    senderNumber: (id: string) => `키 번호 ${id}`,
+    rule: '불합격은 바로 확정할 수 있습니다. 합격은 부품을 직접 확인했음을 표시하고 확인한 내용을 적어야 확정할 수 있습니다.',
+    /** 두 사람 확인을 사용하는 동안 모든 사람에게 같은 문장이다: 앞선 판정이 있는지 알리지 않는다. */
+    secondCheck:
+      '사진이 없는 기록은 두 번째 확인에서 합격으로 확정할 수 없습니다. 합격이 저장되지 않으면 불합격으로 확정하거나 재검으로 두십시오.',
+    checked: '부품을 직접 확인했습니다',
+    noteLabel: '확인한 내용',
+    noteHint: '확인한 방법과 결과를 적으십시오. 판정 기록과 CSV에 남습니다.',
+    required: '합격으로 확정하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오.',
+  },
   list: '대기 목록 보기',
   listTitle: '라인 재검 대기 목록',
   close: '대기 목록 닫기',
@@ -44,12 +83,34 @@ export const lineReview = {
   waiting: '판정이 저장될 때까지 기다려 주십시오.',
 } as const;
 
+/** 한 장씩 확인에서 합격을 기록하는 단추의 이름 */
+const PASS_BUTTON = '합격으로 확정';
+
+/** 사람이 합격으로 판정했지만 지금은 재검인 사진이 무엇을 기다리는가. 합격을 막은 다른 사유는 사유 줄이 말한다. */
+const PASS_NOW = {
+  pending: '두 번째 확인을 기다립니다',
+  disagreed: '의견이 갈려 재검입니다',
+  unmatched: '두 사람 확인 기록을 대조할 때까지 재검입니다',
+  agreed: '지금은 재검입니다',
+  other: '지금은 재검입니다',
+} as const;
+
 /** 한 장씩 확인: 제자리에 있는 확정 단추 */
 export const reviewFlow = {
   /** 확정 단추의 단축키 표기 (종류 분류는 번호) */
   keyHint: { pass: 'P', fail: 'F' },
-  decidedLine: (decision: string, who: string | null, time: string | null) =>
-    `확정함: ${decision}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+  passButton: { key: 'P', label: PASS_BUTTON },
+  /**
+   * 사람이 한 일과 사진의 지금 상태. waits는 판정한 합격이 지금은 재검일 때만 준다 (두 사람 확인의 상태, 그 밖의
+   * 사유면 'other'). 재검은 사람이 확정한 것이 아니므로 확정한 판정으로 적지 않는다.
+   */
+  decidedLine: (
+    decision: string,
+    who: string | null,
+    time: string | null,
+    waits: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | 'other' | null = null,
+  ) =>
+    `${waits ? `합격 의견을 냈습니다 · ${PASS_NOW[waits]}` : `확정함: ${decision}`}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
   notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
   failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
@@ -79,29 +140,55 @@ export const reviewFlow = {
   firstReasonTitle: '처음 재검한 이유',
   returned: '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.',
   /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 누르기 */
-  passArmed: (key: string) =>
-    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
-  passArmedRecheck: (key: string) =>
-    `이전 검사 이후 판정 근거가 바뀐 사진입니다. 이전 판정을 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
-  passArmedCarried: (key: string) =>
-    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  /** button은 그 화면에서 합격을 기록하는 단추의 이름이다 (두 사람 확인은 이름이 다르다) */
+  passArmed: (key: string, button: string = PASS_BUTTON) =>
+    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
+  passArmedRecheck: (reason: string, key: string, button: string = PASS_BUTTON) =>
+    `${reason} 원본 전체를 확인하고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
+  passArmedCarried: (key: string, button: string = PASS_BUTTON) =>
+    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
   carriedTitle: (decision: string) => `이전 검사에서 사람이 확정한 판정 · ${decision}`,
   carriedNote: '다시 확정하면 새 판정을 사용하며 변경 내역을 기록합니다.',
-  passArmedUnknown: (key: string) =>
-    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedUnknown: (key: string, button: string = PASS_BUTTON) =>
+    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
   passArmedIndependent: (key: string) =>
-    `모델 판정 없이 합격으로 확정합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+    `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  /** 사진이 없거나 읽을 수 없는 라인 기록: 볼 원본이 없다. */
+  passArmedPart: (key: string) =>
+    `사진을 볼 수 없는 기록이므로 합격을 한 번 더 확인합니다. 부품을 직접 확인해 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
   passConfirm: '한 번 더 누르면 합격으로 확정',
+  /** 이 사진의 앞선 판정: 누가 했는지와 몇 번인지는 말하지 않는다. 본인의 판정만 본인에게 말한다. */
+  rejectedBefore: '이 사진은 앞서 불합격으로 판정된 적이 있습니다.',
+  ownEarlier: (rejected: boolean) =>
+    `앞서 직접 ${rejected ? '불합격' : '합격'}으로 판정하신 사진입니다.`,
+  /** 사진이 절반 넘게 화면 밖에 있거나 다른 창에 가려져 확정을 받지 않는다 */
+  notInView:
+    '사진의 절반 이상이 보여야 확정할 수 있습니다. 사진이 보이도록 화면을 옮기거나 사진을 가린 창을 닫으십시오.',
+  /** 사진이 보인 지 0.4초가 지나기 전에 누른 확정은 받지 않는다 */
+  tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
   savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
-  checkingSecond: '두 사람 확인 상태를 불러오고 있습니다.',
+  /** 검사 이력에 해석할 수 없는 항목이 있는 사진: 불합격만 저장되고 되돌릴 수 없다 (서버 rejectOnly) */
+  rejectOnly: {
+    before: '불합격으로 확정하면 이 검사에서 되돌릴 수 없습니다.',
+    after: '검사 이력에 해석할 수 없는 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
+  },
+  noUndo: '서버에 저장했습니다. 이 확정은 되돌릴 수 없습니다.',
+  rejectOnlyKeys: (overlay: boolean) =>
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
   secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
   secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
+  /** 두 번째 확인을 맡은 담당자·관리자의 목록에서 아직 표시하지 않는 첫 확인자의 이름과 의견 */
+  answerFirst: '의견을 낸 뒤 표시',
   agreedTeam: '다른 사람이 이 판정에 동의했습니다.',
+  /** 동의한 본인에게만. 다른 사람에게는 누가 동의했는지 말하지 않는다. */
+  agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
   overturned: '모델 판단과 다르게 확정',
   remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
+  /** 사람이 할 판정은 끝났지만 목록에는 아직 재검인 사진(두 번째 확인을 기다리는 합격 등)이 있다. */
+  decidedRechecks: (n: number) => `확정할 재검 없음 · 재검 ${num(n)}장`,
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
   doneTitle: '재검 사진을 모두 확정했습니다',
@@ -115,7 +202,7 @@ export const reviewFlow = {
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (추가 확인 안내가 뜨면 사진을 다시 보고 한 번 더 누르십시오) · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
   machine: (word: string) => `기계 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
@@ -125,19 +212,31 @@ export const reviewFlow = {
     note: '처리 불가 사유를 적고 ‘불합격으로 마감’을 누르면 사유와 담당자, 시각을 서버에 기록합니다.',
     line: (reason: string) => `처리 불가 사유 · ${reason}`,
   },
+  /** 화면에서 사진을 보고 확정한 판정이 아님을 밝힌다 */
+  partCheck: (who: string | null, note: string) =>
+    `화면의 사진이 아니라 부품을 직접 확인한 합격입니다${who ? ' · ' + who : ''} · ${note}`,
+  /** 사진 없이 남은 기록을 닫기. 볼 사진이 없으므로 판정이 아니다. */
+  handled: {
+    title: '사진이 없는 기록',
+    reason: '부품 처리 내용',
+    submit: '처리 완료로 닫기',
+    note: '사진이 없어 판정할 수 없습니다. 부품을 어떻게 처리했는지 적고 ‘처리 완료로 닫기’를 누르십시오. 합격이나 불합격으로 세지 않고 검사하지 못한 사진으로 남깁니다.',
+    line: (note: string) => `부품 처리 내용 · ${note}`,
+    by: (who: string, when: string | null) => `${who}${when ? ` · ${when}` : ''} 처리 완료로 닫음`,
+  },
 } as const;
 
 /** 검사 실행: 확인할 사진이 있을 때의 첫 블록과 접힘 */
 export const runStart = {
   /** 검사 목록의 번호 앞 6자리: 이어받은 판정 문구가 가리키는 번호와 맞춰 볼 수 있다 */
   runIdTitle: (id: string) => `검사 번호 ${id}`,
-  startTitle: (n: number) => `재검 ${num(n)}장`,
+  startTitle: (n: number, total = n) => recheckPart(n, total),
   startNote: (sorting: boolean, hasProcessingFailure: boolean) => {
     const task = sorting
       ? '사진을 한 장씩 보고 종류를 확정합니다.'
       : '재검 사진을 한 장씩 확인합니다.';
     const closure = hasProcessingFailure
-      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.'
+      ? ' 처리 불가로 재검에 들어온 사진은 사유를 적어 불합격으로만 마감할 수 있습니다. 사진이 없는 기록은 부품 처리 내용을 적고 닫습니다.'
       : '';
     return `${task}${closure} 판정은 즉시 서버에 기록됩니다.`;
   },
@@ -264,13 +363,15 @@ export const approvalTargets = {
   more: (n: number, rest: number) => `전체 ${num(n)}장 중 나머지 ${num(rest)}장 보기`,
   partial: (n: number) => `불러온 ${num(n)}장만 화면에서 보기`,
   open: '사진과 이름표 열기',
+  excluded: '제외한 사진 열기',
   missingImage: '미리 보기 불가',
   show: '화면에서 보기',
 } as const;
 
 /** 도우미 패널 */
 export const assistantUx = {
-  introOne: '요청을 적으면 도우미가 대신 진행합니다. 삭제는 승인 뒤에만 실행합니다.',
+  introOne:
+    '요청을 적으면 도우미가 대신 진행합니다. 자료나 설정을 바꾸는 작업은 건마다 승인을 받습니다.',
   moreInfo: '자세히',
   attach: '사진 첨부',
   attachOpen: '사진 첨부 열기',

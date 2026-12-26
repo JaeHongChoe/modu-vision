@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import unicodedata
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -92,6 +93,16 @@ def wait(api, project, job, until=("done", "failed", "stopped"), timeout=180, co
         time.sleep(0.5)
 
 
+@contextmanager
+def anomaly_engine_installed():
+    """State the anomaly engine as installed. Most tests of photos, evidence and policy need an anomaly project, not its
+    optional training engine, and must not depend on the machine they run on. A test that trains checks the real
+    installation instead, and the refusal without the engine has its own tests (test_v2_data_readiness.py)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
+        yield
+
+
 @pytest.fixture
 def installed_optional_task_engines(monkeypatch, tmp_path):
     """Advertise installations for tests that stub inference or seed saved models."""
@@ -101,10 +112,24 @@ def installed_optional_task_engines(monkeypatch, tmp_path):
         (tmp_path / filename).touch()
     monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
     monkeypatch.setenv("MODU_ENHANCEMENT_PYTHON", sys.executable)
+    with anomaly_engine_installed():
+        yield
+
+
+def seen(api, path):
+    """The settings revision a person has on the screen: choosing the good label must name it."""
+    return {"If-Match": api.get(path).headers["etag"]}
+
+
+def save_good_label(api, path, label):
+    """Choose the good label of the project at ``path`` (``/api/v2/projects/{id}``), or None for no good label, as a
+    person does who has just read the labels. The server refuses the choice without the revision they read."""
+    return api.patch(path, headers=seen(api, path), json={"normalLabel": label})
 
 
 def create(api, name="분류", task="classification"):
-    response = api.post("/api/v2/projects", json={"name": name, "task": task})
+    with anomaly_engine_installed() if task == "anomaly" else nullcontext():
+        response = api.post("/api/v2/projects", json={"name": name, "task": task})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -119,12 +144,12 @@ def imported(api, project, **drop):
     return job
 
 
-def relabel(api, project, photo, label):
+def relabel(api, project, photo, label, *, reason=None):
     """A label save names the revision the caller just read."""
     current = photo["revision"] if "revision" in photo else next(
         row["revision"] for row in photos(api, project, limit=500)["items"] if row["id"] == photo["id"])
     return api.patch(f"/api/v2/projects/{project}/photos/{photo['id']}",
-                     json={"label": label, "revision": current})
+                     json={"label": label, "revision": current, **({"reason": reason} if reason else {})})
 
 
 def move_photos(api, project, ids, label):
@@ -150,7 +175,7 @@ def trained(server):
     app, api = server
     project = create(api, "검사 분류")
     job = imported(api, project)
-    assert job["import"] == {"added": 16, "skipped": []}
+    assert job["import"] == {"added": 16, "skipped": [], "recordedDefects": 0}
     listing = photos(api, project)
     assert listing["counts"] == {"total": 16, "train": 12, "val": 4, "test": 0, "unlabeled": 0,
                                  "labels": {"NG": 8, "OK": 8}}
@@ -210,7 +235,10 @@ def test_journey_predict_one_new_photo(server, trained, tmp_path, monkeypatch):
                         files={"file": ("new.png", png(dot=200), "image/png")})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["prediction"] in {"OK", "NG"} and body["verdict"] in {"OK", "NG", "REVIEW"}
+    assert body["prediction"] in {"OK", "NG"}
+    # The model was just trained and has no field evidence: a normal top label goes to a person and never
+    # passes, and only a defect prediction can be a reject.
+    assert body["verdict"] in ({"REVIEW"} if body["prediction"] == "OK" else {"NG", "REVIEW"}), body
     assert 0 < body["confidence"] <= 1
     assert not list((Path(app.state.project_dir)).glob("*/v2/predict/*")), "the uploaded photo is not kept"
     data = io.BytesIO()
@@ -508,7 +536,7 @@ def test_same_class_across_korean_folder_spellings_keeps_its_first_name(server, 
     assert duplicate.status_code == 409 and duplicate.json()["code"] == "label_exists"
     renamed = api.patch(base + "/labels/" + initial[1], json={"name": other[0]})
     assert renamed.status_code == 409 and renamed.json()["code"] == "label_exists"
-    assert api.patch(base, json={"normalLabel": other[0]}).json()["normalLabel"] == initial[0]
+    assert save_good_label(api, base, other[0]).json()["normalLabel"] == initial[0]
     assert photos(api, project)["counts"]["labels"] == dict.fromkeys(initial, 2)
 
 
@@ -538,7 +566,7 @@ def test_legacy_equivalent_labels_stay_separate_until_the_operator_renames_one(s
         state["normal_label"] = "양품"
     before = photos(api, project)["counts"]["labels"]
     assert before == {"양품": 3, alias: 0, "불량": 3}
-    selection = api.patch(base, json={"normalLabel": alias})
+    selection = save_good_label(api, base, alias)
     assert selection.status_code == 422 and selection.json()["code"] == "ambiguous_label"
     automatic = api.post(base + "/training", json={"candidateBudget": 2})
     assert automatic.status_code == 422 and automatic.json()["code"] == "ambiguous_label"
@@ -684,7 +712,7 @@ def test_detection_search_without_candidates_picks_its_own(server, monkeypatch):
     project = create(api, "후보 없는 탐색", task="detection")
     chosen = []
 
-    def stop_before_training(request, project_, candidates, max_runs):
+    def stop_before_training(request, project_, candidates, max_runs, **kwargs):
         chosen.extend(candidates)
         raise ApiV2Error(409, "stopped_by_test", "시험이 학습 시작 전에 멈췄습니다.")
 
@@ -717,7 +745,13 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
     assert len(new_ids) == 2 and all(latest[pid] in ("train", "val") for pid in new_ids)
     wrong = first["mistakes"][0]["photo"]
     other = "NG" if wrong["label"] == "OK" else "OK"
-    assert relabel(api, project, wrong, other).status_code == 200
+    if other == "OK":
+        # A missed defect becomes good only with a second person. Another defect label is an ordinary correction.
+        refused = relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.")
+        assert refused.status_code == 409 and refused.json()["code"] == "label_confirmation_required"
+        other = "긁힘"
+        assert api.post(f"/api/v2/projects/{project}/labels", json={"name": other}).status_code in (200, 201)
+    assert relabel(api, project, wrong, other, reason="원본의 표면을 다시 확인했습니다.").status_code == 200
     after = api.get(f"/api/v2/projects/{project}/models/{model}/results")
     assert after.status_code == 200, after.text
     body = after.json()
@@ -811,17 +845,17 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     body = judge()
     assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
     # Another label taking the old name is not normal
-    api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
+    assert api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"}).status_code == 200
     assert "좋음" not in state_of(app, project)["normal_aliases"]
     assert api.get(f"/api/v2/projects/{project}").json()["normalLabel"] == "합격"
     # Changing the role later must name an existing label; null clears it
-    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "없는것"}).status_code == 404
-    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "좋음"}).json()["normalLabel"] == "좋음"
-    assert api.patch(f"/api/v2/projects/{project}", json={"normalLabel": None}).json()["normalLabel"] is None
+    assert save_good_label(api, f"/api/v2/projects/{project}", "없는것").status_code == 404
+    assert save_good_label(api, f"/api/v2/projects/{project}", "좋음").json()["normalLabel"] == "좋음"
+    assert save_good_label(api, f"/api/v2/projects/{project}", None).json()["normalLabel"] is None
     assert judge()["verdict"] is None  # 합격/좋음 are not built-in normal names
     # Deleting the (empty) normal label removes the role
     api.post(f"/api/v2/projects/{project}/labels", json={"name": "보류"})
-    api.patch(f"/api/v2/projects/{project}", json={"normalLabel": "보류"})
+    save_good_label(api, f"/api/v2/projects/{project}", "보류")
     deleted = api.delete(f"/api/v2/projects/{project}/labels/보류")
     assert deleted.json()["normalLabel"] is None
 
@@ -849,9 +883,9 @@ def test_no_good_label_is_distinct_from_legacy_automatic_roles(server, variant):
     # Merely changing display metadata must not change the policy.
     api.patch(url, json={"variant": None if variant else "kinds"}).raise_for_status()
     roles(set() if variant else {"합격"})
-    api.patch(url, json={"normalLabel": "REVIEW"}).raise_for_status()
+    save_good_label(api, url, "REVIEW").raise_for_status()
     roles({"REVIEW"})
-    api.patch(url, json={"normalLabel": None}).raise_for_status()
+    save_good_label(api, url, None).raise_for_status()
     roles(set())
 
 
@@ -923,16 +957,72 @@ def test_delete_project_removes_only_its_folder_and_refuses_while_training(serve
     assert api.delete(f"/api/v2/projects/{project}").status_code == 404
 
 
-def test_duration_estimate_uses_finished_matching_run(server,trained):
+def test_duration_estimate_uses_finished_matching_run(server, trained):
     _, api = server
     project, jid = trained
     base = f"/api/v2/projects/{project}"
-    view = api.get(base+"/training/estimate").json()
-    job = api.get(base+"/jobs/"+jid).json()
+    job = wait(api, project, jid, until=("failed", "stopped"),
+               condition=lambda row: row["state"] == "done" and row.get("finishedAt"), timeout=30)
+    assert job["state"] == "done" and job["finishedAt"], job
+    view = api.get(base+"/training/estimate").raise_for_status().json()
     assert view["basis"]["task"] == "classification"
     assert {"jobId":jid,"seconds":job["elapsedSeconds"]} in view["basis"]["samples"]
     assert view["estimatedSeconds"] > 0
     assert api.get(base+"/training/estimate?speed=precise").json()["basis"] is None
+
+
+class MissingTrainingDuration(AssertionError):
+    pass
+
+
+@pytest.mark.xfail(strict=True, raises=MissingTrainingDuration,
+                   reason="The API reports done before the ledger commits and the next estimate loses that run.")
+def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
+    from backend.api.routes_training import TrainingLedgerLink
+
+    _, api = server
+    project = create(api)
+    imported(api, project)
+    base = f"/api/v2/projects/{project}"
+    entered, release, committed = threading.Event(), threading.Event(), threading.Event()
+    submitted = threading.Event()
+    finish = TrainingLedgerLink.finished
+
+    def paused(link, status, error=None):
+        if not submitted.wait(30) or link.job_id != jid:
+            return finish(link, status, error)
+        entered.set()
+        if not release.wait(240):
+            return finish(link, status, error)
+        finish(link, status, error)
+        committed.set()
+
+    # The worker has published the model and released its lock when it calls finished.
+    monkeypatch.setattr(TrainingLedgerLink, "finished", paused)
+    try:
+        started = api.post(base + "/training", json={"speed": "fast"}).raise_for_status()
+        jid = started.json()["id"]
+        submitted.set()
+        assert entered.wait(180), f"{jid} did not reach ledger completion"
+        first = api.get(base + "/jobs/" + jid).raise_for_status().json()
+        # Measuring prediction speed also reads the job. Let that read precede the commit too.
+        wait_for_model_timings()
+    finally:
+        release.set()
+    assert committed.wait(60), f"{jid} did not finish writing the ledger"
+    if first["state"] != "done":
+        # A server that defers done until the commit will be polled again.
+        first = wait(api, project, jid)
+    assert first["state"] == "done", first
+    estimate = api.get(base + "/training/estimate").raise_for_status().json()
+    # Reading the finished job again currently repairs the missing sample.
+    job = api.get(base + "/jobs/" + jid).raise_for_status().json()
+    assert job["finishedAt"] and job["elapsedSeconds"] > 0, job
+    sample = {"jobId": jid, "seconds": job["elapsedSeconds"]}
+    again = api.get(base + "/training/estimate").raise_for_status().json()
+    assert sample in again["basis"]["samples"], again
+    if sample not in (estimate["basis"] or {}).get("samples", []):
+        raise MissingTrainingDuration(f"{sample} absent after done: {estimate}")
 
 
 def test_classification_model_list_reads_only_jobs_and_metadata(server, monkeypatch):

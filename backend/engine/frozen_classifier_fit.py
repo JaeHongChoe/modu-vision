@@ -14,6 +14,9 @@ if __name__ == "__main__" and "--owned" in sys.argv:
     threading.Thread(target=stop_on_exit, daemon=True).start()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.special import logsumexp
@@ -22,6 +25,7 @@ from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 import torch
 from frozen_features import Features, extract, WEIGHTS, MEAN, STD
+from pass_cutoff import learned_good
 
 
 def coefficients(features, labels):
@@ -76,7 +80,7 @@ def fit(path):
         if any(len(np.unique(y[t])) < len(classes) for t,_ in partitions):
             splits = 0
     normal = recipe.get("normal_classes", [])
-    gate = dict(cutoff=None, normalClass=normal[0] if len(normal)==1 else None)
+    gate = dict(cutoff=None, normalClass=learned_good(normal))
     temperature = 1.
     if splits >= 2:
         logits = np.zeros((len(y), len(classes)))

@@ -1,6 +1,16 @@
 import { expect, test, type Route } from '@playwright/test';
-import { partImage } from './images';
-import { api, call, trainFast, upload } from './site-helpers';
+import { colourImage, partImage } from './images';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  pickStrength,
+  resultWhileMoving,
+  shot,
+  trainFast,
+  untilWhileMoving,
+  upload,
+} from './site-helpers';
 
 // 약 20 GiB를 확보해야 하는 서버를 가정한다. 브라우저의 조회 응답만 바꾼다.
 const storage = (route: Route) =>
@@ -12,7 +22,7 @@ const storage = (route: Route) =>
       details: { freeBytes: 8 * 1024 ** 3, minimumFreeBytes: 20 * 1024 ** 3 },
     },
   });
-async function classification(name: string) {
+async function classification(name: string, count = 40, image = partImage) {
   const { id } = await api<{ id: string }>('/projects', {
     name,
     task: 'classification',
@@ -20,10 +30,10 @@ async function classification(name: string) {
   });
   await upload(
     id,
-    Array.from({ length: 40 }, (_, i) => ({
+    Array.from({ length: count }, (_, i) => ({
       name: i + '.png',
       path: (i % 2 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(2810 + i, i % 2 === 0),
+      buffer: image(2810 + i, i % 2 === 0),
     })),
   );
   return id;
@@ -32,11 +42,10 @@ async function classification(name: string) {
 test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회 실패와 회복을 알린다', async ({
   page,
 }) => {
-  test.setTimeout(300_000);
-  const id = await classification('장치 대기 확인');
+  test.setTimeout(4_080_000);
+  const id = await classification('장치 대기 확인 (여러 후보)');
   await page.goto(`/p/${id}/train`);
-  await page.getByText('학습 방식').click();
-  await page.getByRole('radio', { name: '빠르게' }).check({ force: true });
+  await pickStrength(page, '빠르게');
   let mode = 'wait';
   // 작업 조회가 먼저 대기를 표시하고, 뒤늦게 도착한 프로젝트가 같은 작업을
   // 재확인할 때 507을 만나게 합니다. 두 조회의 순서를 서버 속도에 맡기지 않습니다.
@@ -76,6 +85,7 @@ test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회
       },
     });
   });
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   const heading = page.getByRole('heading', { level: 1 });
   await expect(heading).toHaveText('학습 대기 중');
@@ -99,11 +109,24 @@ test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회
   await expect(page.getByTestId('training-time')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toHaveCount(0);
   mode = 'resume';
-  await expect(heading).toHaveText('학습 완료', { timeout: 240_000 });
+  await untilWhileMoving(
+    '학습 완료 안내',
+    async () => ({
+      heading: await heading.textContent(),
+      progress: await page
+        .locator('#main [role="progressbar"]')
+        .evaluateAll((bars) => bars.map((b) => b.getAttribute('aria-valuenow')).join(',')),
+    }),
+    (v) => v.heading?.trim() === '학습 완료',
+    (v) => v.progress,
+    480_000,
+  );
+  await expect(heading).toHaveText('학습 완료');
   await expect(page.getByText('학습한 모델의 평가 결과를 엽니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '학습 중지', exact: true })).toHaveCount(0);
   await expect(page.getByText(/cuda:\d/)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 480_000);
+  await expect(page).toHaveURL(/\/result$/);
   await expect(page.getByText(/관리자에게 공간 확보/)).toHaveCount(0);
 });
 
@@ -140,6 +163,7 @@ test('학습 기록을 확인할 수 없으면 복구 안내를 보이고 빠진
     await expect(page.getByText('이 설치에서 열 수 있는 검사 기록이 없습니다.')).toBeVisible();
     await expect(page.getByText('아직 검사한 기록이 없습니다.')).toHaveCount(0);
     await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
     await page.unroute(results);
     await retry.click();
     await expect(start).toBeEnabled();
@@ -167,7 +191,7 @@ test('검사 기록 조회를 저장 공간 부족으로 거절하면 이유를 
   await expect(warn).toHaveCount(0);
   const model = await trainFast(id);
   await page.reload();
-  await expect(page.getByRole('heading', { name: /시험 검사 모델/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /비운영 검사 모델/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: /운영 모델/ })).toHaveCount(0);
   await page.route(listing, storage);
   await page.reload();
@@ -243,6 +267,7 @@ test('후보의 장치 대기는 전체와 후보 모두 남은 시간에서 제
     });
   });
   await page.goto(`/p/${id}/train/advanced/search`);
+  await confirmScratchStart(page);
   const status = page.locator('.search-progress');
   await expect(status).toContainText('이전 학습의 종료를 확인하지 못해');
   await expect(status).not.toContainText('1분 미만');
@@ -251,7 +276,7 @@ test('후보의 장치 대기는 전체와 후보 모두 남은 시간에서 제
   const alert = page.getByText(/관리자에게 공간 확보/);
   await expect(alert).toHaveCount(1);
   await expect(status).toHaveCount(0);
-  await page.unroute(path);
+  await page.unrouteAll({ behavior: 'wait' });
   await expect(alert).toHaveCount(0, { timeout: 30_000 });
   await expect(status).toBeVisible();
   await expect
@@ -265,8 +290,8 @@ test('후보의 장치 대기는 전체와 후보 모두 남은 시간에서 제
 test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 다시 시도한 뒤 화면에 보인 조건으로 학습한다', async ({
   page,
 }) => {
-  test.setTimeout(420_000);
-  const id = await classification('후보 직접 지정 확인');
+  test.setTimeout(1_200_000);
+  const id = await classification('후보 직접 지정 확인', 320, colourImage);
   const route = `**/projects/${id}/training`;
   let release!: () => void;
   const hold = new Promise<void>((resolve) => {
@@ -281,6 +306,7 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
     interrupted ? r.abort('connectionreset') : r.continue(),
   );
   await page.goto(`/p/${id}/train/advanced/search`);
+  await confirmScratchStart(page);
   const main = page.getByRole('region', { name: '후보 시험' });
   try {
     await expect(main.getByText('서버의 학습 설정을 불러오는 중…')).toBeVisible();
@@ -300,9 +326,23 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
         return { model, ...(size ? { inputSize: Number(size) } : {}) };
       }),
     );
+  // 첫 후보는 이 프로젝트의 기본 모델이고, 두 후보는 서로 다르다 (R358)
+  const { default: preferred } = await api<{ default: string }>(
+    `/projects/${id}/training/catalogue`,
+  );
+  const opened = await selected();
+  expect(opened[0]).toEqual({ model: preferred });
+  expect(opened[1]!.model.length).toBeGreaterThan(0);
+  expect(opened[0]).not.toEqual(opened[1]);
+  // 아래는 입력 크기를 바꿀 수 있는 모델로 잇는다: 빠른 분류에는 고를 크기가 없다
+  for (const i of [0, 1])
+    await rows.nth(i).locator('select').first().selectOption('efficientnet_b0');
+  await rows.nth(1).locator('select').last().selectOption('128');
   const visible = await selected();
-  expect(visible.every((c) => c.model.length > 0)).toBe(true);
-  expect(visible[0]).not.toEqual(visible[1]);
+  expect(visible).toEqual([
+    { model: 'efficientnet_b0' },
+    { model: 'efficientnet_b0', inputSize: 128 },
+  ]);
   await expect(main.getByText(/후보별 예상 시간을 확인하지 못했습니다/)).toBeVisible();
   interrupted = false;
   await main.getByRole('button', { name: '예상 시간 다시 확인' }).click();
@@ -321,7 +361,7 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
   const search = await response.json();
   await expect
     .poll(async () => (await api<{ state: string }>(`/projects/${id}/jobs/${search.id}`)).state, {
-      timeout: 360_000,
+      timeout: 900_000,
       intervals: [1500],
     })
     .toBe('done');
@@ -333,8 +373,71 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
   await page.reload();
   await expect(main).toContainText('현재 종류 분류');
   await expect(main.locator('.search-progress')).toContainText('당시 양품/불량 분류');
-  await expect(main.locator('.candidate').first()).toContainText(/놓친 불량 [0-9]+장/);
+  const done = await api<{
+    candidates: { validation: { missed: number | null } }[];
+  }>(`/projects/${id}/jobs/${search.id}`);
+  expect(done.candidates).toHaveLength(2);
+  await expect(main.locator('.candidate')).toHaveCount(2);
+  for (const [i, { validation }] of done.candidates.entries()) {
+    expect(validation.missed).toBeGreaterThanOrEqual(0);
+    const candidate = main.locator('.candidate').nth(i);
+    await expect(candidate).toContainText(`불량을 양품으로 오분류 ${validation.missed}장`);
+    await expect(candidate).not.toContainText('놓친 불량');
+  }
 });
+
+for (const [width, height] of [
+  [1366, 768],
+  [1920, 1080],
+] as const)
+  test(`서버가 고르는 후보가 모두 파일 없이 시작하면 누르기 전에 까닭과 할 일을 알린다 (${width})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const id = await classification('서버가 고르는 후보', 20);
+    const { default: first, searchRefusal } = await api<{ default: string; searchRefusal: string }>(
+      `/projects/${id}/training/catalogue`,
+    );
+    test.skip(first !== 'frozen_resnet18', '빠른 분류의 파일이 있는 서버에서만 나오는 안내다');
+    test.skip(!searchRefusal, '분류 경량형의 파일도 있는 서버에서는 후보를 고른다');
+    await page.goto(`/p/${id}/train/advanced/search`);
+    const main = page.getByRole('region', { name: '후보 시험' });
+    await expect(main).toContainText('서버가 고르는 후보로는 시작할 수 없습니다.');
+    await expect(main).toContainText(searchRefusal);
+    await expect(main.getByText('시작하기 전에: 학습 횟수')).toHaveCount(0);
+    const start = main.getByRole('button', { name: '후보 시험 시작' });
+    await expect(start).toBeDisabled();
+    await shot(page, `search-refused-${width}`);
+    // 화면이 묻지 않아도 서버의 답은 같다
+    const refused = await call<{ message: string }>(`/projects/${id}/training/search`, {
+      method: 'POST',
+      json: { maxRuns: 2 },
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body.message).toBe(searchRefusal);
+    // 사람이 지정한 후보는 사람의 선택이다
+    await main.getByRole('radio', { name: '직접 지정' }).check({ force: true });
+    await expect(main).not.toContainText('서버가 고르는 후보로는 시작할 수 없습니다.');
+    await expect(main.getByText('시작하기 전에: 학습 횟수')).toBeVisible();
+    await expect(start).toBeEnabled();
+    // 기본 모델로 시작하고, 파일이 없는 후보는 단일 학습과 같은 문장으로 알린다 (R358)
+    const rows = main.locator('.candidate-row');
+    await expect(rows.nth(0).locator('select').first()).toHaveValue('frozen_resnet18');
+    await expect(rows.nth(1).locator('select').first()).toHaveValue('efficientnet_b0');
+    // 빠른 분류의 256이 아니라 이 모델이 실제로 학습하는 크기
+    await expect(rows.nth(1).locator('select').nth(1)).toContainText('기본값 (224픽셀)');
+    const cause =
+      /‘분류 경량형’ 모델의 사전 학습 파일이 없습니다|사전 학습 가중치를 쓰지 않도록 설정/;
+    await expect(rows.nth(1)).toContainText(cause);
+    await expect(rows.nth(0)).not.toContainText(cause);
+    const note = main.getByTestId('scratch-candidates');
+    await expect(note).toContainText('사전 학습 파일 없이 처음부터 학습하는 후보가 있습니다');
+    await expect(note).toContainText('자동 합격이 열리지 않으며');
+    await shot(page, `search-named-${width}`);
+    // 파일이 있는 모델만 남기면 안내도 사라진다
+    await rows.nth(1).locator('select').first().selectOption('frozen_resnet18');
+    await expect(note).toHaveCount(0);
+  });
 
 test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 곧바로 요청하지 않는다', async ({
   page,
@@ -343,6 +446,7 @@ test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 �
   const id = await classification('후보 중지와 다시 학습');
   const train = `/p/${id}/train`;
   await page.goto(train + '/advanced/search');
+  await confirmScratchStart(page);
   const main = page.getByRole('region', { name: '후보 시험' });
   await main.getByRole('radio', { name: '직접 지정' }).check({ force: true });
   await main.locator('.candidate-row select').last().selectOption('320');
@@ -359,7 +463,7 @@ test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 �
     if (request.method() === 'POST' && /\/training(\/search)?$/.test(request.url()))
       starts.push(request.url());
   });
-  await expect(page.getByRole('button', { name: /새 학습 시작 \(보통\)/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^새 학습 시작/ })).toBeEnabled();
   await page.getByRole('button', { name: '후보 시험 설정 확인' }).click();
   await expect(page).toHaveURL(/\/train\/advanced\/search$/);
   await expect(main.getByRole('heading', { name: '후보 시험을 중지했습니다' })).toBeVisible();
@@ -371,19 +475,22 @@ test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 �
 test('종류 분류 후보를 자동으로 고르면 오분류와 검증 사진 수를 보이며 현재 판정과 구분한다', async ({
   page,
 }) => {
-  test.setTimeout(420_000);
-  const id = await classification('종류 분류 후보 선택');
+  test.setTimeout(1_500_000);
+  const id = await classification('종류 분류 후보 선택 (여러 후보)');
   await api(`/projects/${id}`, { normalLabel: null }, 'PATCH');
   const train = `/p/${id}/train`;
   await page.goto(train);
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 360_000 });
+  await resultWhileMoving(page, 360_000);
+  await expect(page).toHaveURL(/\/result$/);
   const project = await api<{ latestSearchId: string }>(`/projects/${id}`);
   const job = await api<{
     candidates: { validation: { missed: number | null; wrong: number; total: number } }[];
   }>(`/projects/${id}/jobs/${project.latestSearchId}`);
   expect(job.candidates).toHaveLength(2);
   await page.goto(train + '/advanced/search');
+  await confirmScratchStart(page);
   const main = page.getByRole('region', { name: '후보 시험' });
   const history = main.locator('.search-progress');
   await expect(history).toContainText('오분류가 가장 적은 후보');

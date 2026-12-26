@@ -9,6 +9,7 @@ import {
   useDataset,
   isExperimentalModel,
   isOrientedModel,
+  useMeasuredTimes,
   useModels,
   usePreflightTraining,
   useTrainingCatalogue,
@@ -16,6 +17,7 @@ import {
   type Speed,
   type TrainingPreflight,
   type CatalogueModel,
+  type MeasuredTimes,
   type Project,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -41,6 +43,7 @@ import {
   defaultTiles,
   resizeTiles,
   tileOverlapRange,
+  shortScratch,
   type FormValues,
   type TileDraft,
 } from '../../domain/training';
@@ -56,7 +59,11 @@ import {
   type SynthesisDraft,
 } from './SynthesisTraining';
 import { timing as TM } from '../../messages.timing';
+import { sfTrain as SF } from '../../messages.sfTrain';
+import { rounds as RO } from '../../messages.rounds';
+import '../../styles/curves.css';
 import { RetrySettings } from './RetrySettings';
+import { ShortScratchNote } from './StartChecks';
 
 /** 설정해서 학습 화면의 입력 (다른 구역에 갔다 와도 남도록 화면 위에서 쥔다) */
 export interface SettingsDraft {
@@ -109,6 +116,8 @@ interface Props {
   startError: Error | null;
   /** 학습·시험이 진행 중이다 */
   busy: boolean;
+  /** 시작 전에 확인이 필요하다. 점검은 그대로 할 수 있고 시작만 막는다 */
+  confirmNeeded?: boolean;
 }
 
 /** 설정해서 학습: 서버 카탈로그가 알려 준 모델·범위로 설정을 그리고, 그 외 값은 서버 기본값으로 둔다. */
@@ -123,9 +132,11 @@ export function SettingsView({
   starting,
   startError,
   busy,
+  confirmNeeded = false,
 }: Props) {
   const catalogue = useTrainingCatalogue(project.id, true);
   const models = useModels(project.id, true);
+  const measuredTimes = useMeasuredTimes(project.id);
   const dataset = useDataset(project.id);
   const controls = useRef<HTMLFieldSetElement>(null);
   const [showErrors, setShowErrors] = useState(false);
@@ -144,10 +155,22 @@ export function SettingsView({
   }, [draft.values, splitFixed]);
 
   const entries = catalogue.data?.models ?? [];
-  const current: CatalogueModel | undefined =
+  const chosen: CatalogueModel | undefined =
     entries.find((m) => m.model === draft.model) ??
     entries.find((m) => m.model === catalogue.data?.default) ??
     entries[0];
+  // 분류 모델을 사전 학습 없이 처음부터 학습하는 설정이면 서버가 정하는 회차도 달라진다.
+  const scratch =
+    chosen && !(chosen.warmStart && draft.warm) && !(pretrained ?? chosen.defaults?.pretrained)
+      ? chosen.fromNothing
+      : null;
+  const current = useMemo(
+    () =>
+      chosen && scratch
+        ? { ...chosen, defaults: { ...chosen.defaults, epochs: scratch.rounds } }
+        : chosen,
+    [chosen, scratch],
+  );
   const focusSplit = useLocation().state?.focusSplit === true && !splitFixed;
   const focused = useRef(false);
   useEffect(() => {
@@ -193,6 +216,7 @@ export function SettingsView({
   if (current?.pretrainedChoices.includes(true) && pretrained !== undefined && !warm)
     options.pretrained = pretrained;
   if (warm) options.warmStart = warm;
+  const short = scratch ? shortScratch(options, scratch, dataset.data) : null;
   // 작은 결함용 타일: 서버가 이 모델에 타일 범위를 알려 줄 때만 (회전 모델·패치 모델은 없다)
   const tileable =
     Boolean(current?.ranges.tileSize) &&
@@ -323,6 +347,7 @@ export function SettingsView({
             entries={entries}
             value={current.model}
             defaultModel={catalogue.data?.default ?? ''}
+            measured={measuredTimes.data}
             onChange={(model) => change({ ...EMPTY_DRAFT, model })}
           />
           {Object.keys(current.ranges).length > 0 ? (
@@ -422,6 +447,7 @@ export function SettingsView({
                 </Button>
               </WarningBox>
             )}
+            {short && <ShortScratchNote {...short} />}
             {blocked &&
               (onlyGood && candidate ? (
                 <p role="status">{SY.prepareFirst}</p>
@@ -434,6 +460,7 @@ export function SettingsView({
                 disabled={
                   starting ||
                   busy ||
+                  confirmNeeded ||
                   preflight.isPending ||
                   !current.trainable ||
                   checkWeights ||
@@ -549,11 +576,14 @@ function ModelChoice({
   entries,
   value,
   defaultModel,
+  measured = {},
   onChange,
 }: {
   entries: CatalogueModel[];
   value: string;
   defaultModel: string;
+  /** 이 서버에서 잰 처리 시간 (모델 종류별). 없는 종류는 카탈로그의 참고 값을 보인다 */
+  measured?: MeasuredTimes | undefined;
   onChange: (m: string) => void;
 }) {
   const basic = entries.filter((m) => !isExperimentalModel(m.model));
@@ -566,6 +596,7 @@ function ModelChoice({
   const unresolved = admin && entries.some(needsLicence);
   const card = (m: CatalogueModel) => {
     const weight = m.weightLicence;
+    const time = measured[m.model];
     const n = modelName(m.model, entries);
     // 이용 허락과 출처는 지원 문의용이라 말풍선으로만 둔다.
     const support = [
@@ -594,6 +625,13 @@ function ModelChoice({
           {isExperimentalModel(m.model) && <Pill tone="warn">{M.experimentalTag}</Pill>}
         </span>
         <span className="small">{M.modelUse(m.typicalUse)}</span>
+        <span className="small" data-testid="pretrained-file">
+          {m.weightLicence.status === 'unused'
+            ? RO.installed.file.unused
+            : m.pretrainedAvailable
+              ? RO.installed.file.yes
+              : RO.installed.file.no}
+        </span>
         {!m.trainable && (
           <span className="small warn-text">
             {m.engineAvailable
@@ -615,7 +653,16 @@ function ModelChoice({
           </span>
         )}
         <span className="small muted">
-          {m.measurement ? (
+          {time ? (
+            <>
+              {SF.measured(
+                time.medianMs,
+                m.measurement ? formatModelSize(m.measurement.sizeBytes) : null,
+              )}
+              <br />
+              {SF.measuredBasis(time)}
+            </>
+          ) : m.measurement ? (
             <>
               {TM.catalogue(m.measurement.msPerPhoto, formatModelSize(m.measurement.sizeBytes))}
               <br />
@@ -637,6 +684,9 @@ function ModelChoice({
       <legend className="flabel">{M.modelChoice}</legend>
       <div className="model-cards">{basic.map(card)}</div>
       {unresolved && <p className="small muted">{M.licenceNotice}</p>}
+      {entries.some((m) => measured[m.model]) && (
+        <p className="small muted measured-note">{SF.measuredLeftOut}</p>
+      )}
       {experimental.length > 0 && (
         <Fold
           summary={M.experimentalFold(experimental.length)}

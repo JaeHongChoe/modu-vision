@@ -34,7 +34,7 @@ describe('운영 모델 지정에서 고정한 사진의 결과', () => {
     expect(text).toContain('과검출 미측정');
     expect(text).not.toContain('과검출 0장');
     expect(text).toContain('판정 불가 11장');
-    expect(text).toContain('시험 검사 1장');
+    expect(text).toContain('비운영 검사 1장');
     expect(text).toContain('이 중 1장은 재검으로 보류');
     expect(
       operation.dialog.fieldResult({ ...full, goods: 0, overcalls: null, total: 11 }),
@@ -64,9 +64,9 @@ describe('검사 출처와 종류 이름', () => {
     expect(fieldVerdict('REVIEW', false)).toBe('재검');
     expect(fieldVerdict(null, false)).toBe('판정 없음');
   });
-  it('긴 파일 이름 앞에 시험 검사임을 표시합니다', () => {
+  it('긴 파일 이름 앞에 비운영 검사임을 표시합니다', () => {
     expect(field.send.option('사진.png', '불합격', true)).toBe(
-      '시험 검사 · 현장 판정 아님 · 사진.png · 불합격',
+      '비운영 검사 · 현장 판정 아님 · 사진.png · 불합격',
     );
     expect(field.send.option('사진.png', '분류 · NG', false)).toBe('사진.png · 분류 · NG');
   });

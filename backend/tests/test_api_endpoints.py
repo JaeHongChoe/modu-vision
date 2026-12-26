@@ -61,12 +61,14 @@ def trained_eval_job(tmp_path_factory, request):
     cls_data = data_dir / "classification"
 
     # Fast 1-epoch training (~5 seconds)
+    # The same network with random weights: the default would fetch the pretrained file from the
+    # model hub, and nothing these cases assert depends on what the backbone has learned before.
     trainer = UnifiedAutoMLTrainer(
         task="classification",
         dataset_path=cls_data,
         output_dir=out_dir,
         preset="fast",
-        config_overrides={"epochs": 1, "image_size": 64, "batch_size": 8},
+        config_overrides={"epochs": 1, "image_size": 64, "batch_size": 8, "pretrained": False},
     )
     res = trainer.train(job_id="job_eval_authentic")
 

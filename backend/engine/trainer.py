@@ -14,6 +14,7 @@ Orchestrates:
 from __future__ import annotations
 
 # train()은 태스크별 준비 → 학습·검증 → 체크포인트 저장을 조율하고, infer()는 저장된 계약으로 모델을 재구성한다.
+import io
 import json
 import logging
 import os
@@ -892,9 +893,12 @@ def infer(
     threshold, resolved_score_spec = resolve_inference_score(m_path, task.lower().strip(), threshold, score_spec)
     meta_path = m_path.parent / "model_meta.json"
     meta = {}
-    if meta_path.exists():
-        with open(meta_path, "r", encoding="utf-8") as f:
-            meta = json.load(f)
+    # The inspection hands over the bytes it read and hashed (model_files.Held), together with their settings.
+    from backend.engine import model_files
+    pinned = getattr(model_path, "data", None)
+    settings = model_files.stored(meta_path)
+    if settings is not None:
+        meta = json.loads(settings)
 
     # 1. Normalize image input to RGB numpy array
     if isinstance(image_input, (str, Path)):
@@ -917,14 +921,14 @@ def infer(
     sidecar_meta = dict(meta)
     orig_h, orig_w = img_np.shape[:2]
 
-    ckpt = torch.load(m_path, map_location=dev, weights_only=True)
+    ckpt = torch.load(io.BytesIO(pinned) if pinned is not None else m_path, map_location=dev, weights_only=True)
     state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
     ckpt_meta = {k: v for k, v in ckpt.items() if k != "model_state_dict"}
     meta = {**ckpt_meta, **meta}
 
     img_size = tuple(meta.get("image_size", [256, 256]))
     from backend.engine.input_preparation import saved_recipe, prepare_input, restore_mask
-    input_recipe = saved_recipe(sidecar_meta if meta_path.exists() else ckpt, ckpt, task.lower().strip())
+    input_recipe = saved_recipe(sidecar_meta if settings is not None else ckpt, ckpt, task.lower().strip())
     input_geometry = None
     if input_recipe:
         resized_img, _, input_geometry = prepare_input(img_np, input_recipe, task=task.lower().strip(), image_size=img_size)
@@ -1052,7 +1056,7 @@ def infer(
 
         predicted_probabilities = probs_spatial.gather(0, mask_dev.long().unsqueeze(0))[0]
         confidence = float(predicted_probabilities.mean().item())
-        import base64, io
+        import base64
         mask_candidates = []
         for class_id in np.unique(mask_orig):
             if class_id == 0:

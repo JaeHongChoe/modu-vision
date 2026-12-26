@@ -178,7 +178,7 @@ test.describe('라벨 초안', () => {
       page.getByText('초안 1개를 채택했습니다. 사진 확인은 따로 하십시오.').first(),
     ).toBeVisible();
     await expect(page.getByText('칠한 종류: 균열')).toBeVisible();
-    await expect(page.getByText('아직 확인하지 않음')).toBeVisible();
+    await expect(page.getByText('확인 전', { exact: true })).toBeVisible();
     await expect(page.locator('.draft-layer .draft-shape')).toHaveCount(0);
     await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
   });
@@ -260,6 +260,10 @@ test.describe('라벨 초안', () => {
     await drawer.locator('.draft-card-list input[type=checkbox]').first().uncheck();
     await expect(drawer.getByText(`선택한 초안 ${total - 1}개`, { exact: false })).toBeVisible();
     await drawer.getByRole('button', { name: '선택한 초안 채택' }).click();
+    const ask = page.getByRole('alertdialog', { name: `사진 11장의 초안 ${total - 1}개` });
+    // 묻는 동안에는 아무것도 저장하지 않았다: 목록이 그대로다
+    await expect(page.locator('.draft-card')).toHaveCount(11);
+    await ask.getByRole('button', { name: `초안 ${total - 1}개 채택` }).click();
     await expect(
       drawer.getByText(`초안 ${total - 1}개를 채택하고 0개를 제외했습니다.`),
     ).toBeVisible();

@@ -68,9 +68,14 @@ ANNOTATION = ("json_array(p.label, json_extract(p.body,'$.boxes'), json_extract(
 TAGS_OF = "(SELECT json_group_array(tag) FROM (SELECT tag FROM photo_tags t WHERE t.id=p.id ORDER BY t.folded))"
 
 
+SNAPSHOT_COLUMNS = (f"p.id, json_extract(p.body,'$.file'), p.label, p.split, p.digest, "
+                    f"{ANNOTATION}, {TAGS_OF}, i.lot, i.camera, i.taken")
+
+
 def ensure(db) -> None:
     """Create the tables if needed. Statement by statement: executescript would commit an open import transaction."""
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='snapshot_photos'").fetchone():
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='snapshot_photos' "
+                  "UNION ALL SELECT 1 FROM sqlite_temp_master WHERE name='snapshot_photos'").fetchone():
         return
     for statement in SCHEMA.split(";"):
         if statement.strip():
@@ -223,11 +228,23 @@ def label_state(task: Optional[str], state: str) -> str:
     raise ApiV2Error(422, "invalid_filter", "이 검사 유형에서 고를 수 없는 이름표 상태입니다.")
 
 
+ASSIGN_SCHEMA = """CREATE TABLE IF NOT EXISTS photo_assign(id TEXT PRIMARY KEY, person TEXT NOT NULL, at REAL,
+                                                        by TEXT);"""
+
+
 def ensure_work(db) -> None:
     """Assignment table (see photo_work); created here too so a filter on it works before the first assignment."""
-    db.execute("""CREATE TABLE IF NOT EXISTS photo_assign(id TEXT PRIMARY KEY, person TEXT NOT NULL, at REAL,
-                                                         by TEXT)""")
+    if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='photo_assign'").fetchone():
+        return
+    db.execute(ASSIGN_SCHEMA)
     db.execute("CREATE INDEX IF NOT EXISTS assign_person ON photo_assign(person, id)")
+
+
+# A photo whose label an import brought in as confirmed and that nobody has confirmed here since. ``reviewedBy`` names
+# the person who imported it, because the two-person check needs a first person; it is not their work.
+IMPORTED = "import:"  # no account name holds a colon
+VOUCHED = """(json_extract(p.body,'$.labelSource') IS NOT NULL AND json_extract(p.body,'$.reviewedBy') IS NOT NULL
+              AND json_extract(p.body,'$.reviewedAt') IS NULL)"""
 
 
 def where(db, f: PhotoFilter, task: Optional[str] = None) -> list[tuple[str, tuple]]:
@@ -239,7 +256,8 @@ def where(db, f: PhotoFilter, task: Optional[str] = None) -> list[tuple[str, tup
     if f.addedTo is not None:
         clauses.append(("p.added < ?", (f.addedTo,)))
     if f.reviewer:
-        clauses.append(("json_extract(p.body,'$.reviewedBy') = ?", (f.reviewer,)))
+        clauses.append((VOUCHED, ()) if f.reviewer == IMPORTED else
+                       (f"json_extract(p.body,'$.reviewedBy') = ? AND NOT ({VOUCHED})", (f.reviewer,)))
     if f.checker:
         clauses.append(("""p.id IN (SELECT json_extract(a.value,'$.photoId') FROM meta m,
                            json_each(m.body,'$.labelAgreements') a WHERE json_extract(a.value,'$.secondReviewer')=?)""",
@@ -327,6 +345,7 @@ def bin_clause(task: Optional[str], bin_key: Optional[str]) -> list[tuple[str, t
 
 class PhotoSearchBody(OrganizeModel):
     filter: PhotoFilter = Field(default_factory=PhotoFilter)
+    order: Literal["added", "name"] = "added"
     cursor: Optional[str] = Field(default=None, max_length=200)
     limit: int = Field(default=100, ge=0, le=500)
     withIds: bool = False
@@ -380,7 +399,7 @@ def readable(request) -> dict:
 @router.post("/photo-search", response_model=PhotoSearchPage, response_model_exclude_unset=True,
              openapi_extra=policy("read", PhotoSearchBody))
 def photo_search(project_id: str, request: Request, body: PhotoSearchBody):
-    """Photos that meet every condition, in catalogue order. `ids` lists all matches when asked for."""
+    """Photos that meet every condition. `ids` follows the same order as the page."""
     project = readable(request)
     task = project.get("task")
     if body.syntheticSources:
@@ -396,7 +415,8 @@ def photo_search(project_id: str, request: Request, body: PhotoSearchBody):
         if body.bins and task not in WHOLE_PHOTO:
             raise ApiV2Error(422, "invalid_request", "이름표 칸은 사진 분류에서만 고를 수 있습니다.")
         if body.withIds:
-            rows = db.execute(f"SELECT p.id,p.label FROM photos p{sql} ORDER BY p.added,p.id", args).fetchall()
+            order = "p.filename,p.id" if body.order == "name" else "p.added,p.id"
+            rows = db.execute(f"SELECT p.id,p.label FROM photos p{sql} ORDER BY {order}", args).fetchall()
             ids, labels = [r[0] for r in rows], [r[1] for r in rows]
             matched = len(rows)
             revision = selection_revision(sorted(ids))
@@ -422,7 +442,7 @@ def photo_search(project_id: str, request: Request, body: PhotoSearchBody):
     items, cursor = [], None
     if body.limit:
         page = photo_pages.page(project, body.cursor, body.limit, None, None, None, None,
-                                actor=getattr(request.state, "team_actor", None), where=clauses)
+                                actor=getattr(request.state, "team_actor", None), where=clauses, order=body.order)
         items, cursor = page["items"], page["nextCursor"]
     result = dict(total=total, matched=matched, ids=ids, labels=labels, items=items, nextCursor=cursor,
                   binCounts=counts)
@@ -519,7 +539,8 @@ def photo_facets(project_id: str, request: Request):
             label_states = dict(zip(states, row))
         added = db.execute("SELECT min(added), max(added) FROM photos").fetchone()
         reviewers = db.execute(f"""SELECT json_extract(p.body,'$.reviewedBy') r, count(*) c FROM photos p
-            WHERE r IS NOT NULL GROUP BY r ORDER BY c DESC, r LIMIT {FACET_LIMIT}""").fetchall()
+            WHERE r IS NOT NULL AND NOT ({VOUCHED}) GROUP BY r ORDER BY c DESC, r LIMIT {FACET_LIMIT}""").fetchall()
+        vouched = db.execute(f"SELECT count(*) FROM photos p WHERE {VOUCHED}").fetchone()[0]
         checkers = db.execute(f"""SELECT json_extract(a.value,'$.secondReviewer') r, count(DISTINCT p.id) c
             FROM meta m, json_each(m.body,'$.labelAgreements') a JOIN photos p ON p.id=json_extract(a.value,'$.photoId')
             WHERE r IS NOT NULL GROUP BY r ORDER BY c DESC, r LIMIT {FACET_LIMIT}""").fetchall()
@@ -541,7 +562,7 @@ def photo_facets(project_id: str, request: Request):
         snapshots=[dict(id=i, name=n, created=c) for i, n, c in snapshots],
         labelStates=label_states,
         added=dict(first=added[0], last=added[1]),
-        reviewers=people(reviewers),
+        reviewers=people(reviewers) + ([dict(value=IMPORTED, name="가져온 이름표", count=vouched)] if vouched else []),
         checkers=people(checkers),
         assignees=people(assignees),
         unassigned=total - assigned,
@@ -677,6 +698,8 @@ def apply_photo_info(project_id: str, request: Request, body: PhotoInfoChange):
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
         n = select(db, body.selection, project.get("task"))
+        from . import photo_approval
+        photo_approval.verify_selected(db, body)
         if not n:
             raise ApiV2Error(422, "no_photos", "조건에 맞는 사진이 없습니다.")
         for folded in removing:
@@ -927,8 +950,9 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
             raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.")
         if not db.execute("SELECT 1 FROM photos LIMIT 1").fetchone():
             raise ApiV2Error(422, "no_photos", "사진이 없어 스냅샷을 만들 수 없습니다.")
-        db.execute(f"""INSERT INTO snapshot_photos SELECT ?, p.id, json_extract(p.body,'$.file'), p.label, p.split,
-                       p.digest, {ANNOTATION}, {TAGS_OF}, i.lot, i.camera, i.taken
+        from . import photo_approval
+        photo_approval.verify(photo_approval.snapshot, db)
+        db.execute(f"""INSERT INTO snapshot_photos SELECT ?, {SNAPSHOT_COLUMNS}
                        FROM photos p LEFT JOIN photo_info i ON i.id=p.id""", (sid,))
         summary = summarize(db, project, sid)
         row = (sid, name, note, time.time(), actor_name(request), json.dumps(summary))
