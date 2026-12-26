@@ -20,9 +20,10 @@ const TITLES: Record<Task, string> = {
 };
 
 /** 앞의 bad장은 긁힘이 있고, 다음 doubt장은 긁힘이 보이지 않는데 불량으로 표시한다. 나머지는 양품이다. */
-const samples = (bad: number, doubt: number, good: number) =>
+const samples = (bad: number, doubt: number, good: number, vary = false) =>
   Array.from({ length: bad + doubt + good }, (_, i) => ({
-    ...detectionImage(i, i < bad),
+    // 같은 사진은 분할 때 묶인다. 배경도 조금씩 바꿔 양품과 표시만 있는 사진이 겹치지 않게 한다.
+    ...detectionImage(i, i < bad, vary ? i % 7 : 0),
     name: `plate-${String(i).padStart(2, '0')}.png`,
     marked: i < bad + doubt,
   }));
@@ -62,7 +63,7 @@ for (const task of ['detection', 'segmentation'] as const)
         300,
       );
       // 마스크는 검증에서 긁힘을 실제로 찾은 모델이 필요하다. 고칠 표시 16장은 두고 보이는 긁힘도 충분히 둔다.
-      const plates = task === 'segmentation' ? samples(24, 16, 16) : samples(8, 16, 8);
+      const plates = task === 'segmentation' ? samples(24, 16, 32, true) : samples(8, 16, 8);
       await importPhotos(
         page,
         id,
@@ -146,6 +147,11 @@ for (const task of ['detection', 'segmentation'] as const)
           .locator(task === 'detection' ? '.dm-tile' : '.wrong-group.missed .ph-zoom')
           .and(page.locator(pick))
           .first();
+        if (task === 'segmentation') {
+          await expect(page.locator('.wrong-group').first()).toBeVisible();
+          const groups = await page.locator('.wrong-group-head h3').allTextContents();
+          await expect(tile, groups.join(' · ')).toBeVisible();
+        }
         await tile.scrollIntoViewIfNeeded();
         photo = (await tile.getAttribute('data-photo'))!;
         await tile.click();
