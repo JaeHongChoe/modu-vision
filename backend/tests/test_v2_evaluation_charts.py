@@ -57,11 +57,19 @@ def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
     prediction_rows = [dict(photoId=PIDS[i], name=f"photo-{i}.png", truth=t, prediction=p, confidence=c)
                        for i, (t, p, c) in enumerate(CLASSIFICATION_ROWS)]
     with store.transaction(project) as state:
-        state["normal_label"] = "OK"
+        state.update(normal_label="OK", labels=["NG", "OK"])
         store.add_job(state, MODEL, "training", last_state="done", frozenSource=str(source),
                       photos={f"{truth}/photo-{i}.png": PIDS[i] for i, (truth, _, _) in enumerate(scores)},
                       evaluation=dict(split="test", predictionRows=prediction_rows,
                                       confusion=dict(labels=["NG", "OK"], cells=[[2, 1], [1, 3]])))
+
+
+def without_a_good_label(project):
+    """A project from before the good label was recorded: the names that the product knows as good count, and the server chooses the
+    pass line of a model without a record of its own. With a good label such a model passes nothing (R373)."""
+    with store.transaction(project) as state:
+        for key in ("normal_label", "explicit_roles", "variant"):
+            state.pop(key, None)
 
 
 def charts(api, project_id):
@@ -154,6 +162,7 @@ def test_classification_preview_matches_the_server_rule_at_every_threshold(seede
     app, api, project_of = seeded
     project_id = create(api, "분포", "classification")
     seed_classifier(project_of(project_id), {"classes": ["NG", "OK"]})
+    without_a_good_label(project_of(project_id))
     body = charts(api, project_id)
     no_server_paths(body, app)
     preview = body["preview"]
@@ -181,6 +190,25 @@ def test_classification_preview_matches_the_server_rule_at_every_threshold(seede
     assert body["photos"][PIDS[0]] == dict(
         name="photo-0.png", thumbnailUrl=f"/api/v2/projects/{project_id}/photos/{PIDS[0]}/thumbnail",
         previewUrl=f"/api/v2/projects/{project_id}/photos/{PIDS[0]}/preview")
+
+
+@pytest.mark.parametrize("moved", ["the list", "the list and the folder"])
+def test_the_preview_keeps_its_photos_after_a_move_of_the_server(seeded, moved):
+    """The lists name the place of another server; behind the data folder the path is the same (``training_files``)."""
+    _, api, project_of = seeded
+    project_id = create(api, "옮긴 서버", "classification")
+    project = project_of(project_id)
+    seed_classifier(project, {"classes": ["NG", "OK"]})
+    before = charts(api, project_id)["preview"]["photos"]
+    assert [row["photoId"] for row in before] == PIDS[:7]
+    here, there = str(store.v2_dir(project)), "/srv/earlier/projects/part/v2"
+    file = Path(project["models_dir"]) / MODEL / "getitune-input.json"
+    file.write_text(file.read_text().replace(json.dumps(here)[1:-1], there))
+    assert there in file.read_text()
+    if moved == "the list and the folder":
+        with store.edit_job(project, MODEL) as entry:
+            entry["frozenSource"] = entry["frozenSource"].replace(here, there)
+    assert charts(api, project_id)["preview"]["photos"] == before
 
 
 @pytest.mark.parametrize("problem", ["selection", "missing", "duplicate", "invalid", "partial", "matrix"])
@@ -510,6 +538,7 @@ def test_web_fixture_is_the_servers_answer(seeded):
         project_id = create(api, name, task)
         seed(project_of(project_id))
         if name == "classificationProject":
+            without_a_good_label(project_of(project_id))
             etag = api.get(f"/api/v2/projects/{project_id}").headers["etag"]
             assert api.patch(f"/api/v2/projects/{project_id}", json={"reviewThreshold": .77},
                              headers={"If-Match": etag}).status_code == 200

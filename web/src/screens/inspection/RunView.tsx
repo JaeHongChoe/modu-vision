@@ -9,6 +9,7 @@ import { permission } from '../../messages.access';
 import { usePersonName } from '../TeamSession';
 import { DeletedRun, RunLifecycle } from './RunLifecycle';
 import { WatchPanel } from './WatchPanel';
+import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
@@ -19,22 +20,26 @@ import {
   ApiError,
   refreshInspectionPolicy,
   useCancelInspection,
+  useApi,
   useCopyInspection,
   useInspectionRecord,
   useInspectionFolders,
   useInspectionUrls,
   useModels,
   useTrainingCatalogue,
+  type DownloadedFile,
   type InspectionRow,
   type InspectionRun,
   type Project,
   useCanAdminister,
 } from '../../api';
+import { useFileDownload } from '../../api/fileDownload';
 import { isActiveRun, isInterruptedWatch, isOpenRun } from '../../api/inspection';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { thresholdFormatter } from '../../domain/anomaly';
 import { ConfirmDialog } from '../../components/Dialogs';
+import { DownloadRefusal } from '../../components/FileDownload';
 import { PageHeading } from '../../components/PageHeading';
 import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
@@ -87,6 +92,7 @@ import { inspection as M, training as T } from '../../messages';
 import { exportFileName } from '../../domain/download';
 import { usePageTitle } from '../../usePageTitle';
 import { ReviewClaim } from './ReviewClaim';
+import { UnjudgedPhotos } from './UnjudgedPhotos';
 import { RowReason, RowThumb } from './RowParts';
 import { CarryMarker } from './CarryPanel';
 import { carry as C, line as L } from '../../messages.line';
@@ -192,6 +198,11 @@ function Run({
   const pendingStart = open > 0;
   const first = list.firstPending;
   const startWait = useStartWait(run, list);
+  // 지켜보는 동안 다른 사람이 마지막 재검을 확정해도 ‘일시 정지’가 누르려던 ‘확인 시작’의 자리로 올라오지 않는다.
+  const [startSeen, setStartSeen] = useState(false);
+  const seen = !!run.watch && active && review === null && (startSeen || pendingStart);
+  if (seen !== startSeen) setStartSeen(seen);
+  const startKept = seen && !pendingStart;
   useReviewEntry(list.rows, entryReady(read, startWait, list) ? first : undefined, setReview);
   const openRow = useReviewReturn(review, setReview);
   const [page, setPage] = useState(0);
@@ -300,13 +311,8 @@ function Run({
             {run.mode === 'sorting' ? SR.failedSorting : lead}
           </p>
         ) : (
-          <p className={watchedHere ? 'lead run-lead-kept' : 'lead'} role="status">
+          <p className={watchedHere || run.watch ? 'lead run-lead-kept' : 'lead'} role="status">
             {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
-          </p>
-        )}
-        {run.watch && !active && (
-          <p className="small" role="note">
-            {SR.watchStopped(markerWait(run))}
           </p>
         )}
         {run.trial && (
@@ -316,78 +322,6 @@ function Run({
           </p>
         )}
       </div>
-
-      {replaced && replaced.count > 0 && (
-        <section className="stack-sm replaced-photos" aria-label={L.live.replacedLabel}>
-          <WarningBox
-            tone="warn"
-            title={L.live.replaced(replaced.count)}
-            body={L.live.replacedNote}
-          />
-          <div className="small">
-            <b>{L.live.replacedNames(replaced.recent.length)}</b>
-            <ul className="keylist">
-              {replaced.recent.map((photo, i) => (
-                <li key={i} dir="auto">
-                  {L.live.replacedLine(
-                    photo.name,
-                    formatStampSeconds(photo.receivedAt),
-                    formatStampSeconds(photo.replacedAt),
-                    photo.removed,
-                    photo.cause ? (L.live.replacedCause[photo.cause] ?? null) : null,
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      )}
-      {run.watch && frames && frames.skipped > 0 && (
-        <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
-          <WarningBox
-            tone="warn"
-            title={L.live.skipped(frames.skipped)}
-            body={
-              frames.consecutive >= 3
-                ? overview.alerts.frozen(frames.consecutive)
-                : L.live.skippedNote
-            }
-          >
-            <Link
-              to={
-                operatePath(project.id, 'records') +
-                '?verdict=' +
-                encodeURIComponent(L.live.skippedVerdict)
-              }
-            >
-              {L.live.skipRecords}
-            </Link>
-          </WarningBox>
-          <div className="small">
-            <b>{L.live.skippedNames(frames.recentNames.length)}</b>
-            <ul className="keylist">
-              {frames.recentNames.map((name, i) => (
-                <li key={i} dir="auto">
-                  {name}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      )}
-      {run.watch &&
-        active &&
-        (manage ? (
-          <WatchPanel projectId={project.id} run={run} />
-        ) : (
-          <p className="small muted">{permission.manage}</p>
-        ))}
-      {/* 처리 속도·남은 시간은 서버가 잰다 (backend/api/v2/progress_estimate.py) */}
-      {run.watch && headline === 'watching' && run.pace && (
-        <p className="small muted" data-testid="inspection-pace">
-          {paceLine(run.pace, markerWait(run))}
-        </p>
-      )}
 
       {!run.watch && (active || run.processed < run.total || finishedHere) && (
         <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
@@ -414,21 +348,13 @@ function Run({
               {paceLine(run.pace)}
             </p>
           )}
-          {watchedHere && active && !receiving && !run.pace && (
+          {watchedHere && !receiving && (active ? !run.pace : unprocessed > 0) && (
             <p className="small" aria-hidden="true">
               &nbsp;
             </p>
           )}
           {finishedHere && run.processed >= run.total && (
             <p className="small muted">{progressCard.finished}</p>
-          )}
-          {unprocessed > 0 && (
-            <div className="row between">
-              <p className="small">{M.unprocessedNext}</p>
-              <Button size="sm" onClick={onBack}>
-                {M.nextInspection}
-              </Button>
-            </div>
           )}
           {cancel.isError && (
             <p role="alert">
@@ -480,6 +406,110 @@ function Run({
               message={storageWarning(list.pendingError) ?? M.listFailed}
               onRetry={() => void list.retryPending()}
             />
+          )}
+          {startKept && (
+            <div className="start-kept" aria-hidden="true">
+              <StartBlock
+                sorting={run.mode === 'sorting'}
+                count={0}
+                total={0}
+                allClaimed={false}
+                hasProcessingFailure={list.hasProcessingFailure}
+                disabled
+                loading={false}
+                onStart={() => {}}
+              />
+            </div>
+          )}
+          {!run.watch && unprocessed > 0 && (
+            <>
+              <div className="row between">
+                <p className="small">{M.unprocessedNext}</p>
+                <Button size="sm" onClick={onBack}>
+                  {M.nextInspection}
+                </Button>
+              </div>
+              <p className="small muted">{SR.unjudgedAgain}</p>
+            </>
+          )}
+          {unprocessed > 0 && <UnjudgedPhotos projectId={project.id} runId={run.id} />}
+          {run.watch?.copyTo && <CopyFolderHold projectId={project.id} folder={run.watch.copyTo} />}
+          {/* 감시의 상태와 정지 단추는 ‘확인 시작’ 아래에 선다. 멈추면 이 카드가 없어져도 위의 단추는 움직이지 않는다. */}
+          {run.watch &&
+            active &&
+            (manage ? (
+              <WatchPanel projectId={project.id} run={run} />
+            ) : (
+              <p className="small muted">{permission.manage}</p>
+            ))}
+          {/* 처리 속도·남은 시간은 서버가 잰다 (backend/api/v2/progress_estimate.py) */}
+          {run.watch && headline === 'watching' && run.pace && (
+            <p className="small muted" data-testid="inspection-pace">
+              {paceLine(run.pace, markerWait(run))}
+            </p>
+          )}
+          {run.watch && !active && (
+            <p className="small" role="note">
+              {SR.watchStopped(markerWait(run))}
+            </p>
+          )}
+          {replaced && replaced.count > 0 && (
+            <section className="stack-sm replaced-photos" aria-label={L.live.replacedLabel}>
+              <WarningBox
+                tone="warn"
+                title={L.live.replaced(replaced.count)}
+                body={L.live.replacedNote}
+              />
+              <div className="small">
+                <b>{L.live.replacedNames(replaced.recent.length)}</b>
+                <ul className="keylist">
+                  {replaced.recent.map((photo, i) => (
+                    <li key={i} dir="auto">
+                      {L.live.replacedLine(
+                        photo.name,
+                        formatStampSeconds(photo.receivedAt),
+                        formatStampSeconds(photo.replacedAt),
+                        photo.removed,
+                        photo.cause ? (L.live.replacedCause[photo.cause] ?? null) : null,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          )}
+          {run.watch && frames && frames.skipped > 0 && (
+            <section className="stack-sm skipped-frames" aria-label={L.live.duplicateLabel}>
+              <WarningBox
+                tone="warn"
+                title={L.live.skipped(frames.skipped)}
+                body={
+                  frames.consecutive >= 3
+                    ? overview.alerts.frozen(frames.consecutive)
+                    : L.live.skippedNote
+                }
+              >
+                <Link
+                  to={
+                    operatePath(project.id, 'records') +
+                    '?verdict=' +
+                    encodeURIComponent(L.live.skippedVerdict)
+                  }
+                >
+                  {L.live.skipRecords}
+                </Link>
+              </WarningBox>
+              <div className="small">
+                <b>{L.live.skippedNames(frames.recentNames.length)}</b>
+                <ul className="keylist">
+                  {frames.recentNames.map((name, i) => (
+                    <li key={i} dir="auto">
+                      {name}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
           )}
           <SecondCheckNotice projectId={project.id} run={run} />
           {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
@@ -1146,6 +1176,10 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
     run.id,
     `${run.processed}:${run.reviewCount}:${run.state}`,
   );
+  const api = useApi();
+  const csv = useFileDownload<void, DownloadedFile>(() =>
+    api.downloadInspectionCsv(project.id, run.id),
+  );
   const active = isOpenRun(run);
   const empty = !active && run.processed === 0;
   const csvName = useMemo(
@@ -1169,13 +1203,23 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
           />
         )}
         <div className="row">
-          <a className="btn" href={urls.csv} download={csvName}>
-            {M.csv}
+          <a
+            className="btn"
+            href={urls.csv}
+            download={csvName}
+            aria-busy={csv.isPending}
+            onClick={(event) => {
+              event.preventDefault();
+              if (!csv.isPending) csv.mutate();
+            }}
+          >
+            {csv.isPending ? M.csvReceiving : M.csv}
           </a>
           <span className="small muted">
             {active ? M.csvActive : empty ? M.csvEmpty : M.csvNote}
           </span>
         </div>
+        <DownloadRefusal error={csv.error} fallback={M.csvFailed} />
         <hr className="rule" />
         <h3>{M.copyTitle}</h3>
         {empty ? <p role="status">{M.copyEmpty}</p> : <CopyResult project={project} run={run} />}

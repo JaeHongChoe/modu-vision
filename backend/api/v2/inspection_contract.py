@@ -40,6 +40,8 @@ class LastSettlement(BaseModel):
     at: str | None
     # Somebody gave another opinion than the settled one, or disputed again, after it.
     disputedSince: bool
+    # Of an inspected photo: the person asking settled it, and nobody has said anything since. They can take it back.
+    canUndo: bool = False
 
 
 class SettlementState(BaseModel):
@@ -48,6 +50,7 @@ class SettlementState(BaseModel):
     a manager is asked now (never again for what ``last`` answered)."""
     canSettle: bool
     toSettle: bool
+    rejects: int = 0   # how many people's opinion on the item is a reject now
     last: LastSettlement | None = None
 
 
@@ -57,6 +60,12 @@ class PreviousDecision(BaseModel):
     sourcePhotoId: int | None = None
     sourceSorting: bool | None = None
     decision: str | None
+
+
+class PartStatement(BaseModel):
+    by: str | None = None
+    at: str | None = None
+    note: str
 
 
 class AppliedInspectionRegion(BaseModel):
@@ -89,8 +98,13 @@ class InspectionPhoto(BaseModel):
     # Why an inherited decision was taken back: its original changed, or people decided the photo differently.
     returnedFor: Literal["source_decision_changed", "conflicting_decisions", "source_decision_waiting", "carried_pass_ended",
                          "decision_undone", "legacy_history", "record_behind", "settlement_open",
-                         "region_defect", "deleted_inspection_reject"] | None = None
+                         "region_defect", "deleted_inspection_reject", "record_unmatched"] | None = None
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # Whether the first person's name and opinion were displayed to the account until its second opinion was stored:
+    # hidden (not displayed), readable (displayed, or not known), unknown (not recorded).
+    secondOpinionBasis: Literal["hidden", "readable", "unknown"] | None = None
+    # The asking person's own agreement, as the second person, is one the decision rests on. Nobody else is told whose it is.
+    secondOpinionOwn: bool = False
     # A manager settled the photo as a pass, and it waits for one more person's good, which the person asking may give. Or
     # the record of a person's pass cannot be matched (``record_unmatched``), and anybody who may decide photos decides anew.
     settledPassAsks: bool = False
@@ -102,6 +116,14 @@ class InspectionPhoto(BaseModel):
     # ``disagreement`` is recorded for someone else's decision (it is not taken back, and the photo waits
     # for a person). None when no decision a person can act on stands.
     undoRecords: Literal["undo", "disagreement"] | None = None
+    # Nobody can read an action in the history of this photo: only a reject is stored on it, and that one stays. A pass, an
+    # undo, a settlement, an answer to a region and an agreement with a pass are refused (``record_unmatched``).
+    rejectOnly: bool = False
+    # Somebody rejected this photo before, or people disagreed on it or a manager settled that, also when it was taken
+    # back since. Never who nor how many. Whoever would pass it is asked once more.
+    rejectedBefore: bool = False
+    # What the person asking said about this photo themselves, while it waits for a person. Never anybody else's word.
+    ownEarlierVerdict: Literal["OK", "NG"] | None = None
     # A disagreement the photo waits on (``verdicts`` rule 2): the decision that keeps its weight and the
     # other person's opinion (None when that was an undo or a second person's check). A manager settles it.
     disputedDecision: str | None = None
@@ -133,6 +155,8 @@ class InspectionPhoto(BaseModel):
     """The model called this photo good and never derives a pass cutoff: why."""
     processingError: str | None = None
     closureReason: str | None = None
+    # A pass given without the photo: who stated that the part itself was checked, and how.
+    partCheck: PartStatement | None = None
     # A record without a picture that a person closed: what happened to the part. Never a verdict.
     handled: HandledRecord | None = None
     boxes: list[dict] | None = None
@@ -146,6 +170,17 @@ class InspectionPage(BaseModel):
     # 두 사람 확인 대기는 앞선 사진이 빠질 수 있어 매 쪽, 판정별 목록은 첫 쪽에만 제공한다.
     total: int | None = None
     pendingBefore: int | None = None
+
+
+class UnjudgedPhoto(BaseModel):
+    id: int
+    name: str
+
+
+class UnjudgedPhotos(BaseModel):
+    items: list[UnjudgedPhoto]
+    nextCursor: int | None
+    total: int | None = None   # the first page only
 
 
 class InspectionModelSwitch(BaseModel):
@@ -246,6 +281,9 @@ class InspectionFolders(BaseModel):
     inputs: list[InspectionInput] = Field(default_factory=list)
     output: list[str]
     outputNames: dict[str, str] = Field(default_factory=dict)
+    outputHolds: dict[str, Literal["no_answer", "unconfirmed", "missing", "other"]] = Field(
+        default_factory=dict, description="Output folders into which nothing new is put now, and why. Left out while every "
+                                          "one takes copies.")
 
 
 class InspectionCopy(BaseModel):

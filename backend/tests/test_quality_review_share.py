@@ -82,15 +82,16 @@ def test_new_anomaly_evidence_gate_uses_independent_parts_and_keeps_good_only_mo
     assert anomaly.decision(.01,anomaly.assessment(val+held[:8], {}, "m", .1))=="OK"
 
 
-def test_crossfit_cutoff_respects_target_and_independent_training_groups():
+def test_crossfit_cutoff_admits_no_training_defect():
     from backend.engine.pass_cutoff import training_cutoff
     scores = [.91]*100 + [1.]*8 + [.9927]*568
     normal = [True]*100+[False]*576
     result = training_cutoff(scores, normal, range(len(scores)), .1, .05)
-    assert result["cutoff"] == .9928 and result["allowedTrainingMisses"] == 8
+    assert result["cutoff"] is None and result["allowedTrainingMisses"] == 0   # eight defects score at the top
+    below = training_cutoff([min(s, .9999) for s in scores], normal, range(len(scores)), .1, .05)
+    assert below["cutoff"] == 1. and below["trainingDefectGroups"] == 576
     small = training_cutoff(scores, normal, list(range(100)) + [100]*576, .1, .05)
-    assert small["cutoffMethod"]=="zero_observed" and small["cutoff"] is None
-    assert training_cutoff(scores, normal, range(len(scores)), .1, .001)["cutoff"] is None
+    assert small["cutoffMethod"]=="above_every_training_defect" and small["cutoff"] is None
 
 
 def test_live_operating_evidence_is_scoped_to_requested_model(monkeypatch, tmp_path):

@@ -241,7 +241,8 @@ def _create_status_view(db):
                   CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
              FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
                      (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
-                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
+                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable',
+                     'model_not_ready')) AS errored
                      FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")
 
 

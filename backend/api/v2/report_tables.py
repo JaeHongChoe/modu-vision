@@ -304,6 +304,10 @@ def model_rows(request, project, model_id):
             if recipe.get("mode") == "sorting":
                 # With no good class the inspection worker tests the project cutoff, even for a trial run.
                 policy = dict(mode="sorting", reviewThreshold=store.review_threshold(recipe["policyState"]))
+            elif project["task"] == "classification" and inspection.lacks_one_good_class(
+                    project, recipe["policyState"], model_id=model_id):
+                # At every door each photo of such a model goes to a person, its rejects too.
+                policy.update(automaticPassSuspended=True, fieldReason="normal_label_changed", everyPhotoAsked=True)
         else:
             policy = inspection.run_policy(project, model_id, state) or {}
     if result.get("family") == "patch":
@@ -367,6 +371,10 @@ def model_rows(request, project, model_id):
     if replay and entry.get("manifestDigest") and policy.get("reviewThreshold") is None:
         rows = [dict(row, verdict=None) for row in rows]
         policy_known = False
+    if policy.get("everyPhotoAsked"):
+        # Which of them the model misses is not measured: nobody can tell which of its answers mean good.
+        rows = [dict(row, verdict="REVIEW", verdictAtThreshold=None, defective=None, reason="normal_label_changed") for row in rows]
+        policy_known = bool(rows)
     return result, state, entry, policy, rows, policy_known
 
 
@@ -563,29 +571,39 @@ def table_exists(db, name):
 
 
 def inspection_checks(current, jid, histories, human, person, timestamp):
-    table = Table("두 사람 확인 이력", ("사진 번호", "판정 차수", "첫 판정", "첫 확인자", "두 번째 확인자", "확인 결과", "확인 시각"))
+    table = Table("두 사람 확인 이력", ("사진 번호", "판정 차수", "첫 판정", "첫 확인자", "두 번째 확인자", "확인 결과", "확인 시각",
+                                      "첫 확인자의 이름과 의견 표시 여부"))
     results = current.get("reviewResults", {})
     if not isinstance(results, dict):
         return table, "두 사람 확인 기록을 읽을 수 없습니다."
     prefix = f"second/inspection/{jid}-"
-    total = review_claims.inspection_check_version(current, jid)
+    total = sum(key.startswith(prefix) for key in results)
     if not total:
         return table, None
     # The sample rate may have changed. Match the stored check without resampling or
     # transferring an earlier opinion to a later correction of the same photo.
-    agreed = 0
+    agreed = withdrawn = 0
     for pid, revisions in histories.items():
         for row in revisions:
             key = f"{prefix}{pid}/{row['revision']}"
+            for given in review_claims.undone_answers(current, key):
+                if review_claims.second_check_matches(given, key, jid, row):
+                    withdrawn += 1   # its author took it back: listed, and no agreement in any number
+                    table.rows.append([pid, row["revision"], human(pid, row["decision"]), person(row["actor"]),
+                                       person(given["who"]), f"동의 후 되돌림({timestamp(given['undone']['at'])})",
+                                       timestamp(given["at"]), review_claims.BASIS_LABELS[review_claims.basis_of(given)]])
             check = results.get(key)
             if not review_claims.second_check_matches(check, key, jid, row):
                 continue
             agree = check["action"] == "agree"
             agreed += agree
             table.rows.append([pid, row["revision"], human(pid, row["decision"]), person(row["actor"]),
-                               person(check["who"]), "동의" if agree else "다른 의견", timestamp(check["at"])])
+                               person(check["who"]), "동의" if agree else "다른 의견", timestamp(check["at"]),
+                               review_claims.BASIS_LABELS[review_claims.basis_of(check)]])
     linked = len(table.rows)
-    summary = f"동의 {agreed:,}건 · 다른 의견 {linked - agreed:,}건" if linked else "판정과 대조한 기록 없음"
+    summary = f"동의 {agreed:,}건 · 다른 의견 {linked - agreed - withdrawn:,}건" if linked else "판정과 대조한 기록 없음"
+    if withdrawn:
+        summary += f" · 동의 후 되돌림 {withdrawn:,}건"
     if total > linked:
         summary += f" · 대조 불가 {total - linked:,}건"
     return table, summary
@@ -771,11 +789,12 @@ def make_inspection(request, project, root, generated, job_id=None):
             reviewers.update(row[4] for row in checks.rows)
             moments.extend(row[6] for row in checks.rows)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
-        unconfirmed, stopped, heading = set(), {}, pass_stops.HEADING
+        unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
         if not sorting:
             # A new report says the verdicts of now. Why a pass is none any more is named beside it.
             with decision_records.connection(store.v2_dir(project)) as ledger:
-                unconfirmed, stopped, heading = _standing(project, db, spec, jid, current, ledger)
+                unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
+                heading = stops.heading
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         for raw in db.execute("select * from photos order by id"):
             pid = raw["id"]
@@ -899,7 +918,7 @@ def make_inspection(request, project, root, generated, job_id=None):
         tables.cover.facts.append(["두 사람 확인 이력", check_summary])
     if region_note:
         tables.cover.facts.append(["현재 검사 영역", region_note])
-    tables.written_from = None if sorting else standing, settings
+    tables.written_from = None if sorting else standing, settings, stops
     return tables
 
 
@@ -910,7 +929,7 @@ def _settings(state):
 
 def _standing(project, db, spec, jid, state, ledger):
     """What the project and its ledger say about this inspection's passes: the photos that wait for a second person, why
-    each other pass is none now, and the heading of that column."""
+    each other pass is none now, and who was asked (``pass_stops.Stops``)."""
     unconfirmed = review_claims.unconfirmed_passes(db, state, jid)
     facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
              if table_exists(db, "evidence") else inspection.NO_FACTS)
@@ -920,7 +939,7 @@ def _standing(project, db, spec, jid, state, ledger):
              if outcome == "pending"}
     stopped = inspection.handout_stops(
         db, stops, spec, jid, db.execute(f"select p.*, {facts} where p.result is not null"), asked)
-    return unconfirmed - set(stopped), stopped, stops.heading
+    return unconfirmed - set(stopped), stopped, stops
 
 
 @contextmanager
@@ -929,8 +948,9 @@ def issuing(project, root):
     was written? Then ``publish()`` runs before anything can change (True). Otherwise nothing is published (False) and
     the report has to be written again. A report that was issued stays as it is (``reports.issued``).
 
-    Compared: the inspection (any commit), the project's settings, and the ledger. The ledger gets a record with every
-    line answer, so a commit there is no difference by itself: what it says about this inspection's passes is."""
+    Compared: the inspection (any commit), the project's settings, the ledger, and what was asked once for all passes,
+    the files of the model among it (``Stops.asked_again``). The ledger gets a record with every line answer, so a
+    commit there is no difference by itself: what it says about this inspection's passes is."""
     inspection.inspection_counts.ensure(root)
     with inspection.connection(root) as db, decision_records.connection(store.v2_dir(project)) as ledger:
         def versions():
@@ -940,7 +960,7 @@ def issuing(project, root):
         read = versions()
 
         def issue(tables, publish):
-            standing, settings = tables.written_from
+            standing, settings, stops = tables.written_from
             with store.project_lock(project):
                 db.execute("begin immediate")
                 try:
@@ -949,10 +969,12 @@ def issuing(project, root):
                         now, state = versions(), store.metadata(project)[0]
                         if now[0] != read[0] or _settings(state) != settings:
                             return False
+                        if stops is not None and not stops.asked_again(state, ledger):
+                            return False
                         if now[1] != read[1] and standing is not None:
                             spec = stored_values.run_spec(db)
-                            unconfirmed, stopped, heading = _standing(project, db, spec, root.name, state, ledger)
-                            if (set(unconfirmed), stopped, heading) != standing:
+                            unconfirmed, stopped, asked = _standing(project, db, spec, root.name, state, ledger)
+                            if (set(unconfirmed), stopped, asked.heading) != standing:
                                 return False
                         publish()
                         return True

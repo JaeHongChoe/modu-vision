@@ -32,13 +32,28 @@ export interface ReviewEntry {
 /** 서버 요약의 다음 할 일 (이어하기 줄의 문장과 여는 곳) */
 export type NextAction = HomeProject['nextAction'];
 
+/**
+ * 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). null은 평가 중이라 아직 모르는 상태다.
+ * 근거가 없는 프로젝트와 이전 서버의 프로젝트는 없다.
+ */
+export type PassHolds = ReadonlyMap<string, boolean | null>;
+
+/** 한 프로젝트의 보류 여부. 모르는 상태(null)를 보류가 아닌 것으로 바꾸지 않는다. */
+export const passHold = (held: PassHolds, projectId: string): boolean | null =>
+  held.has(projectId) ? held.get(projectId)! : false;
+
 export interface HomeState {
   entries: ReviewEntry[];
   /** 프로젝트별 다음 할 일. 서버 요약이 있을 때만 있다 */
   next: Map<string, { action: NextAction; latestRunId: string | null; trial?: boolean }>;
-  /** 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). 근거가 없는 프로젝트·이전 서버는 없다 */
-  held: Map<string, boolean>;
+  held: PassHolds;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
+  /** 판정별 복사 폴더가 확인되지 않아 사본이 기다리는 프로젝트 (담당자와 관리자에게만) */
+  copyHolds: {
+    projectId: string;
+    name: string;
+    reason: NonNullable<HomeProject['copyFolderHold']>;
+  }[];
   passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
   passReasons: Map<string, string>;
   /** 프로젝트별 마지막 현장 알림 (요약의 latestFieldNotice)과 그 프로젝트를 관리하는가 */
@@ -168,8 +183,9 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const next: HomeState['next'] = new Map();
   const passAuthority: HomeState['passAuthority'] = new Map();
   const passReasons: HomeState['passReasons'] = new Map();
-  const held: HomeState['held'] = new Map();
+  const held = new Map<string, boolean | null>();
   const rejectStops: HomeState['rejectStops'] = [];
+  const copyHolds: HomeState['copyHolds'] = [];
   const notices: HomeState['notices'] = [];
   if (!fallback) {
     // 다른 사람이 판정을 마쳤을 수 있습니다. 오늘로 돌아온 뒤 받은 요약만 작업 단추로 씁니다.
@@ -193,9 +209,16 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
         .join(' · ');
       if (passBasis) passReasons.set(item.projectId, passBasis);
       if (item.passAuthority) passAuthority.set(item.projectId, item.passAuthority);
-      if (typeof item.automaticPassHeld === 'boolean')
+      if (item.automaticPassUnknown) held.set(item.projectId, null);
+      else if (typeof item.automaticPassHeld === 'boolean')
         held.set(item.projectId, item.automaticPassHeld);
       if (item.automaticRejectHeld) rejectStops.push(item);
+      if (item.copyFolderHold)
+        copyHolds.push({
+          projectId: item.projectId,
+          name: item.name,
+          reason: item.copyFolderHold,
+        });
       const notice = fieldNotice(item.latestFieldNotice);
       if (notice)
         notices.push({
@@ -223,6 +246,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       next,
       held,
       rejectStops,
+      copyHolds,
       passAuthority,
       passReasons,
       notices,
@@ -257,6 +281,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     next,
     held,
     rejectStops,
+    copyHolds,
     passAuthority,
     passReasons,
     notices,

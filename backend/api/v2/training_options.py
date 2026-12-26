@@ -147,6 +147,11 @@ def dense_epochs(photos, device):
     return max(10, min(50, ceil(budget / steps)))
 
 
+def _there(path):
+    """An empty file is what a broken copy leaves: no start may be planned on it."""
+    return path.is_file() and path.stat().st_size > 0
+
+
 def available(model):
     data = Path(
         os.getenv("VISION_AI_STUDIO_USER_DATA_DIR") or Path.home() / ".modu_vision"
@@ -162,27 +167,23 @@ def available(model):
         )
     for backbone, filename, _ in BACKBONES.values():
         if model == backbone and os.getenv("MODU_ANOMALY_WEIGHTS"):
-            return Path(os.environ["MODU_ANOMALY_WEIGHTS"]).with_name(filename).is_file()
+            return _there(Path(os.environ["MODU_ANOMALY_WEIGHTS"]).with_name(filename))
     if model == "wide_resnet50_2.racm_in1k":
         configured = os.getenv("MODU_ANOMALY_WEIGHTS")
-        return bool(configured and Path(configured).with_name("wide_resnet50_2.racm_in1k.safetensors").is_file())
+        return bool(configured and _there(Path(configured).with_name("wide_resnet50_2.racm_in1k.safetensors")))
     if model in ANOMALY_RECIPES:
         configured = os.getenv("MODU_ANOMALY_WEIGHTS")
-        return bool(configured and Path(configured).with_name(ANOMALY_RECIPES[model].filename).is_file())
+        return bool(configured and _there(Path(configured).with_name(ANOMALY_RECIPES[model].filename)))
     if model in ("yolox_tiny", "segnext_t"):
         from backend.engine.training_recipes import weight_state
         return weight_state(model, cache) == "verified"
     if model in CACHE_FILES:
-        return (cache / CACHE_FILES[model]).is_file()
+        return _there(cache / CACHE_FILES[model])
     if model in MODELS["anomaly"]:
         configured = os.getenv("MODU_ANOMALY_WEIGHTS")
         if configured:
             path = Path(configured)
-            return (
-                path
-                if model.startswith("resnet18")
-                else path.with_name("resnet34.a1.safetensors")
-            ).is_file()
+            return _there(path if model.startswith("resnet18") else path.with_name("resnet34.a1.safetensors"))
     return False
 
 
@@ -190,6 +191,13 @@ def starts_from_file(model):
     """Whether a training of this model starts from its own pretrained file. The file has to be there: the setting of
     the server can only switch the files of these models off (0), and no training fetches one."""
     return available(model) and (model not in CACHE_FILES or os.getenv("MODU_GETITUNE_PRETRAINED") != "0")
+
+
+def default_network():
+    """The EfficientNet model of a training that names none, the one button among them. No choice of the server starts
+    from nothing while a model with its file can be trained (R357), so 정밀형 is taken where only its file is there (R384)."""
+    models = MODELS["classification"]
+    return next((model for model in models if starts_from_file(model)), models[0])
 
 
 @router.get("/projects/{project_id}/training/catalogue", responses=output.json_response(output.CatalogueResponse),
@@ -344,7 +352,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         if model in PATCH_MODELS or task == "segmentation":
             entry["synthesis"] = Synthesis.model_json_schema()
         entry["defaults"] = values
-    default = MODELS[task][0]
+    default = default_network() if task == "classification" else MODELS[task][0]
     if anomaly:
         wide = "wide_resnet50_2.racm_in1k"
         device = defaults.get("getitune_device", "cpu")
@@ -370,7 +378,8 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         if defaults.get("frozen_backbone"):
             default = "frozen_resnet18"
         elif not installed:
-            entries[0]["typicalUse"] += " · 이 서버에는 빠른 분류가 설치되지 않아 이 모델을 기본으로 사용합니다."
+            taken = next(entry for entry in entries if entry["model"] == default)
+            taken["typicalUse"] += " · 이 서버에는 빠른 분류가 설치되지 않아 이 모델을 기본으로 사용합니다."
         entries.append(dict(model="frozen_resnet18", displayName=DISPLAY_NAMES["frozen_resnet18"],
                             typicalUse=("이름표가 2개 이상일 때 기본으로 사용합니다. "
                                         "미리 학습한 특징은 그대로 두고 이름표를 구분하는 마지막 단계만 학습합니다. "
@@ -464,7 +473,7 @@ def _validate_model_name(task, model):
 
 def resolve(task, options, defaults, device, *, enforce_memory=True):
     values = options.model_dump(exclude_none=True)
-    model = values.pop("model", MODELS[task][0])
+    model = values.pop("model", None) or (default_network() if task == "classification" else MODELS[task][0])
     _validate_model_name(task, model)
     if model == "frozen_resnet18" and task == "classification":
         if values not in ({}, {"pretrained": True}) or not frozen_available():
@@ -554,6 +563,13 @@ def resolve(task, options, defaults, device, *, enforce_memory=True):
         if enforce_memory and device.startswith("cuda"):
             check_memory(task, *memory_inputs(task, result, defaults), device)
     return result
+
+
+def require_weights(task, options):
+    """``pretrained=true`` for a model whose file is not there: the start refuses it as the look before the start does,
+    before a job exists and before a search pays for an earlier candidate."""
+    if task in MODELS and options and options.pretrained:
+        resolve(task, Advanced(model=options.model, pretrained=True), {}, "cpu", enforce_memory=False)
 
 
 def memory_inputs(task, options, defaults):
@@ -843,7 +859,7 @@ def _scorable(task, result, *, patch=False):
         return type(value) in (float, int) and isfinite(value)
 
     if (not isinstance(result, dict) or result.get("processingError") or result.get("truncated")
-            or result.get("reason") in ("processing_failed", "model_evidence_unavailable", "box_limit")):
+            or result.get("reason") in ("processing_failed", "model_evidence_unavailable", "model_not_ready", "box_limit")):
         return False
     if patch and not (finite(result.get("score")) and 0 <= result["score"] <= 1
                       and finite(result.get("threshold"))):
@@ -872,6 +888,19 @@ def _model_good_classes(runtime, evaluation, state):
     classes = metadata.get("classes") or [*store.all_labels(state), *(names or [])]
     roles = _evaluation_class_semantics(metadata, "classification")["roles"]
     return verdict.project_normal_classes(classes, state, roles)
+
+
+def _good_role(project, runtime, evaluation, state, comparison):
+    """The classes that count as good, whether the model has one good class, and whether it is the one of its own record: what
+    the doors ask before a pass. A comparison reads the labels of the training, for which the model has its class."""
+    from . import verdict
+    normal = _model_good_classes(runtime, evaluation, state) if project["task"] == "classification" else set()
+    if comparison or project["task"] != "classification":
+        return normal, True, True
+    record = getattr(runtime, "metadata", None) or getattr(runtime, "meta", None) or {}
+    if record.get("normalClasses"):   # a patch model names its good class so, and has no pass line
+        record = dict(passGate=dict(normalClass=record["normalClasses"][0]))
+    return normal, verdict.one_good_class(state, normal), verdict.own_good_class(state, normal, record)
 
 
 def _classification_comparison_facts(project, model, state, cohort, normal, recorded):
@@ -945,7 +974,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         invalid("비교할 보류 사진이 없습니다.")
     normal, misclassified = classification_comparison(state)
 
-    entries = []
+    entries, proven = [], False
     for model in models:
         root = Path(project["models_dir"]) / model
         task = project["task"]
@@ -961,8 +990,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():
                 runtime = classifier(model, root.parent)
-                policy_normal = _model_good_classes(runtime, evaluation, state)
-                policy = routes._validation_policy(runtime,state) or {}
+                policy_normal, one, own = _good_role(project, runtime, evaluation, state, comparison)
+                policy = routes._validation_policy(runtime, state, own=True if comparison else None) or {}
                 threshold = store.review_threshold(state)
                 missed = rejected = review = wrong = flagged_good = 0
                 calls, answers = [], ([], [])
@@ -971,13 +1000,15 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     pred = predictions[pid]["prediction"]
                     cutoff = policy.get("effectiveThreshold" if pred in policy_normal else "effectiveDefectThreshold",threshold)
                     decision = raw = verdict.verdict(pred,predictions[pid]["confidence"],policy_normal,cutoff)
-                    if decision == "OK" and (policy.get("reviewAllNormal") or inspection_region.hidden(state)):
+                    if not one:
+                        decision = raw = "REVIEW"
+                    elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)):
                         decision = "REVIEW"
                     # Ranking and safety checks still count every defect classified as good.
                     miss = truth not in normal and (raw == "OK" if comparison and not ranking_candidates
                                                     else pred in policy_normal)
                     calls.append(photo_call(pid, dict(prediction=pred, confidence=predictions[pid]["confidence"],
-                                                      verdict=decision), raw, missed=miss if normal else None))
+                                                      verdict=decision), raw, missed=miss if normal and one else None))
                     missed += miss
                     answers[truth in normal].append("OK" if pred in policy_normal else "NG")
                     flagged_good += truth in normal and decision != "OK"
@@ -985,25 +1016,30 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     review += decision == "REVIEW"
                     wrong += misclassified(truth, pred)
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
-                                    missed=missed if normal else None,falseRejects=rejected if normal else None,
+                                    missed=missed if normal and one else None,falseRejects=rejected if normal else None,
+                                    **({} if own else {"foreignGood": True}),
                                     flaggedGood=flagged_good,review=review,wrong=wrong,msPerPhoto=None,
                                     **(answer_counts(*answers) if normal else {}),
                                     sizeBytes=sum(p.stat().st_size for p in root.glob("*.onnx"))))
                 continue
         if task in ("segmentation", "anomaly"):
-            finish_evidence(project, root, task)
+            with model_manifests.refusing():
+                finish_evidence(project, root, task)
         from backend.engine.patch_runtime import load
         runtime = load(root)
         patch = (root / "patch.onnx").is_file()
         if runtime is None and task == "classification":
             runtime = classifier(model, root.parent)
-        policy_normal = _model_good_classes(runtime, evaluation, state) if task == "classification" else set()
+        policy_normal, one, own = _good_role(project, runtime, evaluation, state, comparison)
         if runtime is None and task == "detection":
             runtime = Detector(project, model)
         if runtime is None and task == "segmentation":
             # One session for the whole comparison, as an inspection run opens it (not one per photo).
             from backend.engine.segmentation_runtime import Segmenter
             runtime = Segmenter(root)
+        if not proven:
+            model_manifests.prove_originals(project, photos)
+            proven = True
         oriented_rows = []
         location_hits = 0
         missed = rejected = review = wrong = flagged_good = 0
@@ -1058,7 +1094,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             miss = defect and (raw == "OK" if task == "classification" and comparison and not ranking_candidates
                                else pass_candidate(result, task, policy_normal))
             calls.append(photo_call(pid, result, raw, anomaly=task == "anomaly", patch=patch,
-                                    missed=miss if task != "classification" or normal else None))
+                                    missed=miss if task != "classification" or normal and one else None))
             missed += miss
             answers[not defect].append(answer_of(result, task, policy_normal))
             flagged_good += not defect and decision != "OK"
@@ -1074,7 +1110,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             from .localization_gate import detection_counts, sufficient_localization
             extra["locationHits"] = location_hits
             if isinstance(runtime, Detector):
-                evaluation = runtime.saved_evaluation(state.get("review_threshold"))
+                with model_manifests.refusing():
+                    evaluation = runtime.saved_evaluation(state.get("review_threshold"))
                 extra["sufficientLocalization"] = sufficient_localization(detection_counts(evaluation))
         if oriented_rows and not failed:
             from backend.engine.oriented_metrics import summarize
@@ -1083,6 +1120,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         inspection = task != "classification" or bool(normal)
         if inspection and not failed:
             extra.update(answer_counts(*answers))
+        if not own:
+            extra["foreignGood"] = True
         has_good = task != "detection" or any(not p.get("boxes") for p in photos)
         # The first photo also opens the runtime; it is timed but not counted when there are others.
         warm = 1 if len(durations) > 1 else 0
@@ -1092,7 +1131,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 **extra,flaggedGood=flagged_good if not failed else None,modelId=model,
                 total=len(photos),photos=calls,
                 photoIdsHash=photo_digest,
-                missed=missed if inspection and not failed else None,
+                missed=missed if inspection and one and not failed else None,
                 falseRejects=rejected if inspection and not failed and has_good else None,
                 review=review,
                 wrong=wrong if task == "classification" and not failed else None,
@@ -1158,7 +1197,7 @@ def _server_choice(request, project, budget):
     chosen, refused = automatic_training.picked(request, project, state, search_choices(project, state), budget)
     if refused:
         invalid(refused)
-    return chosen
+    return automatic_training.kept(project["task"], chosen)
 
 
 @router.post(
@@ -1345,22 +1384,43 @@ from threading import Lock
 _evidence_lock = Lock()
 
 
-def finish_evidence(project, root, task):
-    from threading import Event
-    from . import store
+def finish_evidence(project, root, task, *, designating=False):
+    """Make the stored evaluation of a model that has none yet, one that won a search.
 
-    if not root or not (root / "validation-only.json").is_file():
+    Never for a model whose identity is recorded: the evaluation is one of the files of that identity, so a model
+    without it is not the one that was designated. The reader is told so. ``designating``: a manager designates the
+    model, and the identity is taken after this."""
+    from . import evaluation_jobs, model_binding
+
+    name = f"{task}-results.json"
+    if not root or (root / name).is_file():
         return
+    unfinished = (root / "validation-only.json").is_file()
+    if not designating:
+        model_binding.require_evidence(project, root.name, name, unfinished)
+    if unfinished:
+        evaluation_jobs.evaluated(project, root.name, name, lambda: (root / name).is_file() or None,
+                                  lambda: _make_evidence(project, root, task, name, designating))
+
+
+def _make_evidence(project, root, task, name, designating):
+    from threading import Event
+    from . import model_binding, store
+
     with _evidence_lock:
-        if (root / f"{task}-results.json").is_file():
+        if (root / name).is_file():
             return
+        if not designating:   # designated meanwhile
+            model_binding.require_evidence(project, root.name, name, True)
         if task == "segmentation":
             from backend.engine.segmentation_runtime import evaluate
+
+            from backend.engine import training_files
 
             recipe = json.loads(
                 (root / "getitune-input.json").read_text(encoding="utf-8")
             )
-            evaluate(root, recipe, Event())
+            evaluate(root, training_files.recipe(project["project_dir"], recipe, ("val", "test")), Event())
         else:
             from backend.engine.getitune_adapter import anomaly_evidence
 
@@ -1396,7 +1456,9 @@ def configure(request, project, source, state, advanced, config, validation_only
             )["categories"]
         ]
     elif project["task"] == "segmentation":
-        samples = json.loads((source / "samples.json").read_text(encoding="utf-8"))
+        from .segmentation import samples as read_input
+
+        samples = read_input(source)
         names = samples["classes"]
     if advanced.model in PATCH_MODELS and project["task"]=="classification":
         if advanced.synthesis and len(names)==1 and names == defaults.get("normal_classes"):
@@ -1760,13 +1822,17 @@ def recorded_test_evidence(project, folder, entry, state):
 
 def recorded_summary(request, project, folder, entry, state):
     """The missed-defect counts the result screen and the designation dialog show for this model."""
-    from . import designation
+    from . import designation, evaluation_jobs
 
     if entry.get("inputFormatBlocked"):
         return designation.summarize(project, state, entry.get("frozenResults") or {})
     if project["task"] in ("detection", "segmentation") and not (folder / "patch-results.json").is_file():
         # Their recall is derived when the results are read, so read them the same way.
-        return designation.validation_facts(request, project, state, folder.name)
+        with evaluation_jobs.only_looking():
+            try:
+                return designation.validation_facts(request, project, state, folder.name)
+            except ApiV2Error:   # not known yet, or a photo of its evaluation is another one
+                return None
     try:
         saved = _saved_results(project, folder, entry)
         return designation.summarize(project, state, saved) if saved else None

@@ -154,13 +154,15 @@ def test_pretrained_preset_uses_operator_cache_and_explicit_setting(tmp_path, mo
     light, fine = "efficientnet_b0", "efficientnet_b3"
     assert not starts_from_file(light)
     (tmp_path / "efficientnet_b0-0752-0e386130.pth").touch()
+    assert not starts_from_file(light)  # an empty file is what a broken copy leaves
+    (tmp_path / "efficientnet_b0-0752-0e386130.pth").write_bytes(b"weights")
     # R379: a file answers for its own model alone, and 1 means the same as no setting.
     for setting in (None, "1"):
         if setting:
             monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", setting)
         assert starts_from_file(light) and not starts_from_file(fine) and not starts_from_file("yolox_tiny")
     (tmp_path / "hub/checkpoints").mkdir(parents=True)
-    (tmp_path / "hub/checkpoints/efficientnet_b3_rwightman-b3899882.pth").touch()
+    (tmp_path / "hub/checkpoints/efficientnet_b3_rwightman-b3899882.pth").write_bytes(b"weights")
     (tmp_path / "efficientnet_b0-0752-0e386130.pth").unlink()
     assert starts_from_file(fine) and not starts_from_file(light)
     monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "0")

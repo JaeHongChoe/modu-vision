@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from backend.engine.process_isolation import session_isolation
 from backend.engine.runtime_deadline import _terminate_owned
 
+from backend.engine import stay_offline
 from backend.engine.dataset_loaders import ClassificationDataset
 from backend.engine.finished_model import require_learned
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
@@ -67,8 +68,8 @@ def train(spec, callback, cancelled):
         recipe = dict(paths=paths,tileSize=256,overlap=32,merge="max",epochs=1,device=device,
                       pretrained=True,backbone="resnet18.a1_in1k", autoBackbone=not options.get("advanced"))
     elif spec["task"] == "segmentation":
-        from backend.engine.segmentation_geometry import measure
-        samples = json.loads((Path(spec["dataset_path"])/"samples.json").read_text(encoding="utf-8"))
+        from backend.engine.segmentation_geometry import measure, read_samples
+        samples = read_samples(spec["dataset_path"])
         advanced = options.get("advanced") or {}
         if patch:
             geometry = {}
@@ -182,12 +183,9 @@ def train(spec, callback, cancelled):
             lookup = {(photos[pid]["label"], photos[pid]["file"]): min(ids)
                       for ids in part_groups(photos) for pid in ids}
             recipe["groups"] = {p: lookup[(label, Path(p).name)] for p,label,_ in recipe["rows"]}
-    model = advanced.get("model") or ("efficientnet_b0" if spec["task"] == "classification" else None)
-    if recipe["pretrained"] and not (anomaly or patch or frozen):
-        from backend.api.v2 import training_options
-        # The library would fetch a file that went away after the start was accepted. The dense models check theirs.
-        if model in training_options.CACHE_FILES and not training_options.available(model):
-            raise RuntimeError(f"‘{training_options.DISPLAY_NAMES[model]}’ 모델의 사전 학습 파일이 없습니다. 파일을 설치한 뒤 다시 학습하십시오.")
+    model = advanced.get("model")
+    if spec["task"] == "classification" and not (patch or frozen or model):
+        model = recipe["model"] = options.get("backbone") or "efficientnet_b0"
     if options.get("requirePassEvidence"):
         recipe["requirePassEvidence"] = True
     if anomaly:
@@ -237,7 +235,7 @@ def train(spec, callback, cancelled):
 
         watcher = threading.Thread(target=watch_cancel)
         watcher.start()
-        synthesis_failure = None
+        synthesis_failure = unreadable = None
         try:
             for line in process.stdout:
                 if line.startswith("MODU_STEP "):
@@ -245,6 +243,8 @@ def train(spec, callback, cancelled):
                 elif advanced.get("synthesis") and line.startswith("MODU_SYNTHESIS_FAILURE "):
                     from backend.engine.synthetic_defects import SYNTHESIS_FAILURES
                     synthesis_failure = SYNTHESIS_FAILURES.get(line.partition(" ")[2].strip())
+                elif line.startswith(stay_offline.MARK):
+                    unreadable = True
                 elif line.startswith("MODU_EPOCH "):
                     epoch_record(callback, line[11:], recipe["epochs"])
                 else:
@@ -261,6 +261,10 @@ def train(spec, callback, cancelled):
         raise RuntimeError("학습 엔진이 강제 종료되었습니다 (종료 코드 -9). 메모리가 부족했을 가능성이 높습니다.")
     if process.returncode == 1 and synthesis_failure:
         raise RuntimeError(synthesis_failure)
+    if process.returncode == 1 and unreadable:
+        from backend.api.v2.training_options import DISPLAY_NAMES
+        name = DISPLAY_NAMES.get(model or recipe.get("model") or recipe.get("backbone"))
+        raise RuntimeError((f"‘{name}’ " if name else "") + stay_offline.SENTENCE)
     if process.returncode:
         raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 엔진이 오류로 끝났습니다 (종료 코드 {process.returncode}). "
                            "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
@@ -306,8 +310,12 @@ def epoch_record(callback, text, epochs):
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):
+    from backend.api.v2.model_manifests import prove_inputs
     from backend.engine.patchcore_runtime import evaluate
     import numpy as np
+    given = [(str(source/row["file"]), row) for row in rows if row["split"] != "train"]
+    prove_inputs(root.name, "anomaly", [(path, row["photoId"], row["name"]) for path, row in given],
+                 {path: row["sha256"] for path, row in given if row.get("sha256")})
     evidence = []
     for row in rows:
         if cancelled.is_set():

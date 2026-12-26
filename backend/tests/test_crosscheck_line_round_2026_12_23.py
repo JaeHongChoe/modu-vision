@@ -4,6 +4,7 @@ import json
 import pytest
 
 from backend.api.v2 import decision_records, line_inference, store
+from backend.tests.photo_shown import look_line
 from backend.tests.test_crosscheck_line_server_2026_12_22 import good, ledger, line_site, team  # noqa: F401
 from backend.tests.test_team_server import login
 
@@ -59,7 +60,10 @@ def settled(line_site, team, monkeypatch):
 
     def decide(verdict, channel):
         api.headers.update(login(api, "admin"))
-        url = f"/api/v2/projects/{first['project']}/line-decisions/{first['decisionId']}/confirmation"
+        base = f"/api/v2/projects/{first['project']}"
+        if verdict == "OK":
+            look_line(api, base, first["decisionId"])   # the person opens the photo first
+        url = f"{base}/line-decisions/{first['decisionId']}/confirmation"
         api.put(url, json=dict(revision=0, verdict=verdict, visibleMs=2345)).raise_for_status()
         api.cookies.clear()
         if channel == "replay":

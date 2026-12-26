@@ -7,6 +7,9 @@ import sys
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 from dense_patch_fit import fit
 
 if __name__ == "__main__":

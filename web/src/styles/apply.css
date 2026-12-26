@@ -226,13 +226,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.line-pending .line-separator {
-  display: none;
-}
-.line-pending .line-number {
-  display: block;
-}
 .line-number {
+  display: block;
   white-space: nowrap;
 }
 .line-pending th:last-child {
@@ -365,6 +360,16 @@
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-sm);
   background: var(--surface-2);
+}
+/* 두 사람 확인: 다음 사진이 열린 동안 옆 칸의 어디를 보고 있어도 방금 기록한 답과 되돌리기가 보인다 */
+.review-last.check-last {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 0;
 }
 .review-last.review-key-help {
   padding: 0;

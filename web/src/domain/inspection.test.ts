@@ -7,6 +7,7 @@ import {
   type InspectionRun,
 } from '../api/inspection';
 import {
+  isProcessingFailed,
   watchChange,
   watchPeriods,
   inspectionOutlines,
@@ -17,6 +18,7 @@ import {
   reviewRunStatus,
   reviewListLabel,
   reviewReason,
+  secondCheckText,
   runReviewLead,
   decisionStatus,
   previousDecisionLine,
@@ -393,6 +395,10 @@ describe('검토 순서와 번호', () => {
     expect(nextPending(sorted, 0)).toBe(1);
     expect(nextPending(sorted, 1)).toBe(0);
     expect(nextPending([row(1)], 0)).toBe(-1);
+    // 확정이 남아 있어도 다시 판정해야 끝나는 사진으로는 간다. 두 번째 확인만 남은 합격으로는 가지 않는다.
+    const waits = { ...row(2), decision: 'REVIEW' };
+    expect(nextPending([row(1), { ...waits, settledPassAsks: true }], 0)).toBe(1);
+    expect(nextPending([row(1), { ...waits, secondCheck: 'pending' as const }], 0)).toBe(-1);
     // 이 화면에서 이미 확정을 누른 번호는 목록이 다시 읽히기 전에도 건너뛴다
     expect(nextPending(sorted, 0, new Set([5]))).toBe(-1);
   });
@@ -1181,4 +1187,21 @@ it('사용 중지 모델의 사진은 처리 불가와 이전 판정 변경을 �
   expect(sortForReview(rows, (r) => suspicion(r, 'goodbad', 'OK')).map((r) => r.id)).toEqual([
     1, 3, 2,
   ]);
+});
+
+it('두 번째 의견은 어떤 조건에서 낸 것인지 함께 적는다', () => {
+  expect(secondCheckText('agreed')).toBe('두 사람 확인 동의');
+  expect(secondCheckText('agreed', 'hidden')).toContain('첫 확인자의 이름과 의견을 표시하지 않음');
+  expect(secondCheckText('disagreed', 'readable')).toContain(
+    '첫 확인자의 이름과 의견을 표시했거나 확인할 수 없음',
+  );
+  // 모르는 것은 어느 쪽으로도 적지 않는다.
+  const unknown = secondCheckText('agreed', 'unknown');
+  expect(unknown).toContain('기록 없음');
+  expect(unknown).not.toMatch(/표시하지 않음|표시했거나/);
+});
+
+it('모델이 준비되지 않아 판정하지 않은 사진은 사유만 있어도 처리 실패로 본다', () => {
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'model_not_ready' }))).toBe(true);
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'low_confidence' }))).toBe(false);
 });

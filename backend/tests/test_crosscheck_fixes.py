@@ -67,13 +67,34 @@ def test_result_and_line_item_are_both_enforced():
     assert released["verdict"] == "재검" and released["reasons"] == ["pass_candidate_held"]
 
 
-def test_a_model_that_is_not_ready_passes_nothing():
-    """R379, row 22: the third list that has to know a reason with which no photo was judged."""
+@pytest.mark.parametrize("reason", ["model_not_ready", "training_history_unavailable"])
+def test_a_model_that_is_not_ready_passes_nothing(reason):
+    """R379, row 22, and R384: the third list that has to know a reason with which no photo was judged."""
     for verdict in ("OK", "REVIEW"):
-        assert pass_invariant.decide("classification", verdict=verdict, reason="model_not_ready", authority=None) == (
-            "REVIEW", "model_not_ready", False)
-    item = dict(verdict="합격", reasons=["model_not_ready"])
-    assert pass_invariant.enforce_line(item, "classification") == dict(verdict="재검", reasons=["model_not_ready"])
+        assert pass_invariant.decide("classification", verdict=verdict, reason=reason, authority=None) == (
+            "REVIEW", reason, False)
+    item = dict(verdict="합격", reasons=[reason])
+    assert pass_invariant.enforce_line(item, "classification") == dict(verdict="재검", reasons=[reason])
+
+
+def test_a_photo_of_a_model_that_is_not_ready_was_judged_in_no_list():
+    """R385, row 31: the reason alone says it, without the flag an ordinary record carries beside it."""
+    import json
+    import sqlite3
+
+    from backend.api.v2 import inspection, inspection_counts, training_options
+
+    def places(reason):
+        result = dict(verdict="OK", prediction="OK", confidence=.97, reason=reason)
+        with sqlite3.connect(":memory:") as db:
+            db.executescript("create table photos(id,decision,result); create table evidence(pid,details);")
+            db.execute("insert into photos values(1,null,?)", (json.dumps(result),))
+            inspection_counts._create_status_view(db)
+            shown = db.execute("select json_extract(bucket,'$'), pending from status_values").fetchone()
+        return inspection.failed(result), shown, training_options._scorable("classification", result)
+
+    assert places("model_not_ready") == (True, ("REVIEW", 1), False)
+    assert places(None) == (False, ("OK", 0), True)
 
 
 @pytest.mark.parametrize("task", ["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"])

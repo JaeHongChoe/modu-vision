@@ -23,6 +23,19 @@ def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Opt
     return normal_classes(classes, store.normal_names(state), model_roles, fallback_unmatched=False)
 
 
+def one_good_class(state: dict, normal: set) -> bool:
+    """With a good label in the project a model needs exactly one class for it. Two stand there when an earlier name of the
+    good label, or its name of today, was a defect when the model learned it: nobody can tell which of them means good."""
+    return not state.get("normal_label") or len(normal) == 1
+
+
+def own_good_class(state: dict, normal: set, metadata: Mapping) -> bool:
+    """With a good label in the project a model passes by itself only by the one class that its own record names as the good one
+    it learned (the pass line, ``passGate``). A name alone does not tell: a label of the same name can have been a defect then."""
+    return not state.get("normal_label") or (
+        one_good_class(state, normal) and (metadata.get("passGate") or {}).get("normalClass") in normal)
+
+
 def normal_classes(classes: Iterable[str], recorded: Optional[Iterable[str]], model_roles: Optional[Mapping[str, str]],
                    *, fallback_unmatched=True) -> set:
     """The model classes that mean normal: the project's recorded normal label first (compared without case);
@@ -100,8 +113,8 @@ def validation_counts(rows, normal, threshold, defect_threshold=None, review_all
                 reviewGood=review_good, reviewDefect=review_defect)
 
 
-def validation_policy(rows, normal, override, review_share=None):
-    """Choose the smallest stricter cutoff that sends observed false passes to review."""
+def validation_policy(rows, normal, override, review_share=None, *, own=True):
+    """Choose the smallest stricter cutoff that sends observed false passes to review. ``own``: ``own_good_class``."""
     default = DEFAULT_REVIEW_THRESHOLD
     false_pass_scores = [score for truth, predicted, score in rows
                          if truth not in normal and predicted in normal and score >= default]
@@ -123,6 +136,7 @@ def validation_policy(rows, normal, override, review_share=None):
         if not good or review_share == 1:
             review_all_normal = True
     effective = selected if override is None else override
+    held = review_all_normal and override is None or not own
     evidence = validation_counts(rows, normal, selected, default, review_all_normal)
     n = evidence["defects"]
     # Exact one-sided 95% bound for zero misses at a fixed operating point. A cutoff
@@ -130,13 +144,13 @@ def validation_policy(rows, normal, override, review_share=None):
     upper = 1 - .05 ** (1/n) if n and not evidence["missed"] else None
     return dict(**({"targetReviewShare": review_share} if review_share is not None else {}),
                 split="val", selectedThreshold=selected, effectiveThreshold=effective,
-                reviewAllNormal=review_all_normal and override is None,
+                reviewAllNormal=held,
                 source="server" if override is None else "project", selectedCounts=evidence,
                 selectedDefectThreshold=default, effectiveDefectThreshold=default if override is None else override,
-                counts=validation_counts(rows, normal, effective, default if override is None else override,
-                                         review_all_normal and override is None),
+                counts=validation_counts(rows, normal, effective, default if override is None else override, held),
                 zeroMissUpper95AtFixedThreshold=upper,
-                reason="reduce_validation_misses" if selected != default else "retained_default",
+                reason=("normal_label_changed" if not own else
+                        "reduce_validation_misses" if selected != default else "retained_default"),
                 limitation="기준을 고른 검증 표본입니다. 생산 라인의 미검률은 독립 시험으로 확인해야 합니다.")
 
 

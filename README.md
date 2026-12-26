@@ -125,7 +125,7 @@ flowchart LR
 | 불량 영역 분할            | 불량 윤곽 마스크           | SegNeXt-T, SegNeXt-S                                                                                                                                                 |
 | 실험용                    | 양품 사진 또는 유형별 정답 | 양품 사진으로 이상 영역 찾기(PatchCore 계열, PaDiM, FastFlow, STFPM, Reverse Distillation, Dinomaly), 원본 패치 모델, 문자 읽기, 회전 박스 검출, 화질 개선·사진 복원 |
 
-이름표가 2개 이상이고 엔진과 허용된 ResNet-18 파일이 있으면 분류는 빠른 분류를 기본으로 씁니다. 학습 사진이 5,195장보다 많고 분류 경량형의 사전 학습 파일이 있으면 분류 경량형을 기본으로 씁니다. 실험용 유형은 설치에 따라 목록이 다르고 이상 영역 찾기와 회전 박스(RF-DETR)는 CUDA 설치가 필요합니다. 실험용 모델은 자동 합격을 보류하며 사람이 결과를 확인하는 용도입니다. 모델별 입력 조건과 한계는 [품질 담당자 안내](docs/manual/quality.md)와 [한계](docs/manual/limits.md)를, 사전 학습 파일의 출처와 이용 조건은 [제품 상태](docs/STATUS.md#가중치-이용-조건)와 [모델 라이선스 표](docs/model-license-matrix.md)를 보십시오.
+이름표가 2개 이상이고 엔진과 허용된 ResNet-18 파일이 있으면 분류는 빠른 분류를 기본으로 씁니다. 학습 사진이 5,195장보다 많고 분류 경량형의 사전 학습 파일이 있으면 분류 경량형을 기본으로 씁니다. 빠른 분류를 쓸 수 없고 분류 정밀형의 사전 학습 파일만 있으면 분류 정밀형을 그 파일로 학습합니다. 실험용 유형은 설치에 따라 목록이 다르고 이상 영역 찾기와 회전 박스(RF-DETR)는 CUDA 설치가 필요합니다. 실험용 모델은 자동 합격을 보류하며 사람이 결과를 확인하는 용도입니다. 모델별 입력 조건과 한계는 [품질 담당자 안내](docs/manual/quality.md)와 [한계](docs/manual/limits.md)를, 사전 학습 파일의 출처와 이용 조건은 [제품 상태](docs/STATUS.md#가중치-이용-조건)와 [모델 라이선스 표](docs/model-license-matrix.md)를 보십시오.
 
 ### 재검과 판정의 안전장치
 
@@ -139,7 +139,7 @@ flowchart LR
 
 ## 라인 연결
 
-라인 PC에서 두 프로그램이 실행됩니다. **카메라 수집기**는 부품마다 사진 한 장을 받아 스풀 폴더에 두고, **PLC 게이트웨이**는 PLC와 통신하며 사진을 프로젝트별 라인 키로 서버에 보내고 결과를 PLC에 씁니다. 두 프로그램은 판정하지 않습니다. 합격은 지정한 운영 모델이 그 부품의 사진을 검사해 합격으로 판정했을 때만 PLC에 나갑니다.
+라인 PC에서 두 프로그램이 실행됩니다. **카메라 수집기**는 부품마다 사진 한 장을 받아 스풀 폴더에 두고, **PLC 게이트웨이**는 PLC와 통신하며 사진을 프로젝트별 라인 키로 서버에 보내고 결과를 PLC에 씁니다. 두 프로그램은 판정하지 않습니다. **이 버전은 PLC에 불합격과 재검만 내보냅니다.** 사진이 그 부품을 촬영한 것임을 증명하는 카메라 연결이 아직 없어 모델이 합격으로 판정한 부품도 재검입니다.
 
 ```mermaid
 flowchart LR
@@ -150,7 +150,7 @@ flowchart LR
   end
   PLC[PLC] <-->|트리거·판정 결과| GW
   GW -->|"사진 + 라인 키 (HTTPS)"| SRV["팀 서버: 운영 모델 판정"]
-  SRV -->|합격·불합격·재검| GW
+  SRV -->|불합격·재검| GW
   SRV --> BR["브라우저: 재검·기록·추이"]
 ```
 
@@ -158,7 +158,7 @@ flowchart LR
 | ------- | ------------------------------------------------------------------------------------------------ |
 | 라인 PC | Linux x86_64, glibc 2.34 이상, Python 3.13                                                       |
 | PLC     | Modbus TCP, OPC UA, MELSEC MC 3E, LS ELECTRIC XGT FEnet, EtherNet/IP(명시적 메시지와 암시적 I/O) |
-| 카메라  | GenICam(GigE Vision, USB3 Vision), RTSP, ONVIF(주소 조회), UVC                                   |
+| 카메라  | GenICam(GigE Vision, USB3 Vision), RTSP, ONVIF(주소 조회), UVC. 어느 방식도 라인에서 자동 합격하지 않음 |
 
 `integrations/`에는 수집기(`collector/`), 게이트웨이(`gateway/`)와 점검 명령, Python SDK(`python/`), .NET 8 클래스 라이브러리(`dotnet/`), C++ 예제(`cpp/`), 시뮬레이터 기반 시험(`tests/`)이 있습니다. 설치, 주소표, 점검 명령, 오류 코드는 [라인 연결 설명서](docs/manual/line-connection.md)와 [integrations/README.md](integrations/README.md)를 따릅니다. 위의 한계대로 실물 장비로 확인한 항목은 없으며, 현장에서 확인할 항목은 설명서의 9절에 있습니다.
 

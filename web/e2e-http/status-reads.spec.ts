@@ -409,6 +409,8 @@ for (const [width, height] of [
     const rows = main.locator('.candidate-row');
     await expect(rows.nth(0).locator('select').first()).toHaveValue('frozen_resnet18');
     await expect(rows.nth(1).locator('select').first()).toHaveValue('efficientnet_b0');
+    // 빠른 분류의 256이 아니라 이 모델이 실제로 학습하는 크기
+    await expect(rows.nth(1).locator('select').nth(1)).toContainText('기본값 (224픽셀)');
     const cause =
       /‘분류 경량형’ 모델의 사전 학습 파일이 없습니다|사전 학습 가중치를 쓰지 않도록 설정/;
     await expect(rows.nth(1)).toContainText(cause);

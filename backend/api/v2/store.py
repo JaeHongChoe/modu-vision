@@ -181,8 +181,15 @@ def register_search(db):
 
 
 def label_key(name: str) -> str:
-    """Compare canonical equivalents. Keep the original text in file names, classes and model records."""
+    """Compare canonical equivalents. Keep the original text in file names, classes and model records.
+
+    A name RECEIVES the good role only by the narrow comparison (``casefold``, see ``normal_label``); a name ENDS it by the
+    wide one (``looks_like``: equal by ``casefold`` or by ``label_key``)."""
     return search_text(name).casefold()
+
+
+def looks_like(one: str, other: str) -> bool:
+    return one.casefold() == other.casefold() or label_key(one) == label_key(other)
 
 
 def distinct_labels(names):
@@ -254,6 +261,24 @@ def invalidate_pass_exceptions(state: dict, actor: str, reason: str, *, changed_
             reason=reason, allowException=False, **({"origin": origin} if origin else {})))
 
 
+def leaves_good_role_behind(state: dict, label: str) -> bool:
+    """``label`` goes, and it only looks like the recorded good label, which no label of today carries: the role would stay on a
+    name that nobody has, for whichever label takes it next."""
+    recorded = state.get("normal_label")
+    return bool(recorded) and normal_label(state) not in all_labels(state) and looks_like(recorded, label)
+
+
+def ask_for_good_label(state: dict, reason: str, *, actor="server", origin=None) -> None:
+    """The good role ends without another one, and nothing passes until a person names the good label."""
+    from datetime import datetime, timezone
+    state.update(explicit_roles=True, normal_label=None, normal_aliases=[], normalLabelRequired=True,
+                 normalRevision=state.get("normalRevision", 0) + 1)
+    invalidate_pass_exceptions(state, actor, "양품 이름표를 확인할 수 없어 자동 합격 예외를 해제했습니다.", origin=origin)
+    state.setdefault("passCriterionHistory", []).append(dict(
+        at=datetime.now(timezone.utc).isoformat(), actor=actor, modelId=state.get("activeModelId"), normalLabel=None,
+        reason=reason, **({"origin": origin} if origin else {})))
+
+
 def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> None:
     if label == state.get("normal_label") and explicit_roles(state):
         return  # Re-saving the current choice must preserve its earlier names.
@@ -295,9 +320,15 @@ def review_threshold(state: dict) -> float:
 def label_taken(state: dict, name: str) -> None:
     """A label (re)named to an old name of the normal label is a different label now: drop that alias."""
     aliases = state.get("normal_aliases", [])
-    state["normal_aliases"] = [a for a in aliases if label_key(a) != label_key(name)]
+    state["normal_aliases"] = [a for a in aliases if not looks_like(a, name)]
     if aliases != state["normal_aliases"]:
         invalidate_normal_role(state, "server")
+
+
+def label_by_photo(state: dict, label: Optional[str]) -> None:
+    """A label that a photo brings (ask before the photo has it): one that is not listed yet is a new label."""
+    if label and label not in all_labels(state):
+        label_taken(state, label)
 
 
 def rename_label(project: dict, state: dict, old: str, new: str) -> None:
@@ -305,6 +336,9 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     from .moves import apply
     selected = [pid for pid, photo in state["photos"].items() if photo["label"] == old]
     was_normal = normal_label(state) == old
+    if not was_normal and leaves_good_role_behind(state, old):
+        ask_for_good_label(state, f"양품 이름표(‘{state['normal_label']}’)와 같게 보이는 이름표의 이름이 바뀌어 양품 지정을 해제하고 "
+                                  "자동 합격과 라인 검사를 중지했습니다.")
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
     label_taken(state, new)
     if was_normal:
@@ -367,6 +401,7 @@ def move_photo(project: dict, state: dict, photo_id: str, label: Optional[str]) 
     photo = state["photos"][photo_id]
     if photo["label"] == label:
         return photo
+    label_by_photo(state, label)
     source = photo_path(project, photo)
     target_folder = photos_dir(project) / class_folder(label) if label else unlabeled_dir(project)
     old_label = photo["label"]
@@ -402,28 +437,35 @@ def assign_splits(state: dict) -> bool:
     by_label: Dict[str, List[str]] = {}
     for pid in sorted(labeled):
         by_label.setdefault(state["photos"][pid]["label"], []).append(pid)
-    # Previously assigned photos retain their split. Route identical bytes to the
-    # same split on future imports, even if a user gives a duplicate another label.
+    # Previously assigned photos retain their split. Route identical bytes and the photos of one part to the
+    # same split on future imports, even if a user gives one of them another label.
+    def same(photo):
+        return [(field, photo[field]) for field in ("sha256", "pixelSha256", "groupKey") if photo.get(field)]
     prior = {}
     for pid in sorted(labeled):
         photo = state["photos"][pid]
-        if photo.get("sha256") and photo.get("split") in ratios:
-            prior.setdefault(photo["sha256"], photo["split"])
+        if photo.get("split") in ratios:
+            for key in same(photo):
+                prior.setdefault(key, photo["split"])
     for label, ids in sorted(by_label.items()):
         pending = [pid for pid in ids if state["photos"][pid].get("split") not in ("train", "val", "test")]
         if not pending:
             continue
         random.Random(f"{SPLIT_SEED}:{label}").shuffle(pending)
         counts = {name: sum(state["photos"][pid].get("split") == name for pid in ids) for name in ratios}
+        parts = {state["photos"][pid].get("groupKey") for pid in ids}
         for pid in pending:
             total = sum(counts.values()) + 1
             # The split furthest below its share takes the photo; validation first so a small label gets one.
             order = ["val", "test", "train"]
             best = max((name for name in order if ratios[name] > 0),
                        key=lambda name: (ratios[name] * total - counts[name], -order.index(name)))
-            digest = state["photos"][pid].get("sha256")
-            if digest:
-                best = prior.setdefault(digest, best)
+            keys = same(state["photos"][pid])
+            if len(parts) == 1 and None not in parts:
+                best = "train"  # every photo of this label shows one part: without it the label could not be learned
+            best = next((prior[key] for key in keys if key in prior), best)
+            for key in keys:
+                prior.setdefault(key, best)
             state["photos"][pid]["split"] = best
             counts[best] += 1
             changed = True

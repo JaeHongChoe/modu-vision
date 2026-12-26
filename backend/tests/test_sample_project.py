@@ -112,10 +112,13 @@ def test_the_sample_recipe_fills_in_only_what_nobody_chose(tmp_path, monkeypatch
 @pytest.mark.skipif(not os.environ.get("MODU_GETITUNE_PYTHON"), reason="GetiTune engine required")
 @pytest.mark.parametrize("feature_model", [True, False], ids=["with the feature model", "without the feature model"])
 @pytest.mark.parametrize("budget", [1, 2], ids=["one training", "automatic"])
-def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, record_property, feature_model, budget):
+def test_the_sample_ends_with_a_model_wherever_it_is_offered(team, monkeypatch, tmp_path, record_property, feature_model, budget):
     from backend.api.v2 import automatic_training
     from backend.api.v2.training_options import frozen_available
 
+    # Neither EfficientNet model has its file here, whatever lies on this machine: with one, the button takes it (R384).
+    for folder in ("TORCH_HOME", "PRETRAINED_WEIGHTS_CACHE_DIR"):
+        monkeypatch.setenv(folder, str(tmp_path / "no weights"))
     if not feature_model:
         monkeypatch.delenv("MODU_ANOMALY_PYTHON", raising=False)
         assert not frozen_available()

@@ -110,4 +110,7 @@ def main(argv=None):
     except (ValueError,OSError,KeyError,TypeError,RuntimeError) as exc:
         emit({'event':'error','error':str(exc)});return 2
 
-if __name__=='__main__':sys.exit(main())
+if __name__=='__main__':
+    from backend.engine import stay_offline
+    stay_offline.install()
+    sys.exit(main())

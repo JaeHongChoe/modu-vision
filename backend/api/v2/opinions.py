@@ -44,6 +44,7 @@ settle a disagreement. Nobody else reads opinions out of a history: ``reading`` 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from . import history_entries, review_claims, verdicts
 from .verdicts import AGREE, CARRIED, DECIDE, DISAGREE, LEGACY, REGION, RETURN, SETTLE, UNDO
@@ -147,7 +148,8 @@ def settlement_state(said):
     last = said.settlement
     if last is None and not said.can_be_settled:
         return None
-    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle, last=last and dict(
+    return dict(canSettle=said.can_be_settled, toSettle=said.to_settle,
+                rejects=sum(o.opinion == DEFECT for o in said.opinions), last=last and dict(
         decision=last.decision, reason=last.reason, by=last.person, at=last.at, disputedSince=last.disputed_since))
 
 
@@ -189,6 +191,21 @@ def defect_opinion_stands(record, state):
     """Does a defect opinion about this record's part still count? The question of everything unfavourable (a miss, a
     found defect). See the rules above."""
     return reading(record, state).defect_counts
+
+
+def agreed_reject_counts(record, state):
+    """Does the defect opinion of a second person who agreed with a reject still count? The catalogue alone keeps it, so
+    the history of the photo, from which the verdict is derived, does not say it (``decision_records.reject_agreed``)."""
+    return _agreed_reject(reading(record, state))
+
+
+def agreed_reject_counts_in(events, run, pid, state, trial):
+    """``agreed_reject_counts`` of the photo's history in its inspection (``photo_history.History.actions``)."""
+    return _agreed_reject(read(with_agreements(from_fold(events), run, pid, state, trial)))
+
+
+def _agreed_reject(said):
+    return any(opinion.act == AGREE for opinion in said.counting)
 
 
 def undisputed_defect_stands(record, state):
@@ -304,19 +321,82 @@ def _decided(event):
     return (event.get("verdict") if event["kind"] in (DECIDE, CARRIED) else None), bool(event.get("sorting"))
 
 
-def _answers(events, run, pid, results):
-    """The second person's answers that are about a decision of this photo: ``(its index, the action it is about, the
-    answer)``. That action has the kind, the verdict and the class of ``_decided``."""
+def _asked(events, run, pid):
+    """The decisions of this photo that a second person could answer: ``(its index, the action, the key of an answer to it,
+    that decision as ``review_claims.second_check_matches`` compares it)``. The action has the kind, the verdict and the
+    class of ``_decided``."""
     for index, event in enumerate(events):
         said, named = _decided(event)
-        if not said or not event.get("at"):
-            continue
-        key = f"second/inspection/{run}-{pid}/{event['rev']}"
-        if (check := results.get(key)) is None:
-            continue
-        row = dict(event="decision", decision=said, actor=event["actor"], at=event["at"], pid=pid)
+        if said and event.get("at"):
+            yield (index, dict(event, verdict=said, sorting=named), f"second/inspection/{run}-{pid}/{event['rev']}",
+                   dict(event="decision", decision=said, actor=event["actor"], at=event["at"], pid=pid))
+
+
+def _kept(events, run, pid, results):
+    """What the catalogue keeps as a second person's answer to a decision of this photo, readable or not: ``(its index, the
+    action it is about, the answer, its key, that decision)`` (``_asked``)."""
+    for index, event, key, row in _asked(events, run, pid):
+        if key in results:
+            yield index, event, results[key], key, row
+
+
+def _answers(events, run, pid, results):
+    """The second person's answers that are about a decision of this photo: ``(its index, the action it is about, the
+    answer)`` (``_kept``)."""
+    for index, event, check, key, row in _kept(events, run, pid, results):
         if review_claims.second_check_matches(check, key, run, row):
-            yield index, dict(event, verdict=said, sorting=named), check
+            yield index, event, check
+
+
+def _taken_back(events, run, pid, state):
+    """The same of the answers that their authors took back (``review_claims.undone_answers``), the oldest first."""
+    for index, event, key, row in _asked(events, run, pid):
+        for check in review_claims.undone_answers(state, key):
+            if review_claims.second_check_matches(check, key, run, row):
+                yield index, event, check
+
+
+def _unclear(events, run, pid, state, trial):
+    """The places of the decisions with a kept answer that says nothing here (R239): it cannot be matched with its decision,
+    or it differs from it in a form that no version wrote, and the history holds no word of its author since."""
+    for index, event, check, key, row in _kept(events, run, pid, state["reviewResults"]):
+        if not review_claims.second_check_matches(check, key, run, row):
+            if not (review_claims.earlier_trial_agreement(check, trial) and review_claims.second_check_matches(
+                    dict(check, verdict=check["decision"]), key, run, row)):
+                yield index
+        elif (check["action"] == "disagree" and not review_claims.earlier_difference(check, trial)
+              and not _spoke_since(events, index, check["who"])):
+            yield index
+
+
+def _spoke_since(events, index, person):
+    return any(later["kind"] != REGION and _name(later.get("actor")) == _name(person) for later in events[index + 1:])
+
+
+def good_since_unclear(record, state):
+    """The people whose own stated good came after the last decision of this photo with an answer that nobody can read
+    (``_unclear``), or None where there is no such answer. Two of them end what it holds, as with the two-person check on: a
+    new decision and a second person who agrees with it. An answer about a decision that the history does not have (R297)
+    was given at its time, for want of a place (``_known_before``)."""
+    if not isinstance(state.get("reviewResults"), dict):
+        return None
+    events, run, pid = _photo_events(record), record.get("runId"), record.get("rowId")
+    places = [events[_last_stood(events, index)]["rev"] for index in _unclear(events, run, pid, state, record.get("trial"))]
+    known = {key for *_, key, _ in _kept(events, run, pid, state["reviewResults"])}
+    places += [_known_before(events, state["reviewResults"][key]) for key in review_claims.answers_about(state, run, pid)
+               if key not in known]
+    if not places:
+        return None
+    said, last = reading(record, state), max(places)
+    return {o.person for o in said.opinions if o.person in goods(said) and type(o.revision) is int and o.revision > last}
+
+
+def _known_before(events, check):
+    """The last entry of the history that is not certainly later than this answer: all of them where its time cannot be read."""
+    at = check.get("at") if isinstance(check, dict) else None
+    later = (lambda entry: history_entries.timed(entry.get("at")) and datetime.fromisoformat(entry["at"]) > datetime.fromisoformat(at)
+             ) if history_entries.timed(at) else lambda entry: False
+    return max((entry["rev"] for entry in events if not later(entry)), default=0)
 
 
 def different(events, run, pid, state, trial):
@@ -329,19 +409,53 @@ def different(events, run, pid, state, trial):
     results = state.get("reviewResults")
     if not isinstance(results, dict):
         return []
-    return [(index, dict(rev=f"answer@{event['rev']}", kind=DISAGREE, actor=check["who"], at=check["at"], target=event["rev"],
-                         verdict=event["verdict"], sorting=event.get("sorting"), via="second"))
-            for index, event, check in _answers(events, run, pid, results)
-            if review_claims.earlier_difference(check, trial) and not any(
-                later["kind"] != REGION and _name(later.get("actor")) == _name(check["who"]) for later in events[index + 1:])]
+    return [(index, _objection(event, check)) for index, event, check in _answers(events, run, pid, results)
+            if review_claims.earlier_difference(check, trial) and not _spoke_since(events, index, check["who"])]
+
+
+def _objection(event, check):
+    """The entry for the different opinion ``check`` about the decision ``event``."""
+    return dict(rev=f"answer@{event['rev']}", kind=DISAGREE, actor=check["who"], at=check["at"], target=event["rev"],
+                verdict=event["verdict"], sorting=event.get("sorting"), via="second")
+
+
+def _as_an_undo(events, run, pid, state, trial):
+    """R295. The different opinions that the first versions (until 8c7e74bda) wrote into the history themselves, as an undo
+    that does not say what it is (``LEGACY``): the photo is a re-check for it, but as that version left it, and nothing names
+    the decision that is disputed, which is what holds the same picture. In the form of ``different``, one for each of
+    their authors, as long as its author said nothing else since and the defect opinion in it counts: their own about a
+    pass, the first person's about a reject."""
+    results = state.get("reviewResults")
+    if not isinstance(results, dict):
+        return []
+    found = {}
+    for index, event, check in _answers(events, run, pid, results):
+        if review_claims.earlier_difference(check, trial):
+            since = [later for later in events[index + 1:] if later["kind"] != REGION and _name(later.get("actor")) == _name(check["who"])]
+            if len(since) == 1 and since[0]["kind"] == LEGACY and since[0].get("plain") is None:
+                found[_name(check["who"])] = index, _objection(event, check)
+    if not found:
+        return []
+    against = {_name(opinion.person) for opinion in read(with_agreements(events, run, pid, state, trial)).counting}
+    decided = {event["rev"]: event["actor"] for event in events}
+    return [(index, said) for index, said in found.values()
+            if _name(said["actor"] if said["verdict"] == GOOD else decided[said["target"]]) in against]
+
+
+def to_enter(events, run, pid, state, trial, *, rejected):
+    """The different opinions of a second person that a start enters into the photo's history (``carried.enter_differences``):
+    those it does not hold at all, and those that it holds as an undo. Not one of these on a photo that is a reject now
+    (``rejected``, R299): the undo is in its verdict already, which an entry would make a re-check. The index holds the same
+    picture for it all the same (``carried.index_rows``)."""
+    return different(events, run, pid, state, trial) + ([] if rejected else _as_an_undo(events, run, pid, state, trial))
 
 
 def not_entered(record, state):
-    """Is there a different opinion on this record of an inspected photo that its history does not hold (``different``)? The
-    start enters it there (``carried.enter_differences``)."""
+    """Is there a different opinion on this record of an inspected photo that a start still has to enter (``to_enter``)?"""
     if record.get("source") not in ("run", "watch") or not (record.get("overrideHistory") and (state or {}).get("reviewResults")):
         return False
-    return bool(different(_photo_events(record), record.get("runId"), record.get("rowId"), state, record.get("trial")))
+    return bool(to_enter(_photo_events(record), record.get("runId"), record.get("rowId"), state, record.get("trial"),
+                         rejected=record.get("verdict") in ("불합격", "NG")))
 
 
 def with_agreements(events, run, pid, state, trial):
@@ -349,12 +463,15 @@ def with_agreements(events, run, pid, state, trial):
     place in the order where it was given: the catalogue says after which revision and which region answer
     (``afterRevision``, ``afterRegion``). An agreement of an earlier version says neither, and its time is no order. It
     is read against passing: an agreement with a pass came at once after that pass, one with a reject as late as it
-    can have come. So is a different opinion that a version kept there alone (``different``, which asks for ``trial``)."""
+    can have come. So is a different opinion that a version kept there alone (``different``, which asks for ``trial``). An
+    agreement that its author took back is there with its undo right after it (``review_claims.undone_answers``): it says
+    nothing any more, and neither does what they had said before it."""
     results = state.get("reviewResults")
     if not isinstance(results, dict):
         return events
     found = []
-    for index, event, check in _answers(events, run, pid, results):
+    for index, event, check in sorted([*_taken_back(events, run, pid, state), *_answers(events, run, pid, results)],
+                                      key=lambda entry: entry[0]):
         if check["action"] == "agree" and (event["kind"] != LEGACY or event["verdict"] == DEFECT):
             # (A frozen pass is none, and an agreement makes it none either. One with a frozen reject is a defect opinion.)
             found.append((index, check, dict(rev=event["rev"], kind=AGREE, actor=check["who"], at=check["at"],
@@ -373,6 +490,9 @@ def with_agreements(events, run, pid, state, trial):
         else:
             place = _last_stood(events, index)
         places.append((place, agreement))
+        if undone := check.get("undone"):
+            places.append((place, dict(rev=agreement["rev"], kind=UNDO, actor=undone["who"], at=undone["at"],
+                                       target=agreement["rev"], apart=True)))
     return _inserted(events, places)
 
 
@@ -468,8 +588,9 @@ def read(events):
             continue
         if kind == UNDO:
             taken = next((entry for entry in [*live, *disputes] if name and entry[0] == name
-                          and entry[2]["rev"] == event.get("target") and not entry[2].get("apart")), None)
-            if taken is not None:   # an agreement (``apart``) has the number of its decision
+                          and entry[2]["rev"] == event.get("target")
+                          and bool(entry[2].get("apart")) == bool(event.get("apart"))), None)
+            if taken is not None:   # an agreement (``apart``) has the number of its decision, and an undo of its own
                 live = [entry for entry in live if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
                 disputes = [entry for entry in disputes if entry[2] is not taken[2] and not _own_before(entry, name, taken[1])]
             continue

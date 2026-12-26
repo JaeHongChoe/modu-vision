@@ -146,8 +146,13 @@ export const errors = {
       '불량 폴더의 사진을 한꺼번에 양품으로 지정할 수 없습니다. 양품 폴더만 따로 선택하십시오.',
     import_cancelled: '사진 가져오기를 중지했습니다.',
     import_not_finished: '사진 가져오기가 아직 끝나지 않았습니다. 잠시 후 다시 시도하십시오.',
-    photo_integrity:
-      '서버에 보관한 사진 원본이 없거나 내용이 달라 학습할 수 없습니다. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
+    // details.evaluationPhoto: 학습할 때가 아니라 끝난 모델을 다시 평가할 때 대조에 실패한 사진의 이름
+    photo_integrity: (_server: string, details?: Record<string, unknown>) =>
+      typeof details?.evaluationPhoto === 'string'
+        ? details.changed === 'original'
+          ? `서버에 보관한 사진 원본이 없거나 내용이 달라 결과를 계산할 수 없습니다: ${details.evaluationPhoto}. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.`
+          : `학습 후 사진이 없어졌거나 바뀌어 결과를 다시 계산할 수 없습니다: ${details.evaluationPhoto}. 다시 학습하십시오.`
+        : '서버에 보관한 사진 원본이 없거나 내용이 달라 학습할 수 없습니다. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
     project_open: '다른 화면에서 열려 있는 프로젝트이므로 삭제할 수 없습니다.',
     project_outside_root: '서버 프로젝트 폴더 밖에 있는 프로젝트이므로 여기서 삭제할 수 없습니다.',
     state_unreadable: '프로젝트의 사진 기록을 읽을 수 없습니다. 관리자에게 문의하십시오.',
@@ -962,6 +967,8 @@ export const result = {
     goToTraining: '학습으로 이동',
   },
   loadFailed: '결과를 불러오지 못했습니다.',
+  checking:
+    '결과를 확인하고 있습니다. 평가 사진이 학습 당시의 사진과 같은지 비교한 뒤 평가합니다. 사진이 많으면 몇 분이 걸리며, 화면을 닫아도 확인은 계속됩니다.',
   modelChanged:
     '결과를 읽는 동안 모델이 바뀌었습니다. 다시 시도하여 현재 모델의 결과를 확인하십시오.',
   judgeChanged: '모델이나 판정 기준이 바뀌었습니다. 현재 결과를 확인하고 사진을 다시 선택하십시오.',
@@ -2720,7 +2727,13 @@ export const inspection = {
     ]
       .filter(Boolean)
       .join(' · '),
-  secondCheckNext: '다른 사람이 ‘오늘’에서 두 번째 확인을 맡습니다.',
+  /** 두 번째 의견을 저장할 때까지 그 계정에 첫 확인자의 이름과 의견을 표시했는지 (서버가 의견과 함께 저장한 사실) */
+  secondOpinionBasis: {
+    hidden: '첫 확인자의 이름과 의견을 표시하지 않음',
+    readable: '첫 확인자의 이름과 의견을 표시했거나 확인할 수 없음',
+    unknown: '첫 확인자의 이름과 의견 표시 여부 기록 없음',
+  },
+  secondCheckNext: '다른 사람이 두 번째로 확인합니다.',
   secondCheckList: '두 사람 확인 대기 사진',
   secondCheckListHint:
     '첫 판정에 관계없이 대기 중인 사진을 번호순으로 표시합니다. 다른 사람이 맡은 사진과 본인이 먼저 판정한 사진도 포함합니다.',
@@ -2863,6 +2876,7 @@ export const inspection = {
     `${decision}으로 확정${who ? ` · ${who}` : ''}`,
   decisionClosed: (who: string | null) =>
     `처리 불가 마감 · 불합격으로 확정${who ? ` · ${who}` : ''}`,
+  decisionPart: '부품 직접 확인',
   /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
   handledStatus: '처리 완료 · 검사하지 못함',
   decisionPending: '확정 대기',
@@ -3050,6 +3064,17 @@ export const inspection = {
     lastReason: (reason: string) => `정리 사유: ${reason}`,
     changedSince: '이 정리 뒤에 다른 의견이 기록되었습니다. 남길 판정을 다시 정하십시오.',
     unchanged: '정리한 판정과 다른 의견이 새로 기록되면 다시 정리할 수 있습니다.',
+    /** 합격으로 정리하는 첫 누름. rejects는 지금 불합격이라는 사람의 의견 수다 (0이면 이전 서버이거나 세지 못했다). */
+    passArmed: (rejects: number) =>
+      `${rejects > 0 ? `불합격 의견 ${num(rejects)}건이 있는` : '이견이 있는'} 이 사진을 합격으로 정리합니다. 사진을 다시 보고 양품이 확실할 때만 한 번 더 누르십시오.`,
+    submitAgain: '한 번 더 누르면 합격으로 정리',
+    held: (until: string | null) =>
+      `다른 사람이 맡아 확인하는 사진이어서 ${until ? `늦어도 ${until}까지는` : '맡기가 풀릴 때까지'} 이견을 정리할 수 없으며, 먼저 정리해야 하면 프로젝트 설정의 ‘맡은 확인’에서 넘겨받으십시오.`,
+    undo: '이견 정리 되돌리기',
+    undone:
+      '이견 정리를 되돌렸습니다. 이 사진은 다시 이견 정리를 기다리며, 되돌린 기록이 남았습니다.',
+    undoneOther:
+      '이견 정리를 되돌렸습니다. 화면에 표시된 판정을 확인하십시오. 되돌린 기록이 남았습니다.',
   },
   undoAutomaticHint:
     '되돌리면 이 확정 전에 사람이 확정한 판정이 다시 적용되고, 없으면 재검 대기가 됩니다. 사람이 판단한 사진은 모델의 자동 합격으로 돌아가지 않습니다. 모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다. 판정 근거가 바뀌어 재검토가 필요한 사진도 재검 대기가 됩니다. 되돌린 기록은 남습니다.',
@@ -3095,6 +3120,8 @@ export const inspection = {
   /* 결과 파일·복사 */
   outputTitle: '결과 저장',
   csv: '결과 파일(CSV) 내려받기',
+  csvReceiving: '파일을 받는 중…',
+  csvFailed: '결과 파일을 내려받지 못했습니다. 다시 시도하십시오.',
   csvNote:
     'Excel에서 열 수 있는 UTF-8 파일입니다. 자동 판정, 사람이 확정한 판정, 현재 판정과 재검토 사유를 구분합니다.',
   csvEmpty: '처리한 사진이 없어 CSV에 열 이름만 들어갑니다.',

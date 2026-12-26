@@ -201,8 +201,9 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 for candidate in candidates or [None]:
                     segmentation.require_training_classes(names, candidate)
             if candidates:
-                from .training_options import require_class_weights, require_synthesis_catalogue
+                from .training_options import require_class_weights, require_synthesis_catalogue, require_weights
                 for candidate in candidates:
+                    require_weights(project["task"], candidate)
                     require_class_weights(project["task"], counts, candidate)
                     require_synthesis_catalogue(db, candidate)
         if confirmations is not None:
@@ -457,8 +458,9 @@ def run(request, project, jid, index=0):
                         row.update(state="failed", error=progress.get("error"))
                         from .training_history import explain
                         # An automatic search tries every candidate, also after a first one that failed. A manual one
-                        # stops at a failure, but a candidate that learned nothing is a result like any other.
-                        if entry.get("automatic") or explain(row["error"])["code"] == "nothing_learned":
+                        # stops at a failure, but a candidate that learned nothing is a result like any other, and one
+                        # whose pretrained file went away says nothing about the others.
+                        if entry.get("automatic") or explain(row["error"])["code"] in ("nothing_learned", "pretrained_missing"):
                             index += 1
                             if index == len(entry["candidates"]):
                                 select(entry, project)

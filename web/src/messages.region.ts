@@ -20,6 +20,10 @@ export const regionReasons = {
     '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.',
 } as const;
 
+/** 후보를 비교하는 학습에서 첫 후보에만 가림이 적용되던 버전의 모델 */
+export const regionLostInTraining =
+  '후보를 비교하는 학습에서 검사 영역의 가림이 이 모델에 적용되지 않아 가리지 않은 사진으로 학습했습니다. 다시 학습하십시오.';
+
 export const regionHold = {
   inspection_region_hidden:
     '가린 곳이 있어 자동 합격이 없습니다. 합격 후보도 모두 사람이 확인합니다. 자동 합격을 쓰려면 검사 영역에서 가림을 해제하십시오.',

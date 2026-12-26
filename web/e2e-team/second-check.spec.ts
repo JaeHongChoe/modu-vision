@@ -129,7 +129,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         })
       ).status,
     ).toBe(200);
-    // 이 시험은 앞선 판정을 보이는 확인(동의·다른 의견)을 걷는다. 가린 확인(처음 설정)은
+    // 이 시험은 첫 의견을 표시하는 확인(동의·다른 의견)을 걷는다. 표시하지 않는 확인(처음 설정)은
     // e2e/second-check.spec.ts와 서버 시험(test_review_pace_2026_12_20)이 확인한다.
     expect(
       (
@@ -160,6 +160,8 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     const held = (await send(page, run + '/photos?verdict=REVIEW')).value.items as {
       id: number;
       name: string;
+      verdict: string;
+      decision?: string | null;
       decisionRevision: number;
     }[];
     expect(held.length).toBeGreaterThanOrEqual(3);
@@ -379,8 +381,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       const retry = second.getByRole('button', { name: '다음 사진 다시 열기' });
       await expect(retry).toBeInViewport();
       await expect(
-        second.getByText('동의를 기록했습니다. 다음 사진을 열지 못했습니다.'),
+        second.getByText('다음 사진을 열지 못했습니다.', { exact: true }),
       ).toBeInViewport();
+      await expect(second.locator('.review-last')).toContainText('동의로 기록했습니다');
       await expect(
         second.getByRole('button', { name: /판정에 동의|다른 의견|맡기 해제/ }),
       ).toHaveCount(0);
@@ -412,6 +415,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         await expect(
           second.getByText('두 사람 확인을 모두 마쳤습니다. 이번에 3장을 확인했습니다.'),
         ).toBeVisible();
+        await second.getByRole('button', { name: '오늘 화면 열기' }).click();
         await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
         await expect(second.locator('.queue-row', { hasText: name })).toHaveCount(0, {
           timeout: 1500,
@@ -465,7 +469,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       expect(decided.status).toBe(200);
     }
-    await test.step('앞선 판정을 가리면 검사자에게 보낸 응답에서도 확인한 사람과 표시 시간이 빠진다', async () => {
+    await test.step('첫 확인자의 이름과 의견을 표시하지 않아도 검사자가 보는 판정과 장수는 관리자와 같다', async () => {
       const settings = project + '/review/settings';
       const change = (secondCheckBlind: boolean) =>
         send(page, settings, 'PUT', { secondCheckPercent: 100, secondCheckBlind });
@@ -473,19 +477,36 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       expect(JSON.stringify((await send(page, project + '/decisions')).value)).toContain(
         '"visibleMs":617',
       );
+      // 검사자의 두 사람 확인 항목은 불합격뿐이고, 기다리는 사진의 목록은 담당자가 조회한다.
       const pending = (await send(second, project + '/review?kind=second&source=inspection')).value
         .items;
       expect(pending).toHaveLength(3);
       for (const item of pending) {
-        expect(item.blind).toBe(true);
-        expect(item).not.toHaveProperty('decision');
+        expect(item).toMatchObject({ blind: true, confirmsReject: true });
+        for (const said of ['decision', 'firstReviewer', 'at'])
+          expect(item).not.toHaveProperty(said);
       }
-      const photos = (await send(second, run + '/photos?awaitingSecond=true')).value.items;
-      expect(photos).toHaveLength(3);
+      expect((await send(second, run + '/photos?awaitingSecond=true')).status).toBe(403);
+      const read = async (who: typeof page) =>
+        (await send(who, run + '/photos')).value.items as (typeof held)[number][];
+      const told = await read(page);
+      const mine = await read(second);
+      const verdicts = (rows: typeof told) =>
+        rows.map((row) => [row.id, row.decision ?? row.verdict, row.decisionRevision]);
+      expect(verdicts(mine)).toEqual(verdicts(told));
       // 현재 판정과 건수는 모든 사람에게 같다. 누가 언제 확정했는지만 알리지 않는다.
-      for (const photo of photos)
+      const waiting = held.slice(0, 3).map((row) => row.id);
+      const rejected = mine.filter((row) => waiting.includes(row.id));
+      expect(rejected).toHaveLength(3);
+      for (const photo of rejected)
         expect(photo).toMatchObject({ decision: 'NG', reviewer: null, reviewedAt: null });
-      expect((await send(second, run + '/photos?current=true&verdict=NG')).value.total).toBe(3);
+      const [counted, theirs] = [await send(page, run), await send(second, run)];
+      expect(theirs.value.counts).toEqual(counted.value.counts);
+      expect(theirs.value.reviewCount).toBe(held.length - 3);
+      expect(theirs.value.secondChecks ?? null).toBeNull();
+      const rejects = run + '/photos?current=true&verdict=NG';
+      expect((await send(second, rejects)).value.total).toBe(3);
+      expect((await send(page, rejects)).value.total).toBe(3);
       expect(JSON.stringify((await send(second, project + '/decisions')).value)).not.toContain(
         'visibleMs',
       );
@@ -547,6 +568,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await expect(
       second.getByText('두 사람 확인을 모두 마쳤습니다. 이번에 3장을 확인했습니다.'),
     ).toBeVisible();
+    await second.getByRole('button', { name: '오늘 화면 열기' }).click();
     await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
 
     // 서버: 두 사람 확인이 모두 끝났고, 다른 의견을 낸 한 장은 판정이 갈린 사진으로 남았다

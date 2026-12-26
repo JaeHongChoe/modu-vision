@@ -323,6 +323,15 @@ export function reviewReason({
 export const isPending = (row: InspectionRow): boolean =>
   !row.handled && (row.needsReview === true || (row.verdict === 'REVIEW' && row.decision === null));
 
+/**
+ * 목록이 재검으로 보이고 사람의 판정을 기다리는 사진인가. 확정하지 않은 재검과, 사람이 합격으로 확정했지만 다시 판정해야
+ * 끝나는 사진(기록을 대조할 수 없는 합격, 불합격만 받는 사진)이다. 두 번째 사람의 확인만 남은 합격은 들지 않는다.
+ */
+export const asksDecision = (row: InspectionRow): boolean =>
+  isPending(row) ||
+  row.settledPassAsks === true ||
+  (row.rejectOnly === true && row.decision !== 'NG');
+
 /** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
 export const availableReview = (
   rows: readonly InspectionRow[],
@@ -330,13 +339,17 @@ export const availableReview = (
 ) => rows.find((row) => isPending(row) && claims?.[row.id] !== 'other');
 
 /** 검사 결과와 결정 기록에서 현재 판정에 대한 확인을 같은 말로 표시한다. */
-export function secondCheckText(check: NonNullable<InspectionRow['secondCheck']>) {
-  return {
+export function secondCheckText(
+  check: NonNullable<InspectionRow['secondCheck']>,
+  basis?: InspectionRow['secondOpinionBasis'],
+) {
+  const text = {
     pending: M.secondCheckPending,
     agreed: M.secondCheckAgreed,
     disagreed: M.secondCheckDifference,
     unmatched: M.secondCheckUnmatched,
   }[check];
+  return basis ? `${text} · ${M.secondOpinionBasis[basis]}` : text;
 }
 
 /**
@@ -374,6 +387,7 @@ export function recheckReason(row: InspectionRow): string | null {
     row.returnedFor === 'record_behind' ||
     row.returnedFor === 'region_defect' ||
     row.returnedFor === 'deleted_inspection_reject' ||
+    row.returnedFor === 'record_unmatched' ||
     row.returnedFor === 'carried_pass_ended'
   )
     return reasons[row.returnedFor];
@@ -437,9 +451,11 @@ export function decisionStatus(row: InspectionRow, who: string | null, sorting =
   if (said !== null) {
     const first =
       sorting && !row.closureReason ? M.sorted(said, who) : M.decisionDone(decisionWord(said), who);
-    if (!row.secondCheck) return first;
-    const opinion = secondCheckText(row.secondCheck);
-    return opinion ? `${first} · ${opinion}` : first;
+    // 화면에서 사진을 보고 확정한 판정과 구분한다.
+    const basis = row.partCheck ? `${first} · ${M.decisionPart}` : first;
+    if (!row.secondCheck) return basis;
+    const opinion = secondCheckText(row.secondCheck, row.secondOpinionBasis);
+    return opinion ? `${basis} · ${opinion}` : basis;
   }
   if (row.verdict === 'REVIEW')
     return row.returnedForDisagreement ? M.decisionReturned : M.decisionPending;
@@ -531,6 +547,7 @@ const UNJUDGED = new Set([
   'stopped_without_copy',
   'kept_photo_unused',
   'model_evidence_unavailable',
+  'model_not_ready',
 ]);
 
 const WITHOUT_PHOTO = new Set([
@@ -560,7 +577,11 @@ export const canOverride = (row: InspectionRow): boolean =>
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
 export const canDecide = (row: InspectionRow): boolean =>
-  isPending(row) || isCarried(row) || canOverride(row) || row.settledPassAsks === true;
+  asksDecision(row) || isCarried(row) || canOverride(row);
+
+/** 되돌리기를 서버가 받는가. 이전 서버는 알려 주지 않으므로 받는 것으로 둔다. */
+export const canUndo = (row: InspectionRow): boolean =>
+  row.decision !== null && row.undoRecords !== null;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {
@@ -711,7 +732,7 @@ export function nextPending(
   for (let i = 1; i <= rows.length; i++) {
     const j = (from + i) % rows.length;
     const r = rows[j];
-    if (j !== from && r && isPending(r) && !claimed.has(r.id)) return j;
+    if (j !== from && r && asksDecision(r) && !claimed.has(r.id)) return j;
   }
   return -1;
 }

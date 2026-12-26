@@ -54,12 +54,10 @@ def installation(tmp_path_factory):
         pid = create(api, "자료 이전")
         imported(api, pid, per_label=6)
         model = train(api, pid)["modelId"]
+        wait_for_model_timings()   # the measurement after a training still writes into this folder
     project = opened(root, pid)
     with store.transaction(project) as state:
         state["activeModelId"] = model
-    # The measurement that a finished training starts in the background opens the project's files, and makes them again
-    # in a folder that is being removed.
-    wait_for_model_timings()
     # The bytes, not a copy of the folder: the records inside name this place.
     kept = root.parent / "kept.tar"
     with tarfile.open(kept, "w") as tar:

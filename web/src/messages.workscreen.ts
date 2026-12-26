@@ -87,19 +87,20 @@ export const shortcuts = {
       ['A', '판정에 동의'],
       ['D', '다른 의견'],
       ['A · D', CONFIRM_RULE],
+      ['Z', '방금 기록한 답 되돌리기'],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '오늘로 돌아가기'],
     ] as readonly KeyRow[],
-  /** 앞선 판정을 보지 않는 두 사람 확인 */
+  /** 첫 확인자의 의견을 표시하지 않는 두 사람 확인 */
   reviewSecondBlind: (overlay: boolean): readonly KeyRow[] =>
     [
       ['P', '합격으로 판정'],
       ['F', '불합격으로 판정'],
       ['P · F', CONFIRM_RULE],
+      ['Z', '방금 기록한 답 되돌리기'],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '오늘로 돌아가기'],
     ] as readonly KeyRow[],
-  hiddenDecision: '앞선 판정 가림',
   reviewBinary: (overlay: boolean): readonly KeyRow[] =>
     [
       ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
@@ -110,6 +111,15 @@ export const shortcuts = {
       ['F', '불합격으로 확정'],
       ['P · F', CONFIRM_RULE],
       ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],
+      ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
+      ['Esc', '한 장씩 확인 닫기'],
+    ] as readonly KeyRow[],
+  /** 검사 이력에 해석할 수 없는 항목이 있어 불합격만 저장되는 사진 */
+  reviewRejectOnly: (overlay: boolean): readonly KeyRow[] =>
+    [
+      ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
+      ['F', '불합격으로 확정'],
+      ['F', CONFIRM_RULE],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '한 장씩 확인 닫기'],
     ] as readonly KeyRow[],

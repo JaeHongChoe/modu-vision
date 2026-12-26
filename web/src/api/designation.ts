@@ -35,7 +35,7 @@ export interface ValidationFacts {
  * missed_defects: 평가에서 놓친 불량이 있음. missed_locations: 놓친 불량은 없지만 위치를 찾지 못한 불량 사진이 있음(검출·분할).
  * no_defect_comparison: 비교할 검증 불량이 없거나 알 수 없음.
  * held_out_not_recomputed: 시험 사진 기록을 다시 계산하지 못해 저장된 결과로 판단함
- * model_files_changed: 지정한 뒤에 모델 파일이 바뀜. 표시하는 평가는 바뀌기 전 파일의 결과
+ * model_files_changed: 지정한 뒤에 모델 파일이 바뀜. 평가가 바뀌기 전 파일의 결과인지는 evaluationBeforeChange가 말한다
  */
 export type DesignationWarning =
   | 'missed_defects'
@@ -87,6 +87,7 @@ export interface DesignationPreview extends Pick<
   | 'candidateTraining'
   | 'currentTraining'
   | 'candidateHeldOut'
+  | 'evaluationBeforeChange'
 > {
   classificationMode?: InspectionMode | null;
   passCriterion?: PassCriterion | null;

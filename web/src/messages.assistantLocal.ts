@@ -123,6 +123,8 @@ export const assistantLocal = {
     missing: '삭제 범위를 확인할 수 없습니다. 거절한 뒤 프로젝트와 기록을 확인하십시오.',
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
+    openWork: (secondChecks: number, undecided: number) =>
+      `두 번째 확인 대기 ${num(secondChecks)}건 · 확정하지 않은 재검 ${num(undecided)}건`,
     alerts: (pending: number, failed: number) =>
       `통보·메일 전송 대기 ${num(pending)}건 · 실패 ${num(failed)}건`,
     effect: '이 기록과 전송 목록도 삭제합니다. 이미 보낸 알림과 프로젝트 밖의 사본은 남습니다.',

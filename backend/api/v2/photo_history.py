@@ -17,9 +17,13 @@ always written from ``derive`` and nowhere else.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from itertools import chain, pairwise
 import json
+import logging
+from pathlib import Path
 
 from . import verdicts
+from .verdicts import CARRIED, DECIDE, DISAGREE, LEGACY, RETURN, SETTLE, UNDO
 
 ACTIONS = """create table if not exists decision_actions(
     pid integer not null, revision integer not null, body text not null, primary key(pid, revision))"""
@@ -28,9 +32,204 @@ HISTORY = """create table if not exists decisions(
     actor text, at text, primary key(pid, revision))"""
 
 
+def kept(alias, path):
+    """SQL for what an action kept in ``decision_actions`` (``alias``) says at ``path``. One that is no JSON says nothing,
+    and ends no question about the other rows."""
+    return f"case when json_valid({alias}.body) then json_extract({alias}.body,'$.{path}') end"
+
+
+BASE = "base"   # row 0: the photo before anybody acted on it
+
+# THE forms of an action: what can stand beside a row of ``decisions`` with this event, by whether a word stood before the
+# row and whether one stands after it. A closed list of what the versions of this program write; an action of any other form
+# was written over another one, and nobody can read it (``_belongs`` adds what its verdict has to be, and where ``legacy``
+# stands).
+# Who adds a kind, an event, or a rule of ``verdicts.photo`` by which a word stands where none stood adds the line here in the
+# same change (and ``history_entries.KINDS`` for the ledger's entry). A form that is missing makes every photo that has it a
+# re-check on which only a reject is stored. A line that a version wrote is never taken out: its rows stay in the files.
+_SECOND, _UNDONE, _GOOD = ((DISAGREE, via) for via in ("second", "undo", "decide"))
+FORMS = {
+    # event, before, after
+    ("decision", False, False): (DECIDE,),            # a pass on a photo whose region is a confirmed defect
+    ("decision", False, True): (DECIDE, CARRIED),
+    # A second person's other opinion, given then or entered by a start for an answer that an earlier version kept beside the
+    # inspection alone (``carried.enter_differences``); and the same region, where the person changes their own reject.
+    ("decision", True, False): (_SECOND, DECIDE),
+    ("decision", True, True): (DECIDE,),
+    ("disagreement", False, False): (_GOOD, _UNDONE),
+    ("disagreement", False, True): (_GOOD,),          # the good that a settlement still waited for
+    ("disagreement", True, False): (_UNDONE, _GOOD),
+    ("settlement", False, False): (SETTLE,),
+    ("settlement", False, True): (SETTLE,),
+    ("settlement", True, False): (SETTLE,),
+    ("settlement", True, True): (SETTLE,),
+    ("undo", False, False): (UNDO, RETURN, _UNDONE),   # versions up to 2026-12-21 called that disagreement an undo
+    ("undo", False, True): (UNDO,),
+    ("undo", True, False): (UNDO, RETURN, _UNDONE),
+    ("undo", True, True): (UNDO,),
+}
+KINDS = frozenset(form if isinstance(form, str) else form[0] for forms in FORMS.values() for form in forms) | {LEGACY}
+
+
+def _once(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("a name twice")   # which of the two was meant, nobody can say
+    return found
+
+
+def _no_number(word):
+    raise ValueError(word)   # NaN and Infinity are no JSON
+
+
+_decode = json.JSONDecoder(object_pairs_hook=_once, parse_constant=_no_number).decode
+
+
+def _text(said):
+    return isinstance(said, str)
+
+
+def _number(said):
+    return type(said) is int and 0 <= said < 2**63
+
+
+# What the index calculates with, where an action says it (``null`` says nothing): of any other type it held the index of the
+# whole inspection back. The word that stood (``_WORD``) is said by row 0, by what an earlier version left (``state``), and by
+# what a repeat or its confirmation names.
+_WORD = dict(decision=_text, disputedDecision=_text, reviewer=_text, reviewedAt=_text, returnedFor=_text, sourceRun=_text,
+             sourcePhotoId=_number)
+_TYPES = dict(
+    _WORD, seq=_number, target=lambda said: type(said) in (int, str),   # a revision, or ``region@<number>``
+    verdict=_text, state=_WORD, source=_WORD, confirms=_WORD)
+
+
+def _typed(found, types=_TYPES):
+    for name, right in types.items():
+        if (said := found.get(name)) is None:
+            if name == "seq" and name in found:
+                return False
+        elif not (isinstance(said, dict) and _typed(said, right) if isinstance(right, dict) else right(said)):
+            return False
+    return True
+
+
+def _belongs(found, revision, row, base, followed, entered):
+    """Can this action stand beside its row (``FORMS``), and does it say what the row says? A decision or a settlement gives
+    the word that stands after it. A decision that left none was held, by a defect that counts: it changed the word that
+    stood, or confirms a repeat (``confirms``). A disagreement names the word that stood before; the good given over somebody
+    else's word against passing names that word instead, and is the word that stands if one does. So does the disagreement
+    that a start took from the answers beside the inspection (``carried.enter_differences``): it names the decision that was
+    answered (``entered``), whatever had been said since.
+    ``legacy`` is what an earlier version left (``state``): beside any row of a photo without a row 0, since that version acted
+    on it first (``keep_frozen``). Beside a row 0 a start took it from the ledger, with the word of its row and the model's
+    (``record_recovery``), and never as a decision, which is read as one without an action of its own.
+    ``carried`` is the first row of a photo that repeats another one. It says no verdict of its own, and it was written beside
+    a row 0 that names what is repeated (``base_of``, ``source``), or, by a start that brought the history back from the
+    ledger, before the action that came after it. The pass that a person gave last has neither."""
+    kind, verdict = found["kind"], found.get("verdict")
+    event, before, after = row
+    if kind == LEGACY:
+        left = found.get("state")
+        return bool(left) and (base is None or event != "decision" and (left.get("decision"), left.get("verdict")) == (
+            after, base.get("verdict")))
+    form = (kind, found.get("via")) if kind == DISAGREE else kind
+    if form not in FORMS.get((event, before is not None, after is not None), ()):
+        return False
+    if kind == CARRIED:
+        source = (base or {}).get("source")
+        named = isinstance(source, dict) and bool(source.get("sourceRun"))
+        return revision == 1 and verdict is None and (named or followed)
+    if kind in (DECIDE, SETTLE):
+        return verdict == after if after is not None else verdict is not None and (
+            kind == SETTLE or verdict != before or bool(found.get("confirms")))
+    if form == _GOOD:
+        return after is None or found.get("opinion") == after
+    return (kind != DISAGREE or before is None or verdict == before
+            or form == _SECOND and entered is not None and entered(found.get("target"), verdict))
+
+
+def _entered(db, pid, revision):
+    """For the disagreement beside row ``revision``: could a start have entered it for an answer to the decision ``target``,
+    which said ``verdict``? The answer was given while that decision stood, so the row says a time before the one of a later
+    row that comes before it. Every other row is written after the rows before it."""
+    def asked(target, verdict):
+        if type(target) is not int or not 0 < target < revision:
+            return False
+        rows = [tuple(row) for row in db.execute("""select revision,event,decision,at from main.decisions
+            where pid=? and revision between ? and ? order by revision""", (pid, target, revision))]
+        try:
+            times = [datetime.fromisoformat(row[3]) for row in rows]
+            return rows[0][:3] == (target, "decision", verdict) and times[0] <= times[-1] < max(times[1:-1])
+        except (IndexError, TypeError, ValueError):   # no such row, none between, or a time that is none
+            return False
+    return asked
+
+
+def action(body, revision, row=None, base=None, followed=False, entered=None):
+    """THE definition of an action that can be read: what is kept in ``decision_actions`` beside row ``revision``, or None
+    where nobody can read it. It is a JSON object that says every name once and whose kind this version knows: ``base``
+    beside row 0, one of ``KINDS`` beside any other. What the index calculates with has its type (``_TYPES``), and it has a
+    form that its row can have (``_belongs``). ``body``: the bytes of the text; ``row``: the event of the row, the word that
+    stood before it and the one after it, or None: the history has no such row, so nothing says what was done there (row 0
+    never has one); ``base``: the action beside row 0 of the photo; ``followed``: another one comes after it;
+    ``entered``: ``_entered`` of the row.
+    A query has no twin of this that could say something else (as ``history_entries.register``)."""
+    try:
+        found = _decode(body.decode())
+    except (AttributeError, RecursionError, ValueError):   # no text; nested too deep; no UTF-8, no JSON
+        return None
+    kind = found.get("kind") if isinstance(found, dict) else None
+    known = kind == BASE if revision == 0 else isinstance(kind, str) and kind in KINDS
+    read = known and _typed(found) and (revision == 0 or row is not None and _belongs(
+        found, revision, row, base, followed, entered))
+    return found if read else None
+
+
+def read_actions(db, pids=None):
+    """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table."""
+    rows = db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone()
+    sql = f"""select a.pid,a.revision,case when typeof(a.body)='text' then cast(a.body as blob) end,
+                     {"d.pid is not null,d.event,d.previous,d.decision" if rows else "0,null,null,null"}
+              from main.decision_actions a {"left join main.decisions d on d.pid=a.pid and d.revision=a.revision" if rows else ""}"""
+    if pids is not None:
+        sql += " where a.pid in (select value from json_each(?))"
+    rows = db.execute(sql + " order by a.pid,a.revision", () if pids is None else (json.dumps(list(pids)),))
+    base = None
+    for (pid, revision, body, there, *row), after in pairwise(chain(rows, [(None,)])):
+        found = action(body, revision, row if there else None, base, after[0] == pid, _entered(db, pid, revision))
+        yield pid, revision, found
+        base = None if after[0] != pid else found if revision == 0 else base   # never the row 0 of another photo
+
+
+NAMED = 1000   # damaged photos named in the log by one process
+_named = set()
+
+
+def unreadable(db, pids=None, tables=None):
+    """The photos with an action in their history that nobody can read (``action``), on whatever row. It could have been a
+    dispute, an undo or a reject, so nothing that stands above it is proven: such a photo is a re-check until somebody
+    rejects it, and nothing but a reject is stored on it (``inspection.change_decision``). The row stays as it is.
+    ``pids`` None: of the whole inspection."""
+    if "decision_actions" not in (_tables(db) if tables is None else tables) or pids is not None and not pids:
+        return set()
+    found = {pid for pid, _, said in read_actions(db, pids) if said is None}
+    if found:
+        file = next((row[2] for row in db.execute("pragma database_list") if row[1] == "main"), "")
+        for pid in sorted(found):
+            if (name := (file, pid)) not in _named and len(_named) < NAMED:
+                _named.add(name)
+                logging.getLogger(__name__).warning(
+                    "An action in the history of photo %s of the inspection %s cannot be read; its pass is held",
+                    pid, Path(file).parent.name)
+    return found
+
+
 def schema(db):
+    from .carried import mark_actions
+
     db.execute(HISTORY)
     db.execute(ACTIONS)
+    mark_actions(db)
 
 
 def _tables(db):
@@ -140,15 +339,14 @@ class History:
         self.rows = ([tuple(r) for r in db.execute(
             "select revision,event,previous,decision,actor,at from main.decisions where pid=? order by revision", (pid,))]
             if "decisions" in tables else [])
-        metas = ({r[0]: json.loads(r[1]) for r in db.execute(
-            "select revision,body from main.decision_actions where pid=?", (pid,))}
-            if "decision_actions" in tables else {})
+        metas = {revision: said for _, revision, said in read_actions(db, [pid])} if "decision_actions" in tables else {}
         notes = ({r[0] for r in db.execute("select revision from main.decision_notes where pid=?", (pid,))}
                  if "decision_notes" in tables else set())
         self.metas = metas
+        self.damaged = {revision for revision, meta in metas.items() if meta is None}   # ``unreadable``
         mode, broken = spec.get("mode"), failed(row)
         base = metas.get(0)
-        self.base = base if base and base.get("kind") == "base" else (
+        self.base = base if base else (
             dict(kind="base", known=False, verdict=model_verdict(row)) if self.rows else base_of(db, pid, row, details, spec))
         self.facts = facts_of(details)
         self.regions = region_answers(db, pid, tables)
@@ -157,7 +355,12 @@ class History:
         for revision, event, previous, decision, actor, at in self.rows:
             meta = metas.get(revision)
             item = dict(rev=revision, actor=actor, at=at)
-            if meta:
+            if revision in self.damaged:
+                # As the record's own reader takes it (``opinions``): a reject stays one, anything else is a word that
+                # names nobody and says nothing for passing.
+                item.update(dict(kind=verdicts.DECIDE, verdict="NG", sorting=is_sorting(mode, decision, broken, False))
+                            if event == "decision" and decision == "NG" else dict(kind=verdicts.LEGACY, state=None, actor=None))
+            elif meta:
                 item.update(kind=meta["kind"], verdict=meta.get("verdict"), target=meta.get("target"),
                             sorting=bool(meta.get("sorting")), held=meta.get("held"), reason=meta.get("reason"),
                             previous=previous if meta["kind"] == verdicts.LEGACY else meta.get("previous"),
@@ -185,7 +388,8 @@ class History:
                 item.update(kind=verdicts.LEGACY, state=None, previous=previous)
                 self.unread = revision
             if item["kind"] == verdicts.LEGACY:
-                item["plain"] = decision if event == "decision" else None   # what its author said with it (``opinions``)
+                # What its author said with it (``opinions``). Of an action nobody can read, nothing.
+                item["plain"] = decision if event == "decision" and revision not in self.damaged else None
             self.events.append(item)
         raw = db.execute("select decision,reviewer,reviewedAt from main.photos where id=?", (pid,)).fetchone()
         if not self.rows and raw and raw[0] is not None and self.base.get("source"):
@@ -222,7 +426,14 @@ class History:
         return (with_regions(self.events, self.regions) if self.regions else self.events) + list(extra)
 
     def derive(self, extra=(), facts=None):
-        return verdicts.photo(self.base, self.actions(extra), dict(self.facts, **(facts or {})))
+        out = verdicts.photo(self.base, self.actions(extra), dict(self.facts, **(facts or {})))
+        if self.damaged and out["decision"] != "NG" and self.spec.get("mode") != "sorting":
+            from .record_recovery import UNMATCHED
+
+            # Whatever stands beside an action nobody can read is no pass, and waits for a person.
+            out.update(decision=None, reviewer=None, reviewedAt=None, needsReview=True, blockOnUndo=True,
+                       returnedFor=UNMATCHED, saidPass=out["saidPass"] or out["decision"] == "OK")
+        return out
 
     def standing(self, extra=()):
         return verdicts.fold(self.actions(extra))

@@ -14,7 +14,9 @@ from backend.assistant.catalogue import policy
 from backend.engine import patchcore_tiles, getitune_portable
 from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
-from . import acceleration, calibration, designation, inspection_region, model_kind, routes, store, verdict
+from . import acceleration, calibration, designation, evaluation_jobs, inspection_region, model_kind
+from . import response_models as output
+from . import routes, store, verdict
 from .display_names import TASK_NAMES, TRIAL_NOTICE, display_zone, model_number, model_reference, task_title
 from .errors import ApiV2Error
 from .package_privacy import portable_metadata, write_graph
@@ -364,9 +366,15 @@ def metadata(project, model_id):
 @router.get(
     "/projects/{project_id}/models/{model_id}/package", openapi_extra=policy("read"),
     response_class=FileResponse,
-    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
+    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}}
+    | output.json_response(output.EvaluationPending, 202),
 )
 def download_model_package(project_id: str, model_id: str, request: Request):
+    """202 with a job when many photos have to be compared or evaluated first. Ask again when that job is done."""
+    return evaluation_jobs.answered(lambda: model_package(project_id, model_id, request))
+
+
+def model_package(project_id, model_id, request):
     project = routes._project(request)
     routes._model(request, project, model_id)
     if project["task"] == "text_reading":

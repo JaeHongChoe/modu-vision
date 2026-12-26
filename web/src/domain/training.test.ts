@@ -276,6 +276,8 @@ it('자동 학습의 단일 기본 모델을 검증에서 고른 후보로 표�
 
 it('자동 후보에서 타일과 학습률·불량 합성을 기본 설정과 구별한다', () => {
   expect(candidateSettings({})).toBe('');
+  expect(candidateSettings({ pretrained: true })).toBe('');
+  expect(candidateSettings({ pretrained: false })).not.toBe('');
   expect(candidateSettings({ inputMode: 'tile' })).toBe('입력 방식 타일');
   expect(candidateSettings({ tileSize: 512, tileOverlap: 128 })).toBe(
     '타일 크기 512px · 겹침 폭 128px',

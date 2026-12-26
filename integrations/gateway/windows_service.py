@@ -102,7 +102,7 @@ def run_program(role, ready, stop, commissioning=None):
     path = folder / ("site.toml" if role == "gateway" else "camera.toml")
     platform.require_config(path)
     log = folder / "state" / f"{role}.log"
-    platform.require_output(log)
+    platform.require_output(log, "서비스 기록 파일")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[RotatingFileHandler(log, maxBytes=5_000_000, backupCount=4, encoding="utf-8")])
     if role == "gateway":
@@ -174,6 +174,8 @@ def dispatch(role):
             # Never include environment values or exception arguments in the log.
             logging.error("Service exited (%s)", type(error).__name__)
         finally:
+            for handler in logging.getLogger().handlers:
+                handler.flush()   # the lines the gateway handed over (gateway.LogQueue), before the service is stopped
             finished.set()
 
     @main_type

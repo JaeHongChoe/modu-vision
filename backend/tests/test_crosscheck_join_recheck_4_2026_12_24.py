@@ -148,7 +148,7 @@ def test_white_space_and_revision(plant):
                 seen = views(plant, run)
                 if value == "\u200b":
                     # Not whitespace by str.strip. A different first word may lack agreement.
-                    if (not setting and seen != PASS) or (setting and not (seen[0] == seen[1] and seen[3:] == HELD[3:])):
+                    if not (seen[0] == seen[1] and seen[3:] == HELD[3:]):   # R239: with the check off as with it on
                         different.append((setting, field, repr(value), seen))
                 elif seen != HELD:
                     different.append((setting, field, repr(value), seen))
@@ -207,7 +207,8 @@ def test_a_different_person_takes_a_released_claim(plant, cause):
     run = inspected(plant, ("first", "OK"))
     item = f"second/inspection/{key(run)}/1"
     action = dict(item=item, action="claim")
-    previous = plant.second.post(base + "/review/actions", json=action).raise_for_status().json()["claimedBy"]
+    theirs = dict(action, item=f"inspection/{key(run)}")   # the number that an inspector's list gives
+    previous = plant.second.post(base + "/review/actions", json=theirs).raise_for_status().json()["claimedBy"]
     with store.transaction(plant.project) as state:
         claim = state["reviewClaims"][item]
         if cause == "empty":
@@ -268,7 +269,8 @@ def test_one_decision_then_a_rewrite_of_the_history(plant, how):
         if expected == "재검":
             assert entry(plant.second, base, run)
             says(plant.first, run, "OK").raise_for_status()
-            seen.append((ledger(api, base)[key(run)]["verdict"], counted(plant)[0], entry(plant.second, base, run)["kind"]))
+            assert entry(plant.second, base, run)   # theirs too, as an ordinary re-check: the manager's list names the step
+            seen.append((ledger(api, base)[key(run)]["verdict"], counted(plant)[0], entry(api, base, run)["kind"]))
             says(plant.second, run, "OK").raise_for_status()
     check(seen == [("재검", 0, True), ("재검", 1, "second"), ("합격", 0, False)], seen)
 

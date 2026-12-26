@@ -550,7 +550,8 @@ export const isKnownSetting = (key: string): boolean => key in M.settings;
 export function candidateSettings(options: AdvancedOptions): string {
   const changes: string[] = [];
   for (const [key, value] of Object.entries(options)) {
-    if (value == null || key === 'model') continue;
+    // 파일이 있는 모델은 원래 그 파일로 시작하므로, 끈 경우에만 표시한다.
+    if (value == null || key === 'model' || (key === 'pretrained' && value === true)) continue;
     if (key === 'synthesis') {
       changes.push(
         M.candidateSynthesis(isPatchModel(options.model) ? null : options.synthesis?.targetClass),

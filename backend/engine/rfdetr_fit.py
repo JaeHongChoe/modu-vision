@@ -16,6 +16,9 @@ if __package__:
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from oriented_geometry import RotatedBox
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 
 WEIGHTS_SHA256 = "3d259462916d07ec32c0c777eae8f48986497df625e8830070e80ab4fb1bccf2"
 

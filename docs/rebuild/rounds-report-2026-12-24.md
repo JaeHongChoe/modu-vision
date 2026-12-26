@@ -717,9 +717,170 @@ I looked at the form of 후보 시험 in the pictures of the browser file: 직�
 ### What is left
 
 - The codes `unsupported_model`, `model_deleted`, `line_model_mode` and `not_found` have no sentence in the list of the line either. The task named one code, so I left them.
-- A person can name 정밀형 as a candidate while only the file of 경량형 is there. The form says so, but the start is not refused, and the engine would then try to fetch the file.
-- A server told to use files (`MODU_GETITUNE_PRETRAINED=1`) that has neither the file of 경량형 nor the one of 빠른 분류 still lets the one button and the automatic training take 경량형 as if its file were there, at every number of photos. It was so before.
+- (Closed in section 16.) A person can name 정밀형 as a candidate while only the file of 경량형 is there. The form says so, but the start is not refused, and the engine would then try to fetch the file.
+- (Closed in section 16.) A server told to use files (`MODU_GETITUNE_PRETRAINED=1`) that has neither the file of 경량형 nor the one of 빠른 분류 still lets the one button and the automatic training take 경량형 as if its file were there, at every number of photos. It was so before.
 - The memory of 빠른 분류 above about 35,000 training photos, as written above.
 - The fixed waits of 600 seconds in the browser files (the examiner's N5) are not part of this round.
 
 No process of mine is left on the development server or on this machine, and my working copy on the server is removed. One of my commands wrote a small file with counts into the temporary folder of the server's system, outside the project's folder, and removed it at once.
+
+## 16. Seventh round, 26 December 2026
+
+The check of the sixth round sent it back with six required points. Each has its own commit. No other branch was merged.
+
+### What was built
+
+- **A model starts from its own file (R379; rows 16, 17 and 18).** `training_options.starts_from_file(model)` is the one question. It says yes when the file of that model is there and the setting `MODU_GETITUNE_PRETRAINED` is not 0. Any other value of the setting, also 1, means the same as no setting. The choices of the catalogue, the check before the start, the estimate, the plan of the automatic training, the candidates the server chooses, a named candidate and `resolve` ask it; `routes._pretrained` is gone. With the file of 분류 정밀형 alone, this model starts from it. A named candidate without its file is accepted and starts from nothing, and the form says so before the start. A person who asks for the file of a model that has none is refused, as before.
+- **`pretrainedAvailable` stays the plain fact that the file is there.** The settings page prints it as "file there" or "no file". On a server with the setting 0 the new question would have made it say that an installed file is missing.
+- **No training fetches a file.** The file can go away between the accepted start and the training. The engine adapter now looks once more and ends such a training with a sentence that names the model, because the library would fetch what it does not find. YOLOX-Tiny, SegNeXt and an automatically chosen YOLOX-S had a check of their own.
+- **Reasons stored as one text (rows 03 and 04).** `"changed_evidence"` is read as that reason: the record is blocked again, and an old sorting record does not show its label again.
+- **`model_not_ready` in the lists (row 22).** It is now in `test_line_timing.FAILURES` and in `test_field_tally_2026_12_24.NOT_JUDGED`. The third list of this kind is in the product: `pass_invariant.FAILURES`, the reasons with which no finished result carries a pass. The code is there now, with a case.
+- **The preparation of the moved installation (row 24)** waits for the measurement in the background before it packs and removes the folder. That was the cause of the twelve errors of section 15.
+- **The size shown for 경량형 (row 21)** is 224. The catalogue took the settings of the default model for every classification model, so beside 빠른 분류 the number of rounds and the batch were wrong too. Each of the two EfficientNet models now shows the settings of its own training, from the function that starts it.
+- **The rows of the decision list** are counted again in `test_reason_of_the_photo.py`: three on the page, three lines, and four lines in the table with its headings.
+
+### Cases
+
+All new cases were run on the program of `cbd3ca2d5` first and failed there, except the states that were right before.
+
+| Row | Cases |
+| --- | --- |
+| R379 | `test_search_the_server_chooses.py`: 24 states (빠른 분류 there or not, four states of the two files, no setting, 1 and 0) with every place that asks; the named candidate without its file; the file that went away, for both models. `test_quality_real_data.py`: the function itself, with real files |
+| 03, 04 | `test_reason_of_the_photo.py`: the reason as a list and as one text, for the review and for the sorting record |
+| 21 | `test_search_the_server_chooses.py`: the size, the rounds and the batch shown for both models in 16 states |
+| 22 | the two named files, and `test_crosscheck_fixes.py` for the third list |
+| 24 | `test_model_identity_after_a_move_2026_12_24.py`: a slowed measurement has ended when the packing begins |
+
+These expectations changed, each in the commit of its row:
+
+- `test_search_the_server_chooses.py`: the case "a server told to use files it does not have chooses none" is gone, because the setting 1 no longer means that. The state is one of the 24. The estimate of 정밀형 with its file alone no longer names the file of 경량형; the 24 states hold the new rule.
+- `test_reason_of_the_photo.py`: a reason stored as one text was expected to be dropped, and is now expected to be read.
+- `test_quality_real_data.py`: 1 is expected to mean the same as no setting.
+- `test_training_from_nothing.py`, `test_quality_default_classifier.py`, `test_api_v2_audit_contract.py`: their preparation says which file is there, no longer what the removed function answers. What they expect is the same. For this reason some of their old cases also fail on `cbd3ca2d5` in their new form.
+
+Marks: 162 lines with skip, 39 with xfail and 16 with importorskip in the backend tests before and after. None moved.
+
+### Runs of the seventh round
+
+| Lane | What | Result |
+| --- | --- | --- |
+| Server, new cases against the program of `cbd3ca2d5` | `test_search_the_server_chooses.py` | 31 failed as expected, 32 passed |
+| | `test_reason_of_the_photo.py`, `test_crosscheck_fixes.py` | 3 failed as expected, 116 passed |
+| | the case of the preparation, without the wait | 1 failed as expected |
+| | the two lists as they were, the default classifier, from nothing | 13 failed as expected, 36 passed |
+| Server, `104e10e01` | the search, the default classifier, from nothing, `test_crosscheck_fixes.py` | 189 passed |
+| | the reasons and the audit contract | 39 passed |
+| | the case of the preparation | 1 passed |
+| | `test_field_tally_2026_12_24.py`, `test_line_timing.py` | 214 passed |
+| Server, `104e10e01`, the files that read the change | 59 files of the training choices, the plans, the estimates and the reasons, one process for each file | 1,414 passed, 8 skipped, 1 failed: `test_api_v2_segmentation.py::test_engine_journey`, see below |
+| Server, that case again, side by side on `104e10e01` with the new browser line and on `cbd3ca2d5` | `test_engine_journey` | 1 passed on each, in 168 and 163 seconds |
+| Hosted, `104e10e01` (run 51876300201) | the web job: types, lint, all unit tests, build | success |
+| Server, with the new browser line | format and lint of the two changed web files; the two cases of the form in `status-reads.spec.ts` | no error; 2 passed |
+
+`test_engine_journey` trains a real segmentation. In the first run it was in round 4 of 50 when its 626 seconds had passed; the load of the server was about 44 then, from several workers. With a load of 16 it needed less than three minutes on both programs, so I count the failure to the load.
+
+### Page looked at
+
+The form of 후보 시험 with 직접 지정, at 1366x768 and at 1920x1080 in the light theme. 분류 경량형 shows "기본값 (224픽셀)", its cause stands below it, and nothing is cut off. The pictures are on the server under `captures/fx-rounds-1-round-seven`. That server runs with the setting 0; the sentence for a missing file was not looked at again.
+
+### What is left
+
+- **Row 19, the estimate of the two models that can be the default, is not a few lines, so I left it.** The history of times is kept by a description of the training, and this description does not name the default model. The estimate of the page would have to plan the one-button training, with its split, to know it, and two other places have to write the same key.
+- With the file of 정밀형 alone and without 빠른 분류, the one button still trained 경량형 from nothing. Section 17 ends that.
+- `training_history_unavailable` is also a reason without a judgment and was not in `pass_invariant.FAILURES`. Section 17 adds it.
+- The examiner's file `test_crosscheck_rounds_sixth_2026_12_26.py` reads `routes._pretrained`, which no longer exists. Whoever runs it on this head has to change that line.
+- `test_patch_classification.py` did not run, because it has a row of its own. The whole backend suite did not run either.
+
+No process of mine is left on the development server or on this machine, and my working copy on the server is removed.
+
+
+## 17. The merge with the joint tree, 26 December 2026
+
+The joint tree (`b6c0914b0`) is merged into this branch in one merge commit. Six small commits follow it: the two of R384 and the four points of the second look (R385).
+
+### The ten conflicts
+
+| File | What the merged file holds |
+| --- | --- |
+| `decision_records.py` | the imports of both sides |
+| `inspection.py` | the imports of both; a photo with an unreadable action is taken out of the settled ones first, and the recipe is read through `stored_values.run_spec`; a photo that belongs to no record is "unmatched" before its stops are asked for its own recipe |
+| `report_tables.py` | `asked` as the third value of `_standing`, with `asked.heading`, together with `stored_values.run_spec` |
+| `review_queue.py` | the imports of both |
+| `routing_forecast.py` | the imports of both |
+| `training_options.py` | `answer_counts` and `foreignGood` side by side |
+| `test_model_identity_after_a_move_2026_12_24.py` | my case; the wait for the measurement stands once, at the place where the joint tree has it |
+| `docs/manual/limits.md` | my points 7 and 8; those of the joint tree are now 9 and 10 |
+| `DecisionStrip.tsx` | the stopped inspection first, then my branch "never opens" |
+| `PassEvidence.tsx` | the imports of both |
+
+More places had to change although `git` saw no conflict:
+
+- `evidence_outlook.py` is new in the joint tree and did not know the three reasons of this branch: a model trained from nothing, a model without a pass criterion, and more than two labels. It has a sentence for each now, and it does not count photos towards an evidence that such a model can never reach. Its case and `design-recheck-guidance-2026-12-22.md` have the three reasons too.
+- `review_queue.py` explains a pass that a second answer holds. This new call of `reason_message` gets `judged`.
+- `test_search_after_a_failed_candidate.py`: one case gave its photos invented digests. The joint tree compares every photo with its digest before an evaluation, so the photos have their real one now. What the case expects is the same.
+- `pass_stops.REASONS` did not know `model_not_ready`, the reason of this branch. It stands there now as a reason that ends one record. The joint tree's own case about shared reasons found this.
+- `test_masked_frozen_photos_2026_12_25.py` expected two candidates of the automatic training. With the rules of this branch the server plans one candidate where 빠른 분류 has no file, and two where it has. The case expects the planned number now, and its photos can be learned in a short training. Its question, the test photos beside a masked region, is the same.
+- `test_assistant_comparison_preview.py` was already wrong on this branch before the merge: it needed two candidates that the server no longer chooses. It names them itself now. What it expects of the comparison is the same.
+
+**A call without `judged`.** The joint tree added two calls of `reason_message`. The one that has none is in `field_learning._why`: it writes the fixed reason that a second person has not answered yet. No reason of the model can stand behind that one.
+
+**Stand-in models.** None of my stand-ins needed a new expectation or a new `passGate`. Those that are meant as trained models already name their good class (`FakeClassifier` in `test_day_one_routing.py` and `test_quality_review_share.py`). Two cases have models without a record of it (`test_v2_enhancement.py`, `test_crosscheck_perf_2026_12_20.py`); neither asks about a pass, and both passed unchanged.
+
+### The two commits of R384
+
+- **The one button trains the model whose file is there.** With the file of 분류 정밀형 alone and without 빠른 분류 it trains 정밀형 from this file. `training_options.default_network` is the one answer, for the page, the estimate, the check before the start and the training itself. The engine reads the name of the model from the settings of the server too; before, it took 경량형 for every training without settings. The 24 states have their expectation for the one button. In consequence the automatic training compares four candidates of 정밀형 where only its file is there, also beside 빠른 분류. Before, it trained one model there. Two cases depended on what the machine has installed and no longer do: `test_sample_project.py` looks into an empty folder for the files, and one case of `test_invalid_setting` in `test_v2_training_options.py` says itself that the file is missing. The development server has the file of 정밀형, which is why they failed there.
+- **`training_history_unavailable` is in `pass_invariant.FAILURES`**, with its line in the case.
+
+### The four points of the second look
+
+1. **No training process opens a connection to another machine (rows 27 and 28).** `backend/engine/stay_offline.py` is the one place. It refuses every connection and every search for an address that is not this machine, whichever library asks, and it takes away the settings of a proxy. To the library this is a machine without a network, so a file in its own folder is still found. When a training ends because of that, or because the library failed while it loaded the pretrained file, the person reads "‘분류 정밀형’ 모델의 사전 학습 파일이 없거나 손상되었습니다. 파일을 설치한 뒤 다시 학습하십시오." The second look in the adapter is gone; a file that is missing at the start is now noticed by the engine itself, some seconds later. This replaces what section 16 says about the adapter.
+   - These can fetch: `getitune_fit.py` (경량형 with requests, 정밀형 with torch.hub, the dense models with torch.hub) and the older trainer behind `training_cli` (torchvision, and the hub of the model names). `anomalib_fit.py`, `rfdetr_fit.py`, `frozen_classifier_fit.py`, `patch_classifier_fit.py` and `patchcore_fit.py` check their file first, but their libraries could fetch as well. All seven use the one place. The training of character reading and the one of image improvement load no such library.
+   - **The older trainer behaves differently now.** It used to fetch the file of its model during the first training. It ends with the sentence instead. The separate download that a person starts beforehand still works, because it does not run in a training process.
+   - An empty file counts as missing in `training_options.available`, for every model.
+2. **`model_not_ready` is in the four lists** (row 31): `inspection.failed`, the counts of an inspection, `training_options._scorable` and `UNJUDGED` of the web. An inspection keeps the counts it was made with. `training_history_unavailable` is in none of these four lists; I was not asked to add it.
+3. **The start refuses what the look before it refuses** (row 30). `pretrained=true` for a model without its file is answered with 422 and the same sentence, by the single start and by the search with named candidates, before a job exists.
+4. **A waiting candidate keeps its start** (row 29). The candidates that the server chose with a file are stored with `pretrained=true`, those of a classification also with the name of the model. If the file is gone when their turn comes, that candidate ends with the sentence and the search goes on, also the one that is not automatic. The list of candidates shows `pretrained` only where it is switched off, because its own file is the normal start of a model. The first candidate of an automatic training is the one button itself; it has no settings and begins together with the order, so nothing is stored for it.
+
+### The runs
+
+Everything ran on the development server, except where the table says hosted. The load was below 40 at each start.
+
+| What | Result |
+| --- | --- |
+| The new cases on the merge alone, without the six commits | `test_search_the_server_chooses.py`: 16 failed, 53 passed. `test_crosscheck_fixes.py` and `test_search_after_a_failed_candidate.py`: 4 failed, 112 passed. These are the failures that the commits end. |
+| The files of the task, 149 files, first pass (123 files) | 3,334 passed, 8 skipped, 44 xfailed, 5 failed, 1 error; one long file was cut at my limit of 50 minutes |
+| Second pass: the repeats, the rest of the long file and the last 26 files | 862 passed, 1 skipped, 14 xfailed, 1 failed |
+| Browser with the real server, `training-facts.spec.ts` and `status-reads.spec.ts` | 17 passed |
+| Vitest, `training.test.ts` and `inspection.test.ts` | 123 passed |
+| Generated types and coverage, made again from the merged tree | no difference; the typecheck has no error |
+| Prettier and eslint on the five changed web files | no error |
+
+The two passes overlap, so their totals cannot be added.
+
+**The failures of the first pass:**
+
+- `test_assistant_comparison_preview.py::test_comparison_names_the_holdout_before_opening_it`, `test_every_shared_reason_ends_in_a_round_2026_12_25.py::test_every_reason_of_the_product_says_whom_it_ends`, `test_masked_frozen_photos_2026_12_25.py::test_an_automatic_training_with_a_masked_region_shows_its_test_photos`, `test_sample_project.py::test_the_sample_ends_with_a_model_wherever_it_is_offered[automatic-without the feature model]` and `test_v2_training_options.py::test_invalid_setting[setting8]`: the causes and the corrections stand above. All passed in the second pass.
+- The error was in `test_join_copy_folders_2026_12_23.py::test_a_pass_the_project_holds_leaves_the_pass_folder_when_that_is_back`: its preparation missed a time limit under load. Alone it passed.
+- The long file is `test_one_verdict_at_every_exit.py`. Of its 388 cases 295 had ended (271 passed, 24 xfailed). The second pass ran the functions from line 1100 on, which hold the other 93, and all passed.
+
+**The failure of the second pass is an older race and is still there.** `test_review_verdict_fixes_2026_12_18.py::test_an_inspection_writes_no_verdict_after_the_service_has_stopped` found one result that was written after the service had stopped. I repeated the case 16 times on this tree and 16 times on the joint tree without this branch: it failed once on each. I did not change it. Somebody should decide whether the product or the case has to wait for the photo that is being judged at the stop.
+
+**The marks.** Lines in `backend` with a skip, with `xfail`, with `mark.xfail` and with `importorskip`, and lines in `web` with skip, only, fixme or todo:
+
+| Tree | skip | xfail | mark.xfail | importorskip | web |
+| --- | --- | --- | --- | --- | --- |
+| common base | 157 | 39 | 17 | 16 | 50 |
+| this branch before the merge | 162 | 39 | 17 | 16 | 54 |
+| joint tree | 163 | 62 | 36 | 18 | 53 |
+| the merge | 168 | 62 | 36 | 18 | 57 |
+| the last commit | 169 | 62 | 36 | 18 | 57 |
+
+The merge has exactly the marks of both sides. The one new skip is in `test_no_training_fetches_a_file.py`: its cases with the real engine need the interpreter of the engine. They ran on the development server.
+
+**The pages.** I looked at pictures of the decision strip, the reason of a photo in 재검 and the form of 후보 시험 at 1366x768 and 1920x1080, and at the opened 근거 보기 at 1366x768. Nothing is cut off or overlaps, and the strip, the line about 자동 합격 and the reason of the photo give the same cause.
+
+### What is left
+
+- Row 19, the estimate for the two models that can be the default, stays a named limit.
+- The whole backend suite did not run, and `test_patch_classification.py` did not run, because it has a row of its own.
+- The hosted web job runs once on the last commit. Its result is in the message that ends this task.

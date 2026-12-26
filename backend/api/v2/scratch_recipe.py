@@ -58,7 +58,7 @@ def facts(state, defaults, options=None):
     from . import store, training_options
 
     options = options or {}
-    if (defaults.get("engine") != "getitune" or defaults.get("backbone") != "efficientnet_b0"
+    if (defaults.get("engine") != "getitune" or defaults.get("backbone") not in MODELS
             or options.get("model", MODELS[0]) not in MODELS or options.get("warmStart")
             or options.get("pretrained", defaults.get("pretrained"))):
         return None
@@ -72,7 +72,7 @@ def facts(state, defaults, options=None):
               else "server_disabled" if not fast and os.environ.get("MODU_GETITUNE_PRETRAINED") == "0"
               else "environment_missing" if fast and training_options.available("resnet18.a1_in1k")
               else "file_missing")
-    model = "frozen_resnet18" if fast else options.get("model", MODELS[0])
+    model = "frozen_resnet18" if fast else options.get("model", defaults["backbone"])
     return dict(reason=reason, model=model, photos=photos, batchSize=batch, rounds=length,
                 steps=length * steps_per_round(photos, batch), minimumSteps=MINIMUM_STEPS)
 

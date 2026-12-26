@@ -25,6 +25,7 @@ from backend.api.v2 import (acceleration, calibration, decision_reasons, decisio
                             report_cover, report_tables, routes, store, training_options)
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.sample_project import PHOTOS
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import create, server, wait  # noqa: F401  (fixtures)
 from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 
@@ -134,6 +135,7 @@ def decide(api, run, decision, **extra):
         extra["override"] = True
     if decision == "OK":
         extra["visibleMs"] = 600   # a person who passes a photo has it open first
+        look(api, run, 1)
     api.post(run + "/photos/1/decision", json=dict(
         decision=decision, revision=photo["decisionRevision"], policyRevision=api.get(run).json()["policyRevision"],
         **extra)).raise_for_status()
@@ -697,7 +699,7 @@ def test_a_live_copy_that_is_late_goes_to_the_review_folder(operating, output, m
         recipe = dict(json.loads(db.execute("select spec from run").fetchone()[0]), watch=dict(copyTo=str(output)))
         fd = os.open(output, os.O_RDONLY)
         try:
-            inspection.copy_watch_results(root, db, fd, recipe=recipe, project=project)
+            inspection.copy_watch_results(root, db, fd, recipe=recipe, project=project, opened=None)
         finally:
             os.close(fd)
     file, = output.rglob("*.png")

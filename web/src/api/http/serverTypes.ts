@@ -73,6 +73,7 @@ export interface ServerProject {
   legacyNormalLabels?: string[] | null;
   reviewThreshold?: number;
   activeModelId?: string | null;
+  modelFilesChangedAt?: string | null;
   blockedModelIds?: string[] | null;
   latestSearchId?: string | null;
   latestPrelabelJobId?: string | null;
@@ -84,6 +85,8 @@ export interface ServerProject {
   /** 분류·이상 영역: 지금 기준과 목표로 다시 판단한 판정 근거 (보류 이유, 허용 기록, 위험 상한) */
   validationPolicy?:
     ({ reason?: string | null; autoOkOverride?: unknown } & Record<string, unknown>) | null;
+  /** validationPolicy가 없을 때만: 평가 중(unknown) 또는 평가하지 못해 보류(held) */
+  automaticPassState?: 'unknown' | 'held' | null;
   /** 목표 미검률·확인할 양품 비율 (분류·이상 영역) */
   missRateTarget?: number | null;
   targetReviewShare?: number | null;

@@ -1016,6 +1016,10 @@ button.ph-zoom:focus-visible {
 .region-check-link {
   display: inline-block;
 }
+/* 결과 위의 알림: 운영 모델 파일 변경, 가림 없이 학습한 모델, 비교하지 않고 지정한 모델 */
+.result-page > [role='status'] {
+  margin: 0 0 var(--s-3);
+}
 .result-context {
   display: flex;
   align-items: baseline;

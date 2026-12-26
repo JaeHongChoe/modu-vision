@@ -151,10 +151,11 @@ def test_a_threshold_of_the_project_can_drop_what_the_training_kept(monkeypatch,
     from backend.engine.training_rounds import tells_nothing
 
     boxes = [dict(cls="pit", x=1, y=1, w=9, h=9)]
-    photos = {pid: dict(name=pid, split="val", sha256=pid, label=None, boxes=found)
-              for pid, found in dict(a=boxes, b=boxes, c=[], d=[]).items()}
     image = tmp_path / "a.png"
     Image.new("RGB", (64, 64)).save(image)
+    digest = model_manifests.digest_bytes(image.read_bytes())  # an evaluation compares every photo with it first
+    photos = {pid: dict(name=pid, split="val", sha256=digest, label=None, boxes=found)
+              for pid, found in dict(a=boxes, b=boxes, c=[], d=[]).items()}
     monkeypatch.setattr(model_manifests, "object_path", lambda *_: image)
     monkeypatch.setattr(model_timing, "record_comparison", lambda *args: {"medianMs": 1})
     monkeypatch.setattr(patch_runtime, "load", lambda *_: object())
@@ -178,3 +179,14 @@ def test_a_threshold_of_the_project_can_drop_what_the_training_kept(monkeypatch,
     assert not tells_nothing(dict(defects=2, goods=2, missed=0, rejected=0, placed=True))
     assert not search_jobs.learned_nothing(compared(None))
     assert search_jobs.learned_nothing(compared(.95))
+
+
+@pytest.mark.parametrize("gone", [
+    "이 모델의 서버 설정에서 요청한 사전학습 방식을 사용할 수 없습니다.",
+    "RuntimeError: ‘분류 정밀형’ 모델의 사전 학습 파일이 없거나 손상되었습니다. 파일을 설치한 뒤 다시 학습하십시오.",
+], ids=["when its turn came", "while the engine read it"])
+def test_a_candidate_whose_file_went_away_ends_alone(server, monkeypatch, gone):  # noqa: F811
+    """R385, row 29: the search goes on with the others, also the one that is not automatic."""
+    entry, _, selected = run(server, monkeypatch, metrics(2, 3), gone, metrics(1, 3), automatic=False)
+    assert (entry["last_state"], selected) == ("done", 2)
+    assert [(row["state"], row.get("error")) for row in entry["candidates"]] == [("done", None), ("failed", gone), ("done", None)]

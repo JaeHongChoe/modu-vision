@@ -104,7 +104,8 @@ def test_no_candidate_from_nothing_beside_one_that_has_its_file(server_of, monke
     monkeypatch.setattr(store, "read_state", lambda project: photos(24, labels))
     monkeypatch.setattr(routes, "_prepare_split", lambda *args: None)
     plans = [p.model_dump(exclude_none=True) for p in automatic_training.candidates(request, PROJECT, budget)]
-    assert plans == [{}, *([] if reason else automatic_training.FURTHER_CLASSIFICATION)][:budget]
+    further = [] if reason else automatic_training.FURTHER_CLASSIFICATION
+    assert plans == [{}, *(dict(one, model="efficientnet_b0", pretrained=True) for one in further)][:budget]
     assert len({str(plan) for plan in plans}) == len(plans)  # none is trained twice
     assert automatic_training.single_reason(request, PROJECT, photos(24, labels)) == reason
     # The trainings that result: beside a file nothing starts without one.
