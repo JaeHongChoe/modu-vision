@@ -11,8 +11,16 @@ export function thresholdPercent(v: number): string {
     if ((v < 1 && shown >= 100) || (v > 0 && shown <= 0)) continue;
     return `${text}%`;
   }
-  return `${trim(pct.toPrecision(8))}%`;
+  return exactThresholdPercent(v);
 }
+
+/** 동등성 확인과 끝값에 가까운 기준은 원래 정밀도를 백분율 한 가지로 보인다. */
+const precisePercent = new Intl.NumberFormat('ko-KR', {
+  style: 'percent',
+  useGrouping: false,
+  maximumSignificantDigits: 17,
+});
+export const exactThresholdPercent = (value: number) => precisePercent.format(value);
 
 /** 저장된 기준을 옮길 때는 경계의 값이 바뀌지 않도록 모든 유효한 자릿수를 유지한다. */
 export function exactThreshold(value: number, digits: number) {

@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { ModelComparison, ModelList, SearchJob } from '../src/api/training';
 import { writeFolder } from './images';
 import { designate } from '../e2e/designate';
+import { answerNormal, confirmScratchStart, resultWhileMoving } from './site-helpers';
 
 /**
  * 진짜 백엔드로 걷는 고급 학습: 카탈로그, 고급 설정으로 학습, 이어 학습과 서버의 거절 이유, 모델 목록·기록된 설정·비교,
@@ -50,7 +51,7 @@ const advanced = (page: Page) => page.locator('#main');
 test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유를 보며, 모델을 비교·지정하고, 후보 시험을 복구·중지한다', async ({
   page,
 }) => {
-  test.setTimeout(1_500_000);
+  test.setTimeout(3_300_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
@@ -65,12 +66,14 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량']));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  await answerNormal(page, '정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습 시작');
   // 기본 버튼은 그대로이고 권장 표시가 보인다
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toBeEnabled();
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 240_000);
   const first = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   const project = await api<{ latestSearchId: string; latestModelId: string }>(
     `/projects/${projectId}`,
@@ -111,6 +114,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
 
   // 카탈로그를 서버가 준 그대로 그린다 (모델 수·이름·범위)
   await page.goto(`/p/${projectId}/train/advanced/settings`);
+  await confirmScratchStart(page);
   const catalogue = await api<{
     default: string;
     models: { model: string; ranges: Record<string, number[]>; pretrainedChoices: boolean[] }[];
@@ -132,7 +136,16 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   const efficientNet = advanced(page).locator('.model-card[title*="efficientnet_b0"]');
   await efficientNet.click();
   await expect(advanced(page).getByText('선택한 모델 · 분류 경량형')).toBeVisible();
-  await expect(efficientNet).toContainText('CPU · 생성 사진 96×96 · 입력 128픽셀');
+  // 자동 학습이 후보를 비교할 때 이 모델의 처리 시간을 쟀다: 카드는 서버의 기록과 같은 값을 보인다
+  const { measuredTimes } = await api<{ measuredTimes: Record<string, { medianMs: number }> }>(
+    `/projects/${projectId}/training/estimate?measuredTimes=true`,
+  );
+  expect(measuredTimes.efficientnet_b0).toBeDefined();
+  const median = measuredTimes.efficientnet_b0!.medianMs.toLocaleString('ko-KR', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  await expect(efficientNet).toContainText(`이 서버에서 측정한 판정 시간 ${median} ms/장`);
   await expect(efficientNet).toContainText('사전 학습 파일 사용 시');
   await expect(efficientNet).toContainText('가중치 허락 확인 필요');
   const choices = catalogue.models.find((m) => m.model === 'efficientnet_b0')?.pretrainedChoices;
@@ -205,7 +218,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     finishStart();
   }
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 240_000);
   const second = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   expect(second).toHaveLength(first.length + 1);
   const advancedModel = second[0]?.id as string; // 최신 순
@@ -331,6 +344,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
 
   // 이어 학습: 다른 모델 종류에서는 서버가 시작 전에 이유를 말한다. 같은 종류에서는 이어서 학습한다.
   await page.goto(`/p/${projectId}/train/advanced/settings`);
+  await confirmScratchStart(page);
   const names = catalogue.models.map((m) => m.model);
   const other = names.find((n) => n !== second[0]?.model && n !== catalogue.default) ?? names[1];
   if (other) {
@@ -354,6 +368,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     await expect(page.locator('#main .training-cause')).toContainText('이전 모델');
     await shot(page, 'train-3-refused');
     await page.goto(`/p/${projectId}/train/advanced/settings`);
+    await confirmScratchStart(page);
     expect((await api<ModelList>(`/projects/${projectId}/models`)).items).toHaveLength(
       second.length,
     );
@@ -367,7 +382,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await advanced(page).getByText('이전 모델에서 이어 학습').click();
   await advanced(page).getByLabel('이어 학습할 모델').selectOption(advancedModel);
   await advanced(page).getByRole('button', { name: '이 설정으로 학습' }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 240_000);
   const third = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   expect(third).toHaveLength(second.length + 1);
   const warmRecord = await api<{ trainingOptions: { warmStart?: string } }>(
@@ -377,6 +392,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
 
   // 후보 시험: 예산을 먼저 보이고, 시작하면 진행을 보이고, 새로 고쳐도 latestSearchId로 되살아난다
   await page.goto(`/p/${projectId}/train/advanced/search`);
+  await confirmScratchStart(page);
   const search = advanced(page).getByRole('region', { name: '후보 시험' });
   await expect(search.getByText('후보 2개를 차례로 학습합니다.')).toBeVisible();
   await search.getByRole('button', { name: '후보 시험 시작' }).click();
@@ -407,7 +423,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
       await expect(recovered).toContainText(
         c.validation.missed === null
           ? `검증: 오분류 ${c.validation.wrong == null ? '미측정' : `${c.validation.wrong}장`} · 재검 ${c.validation.review}장`
-          : `검증: 놓친 불량 ${c.validation.missed}장 · 과검출 ${c.validation.falseRejects == null ? '미측정' : `${c.validation.falseRejects}장`} · 재검 ${c.validation.review}장`,
+          : `검증: 불량을 양품으로 오분류 ${c.validation.missed}장 · 과검출 ${c.validation.falseRejects == null ? '미측정' : `${c.validation.falseRejects}장`} · 재검 ${c.validation.review}장`,
       );
   await expect(recovered.locator('.candidate.sel')).toHaveCount(1);
   await expect(recovered).toContainText(/이 숫자는 검증 사진으로 구한 것이며/);

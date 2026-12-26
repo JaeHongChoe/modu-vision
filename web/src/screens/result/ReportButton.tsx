@@ -53,7 +53,12 @@ interface ReportProps {
 
 export function ReportButton(props: ReportProps) {
   const { projectId, target } = props;
-  const id = target.kind === 'model' ? target.modelId : target.runId;
+  const id =
+    target.kind === 'model'
+      ? target.modelId
+      : target.kind === 'evaluation'
+        ? target.sheetId
+        : target.runId;
   // 다른 검사나 모델을 열 때 이전 대상의 다운로드가 남지 않게 한다.
   return <ReportJob key={JSON.stringify([projectId, target.kind, id])} {...props} />;
 }
@@ -85,6 +90,7 @@ function ReportJob({
   );
   const projectName = project?.name ?? '';
   const model = target.kind === 'model';
+  const evaluation = target.kind === 'evaluation';
   const sorting = model
     ? project?.classificationMode === 'sorting' &&
       (project.activeModelId ?? project.latestModelId) === target.modelId
@@ -97,7 +103,7 @@ function ReportJob({
   const active = start.isPending || (job ? isActiveReport(job.state) : false);
   const error = start.error ?? download.error ?? report.error;
 
-  const kind = target.kind === 'model' ? M.model : trial ? M.trial : M.inspection;
+  const kind = evaluation ? M.evaluation : model ? M.model : trial ? M.trial : M.inspection;
   const save = (format: ReportFormat) => {
     if (!job) return;
     download.mutate(
@@ -142,6 +148,7 @@ function ReportJob({
   };
 
   const requestedAt = formatDateTime(job?.createdAt);
+  const issuedAt = !model && !sorting ? formatDateTime(job?.issuedAt) : null;
   const controls = job?.state === 'completed' && (
     <>
       <p className="small">{sorting ? (model ? P.sortingModel : P.sortingRun) : P.cover}</p>
@@ -162,7 +169,8 @@ function ReportJob({
         )}
       </div>
       <p className="small muted">
-        {!taskSummary && !sorting && !trial && P.htmlNote} {M.xlsxNote}{' '}
+        {!taskSummary && !sorting && !trial && !evaluation && P.htmlNote}{' '}
+        {evaluation ? M.evaluationXlsx : M.xlsxNote}{' '}
         <a href="/help/reports" target="_blank" rel="noopener" aria-label={P.guideLabel}>
           {P.guide}
         </a>
@@ -208,6 +216,7 @@ function ReportJob({
                 .join(' · ')}
             </p>
           )}
+          {issuedAt && <p className="small muted">{M.issuedAt(issuedAt)}</p>}
           {changed ? (
             <>
               <p className="small warn">{model ? M.changedModel : M.changedRun}</p>
@@ -240,17 +249,19 @@ function ReportJob({
         </p>
       )}
       <p className="small muted">
-        {taskSummary
-          ? M.summaryScope
-          : model
-            ? sorting
-              ? M.sortingModelScope
-              : M.modelScope
-            : trial
-              ? M.trialScope
-              : sorting
-                ? M.sortingScope
-                : M.inspectionScope}
+        {evaluation
+          ? M.evaluationScope
+          : taskSummary
+            ? M.summaryScope
+            : model
+              ? sorting
+                ? M.sortingModelScope
+                : M.modelScope
+              : trial
+                ? M.trialScope
+                : sorting
+                  ? M.sortingScope
+                  : M.inspectionScope}
       </p>
     </div>
   );

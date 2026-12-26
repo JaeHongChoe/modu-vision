@@ -7,7 +7,7 @@ from PIL import Image
 import pytest
 
 from backend.engine.patch_inspection import candidates, inspect, label_tile
-from backend.tests.test_api_v2 import create, imported, wait, folder_drop
+from backend.tests.test_api_v2 import save_good_label, create, imported, wait, folder_drop
 from backend.tests.test_getitune_journey import live_daemon
 
 
@@ -69,7 +69,7 @@ def test_patch_journey(tmp_path):
         pid = create(api)
         base = f"/api/v2/projects/{pid}"
         imported(api, pid, per_label=10)
-        api.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+        save_good_label(api, base, "OK").raise_for_status()
         options = dict(
             model="patch_resnet18",
             patchSize=128,
@@ -243,7 +243,7 @@ def test_search_and_inspection(tmp_path):
         )
         assert json.loads(out) == {
             k: v for k, v in expected.items() if k not in ("modelId", "name", "processingMs", "heatmapUrl")
-        } | {"trial": True, "trialNotice": "시험 검사 · 현장 판정 아님"}
+        } | {"trial": True, "trialNotice": "비운영 검사 · 현장 판정 아님"}
 
 
 def test_dense_cell_stitching_and_invalid_outputs(tmp_path):

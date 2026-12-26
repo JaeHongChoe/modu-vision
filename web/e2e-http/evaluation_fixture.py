@@ -7,10 +7,12 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import routes, store
+from backend.api.v2 import routes, store, task_availability
 from backend.main import create_app
 
 MODEL = "job_browser_saved_evaluation"
+PEER = "job_92dc0d"
+SECOND = "job_2f9c41ab"
 
 
 def allow_saved_model():
@@ -18,17 +20,17 @@ def allow_saved_model():
     original = routes._model
 
     def lookup(request, project, model_id, *, kind=None):
-        if model_id == MODEL:
+        if model_id in (MODEL, PEER, SECOND):
             return routes.require_model_kind(project, model_id, kind=kind)
         return original(request, project, model_id, kind=kind)
 
     routes._model = lookup
 
 
-def evaluation(method, cohort):
+def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
     misses = int(cohort in ("missed", "legacy"))
-    result = dict(modelId=MODEL, split="val", total=2, correct=2-misses, mistakes=[], usedForSelection=True)
+    result = dict(modelId=model, split="val", total=2, correct=2-misses, mistakes=[], usedForSelection=True)
     if method in ("binary", "classes"):
         labels = ["OK", "NG"] if method == "binary" else ["OK", "scratch", "crack"]
         cells = [[0] * len(labels) for _ in labels]
@@ -62,21 +64,41 @@ def evaluation(method, cohort):
                 independentParts=dict(counts, missRateUpper95=None), reason=None, autoOkOverride=None)
 
 
-def seed(project_dir, method):
+def seed(project_dir, method, second=False):
+    # The saved evaluation replaces training, so the optional anomaly engine is not needed to make the project.
+    task_availability.anomaly_installed = lambda: True
     app = create_app(project_dir=project_dir)
     task = "classification" if method in ("binary", "classes") else method
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     ids = {}
     for cohort in ("missed", "zero", "unmeasured", "legacy"):
         variant = {"binary": "goodbad", "classes": "kinds"}.get(method)
-        response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
-                                                     "task": task, "variant": variant})
-        response.raise_for_status()
+        # The running server may open the new project first: a project's lock holds inside one process, so one of the two
+        # is answered 409 project_changed, and a creation can be asked for again.
+        for _ in range(5):
+            response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
+                                                         "task": task, "variant": variant})
+            if response.status_code != 409 or "project_changed" not in response.text:
+                break
+        assert response.status_code == 201, (response.status_code, response.text)
         project_id = response.json()["id"]
         folder, = Path(project_dir).glob(f"*-{project_id}")
         project = _load_project_unfenced(folder)
+        if second and method in ("detection", "segmentation"):
+            # A second finished model with the same saved evaluation, for tests that change the operating model.
+            from backend.tests.test_operating_model import seed_approved_dense_fixture
+            second_dir = Path(project["models_dir"]) / SECOND
+            second_dir.mkdir(parents=True)
+            (second_dir / "best_model.pt").write_bytes(b"stand-in weights of the second model")
+            seed_approved_dense_fixture(project, SECOND, Path(project_dir).parent / "fixture-weights")
+            with store.transaction(project) as state:
+                store.add_job(state, SECOND, "training", last_state="done",
+                              frozenResults=evaluation(method, cohort, SECOND))
         model_dir = Path(project["models_dir"]) / MODEL
         model_dir.mkdir(parents=True)
+        if method not in ("binary", "classes"):
+            # Never opened, but a designation names the files it accepts and refuses a model without any.
+            (model_dir / "best_model.pt").write_bytes(b"stand-in weights")
         if method in ("detection", "segmentation"):
             from backend.tests.test_operating_model import seed_approved_dense_fixture
             seed_approved_dense_fixture(project, MODEL, Path(project_dir).parent / "fixture-weights")
@@ -84,15 +106,22 @@ def seed(project_dir, method):
         if method in ("binary", "classes"):
             # Policy reads the saved classes and validation scores without running inference.
             (model_dir / "classifier.onnx").touch()
-            (model_dir / "model_meta.json").write_text(json.dumps({"classes": result["confusion"]["labels"]}))
-            (model_dir / "validation_scores.json").write_text(json.dumps([["OK", "OK", .95], ["NG", "OK", 1.]]))
+            (model_dir / "model_meta.json").write_text(json.dumps({
+                "classes": result["confusion"]["labels"], "passGate": {"cutoff": .6, "normalClass": "OK"}}))
+            # Replay the same cohort as the saved confusion matrix at the active criterion.
+            scores = [["OK", "OK", .95], ["NG", "OK", 1.]]
+            if cohort == "zero":
+                scores[1] = ["NG", "NG", .95]
+            elif cohort == "unmeasured":
+                scores[1] = ["OK", "OK", .91]
+            (model_dir / "validation_scores.json").write_text(json.dumps(scores))
         if method == "anomaly":
             (model_dir / "patchcore-input.json").write_text(json.dumps({"anomalyPolicyVersion": 3}))
             (model_dir / "anomaly-results.json").write_text(json.dumps(result["photos"]), encoding="utf-8")
         key = "resultSummary" if cohort == "legacy" else "frozenResults"
         with store.transaction(project) as state:
             if method in ("binary", "classes"):
-                state["normal_label"] = "OK"
+                state.update(normal_label="OK", labels=list(result["confusion"]["labels"]))
             if method == "anomaly":
                 state["review_threshold"] = result["threshold"]
             summary = {key: result}
@@ -149,18 +178,17 @@ def upgrade_normal_roles(project_dir):
             state.update(activeModelId=MODEL, normal_label=None, normal_aliases=[])
         designation.migrate(project)
         assert not designation.migrate(project)
-    api.close()
-    return dict(pending=ids["legacy"], recorded=ids["zero"])
-
-
-def legacy_reason(project_dir, project_id):
-    """The current API refuses invisible reasons. Recreate one only on the synthetic model."""
-    folder, = Path(project_dir).glob(f"*-{project_id}")
+    reread = ids["missed"]
+    imported(api, reread, labels=("OK", "NG"), per_label=6)
+    folder, = Path(project_dir).glob(f"*-{reread}")
     project = _load_project_unfenced(folder)
     with store.transaction(project) as state:
-        exception = state["autoPassException"]
-        assert state["activeModelId"] == exception["modelId"] == MODEL and exception["enabled"]
-        exception["reason"] = exception["writtenReason"] = "\u200b"
+        state.update(activeModelId=MODEL, labels=["NG"], explicit_roles=True)
+    (store.photos_dir(project) / "OK").rename(store.photos_dir(project) / "변경")
+    api.post(f"/api/v2/projects/{reread}/photos/reindex").raise_for_status()
+    assert store.read_state(project)["normalLabelRequired"]
+    api.close()
+    return dict(pending=ids["legacy"], recorded=ids["zero"], reread=reread)
 
 
 if __name__ == "__main__":
@@ -168,7 +196,5 @@ if __name__ == "__main__":
         print(json.dumps(upgrade_normal_roles(sys.argv[1])))
     elif sys.argv[2] == "prior-approval":
         print(seed_prior_approval(sys.argv[1]))
-    elif sys.argv[2] == "legacy-reason":
-        legacy_reason(sys.argv[1], sys.argv[3])
     else:
-        print(json.dumps(seed(sys.argv[1], sys.argv[2])))
+        print(json.dumps(seed(sys.argv[1], sys.argv[2], "--second" in sys.argv)))

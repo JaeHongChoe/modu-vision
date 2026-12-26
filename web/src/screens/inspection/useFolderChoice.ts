@@ -1,12 +1,47 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { InspectionRun } from '../../api';
+import { keys } from '../../api/hooks';
 
-/** 첫 목록에서만 기본값을 정한다. 등록을 해제했을 때는 다른 폴더에 읽거나 쓰지 않도록 멈춘다. */
-export function useFolderChoice(options: readonly string[], useFirst = true) {
-  const [selected, select] = useState<string>();
-  const first = options[0];
-  useEffect(() => {
-    if (useFirst && selected === undefined && first) select(first);
-  }, [useFirst, selected, first]);
-  const chosen = selected && options.includes(selected) ? selected : '';
-  return { chosen, select, missing: chosen ? '' : selected || '' };
+/** 지금 연 화면의 프로젝트와 검사. 시작 화면에는 검사가 없다. InspectionScreen이 정한다. */
+export const InspectionPlace = createContext<{ projectId: string; runId?: string }>({
+  projectId: '',
+});
+
+/**
+ * 폴더는 사람이 고른다. 사람이 고르기 전에는 이 검사의 입력 폴더에 딸린 복사 폴더(own)만 미리 고르고,
+ * 그런 항목이 없으면 하나뿐인 폴더라도 고르지 않는다. 이름 순서로 고르면 다른 라인의 폴더를 읽거나 쓴다.
+ * 고른 폴더의 등록이 해제되면 다른 폴더로 바꾸지 않고 멈춘다.
+ */
+export function folderChoice(
+  options: readonly string[],
+  picked: string | undefined,
+  own: string | null | undefined,
+) {
+  const wanted = picked ?? own ?? '';
+  const chosen = options.includes(wanted) ? wanted : '';
+  return { chosen, missing: chosen ? '' : (picked ?? '') };
+}
+
+/**
+ * offerOwn: 연 검사의 입력 폴더에 딸린 복사 폴더를 미리 고른다. 이름은 다른 폴더에 다시 쓸 수 있으므로 서버가
+ * 등록 번호로 찾은 답(ownOutput)만 쓴다. 시작 화면에서는 고를 것이 없다.
+ */
+export function useFolderChoice(options: readonly string[], offerOwn = true) {
+  const { projectId, runId } = useContext(InspectionPlace);
+  // 검사 화면은 검사를 읽은 뒤에 폴더 목록을 그리고, 검사의 입력 폴더는 바뀌지 않는다. 그래서 다시 요청하지 않는다.
+  const run = useQueryClient().getQueryData<InspectionRun>(
+    keys.inspection(projectId, runId ?? 'none'),
+  );
+  // 다른 검사나 프로젝트로 옮기면 앞에서 고른 폴더를 이어 쓰지 않는다.
+  const place = JSON.stringify([projectId, runId]);
+  const [pick, setPick] = useState<{ place: string; name: string }>();
+  return {
+    ...folderChoice(
+      options,
+      pick?.place === place ? pick.name : undefined,
+      offerOwn ? run?.ownOutput : null,
+    ),
+    select: (name: string) => setPick({ place, name }),
+  };
 }

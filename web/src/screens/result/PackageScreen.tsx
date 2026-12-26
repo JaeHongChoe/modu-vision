@@ -194,7 +194,7 @@ export function PackageScreen({ project }: { project: Project }) {
   );
 }
 
-function Ready({
+export function Ready({
   pkg,
   onRebuild,
   rebuilding,
@@ -221,6 +221,7 @@ function Ready({
   const sorting = c.sorting ?? project.classificationMode === 'sorting';
   const normalChanged =
     !sorting && c.region?.approvalBlockedBy === 'inspection_region_normal_changed';
+  const hidden = !sorting && c.region?.approvalBlockedBy === 'inspection_region_hidden';
   const role = (file: string) =>
     ((restoration || sorting) && M.otherRoles[file]) || M.roles[file] || M.roleOther;
   return (
@@ -234,19 +235,21 @@ function Ready({
           <WarningBox
             tone="warn"
             title={M.regionMissing}
-            body={c.region.masked ? M.regionMask + ' ' + M.regionCheck : M.regionCheck}
+            body={c.region.masked && !hidden ? M.regionMask + ' ' + M.regionCheck : M.regionCheck}
           />
         )}
-        {!sorting && (c.region?.evaluated || normalChanged) && c.region?.approvalBlockedBy && (
-          <WarningBox
-            tone="warn"
-            title={M.regionHeld}
-            body={
-              (normalChanged && c.region.masked ? M.regionMask + ' ' : '') +
-              region.status.hold[c.region.approvalBlockedBy]
-            }
-          />
-        )}
+        {!sorting &&
+          (c.region?.evaluated || normalChanged || hidden) &&
+          c.region?.approvalBlockedBy && (
+            <WarningBox
+              tone="warn"
+              title={M.regionHeld}
+              body={
+                ((normalChanged || hidden) && c.region.masked ? M.regionMask + ' ' : '') +
+                region.status.hold[c.region.approvalBlockedBy]
+              }
+            />
+          )}
         {c.automaticRejectHeld && (
           <WarningBox tone="warn" title={M.rejectHeld} body={M.rejectHeldBody} />
         )}

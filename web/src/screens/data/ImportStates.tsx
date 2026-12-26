@@ -4,6 +4,7 @@ import { DropZone } from '../../components/DropZone';
 import { FolderIcon, LockIcon } from '../../components/icons';
 import { RichText } from '../../components/RichText';
 import { common, data as M, detection, segmentation, upload } from '../../messages';
+import { classBoard as K } from '../../messages.classboard';
 import { emptyDetection as L } from '../../messages.editor';
 
 import { FileRows } from './FileRows';
@@ -33,11 +34,16 @@ export function EmptyDrop({
   onPick: () => void;
   /** 검출: 사진 고르기 옆의 폴더 고르기 (폴더 안의 사진을 모두 가져온다) */
   onPickFolder?: () => void;
-  /** 검출·분할: 박스나 영역이 있는 폴더(다른 도구의 이름표)를 가져오는 입구. 형식 이름은 누른 뒤에 보인다. */
+  /** 이름표가 있는 폴더(검출·분할은 다른 도구의 박스나 영역)를 가져오는 입구. 서버의 폴더와 형식 이름은 누른 뒤에 보인다. */
   onLabeled?: () => void;
 }) {
   const realDetection = useCapabilities().readFiles && task === 'location';
   const seg = task === 'segmentation';
+  const [folder, folderNote] = seg
+    ? [L.maskFolder, L.maskFolderNote]
+    : task === 'location'
+      ? [L.labeled, L.labeledNote]
+      : [K.labeledFolder, K.labeledFolderNote];
   const needsPhotos = realDetection ? detection.pickPhotos : M.pickFolder;
   return (
     <DropZone id="dropzone" onFiles={onImport} onReadError={onReadError}>
@@ -57,8 +63,8 @@ export function EmptyDrop({
       </div>
       {onLabeled ? (
         <div className="labeled-folder">
-          <Button onClick={onLabeled}>{seg ? L.maskFolder : L.labeled}</Button>
-          <p className="small muted">{seg ? L.maskFolderNote : L.labeledNote}</p>
+          <Button onClick={onLabeled}>{folder}</Button>
+          <p className="small muted">{folderNote}</p>
         </div>
       ) : (
         realDetection && <p className="small muted">{detection.labeledFolderNote}</p>

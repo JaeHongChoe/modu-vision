@@ -106,6 +106,7 @@ class DraftEngine(BaseModel):
     engine: Literal["template", "sam", "grabcut"]
     name: str
     licence: str
+    device: Literal["cpu", "cuda"] | None = None  # where the separately installed engine computes
 
 
 class DraftEngines(BaseModel):
@@ -362,7 +363,8 @@ def sam_installed():
 
 def engines():
     outline = (
-        dict(engine="sam", name="SAM 2.1 Hiera Tiny", licence="Apache-2.0 (Meta) · 관리자 설치")
+        dict(engine="sam", name="SAM 2.1 Hiera Tiny", licence="Apache-2.0 (Meta) · 관리자 설치",
+             device="cuda" if os.environ.get("MODU_SMARTLABEL_DEVICE") == "cuda" else "cpu")
         if sam_installed()
         else dict(engine="grabcut", name="GrabCut (OpenCV)", licence="Apache-2.0 (OpenCV) · 모델 파일 없음")
     )
@@ -971,13 +973,13 @@ def decide_label_drafts(project_id: str, request: Request, body: DraftDecision) 
                             for d in accepted
                         ]
                         detection.validate_boxes(photo, boxes, labels)
-                        photo.setdefault("boxes", []).extend(b.model_dump(exclude_none=True) for b in boxes)
+                        detection.accept_drafts(photo, boxes, now_iso())
                     else:
                         paint(photo, accepted, labels)
+                        trail = photo.setdefault("labelDrafts", {"accepted": 0})
+                        trail.update(accepted=trail.get("accepted", 0) + len(accepted), at=now_iso())
                     photo.update(revision=photo["revision"] + 1, reviewed=False)
                     photo.pop("reviewedBy", None)
-                    trail = photo.setdefault("labelDrafts", {"accepted": 0})
-                    trail.update(accepted=trail.get("accepted", 0) + len(accepted), at=now_iso())
                 removed += list(wanted)
                 decided.append(dict(
                     photoId=item.photoId, revision=photo["revision"], accepted=len(accepted),

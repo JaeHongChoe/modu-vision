@@ -7,7 +7,7 @@ import time
 import pytest
 
 from backend.api.v2 import designation, photo_pages, store
-from backend.tests.test_api_v2 import create, imported, png, server, train, wait  # noqa: F401  (fixtures)
+from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -16,6 +16,43 @@ def _project(app, pid):
     from pathlib import Path
     folder = next(Path(app.state.project_dir).glob(f"*-{pid}"))
     return _load_project_unfenced(folder)
+
+
+
+@pytest.fixture
+def defect_evidence(monkeypatch):
+    """A stored evaluation that holds a few defect photos and no miss: the exception dialog refuses an evaluation
+    without any defect photo, and these tests are about what happens after a manager saw real evidence."""
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *args, **kw: dict(
+        split="val", total=8, defects=4, missed=0, overcalls=0, missedLocations=None))
+
+
+def stand_in_weights(project, model_id, name="best_model.pt"):
+    """A model of these tests is never opened, but a designation names the files it accepts: it needs one."""
+    from pathlib import Path
+    folder = Path(project["models_dir"]) / model_id
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(b"stand-in weights of " + model_id.encode())
+
+
+def judged_by(project, model_id):
+    """What a hand-made record of a pass says about the operating model that gave it, as the product stores it.
+
+    A pass that does not name these files is a stop by itself (``model_files`` of ``pass_stops``), so a test about
+    another rule names them."""
+    from backend.api.v2 import model_binding
+    files = model_binding.load(project, model_id)
+    return dict(modelFingerprint=files.digest,
+                designationRevision=len(designation.history(store.metadata(project)[0])))
+
+
+def named_files(project, model_id):
+    """``judged_by`` for a stand-in of the line's evaluation: a model that is never opened gets a file to name."""
+    from pathlib import Path
+    folder = Path(project["models_dir"]) / model_id
+    if not (folder.is_dir() and any(folder.iterdir())):
+        stand_in_weights(project, model_id)
+    return judged_by(project, model_id)
 
 
 def mark_designated(project_dir, pid, model_id):
@@ -53,6 +90,36 @@ def _train_pair(server):
 @pytest.fixture(scope="module")
 def two_models(server):  # noqa: F811
     return _train_pair(server)
+
+
+def _spatial_pair(server, cache=None, monkeypatch=None):
+    """A segmentation project with two finished models that stand in for trained ones. The manager exception exists
+    only for the spatial types (a classification candidate that is not shown to miss rarely is always held), so the
+    tests of the exception dialog work on this project; training a real spatial model is not needed for them."""
+    from pathlib import Path
+
+    app, api = server
+    pid = create(api, "공간 운영 모델", "segmentation")
+    project = _project(app, pid)
+    models = ["job_spatial_a", "job_spatial_b"]
+    for model in models:
+        stand_in_weights(project, model)
+    with store.transaction(project) as state:
+        for model in models:
+            store.add_job(state, model, "training", last_state="done")
+    for model in models:
+        seed_approved_dense_fixture(project, model, cache, monkeypatch)
+    return app, api, pid, *models
+
+
+@pytest.fixture
+def two_spatial_models(server, monkeypatch, tmp_path):  # noqa: F811
+    from backend.api.v2 import routes
+
+    # The stand-in models have no training receipt in this installation; designation reads the saved state of the job.
+    monkeypatch.setattr(routes, "_job_state_view", lambda request, project, job_id, entry, **kw: dict(
+        id=job_id, projectId=project["id"], kind="training", state="done", stage="done"))
+    return _spatial_pair(server, tmp_path / "weights", monkeypatch)
 
 
 def _designate(api, pid, model, reason="검증 결과를 확인함", expected=...):
@@ -149,7 +216,7 @@ def test_list_separates_external_test_use_from_the_frozen_training_metrics(serve
     pid = create(api, "따로 둔 사진 사용")
     imported(api, pid, per_label=32)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     ids = [train(api, pid)["modelId"] for _ in range(2)]
 
     def items():
@@ -254,7 +321,7 @@ def test_rollback_preview_warns_about_the_original_field_stop_without_a_forecast
     pid = create(api, "운영 재확인")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     first = train(api, pid)["modelId"]
     second = train(api, pid)["modelId"]
     path = base + f"/models/{first}/designation-preview"
@@ -306,6 +373,10 @@ def test_older_designated_project_keeps_its_model_and_empty_one_stays_empty(two_
         assert state["activeModelId"] == second and state[designation.HISTORY][0]["modelId"] == second
     finally:
         with photo_pages.connection(project) as db:
+            # R6-4 (adjusted by the worker): a body from an older read is refused, so the saved state goes back at the
+            # revision that stands now.
+            current, _ = photo_pages.metadata(db)
+            saved[photo_pages.REVISION] = current.get(photo_pages.REVISION, 0)
             db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(saved),))
     empty = create(api, "빈 프로젝트")
     _forget_contract(_project(app, empty))
@@ -335,7 +406,7 @@ def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch,
     def registered(*args, **kwargs):
         fd = os.open(tmp_path, os.O_RDONLY)
         try:
-            yield tmp_path, fd
+            yield inspection.registry.OpenedFolder((tmp_path, fd))
         finally:
             os.close(fd)
 
@@ -426,7 +497,7 @@ def test_one_off_inspection_with_another_model_is_a_trial_without_field_evidence
     assert api.get(base).json()["activeModelId"] == first
     files = [("files", (f"p{i}.png", png(dot=i), "image/png")) for i in range(4)]
     trial = api.post(base + f"/models/{second}/inspections/upload", files=files)
-    assert trial.status_code in (200, 202), trial.text
+    assert trial.status_code == 202, trial.text
     assert trial.json()["trial"] is True
     run = base + "/inspections/" + trial.json()["id"]
     deadline = time.monotonic() + 120
@@ -471,6 +542,8 @@ def test_only_admin_and_project_owner_may_designate(team, monkeypatch):  # noqa:
         assert attempt.status_code == 403 and attempt.json()["code"] == "designation_forbidden", (role, attempt.text)
 
     owned = client.post("/api/v2/projects", headers=member, json={"name": "소유 프로젝트"}).json()["id"]
+    for pid in (owned, path.rsplit("/", 1)[1]):
+        stand_in_weights(_project(app.state.core, pid), "candidate")
     assert client.put(f"/api/v2/projects/{owned}" + model + "/active", headers=member).status_code == 200
     admin = login(client, "admin")
     assert client.put(path + model + "/active", headers=admin).status_code == 200
@@ -507,6 +580,7 @@ def test_threshold_change_evaluates_the_operating_detector(server, monkeypatch):
 
 
 @pytest.mark.parametrize("error", ["write", "invalid", "range", "incomplete"])
+@pytest.mark.usefixtures("defect_evidence")
 def test_failed_detection_threshold_keeps_old_rule_and_approval(server, monkeypatch, error):
     from backend.api.v2 import routes
     from backend.api.v2.errors import ApiV2Error
@@ -519,9 +593,9 @@ def test_failed_detection_threshold_keeps_old_rule_and_approval(server, monkeypa
         store.add_job(state, "operating", "training", last_state="done")
         state["activeModelId"] = "operating"
         state["review_threshold"] = .6
-    api.put(base + "/pass-criterion", json=dict(expectedModelId="operating", allowException=True,
+    api.put(base + "/pass-criterion", json=dict(expectedModelId="operating", minimumDefects=60,
                                                 expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
-                                                confirmation="자동 합격 허용", reason="현재 기준을 대조했습니다.")).raise_for_status()
+                                                reason="현재 기준을 대조했습니다.")).raise_for_status()
     before = api.get(base)
     old = store.metadata(project)[0]
 
@@ -543,9 +617,9 @@ def test_failed_detection_threshold_keeps_old_rule_and_approval(server, monkeypa
     assert after.headers["etag"] == before.headers["etag"]
     assert after.json()["name"] == before.json()["name"]
     current = store.metadata(project)[0]
-    for key in ("review_threshold", "passRuleRevision", "passCriterionHistory", "autoPassException", "audit"):
+    for key in ("review_threshold", "passRuleRevision", "passCriterionHistory", "autoPassMinimumDefects", "audit"):
         assert old.get(key) == current.get(key)
-    assert current["autoPassException"]["enabled"]
+    assert current["autoPassMinimumDefects"] == 60
 
 
 def test_detection_threshold_reads_selected_evaluation_once_before_save(server, monkeypatch):
@@ -662,7 +736,7 @@ def judged(server):  # noqa: F811
     app, api = server
     pid = create(api, "놓친 불량 표시")
     imported(api, pid)
-    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "OK"}).status_code == 200
+    assert save_good_label(api, f"/api/v2/projects/{pid}", "OK").status_code == 200
     model = train(api, pid)["modelId"]
     assert api.get(f"/api/v2/projects/{pid}/models/{model}/results").status_code == 200
     return app, api, pid, model
@@ -797,7 +871,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
     pid = create(api, task=task)
     project = _project(app, pid)
     model = "job_recorded"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     defects = int(cohort != "no_defects")
     misses = int(cohort in ("missed", "legacy"))
     result = dict(modelId=model, task=task, split="val", total=2)
@@ -861,7 +935,7 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     pid = create(api, task="segmentation")
     project = _project(app, pid)
     model = "job_recorded_masks"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["activeModelId"] = model
@@ -887,7 +961,8 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     good = [photo(i + 30, defect=False, passed=True) for i in range(10)]
     small = criterion(val[:14] + good)
     assert small["rule"] == "held"
-    assert small["facts"] == dict(split="val", total=24, defects=14, missed=0, missedLocations=0, overcalls=None)
+    assert small["facts"] == dict(split="val", total=24, defects=14, missed=0, missedLocations=0,
+                                  misclassifiedDefects=None, overcalls=None)
     assert criterion(val[:29] + good)["rule"] == "held"
     assert criterion(val[:15] + [photo(i, "test") for i in range(15)])["rule"] == "held"
     enough = criterion(val + good)
@@ -909,20 +984,19 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
 
 @pytest.mark.parametrize("field,changed", [
     ("reviewThreshold", .8), ("missRateTarget", .02), ("targetReviewShare", .2),
-    ("goodOnlyStartingMode", "pass_while_unverified"),
 ])
-@pytest.mark.parametrize("dense", [False, True], ids=["classification_or_anomaly", "spatial"])
-def test_manager_release_only_for_confirmed_rule(server, field, changed, dense):
-    """Unchanged rules preserve a release. A round trip must not restore one, even from a stale form."""
+@pytest.mark.usefixtures("defect_evidence")
+def test_a_criterion_draft_is_good_only_for_the_rule_it_was_made_under(server, field, changed):
+    """A draft that relaxes the criterion is bound to the rule revision it was reviewed under. A change of the rule
+    expires it, and a round trip back to the old value must not revive it. No draft can ask for an exception: none
+    exists in any model type."""
     from pathlib import Path
-    from backend.api.v2 import field_evidence
 
     app, api = server
-    task = "segmentation" if dense else "classification"
-    pid = create(api, task="anomaly" if field == "goodOnlyStartingMode" else task)
+    pid = create(api, task="segmentation")
     base, model = f"/api/v2/projects/{pid}", "job_scoped"
     project = _project(app, pid)
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["review_threshold"] = .6
@@ -937,57 +1011,34 @@ def test_manager_release_only_for_confirmed_rule(server, field, changed, dense):
         result.raise_for_status()
 
     endpoint = base + "/pass-criterion"
-    draft = dict(expectedModelId=model, allowException=True, reason="현재 판정 조건을 확인했습니다.",
+    # The minimum never goes below 30: the relaxation under test is a step down from a minimum raised first.
+    api.put(endpoint, json=dict(expectedModelId=model, minimumDefects=90, reason="먼저 높임",
+                                expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"])
+            ).raise_for_status()
+    draft = dict(expectedModelId=model, minimumDefects=40, reason="현재 판정 조건을 확인했습니다.",
                  expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
-                 confirmation="자동 합격 허용")
-    initial = api.put(endpoint, json=draft)
-    initial.raise_for_status()
-    assert initial.json()["exceptionEnabled"] is True
-    prior = store.metadata(project)[0]
-    facts = dict(threshold=.6, dense=dense, missRateUpper95=None, reason="miss_bound_exceeded")
-    config = field_evidence.configuration(model, facts, prior)
-    verified = dict(field_evidence.empty(), caught=97)
+                 expectedRuleRevision=0, confirmation="기준 완화")
+    exception = dict(draft, minimumDefects=None, allowException=True, confirmation="자동 합격 허용")
+    refused = api.put(endpoint, json=exception)
+    assert refused.status_code == 409 and refused.json()["code"] == "exception_unavailable"
 
-    def confirmed(policy):
-        # Stored evidence can be waived for either family. Spatial candidates
-        # always need independent field evidence, even on a newly signed rule.
-        if dense:
-            assert field_evidence.permission(policy, field_evidence.empty())["reviewAllNormal"]
-        else:
-            assert not field_evidence.permission(policy, field_evidence.empty())["reviewAllNormal"]
-        assert not field_evidence.permission(policy, verified)["reviewAllNormal"]
-
-    confirmed(config)
-
-    edit(before)
-    same = store.metadata(project)[0]
-    assert designation.pass_criterion(same, model, None)["exceptionEnabled"]
-    assert len(same["passCriterionHistory"]) == 1
+    edit(before)                                                   # the same value: the rule did not change
+    assert store.metadata(project)[0].get("passRuleRevision", 0) == 0
     edit(changed)
-    current = store.metadata(project)[0]
-    assert not designation.pass_criterion(current, model, None)["exceptionEnabled"]
-    assert current["passCriterionHistory"][-1]["allowException"] is False
-    assert len(current["passCriterionHistory"]) == 2
-    for stale in (draft, dict(draft, expectedRuleRevision=0),
-                  dict(draft, allowException=None, minimumDefects=1, expectedRuleRevision=0)):
+    assert store.metadata(project)[0].get("passRuleRevision", 0) > 0
+    for stale in (draft, dict(draft, expectedRuleRevision=0)):
         denied = api.put(endpoint, json=stale)
         assert denied.status_code == 409 and denied.json()["code"] == "policy_changed"
-    edit(before)
+    edit(before)                                                   # back to the old value: still a different rule
     assert api.put(endpoint, json=draft).status_code == 409
     current = api.get(base + "/operations-status").json()
     view = current["passCriterion"]
-    assert view["ruleRevision"] > 0 and not view["exceptionEnabled"]
-    current_draft = dict(draft, expectedRuleRevision=view["ruleRevision"], expectedRevision=current["passCriterionRevision"])
-    api.put(endpoint, json=current_draft).raise_for_status()
-    new = store.metadata(project)[0]
-    old_config = field_evidence.current_controls(config, new, enforce_designation=True)
-    assert field_evidence.permission(old_config, field_evidence.empty())["reviewAllNormal"]
-    assert field_evidence.permission(old_config, verified)["reviewAllNormal"]
-    fresh_config = field_evidence.configuration(model, facts, new)
-    confirmed(fresh_config)
-    revision = api.get(base + "/operations-status").json()["passCriterionRevision"]
-    api.put(endpoint, json=dict(current_draft, allowException=False, confirmation=None, expectedRevision=revision)).raise_for_status()
-    assert not api.get(base + "/operations-status").json()["passCriterion"]["exceptionEnabled"]
+    assert view["ruleRevision"] > 0 and not view["exceptionEnabled"] and view["exceptionAvailable"] is False
+    fresh = dict(draft, expectedRuleRevision=view["ruleRevision"], expectedRevision=current["passCriterionRevision"])
+    api.put(endpoint, json=fresh).raise_for_status()
+    after = api.get(base + "/operations-status").json()["passCriterion"]
+    assert after["minimumDefects"] == 40 and not after["exceptionEnabled"]
+    assert "autoPassException" not in store.metadata(project)[0]
 
 
 def test_explicit_target_save_still_clears_early_release(server):
@@ -1019,26 +1070,32 @@ def test_existing_unscoped_manager_release_expires_once_on_startup(server):
     assert saved["passCriterionHistory"][0]["origin"] == "upgrade"
 
 
-def test_automatic_pass_changes_require_reason_and_are_logged(two_models):
-    app, api, pid, first, _ = two_models
+@pytest.mark.usefixtures("defect_evidence")
+def test_automatic_pass_changes_require_reason_and_are_logged(two_spatial_models):
+    app, api, pid, first, _ = two_spatial_models
     base = f"/api/v2/projects/{pid}"
     if api.get(base).json()["activeModelId"] != first:
         _designate(api, pid, first).raise_for_status()
     endpoint = base + "/pass-criterion"
     status = api.get(base + "/operations-status").json()
-    fields = dict(expectedModelId=first, allowException=True, expectedRevision=status["passCriterionRevision"],
-                  confirmation="예외 유지" if status["passCriterion"]["exceptionEnabled"] else "자동 합격 허용")
+    # The minimum never goes below 30: raise it first, then relax it.
+    api.put(endpoint, json=dict(expectedModelId=first, expectedRevision=status["passCriterionRevision"],
+                                minimumDefects=90, reason="먼저 높임")).raise_for_status()
+    status = api.get(base + "/operations-status").json()
+    fields = dict(expectedModelId=first, expectedRevision=status["passCriterionRevision"], minimumDefects=40,
+                  confirmation="기준 완화")
     assert api.put(endpoint, json=dict(fields, reason=" ")).status_code == 422
     assert api.put(endpoint, json=dict(fields, reason="검토함", minimumDefects=0)).status_code == 422
     assert api.put(endpoint, json=dict(fields, reason="검토함", expectedModelId=None)).status_code == 409
     for invalid in (1.5, True, "30"):
         assert api.put(endpoint, json=dict(fields, reason="검토함", minimumDefects=invalid)).status_code == 422
     assert api.put(endpoint, json=fields).status_code == 422
-    changed = api.put(endpoint, json=dict(fields, reason="검토함", minimumDefects=2))
+    assert api.put(endpoint, json=dict(fields, reason="검토함", confirmation=None)).status_code == 422
+    changed = api.put(endpoint, json=dict(fields, reason="검토함"))
     assert changed.is_success, changed.text
     history = api.get(base + "/designations").json()["passCriterionHistory"]
-    assert history[-1]["reason"] == "검토함" and history[-1]["minimumDefects"] == 2
-    assert store.metadata(_project(app, pid))[0]["autoPassException"]["modelId"] == first
+    assert history[-1]["reason"] == "검토함" and history[-1]["minimumDefects"] == 40
+    assert store.metadata(_project(app, pid))[0]["autoPassMinimumDefects"] == 40
 
 
 @pytest.mark.parametrize("task", ["binary", "classes", "anomaly", "detection", "segmentation"])
@@ -1053,7 +1110,7 @@ def test_designation_requires_current_evaluation(server, task):
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["activeModelId"] = model
-        state["normal_label"] = "OK"
+        state.update(normal_label="OK", labels=["OK", "NG", "a", "b"] if task in ("binary", "classes") else [])
         state[designation.HISTORY] = [dict(modelId=model, validation=dict(defects=31, missed=0))]
     base = f"/api/v2/projects/{pid}"
 
@@ -1148,7 +1205,7 @@ def test_team_weight_registration_and_upgrade(server, tmp_path, monkeypatch, tas
     base = f"/api/v2/projects/{pid}"
     model = "job_approval"
     folder = Path(project["models_dir"]) / model
-    folder.mkdir(parents=True)
+    stand_in_weights(project, model)
     cache = tmp_path / "cache"
     cache.mkdir()
     sample = b"synthetic weight fixture"
@@ -1173,6 +1230,8 @@ def test_team_weight_registration_and_upgrade(server, tmp_path, monkeypatch, tas
     monkeypatch.setattr(sys, "argv", ["register", digest, "--licence-note", "합성 파일 사용 조건 확인"])
     team_pretrained.main()
     assert training_recipes.weight_state(recipe, cache) == "verified"
+    # An upgrade copies the data of a stopped service: no background check may write while the folder is copied.
+    monkeypatch.setattr("backend.api.v2.session_reuse.schedule", lambda *args: None)
     _designate(api, pid, model).raise_for_status()
     before = store.read_state(project)
     (cache / f"{digest}.approval.json").unlink()
@@ -1198,9 +1257,11 @@ def test_team_weight_registration_and_upgrade(server, tmp_path, monkeypatch, tas
         assert db.execute("select count(*) from mes.outbox where json_extract(body,'$.type')='designation_removed'").fetchone() == (1,)
 
 
-def test_reviewed_pass_exception_checks_the_whole_criterion_and_its_history(server):
-    # Changing the minimum alone leaves an existing approval intact. Start without one.
-    app, api, pid, first, second = _train_pair(server)
+@pytest.mark.usefixtures("defect_evidence")
+def test_a_reviewed_criterion_change_checks_the_whole_criterion_and_its_history(two_spatial_models):
+    # A relaxation is reviewed against the whole criterion and its history: any later write, including a change away
+    # and back (A -> B -> A) or another designation, makes an earlier review stale.
+    app, api, pid, first, second = two_spatial_models
     base = f"/api/v2/projects/{pid}"
     if api.get(base).json()["activeModelId"] != first:
         _designate(api, pid, first).raise_for_status()
@@ -1211,8 +1272,8 @@ def test_reviewed_pass_exception_checks_the_whole_criterion_and_its_history(serv
         return dict(data["passCriterion"], reviewed=data["passCriterionRevision"])
 
     def change(when, **values):
-        word = ("자동 합격 허용" if values.get("allowException")
-                else "기준 완화" if values.get("minimumDefects", when["minimumDefects"]) < when["minimumDefects"] else None)
+        word = values.pop("confirmation", None) or (
+            "기준 완화" if values.get("minimumDefects", when["minimumDefects"]) < when["minimumDefects"] else None)
         return api.put(endpoint, headers={"If-Match": when.get("approvalRevision", '"prior"')},
                        json=dict(expectedModelId=first, expectedRuleRevision=when["ruleRevision"],
                                  expectedRevision=when["reviewed"], confirmation=word,
@@ -1220,26 +1281,26 @@ def test_reviewed_pass_exception_checks_the_whole_criterion_and_its_history(serv
 
     def refused(when):
         before = status()
-        response = change(when, allowException=True)
-        assert response.status_code == 409 and response.json()["code"] == "criterion_changed"
-        assert before == status() and not before["exceptionEnabled"]
+        response = change(when, minimumDefects=when["minimumDefects"] + 10)
+        assert response.status_code == 409 and response.json()["code"] == "criterion_changed", response.text
+        assert before == status()
 
     old = status()
     assert old["minimumDefects"] == 30 and not old["exceptionEnabled"]
     change(old, minimumDefects=40).raise_for_status()
     refused(old)
     change(status(), minimumDefects=old["minimumDefects"]).raise_for_status()
-    refused(old)
-    approve = status()
-    assert change(approve, allowException=True).json()["exceptionEnabled"]
-    change(status(), allowException=False).raise_for_status()
-    refused(approve)
+    refused(old)                                      # back at 30, but not the criterion that was reviewed
     reenter = status()
     _designate(api, pid, second).raise_for_status()
     _designate(api, pid, first).raise_for_status()
     refused(reenter)
+    # An exception cannot be asked for on any review.
+    answer = change(status(), allowException=True, confirmation="자동 합격 허용")
+    assert answer.status_code == 409 and answer.json()["code"] == "exception_unavailable"
 
 
+@pytest.mark.usefixtures("defect_evidence")
 def test_criterion_history_does_not_invent_withdrawals_or_changes(server):
     app, api = server
     pid = create(api, task="segmentation")
@@ -1253,7 +1314,7 @@ def test_criterion_history_does_not_invent_withdrawals_or_changes(server):
     def change(**updates):
         revision = api.get(base + "/operations-status").json()["passCriterionRevision"]
         response = api.put(base + "/pass-criterion", json=dict(
-            expectedRevision=revision, confirmation="자동 합격 허용" if updates.get("allowException") else None,
+            expectedRevision=revision, confirmation=None,
             expectedModelId=model, reason="현재 조건을 확인했습니다.", **updates))
         response.raise_for_status()
         return response.json()
@@ -1269,47 +1330,20 @@ def test_criterion_history_does_not_invent_withdrawals_or_changes(server):
     assert history() == []
     assert change(allowException=False, minimumDefects=45)["minimumDefects"] == 45
     assert [(row["minimumDefects"], row.get("allowException")) for row in history()] == [(45, None)]
-    assert change(allowException=True, minimumDefects=45)["exceptionEnabled"]
-    withdrawn = change(allowException=False)
-    assert not withdrawn["exceptionEnabled"]
-    assert change(allowException=False, minimumDefects=45) == withdrawn
-    assert [(row.get("minimumDefects"), row.get("allowException")) for row in history()] == [
-        (45, None), (None, True), (None, False),
-    ]
-    # A genuine approval from the results page must still be withdrawn here.
+    assert change(allowException=False, minimumDefects=45)["minimumDefects"] == 45
+    assert len(history()) == 1
+    # A release an earlier version stored is withdrawn by an explicit request, once, and recorded as such.
     with store.transaction(project) as state:
         state["autoOkOverride"] = dict(modelId=model, enabled=True, writtenReason="검토 완료")
     assert not change(allowException=False)["exceptionEnabled"]
-    assert len(history()) == 4 and history()[-1]["allowException"] is False
+    assert len(history()) == 2 and history()[-1]["allowException"] is False
     assert not store.metadata(project)[0].get("autoOkOverride")
+    change(allowException=False)
+    assert len(history()) == 2
 
 
-def test_pass_exception_history_keeps_the_evidence_the_manager_saw(server):
-    app, api = server
-    pid = create(api, task="segmentation")
-    base = f"/api/v2/projects/{pid}"
-    project = _project(app, pid)
-    model = "job_saved"
-    with store.transaction(project) as state:
-        store.add_job(state, model, "training", last_state="done")
-        state["activeModelId"] = model
-        state["review_threshold"] = .6
-        state["autoPassMinimumDefects"] = 40
-
-    api.put(base + "/pass-criterion", json=dict(expectedModelId=model, allowException=True,
-                                                expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
-                                                confirmation="자동 합격 허용",
-                                                reason="이전 기준에서만 확인했습니다.")).raise_for_status()
-    api.patch(base, json={"reviewThreshold": .8}).raise_for_status()
-    history = api.get(base + "/designations").json()["passCriterionHistory"]
-    assert history[-2]["scope"] == "stored_evaluation"
-    assert history[-2]["approvalBasis"] == dict(minimumDefects=40, reviewThreshold=.6, regionRevision=0,
-                                                 facts=None, missRateTarget=.05)
-    assert history[-1]["allowException"] is False
-    assert not store.metadata(project)[0].get("autoPassException")
-
-
-def test_project_criterion_rechecks_current_field_counts(server, monkeypatch):
+def test_project_criterion_never_grants_an_anomaly_exception_whatever_the_field_counts_say(server, monkeypatch):
+    """The exception does not exist for anomaly detection, so no field count can open it (it used to be re-checked here)."""
     from backend.api.v2 import routes
 
     app, api = server
@@ -1326,31 +1360,27 @@ def test_project_criterion_rechecks_current_field_counts(server, monkeypatch):
     monkeypatch.setattr(routes, "_anomaly_data", lambda *args: (None, [], dict(facts)))
     monkeypatch.setattr(routes, "_job_view", lambda *args: {"state": "done"})
 
-    def status():
+    def grant():
         policy = api.get(base).json()["validationPolicy"]
         revision = api.get(base + "/operations-status").json()["passCriterionRevision"]
-        return policy["passCriterion"]["approvalRevision"], policy["releaseRevision"], revision
-
-    def grant(criterion, evidence, revision):
-        return api.put(base + "/pass-criterion", headers={"If-Match": criterion},
-                       json=dict(expectedModelId=model, expectedReleaseRevision=evidence,
+        return api.put(base + "/pass-criterion", headers={"If-Match": policy["passCriterion"]["approvalRevision"]},
+                       json=dict(expectedModelId=model, expectedReleaseRevision=policy["releaseRevision"],
                                  expectedRevision=revision, confirmation="자동 합격 허용",
                                  allowException=True, reason="현장 확인 결과를 대조했습니다."))
 
-    old = status()
-    facts.update(independentDefects=2, missRateUpper95=.78)
-    assert grant(*old).status_code == 409
+    for update in (dict(), dict(independentDefects=2, missRateUpper95=.78), dict(independentDefects=500, missRateUpper95=.006)):
+        facts.update(update)
+        answer = grant()
+        assert answer.status_code == 409 and answer.json()["code"] == "exception_unavailable", answer.text
     assert not store.metadata(project)[0].get("autoPassException")
-    grant(*status()).raise_for_status()
-    record = api.get(base + "/designations").json()["passCriterionHistory"][-1]
-    basis = record["approvalBasis"]
-    assert (basis["fieldDefects"], basis["fieldMissed"], basis["reviewThreshold"]) == (2, 0, .42)
+    assert not api.get(base + "/designations").json().get("passCriterionHistory")
 
 
-def test_concurrent_criterion_updates_preserve_history_and_bind_exception(two_models):
+@pytest.mark.usefixtures("defect_evidence")
+def test_concurrent_criterion_updates_preserve_history(two_spatial_models):
     from concurrent.futures import ThreadPoolExecutor
 
-    app, api, pid, first, second = two_models
+    app, api, pid, first, second = two_spatial_models
     base = f"/api/v2/projects/{pid}"
     if api.get(base).json()["activeModelId"] != first:
         _designate(api, pid, first).raise_for_status()
@@ -1358,12 +1388,9 @@ def test_concurrent_criterion_updates_preserve_history_and_bind_exception(two_mo
     def proposals():
         status = api.get(base + "/operations-status").json()
         assert status["activeModelId"] == first
-        enabled = status["passCriterion"]["exceptionEnabled"]
         basis = dict(expectedModelId=first, expectedRevision=status["passCriterionRevision"])
-        return [
-            dict(basis, reason="합격 기준 검토", minimumDefects=31, confirmation="예외 유지" if enabled else None),
-            dict(basis, reason="담당자 확인", allowException=True, confirmation="예외 유지" if enabled else "자동 합격 허용"),
-        ]
+        return [dict(basis, reason="합격 기준 검토", minimumDefects=31),
+                dict(basis, reason="담당자 확인", minimumDefects=32)]
 
     edits = proposals()
     history = api.get(base + "/designations").json().get("passCriterionHistory", [])
@@ -1373,9 +1400,13 @@ def test_concurrent_criterion_updates_preserve_history_and_bind_exception(two_mo
     stale = next(i for i, r in enumerate(replies) if r.status_code == 412)
     assert replies[stale].json()["code"] == "pass_criterion_changed"
     assert len(api.get(base + "/designations").json()["passCriterionHistory"]) == len(history) + 1
-    # A second write must be based on the winning value and its current exception status.
+    # A second write must be based on the winning value.
     refreshed = proposals()[stale]
     assert refreshed["expectedRevision"] != edits[stale]["expectedRevision"]
+    # Which write wins is a race. A write that lowers what the winner set is a relaxation and says so.
+    won = api.get(base + "/operations-status").json()["passCriterion"]["minimumDefects"]
+    if refreshed["minimumDefects"] < won:
+        refreshed["confirmation"] = "기준 완화"
     replies[stale] = api.put(base + "/pass-criterion", json=refreshed)
     for reply in replies:
         reply.raise_for_status()
@@ -1383,12 +1414,15 @@ def test_concurrent_criterion_updates_preserve_history_and_bind_exception(two_mo
     assert len(stored) == len(history) + 2
     assert {row["reason"] for row in stored[-2:]} == {"합격 기준 검토", "담당자 확인"}
     before = api.get(base + "/operations-status").json()["passCriterion"]
-    assert (before["minimumDefects"], before["rule"], before["reason"]) == (31, "manager_exception", "담당자 확인")
+    assert before["minimumDefects"] == refreshed["minimumDefects"] and not before["exceptionEnabled"]
     _designate(api, pid, second).raise_for_status()
     assert api.get(base + "/operations-status").json()["passCriterion"]["rule"] == "held"
-    assert api.put(base + "/pass-criterion", json=edits[1]).status_code == 409
-    _designate(api, pid, first).raise_for_status()
-    assert api.get(base + "/operations-status").json()["passCriterion"]["rule"] == "held"
+    # No write can ask for an exception.
+    status = api.get(base + "/operations-status").json()
+    answer = api.put(base + "/pass-criterion", json=dict(
+        expectedModelId=second, expectedRevision=status["passCriterionRevision"], allowException=True,
+        reason="담당자 확인", confirmation="자동 합격 허용"))
+    assert answer.status_code == 409 and answer.json()["code"] == "exception_unavailable"
 
 
 def seed_approved_dense_fixture(project, model, cache, monkeypatch=None):
@@ -1409,10 +1443,10 @@ def seed_approved_dense_fixture(project, model, cache, monkeypatch=None):
 @pytest.mark.parametrize(("historic", "current"), [(2, 0), (0, 1)])
 def test_designation_checks_training_and_current_normal_roles(server, historic, current):
     app, api = server
-    pid = create(api, "지정 전 정상 이름표 변경")
+    pid = create(api, "지정 전 양품 이름표 변경")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     model = train(api, pid)["modelId"]
     path = base + f"/models/{model}"
     api.get(path + "/results").raise_for_status()
@@ -1427,7 +1461,7 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
                 cells[bad][bad], cells[bad][good] = 3 - historic, historic
                 confusion["cells"] = cells
 
-    api.patch(base, json={"normalLabel": "NG"}).raise_for_status()
+    save_good_label(api, base, "NG").raise_for_status()
     assert api.get(path + "/results").json()["evaluationFacts"]["missed"] == current
     preview = api.get(path + "/designation-preview").json()
     assert preview["candidate"]["missed"] == current
@@ -1444,11 +1478,11 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     saved = _designate(api, pid, model, reason="두 기준의 불량 사진 확인")
     assert saved.status_code == 200
     assert saved.json()["entry"]["training"] == recorded
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     log = api.get(base + "/designations").json()["items"][0]
     assert log["training"] == recorded and log["validation"]["missed"] == current
     assert log["warning"] == "missed_defects" and log["reason"] == "두 기준의 불량 사진 확인"
-    api.patch(base, json={"normalLabel": None}).raise_for_status()
+    save_good_label(api, base, None).raise_for_status()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
     assert item["metrics"][preview["candidate"]["split"]]["missed"] == historic
@@ -1462,10 +1496,11 @@ def test_search_validation_miss_needs_reason_even_with_clean_test_result(server,
     pid = create(api, task="classification")
     project = _project(app, pid)
     model = "job_candidate"
-    (Path(project["models_dir"]) / model).mkdir(parents=True)
+    stand_in_weights(project, model)
     result = dict(modelId=model, task="classification", split="test", total=4,
                   confusion=dict(labels=["OK", "NG"], cells=[[2, 0], [0, 2]]))
     with store.transaction(project) as state:
+        state["labels"] = ["OK", "NG"]
         store.set_normal_label(state, "OK")
         store.add_job(state, model, "training", last_state="done", frozenResults=result, searchId="search")
         store.add_job(state, "search", "search", last_state="done",

@@ -12,6 +12,7 @@ import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
+import { runStateText, waitsToStore } from '../../domain/inspection';
 import { line as L } from '../../messages.line';
 import { outputFolderLabel } from './folderNames';
 
@@ -25,25 +26,29 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
   const watch = run.watch;
   if (!watch) return null;
   const paused = run.state === 'paused';
+  const waits = waitsToStore(run);
   const interrupted = isInterruptedWatch(run);
   const resume = interrupted || paused;
   const busy = control.isPending || cancel.isPending || confirm;
   const marker = watch.publication === 'marker';
   const stopping = run.state === 'stopping';
+  const replaced = run.replacedPhotos?.count ?? 0;
   const error = control.error ?? cancel.error;
   return (
     <Card pad className="stack watch-panel" aria-labelledby="watch-title">
       <div className="run-head">
         <h2 id="watch-title" className="h3">
           {L.live.title}{' '}
-          <Pill tone={interrupted ? 'bad' : paused || stopping ? 'warn' : 'ok'}>
+          <Pill tone={interrupted ? 'bad' : paused || stopping || waits ? 'warn' : 'ok'}>
             {interrupted
               ? L.live.interrupted
               : stopping
                 ? L.live.stopping
                 : paused
                   ? L.live.paused
-                  : L.live.watching}
+                  : waits
+                    ? runStateText(run)
+                    : L.live.watching}
           </Pill>
         </h2>
         <div className="row">
@@ -68,9 +73,21 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
       </div>
       <div className="run-counts" role="group" aria-label={L.live.title} aria-live="polite">
         <div className="n">
-          <b>{run.processed}</b>
+          <b>{run.processed - replaced}</b>
           <span>{L.live.processed}</span>
         </div>
+        {replaced > 0 && (
+          <div className="c">
+            <b>{replaced}</b>
+            <span>{L.live.replacedLabel}</span>
+          </div>
+        )}
+        {run.duplicateFrames && (
+          <div className="c">
+            <b>{run.duplicateFrames.skipped}</b>
+            <span>{L.live.duplicateLabel}</span>
+          </div>
+        )}
         <div className="c">
           <b>{interrupted ? '—' : (run.queueLength ?? '—')}</b>
           <span>

@@ -6,9 +6,13 @@ import { fakeDraftHost } from './labelDraftsHost';
 import { fakeLabelDrafts } from './labelDrafts';
 import { simulatedAccess, fakeProjectAccess } from './access';
 import type { QueueItem } from '../projectAccess';
+import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeLabelQuality } from './labelQuality';
+import { fakeLabelRequests } from './labelRequests';
 import { createFakeField } from './field';
 import { createFakeTrends } from './trends';
+import { createFakeLineResponse } from './lineResponse';
+import { createFakeLineOriginals } from './lineOriginals';
 import { createFakeAcceleration, sceneFromLocation } from './acceleration';
 import {
   addLabel,
@@ -49,6 +53,7 @@ import {
 import { trainingState } from '../../messages.trainingState';
 import { friendlyMessage } from '../errors';
 import { createFakePrelabel } from './prelabel';
+import { changedWhileWritten } from './line';
 import { createFakeSite } from './site';
 import { createFakeOrganize } from './organize';
 import { createFakeSetup } from './setup';
@@ -56,7 +61,9 @@ import { createFakeRegion } from './region';
 import { createFakeEnhancement } from './enhancement';
 import { createFakeReading } from './reading';
 import { createFakeGpu } from './gpu';
+import { binaryEvaluation } from './binaryEvaluation';
 import { fakeEvaluationCharts } from './evaluationCharts';
+import { fakeExplanation } from './explanation';
 import { fakeRoutingForecast } from './routingForecast';
 import { createFakeCalibration } from './calibration';
 import { fakePatchPrediction, fakePatchResults } from './patch';
@@ -65,7 +72,7 @@ import { photoDataUrl, type PhotoSpec } from './photoArt';
 import { comparedCalls, comparedPhotos } from './comparePhotos';
 import { fakeCrop, fakeOrientedJudgment, fakeOrientedResults } from './oriented';
 import { buildResults, judgeSpec, resolutionText, testSampleSpecs } from './results';
-import { HELD_GATE, OPEN_GATE, fakeEvidence, rankedCapture } from './evidence';
+import { binaryGate, OPEN_GATE, fakeEvidence, rankedCapture } from './evidence';
 import {
   DENSE_DETECTION_ID,
   DENSE_SEGMENTATION_ID,
@@ -75,6 +82,7 @@ import {
   savedDetectionFacts,
   withDenseSegmentation,
 } from './denseScenes';
+import { isActive } from '../http/mapping';
 import { detectionResults } from '../http/detectionMapping';
 import { noticeFor, permission, summarize, type FieldRow } from './fieldEvidence';
 import type { PassEvidence } from '../passEvidence';
@@ -96,6 +104,7 @@ import {
   emptyDataset,
   extraPhotos,
 } from './sampleData';
+import { fakeInputs, withOwnOutput } from './folders';
 import { FOLDERS, FakeInspections, fakePackageBlob } from './inspection';
 import {
   buildFakeSegmentationResults,
@@ -131,6 +140,10 @@ export interface FakeOptions {
   reviewScene?: string;
   /** 현장 학습·변화 감지 장면 (fake/field.ts) */
   fieldScene?: string;
+  /** 라인 사진 보관 장면 (주소의 `line-photos=`, fake/lineOriginals.ts) */
+  linePhotoScene?: string;
+  /** 운영 현황 변화 감지 장면 (fake/driftWatch.ts) */
+  watchScene?: string;
   role?: string;
   importError: boolean;
   slow: boolean;
@@ -150,6 +163,7 @@ export interface FakeOptions {
   diskFull: boolean;
   /** 문자 읽기 엔진이 설치되지 않은 서버 (409 engine_unavailable) */
   ocrMissing: boolean;
+  ocrTrainingMissing: boolean;
   /** 초안 작업이 서버 재시작으로 멈춘 뒤 다시 연 편집기 (목록이 멈춘 작업을 알려 준다) */
   draftJobInterrupted: boolean;
   /** GPU 상태를 읽을 수 없다 (503 gpu_inventory_unavailable) */
@@ -184,10 +198,19 @@ export interface FakeOptions {
    *   auto-pass-open 양품/불량 결과가 독립 불량 60개를 모두 막아 자동 합격이 열린 예시 (기본은 7개 중 1개 놓침, 보류)
    *   field-evidence 현장 근거: 검증 불량 60개(놓침 0)·목표 4.8%로 보류에서 시작해 현장 확인 불량 1개로 열리고,
    *                  연 뒤 표본 확인(20장마다 1장)에서 놓친 불량이 나오면 다시 닫힌다. 첫 화면 요약(보류 여부·현장 알림)도 준다.
+   *   exception-unavailable 어떤 유형에도 자동 합격 예외가 없다고 서버가 알린다 · exception-withdrawn 올린 뒤 이전 예외를 해제하고 보류한 합격 후보 14장
+   *   miss-target-reset 기본값보다 느슨하게 저장된 목표 미검률을 되돌렸다 · minimum-reset 30장보다 적게 저장된 최소 불량 장수를 올렸다 · field-recount 저장된 현장 확인을 다시 세어 자동 합격 2개를 닫았다
    *   today 결정 기록을 오늘 0시부터 쌓인 것으로 둔다 (운영 현황의 오늘 검사·마지막 시각)
    *   training-cutoff 양품/불량 결과의 판정 기준이 학습 때 정한 값이라 미리 보기만 되고 저장할 수 없다
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
+   *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
+   *   csv-refused 검사 결과 파일을 만드는 동안 합격 여부가 바뀌어 서버가 내려받기를 거절한다
+   *   decisions-refused 판정 기록 파일을 만드는 동안 판정이 바뀌어 서버가 내려받기를 거절한다
+   *   pass-unknown 운영 모델의 평가가 끝나지 않아 자동 합격 상태를 모른다 · pass-failed 평가하지 못해 보류한다
+   *   normal-unknown 검사한 사진에 적용한 양품 이름표를 확인할 수 없다
+   *   results-checking 결과를 내기 전에 사진을 학습 당시 기록과 비교하는 작업이 3초 걸린다
+   *   files-changed 지정한 뒤에 운영 모델의 파일이 바뀌어 다시 지정할 때까지 판정하지 않는다
    *   training-cutoff 양품/불량 모델이 학습 때 합격 기준을 정하지 못해 미리 보기만 되고 저장할 수 없다
    */
   record?: string[];
@@ -203,6 +226,8 @@ export function parseFakeOptions(search: string): FakeOptions {
   return {
     reviewScene: new URLSearchParams(search).get('review') ?? '',
     fieldScene: new URLSearchParams(search).get('field') ?? '',
+    linePhotoScene: new URLSearchParams(search).get('line-photos') ?? '',
+    watchScene: new URLSearchParams(search).get('watch') ?? '',
     role: new URLSearchParams(search).get('role') ?? 'admin',
     importError: flags.has('import-error'),
     slow: flags.has('slow'),
@@ -214,6 +239,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     prelabelStale: flags.has('prelabel-stale'),
     diskFull: flags.has('disk-full'),
     ocrMissing: flags.has('ocr-missing'),
+    ocrTrainingMissing: flags.has('ocr-training-missing'),
     draftJobInterrupted: flags.has('draft-job-interrupted'),
     gpuUnavailable: flags.has('gpu-unavailable'),
     trainFail: flags.has('train-fail'),
@@ -312,6 +338,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     prelabelStale: false,
     diskFull: false,
     ocrMissing: false,
+    ocrTrainingMissing: false,
     draftJobInterrupted: false,
     gpuUnavailable: false,
     gpuHidden: false,
@@ -377,8 +404,169 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   };
   const scene = new Set(opts.record ?? []);
   const retriedAlerts = new Set<string>();
+  /** 담당자가 확인 내용을 기록한 사본 (검사 ID-사진 번호-사본 번호-확인할 일의 번호) */
+  const acknowledgedCopies = new Set<string>();
+  const passCopyKey = (item: PassCopyRef) =>
+    `${item.run}-${item.photoId}-${item.publication ?? ''}-${item.finding ?? ''}`;
+  /**
+   * 확인할 합격 사본. 서버처럼 사람이 처리할 것이 먼저다. (record=pass-copy-missing, pass-copy-many, pass-copy-found,
+   * pass-copy-replaced, pass-copy-leaving)
+   */
+  const openPassCopies = (): PassCopyIssue[] => {
+    const copy = (
+      state: PassCopyIssue['state'],
+      run: string,
+      photoId: number,
+      name: string,
+      at: string,
+      path?: string,
+    ): PassCopyIssue => ({
+      run,
+      photoId,
+      publication: `.${run}-${photoId}`,
+      name,
+      folder: run === 'run-live-2' ? '1라인 입고' : '2라인 입고',
+      state,
+      at,
+      file: `${run}-${photoId}-${name}`,
+      path,
+      ...(state === 'waiting' && { place: '합격', target: '불합격' }),
+    });
+    const few = scene.has('pass-copy-missing')
+      ? [
+          copy(
+            'released',
+            'run-live-2',
+            8,
+            'cam1-000219.png',
+            '2026-12-01T05:20:00Z',
+            '/srv/vision/line1/out',
+          ),
+          copy('missing', 'run-live-3', 14, 'cam2-000482.png', '2026-12-01T05:12:00Z'),
+          copy('waiting', 'run-live-3', 21, 'cam2-000517.png', '2026-12-01T05:14:00Z'),
+        ]
+      : [];
+    const many = scene.has('pass-copy-many')
+      ? [
+          copy(
+            'unconfirmed',
+            'run-live-2',
+            31,
+            'cam1-000031.png',
+            '2026-11-28T05:20:00Z',
+            '/srv/vision/line1/out',
+          ),
+          copy(
+            'unclear',
+            'run-live-3',
+            32,
+            'cam2-000032.png',
+            '2026-11-28T05:10:00Z',
+            '/srv/vision/line2/out',
+          ),
+          ...Array.from({ length: 23 }, (_, i) =>
+            copy(
+              'waiting',
+              'run-live-3',
+              100 + i,
+              `cam2-${String(100 + i).padStart(6, '0')}.png`,
+              '2026-12-01T05:14:00Z',
+            ),
+          ),
+        ]
+      : [];
+    const found: PassCopyIssue[] = scene.has('pass-copy-found')
+      ? [
+          {
+            ...copy('found', 'run-live-3', 41, 'cam2-000041.png', '2026-12-01T05:16:00Z'),
+            file: '재검/run-live-3-41-합격에서_옮김-cam2-000041.png',
+            place: '재검',
+            other: 'run-live-3-41-cam2-000041.png',
+            finding: 1,
+          },
+          {
+            ...copy('found', 'run-live-3', 42, 'cam2-000042.png', '2026-12-01T05:15:00Z'),
+            file: '합격/run-live-3-42-cam2-000042.png',
+            place: '합격',
+            finding: 2,
+          },
+          {
+            ...copy('elsewhere', 'run-live-2', 43, 'cam1-000043.png', '2026-12-01T05:14:00Z'),
+            file: '불합격/run-live-2-43-cam1-000043.png',
+            place: '불합격',
+            target: '합격',
+            finding: 3,
+          },
+        ]
+      : [];
+    const replaced: PassCopyIssue[] = scene.has('pass-copy-replaced')
+      ? [
+          {
+            ...copy('replaced', 'run-live-3', 44, 'cam2-000044.png', '2026-12-01T05:13:00Z'),
+            file: '불합격/run-live-3-44-합격에서_옮김-cam2-000044.png',
+            place: '불합격',
+            other: 'run-live-3-44-cam2-000044.png',
+            finding: 1,
+          },
+        ]
+      : [];
+    // 합격이 한꺼번에 끝난 뒤: 앞의 것은 이미 합격 폴더 밖으로 옮겨 기록만 남았고 여기 있는 것은 아직 합격 폴더에 있다
+    const leaving = scene.has('pass-copy-leaving')
+      ? Array.from({ length: 24 }, (_, i) =>
+          copy(
+            'waiting',
+            'run-live-3',
+            200 + i,
+            `cam2-${String(200 + i).padStart(6, '0')}.png`,
+            '2026-12-01T05:14:00Z',
+          ),
+        )
+      : [];
+    return [...few, ...many, ...found, ...replaced, ...leaving].filter(
+      (item) => !acknowledgedCopies.has(passCopyKey(item)),
+    );
+  };
+  const passCopies = (offset: number): PassCopyIssues => {
+    const open = openPassCopies();
+    const count = (state: PassCopyIssue['state']) =>
+      open.filter((item) => item.state === state).length;
+    const items = open.slice(offset, offset + 20);
+    return {
+      missing: count('missing'),
+      waiting: count('waiting'),
+      released: count('released'),
+      unconfirmed: count('unconfirmed'),
+      unclear: count('unclear'),
+      found: count('found'),
+      elsewhere: count('elsewhere'),
+      foreign: count('foreign'),
+      replaced: count('replaced'),
+      unlisted: count('unlisted'),
+      ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
+      ...(scene.has('copy-folder-held') && {
+        notCompared: {
+          since: '2026-12-01T05:10:00Z',
+          folders: [{ folder: FOLDERS.output[0] ?? '', reason: 'unconfirmed' as const }],
+          inspections: 0,
+        },
+      }),
+      moved: 2,
+      acknowledged: acknowledgedCopies.size,
+      items,
+      next: offset + items.length < open.length ? offset + items.length : null,
+    };
+  };
+  /** 담당자가 읽었다고 기록한 업데이트 알림 (프로젝트) */
+  const acknowledgedNotices = new Set<string>();
   /** 현장 근거 장면 (record=field-evidence) */
   const fieldScene = scene.has('field-evidence');
+  /** 운영 모델의 평가가 아직 없는 두 상태 */
+  const passScene = scene.has('pass-unknown')
+    ? 'unknown'
+    : scene.has('pass-failed')
+      ? 'held'
+      : null;
+  const openExample = scene.has('auto-pass-open') || fieldScene;
   /** 프로젝트별 현장 근거의 상태: 한 번이라도 열렸는가, 마지막 알림 */
   const fieldState = new Map<
     string,
@@ -463,6 +651,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             ? 'cancelled'
             : 'draft';
     },
+    // 저장한 검증 결과는 운영 보류와 표본 확인을 적용하기 전의 판정이다.
+    (id) =>
+      records.get(id)?.project.task === 'goodbad'
+        ? binaryEvaluation(openExample, 0.6, false)
+        : undefined,
   );
   training.legacy = scene.has('legacy');
   training.scene = scene;
@@ -536,6 +729,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   const reevaluations = new Map<string, Reevaluation[]>();
   let evaluationSeq = 0;
   const archives = new Map<string, { at: string; deletedAt: string | null }>();
+  /** 끝낸 두 사람 확인 (프로젝트/항목) */
+  const secondDone = new Set<string>();
+  const reopenSecond = (projectId: string, item: string) =>
+    secondDone.delete(`${projectId}/${item}`);
   const inspections = new FakeInspections(
     opts.speedUp,
     (id) => rec(id).project.task,
@@ -585,11 +782,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   );
   /** 프로젝트 id → 가장 최근 사전 박스 작업 */
   const prelabelLatest = new Map<string, string>();
-  /** 문자 읽기 프로젝트의 사용 중인 리더 */
+  /** 문자 읽기 프로젝트의 운영 리더 */
   const readingActive = new Map<string, string>();
   const reading = createFakeReading({
     speedUp: opts.speedUp,
     engineMissing: opts.ocrMissing,
+    trainingMissing: opts.ocrTrainingMissing,
     activate: (id, modelId) => {
       training.firstReader(id, modelId);
       readingActive.set(id, modelId);
@@ -816,10 +1014,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             )
           : p.task === 'goodbad' && p.status === 'trained' && !training.isPatch(p.id)
             ? fakeEvidence(
-                scene.has('auto-pass-open') ? OPEN_GATE : HELD_GATE,
+                binaryGate(openExample, rec(p.id).threshold, !openExample && !autoOk.has(p.id)),
                 p.missRateTarget ?? 0.05,
                 autoOk.get(p.id) ?? null,
                 training.latest(p.id) ?? null,
+                rec(p.id).threshold,
               )
             : null;
   /** 현장 근거 장면에서 근거를 따르는 프로젝트: 학습한 양품/불량 분류 (패치 모델 제외) */
@@ -837,7 +1036,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     const noticeType = typeof st.notice?.type === 'string' ? st.notice.type : null;
     return {
       modelId: training.latest(p.id) ?? null,
-      threshold: 0.9,
+      threshold: rec(p.id).threshold,
       reason: gate.reason,
       override,
       missRateTarget: target,
@@ -847,8 +1046,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       needed: gate.additionalZeroMissDefectsNeeded,
       onlyGood: false,
       targetReviewShare: 0.1,
-      reviewRanking: rankedCapture(OPEN_GATE.reviewList),
-      validation: FIELD_VALIDATION,
+      reviewRanking: rankedCapture(
+        binaryGate(true, rec(p.id).threshold, gate.reviewAllNormal && !override).reviewList,
+      ),
+      validation: OPEN_GATE.validation ?? null,
       field,
       verified: gate.verified,
       closedAgainReason: gate.reviewAllNormal
@@ -856,8 +1057,22 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         : null,
     };
   }
+  /** 이름표의 생성·이름 변경·삭제와 양품 이름표 변경마다 달라지는 설정 번호 (실제 서버의 설정 ETag에 해당) */
+  const settingsRevisionOf = (r: ProjectRecord): string =>
+    JSON.stringify([
+      r.dataset.kind === 'classification' ? r.dataset.labels.map((l) => [l.id, l.name]) : [],
+      r.project.normalLabel,
+      !!r.project.normalLabelCleared,
+    ]);
+  /** 화면에 주는 데이터에는 그때의 설정 번호가 들어간다. 받은 뒤에 바뀌면 번호가 어긋난다. */
+  const seenDataset = (r: ProjectRecord): Dataset =>
+    r.dataset.kind === 'classification'
+      ? { ...r.dataset, settingsRevision: settingsRevisionOf(r) }
+      : r.dataset;
+
   const snapshot = (p: Project): Project => ({
     ...p,
+    settingsRevision: settingsRevisionOf(rec(p.id)),
     photoCount: Object.keys(rec(p.id).dataset.photos).length,
     ...(passesBefore.has(p.id) && access.actions.includes('manage')
       ? { passesBeforeTightening: passesBefore.get(p.id)! }
@@ -868,6 +1083,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     inputChanges: inputChangesOf(p.id),
     reached: [...p.reached],
     activeModelId: training.activeOf(p.id) ?? readingActive.get(p.id) ?? null,
+    modelFilesChangedAt: training.filesChangedAt(p.id),
     latestModelId: training.latest(p.id) ?? readingActive.get(p.id) ?? null,
     latestSearchId: training.latestSearch(p.id),
     latestPrelabelJobId: prelabelLatest.get(p.id) ?? null,
@@ -1110,6 +1326,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
   });
   const labelQuality = fakeLabelQuality((id) => rec(id).dataset, organize);
+  const labelRequests = fakeLabelRequests(
+    (id) => rec(id).dataset,
+    (id) => api.getResults(id),
+    (id) => rec(id).project.normalLabel,
+  );
   const fieldReservations = new Map<string, Map<string, 'training' | 'holdout'>>();
   const reservations = (id: string) => {
     let rows = fieldReservations.get(id);
@@ -1180,6 +1401,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         }
       },
     ),
+    async explanation(url) {
+      await sleep(40);
+      return fakeExplanation(url);
+    },
     async evaluationCharts(projectId) {
       const r = rec(projectId);
       if (training.isPatch(projectId) || !['goodbad', 'kinds', 'location'].includes(r.project.task))
@@ -1187,17 +1412,26 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           'unsupported_task',
           '점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.',
         );
+      const evidence = evidenceOf(r.project);
       return fakeEvaluationCharts(
         r.project.task,
         r.threshold,
-        !(scene.has('auto-pass-open') || fieldScene),
+        evidence ? !!evidence.reason && !evidence.override : !openExample,
         !scene.has('training-cutoff'),
+        openExample,
       );
     },
     async routingForecast(projectId, modelId) {
       const r = rec(projectId);
       const evidence = evidenceOf(r.project);
       const trial = training.activeOf(projectId) !== modelId;
+      const labelled =
+        r.project.task === 'goodbad' && r.dataset.kind === 'classification' && r.project.normalLabel
+          ? r.dataset.labels.reduce(
+              (n, label) => (label.name === r.project.normalLabel ? n : n + label.photoIds.length),
+              0,
+            )
+          : undefined;
       return fakeRoutingForecast(
         modelId,
         trial && evidence?.override ? { ...evidence, override: null } : evidence,
@@ -1205,6 +1439,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         projectId === DENSE_DETECTION_ID && modelId === training.latest(projectId)
           ? savedDetection
           : undefined,
+        openExample,
+        labelled,
       );
     },
     async labelQueue(projectId, modelId) {
@@ -1236,6 +1472,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           })),
       };
     },
+    lineResponse: createFakeLineResponse(opts.fieldScene ?? ''),
+    lineOriginals: createFakeLineOriginals({
+      scene: opts.linePhotoScene ?? '',
+      speedUp: opts.speedUp,
+      isAdmin: () => (opts.role ?? 'admin') === 'admin',
+      photoUrls: (id) => {
+        const photos = rec(id).dataset.photos;
+        return (Array.isArray(photos) ? photos : Object.values(photos)).map((p) => p.url);
+      },
+      reservations,
+    }),
     trends: createFakeTrends({
       scene: opts.fieldScene ?? '',
       speedUp: opts.speedUp,
@@ -1255,6 +1502,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     field: createFakeField({
       reservations,
       scene: opts.fieldScene ?? '',
+      watchScene: opts.watchScene ?? '',
+      canManage: (opts.role ?? 'admin') === 'admin',
       speedUp: opts.speedUp,
       dataset: (id) => rec(id).dataset,
       activeModel: (id) => {
@@ -1301,7 +1550,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             ) as QueueItem[]
         ).concat(
           // ?review=second-inspection: 사람이 확정한 검사 사진마다 두 사람 확인 (민수가 먼저 확정한 것으로 본다)
-          opts.reviewScene === 'second-inspection'
+          opts.reviewScene?.startsWith('second-inspection')
             ? inspections.list(id).flatMap((run) =>
                 inspections
                   .rows(id, run.id, { limit: 10_000 })
@@ -1312,6 +1561,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                     source: 'inspection' as const,
                     firstReviewer: '민수',
                     decision: r.decision ?? '',
+                    confirmsReject: r.decision === 'NG' && run.mode !== 'sorting',
                     sorting: run.mode === 'sorting',
                     run: run.id,
                     photoId: String(r.id),
@@ -1322,9 +1572,24 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             : [],
         ),
       opts.reviewScene,
-      labelQuality.hooks,
+      {
+        ...labelQuality.hooks,
+        decided(id, item, action, reasons, note) {
+          labelQuality.hooks.decided(id, item, action, reasons, note);
+          // 서버처럼: 검사 사진의 다른 의견은 첫 확정을 풀어 재검으로 되돌린다.
+          const photo = /^second\/inspection\/(.+)-(\d+)\/\d+$/.exec(item);
+          if (photo?.[1] && photo[2])
+            inspections[action === 'disagree' ? 'disagreed' : 'agreed'](
+              id,
+              photo[1],
+              Number(photo[2]),
+            );
+        },
+      },
+      secondDone,
     ),
     labelQuality: labelQuality.api,
+    labelRequests,
     capabilities: {
       teamSettings: true,
       simulatedAdministrator: access.role === 'admin',
@@ -1345,28 +1610,37 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
 
     async listProjects() {
-      // 샘플로 시작한 프로젝트는 서버처럼 표지와 함께 목록 맨 위에 둔다.
-      const samples: ProjectSummary[] = [...records.values()]
-        .filter((r) => r.project.sample)
+      // 직접 만들거나 샘플로 시작한 프로젝트는 목록 맨 위에 둔다.
+      const created: ProjectSummary[] = [...records.values()]
+        .filter((r) => r.project.id.startsWith('project-'))
         .reverse()
-        .map((r) => ({
-          access,
-          id: r.project.id,
-          name: r.project.name,
-          task: r.project.task,
-          statusText: F.sampleStatus(
-            r.dataset.kind === 'classification' ? Object.keys(r.dataset.photos).length : 0,
-          ),
-          badge: { tone: 'plain', text: F.sampleBadge },
-          resumeAt: r.project.status === 'trained' ? 'result' : 'data',
-          cover: null,
-          sample: true,
-          latestModelId: training.latest(r.project.id),
-          activeModelId: training.activeOf(r.project.id),
-          lastTraining: lastRun(r.project.id),
-        }));
-      return [
-        ...samples,
+        .map((r) => {
+          const count = Object.keys(r.dataset.photos).length;
+          return {
+            access,
+            id: r.project.id,
+            name: r.project.name,
+            task: r.project.task,
+            statusText: r.project.sample
+              ? F.sampleStatus(count)
+              : count
+                ? serverMessages.status.arranging(count, '')
+                : serverMessages.status.noPhotos(''),
+            badge: {
+              tone: 'plain',
+              text: r.project.sample ? F.sampleBadge : serverMessages.status.resumeBadge,
+            },
+            resumeAt: r.project.status === 'trained' ? 'result' : 'data',
+            cover: null,
+            ...(r.project.sample ? { sample: true } : {}),
+            latestModelId: training.latest(r.project.id),
+            activeModelId: training.activeOf(r.project.id),
+            modelFilesChangedAt: training.filesChangedAt(r.project.id),
+            lastTraining: lastRun(r.project.id),
+          };
+        });
+      const rows: ProjectSummary[] = [
+        ...created,
         ...recent.map((x) => {
           const last = lastRun(x.id);
           return {
@@ -1388,11 +1662,30 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             resumeAt: x.resumeAt,
             latestModelId: training.latest(x.id),
             activeModelId: training.activeOf(x.id),
+            modelFilesChangedAt: training.filesChangedAt(x.id),
             cover: { id: `${x.id}-cover`, file: 'cover.jpg', url: photoDataUrl(x.cover) },
             lastTraining: last,
           };
         }),
       ];
+      return rows.map((row) => {
+        const state = row.lastTraining?.state;
+        if (isActive(state))
+          return {
+            ...row,
+            statusText: serverMessages.status.training(''),
+            badge: { tone: 'plain', text: serverMessages.status.trainingBadge },
+            resumeAt: 'train',
+          };
+        if (state === 'done' && row.latestModelId)
+          return {
+            ...row,
+            statusText: serverMessages.status.trained(''),
+            badge: { tone: 'plain', text: serverMessages.status.trainedBadge },
+            resumeAt: 'result',
+          };
+        return row;
+      });
     },
 
     async getSampleInfo() {
@@ -1434,8 +1727,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return { name: r.project.name, photos, models };
     },
 
-    async setNormalLabel(id, label) {
+    async setNormalLabel(id, label, revision) {
       const r = rec(id);
+      // 실제 서버와 같은 순서로 거절한다: 번호 없음, 달라진 번호, 없는 이름표.
+      if (revision === null)
+        throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
+      if (revision !== settingsRevisionOf(r))
+        throw new ApiError('policy_changed', friendlyMessage('policy_changed', ''));
       if (label !== null) {
         const known =
           r.dataset.kind === 'classification' && r.dataset.labels.some((l) => l.name === label);
@@ -1468,7 +1766,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         'start',
         'data',
       ]);
-      // 서버처럼: 양품 12 · 불량 12, 모두 이름표가 있고 정상 이름표가 정해져 있다.
+      // 서버처럼: 양품 12 · 불량 12, 모두 이름표가 있고 양품 이름표가 정해져 있다.
       r.dataset = buildServerSample(r.factory);
       r.project.normalLabel = F.labels.good;
       r.project.sample = true;
@@ -1478,7 +1776,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async getProject(id) {
       if (opts.slow) await sleep(600);
       const r = rec(id);
-      return { ...snapshot(r.project), access };
+      const project = { ...snapshot(r.project), access };
+      if (passScene && project.status === 'trained')
+        Object.assign(project, { passEvidence: null, passState: passScene });
+      return project;
     },
 
     async markStep(id, step) {
@@ -1489,7 +1790,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async getDataset(projectId, targetPhoto) {
       if (opts.slow) await sleep(600);
-      const d = rec(projectId).dataset;
+      const d = seenDataset(rec(projectId));
       // 실제 서버처럼 첫 쪽과 첫 미확인 사진이 든 쪽까지만 주고 나머지는 이어 받게 한다 (many).
       if (!targetPhoto && opts.manyPhotos > 0 && d.kind === 'detection') return firstPages(d);
       return d;
@@ -1559,14 +1860,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       onProgress?.(photoIds.length, photoIds.length);
       r.dataset = movePhotos(classification(projectId), photoIds, target);
       touch(projectId, photoIds);
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async removePhotos(projectId, photoIds) {
       const r = rec(projectId);
       r.dataset = removePhotos(classification(projectId), photoIds);
       touch(projectId, photoIds);
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async listDuplicates(projectId) {
@@ -1577,7 +1878,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const r = rec(projectId);
       const out = removeDuplicates(classification(projectId), choice);
       r.dataset = out.dataset;
-      return { removed: out.removed, dataset: out.dataset };
+      return {
+        removed: out.removed,
+        dataset: { ...out.dataset, settingsRevision: settingsRevisionOf(r) },
+      };
     },
 
     async addLabel(projectId, name) {
@@ -1588,14 +1892,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           throw new ApiError('duplicate-label', F.duplicateLabel(next));
         r.dataset = { ...r.dataset, classes: [...r.dataset.classes, next] };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return r.dataset;
+        return seenDataset(r);
       }
       const ds = classification(projectId);
       if (ds.labels.some((l) => l.name === name.trim()))
         throw new ApiError('duplicate-label', F.duplicateLabel(name.trim()));
       labelSeq += 1;
       r.dataset = addLabel(ds, name, `L-new-${labelSeq}`);
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async renameLabel(projectId, labelId, name) {
@@ -1617,7 +1921,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           ),
         };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return r.dataset;
+        return seenDataset(r);
       }
       const ds = classification(projectId);
       const next = name.trim();
@@ -1627,7 +1931,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         ...ds,
         labels: ds.labels.map((l) => (l.id === labelId ? { ...l, name: next } : l)),
       };
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async deleteLabel(projectId, labelId) {
@@ -1638,13 +1942,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         if (used) throw new ApiError('label-not-empty', F.labelNotEmpty);
         r.dataset = { ...r.dataset, classes: r.dataset.classes.filter((c) => c !== name) };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return r.dataset;
+        return seenDataset(r);
       }
       const ds = classification(projectId);
       const l = ds.labels.find((x) => x.id === labelId);
       if (l && l.photoIds.length > 0) throw new ApiError('label-not-empty', F.labelNotEmpty);
       r.dataset = { ...ds, labels: ds.labels.filter((x) => x.id !== labelId) };
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async saveAnnotation(projectId, photo, annotation: Annotation) {
@@ -1679,7 +1983,16 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const extra = {
         ...(opts.gpuOff ? { deviceProblem: FAKE_DEVICE_OFF } : {}),
         ...(opts.noPretrained && d.kind !== 'classification'
-          ? { initializationReason: 'file_missing' as const }
+          ? {
+              initializationReason: 'file_missing' as const,
+              designationBlocker: {
+                code: 'pretrained_required' as const,
+                message:
+                  '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. 학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.',
+                howToRegister:
+                  '서버 관리자가 관리 → 사전 학습 파일 화면에서 승인한 파일을 등록하면 운영에 지정할 수 있는 모델을 학습할 수 있습니다.',
+              },
+            }
           : {}),
       };
       if (d.kind === 'segmentation')
@@ -1760,8 +2073,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return jobSnapshot(j);
     },
 
-    async getResults(projectId) {
+    async getResults(projectId, onWait) {
       if (opts.slow) await sleep(600);
+      if (opts.record?.includes('results-checking')) {
+        onWait?.('evaluating');
+        await sleep(3000);
+      }
       const r = rec(projectId);
       if (training.isPatch(projectId))
         return {
@@ -1827,24 +2144,18 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           wrong: [],
           metrics: [],
         };
-      const results = buildResults(
-        r.project.task,
-        r.resolved,
-        scene.has('auto-pass-open') || fieldScene,
-      );
+      const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
+      if (opts.record?.includes('region-lost')) results.regionLostInTraining = true;
+      if (opts.record?.includes('uncompared')) results.designatedUncompared = true;
       return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
     },
 
     async resolveWrongPhoto(projectId, wrongId, action: WrongAction) {
       const r = rec(projectId);
       r.resolved[wrongId] = resolutionText(action);
-      const results = buildResults(
-        r.project.task,
-        r.resolved,
-        scene.has('auto-pass-open') || fieldScene,
-      );
+      const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
       return results;
@@ -1981,6 +2292,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       await sleep(120 / opts.speedUp);
       return training.estimateCandidate(advanced);
     },
+    async estimateAutomatic(projectId) {
+      void projectId;
+      await sleep(120 / opts.speedUp);
+      return { estimatedSeconds: null, basis: null };
+    },
     async describeModel(projectId, modelId, description) {
       await sleep(100 / opts.speedUp);
       return training.describe(projectId, modelId, description);
@@ -2015,11 +2331,157 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         throw new ApiError('not_found', '전송 실패 알림을 찾을 수 없습니다.');
       retriedAlerts.add(projectId);
     },
+    async acknowledgeUpgradeNotices(projectId) {
+      if (!access.actions.includes('manage'))
+        throw new ApiError(
+          'forbidden',
+          '프로젝트 담당자 또는 서버 관리자만 이 작업을 할 수 있습니다.',
+        );
+      acknowledgedNotices.add(projectId);
+    },
+    async listPassCopies(projectId, offset) {
+      void projectId;
+      return passCopies(offset);
+    },
+    async acknowledgePassCopies(projectId, input) {
+      void projectId;
+      if (!access.actions.includes('manage'))
+        throw new ApiError(
+          'forbidden',
+          '프로젝트 담당자 또는 서버 관리자만 이 작업을 할 수 있습니다.',
+        );
+      if (!input.note.trim()) throw new ApiError('note_required', '확인한 내용을 입력하십시오.');
+      const open = new Map(openPassCopies().map((item) => [passCopyKey(item), item]));
+      const keys = input.items.map(passCopyKey);
+      const chosen = keys.map((key) => open.get(key));
+      if (chosen.some((item) => !item || item.state === 'waiting'))
+        throw new ApiError(
+          'pass_copy_changed',
+          '사본의 상태가 달라졌습니다. 화면을 새로 고친 뒤 다시 확인하십시오.',
+        );
+      if (
+        chosen.some(
+          (item) =>
+            item?.state === 'released' ||
+            item?.state === 'unconfirmed' ||
+            (item?.state === 'found' && item.place === '합격'),
+        ) &&
+        !input.removed
+      )
+        throw new ApiError(
+          'copy_removal_required',
+          '서버가 옮길 수 없는 사본은 합격 폴더에서 꺼냈는지 확인한 뒤 기록하십시오.',
+        );
+      keys.forEach((key) => acknowledgedCopies.add(key));
+    },
     async operationsStatus(projectId) {
       return {
         activeModelId: training.designations(projectId).activeModelId,
+        ...(training.filesChangedAt(projectId)
+          ? {
+              modelFilesChangedAt: training.filesChangedAt(projectId),
+              storageIssues: ['model_files_changed' as const],
+            }
+          : {}),
         watches: [],
         lineKeys: [],
+        ...(scene.has('returned-inherited')
+          ? { returnedInheritedDecisions: { count: 3, at: '2026-12-01T05:10:00Z' } }
+          : {}),
+        ...(scene.has('unlinked-reject')
+          ? {
+              unlinkedRejects: {
+                count: 22,
+                items: [
+                  {
+                    decisionId: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b-14',
+                    run: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b',
+                    photoId: 14,
+                    name: 'part-000731.png',
+                    why: 'picture' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: true,
+                  },
+                  {
+                    decisionId: '19d0b3c4e5f6478899aabbccddeeff00-3',
+                    run: '19d0b3c4e5f6478899aabbccddeeff00',
+                    photoId: 3,
+                    name: null,
+                    why: 'record' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: false,
+                  },
+                  {
+                    decisionId: 'line-0f3a',
+                    run: null,
+                    photoId: null,
+                    name: 'part-000698.png',
+                    why: 'line' as const,
+                    at: '2026-12-01T05:10:00Z',
+                    openable: true,
+                  },
+                ],
+              },
+            }
+          : {}),
+        ...(scene.has('line-pass-withdrawn')
+          ? {
+              pendingInheritedReturns: 2,
+              upgradedLinePasses: {
+                tracked: 14,
+                withdrawn: 1,
+                unverified: 1,
+                at: '2026-12-01T05:10:00Z',
+              },
+              legacyHistoryHeld: { photos: 2, lines: 1, at: '2026-12-01T05:10:00Z' },
+              singlePersonLinePasses: {
+                count: 21,
+                at: '2026-12-01T05:10:00Z',
+                items: [
+                  {
+                    decisionId: 'line-0e11',
+                    name: 'part-000702.png',
+                    partId: 'P-000702',
+                    reviewer: 'inspector-1',
+                    at: '2026-11-30T08:40:00Z',
+                  },
+                ],
+              },
+              withdrawnLinePasses: {
+                count: 2,
+                items: [
+                  {
+                    decisionId: 'line-0f3a',
+                    name: 'part-000731.png',
+                    partId: 'P-000731',
+                    reason: 'source_decision_changed' as const,
+                    at: '2026-12-01T05:16:00Z',
+                    reviewable: true,
+                  },
+                  {
+                    decisionId: 'line-0f3b',
+                    name: 'part-000698.png',
+                    reason: 'unverified_source' as const,
+                    at: '2026-12-01T05:11:00Z',
+                    reviewable: false,
+                  },
+                ],
+              },
+            }
+          : {}),
+        ...(scene.has('pass-copy-many') ||
+        scene.has('pass-copy-found') ||
+        scene.has('pass-copy-leaving') ||
+        scene.has('copy-folder-held') ||
+        scene.has('pass-copy-replaced')
+          ? { passCopyIssues: passCopies(0) }
+          : {}),
+        ...(scene.has('pass-copy-missing')
+          ? {
+              passCopyIssues: passCopies(0),
+              upgradedPassCopies: { moved: 2, missing: 1, waiting: 0, at: '2026-12-01T05:10:00Z' },
+            }
+          : {}),
         ...(scene.has('pilot-readiness')
           ? {
               backupScheduleRequired: true,
@@ -2027,6 +2489,65 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                 minimumDefects: 30,
                 facts: { defects: 18, missed: 0 },
                 rule: 'held' as const,
+              },
+            }
+          : {}),
+        ...(scene.has('exception-unavailable')
+          ? {
+              passCriterion: {
+                minimumDefects: 30,
+                facts: { defects: 18, missed: 0 },
+                rule: 'held' as const,
+                exceptionAvailable: false,
+                exceptionNotice:
+                  '자동 합격 예외는 허용하지 않습니다. 합격 후보는 저장 평가와 현장 확인 조건을 모두 충족할 때까지 사람이 확인합니다.',
+              },
+            }
+          : {}),
+        ...(scene.has('miss-target-reset') && !acknowledgedNotices.has(projectId)
+          ? {
+              missTargetReset: {
+                at: '2026-12-17T01:00:00Z',
+                previousTarget: 0.1,
+                target: 0.05,
+                message:
+                  '불량을 놓칠 수 있는 비율의 목표가 기본값(5%)보다 느슨하게(10%) 저장되어 있어 기본값으로 되돌렸습니다. 이 목표에서만 열려 있던 자동 합격은 닫았고, 합격 후보는 사람이 확인합니다.',
+                passedEarlier: 3,
+              },
+            }
+          : {}),
+        ...(scene.has('minimum-reset') && !acknowledgedNotices.has(projectId)
+          ? {
+              minimumReset: {
+                at: '2026-12-17T01:00:00Z',
+                previousMinimum: 5,
+                minimum: 30,
+                message:
+                  '저장 평가의 최소 불량 장수가 30장보다 적게(5장) 저장되어 있어 30장으로 올렸습니다. 이 기준에서만 열려 있던 자동 합격은 닫았고, 합격 후보는 사람이 확인합니다.',
+                passedEarlier: 3,
+              },
+            }
+          : {}),
+        ...(scene.has('field-recount')
+          ? {
+              fieldEvidenceRecount: {
+                at: '2026-12-17T01:00:00Z',
+                units: 4,
+                gatesClosed: 2,
+                message:
+                  '저장된 현장 확인 결과를 다시 세어 보니 근거가 맞지 않아 열려 있던 자동 합격 2개를 닫았습니다. 닫힌 동안 합격 후보는 사람이 확인합니다.',
+              },
+            }
+          : {}),
+        ...(scene.has('exception-withdrawn') && !acknowledgedNotices.has(projectId)
+          ? {
+              exceptionWithdrawal: {
+                modelId: training.designations(projectId).activeModelId ?? 'job_fake',
+                at: '2026-12-17T01:00:00Z',
+                message:
+                  '이 유형에서는 자동 합격 예외를 허용하지 않아 이전에 허용한 예외를 해제했습니다. 합격 후보는 사람이 확인합니다.',
+                heldOpenCount: 14,
+                releasesWithdrawn: 2,
               },
             }
           : {}),
@@ -2073,7 +2594,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         await sleep(2500 / opts.speedUp);
       } else await sleep(600 / opts.speedUp);
       const compared = training.compare(projectId, ids);
-      const photos = comparedPhotos(compared.total);
+      const binary =
+        rec(projectId).project.task === 'goodbad' ? binaryEvaluation(openExample) : undefined;
+      const photos = comparedPhotos(compared.total, binary?.defects);
       // 서버처럼 비교 판정에서 잰 시간을 장치·사진 크기와 함께 돌려준다 (맨 앞 한 장은 준비 판정)
       return {
         ...compared,
@@ -2150,6 +2673,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           partial: evaluated / 7 < 0.9,
           // 분류 모델의 채점: 맞힌 수와 틀린 수
           metrics: { total: evaluated, correct: evaluated - 1, wrong: 1 },
+          recordedMisses: { total: 0, unreadable: 0, photos: [], unreadModels: 0 },
+          labelChanges: {
+            since: reevaluations.get(modelId)?.length ? 'evaluation' : 'training',
+            compared: evaluated,
+            changed: 0,
+            toGood: 0,
+            toDefect: 0,
+            renamed: 0,
+            people: [],
+            openRequests: (await labelRequests.list(projectId, 'open', 1)).total,
+          },
         };
         const list = [item, ...(await api.evaluations!.list(projectId, modelId))];
         reevaluations.set(modelId, list);
@@ -2266,13 +2800,27 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
 
     async getInspectionFolders() {
-      return { input: [...FOLDERS.input], output: [...FOLDERS.output] };
+      if (scene.has('pass-copy-missing'))
+        return {
+          input: [...FOLDERS.input],
+          output: ['2라인 입고'],
+          outputNames: { '2라인 입고': '출하 검사 결과' },
+        };
+      const { input, output } = FOLDERS;
+      return {
+        input: [...input],
+        inputs: fakeInputs(input, output, access.role === 'admin'),
+        output: [...output],
+        ...(scene.has('copy-folder-held') && {
+          outputHolds: Object.fromEntries(output.map((name) => [name, 'unconfirmed' as const])),
+        }),
+      };
     },
     async startInspection(projectId, source) {
       const r = rec(projectId);
       if (!hasTrainedModel(snapshot(r.project))) throw new ApiError('model_not_ready', F.noModel);
       await sleep(250 / opts.speedUp);
-      // 운영 모델이 없으면 가장 최근 모델로 하는 시험 검사다 (서버와 같다).
+      // 운영 모델이 없으면 가장 최근 모델로 하는 비운영 검사다 (서버와 같다).
       const active = training.activeOf(projectId);
       return inspections.start(
         projectId,
@@ -2299,13 +2847,16 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       );
     },
     async getInspection(projectId, runId) {
-      return inspections.status(projectId, runId);
+      return withOwnOutput(await inspections.status(projectId, runId), FOLDERS.output);
     },
     async cancelInspection(projectId, runId) {
       return inspections.cancel(projectId, runId);
     },
     async listInspectionRows(projectId, runId, query) {
-      return inspections.rows(projectId, runId, query ?? {});
+      const page = inspections.rows(projectId, runId, query ?? {});
+      if (!scene.has('normal-unknown')) return page;
+      const earlier = { modelId: 'earlier-model', appliedNormalLabel: null };
+      return { ...page, items: page.items.map((row) => ({ ...row, ...earlier })) };
     },
     async decideInspection(projectId, runId, rowId, decision, guard) {
       await sleep(80 / opts.speedUp);
@@ -2319,9 +2870,20 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       }
       return inspections.decide(projectId, runId, rowId, decision, guard);
     },
+    async closeInspectionRecord(projectId, runId, rowId, note) {
+      await sleep(80 / opts.speedUp);
+      return inspections.close(projectId, runId, rowId, note);
+    },
+    async settleInspection(projectId, runId, rowId, decision, reason, guard) {
+      await sleep(80 / opts.speedUp);
+      return inspections.settle(projectId, runId, rowId, decision, reason, guard);
+    },
     async undoInspection(projectId, runId, rowId, guard) {
       await sleep(80 / opts.speedUp);
-      return inspections.undo(projectId, runId, rowId, guard);
+      const left = inspections.undo(projectId, runId, rowId, guard);
+      // 서버처럼: 두 번째 의견을 되돌리면 그 확인이 다시 기다린다.
+      reopenSecond(projectId, `second/inspection/${runId}-${rowId}/${left.decisionRevision}`);
+      return left;
     },
     inspectionImageUrl(projectId, runId, rowId, overlay) {
       return inspections.imageUrl(projectId, runId, rowId, overlay);
@@ -2337,6 +2899,18 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return URL.createObjectURL(
         new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),
       );
+    },
+    async downloadInspectionCsv(projectId, runId) {
+      await sleep(40 / opts.speedUp);
+      if (scene.has('csv-refused')) throw changedWhileWritten();
+      return {
+        blob: new Blob([inspections.csv(projectId, runId)], { type: 'text/csv;charset=utf-8' }),
+        filename: '검사 결과.csv',
+      };
+    },
+    async listUnjudgedPhotos(projectId, runId, after = 0) {
+      await sleep(40 / opts.speedUp);
+      return inspections.unjudged(projectId, runId, after);
     },
     async copyInspection(projectId, runId, folder) {
       return inspections.copy(projectId, runId, folder, rec(projectId).project.name);
@@ -2418,7 +2992,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       (n, row, i) => n + (i === normal ? 0 : (row[normal] ?? 0)),
       0,
     );
-    return { split: 'test', total, defects, missed, overcalls: null };
+    const overcalls = total - defects - (confusion.cells[normal]?.[normal] ?? 0);
+    return { split: 'test', total, defects, missed, overcalls };
   }
 
   const site = createFakeSite(
@@ -2448,6 +3023,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     {
       speedUp: opts.speedUp,
       today: scene.has('today'),
+      exportRefused: scene.has('decisions-refused'),
       reservations,
       ...(api.trends ? { search: api.trends.search } : {}),
       startWatch: (id, watch) => {
@@ -2461,7 +3037,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       reviewRegion: (id, runId, rowId, index, decision, hash) =>
         inspections.reviewRegion(id, runId, rowId, index, decision, hash),
     },
-    createFakeGpu(opts.speedUp, opts.gpuUnavailable, opts.gpuHidden, opts.gpuOff),
+    createFakeGpu(
+      opts.speedUp,
+      opts.gpuUnavailable,
+      opts.gpuHidden,
+      opts.gpuOff,
+      scene.has('copy-folder-held'),
+    ),
     {
       speedUp: opts.speedUp,
       source: (id) => rec(id),
@@ -2474,6 +3056,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       noPretrained: Boolean(opts.noPretrained),
       diskFull: opts.diskFull,
       team: scene.has('team-backups'),
+      copyFolderHeld: scene.has('copy-folder-held'),
+      copyNotices: () => openPassCopies().length,
     }),
     createFakeRegion({
       speedUp: opts.speedUp,
@@ -2484,9 +3068,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       conflictScene: scene.has('region-conflict'),
       canManage: () => access.actions.includes('manage'),
     }),
+    scene,
   );
-  if (fieldScene || opts.gpuOff) {
-    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
+  if (fieldScene || opts.gpuOff || passScene || scene.has('copy-folder-held')) {
+    // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음·복사 폴더 확인 전 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
     site.getHome = async () => ({
       trainingDevice: opts.gpuOff ? FAKE_DEVICE_OFF : null,
       items: (await api.listProjects()).map((summary): HomeProject => {
@@ -2535,7 +3120,19 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           needsReviewCount: blocked,
           awaitingReviewCount: awaiting,
           trialReviewCount: runs.reduce((n, r) => n + (r.trial ? r.reviewCount : 0), 0),
-          automaticPassHeld: evidence ? evidenceState(evidence) === 'held' : null,
+          automaticPassUnknown: trained && passScene === 'unknown',
+          automaticPassHeld:
+            trained && passScene
+              ? passScene === 'held' || null
+              : evidence
+                ? evidenceState(evidence) === 'held' || training.filesChangedAt(summary.id) !== null
+                : null,
+          copyFolderHold:
+            scene.has('copy-folder-held') &&
+            summary.id === 'recent-screw' &&
+            access.actions.includes('manage')
+              ? 'unconfirmed'
+              : null,
           latestFieldNotice: fieldTracked(r.project) ? fieldStateOf(summary.id).notice : null,
         };
       }),
@@ -2558,7 +3155,6 @@ const FAKE_PEOPLE = [
  * 서버처럼 자동 합격은 현장에서 확인한 불량 묶음으로만 열린다. 목표 4.8%에서 놓침 없이 101묶음이 필요하므로,
  * 이 장면은 앞선 검사에서 현장 확인한 불량 100묶음(모두 막음)을 지닌 채 시작해 1묶음을 더 확인하면 열린다.
  */
-const FIELD_VALIDATION = { defects: 60, misses: 0 };
 const FIELD_TARGET = 0.048;
 const FIELD_PRIOR_CAUGHT = 100;
 

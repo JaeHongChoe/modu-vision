@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { partImage } from './images';
+import { partImage, writeFolder } from './images';
 import { expect, test } from '@playwright/test';
-import { api, detectionImage, seedDetection, upload } from './site-helpers';
+import { api, confirmScratchStart, detectionImage, seedDetection, upload } from './site-helpers';
 
 for (const task of ['anomaly', 'segmentation'] as const) {
   test(`${task}: 가져오기 미리 보기에서 양품 폴더를 한 번에 지정한다`, async ({ page }) => {
@@ -32,7 +32,8 @@ for (const task of ['anomaly', 'segmentation'] as const) {
         })
         .toBe(task === 'anomaly' ? 'good' : true);
       if (task === 'anomaly') {
-        await expect(page.locator('.data-screen > div:first-child > .eyebrow')).toHaveText(
+        // 사진이 들어오면 분류 판이 열리고 검사 유형 머리말은 제목 줄로 옮겨 간다.
+        await expect(page.locator('.data-screen .eyebrow')).toHaveText(
           '양품 사진으로 이상 영역 찾기',
         );
       }
@@ -42,7 +43,7 @@ for (const task of ['anomaly', 'segmentation'] as const) {
   });
 }
 
-test('정상 이름표를 저장하면서 검색해도 첫 지정은 한 번만 보낸다', async ({ page }) => {
+test('양품 이름표를 저장하면서 검색해도 첫 지정은 한 번만 보낸다', async ({ page }) => {
   const { id } = await api<{ id: string }>('/projects', {
     name: '지정 대기 중 검색',
     task: 'classification',
@@ -71,17 +72,21 @@ test('정상 이름표를 저장하면서 검색해도 첫 지정은 한 번만 
   });
   try {
     await page.goto(`/p/${id}/data`);
-    await expect(page.getByText('정상 이름표를 저장하고 있습니다.')).toBeVisible();
+    const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
+    await expect(question).toBeVisible();
+    expect(saved).toEqual([]);
+    await question.getByRole('button', { name: '양품 · 6장' }).click();
+    await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toBeVisible();
     await page.getByLabel('사진 이름 검색').fill('part-2');
     await expect(page.getByText('검색 결과 1장')).toBeVisible();
     await expect(page.getByRole('button', { name: '다음: 학습' })).toBeDisabled();
-    await expect(page.getByText('정상 이름표를 저장하고 있습니다.')).toBeVisible();
+    await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toBeVisible();
     expect(saved).toEqual(['양품']);
-    await expect(page.locator('p.eyebrow')).toHaveText('정상 이름표 저장 중');
+    await expect(page.locator('p.eyebrow')).toHaveText('양품 이름표 저장 중');
   } finally {
     release();
   }
-  await expect(page.getByLabel('정상 이름표', { exact: true })).toHaveValue('양품');
+  await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('양품');
   await expect(page.getByRole('button', { name: '다음: 학습' })).toBeEnabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.locator('p.eyebrow')).toHaveText('양품/불량 분류');
@@ -108,8 +113,9 @@ test('검색한 뒷장의 이름표를 같은 칸에 다시 저장해도 새 판
     root + '?label=' + encodeURIComponent('양품') + '&limit=100',
   );
   const last = items[70]!;
+  await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
   await page.goto(`/p/${id}/data`);
-  await expect(page.getByLabel('정상 이름표', { exact: true })).toHaveValue('양품');
+  await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('양품');
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByLabel('사진 이름 검색').fill(last.name);
   await expect(page.getByText('검색 결과 1장')).toBeVisible();
@@ -217,10 +223,12 @@ test('사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착�
   const edit = page.getByRole('button', { name: '사진과 이름표', exact: true });
   const next = page.getByRole('button', { name: '다음: 학습', exact: true });
   await expect(recap).toContainText('16장');
+  await confirmScratchStart(page);
   await expect(start).toBeEnabled();
   await edit.click();
   await expect(page.locator('.nav-pos')).toHaveText('17 / 17');
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   await page.keyboard.press('Shift+N');
   await expect(page.getByText(/확인한 사진 17장/).first()).toBeVisible();
   const estimate = '**/training/estimate?*';
@@ -241,8 +249,9 @@ test('사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착�
     release();
   }
   await expect(recap).toContainText('17장');
+  await confirmScratchStart(page);
   await expect(start).toBeEnabled();
-  await page.unroute(estimate);
+  await page.unrouteAll({ behavior: 'wait' });
   for (const pattern of ['**/photos/counts', estimate]) {
     await edit.click();
     await expect(next).toBeEnabled();
@@ -254,6 +263,7 @@ test('사진을 확인하고 돌아오면 새 장수와 학습 조건이 도착�
     await page.unroute(pattern);
     await page.getByRole('alert').getByRole('button', { name: '다시 시도' }).click();
     await expect(recap).toContainText('17장');
+    await confirmScratchStart(page);
     await expect(start).toBeEnabled();
   }
 });
@@ -284,6 +294,7 @@ test('분류 이름표마다 5장이 있어야 오늘과 기본·고급 학습�
   await expect(page.getByText(/'청색' 사진이 4장입니다.+1장/)).toBeVisible();
   expect(await action()).toBe('label_photos');
   await page.goto(`/p/${id}/train/advanced/settings`);
+  await confirmScratchStart(page);
   await expect(page.getByText(/'청색' 사진이 4장입니다.+1장/)).toBeVisible();
   await expect(page.getByRole('button', { name: '이 설정으로 학습' })).toBeDisabled();
   await page.getByRole('link', { name: '후보 시험' }).click();
@@ -294,7 +305,57 @@ test('분류 이름표마다 5장이 있어야 오늘과 기본·고급 학습�
   expect(await action()).toBe('train_model');
   await page.goto(`/p/${id}/train`);
   await expect(page.locator('.recap')).toContainText('10장');
+  await confirmScratchStart(page);
   await expect(start).toBeEnabled();
+});
+
+test('사진을 일부만 가져온 뒤와 다시 보낸 뒤에 서버의 양품 이름표가 새로 고침 없이 보인다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '전송 뒤 양품 이름표',
+    task: 'classification',
+  });
+  const folder = mkdtempSync(join(tmpdir(), 'label-retry-'));
+  try {
+    const sample = writeFolder(folder, 30, ['긁힘', '양품'], false, 7301);
+    const imports = (url: URL) => url.pathname.endsWith('/' + id + '/imports');
+    await page.route(imports, (route) =>
+      route.request().headers()['idempotency-key']?.endsWith('.1')
+        ? route.abort('failed')
+        : route.continue(),
+    );
+    await page.goto(`/p/${id}/data`);
+    const choose = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: '폴더 선택' }).first().click();
+    await (await choose).setFiles(sample);
+    const retry = page.getByRole('button', { name: '실패한 25장 다시 보내기' });
+    await expect(retry).toBeVisible({ timeout: 60_000 });
+    const verify = async (count: number) => {
+      const state = await api<{ photoCount: number; legacyNormalLabels: string[] }>(
+        '/projects/' + id,
+      );
+      expect(state.photoCount).toBe(count);
+      expect(state.legacyNormalLabels).toEqual(['양품']);
+      await expect(page.locator('.data-screen .title-row > .eyebrow')).toHaveText('양품/불량 분류');
+      await expect(page.locator('.normalbox')).not.toContainText('이전 설정을 사용합니다.');
+      await expect(page.locator('.normalbox')).toContainText(
+        '다음 학습에서 양품으로 볼 이름표는 ‘양품’입니다.',
+      );
+      await expect(page.locator('.tag.ok').filter({ hasText: '양품' })).toBeVisible();
+    };
+    await verify(35);
+    await retry.click();
+    await expect(page.getByText(/사진 25장을 가져왔습니다/)).toBeVisible();
+    await verify(60);
+    const saved = await api<{ duplicateCount: number; counts: { labels: Record<string, number> } }>(
+      `/projects/${id}/photos?limit=1`,
+    );
+    expect(saved.duplicateCount).toBe(0);
+    expect(saved.counts.labels).toEqual({ 긁힘: 30, 양품: 30 });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('이전 분류에서 양품으로 쓰는 이름을 학습 전에 확인하고 종류만 분류하도록 변경한다', async ({
@@ -322,7 +383,7 @@ test('이전 분류에서 양품으로 쓰는 이름을 학습 전에 확인하�
       writes.push(req.method());
   });
   await page.goto(`/p/${id}/data`);
-  const title = page.locator('.data-screen > div:first-child > .eyebrow');
+  const title = page.locator('.data-screen .title-row > .eyebrow');
   const box = page.locator('.normalbox');
   const dialog = page.getByRole('alertdialog');
   const stop = box.getByRole('button', { name: '자동 구분을 끄고 종류만 분류' });
@@ -340,7 +401,7 @@ test('이전 분류에서 양품으로 쓰는 이름을 학습 전에 확인하�
   await expect(stop).toBeEnabled();
   expect(writes).toEqual([]);
   await stop.click();
-  await dialog.getByRole('button', { name: '정상 이름표 변경' }).click();
+  await dialog.getByRole('button', { name: '양품 이름표 변경' }).click();
   await expect(title).toHaveText('종류 분류');
   await page.reload();
   await expect(title).toHaveText('종류 분류');

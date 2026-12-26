@@ -6,6 +6,8 @@ import {
   changedCriteria,
   gateForbids,
   holdAction,
+  improveFirst,
+  offersFirstInspection,
   storedFirst,
   inspectionBlock,
   pretrainedForbids,
@@ -13,6 +15,7 @@ import {
   modelGate,
   passLineProjects,
 } from './nextStep';
+import { passHold } from '../api/homeHooks';
 import { anomaly, inspection } from '../messages';
 import { evidence as E } from '../messages.evidence';
 import { applyBar } from '../messages.review';
@@ -150,6 +153,13 @@ describe('오늘: 담당자의 자동 합격 줄', () => {
     ).toEqual(['a', 'b']);
   });
 
+  it('평가 중이라 아직 모르는 프로젝트도 줄이 있다', () => {
+    const held = new Map([['a', null]]);
+    expect(passLineProjects([p('a', true), p('b', true)], held).map((x) => x.id)).toEqual(['a']);
+    expect(passHold(held, 'a')).toBeNull();
+    expect(passHold(held, 'b')).toBe(false);
+  });
+
   it('작업자에게는 줄이 없다 (재검이 먼저)', () => {
     expect(passLineProjects([p('a', false)], new Map([['a', true]]))).toEqual([]);
   });
@@ -209,7 +219,7 @@ describe('단위는 제목과 같다', () => {
 
 describe('사전 학습 파일 없이 학습한 모델은 지정할 수 있다고 하지 않는다', () => {
   const next = (value: string) => ({ recall: null, next: value }) as never;
-  it('서버 설정으로 끈 모델도 위치 검증을 통과해야 시험 검사를 알린다', () => {
+  it('서버 설정으로 끈 모델도 위치 검증을 통과해야 비운영 검사를 알린다', () => {
     const allowed = { recall: null, next: 'pretrainedServer' } as const;
     expect(serverTrialOnly(allowed)).toBe(true);
     expect(inspectionBlock(allowed)).toBeNull();
@@ -286,5 +296,47 @@ describe('저장 평가와 현장 확인이 동시에 부족할 때', () => {
     ]) {
       expect(storedFirst({ ...held, reason }, forecast)).toBeNull();
     }
+  });
+});
+
+describe('결과에서 첫 검사로 가는 단추', () => {
+  const base = {
+    designated: false,
+    forbidden: false,
+    quiet: true,
+    missed: false,
+    recordedMissed: false,
+    checking: false,
+  };
+  it('지정 전에 놓친 불량이 있으면 보류 중이어도 모델 개선이 먼저다', () => {
+    expect(improveFirst(base)).toBe(false);
+    expect(improveFirst({ ...base, missed: true, recordedMissed: true })).toBe(true);
+    // 영역 상태를 읽는 동안에도 저장된 평가의 놓친 불량을 숨기지 않는다
+    expect(improveFirst({ ...base, checking: true, recordedMissed: true })).toBe(true);
+    // 바뀐 영역으로 다시 재어 놓친 불량이 없으면 지금 값을 따른다
+    expect(improveFirst({ ...base, recordedMissed: true })).toBe(false);
+  });
+  it('검사 금지이면 검사도 이 단추도 권하지 않고, 지정한 뒤에는 보류 블록의 단추를 되풀이하지 않는다', () => {
+    expect(improveFirst({ ...base, forbidden: true, missed: true })).toBe(false);
+    expect(improveFirst({ ...base, designated: true, missed: true })).toBe(false);
+    expect(improveFirst({ ...base, designated: true, missed: true, quiet: false })).toBe(true);
+  });
+
+  const ready = { blocked: false, hasModel: true, pending: false, failed: false, gate: null };
+  const may = { operate: true, pretrainingBlocked: false };
+  it('현황은 검사할 수 있다고 확인했을 때만 폴더 검사를 권한다', () => {
+    expect(offersFirstInspection(ready, may)).toBe(true);
+    expect(offersFirstInspection({ ...ready, gate: 'held' }, may)).toBe(true);
+    for (const state of [
+      { ...ready, pending: true },
+      { ...ready, failed: true },
+      { ...ready, blocked: true },
+      { ...ready, hasModel: false },
+      { ...ready, gate: 'recall' as const },
+      { ...ready, gate: 'pretrainedFile' as const },
+    ])
+      expect(offersFirstInspection(state, may)).toBe(false);
+    expect(offersFirstInspection(ready, { ...may, operate: false })).toBe(false);
+    expect(offersFirstInspection(ready, { ...may, pretrainingBlocked: true })).toBe(false);
   });
 });

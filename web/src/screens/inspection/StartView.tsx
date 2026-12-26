@@ -27,7 +27,7 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
 import { formatDateTime, formatRunName, formatShortId } from '../../domain/format';
-import { runSource, unprocessedCount } from '../../domain/inspection';
+import { runSource, runStateText, unprocessedCount } from '../../domain/inspection';
 import { inspectionSource } from '../../domain/inspectionSource';
 import { inspectionTask, TASKS } from '../../domain/tasks';
 import { lifecycle } from '../../messages.lifecycle';
@@ -37,6 +37,14 @@ import { line as L } from '../../messages.line';
 import { RunStatus } from './RunStatus';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
+import { operatingStopped } from '../operation/FilesChangedNotice';
+import {
+  InputFolderAnswer,
+  InputFolderPath,
+  inputOptions,
+  revealed,
+  useInputFolder,
+} from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
@@ -72,11 +80,8 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const choices = folders.data?.input ?? [];
   const kind: SourceKind = picked ?? 'upload';
   const admin = useCanAdminister();
-  const {
-    chosen,
-    select: setFolder,
-    missing: removed,
-  } = useFolderChoice(choices, kind === 'folder');
+  const { chosen, select: setFolder, missing: removed } = useFolderChoice(choices);
+  const source = useInputFolder(project.id, folders.data, kind === 'folder' ? chosen : '');
   const listingStorage = storageWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
   const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;
@@ -96,7 +101,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
     !storage &&
     !locked &&
     (kind === 'folder'
-      ? chosen !== '' && !folders.isError && startError?.code !== 'not_found'
+      ? chosen !== '' && !source.hold && !folders.isError && startError?.code !== 'not_found'
       : files.length > 0 && !overLimit);
 
   const begin = () => {
@@ -149,6 +154,29 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         {hasModel && !model.blocked && <p className="lead">{sorting ? O.sorting.scope : M.lead}</p>}
       </div>
 
+      {/* 시작을 막는 저장소 오류와 진행 중인 검사는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
+      {!model.blocked && storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
+      {!model.blocked && hasModel && active && (
+        <WarningBox
+          tone="info"
+          title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
+            .filter(Boolean)
+            .join(' · ')}
+          body={[
+            runStateText(active),
+            active.watch
+              ? watchHistory.processed(active.processed)
+              : M.runProgress(active.processed, active.total),
+          ].join(' · ')}
+        >
+          <Button
+            size="sm"
+            onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
+          >
+            {M.runOpen}
+          </Button>
+        </WarningBox>
+      )}
       {model.blocked ? (
         <ModelInputHold project={project} />
       ) : !hasModel ? (
@@ -178,7 +206,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                         compact
                       />
                     )}
-                  {!gatePending && (
+                  {!gatePending && !operatingStopped(project) && (
                     <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
                   )}
                 </>
@@ -255,12 +283,15 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                             {M.folderAgain}
                           </option>
                         )}
-                        {choices.map((c) => (
-                          <option key={c}>{c}</option>
+                        {inputOptions(folders.data).map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.label}
+                          </option>
                         ))}
                       </FolderSelect>
+                      <InputFolderPath folder={source} />
                       <span className="hint">{M.folderNote}</span>
-                      <span className="hint">{M.folderOnce}</span>
+                      {!source.refused && <span className="hint">{M.folderOnce}</span>}
                     </div>
                   )}
                 </div>
@@ -278,12 +309,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                     <span className="small muted">{M.uploadNote}</span>
                     {reading && <span role="status">{M.uploadReading}</span>}
                     {readFailed && (
-                      <span className="form-error" role="alert">
+                      <span ref={revealed} className="form-error" role="alert">
                         {M.uploadUnreadable}
                       </span>
                     )}
                     {selection && !files.length && (
-                      <span className="form-error" role="alert">
+                      <span ref={revealed} className="form-error" role="alert">
                         {M.uploadEmpty}
                       </span>
                     )}
@@ -304,7 +335,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                           <span className="small">{M.uploadSkipped(selection.skipped)}</span>
                         )}
                         {overLimit && (
-                          <span className="form-error" role="alert">
+                          <span ref={revealed} className="form-error" role="alert">
                             {M.uploadLimit}
                           </span>
                         )}
@@ -324,31 +355,8 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </fieldset>
           </Card>
 
-          {storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
-          {active && (
-            <WarningBox
-              tone="info"
-              title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
-                .filter(Boolean)
-                .join(' · ')}
-              body={[
-                M.state[active.state],
-                active.watch
-                  ? watchHistory.processed(active.processed)
-                  : M.runProgress(active.processed, active.total),
-              ].join(' · ')}
-            >
-              <Button
-                size="sm"
-                onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
-              >
-                {M.runOpen}
-              </Button>
-            </WarningBox>
-          )}
-
           {start.isError && (
-            <div role="alert">
+            <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
                 title={M.startFailed}
@@ -373,14 +381,17 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </div>
           )}
 
-          <div className="footbar">
+          <div className="footbar sticky start-bar">
             <div>
+              <InputFolderAnswer folder={source} />
               {!project.activeModelId && !gatePending && !forbidden && (
                 <p className="small">
                   <Pill tone="warn">{O.trial.tag}</Pill> {O.trial.before}
                 </p>
               )}
-              <GateStatus state={model} otherwise={sorting ? O.sorting.review : M.failClosed} />
+              {(gatePending || forbidden || !source.refused) && (
+                <GateStatus state={model} otherwise={sorting ? O.sorting.review : M.failClosed} />
+              )}
             </div>
             <Button
               variant="primary"
@@ -447,6 +458,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                 key={r.id}
                 run={r}
                 manage={!project.access || project.access.actions.includes('manage')}
+                to={`/p/${project.id}/operate/inspect/${r.id}`}
                 onOpen={() => navigate(`/p/${project.id}/operate/inspect/${r.id}`)}
               />
             ))}
@@ -460,10 +472,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 function RunItem({
   run,
   manage,
+  to,
   onOpen,
 }: {
   run: InspectionRun;
   manage: boolean;
+  to: string;
   onOpen: () => void;
 }) {
   const unprocessed = unprocessedCount(run);
@@ -478,7 +492,17 @@ function RunItem({
           <Pill>{M.archivedTag}</Pill>
         ) : null}
         {/* 시작 시각은 이름에 이미 있다 (같은 시각을 두 번 쓰지 않는다) */}
-        <p className="small muted">{[runSource(run), number].filter(Boolean).join(' · ')}</p>
+        <p className="small muted">
+          {runSource(run) && `${runSource(run)} · `}
+          {/* 번호도 ‘열기’와 같은 검사를 연다. 삭제한 검사는 열 수 없다 */}
+          {run.deletedAt ? (
+            number
+          ) : (
+            <Link className="link" to={to}>
+              {number}
+            </Link>
+          )}
+        </p>
         <p className="small muted">
           {M.runProgress(run.processed, run.total)}
           {(run.reviewCount > 0 || unprocessed > 0) &&

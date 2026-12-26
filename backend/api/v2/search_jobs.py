@@ -14,6 +14,7 @@ from . import photo_pages, store
 from .errors import ApiV2Error
 
 TERMINAL = {"done", "failed", "stopped"}
+END_CHECKS = 10  # about one per second; an unreadable ledger must not hold the search
 LOG = logging.getLogger(__name__)
 
 
@@ -75,7 +76,7 @@ def view(project, jid, entry, history_seconds=None):
     )
 
 
-def submit(request, project, candidates, budget, *, automatic=False):
+def submit(request, project, candidates, budget, *, automatic=False, confirmations=None):
     from . import routes
 
     jid = "search_" + uuid4().hex
@@ -131,6 +132,11 @@ def submit(request, project, candidates, budget, *, automatic=False):
                 for candidate in candidates:
                     require_class_weights(project["task"], counts, candidate)
                     require_synthesis_catalogue(db, candidate)
+        from .task_availability import require_engine
+        require_engine(project)
+        if confirmations is not None:
+            # A manual search asks what a single training asks, after the options are known to be valid.
+            routes.search_gate(project, candidates, confirmations)
         if automatic:
             from . import automatic_training, training_options
             routes._finalize_imports(request, project)
@@ -158,7 +164,7 @@ def submit(request, project, candidates, budget, *, automatic=False):
                 meta, _ = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
-                for k in ("normal_label", "review_threshold", "autoOkOverride")
+                for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
             }
             entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
             save(project, jid, entry)
@@ -272,6 +278,7 @@ def run(request, project, jid, index=0):
     """Train the candidates in order from ``index``; a resumed search starts at its first unfinished candidate."""
     from . import routes, training_options as options
 
+    unended = {}  # child -> how often it was seen complete without the time it ended
     try:
         while not getattr(request.app.state, "search_shutdown", False):
             evaluate = False
@@ -312,7 +319,12 @@ def run(request, project, jid, index=0):
                     entry.update(manifestDigest=trained["manifestDigest"],splitDigest=trained["splitDigest"])
                     save(project,jid,entry)
                 progress = child_view(request,project,child,trained)
-                if progress["state"] in TERMINAL:
+                checks = unended.get(child, 0)
+                if progress["state"] == "done" and not progress.get("finishedAt") and checks < END_CHECKS:
+                    # The model can be complete just before the ledger commits its end. Only a view that knows the end
+                    # records how long the candidate took, and nobody may open this candidate again.
+                    unended[child] = checks + 1
+                elif progress["state"] in TERMINAL:
                     row["progress"] = progress
                     if (
                         entry["last_state"] == "stopping"
@@ -413,7 +425,7 @@ def recover(app):
             continue
         try:
             resumable = recover_project(directory, resume=True)
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover searches in %s", directory)
             continue
         if not resumable:

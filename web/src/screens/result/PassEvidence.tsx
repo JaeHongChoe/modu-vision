@@ -9,6 +9,7 @@ import { TypedConfirmDialog } from '../../components/Dialogs';
 import { ProgressBar } from '../../components/ProgressBar';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { RoutingForecastBlock } from './RoutingForecast';
+import { PassProgressDetails, PassProgressLine } from './PassProgress';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import {
@@ -24,6 +25,7 @@ import {
   type EvidenceState,
 } from '../../domain/passEvidence';
 import { evidence as M, evidenceTime } from '../../messages.evidence';
+import { home } from '../../messages.home';
 import { overview } from '../../messages.operation';
 import { holdAction, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
@@ -55,9 +57,11 @@ export const evidencePath = (projectId: string) => `/p/${projectId}/result#${EVI
 
 /** 폴더 검사에서 합격 후보를 사람이 확인하는가 */
 export function isHeld(
-  project: Pick<Project, 'passEvidence' | 'activeModelId'> | undefined | null,
+  project: Pick<Project, 'passEvidence' | 'activeModelId' | 'passState'> | undefined | null,
 ): boolean {
-  return folderPassHeld(project?.passEvidence, project?.activeModelId);
+  return (
+    project?.passState === 'held' || folderPassHeld(project?.passEvidence, project?.activeModelId)
+  );
 }
 
 /** 자동 합격 블록의 첫 문장 (작업자의 말). 운영 현황의 상태 줄도 같은 문장을 쓴다. */
@@ -215,6 +219,9 @@ export function PassEvidencePanel({
           </span>
         </div>
       )}
+
+      <PassProgressLine forecast={forecast.data} />
+      {open && <PassProgressDetails forecast={forecast.data} />}
 
       {canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
@@ -617,11 +624,17 @@ export function ProjectHeldNote({
   className,
 }: {
   projectId: string;
-  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. */
+  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. null이면 아직 모른다. */
   held?: boolean | null;
   className?: string;
 }) {
-  if (typeof held === 'boolean')
+  if (held === null)
+    return (
+      <span className={[className, 'pass-flag unknown'].filter(Boolean).join(' ')}>
+        {home.passUnknown}
+      </span>
+    );
+  if (held !== undefined)
     return <HeldNote project={{ id: projectId }} held={held} className={className} />;
   return <ProjectHeldFromDetail projectId={projectId} className={className} />;
 }
@@ -669,12 +682,16 @@ export function AutoPassRelease({ project }: { project: Project }) {
   const trial = !project.activeModelId;
   // 서버가 받는 사유는 작업마다 다르다 (routes.py의 자동 합격 승인): 분류는 근거 부족만, 검출·분할은
   // 허용하지 않고, 이상 영역은 근거 부족과 사전 학습 없이 학습한 모델을 받는다. 받지 않는 사유에는 단추 대신 이유를 말한다.
-  const accepted = releaseReasons(project.task);
+  const accepted = releaseReasons();
   const reasonOk = e.reason !== null && accepted.includes(e.reason);
   const releasable =
     state === 'held' && reasonOk && e.modelId !== null && e.threshold !== null && selected;
   const notReleasable =
-    state === 'held' && !reasonOk && e.reason !== null ? refusalReason(e.reason) : null;
+    state === 'held' && !reasonOk && e.reason !== null
+      ? project.task === 'anomaly'
+        ? M.actions.noException
+        : refusalReason(e.reason)
+      : null;
   const revision =
     e.releaseRevision ??
     JSON.stringify([
@@ -861,9 +878,10 @@ export function AutoPassRelease({ project }: { project: Project }) {
   );
 }
 
-/** 먼저 허용을 서버가 받는 보류 사유 (backend/api/v2/routes.py의 자동 합격 승인과 같다) */
-export function releaseReasons(task: Project['task']): string[] {
-  if (task === 'location' || task === 'segmentation') return [];
-  if (task === 'anomaly') return ['miss_bound_exceeded', 'scratch_initialization'];
-  return ['miss_bound_exceeded'];
+/**
+ * 먼저 허용을 서버가 받는 보류 사유. 없다: 이유가 miss_bound_exceeded인 결과는 어떤 유형에서도 담당자의 허용으로
+ * 합격이 되지 않고, 분류·검출·분할의 다른 보류 사유도 허용으로 풀 수 없다 (backend/api/v2/exception_policy.py).
+ */
+export function releaseReasons(): string[] {
+  return [];
 }

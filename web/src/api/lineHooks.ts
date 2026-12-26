@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
+import { useFileDownload } from './fileDownload';
 import { inspectionStartError, keys } from './hooks';
 import type { InspectionChoice } from './inspection';
 import { useSiteApi } from './siteHooks';
@@ -132,11 +133,16 @@ export function useDecisions(projectId: string | undefined, query: DecisionQuery
 
 export function useExportDecisions(projectId: string) {
   const site = useSiteApi();
-  return useMutation({
-    mutationFn: (v: { query: DecisionExportQuery; format: DecisionExportFormat }) =>
+  return useFileDownload(
+    (v: { query: DecisionExportQuery; format: DecisionExportFormat; part: number }) =>
       site.exportDecisions(projectId, v.query, v.format),
-  });
+    ({ filename }, { part }) => decisionFileName(filename, part),
+  );
 }
+
+/** 나누어 받는 파일은 둘째부터 번호를 붙인다. */
+export const decisionFileName = (filename: string, part: number): string =>
+  part === 1 ? filename : filename.replace(/(\.[^.]+)$/, `-${part}$1`);
 
 export function useSetWebhook(projectId: string) {
   const site = useSiteApi();
