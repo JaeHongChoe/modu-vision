@@ -2,6 +2,7 @@
 
 ``--first-only`` records only its first candidate, as when a search was stopped after it."""
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -45,7 +46,9 @@ def seed(project_dir, first_only=False):
         return dict(estimatedSeconds=0, basis=None)
 
     # Match the two installed files simulated for timing projects in receiver_backend.
-    with patch.object(durations, "estimate", ask), patch.object(routes, "_scratch_facts", return_value=None):
+    with (patch.dict(os.environ, MODU_GETITUNE_PRETRAINED="0",
+                     PRETRAINED_WEIGHTS_CACHE_DIR=str(Path(project_dir).parent / "fixture-weights")),
+          patch.object(durations, "estimate", ask), patch.object(routes, "_scratch_facts", return_value=None)):
         routes._automatic_estimate(request, project, 2)
     first, second = asked
     durations.record(request, pid, "job_first_" + pid, first, SECONDS[0])
