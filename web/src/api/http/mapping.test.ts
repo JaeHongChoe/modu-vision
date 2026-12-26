@@ -176,6 +176,7 @@ describe('프로젝트', () => {
     expect(summary({ photoCount: 3, labels: [] })).toBe('goodbad');
     expect(summary({ photoCount: 3, labels: ['원형'] })).toBe('goodbad');
     expect(summary({ normalLabelCleared: true })).toBe('kinds');
+    expect(summary({ normalLabelRequired: null, photoCount: 2, labels: [] })).toBe('goodbad');
     expect(summary({ photoCount: 3, labels: ['원형'], normalLabelCleared: true })).toBe('kinds');
     expect(summary({ photoCount: 3, labels: [], classificationMode: 'sorting' })).toBe('kinds');
     expect(summary({ photoCount: 3, normalLabel: '양품' })).toBe('goodbad');

@@ -207,6 +207,7 @@ export function summaryFromServer(
                   task,
                   normalLabel: p.normalLabel,
                   normalLabelCleared: !!p.normalLabelCleared,
+                  normalLabelRequired: !!p.normalLabelRequired,
                 },
                 p.labels.length,
               )
