@@ -473,7 +473,7 @@ def pending_rows(request, project, root, recipe, db, load_model):
                 try:
                     copy_watch_results(root, db, fd, recipe=recipe, project=project,
                                        registration=getattr(output, "registration", None), opened=output,
-                                       records=copy_records.Output(request, options["copyTo"], output[0], fd))
+                                       records=copy_records.Output(request, options["copyTo"], output[0], fd, output.registration))
                     live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
                 except registry.FolderNotConfirmed as exc:   # since it was opened: as above
                     live_copies.closed(project, options["copyTo"], exc.mark)
@@ -568,24 +568,28 @@ def copy_watch_results(root, db, output_fd, *, opened, records=None, recipe=None
             live_copies.record_copy(project, db, root, pid, "", None)
             continue
         check_space(output_fd, required=src.stat().st_size)
-        with live_copies.StagedCopy(project, db, root, pid, output_fd, folder=folder, opened=opened) as staged:
-            written = copy_file(src, output_fd, staged.stage)
-            label = handed_out(staged)
-            with child_directory(output_fd, label) as dest:
-                name = copy_photo_name(dest, f"{root.name}-{pid}-", photo)
-            passed = label == LABEL["OK"]
-            if passed:
-                staged.flush()
-            # A decision or a hold can arrive until here. The verdict is asked again where nobody can change it until
-            # the file has appeared: one step under the project lock.
-            with store.project_lock(project) if project is not None else nullcontext():
-                published = staged.publish(label, name, photo, registration, partial(handed_out, staged))
-            if published and passed:
-                staged.confirm()
-        if published:  # otherwise the verdict changed first: sorted again next time
-            live_copies.record_copy(project, db, root, pid, staged.label, staged.name, compared=staged.label != label)
-            if records is not None:
-                records.wrote([(f"{_copy_folder(output_fd, staged.label, staged.name, written)}/{staged.name}", written)])
+        with copy_records.Publication(records, output_fd) as publication:
+            with live_copies.StagedCopy(project, db, root, pid, output_fd, folder=folder, opened=opened) as staged:
+                staged.written = copy_file(src, output_fd, staged.stage)
+                staged.publication = publication
+                label = handed_out(staged)
+                with child_directory(output_fd, label) as dest:
+                    name = copy_photo_name(dest, f"{root.name}-{pid}-", photo)
+                passed = label == LABEL["OK"]
+                if passed:
+                    staged.flush()
+                # A decision or a hold can arrive until here. The verdict is asked again where nobody can change it until
+                # the file has appeared: one step under the project lock.
+                with store.project_lock(project) if project is not None else nullcontext():
+                    published = staged.publish(label, name, photo, registration, partial(handed_out, staged))
+                if published and passed:
+                    staged.confirm()
+            if published:  # otherwise the verdict changed first: sorted again next time
+                live_copies.record_copy(project, db, root, pid, staged.label, staged.name, compared=staged.label != label)
+                if records is not None and registration is None:
+                    # A standalone sorter has no move ledger. Keep the place it committed.
+                    actual = _copy_folder(output_fd, staged.label, staged.name, staged.written)
+                    publication.copies = [(f"{actual}/{staged.name}", staged.written)]
 
 
 def _copy_folder(output_fd, label, name, written):
@@ -3745,7 +3749,7 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
         return sorted_copy(root, body.folder, output[1], project_name=project["name"],
                            unprocessed=facts["total"] - facts["processed"], zone=zone, project=project,
                            registration=getattr(output, "registration", None), opened=output,
-                           records=copy_records.Output(request, body.folder, output[0], output[1]))
+                           records=copy_records.Output(request, body.folder, output[0], output[1], output.registration))
 
 
 @contextmanager
@@ -3935,7 +3939,9 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
             # data_version is meaningful only on the same connection. Prevent any other
             # writer from committing between the final comparison and publication. The project lock keeps its
             # settings as they are compared here until the folder is published.
-            with store.project_lock(project) if project is not None else nullcontext():
+            folders[""] = os.fstat(stage_fd).st_ino
+            with (copy_records.Publication(records, parent_fd) as publication,
+                  store.project_lock(project) if project is not None else nullcontext()):
                 if listed := project is not None and spec["mode"] != "sorting":
                     # What is about to be published is stored first, and compared with what is there if this stops.
                     place = dict(registration=registration, output=output, inside=inside)
@@ -3956,7 +3962,10 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                         live_copies.exported(db, snapshot, folder, [(pid, name, label) for pid, name, _, label in files],
                                              **place)
                     live_copies.show(parent_fd, folder, stage, snapshot,
-                                     listed and (lambda: live_copies.settle(project, retry=True, wait=0)), opened, rests)
+                                     listed and (lambda: live_copies.settle(project, retry=True, wait=0)), opened, rests,
+                                     publication.rename([(f"{snapshot}/{label}/{name}", item)
+                                                         for label, name, item in written],
+                                                        [(snapshot + path, ino) for path, ino in folders.items()]))
                     # The inspection first: a stop between the two leaves a plan, which is compared with what is there.
                     db.commit()
                     if listed:
@@ -3974,11 +3983,6 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                         ledger.rollback()
                         _publication_stopped(project, db, root, parent_fd, snapshot)
                     raise
-            if records is not None:
-                folders[""] = os.fstat(stage_fd).st_ino
-                records.wrote([(f"{snapshot}/{_copy_folder(stage_fd, label, name, item)}/{name}", item)
-                               for label, name, item in written],
-                              [(snapshot + path, ino) for path, ino in folders.items()])
             if listed:
                 # From here on every file follows its record (``live_copies.take_back``). What became a pass while the
                 # files were written was not listed yet when it did.

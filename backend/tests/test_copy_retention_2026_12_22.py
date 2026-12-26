@@ -192,7 +192,7 @@ def live(tmp_path):
                 db.execute("insert into snapshots(pid, copied) values(?, 0)", (pid,))
             db.commit()
             with opened(output) as fd:
-                inspection.copy_watch_results(root, db, fd, recipe=recipe, records=installation.records("보관함", fd))
+                inspection.copy_watch_results(root, db, fd, opened=None, recipe=recipe, records=installation.records("보관함", fd))
 
         copy(recipe["classes"])
         assert len(files(output)) == 2 and all(name.startswith("분류 · ") for name in files(output))
@@ -324,15 +324,15 @@ def test_a_copy_the_server_moved_to_review_still_expires(tmp_path, snapshot):
     name = f"{RUN}-1-사진.jpg"
     with opened(output) as fd, opened(folder / "합격") as dest:
         installation.records("보관함", fd).wrote([(f"{within}합격/{name}", inspection.copy_file(source, dest, name))])
-    row = dict(folder="보관함", name=name, run=RUN, pid=1, snapshot=snapshot)
+        row = dict(folder="보관함", name=name, run=RUN, pid=1, snapshot=snapshot, target=live_copies.REVIEW,
+                   label=live_copies.PASS, output=live_copies.identity(fd), inside=live_copies.identity(dest))
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(live_copies, "_output", lambda *_: _nested(output))
-        assert live_copies._move(dict(project_dir=str(project)), row, True) == (live_copies.MOVED, None)
-        # A move that ran out of time and is found done by the retry names the same two places.
-        placed = row.pop("placed")
-        assert live_copies._move(dict(project_dir=str(project)), row, True) == (live_copies.MOVED, "already_in_review_folder")
-        assert row["placed"] == placed
-    copy_records.moved(installation.data, *placed)
+        assert live_copies._move(dict(project_dir=str(project)), row, True) == (live_copies.MOVED, None, live_copies.REVIEW)
+        # A retry finds it where the first attempt put it and must leave just one row.
+        assert live_copies._move(dict(project_dir=str(project)), row, True) == (
+            live_copies.MOVED, "already_there", live_copies.REVIEW)
+    copy_records._writer.submit(lambda: None).result(30)
     assert files(output) == installation.recorded() == [f"{within}재검/{name}"]
     assert installation.sweep().removed == 1 and not files(output)
 
@@ -372,36 +372,6 @@ def test_the_hourly_check_writes_nothing_where_no_folder_is_registered(tmp_path,
     monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "0")
     run_loop(SimpleNamespace(data=tmp_path / "data"), monkeypatch)
     assert [path.name for path in (tmp_path / "data").iterdir()] == ["projects"]
-
-
-def test_a_withdrawn_pass_is_settled_before_its_copy_record_is_written(tmp_path, monkeypatch):
-    """The record serves the clean-up weeks later. A store that is busy must not keep the move from being recorded."""
-    import threading
-
-    from backend.api.v2 import decision_records, store
-
-    project = dict(id="example", task="classification", project_dir=str(tmp_path / "projects/example"))
-    store.v2_dir(project).mkdir(parents=True)
-    with decision_records.connection(store.v2_dir(project)) as db:
-        db.execute("insert into mes.live_copy_returns(run,pid,name,photo,folder,state,at) "
-                   "values(?,1,'name','photo','보관함','pending','2026-12-22')", (RUN,))
-    busy, written = threading.Event(), []
-
-    def move(project, row, known):
-        row["placed"] = "output", "합격/name", "재검/name"
-        return live_copies.MOVED, None
-
-    monkeypatch.setattr(live_copies, "_known_pass", lambda *_: (True, True))
-    monkeypatch.setattr(live_copies, "_move", move)
-    monkeypatch.setattr(copy_records, "moved", lambda *placed: (busy.wait(30), written.append(placed)))
-    try:
-        assert live_copies.settle(project, retry=True, wait=20) == 1
-        with decision_records.connection(store.v2_dir(project)) as db:
-            assert db.execute("select state from mes.live_copy_returns").fetchone()[0] == "moved" and not written
-    finally:
-        busy.set()
-    live_copies._recorder.submit(lambda: None).result(30)
-    assert written == [(tmp_path.resolve(), "output", "합격/name", "재검/name")]
 
 
 @pytest.mark.parametrize("days", ["2", "0"])
@@ -468,6 +438,14 @@ def test_overlapping_registrations_are_refused_in_both_directions(tmp_path, monk
     for name in ("in/a", "out/a", "free", "free2"):
         (tmp_path / "allowed" / name).mkdir(parents=True)
     (installation.data / "projects").mkdir(parents=True)
+
+    from backend.engine.shared_accounts import AccountStore
+    from backend.tests.test_team_server import PASSWORD
+
+    accounts = AccountStore(installation.data / "accounts.sqlite")
+    accounts.bootstrap("admin", PASSWORD)
+    installation.request.state.team_accounts = accounts
+    installation.request.state.account_session_token = accounts.login("admin", PASSWORD, transport="cookie")["token"]
 
     def add(name, input, output=None):
         inspection_folders.add_registered_folder(installation.request, inspection_folders.FolderRegistration(

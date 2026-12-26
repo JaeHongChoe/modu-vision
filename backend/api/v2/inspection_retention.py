@@ -267,6 +267,16 @@ def stat_is_link_or_file(output, path):
 def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *, since):
     """Delete the recorded copies of one registration written after ``since`` (``Rule.since``) and up to ``cutoff``.
     ``fd`` is its opened output folder. With ``since`` math.inf nothing is deleted."""
+    with copy_records.checking(fd) as waiting:
+        if waiting is None:
+            report = Report()
+            report.left["unavailable"] = db.execute(
+                "select count(*) from copies where registration=? and output=?", (registration, str(output))).fetchone()[0]
+            return report
+        return _sweep(db, registration, output, fd, cutoff, inputs, lambda: stop() or waiting(), since=since)
+
+
+def _sweep(db, registration, output, fd, cutoff, inputs, stop, *, since):
     report, inputs = Report(), Inputs(inputs)
     own = (registration, str(output))
     root_ino = os.fstat(fd).st_ino
@@ -389,6 +399,12 @@ def survey(db, output, fd, stop=lambda: False):
 
 def forget_missing(db, registration, output, fd, before, stop=lambda: False):
     """Drop the records of copies that somebody took away, so the record does not grow for ever."""
+    with copy_records.checking(fd) as waiting:
+        if waiting is not None:
+            _forget_missing(db, registration, output, fd, before, lambda: stop() or waiting())
+
+
+def _forget_missing(db, registration, output, fd, before, stop):
     after = ""
     while not stop():
         rows = db.execute("""select path from copies where registration=? and output=? and root_ino=? and written_at<=?
@@ -439,12 +455,17 @@ def existing_copies(request, before, covers):
                 if not db.execute("select 1 from copies where registration=? and output=? and written_at<? limit 1",
                                   own).fetchone():
                     continue
-                with inspection_folders.registered(request, "output", folder["name"]) as (_, fd):
+                with (inspection_folders.registered(request, "output", folder["name"]) as (_, fd),
+                      copy_records.checking(fd) as waiting):
+                    if waiting is None:
+                        raise CopiesUnknown("사본을 옮기거나 점검하고 있습니다. 잠시 후 수를 다시 확인하십시오.")
                     root_ino = os.fstat(fd).st_ino
                     while rows := db.execute("""select * from copies where registration=? and output=? and written_at<?
                                                 and path>? order by path limit ?""", (*own, after, BATCH)).fetchall():
                         after = rows[-1]["path"]
                         for row in rows:
+                            if waiting():
+                                raise CopiesUnknown("사본을 옮기고 있습니다. 잠시 후 수를 다시 확인하십시오.")
                             if time.monotonic() > deadline:
                                 raise CopiesUnknown("출력 폴더에 사본이 많아 제한 시간 안에 모두 세지 못했습니다.")
                             # In a folder that is not the recorded one nothing can be looked at. The copies count: the
@@ -474,10 +495,22 @@ def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):
     body = dict(checkedAt=at, days=now.days, removed=0, left={})
     with copy_records.connection(data) as db:
         try:
-            with inspection_folders.registered(request, "output", row["name"]) as opened:
+            use = dict(project=None, watch=False, copying=True)
+            with inspection_folders.registered(request, "output", row["name"], use=use) as opened:
                 output, fd = opened
+                if opened.registration != row["id"] or str(output) != row["output"]:
+                    raise OSError("folder registration changed")
+                if opened.marks[0] is not None:
+                    inspection_folders.confirmed(opened)
+
+                def interrupted():
+                    if stop():
+                        return True
+                    inspection_folders.still_marked(opened, fd)
+                    return False
+
                 # Without a period this deletes nothing. It only gives a copy back the name an interrupted check took.
-                done = sweep(db, row["id"], output, fd, at - now.days * 86400, inputs, stop, since=now.since)
+                done = sweep(db, row["id"], output, fd, at - now.days * 86400, inputs, interrupted, since=now.since)
                 left = {key: n for key, n in done.left.items() if n}
                 if not now.days:
                     left = {"not_expired": sum(left.values())} if left else {}
@@ -486,7 +519,7 @@ def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):
                     count, folders, complete = survey(db, output, fd, stop)
                     if complete:
                         body.update(unrecorded=count, unrecordedAt=at, unrecordedFolders=folders)
-                    forget_missing(db, row["id"], output, fd, at - SURVEY_SECONDS, stop)
+                    forget_missing(db, row["id"], output, fd, at - SURVEY_SECONDS, interrupted)
                 if now.unknown:
                     body["error"] = now.unknown
         except ApiV2Error as exc:

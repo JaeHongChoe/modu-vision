@@ -10,8 +10,12 @@ record could not be written: sorting the photo matters more than cleaning it up 
 """
 from __future__ import annotations
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from functools import partial
 import hashlib
 import json
 import logging
@@ -19,7 +23,9 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import threading
 import time
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -77,7 +83,8 @@ def connection(data):
 class Output:
     """One registered output folder that copies are being written to. Never raises: see the module's last paragraph."""
 
-    def __init__(self, request, name, path, fd):
+    def __init__(self, request, name, path, fd, registration=None):
+        self.registration = registration
         self.request, self.name, self.path = request, name, str(path)
         self.data = Path(request.app.state.project_dir).resolve().parent
         self.root_ino = os.fstat(fd).st_ino
@@ -93,7 +100,7 @@ class Output:
     def wrote(self, copies, folders=()):
         """``copies``: (path below the output, Written). ``folders``: (path, file number) made for them alone."""
         try:
-            registration = self._registration()
+            registration = self.registration or self._registration()
             if registration is None:
                 return
             now = time.time()
@@ -108,12 +115,146 @@ class Output:
             logging.getLogger(__name__).exception("검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
 
-def moved(data, output, before, after):
+class _Changes:
+    """One open output (including aliases). Inspection of a private name excludes all renames and their pending
+    records. Moves never wait for the record database. Each rename queues its change before another can overtake it.
+    The service already has the installation's exclusive data lock. No file on the customer's share serves as a lock.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.queue = deque()
+        self.waiting = threading.Event()
+
+    def append(self, entry):
+        # A publication queues an empty entry at rename and fills it after the receipt. A slow drive
+        # must not occupy the writer while it waits for that receipt.
+        with _guard:
+            self.queue.append(entry)
+            if len(self.queue) == 1 and entry:
+                _writer.submit(self.drain)
+
+    def drain(self):
+        while True:
+            with _guard:
+                if not self.queue or not self.queue[0]:
+                    return
+                work, = self.queue[0]
+            work()
+            with _guard:
+                self.queue.popleft()
+
+
+_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="inspection-copy-records")
+_guard = threading.Lock()
+_outputs = WeakValueDictionary()
+_current = ContextVar("copy_move", default=None)
+
+
+def _changes(fd):
+    info = os.fstat(fd)
+    key = info.st_dev, info.st_ino
+    with _guard:
+        return _outputs.setdefault(key, _Changes())
+
+
+@contextmanager
+def checking(fd):
+    """None: leave the folder alone. Otherwise stop the batch when a verdict wants to move its file."""
+    changes = _changes(fd)
+    if not changes.lock.acquire(blocking=False):
+        yield None
+        return
+    try:
+        yield None if changes.queue else changes.waiting.is_set
+    finally:
+        changes.lock.release()
+
+
+@contextmanager
+def moving(project, opened, snapshot=""):
+    """Also used by the worker thread when a rename outlives the request. No project lock is acquired here."""
+    output, fd = opened
+    data = Path(project["project_dir"]).parent.parent
+    changes = _changes(fd)
+    changes.waiting.set()
+    with changes.lock:
+        changes.waiting.clear()
+        context = _current.set((changes, data, output, getattr(opened, "registration", None),
+                                os.fstat(fd).st_ino, snapshot + "/" if snapshot else ""))
+        try:
+            yield
+        finally:
+            _current.reset(context)
+
+
+def renamed(place, name, folder, goes):
+    """Only carry existing proof. A file somebody else put there never gets a new record."""
+    if (context := _current.get()) is not None:
+        changes, data, output, registration, root, prefix = context
+        changes.append([partial(moved, data, output, f"{prefix}{place}/{name}", f"{prefix}{folder}/{goes}",
+                               registration, root)])
+
+
+class Publication:
+    """The rename can land after the caller has stopped waiting. Whichever of the two finishes last releases
+    the record to the writer. No wait for a database under the project lock or in the thread doing the rename.
+    """
+
+    def __init__(self, records, fd):
+        self.records = records
+        self.changes = _changes(fd)
+        self.entry = []
+        self.done = threading.Event()
+        self.visible = self.finished = False
+
+    def __enter__(self):
+        return self
+
+    @contextmanager
+    def rename(self, copies, folders=()):
+        changes = self.changes
+        changes.waiting.set()
+        with changes.lock:
+            changes.waiting.clear()
+            yield
+            if self.records is not None:
+                self.copies, self.folders = copies, folders
+                changes.append(self.entry)
+                with _guard:
+                    self.visible = True
+                    if self.finished:
+                        self._release()
+
+    def _write(self):
+        try:
+            self.records.wrote(self.copies, self.folders)
+        finally:
+            self.done.set()
+
+    def _release(self):
+        self.entry.append(self._write)
+        if self.changes.queue[0] is self.entry:
+            _writer.submit(self.changes.drain)
+            return True
+        return False
+
+    def __exit__(self, *_):
+        with _guard:
+            self.finished = True
+            first = self.visible and self._release()
+        if first:
+            self.done.wait()
+
+
+def moved(data, output, before, after, registration, root):
     """The server itself moved a copy inside its output folder. Without this the copy stays for a person to remove."""
     try:
         if (Path(data) / FILE).is_file():
             with connection(data) as db, db:
-                db.execute("update or replace copies set path=? where output=? and path=?", (after, str(output), before))
+                db.execute("""update or replace copies set path=? where output=? and path=? and root_ino=?
+                              and (? is null or registration=?) and aside is null""",
+                           (after, str(output), before, root, registration, registration))
     except Exception:
         logging.getLogger(__name__).exception("옮긴 검사 사본을 기록하지 못했습니다. 이 사본은 자동으로 지우지 않습니다.")
 
