@@ -32,16 +32,25 @@ class ResolvedEnhancementRecipe(EnhancementParameters):
     weightLicence: str | None = None
 
 
+# Parameters that apply to the selected operation. None means the caller must supply a value.
+def recipe_defaults(method):
+    return {
+        "denoise": dict(strength=4.), "deblur": dict(sigma=1., regularization=.02),
+        "clahe": dict(clipLimit=2.), "flat_field": dict(referenceGrid=None),
+        "illumination": dict(gamma=.7), "sharpen": dict(sigma=1., strength=.5),
+        "bicubic": dict(scale=2), "lanczos": dict(scale=2),
+        "realesrnet": {}, "restoration": dict(modelId=None),
+    }[method]
+
+
+def default_scale(method):
+    return recipe_defaults(method).get("scale", 4 if method == "realesrnet" else 1)
+
+
 class EnhancementRecipe(EnhancementParameters):
     @model_validator(mode="after")
     def parameters(self):
-        defaults = {
-            "denoise": dict(strength=4.), "deblur": dict(sigma=1., regularization=.02),
-            "clahe": dict(clipLimit=2.), "flat_field": dict(referenceGrid=None),
-            "illumination": dict(gamma=.7), "sharpen": dict(sigma=1., strength=.5),
-            "bicubic": dict(scale=2), "lanczos": dict(scale=2),
-            "realesrnet": {}, "restoration": dict(modelId=None),
-        }[self.method]
+        defaults = recipe_defaults(self.method)
         for field in type(self).model_fields.keys() - {"method", "name"}:
             value = getattr(self, field)
             if field not in defaults and value is not None:
@@ -60,7 +69,7 @@ class EnhancementRecipe(EnhancementParameters):
 
     def resolved(self):
         blob = self.model_dump(exclude_none=True)
-        blob.setdefault("scale", 4 if self.method == "realesrnet" else 1)
+        blob.setdefault("scale", default_scale(self.method))
         return dict(blob, version=1)
 
 

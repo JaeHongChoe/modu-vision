@@ -228,6 +228,10 @@ for (const status of [200, 401]) {
       const disable = async () => {
         const row = page.getByRole('row').filter({ hasText: first });
         await row.getByRole('button', { name: '사용 중지', exact: true }).click();
+        await page
+          .getByRole('alertdialog')
+          .getByRole('button', { name: '사용 중지', exact: true })
+          .click();
         await expect(row).toContainText('사용 중지됨');
       };
       const change = async () => {

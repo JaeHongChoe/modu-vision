@@ -8,12 +8,12 @@ from backend.tests.test_api_v2 import installed_optional_task_engines
 from backend.tests.test_team_server import ORIGIN, login, team
 
 
-def test_folder_registration_permissions_and_paths(team, tmp_path, monkeypatch):
+def test_folder_registration_permissions_and_paths(team, tmp_path, tmp_path_factory, monkeypatch):
     app, admin = team
     auth = login(admin, "admin")
     member = TestClient(app, base_url=ORIGIN)
     member_auth = login(member, "member")
-    root = tmp_path / "allowed"
+    root = tmp_path_factory.mktemp("allowed") / "share"
     source = root / "images"
     source.mkdir(parents=True)
     outside = tmp_path / "outside"
@@ -67,13 +67,16 @@ def test_folder_registration_permissions_and_paths(team, tmp_path, monkeypatch):
     assert source.is_dir()
     with closing(sqlite3.connect(tmp_path / "inspection-folders.sqlite")) as db:
         assert db.execute("select event,actor from audit order by rowid").fetchall() == [
-            ("migrate", "installation"), ("add", "admin"), ("rename", "admin"), ("remove", "admin")]
+            ("refused", "member"), ("migrate", "installation"), ("refused", "member"), ("refused", "member"),
+            *[("refused", "admin")] * 5, ("add", "admin"), ("rename", "admin"), ("remove", "admin")]
     source.rename(root / "moved")
     source.symlink_to(outside, target_is_directory=True)
     assert "input" in admin.get(path).json()["items"][0]["issues"]
     assert admin.get(path).json()["orderRevision"] == last["orderRevision"]
     project = admin.post("/api/v2/projects", headers=auth, json={"name": "Camera"}).json()["id"]
     folders = admin.get(f"/api/v2/projects/{project}/inspection-folders").json()
+    # A link has taken the place of the folder, so the folder itself cannot be opened.
+    assert folders.pop("inputs") == [dict(name="new", path=str(source), unreadable=True, training=False, output=True)]
     assert folders == {"input": ["new"], "output": ["new"], "outputNames": {"new": "판정 보관"}}
     assert admin.patch(f"{path}/{added.json()['id']}", headers=auth, json={"name": "new"}).json()["outputName"] == "판정 보관"
     run = f"/api/v2/projects/{project}/models/unused/inspections/watch"

@@ -1,14 +1,9 @@
 import { accounts as M } from '../messages';
 import { account as A } from '../messages.team';
 
-export function csrfHeaders(): Record<string, string> {
-  if (typeof document === 'undefined') return {};
-  const value = document.cookie
-    .split('; ')
-    .find((v) => v.startsWith('__Host-mv-csrf='))
-    ?.split('=')[1];
-  return value ? { 'X-CSRF-Token': value } : {};
-}
+import { accountFetch, csrfHeaders } from './ownSignIn';
+
+export { csrfHeaders };
 /** 로그인이 끝난 까닭 (팀 서버의 X-Session-End). idle: 오래 쓰지 않음, absolute: 최대 사용 시간, ended: 로그아웃·회수, missing: 쿠키 없음 */
 export type SessionEnd = 'idle' | 'absolute' | 'ended' | 'missing';
 const ENDS: readonly string[] = ['idle', 'absolute', 'ended', 'missing'];
@@ -76,7 +71,8 @@ export function sessionCheck(request: SessionRequest) {
 }
 
 /**
- * 현재 로그인의 401이면 로그인 화면으로 돌려보낸다. 변경 요청이 거절되었으면 그 사실을 남겨
+ * 현재 로그인의 401이거나 서버가 로그인이 끝난 까닭(X-Session-End)을 보내면 로그인 화면으로 돌려보낸다.
+ * 까닭이 있는 403은 변경에 필요한 쿠키가 없거나 다른 로그인의 것일 때다. 변경 요청이 거절되었으면 그 사실을 남겨
  * 다시 로그인한 뒤 "저장되지 않았습니다"를 보인다. 조용히 사라지는 작업이 없게 한다.
  */
 export function checkSession(
@@ -85,7 +81,7 @@ export function checkSession(
   request?: SessionRequest,
   sent = loginRevision,
 ) {
-  if (status !== 401 || typeof window === 'undefined') return;
+  if ((status !== 401 && !(status === 403 && end)) || typeof window === 'undefined') return;
   const reason: SessionEnd = end && ENDS.includes(end) ? (end as SessionEnd) : 'ended';
   let unsaved: UnsavedAction | null = null;
   const method = (request?.method ?? 'GET').toUpperCase();
@@ -144,7 +140,8 @@ function ensureCurrent(revision: number) {
 }
 export async function session<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const revision = loginRevision;
-  const res = await fetch('/api/session/' + path, {
+  const send = method === 'GET' || path === 'login' ? fetch : accountFetch(path);
+  const res = await send('/api/session/' + path, {
     method,
     headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -194,6 +191,12 @@ export class SessionError extends Error {
 export const USERNAME_PATTERN = '[A-Za-z0-9_.@\\-]{3,80}';
 export const validUsername = (name: string): boolean => /^[A-Za-z0-9_.@-]{3,80}$/.test(name);
 
+/** 관리자가 정한 접속 주소. 주소가 아닌 값은 화면에 옮기지 않는다. */
+const addressesOf = (err: SessionError): string[] =>
+  (Array.isArray(err.details.addresses) ? err.details.addresses : []).filter(
+    (address): address is string => typeof address === 'string' && /^https:\/\/\S+$/.test(address),
+  );
+
 /**
  * 계정 서버의 거절을 문장으로. 지금 서버는 {code, message, details}의 code로 정한다 (team_server.account_error).
  * code가 없는 이전 서버만 영어 설명(detail)으로 짐작한다.
@@ -216,6 +219,10 @@ export function accountError(err: unknown, action?: 'login'): string {
       return M.accountInvalid;
     case 'invalid_display_name':
       return M.displayNameInvalid;
+    case 'address_not_allowed':
+      return M.addressNotAllowed(addressesOf(err));
+    case 'address_unconfirmed':
+      return M.addressUnconfirmed;
     case 'forbidden':
       return M.forbidden;
     case 'last_administrator':
@@ -233,7 +240,8 @@ export function accountError(err: unknown, action?: 'login'): string {
     case 'same_password':
       return M.samePassword;
     case 'rate_limited':
-      return M.tooManyAttempts;
+      // 로그인은 잘못된 입력과 차단을 모두 같은 401로 알린다. 로그인 전 429는 요청량 제한이다.
+      return action === 'login' ? M.loginBusy : M.tooManyAttempts;
     case 'password_change_required':
       return M.temporaryLead;
     case 'password_not_set':

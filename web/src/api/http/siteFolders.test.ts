@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AllowedFolderInUse, WithdrawnCopiesRemain } from '../types';
 import { Http } from './client';
 import { createHttpSite } from './siteHttp';
 
@@ -36,6 +37,17 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     expect(calls[1]?.body).toEqual({ name: '2라인' });
   });
 
+  it('복사 폴더의 확인은 본문 없이 보낸다', async () => {
+    const row = { id: 'f 1', name: '2라인', input: null, output: '/srv/out', issues: {} };
+    const { site, calls } = setup(() => ({ ...row, outputMark: 'confirmed' }));
+    await expect(site.confirmServerFolder('f 1', 'r1')).resolves.toMatchObject({
+      outputMark: 'confirmed',
+    });
+    expect(calls).toEqual([
+      { method: 'POST', url: '/server/inspection-folders/f%201/confirm-output' },
+    ]);
+  });
+
   it('서버의 거절은 code와 문장으로 돌려준다', async () => {
     const { site } = setup(
       () =>
@@ -45,6 +57,93 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
         ),
     );
     await expect(site.removeServerFolder('f1')).rejects.toMatchObject({ code: 'folder_in_use' });
+  });
+
+  it('등록할 수 있는 경로의 추가는 다시 입력한 비밀번호를 함께 보내고, 해제는 빈 204를 받는다', async () => {
+    const row = { id: 'r 1', path: '/srv/line', fixed: false, writable: true };
+    const { site, calls } = setup((key) =>
+      key.startsWith('DELETE') ? new Response(null, { status: 204 }) : row,
+    );
+    await expect(
+      site.addAllowedFolder({ path: '/srv/line', password: '비밀번호', orderRevision: 'one' }),
+    ).resolves.toEqual(row);
+    await site.addAllowedFolder({
+      path: '/srv/line',
+      password: '비밀번호',
+      orderRevision: 'two',
+      pendingId: 'old',
+    });
+    await expect(site.removeAllowedFolder('r 1')).resolves.toBeUndefined();
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'POST /server/inspection-folders/roots',
+      'POST /server/inspection-folders/roots',
+      'DELETE /server/inspection-folders/roots/r%201',
+    ]);
+    expect(calls[0]?.body).toEqual({
+      path: '/srv/line',
+      password: '비밀번호',
+      orderRevision: 'one',
+    });
+    expect(calls[1]?.body).toEqual({
+      path: '/srv/line',
+      password: '비밀번호',
+      orderRevision: 'two',
+      pendingId: 'old',
+    });
+  });
+
+  it('쓰는 곳이 있어 해제를 거절하면 등록 폴더와 실행 중인 검사를 목록으로 돌려준다', async () => {
+    const details = {
+      folders: ['2라인 입고'],
+      inspections: [{ project: '외관 검사', watch: true, folders: ['2라인 입고'] }],
+    };
+    const { site } = setup(
+      () =>
+        new Response(
+          JSON.stringify({
+            code: 'allowed_folder_in_use',
+            message: '쓰는 곳이 있습니다.',
+            details,
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    const error = await site.removeAllowedFolder('r1').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AllowedFolderInUse);
+    expect(error).toMatchObject({ code: 'allowed_folder_in_use', ...details });
+  });
+
+  it('합격 사본이 남아 해제를 거절하면 목록을 돌려주고, 그 목록과 처리 내용으로 해제한다', async () => {
+    const items = [
+      {
+        project: '외관 검사',
+        projectId: 'p1',
+        run: 'run-1',
+        photoId: 4,
+        file: 'run-1-4-part.png',
+        name: 'part.png',
+        folder: '2라인 입고',
+        at: '2026-12-22T00:00:00+00:00',
+      },
+    ];
+    const { site } = setup((key) =>
+      key.startsWith('DELETE')
+        ? new Response(
+            JSON.stringify({
+              code: 'withdrawn_copies_remain',
+              message: '사본이 남아 있습니다.',
+              details: { count: 1, items, copies: 'seen' },
+            }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          )
+        : new Response(null, { status: 204 }),
+    );
+    const error = await site.removeServerFolder('f1').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WithdrawnCopiesRemain);
+    expect(error).toMatchObject({ code: 'withdrawn_copies_remain', items, copies: 'seen' });
+    await expect(
+      site.releaseServerFolder('f1', { password: 'x', statement: '꺼냈습니다.', copies: 'seen' }),
+    ).resolves.toBeUndefined();
   });
 
   it('첫 쪽을 읽고 등록이 해제되면 빈 마지막 쪽도 대조하고 첫 쪽을 다시 읽는다', async () => {

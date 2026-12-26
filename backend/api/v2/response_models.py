@@ -6,12 +6,15 @@ from pydantic import BaseModel, ConfigDict
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import PassCriterion, ValidationFacts
+from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
 from .synthesis_options import Synthesis
+from .duplicate_labels import DuplicateConflicts
+from .training_cost import LargePhotoEstimate
 from .training_settings import Advanced
 
 ProjectTask = Literal["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"]
@@ -104,6 +107,7 @@ class ProjectResponse(Extensible):
     latestSearchId: str | None
     latestPrelabelJobId: str | None
     activeModelId: str | None
+    modelFilesChangedAt: str | None = None
     latestModelId: str | None
     coverUrl: str | None
     normalLabel: str | None = None
@@ -114,6 +118,7 @@ class ProjectResponse(Extensible):
     missRateTarget: float | None = None
     targetReviewShare: float | None = None
     validationPolicy: dict | None = None
+    automaticPassState: Literal["unknown", "held"] | None = None
     modelCount: int | None = None
 
 
@@ -234,6 +239,7 @@ class MaskPhotoResponse(BaseModel):
     maskUrl: str
     labelMeUrl: str
     maskClasses: list[str]
+    defectPixels: dict[str, int] | None = None
     width: int
     height: int
     revision: int
@@ -274,14 +280,6 @@ class PhotosDeleted(LabelsChanged):
     deleted: list[str]
 
 
-class EvaluationPending(BaseModel):
-    id: str
-    projectId: str
-    kind: Literal["comparison","reevaluation"]
-    state: Literal["running"]
-    stage: Literal["waiting", "evaluating"]
-
-
 class NamedPhoto(BaseModel):
     id: str
     name: str
@@ -307,6 +305,9 @@ class JobResponse(Extensible):
     projectId: str | None = None
     modelId: str | None = None
     waitReason: str | None = None
+    # A training that waits: the trainings of all projects before it, and their measured time left (waiting_trainings.py)
+    trainingsAhead: int | None = None
+    trainingsAheadSeconds: float | None = None
     createdBy: str | None = None
     createdAt: str | None = None
     startedAt: str | None = None
@@ -345,7 +346,16 @@ class TrainingDeviceState(BaseModel):
     action: str | None = None
 
 
+class DesignationBlocker(BaseModel):
+    """A model trained this way cannot be designated for operation. Starting the training needs the person's confirmation."""
+    code: Literal["pretrained_required"]
+    message: str
+    howToRegister: str
+
+
 class TrainingPreflightResponse(BaseModel):
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
@@ -361,12 +371,16 @@ class TrainingLabelChecks(BaseModel):
 
 
 class TrainingEstimateResponse(Extensible):
+    conflictingDuplicates: DuplicateConflicts | None = None
+    designationBlocker: DesignationBlocker | None = None
+    largePhotos: LargePhotoEstimate | None = None
     labelChecks: TrainingLabelChecks | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     trainingDevice: TrainingDeviceState | None = None
     estimatedSeconds: float | None
     basis: dict | None
+    measuredTimes: dict[str, ModelTiming] | None = None
 
 
 class PhotoVerification(BaseModel):
@@ -477,12 +491,25 @@ class ExplanationPhoto(BaseModel):
     name: str
     split: Literal["val", "test"]
     originalUrl: str
-    heatmapUrl: str
+    explanationUrl: str
     heatmapLabel: str
 
 
+class ExplanationResponse(BaseModel):
+    """Where a classification model looked for its call on one photo. Display only: never a verdict or a score."""
+    available: bool
+    mapUrl: str | None = None
+    method: Literal["class_activation", "patch_similarity", "reciprocam"] | None = None
+    label: str
+    reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
+                        "time_limit", "busy", "failed"] | None = None
+    reason: str | None = None
+    milliseconds: int | None = None
+
+
 class WaitingForFieldReview(BaseModel):
-    secondCheck: bool = False
+    # Whether the photo waits for its second person. Absent for an account that is not told so (``access.enforce``, ``tell_waiting``).
+    secondCheck: bool | None = None
     runId: str | None = None
     rowId: int | str | None = None
     decisionId: str | None = None
@@ -490,7 +517,8 @@ class WaitingForFieldReview(BaseModel):
 
 class FieldEvidence(BaseModel):
     deletedReview: bool = False
-    secondChecksPending: int = 0
+    # Absent when there is none, and for an account that is not told which photos wait for their second person.
+    secondChecksPending: int | None = None
     pendingDeadline: float | None = None
     waitingForReview: WaitingForFieldReview | None = None
     caught: int
@@ -580,6 +608,11 @@ class ModelResultsResponse(Extensible):
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inputFormatBlocked: bool = False
+    regionLostInTraining: bool = False
+    """Its search hid a part of the photos, but this candidate was trained with the photos as they are."""
+    designatedUncompared: bool = False
+    """The operating model was trained with photos from the field and designated without the comparison on the fixed
+    photos."""
     currentLabels: dict[str, CorrectionTarget | None] | None = None
     evaluationFacts: ValidationFacts | None = None
     recallFirstSorting: RecallFirstSorting | None = None
@@ -707,12 +740,16 @@ class ModelMetric(Extensible):
     correct: int | None = None
     failed: int | None = None
     wrong: int | None = None
+    misclassifiedDefects: int | None = None
+    """Defects classified as good before the pass criterion, including those sent to review."""
     missed: int | None = None
     """Defective photos the model would pass (verdict at the threshold before the automatic-pass hold)."""
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found."""
     falseRejects: int | None = None
     review: int | None = None
+    notRecomputed: int | None = None
+    """Held-out rows that could not be matched to the recorded scores. The figures are the stored record."""
 
 
 class ComparedBox(BaseModel):
@@ -740,7 +777,9 @@ class ComparedPhotoResult(BaseModel):
     patchThreshold: float | None = None
     """Photo score at or above which this patch model rejects the photo."""
     missed: bool | None = None
-    """Whether this call contributes to the model's missed defects, even if sent to review."""
+    """Whether the saved criterion passes a defect before the automatic-pass hold."""
+    misclassifiedDefect: bool | None = None
+    """Classification comparison only. A defect predicted as good, including a low-confidence review."""
     prediction: str | None = None
     boxes: list[ComparedBox] | None = None
     regions: int | None = None
@@ -817,6 +856,8 @@ class MissedEvaluationPage(BaseModel):
 
 class ComparedModel(ModelMetric):
     modelId: str
+    defects: int | None = None
+    """Defect photos according to this classifier's frozen labels, which may differ across models."""
     photos: list[ComparedPhotoResult] | None = None
     timing: ModelTiming | None = None
     orientedMetrics: OrientedMetrics | None = None
@@ -840,6 +881,8 @@ class ComparisonResponse(BaseModel):
     differentLabels: int | None = None
     rankingAllowed: bool | None = None
     canReevaluate: bool | None = None
+    regionRevision: int | None = None
+    """The inspection region every model was scored under. Absent when the project never had one."""
     split: str
     splitDigest: str
     models: list[ComparedModel]
