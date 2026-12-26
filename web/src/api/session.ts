@@ -1,6 +1,5 @@
 import { accounts as M } from '../messages';
 import { account as A } from '../messages.team';
-
 import { accountFetch, csrfHeaders } from './ownSignIn';
 
 export { csrfHeaders };

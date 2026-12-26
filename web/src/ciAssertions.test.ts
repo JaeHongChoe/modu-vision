@@ -12,23 +12,38 @@ function exposed(text: string) {
   const secret = /(?:password|token|secret|csrf|cookie|cookies|apiKey|temporary)\b/i;
   const fields = new Set<string>();
   const values = new Set<string>();
+  function isField(target: ts.Expression) {
+    return fields.has(target.getText()) || field.test(target.getText());
+  }
   function sensitive(expr: ts.Expression): boolean {
     const arg = expr.getText(source);
-    if (ts.isAwaitExpression(expr) || ts.isParenthesizedExpression(expr) || ts.isNonNullExpression(expr))
+    if (
+      ts.isAwaitExpression(expr) ||
+      ts.isParenthesizedExpression(expr) ||
+      ts.isNonNullExpression(expr)
+    )
       return sensitive(expr.expression);
     if (ts.isIdentifier(expr)) return values.has(arg) || secret.test(arg);
     if (ts.isPropertyAccessExpression(expr)) {
       if (['name', 'expires', 'length'].includes(expr.name.text)) return false;
-      return secret.test(expr.name.text) || (expr.name.text === 'value' && sensitive(expr.expression));
+      if (expr.name.text === 'value') return sensitive(expr.expression);
+      return secret.test(expr.name.text);
     }
     if (ts.isElementAccessExpression(expr)) return sensitive(expr.expression);
     if (ts.isArrayLiteralExpression(expr)) return expr.elements.some(sensitive);
     if (!ts.isCallExpression(expr)) return false;
-    if (/\b(cookies|token)\s*\(/i.test(arg)) return true;
+    if (ts.isIdentifier(expr.expression))
+      return /^(token|password|secret)$/.test(expr.expression.text);
     if (ts.isPropertyAccessExpression(expr.expression)) {
       const target = expr.expression.expression;
       const method = expr.expression.name.text;
-      if (method === 'inputValue') return fields.has(target.getText()) || field.test(target.getText());
+      if (method === 'cookies' || method === 'token') return true;
+      if (method === 'map' && sensitive(target)) {
+        const fn = expr.arguments[0];
+        if (!fn || !ts.isArrowFunction(fn) || !ts.isPropertyAccessExpression(fn.body)) return true;
+        return !['name', 'expires'].includes(fn.body.name.text);
+      }
+      if (method === 'inputValue') return isField(target);
       if (['find', 'filter', 'at', 'slice'].includes(method)) return sensitive(target);
       if (method === 'stringify') return expr.arguments.some(sensitive);
     }
@@ -45,16 +60,20 @@ function exposed(text: string) {
       const receiver = node.expression.expression;
       const method = node.expression.name.text;
       if (method === 'push' && node.arguments.some(sensitive)) values.add(receiver.getText());
-      const call = ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'not'
-        ? receiver.expression
-        : receiver;
+      const call =
+        ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'not'
+          ? receiver.expression
+          : receiver;
       if (ts.isCallExpression(call) && call.expression.getText() === 'expect') {
         const arg = call.arguments[0];
         if (arg) {
-          const locator = /^(toBeVisible|toBeFocused|toHaveAttribute|toBeEmpty|toHaveCount)$/.test(method);
+          const locator =
+            ts.isIdentifier(arg) &&
+            fields.has(arg.text) &&
+            /^(toBeVisible|toBeFocused|toHaveAttribute|toBeEmpty|toHaveCount)$/.test(method);
           if (
             (!locator && sensitive(arg)) ||
-            (method === 'toHaveValue' && (fields.has(arg.getText()) || field.test(arg.getText()))) ||
+            (method === 'toHaveValue' && isField(arg)) ||
             node.arguments.some(sensitive)
           )
             lines.push(source.getLineAndCharacterOfPosition(call.getStart()).line + 1);
@@ -68,7 +87,7 @@ function exposed(text: string) {
 }
 
 it('공개 브라우저 시험에서 쿠키와 로그인 비밀을 단언 결과에 내보내지 않는다', () => {
-  expect(exposed([
+  const sample = [
     'const kept = await context.cookies();',
     'expect(kept).toHaveLength(2);',
     'expect((await context.cookies())[0].value).toBeDefined();',
@@ -77,7 +96,11 @@ it('공개 브라우저 시험에서 쿠키와 로그인 비밀을 단언 결과
     'expect(content).not.toContain(password);',
     'expect(cookie.name).toBe("session");',
     'expect(password === other).toBe(false);',
-  ].join('\n'))).toEqual([2, 3, 4, 5, 6]);
+    'expect(kept.map(c => c.name)).toEqual([]);',
+    'expect(kept.map(c => c.value)).toEqual([]);',
+    'expect(content.includes(token())).toBe(false);',
+  ].join('\n');
+  expect(exposed(sample)).toEqual([2, 3, 4, 5, 6, 10]);
   const found: string[] = [];
   for (const folder of ['e2e', 'e2e-http', 'e2e-team', 'e2e-assistant', 'e2e-windows']) {
     const root = resolve(import.meta.dirname, '..', folder);
