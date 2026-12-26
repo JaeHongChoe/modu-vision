@@ -316,7 +316,10 @@ for (const task of ['detection', 'segmentation'] as const) {
     const current = page.locator('.strip .thumb[aria-current="true"]');
     await expect(current).toContainText('현재');
     await expect(current.locator('.tick,.flag')).toHaveCount(0);
-    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+    // 옆줄의 작은 사진이 먼저 뜬다. 편집 사진에서 실제로 본 면적이 생길 때까지 기다린다.
+    await expect
+      .poll(async () => Number(await page.locator('.zs').getAttribute('data-share-seen')))
+      .toBeGreaterThan(0);
     await page
       .getByRole('button', {
         name: task === 'segmentation' ? '불량 없음으로 저장' : '불량 없음',
