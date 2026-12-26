@@ -1249,7 +1249,7 @@ def rules_of(db, found, model):
     """The rules whose count reads a record with this assignment: the one it names, or every one of its model."""
     if found is None:
         return set()
-    if isinstance(found, dict) and _names_a_model(found.get("key")):
+    if isinstance(found, dict) and isinstance(found.get("key"), str) and _names_a_model(found["key"]):
         return {found["key"]}
     return {key for key, in db.execute("select key from mes.field_summary where json_extract(key,'$[0]')=?", (model,))}
 

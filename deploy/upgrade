@@ -67,25 +67,49 @@ precheck() {
 }
 precheck
 
+# The backup before the upgrade is made by the new release's tool on the stopped data, never by the old release's
+# command: an older one knows fewer secrets. It runs from a folder of its own, with the installed Python. Everything
+# that could keep it from making the backup is checked here, while the service still runs.
+for needed in backend/team_restore.py backend/service_environment.py backend/team_contents.py backend/key_material.py; do
+    if ! git cat-file -e "$next:$needed" 2>/dev/null; then
+        echo "This upgrade tool needs a target release that contains $needed." >&2
+        exit 1
+    fi
+done
+tool=$(mktemp -d)
+trap 'rm -rf -- "$tool"' EXIT
+# Older targets may lack the version file. Keep the product check when the release supplies it.
+parts=(backend)
+if git cat-file -e "$next:deploy/RELEASE" 2>/dev/null; then parts+=(deploy/RELEASE); fi
+git archive "$next" "${parts[@]}" | tar -x -C "$tool"
+new_release() {
+    PYTHONPATH="$tool${PYTHONPATH:+:$PYTHONPATH}" .team-backend/bin/python -P -m "$@"
+}
+if ! new_release backend.team_restore check "$data"; then
+    echo "The new release cannot back up this installation. Nothing was changed and the service was not stopped." >&2
+    exit 1
+fi
+alert_notice=$(new_release backend.service_environment backup-alert "$data")
+new_release backend.api.v2.inspection_retention "$data" ||
+    echo "검사 사본의 수를 세지 못했습니다. 이전 버전이 만든 사본은 자동으로 지우지 않습니다. 업그레이드한 뒤 관리 → 저장 공간에서 확인하십시오."
+
 echo "Stopping team service to upgrade $previous to $next."
 "$controller" stop
 if ! precheck; then
-    "$controller" start
+    "$controller" start 9>&-
     exit 1
 fi
 
-stage=$(mktemp -d "$data/backups/.upgrade.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-partial="$stage/backup.tar.gz"
-archive="$data/backups/$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}-${stage##*.}.tar.gz"
-if [[ -x deploy/backup ]]; then
-    MV_DATA="$data" MV_BACKUP_KIND=upgrade deploy/backup "$partial"
-    tar -tzf "$partial" >/dev/null
-else
-    tar -C "$data" --exclude='./backups' --exclude='./tmp' --exclude='./admin-password' -czf "$partial" .
-    tar -C "$data" -dzf "$partial"
+archive="$data/backups/$(date -u +%Y%m%dT%H%M%SZ)-${previous:0:12}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ').tar.gz"
+if ! new_release backend.team_restore backup "$data" "$archive" --kind upgrade || ! tar -tzf "$archive" >/dev/null; then
+    # Nothing of a failed backup may exist when the service starts, also when the tool itself was killed.
+    rm -f -- "$archive"
+    find "$data/backups" -maxdepth 1 -type f -regextype posix-extended \
+        -regex '.*/\.backup-[0-9a-f]{32}-[a-z0-9_]{8}(\.sqlite(-journal|-wal|-shm)?)?' -delete
+    echo "The backup before the upgrade failed. Nothing was changed; the previous release is started again." >&2
+    "$controller" start 9>&-
+    exit 1
 fi
-mv -- "$partial" "$archive"
 echo "Verified pre-upgrade backup: $archive"
 
 git checkout --detach "$next"
@@ -96,5 +120,6 @@ fi
 if [[ -f backend/webhook_transport.py ]]; then
     .team-backend/bin/python -m backend.webhook_transport "$data"
 fi
-"$controller" start
+"$controller" start 9>&-
 echo "Team service started at $next."
+if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi

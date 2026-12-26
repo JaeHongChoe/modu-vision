@@ -569,6 +569,11 @@ class AccountStore:
 
         db.execute("DELETE FROM audit WHERE rowid<=?", (row.lastrowid - 100000,))
 
+    def record_action(self, actor, action, decision='allowed', **details):
+        """A server-wide action of an administrator, in the same record as permission changes."""
+        with self._db() as db:
+            self._audit(db, actor, action, None, decision, **details)
+
     def _require_session(self,db,actor,token,action,project):
         # Internal administration calls retain their explicit trusted boundary;
         # every HTTP mutation supplies the authenticated session token.

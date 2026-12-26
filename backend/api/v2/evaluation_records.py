@@ -277,7 +277,7 @@ def recorded_pass(item):
 
 
 def pass_again(task, item, criterion, regions):
-    """``field_evidence.would_pass``, the function the automatic-pass gate asks, over the stored figures of the record
+    """``field_evidence.model_answer``, the function the automatic-pass gate asks, over the stored figures of the record
     and the cut-offs of ``criterion``. None when the figures cannot answer it."""
     from . import inspection
     spec = dict(task=task, policy=dict(reviewThreshold=criterion["passThreshold"], normalLabel=criterion["normalLabel"],
@@ -293,7 +293,7 @@ def pass_again(task, item, criterion, regions):
     try:
         if task not in ("detection", "segmentation") and inspection.defect_score(result, spec) is None:
             return None
-        return field_evidence.would_pass(result, spec)
+        return field_evidence.model_answer(result, spec)
     except ODD:
         return None
 

@@ -858,7 +858,8 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
   await decision.getByRole('button', button).click();
   await open();
   const live = (await photos()).find((p) => p.id === selected.id)!;
-  await api(`${base}/photos/${selected.id}`, { label: '정상', revision: live.revision }, 'PATCH');
+  await api(`${base}/labels`, { name: '긁힘' });
+  await api(`${base}/photos/${selected.id}`, { label: '긁힘', revision: live.revision }, 'PATCH');
   await api(path + '/evaluations', {});
   await page.reload();
   const bar = page.locator('.usebar');

@@ -375,15 +375,43 @@ export type Attach = {
   handles: Array<string>;
 };
 
+export type BackupControls = {
+  start: BackupStart;
+  keep: KeepSetting;
+  drill?: DrillStatus | null;
+  scheduleCommands?: Array<string>;
+};
+
+export type BackupFiles = {
+  count: number;
+  bytes: number;
+  keptCount: number;
+  keptBytes: number;
+  nextFits: boolean | null;
+  upgradesToRemove?: Array<string>;
+};
+
 export type BackupOverview = {
   teamInstall: boolean;
   lastSuccessAt?: string | null;
-  schedule: "active" | "inactive" | "unknown";
+  lastSuccessAhead?: boolean;
+  lastArchive?: string | null;
+  lastArchiveSha256?: string | null;
+  sameFileSystem?: boolean | null;
+  upgradeKeep?: number;
+  schedule: "active" | "inactive" | "missing" | "other" | "unknown";
   nextRunAt?: string | null;
+  lastTriggerAt?: string | null;
+  intervalSeconds?: number | null;
+  alertAfterSeconds?: number | null;
+  running?: boolean;
   scheduledFailureAt?: string | null;
+  scheduledFailureReason?: string | null;
+  scheduledCutAt?: string | null;
   issues?: Array<"backup_failed" | "backup_overdue">;
   history?: Array<BackupRecord>;
   historyIncomplete?: boolean;
+  files?: BackupFiles | null;
   lastRestore?: RestoreRecord | null;
   restoreIncomplete?: boolean;
 };
@@ -400,9 +428,19 @@ export type BackupRecord = {
   photos?: number | null;
   models?: number | null;
   decisions?: number | null;
+  archiveSha256?: string | null;
+  skippedFiles?: number | null;
   error?: string | null;
   photoProjectId?: string | null;
   warnings?: Array<BackupWarning>;
+  requestedBy?: string | null;
+};
+
+export type BackupStart = {
+  blockedBy?: "no_team" | "schedule_unknown" | "no_schedule" | "other_installation" | "not_the_service" | "backup_running" | "maintenance_running" | "drill_running" | "disk_nearly_full" | null;
+  expectedBytes?: number | null;
+  expectedSeconds?: number | null;
+  runningWork: RunningWork;
 };
 
 export type BackupStatus = {
@@ -803,6 +841,50 @@ export type CopiesNotCompared = {
   since: string;
   folders: Array<FolderNotCompared>;
   inspections: number;
+};
+
+export type CopyReport = {
+  name: string;
+  output: string;
+  checkedAt?: number | null;
+  days?: number;
+  removed?: number;
+  removedTotal?: number;
+  removedAt?: number | null;
+  left?: {
+    [key: string]: number;
+  };
+  unrecorded?: number | null;
+  unrecordedAt?: number | null;
+  unrecordedFolders?: Array<string>;
+  error?: string | null;
+};
+
+export type CopyReports = {
+  items: Array<CopyReport>;
+};
+
+export type CopyRetention = {
+  days?: number | null;
+  source: "saved" | "environment";
+  environmentDays?: number | null;
+  savedAt?: string | null;
+  savedBy?: string | null;
+  error?: string | null;
+  appliesAfter?: string | null;
+  includedCopies?: number | null;
+  countedAt: string;
+  existingCopies?: number | null;
+  uncoveredCopies?: number | null;
+  countError?: string | null;
+};
+
+export type CopyRetentionChange = {
+  password: string;
+  days: number | null;
+  includeEarlier?: boolean | null;
+  earlierCopies?: number | null;
+  countedAt?: string | null;
 };
 
 export type CorrectionTarget = {
@@ -1297,6 +1379,29 @@ export type DriftWatch = {
   history: Array<WatchEvent>;
 };
 
+export type DrillStatus = {
+  state: "running" | "succeeded" | "unverified" | "failed" | "interrupted" | "cancelled";
+  startedAt: string;
+  finishedAt?: string | null;
+  durationSeconds?: number | null;
+  by?: string | null;
+  archive: string;
+  archiveBytes?: number | null;
+  latest?: boolean;
+  backupAt?: string | null;
+  projects?: number | null;
+  photos?: number | null;
+  models?: number | null;
+  decisions?: number | null;
+  modelFiles?: number | null;
+  photosVerified?: boolean | null;
+  decisionFilesVerified?: boolean | null;
+  storesVerified?: boolean | null;
+  recordCompared?: boolean | null;
+  error?: string | null;
+  leftover?: string | null;
+};
+
 export type DuplicateConflicts = {
   count: number;
   groups: Array<DuplicateGroup>;
@@ -1570,14 +1675,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -2272,6 +2377,21 @@ export type JobResponse = {
   error?: string | null;
   idempotentReplay?: boolean | null;
   [key: string]: unknown;
+};
+
+export type KeepChange = {
+  password: string;
+  count: number | null;
+};
+
+export type KeepSetting = {
+  count?: number | null;
+  source: "saved" | "environment";
+  environmentCount?: number | null;
+  savedAt?: string | null;
+  savedBy?: string | null;
+  error?: string | null;
+  changeable: boolean;
 };
 
 export type KeyIssued = {
@@ -3687,6 +3807,10 @@ export type PassesChanged = {
   items: Array<ChangedRecord>;
 };
 
+export type PasswordOnly = {
+  password: string;
+};
+
 export type PatchCandidate = {
   x: number;
   y: number;
@@ -4785,6 +4909,9 @@ export type RestoreRecord = {
   archiveSha256?: string | null;
   snapshotAt?: string | null;
   decisionFilesVerified?: boolean | null;
+  storesVerified?: boolean | null;
+  newerThanServer?: boolean | null;
+  access?: RestoredAccess | null;
   latestDecisionAt?: string | null;
   undatedDecisions?: number | null;
   clockMismatch?: boolean;
@@ -4795,6 +4922,36 @@ export type RestoreRecord = {
   modelFiles?: number | null;
   resetItems?: Array<"assistant" | "service" | "subscription" | "tls" | "webhook"> | null;
   warnings?: Array<BackupWarning>;
+};
+
+export type RestoredAccess = {
+  backedUpAt: string | null;
+  listed: boolean;
+  lineKeysCount: number | null;
+  accountsCount: number | null;
+  openProjectsCount: number | null;
+  lineKeys: Array<RestoredKey> | null;
+  accounts: Array<RestoredAccount> | null;
+  openProjects: Array<RestoredRole> | null;
+};
+
+export type RestoredAccount = {
+  username: string;
+  administrator: boolean;
+  disabled: boolean;
+  roles: Array<RestoredRole> | null;
+};
+
+export type RestoredKey = {
+  id: string;
+  name: string | null;
+  project: string;
+  issuedAt: string | null;
+};
+
+export type RestoredRole = {
+  project: string;
+  role: string;
 };
 
 export type ResultPhoto = {
@@ -4833,7 +4990,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -5014,6 +5171,12 @@ export type RoutingForecast = {
   progress?: PassProgress | null;
 };
 
+export type RunningWork = {
+  training?: number;
+  inspections?: number;
+  other?: number;
+};
+
 export type RuntimeInstall = {
   id: "tensorrt" | "openvino";
   installed: boolean;
@@ -5070,6 +5233,12 @@ export type Send = {
   decisionId: string;
   flagged?: boolean;
   decisionRevision?: number | null;
+};
+
+export type ServerCertificate = {
+  state: "none" | "valid" | "ending" | "ended" | "unreadable";
+  daysLeft?: number | null;
+  endsOn?: string | null;
 };
 
 export type ServerDiskReport = {
@@ -5371,6 +5540,11 @@ export type Start = {
   message: string;
   project?: string | null;
   handles?: Array<string>;
+};
+
+export type StartBackup = {
+  password: string;
+  acceptInterruption?: boolean;
 };
 
 export type StartCheck = {
@@ -5723,7 +5897,7 @@ export type UnnumberedPartsChange = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | null;
   decisionId?: string | null;
   foundAt: string;
 };
@@ -5739,8 +5913,49 @@ export type UnreadableRequest = {
   photoName?: string | null;
 };
 
+export type UpgradeCheck = {
+  state: "running" | "succeeded" | "failed";
+  startedAt: string;
+  finishedAt?: string | null;
+  by?: string | null;
+  revision?: string | null;
+  needsAcknowledgement?: boolean;
+  lines?: Array<string>;
+  omitted?: number;
+  error?: string | null;
+};
+
+export type UpgradeCommands = {
+  pauseSchedule: string;
+  resumeSchedule: string;
+  upgrade?: string | null;
+  rollback?: string | null;
+  restore: string;
+  bundleCheck: string;
+};
+
 export type UpgradeNoticesAcknowledged = {
   acknowledged: number;
+};
+
+export type UpgradeReadiness = {
+  checkout: boolean;
+  folder: string;
+  dataFolder: string;
+  runningRevision?: string | null;
+  installedRevision?: string | null;
+  localChanges?: number | null;
+  optionsKnown: boolean;
+  freeBytes: number;
+  minimumFreeBytes: number;
+  lastBackupAt?: string | null;
+  lastBackupBytes?: number | null;
+  runningWork: RunningWork;
+  maintenanceRunning: boolean;
+  rollbackPrevious?: string | null;
+  rollbackArchive?: string | null;
+  check?: UpgradeCheck | null;
+  commands: UpgradeCommands;
 };
 
 export type UpgradedLinePasses = {
@@ -9425,6 +9640,59 @@ export interface Operations {
       "200": BackupOverview;
     };
   };
+  "GET /api/v2/server/backups/controls": {
+    responses: {
+      "200": BackupControls;
+    };
+  };
+  "DELETE /api/v2/server/backups/drill": {
+    responses: {
+      "200": BackupControls;
+    };
+  };
+  "POST /api/v2/server/backups/drill": {
+    body: PasswordOnly;
+    responses: {
+      "202": BackupControls;
+      "422": HTTPValidationError;
+    };
+  };
+  "PUT /api/v2/server/backups/keep": {
+    body: KeepChange;
+    responses: {
+      "200": BackupControls;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/server/backups/start": {
+    body: StartBackup;
+    responses: {
+      "202": BackupControls;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/server/certificate": {
+    responses: {
+      "200": ServerCertificate;
+    };
+  };
+  "GET /api/v2/server/copy-reports": {
+    responses: {
+      "200": CopyReports;
+    };
+  };
+  "GET /api/v2/server/copy-retention": {
+    responses: {
+      "200": CopyRetention;
+    };
+  };
+  "PUT /api/v2/server/copy-retention": {
+    body: CopyRetentionChange;
+    responses: {
+      "200": CopyRetention;
+      "422": HTTPValidationError;
+    };
+  };
   "GET /api/v2/server/disk-usage": {
     responses: {
       "200": ServerDiskReport;
@@ -9607,6 +9875,16 @@ export interface Operations {
     responses: {
       "200": ServerQueue;
       "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/server/upgrade-readiness": {
+    responses: {
+      "200": UpgradeReadiness;
+    };
+  };
+  "POST /api/v2/server/upgrade-readiness/check": {
+    responses: {
+      "202": UpgradeReadiness;
     };
   };
 }

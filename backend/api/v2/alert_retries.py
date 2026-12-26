@@ -9,6 +9,7 @@ AlertKind = Literal[
     "input_stopped", "frozen_camera", "backup_failed", "backup_overdue", "low_disk_space",
     "designation_removed", "model_files_changed", "drift_alert", "reject_suspended", "pass_copy_missing",
     "line_pass_withdrawn", "drift_watch", "passes_changed",
+    "certificate_ending",
 ]
 # Delivery, retention during an outage and the public retry lists must agree on every alert type.
 ALERT_KINDS = frozenset(get_args(AlertKind))

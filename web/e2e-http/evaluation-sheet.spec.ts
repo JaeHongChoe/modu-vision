@@ -148,6 +148,7 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   await shot(page, 'list');
   await page.goto(url);
   await expect(conclusion(page)).toContainText('확대 가능');
+  await page.getByText('평가 근거', { exact: true }).click();
   await expect(page.getByText('80장 / 한도 80장 (4시간)')).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -355,11 +355,30 @@ def closed_registrations(data):
             yield name
 
 
+def signing_certificate(data):
+    """The certificate of an earlier deploy/self-signed-cert, which could sign for other sites: the upgrade replaces it.
+    The same conditions as ``--signs-others`` there; a certificate that cannot be read is left to the installer."""
+    try:
+        from cryptography import x509
+        certificate = x509.load_pem_x509_certificate((data / "tls/server.crt").read_bytes())
+        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        return (certificate.subject == certificate.issuer
+                and certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+                and [str(name.value) for name in names][-2:] == ["localhost", "127.0.0.1"])
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
     data = Path(sys.argv[1])
     for name in closed_registrations(data):
         print(f"업그레이드 후 열 수 없는 서버 폴더 | {name} | 등록할 수 있는 경로 밖에 있습니다. 업그레이드한 뒤 "
               "관리 → 서버 폴더에서 입력과 복사 경로를 각각 추가하십시오. 그 전에는 이 폴더로 검사할 수 없습니다.", file=sys.stderr)
+    if signing_certificate(data):
+        print("업그레이드 시 자체 서명 인증서 교체 예정 | 이전 판이 만든 인증서는 다른 사이트의 인증서에도 서명할 수 있습니다. "
+              "새 인증서로 바뀌면 이 서버에 접속하는 PC와 라인 PC마다 새 인증서를 신뢰하도록 설치하고 이전 인증서를 "
+              "제거해야 합니다. 라인 PC는 새 인증서를 받을 때까지 서버에 연결하지 못해 부품을 재검으로 보냅니다.",
+              file=sys.stderr)
     if refused := list(refused_roots(data)):
         for value in refused:
             print(f"업그레이드 후 서비스를 시작할 수 없는 설정 | MODU_INSPECTION_ROOTS | {value if one_line(value) else ascii(value)} | "

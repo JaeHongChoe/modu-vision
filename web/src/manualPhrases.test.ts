@@ -80,6 +80,9 @@ const FROM_SERVER: Record<string, string> = {
   '결정 기록 파일의 해시 기록이 없습니다. 원본과 대조하십시오.': 'backend/team_restore.py',
   '재확인 필요 · 복원한 결정 기록 파일 SHA-256 불일치': 'backend/team_restore.py',
   '재확인 필요 · ... 불일치': 'backend/team_restore.py',
+  '재확인 필요 · 검사 기록과 감사 기록의 비교 기준이 없는 이전 형식의 백업입니다.':
+    'backend/team_restore.py',
+  '재확인 필요 · 기록 저장소 SHA-256 불일치 · <파일>': 'backend/team_restore.py',
   '계정과 권한 일치 · 계정 N개 · ...': 'backend/team_restore.py',
   '관리자 계정 · <로그인 아이디> · 원래 서버의 관리자와 같은지 확인하십시오.':
     'backend/team_restore.py',
@@ -88,6 +91,10 @@ const FROM_SERVER: Record<string, string> = {
   '재확인 필요 · 계정·권한 비교 기준이 없는 이전 형식의 백업입니다.': 'backend/team_restore.py',
   '재확인 필요 · 계정·권한 불일치': 'backend/team_restore.py',
   '로그인 초기화 · ...': 'backend/team_restore.py',
+  '접근 권한 확인 · ...': 'backend/restored_access.py',
+  '사용할 수 있는 라인 키 · ...': 'backend/restored_access.py',
+  '계정 · ...': 'backend/restored_access.py',
+  '팀 전체에 열린 프로젝트 · ...': 'backend/restored_access.py',
   'admin 계정의 로그인 차단을 해제했습니다': 'backend/accounts_cli.py',
   '바뀐 판정을 이 검사에 반영하는 중입니다. 잠시 뒤 다시 시도하십시오.':
     'backend/api/v2/carried.py',

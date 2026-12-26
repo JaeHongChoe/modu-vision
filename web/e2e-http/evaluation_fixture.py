@@ -179,7 +179,7 @@ def upgrade_normal_roles(project_dir):
         designation.migrate(project)
         assert not designation.migrate(project)
     reread = ids["missed"]
-    imported(api, reread, labels=("OK", "NG"), per_label=6)
+    imported(api, reread, labels=("OK", "NG"), per_label=6, root="")
     folder, = Path(project_dir).glob(f"*-{reread}")
     project = _load_project_unfenced(folder)
     with store.transaction(project) as state:

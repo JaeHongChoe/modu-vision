@@ -368,7 +368,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         return dict(id=f"{kind}/{identifier}",kind=kind,**fields)
     def second(kind, identifier, first, value, revision, at=None, **fields):
         # With the check on every person's decision waits for a second person (review_claims.percent).
-        if not first or first == actor or not percent:
+        if not percent or not review_claims.may_confirm(first, actor):
             return
         key = review_claims.second_key(kind, identifier, revision, percent)
         if key is None:

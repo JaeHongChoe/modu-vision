@@ -614,8 +614,9 @@ def test_a_record_that_cannot_be_read_holds_the_sheet_by_name_and_everything_els
 @pytest.mark.parametrize("odd", [
     "line", [], {}, dict(config="line", wouldPass=True), dict(config={}, key="model", excluded=True),
     dict(config={}, key=["model"], bundle="b"), dict(config={}, key="[]", rejected=True),
+    dict(config={"percent": 100}, key={"model": "model"}, bundle="b"),
     dict(stream="held", bundle="b", group=None, excluded=False, wouldPass=False)],
-    ids=["text", "list", "empty", "config", "key-no-json", "key-no-text", "key-no-model", "no-key-or-config"])
+    ids=["text", "list", "empty", "config", "key-no-json", "key-no-text", "key-no-model", "key-object", "no-key-or-config"])
 def test_a_sample_assignment_nobody_can_interpret_is_not_a_missing_one(item, odd, truth):
     """``field_evidence.assigned`` answers both with an empty one. A reject with a damaged one would else be a caught
     defect, and a good one a good part, while the assignment may say that the model would have passed the photo, or that
@@ -809,3 +810,28 @@ def test_the_pixel_store_can_skip_a_photo_without_stopping_inspection(item, monk
         assert "one.png" in _inspect(item.api, item.pid, [("one.png", _image(10))])
         assert calls == [0]
     assert not evaluation_newness.stored(item.project)
+
+
+def test_restore_reopens_the_stored_sheet_with_the_same_digest_and_pixel_evidence(item, tmp_path):
+    from backend.api.routes_project import _load_project_unfenced
+
+    model = Path(item.project["models_dir"]) / "model"
+    model.mkdir(parents=True, exist_ok=True)
+    (model / "stub.bin").write_bytes(b"fixture")
+    ready(item)
+    made = item.create()
+    relative = Path(sheets.FOLDER) / f"{made['id']}.json"
+    digest = hashlib.sha256((store.v2_dir(item.project) / relative).read_bytes()).hexdigest()
+    pixels = evaluation_newness.stored(item.project)
+    assert pixels
+    project_dir = Path(item.project["project_dir"])
+    archive, target = tmp_path / "sheet.tar.gz", tmp_path / "restored"
+    team_restore.backup(project_dir.parents[1], archive)
+    team_restore.restore(target, archive)
+
+    restored = _load_project_unfenced(target / "projects" / project_dir.name)
+    state = store.read_state(restored)
+    sheet, rows, _ = sheets.load(restored, state, made["id"])
+    assert sheet.id == made["id"] and len(rows) == made["photos"]["total"]
+    assert hashlib.sha256((store.v2_dir(restored) / relative).read_bytes()).hexdigest() == digest
+    assert evaluation_newness.stored(restored) == pixels

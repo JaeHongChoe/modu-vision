@@ -301,9 +301,9 @@ def test_a_photo_received_before_the_criterion_was_fixed_is_not_a_later_one(item
     assert item.preview()["photos"]["total"] == 0
 
 
-@pytest.mark.parametrize("score,holds", [(.9985, True), (.99, False)])
+@pytest.mark.parametrize("score,holds", [(.9985, True), (.998, True), (.99799, False), (.99, False)])
 def test_an_earlier_miss_holds_while_the_threshold_in_force_still_passes_it(item, score, holds):
-    # The pass cut-off is .998 now. The first miss would pass again, the second one no longer.
+    # The pass cut-off is .998 now. A miss exactly on the cut-off still counts.
     item.capacity(**CAPACITY)
     item.add("NG", candidate=True, score=score, policy=dict(item.policy, reviewThreshold=.95))
     item.add("NG", count=97)

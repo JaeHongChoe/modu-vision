@@ -127,11 +127,13 @@ Stop-Service ModuCollector
 .\integrations\windows\uninstall.ps1
 ```
 
-제거 스크립트는 서비스 등록을 해제하며 프로그램, 설정, 사진과 로그는 보존합니다. 업그레이드할 때는 설정과 키를 접근 권한이 제한된 위치에 백업하고 새 배포본과 휠로 **새 설치 폴더**를 지정해 설치합니다. 기존 설정은 덮어쓰지 않습니다. 기존 경로의 소유자나 쓰기 권한이 허용 범위를 벗어나면 설치가 중단됩니다. 특히 공용 계정으로 운전했던 이전 버전은 기존 폴더를 분리해 보관하고 새로 설치하십시오. 설정값을 검토해 새 파일에 옮기고, 비밀이 노출됐을 가능성이 있으면 키와 암호를 교체합니다. 이전 사진과 스풀 요청은 새 운전 폴더에 복원하지 마십시오. 새 예시와 설정을 대조한 뒤 시작 전 점검, 서비스 시작과 재점검을 반복합니다. 완전히 철거할 때는 라인 키를 회수하고 보존 기간과 백업을 확인한 뒤 프로그램 폴더와 설정 폴더를 삭제합니다.
+제거 스크립트는 서비스 등록을 해제하며 프로그램, 설정, 사진과 로그는 보존합니다. 업그레이드할 때는 설정과 키를 접근 권한이 제한된 위치에 백업하고 새 배포본과 휠로 **새 설치 폴더**를 지정해 설치합니다. 이미 있는 `site.toml`, `camera.toml`, `key.env`, `camera.env`는 바꾸지 않고 그대로 두었다고 출력합니다. 설정을 예시로 되돌리려면 `install.ps1`에 `-ReplaceConfiguration`을 붙입니다. 이때 이전 파일은 같은 폴더에 `.before-`와 시각을 붙여 남기고 관리자만 읽을 수 있게 합니다. 여러 번 실행해도 앞서 남긴 파일을 덮어쓰지 않습니다. 키가 든 파일은 확인이 끝나면 지웁니다. 기존 경로의 소유자나 쓰기 권한이 허용 범위를 벗어나면 설치가 중단됩니다. 특히 공용 계정으로 운전했던 이전 버전은 기존 폴더를 분리해 보관하고 새로 설치하십시오. 설정값을 검토해 새 파일에 옮기고, 비밀이 노출됐을 가능성이 있으면 키와 암호를 교체합니다. 이전 사진과 스풀 요청은 새 운전 폴더에 복원하지 마십시오. 새 예시와 설정을 대조한 뒤 시작 전 점검, 서비스 시작과 재점검을 반복합니다. 완전히 철거할 때는 라인 키를 회수하고 보존 기간과 백업을 확인한 뒤 프로그램 폴더와 설정 폴더를 삭제합니다.
 
 ### Linux
 
 서비스 계정으로 로그인해 저장소 루트에서 실행합니다. 인터넷이 없는 현장에서는 `constraints-linux-py313.txt`에 적힌 휠 19개를 미리 받아 한 폴더에 두고 그 폴더를 `WHEELS`로 지정합니다. 설치 명령은 해시가 다른 휠을 설치하지 않습니다.
+
+이 명령 묶음은 처음 설치할 때 실행합니다. 다시 실행해도 이미 있는 `site.toml`, `camera.toml`, `key.env`는 내용을 바꾸지 않고 그대로 두었다고 출력합니다. 다른 계정이 읽을 수 있던 파일은 권한을 600으로 바꿉니다. 설정을 예시로 되돌리려면 `REPLACE_CONFIG=yes`를 지정해 실행합니다. 이때 이전 파일은 같은 폴더에 `.before-`와 시각을 붙여 남기며, 여러 번 실행해도 앞서 남긴 파일을 덮어쓰지 않습니다. 이전 `key.env`에는 라인 키가 들어 있으므로 확인이 끝나면 지웁니다. **운전 중인 라인 PC에서는 이 묶음을 실행하지 마십시오.** 프로그램 파일이 바뀝니다. 업그레이드는 [아래 순서](#linux-업그레이드)를 따르십시오.
 
 ```sh
 # 1) 설치
@@ -145,12 +147,58 @@ python3.13 -m venv "$dest/venv"
 cp -R integrations/gateway/. "$dest/gateway/"
 cp -R integrations/python/modu_line "$dest/gateway/"
 cp -R integrations/collector/. "$dest/collector/"
-install -m 600 integrations/gateway/example.toml "$cfg/site.toml"
-install -m 600 integrations/collector/example.toml "$cfg/camera.toml"
-install -m 600 /dev/null "$cfg/key.env"
+stamp=$(date +%Y%m%d-%H%M%S)
+for pair in site.toml:integrations/gateway/example.toml camera.toml:integrations/collector/example.toml key.env:/dev/null; do
+  file="$cfg/${pair%%:*}"
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    # 키가 든 파일을 다른 계정이 읽지 못하게 합니다. 옮긴 이전 파일도 같습니다.
+    [ ! -e "$file" ] || chmod 600 "$file"
+    if [ "${REPLACE_CONFIG:-no}" != yes ]; then
+      echo "기존 설정을 그대로 둡니다: $file"
+      continue
+    fi
+    old="$file.before-$stamp"
+    n=1
+    while [ -e "$old" ] || [ -L "$old" ]; do n=$((n + 1)); old="$file.before-$stamp-$n"; done
+    mv "$file" "$old"
+    echo "기존 설정을 옮겼습니다: $old"
+  fi
+  install -m 600 "${pair#*:}" "$file"
+done
 install -m 644 integrations/gateway/modu-line.service integrations/collector/modu-collector.service \
   "$HOME/.config/systemd/user/"
 ```
+
+### Linux 업그레이드
+
+생산을 멈추고 라인이 재검 쪽에 있는 상태에서 새 배포본의 저장소 루트로 이동해 진행합니다. 설정 폴더는 바꾸지 않습니다.
+
+```sh
+(
+set -e
+WHEELS="${WHEELS:?휠 폴더를 지정하십시오}"
+dest="$HOME/.local/share/modu-line"
+cfg="$HOME/.config/modu-line"
+systemctl --user stop modu-line.service modu-collector.service
+stamp=$(date +%Y%m%d-%H%M%S)
+while [ -e "$cfg.before-$stamp" ] || [ -e "$dest.before-$stamp" ]; do sleep 1; stamp=$(date +%Y%m%d-%H%M%S); done
+for file in "$cfg/key.env" "$cfg/camera.env"; do [ ! -e "$file" ] || chmod 600 "$file"; done
+cp -Rp "$cfg" "$cfg.before-$stamp"
+mv "$dest" "$dest.before-$stamp"
+mkdir -p "$dest/gateway" "$dest/collector"
+python3.13 -m venv "$dest/venv"
+"$dest/venv/bin/python" -m pip install --no-index --find-links "$WHEELS" --require-hashes \
+  -r integrations/gateway/constraints-linux-py313.txt
+cp -R integrations/gateway/. "$dest/gateway/"
+cp -R integrations/python/modu_line "$dest/gateway/"
+cp -R integrations/collector/. "$dest/collector/"
+install -m 644 integrations/gateway/modu-line.service integrations/collector/modu-collector.service \
+  "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+)
+```
+
+오류로 멈추면 서비스를 시작하지 말고 원인을 확인하거나 아래 방법으로 되돌립니다. 새 예시 파일과 기존 설정을 대조하고 [점검 명령](#5-점검-명령)에 `fail`이 없을 때 두 서비스를 시작합니다. 시작한 뒤 점검 명령을 한 번 더 실행합니다. 되돌리려면 서비스를 멈추고 새 `modu-line` 프로그램 폴더를 다른 이름으로 옮긴 뒤 `.before-`가 붙은 프로그램 폴더와 설정 폴더의 이름을 원래대로 바꾸고, 이전 배포본의 서비스 파일을 다시 복사해 `systemctl --user daemon-reload`를 실행합니다. 설정 사본에는 라인 키가 들어 있으므로 확인이 끝나면 지웁니다.
 
 ### 모의 장치로 먼저 확인하기
 
@@ -204,6 +252,8 @@ systemctl --user enable --now modu-collector.service modu-line.service
 systemctl --user status modu-collector.service modu-line.service
 ```
 
+두 서비스는 설정 파일을 시작할 때 한 번만 읽습니다. `site.toml`, `camera.toml`, `key.env`나 `camera.env`를 고친 뒤에는 라인을 멈추고 두 서비스를 다시 시작하십시오.
+
 두 서비스는 비정상 종료되면 2초 뒤 다시 시작합니다. 로그는 `journalctl --user -u modu-line.service`와 `journalctl --user -u modu-collector.service`로 봅니다. 서비스 계정이 로그인하지 않아도 부팅 때 시작하려면 관리자가 서비스 계정 이름을 붙여 `loginctl enable-linger`를 실행합니다.
 
 ## 3. 카메라 수집기 설정
@@ -224,12 +274,14 @@ systemctl --user status modu-collector.service modu-line.service
 | `camera.pixel_format` | `Mono8`, `Mono10`, `Mono12`, `Mono16`, `BayerRG8`·`GR8`·`GB8`·`BG8`(10, 12, 16비트 포함), `RGB8`, `BGR8` | 카메라 값 |
 | `camera.url`, `camera.user` | RTSP 주소와 계정. 암호는 `camera.env`의 `MODU_CAMERA_PASSWORD` | RTSP 필수 |
 | `camera.host`, `camera.port` | ONVIF 장치 주소. 장치가 다른 주소로 이동하라고 답하면 따르지 않고 연결 실패로 처리합니다 | ONVIF 필수, 포트 80 |
-| `camera.device`, `camera.width`, `camera.height`, `camera.input_format` | UVC 장치 | `/dev/video0` |
+| `camera.device`, `camera.width`, `camera.height`, `camera.input_format` | UVC 장치 | Linux `/dev/video0`. Windows는 `camera.device` 필수 |
 | `camera.ffmpeg` | ffmpeg 실행 파일(RTSP·ONVIF·UVC) | `ffmpeg` |
 | `camera.settle_s` | 자유 촬영: 부품 등록 뒤 이 시간(초)이 지나 찍힌 사진부터 사용 | 없음. 자유 촬영이면 필수(0보다 큰 값) |
 | `camera.stall_s` | 더 쓰지 않습니다. 이전 설정 파일에 남아 있어도 됩니다 | 없음 |
 | `camera.retrigger_s` | 소프트웨어 트리거: 사진이 없으면 이 간격으로 다시 실행 | 0.5 |
-| `camera.lost_s`, `camera.first_frame_s` | 사진이 이 시간 동안 없으면 카메라를 다시 엶(처음 연결은 `first_frame_s`) | 2, 8 |
+| `camera.lost_s`, `camera.first_frame_s` | 자유 촬영과 소프트웨어 트리거: 사진이 이 시간 동안 없으면 카메라를 다시 엶(처음 연결은 `first_frame_s`). 하드웨어 트리거는 사진이 없는 것만으로 카메라를 다시 열지 않음 | 2, 8 |
+
+이름이 `_s`로 끝나는 값은 0~10초입니다.
 
 부품과 사진은 다음 규칙으로 묶습니다.
 
@@ -288,7 +340,7 @@ H.264 영상은 ffmpeg에 들어 있는 FFmpeg 자체 디코더(LGPL)가 풉니�
 | 키 | 의미 | 기본값 |
 | --- | --- | --- |
 | `mode` | `modbus-server`, `modbus-client`, `opcua-server`, `melsec-3e`, `melsec-3e-ascii`, `xgt-fenet`, `ethernet-ip`, `ethernet-ip-io` | 필수 |
-| `host`, `port` | 게이트웨이가 서버인 방식(`modbus-server`, `opcua-server`, `ethernet-ip-io`)은 열어 둘 로컬 주소와 포트, 나머지는 PLC 주소와 포트 | 필수 |
+| `host`, `port` | 게이트웨이가 서버인 방식(`modbus-server`, `opcua-server`, `ethernet-ip-io`)은 열어 둘 로컬 주소와 포트, 나머지는 PLC 주소와 포트. `port`에는 방식별 기본값이 없으므로 반드시 적음 | 필수 |
 | `io_port` | `ethernet-ip-io`의 UDP 포트 | 2222 |
 | `inference_url` | `https://SERVER_NAME/api/v2/projects/PROJECT/models/MODEL/infer`(서버 이름, 프로젝트 번호, 모델). 서버 이름보다 IP 주소가 안전합니다. 이름을 찾는 시간에는 제한이 없고, 이름의 첫 주소가 응답하지 않으면 요청마다 시간의 절반을 잃습니다. IP 주소를 쓰려면 서버 인증서에 그 주소가 있어야 합니다 | 필수 |
 | `certificate` | 검사 서버 인증서를 발급한 CA의 PEM 파일. 비우면 운영 체제 신뢰 저장소 | 없음 |
@@ -377,6 +429,8 @@ cfg="$HOME/.config/modu-line"
 게이트웨이나 수집기가 실행 중이면 그 상태 파일을 읽고 PLC와 카메라에 새로 연결하지 않습니다(MELSEC 포트와 GigE 카메라는 한 연결만 받는 경우가 많습니다). 실행 중이 아니면 PLC의 명령 워드를 직접 읽고 카메라를 직접 찾습니다.
 
 라인 키 확인은 사진 없이 빈 요청을 보냅니다. 서버는 키를 먼저 확인하므로, 키가 맞으면 빈 요청이라는 이유로 거절하고(HTTP 422) 기록을 남기지 않습니다. 이 요청은 라인 키 사용 횟수에 한 번 들어갑니다.
+
+각 줄은 `pass`, `warn`, `fail`, `skip` 가운데 하나입니다. `warn`은 종료 코드를 바꾸지 않으므로 직접 읽고 판단합니다. `skip`은 확인하지 않았다는 뜻이며 통과가 아닙니다. 기본 항목은 `config`부터 `camera`까지 여덟 개이고, `part-code`, `mqtt`, `mqtt-tls`는 그 기능을 쓸 때, `services`는 Windows에서 나옵니다. `--camera`를 빼면 `camera`가 `skip`이고, 수집기 대신 `image`를 쓰면 `spool`과 `camera`가 `skip`입니다.
 
 | 항목 | 통과 조건 |
 | --- | --- |
@@ -876,7 +930,7 @@ PLC가 읽은 결과와 응답 시간, 장애 시험을 기록하려면 [라인 
 
 | 시간 | 확인 |
 | --- | --- |
-| 0:00~0:30 | 설치와 점검 명령 여덟 항목 |
+| 0:00~0:30 | 설치와 점검 명령의 모든 항목 |
 | 0:30~1:15 | PLC 주소표와 래더의 대기 확인, 준비, 결과 확인, 재검 분기, 하트비트 정체 때 재검 |
 | 1:15~2:00 | 카메라 설정 반영, 하드웨어 트리거 한 번에 사진 한 장, 합격 부품이 재검(`capture_unproven`)으로 나오는지 |
 | 2:00~2:45 | 알려진 부품 20개를 흘려 PLC 결과와 결정 기록 대조 |

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { InspectionPage } from '../src/api/generated';
 import type { InspectionRun } from '../src/api/inspection';
+import { thresholdPercent } from '../src/domain/thresholdText';
 import { partImage, writeInspectionPhotos } from './images';
 import { api, call, fixture, trainFast, until, upload } from './site-helpers';
 
@@ -122,6 +123,7 @@ test('첫 모델의 결과에서 바로 시작한 폴더 검사는 비운영 검
   mkdirSync(folder, { recursive: true });
   writeInspectionPhotos(folder, 8, false);
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
   const runId = new URL(page.url()).pathname.split('/').pop()!;
@@ -258,6 +260,12 @@ test('알릴 한계가 하나도 없을 때만 저장된 판정 기준을 한 �
   await capture(page, '3-untested');
 
   // 알릴 한계가 하나도 없을 때만 접는다. 시험 불량과 자동 합격 허용은 응답에서 바꾼다.
+  const { preview: saved } = await api<{
+    preview: { currentThreshold: number; sweep: { threshold: number }[] };
+  }>(`/projects/${calm}/models/${MODEL}/evaluation-charts`);
+  const at = saved.sweep.findIndex((p) => p.threshold === saved.currentThreshold);
+  expect(at).toBeGreaterThanOrEqual(0);
+  const stricter = saved.sweep[at + 1]!.threshold;
   const charts = `**/api/v2/projects/${calm}/models/*/evaluation-charts*`;
   type Counts = { missed: number; defects: number };
   type Preview = {
@@ -282,7 +290,7 @@ test('알릴 한계가 하나도 없을 때만 저장된 판정 기준을 한 �
     await page.setViewportSize({ width, height });
     await page.goto(`/p/${calm}/result`);
     await expect(fold.locator('summary')).toHaveText(
-      '저장된 판정 기준 60% · 이 기준에서 놓친 불량 0장 (검증 불량 8장 중)',
+      '저장된 판정 기준 74.01% · 이 기준에서 놓친 불량 0장 (검증 불량 8장 중)',
     );
     await expect(card).toBeHidden();
     await expect(strip).toContainText(/0\s*\/\s*8장/);
@@ -319,11 +327,11 @@ test('알릴 한계가 하나도 없을 때만 저장된 판정 기준을 한 �
   await fold.locator('summary').click();
   await card.getByRole('slider', { name: '판정 기준' }).press('ArrowRight');
   // 움직이기만 한 기준은 제목에 쓰지 않는다
-  await expect(fold.locator('summary')).toContainText('저장된 판정 기준 60%');
+  await expect(fold.locator('summary')).toContainText('저장된 판정 기준 74.01%');
   await card.getByRole('button', { name: '판정 기준 저장…' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
-  await expect(card).toContainText('저장된 판정 기준 61%');
+  await expect(card).toContainText(`저장된 판정 기준 ${thresholdPercent(stricter)}`);
   await expect(card).toBeVisible();
   await expect(fold).toHaveCount(0);
   await page.reload();
@@ -500,8 +508,8 @@ test('묻는 사이 다른 사람이 이름표를 맞바꾸면 답을 저장하�
     '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다.',
   );
   await expect(question.getByRole('button')).toHaveText([
-    '원형 · 8장',
     '원형 부품 · 6장',
+    '원형 · 8장',
     '종류만 분류',
   ]);
   await expect(next).toHaveCount(0);

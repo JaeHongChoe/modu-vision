@@ -565,10 +565,10 @@ def test_retention_holds_destination(local, monkeypatch):
     app = api.app.core
     original = inspection_retention.sweep
 
-    def paused(fd, cutoff):
+    def paused(*args, **kwargs):
         entered.set()
         assert resume.wait(30)
-        return original(fd, cutoff)
+        return original(*args, **kwargs)
 
     monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "1")
     monkeypatch.setattr(inspection_retention, "sweep", paused)

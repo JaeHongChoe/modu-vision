@@ -207,3 +207,27 @@ def test_comparison_counts_a_carried_miss_equally_from_saved_and_fresh_answers(s
     assert [kept[k] for k in counts] == [now[k] for k in counts] == [50, 1, 0, 0, 0, 1]
     for score in (kept, now):
         assert [call["photoId"] for call in score["photos"] if call["missed"]] == [pid]
+
+
+@pytest.mark.parametrize("first", [" ", "member ", 7, "admin"])
+def test_second_check_is_offered_only_when_the_answer_counts(team, first):
+    from backend.api.v2 import review_claims
+    from backend.tests.test_api_v2 import imported
+    from backend.tests.test_crosscheck_verdict import goodbad
+    from backend.tests.test_label_requests import as_user, give_role
+
+    app, api = team
+    as_user(api, "admin")
+    pid, base, project = goodbad(app.state.core, api, "둘째")
+    imported(api, pid, per_label=2)
+    give_role(app, api, base, "labeller")
+    with store.transaction(project) as state:
+        state["secondCheckPercent"] = 100
+        for photo in state["photos"].values():
+            photo["reviewedBy"] = first
+    as_user(api, "member")
+    rows = api.get(base + "/review").raise_for_status().json()["items"]
+    answer = dict(who="member", action="agree", verdict="NG", decision="NG")
+    counts = review_claims.consents(answer, first)
+    assert counts == (first == "admin")
+    assert sum(row["kind"] == "second" for row in rows) == (4 if counts else 0)
