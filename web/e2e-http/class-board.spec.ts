@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { api, backend, detectionImage, token, upload } from './site-helpers';
@@ -810,10 +810,17 @@ for (const viewport of SIZES)
 
     test('사진이 없는 첫 화면은 서버의 폴더에서도 가져올 수 있다고 말한다', async ({ page }) => {
       const id = await project('서버의 폴더', ['긁힘', '양품'], 0);
-      const folder = join(process.env.MV_E2E_INSPECT_IN!, '긁힘');
-      mkdirSync(folder);
+      const root = join(process.env.MV_E2E_INSPECT_IN!, '..', '..', 'folders-e2e');
+      mkdirSync(root, { recursive: true });
+      const name = `분류 사진 ${viewport.width}`;
+      const input = mkdtempSync(join(root, 'board-'));
+      let registered: string | undefined;
       try {
+        const folder = join(input, '긁힘');
+        mkdirSync(folder);
         writeFileSync(join(folder, title(0)), detectionImage(0, true).buffer);
+        const added = await api<{ id: string }>('/server/inspection-folders', { name, input });
+        registered = added.id;
         await page.goto(`/p/${id}/data`);
         await expect(page.locator('#dropzone')).toContainText(
           '사진이 서버에 등록된 폴더에 있으면 올리지 않고 그 폴더를 고를 수 있습니다.',
@@ -821,7 +828,7 @@ for (const viewport of SIZES)
         await shot(page, 'l-empty');
         await page.getByRole('button', { name: '이름표가 있는 폴더 가져오기' }).click();
         const drawer = page.getByRole('dialog');
-        await drawer.getByLabel('서버에 등록된 폴더').selectOption('라인 1 입고');
+        await drawer.getByLabel('서버에 등록된 폴더').selectOption(name);
         await shot(page, 'l-server-folder');
         await drawer.getByRole('button', { name: /미리보기/ }).click();
         await drawer
@@ -832,7 +839,12 @@ for (const viewport of SIZES)
           .poll(async () => (await rows(id)).map((p) => p.pendingLabel))
           .toEqual(['긁힘']);
       } finally {
-        rmSync(folder, { recursive: true, force: true });
+        try {
+          if (registered)
+            await api(`/server/inspection-folders/${registered}`, undefined, 'DELETE');
+        } finally {
+          rmSync(input, { recursive: true, force: true });
+        }
       }
     });
   });

@@ -75,6 +75,7 @@ TITLES = dict(
     delete_project="프로젝트 삭제",
     import_photos="사진 가져오기",
     import_labels="이름표 파일 미리보기",
+    label_import_folders="등록 폴더의 종류별 하위 폴더 확인",
     import_labels_folder="등록 폴더에서 이름표 미리보기 및 가져오기",
     export_labels="프로젝트 이름표 내려받기",
     delete_model="모델 파일 삭제",
