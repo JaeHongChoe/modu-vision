@@ -357,6 +357,9 @@ for (const viewport of [
       }
       await expect(stage(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
       await look(page);
+      await expect
+        .poll(async () => Number(await page.locator('.zs').getAttribute('data-share-seen')))
+        .toBeGreaterThan(0);
       await page.keyboard.press('Shift+N');
       await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
       await question(page).getByRole('button', { name: '사진 전체 보기' }).click();
@@ -550,6 +553,9 @@ for (const viewport of [
       // 불량 없음으로 확인한 사진에 칠한 것을 되돌리면 불량 없음 확인이 남는다.
       await page.keyboard.press('[');
       await at(page, 2, 3);
+      // 이어진 100%에서 벗어나 원래 획을 그릴 자리가 두 창 크기 모두에서 보이게 한다.
+      await page.keyboard.press('0');
+      await expect(percent(page)).toHaveText(shown);
       await drag(page, [0.3, 0.3], [0.5, 0.3]);
       await page.keyboard.press('Control+s');
       await expect.poll(savedArea(id, 2)).toEqual({ reviewed: true, areas: ['긁힘'] });

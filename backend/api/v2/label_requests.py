@@ -499,7 +499,9 @@ def ask_label_confirmation(project_id: str, request: Request, body: LabelRequest
                           evaluatedLabel=(missed or {}).get("truth"),
                           requestedBy=user, requestedAt=now(), state="open")
             created.append(view(record, photo, user, False))
-            requests[record["id"]] = dict(record, originalRecord={k: photo[k] for k in ORIGINAL if k in photo})
+            original = {k: photo[k] for k in ORIGINAL if k in photo}
+            original["renames"] = len(state.get("labelRenames") or ())
+            requests[record["id"]] = dict(record, originalRecord=original)
     return {"items": created}
 
 
@@ -651,9 +653,9 @@ def queue_items(requests, photo, actor):
 
 
 def _put_back(project, state, photo, original):
+    original = missed_evidence.renamed(state, original)
     if _same_label(photo, original) or photo.get("sha256") != original.get("sha256"):
         return
-    original = missed_evidence.renamed(state, original)
     for key in MARKS:
         photo.pop(key, None)
     photo.update({key: original[key] for key in MARKS if key in original}, revision=photo.get("revision", 0) + 1)
@@ -676,10 +678,12 @@ def decide(request, project, state, item, action, note, user):
     note = note.strip()
     kind = record["proposal"]["kind"]
     pid = record["photoId"]
+    if kind == "revise":
+        original = missed_evidence.renamed(state, saved_original(project, identifier))
     if action == "disagree":
         if len(note) < MIN_REASON:
             raise ApiV2Error(422, "correction_reason_required", "원래 이름표를 유지하는 사유를 두 글자 이상 적으십시오.")
-        if kind == "revise" and not _same_label(photo, saved_original(project, identifier)):
+        if kind == "revise" and not _same_label(photo, original):
             raise ApiV2Error(409, "label_request_changed",
                              "요청한 뒤 표시가 바뀌었습니다. 고친 표시를 확정하거나 원래 표시로 되돌린 뒤 유지하십시오.")
         close(record, "kept", user, note)
@@ -689,8 +693,7 @@ def decide(request, project, state, item, action, note, user):
     routes._refuse_while_busy(request, project, "이름표를 바꿀", photo_edit=True)
     previous = record["original"]
     if kind == "revise":
-        if not photo.get("reviewed") or photo.get("reviewedBy") != user or _same_label(
-                photo, saved_original(project, identifier)):
+        if not photo.get("reviewed") or photo.get("reviewedBy") != user or _same_label(photo, original):
             raise ApiV2Error(409, "label_request_unchanged",
                              "사진을 열어 표시를 고쳐 저장한 뒤 확정하십시오. 고칠 것이 없으면 원래 이름표 유지를 선택하십시오.")
     elif kind == "no_defect":

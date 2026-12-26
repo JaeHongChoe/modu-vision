@@ -65,8 +65,15 @@ export function useSeenAtFull({ photoId, ready }: { photoId: string | undefined;
       const now = read();
       return Boolean(now?.enlarged && (now.scaleBrowserPixels ?? 0) >= 1);
     },
-    toFull: () => stage.current?.goTo(1),
-    toFit: () => stage.current?.fit(),
+    // 빠르게 줄였다가 같은 배율로 돌아오면 확대 화면이 같은 값을 다시 알리지 않는다.
+    // 단추로 바꾼 직후에도 화면의 실제 배율과 원본을 본 면적을 읽는다.
+    toFull: () => {
+      if (stage.current?.goTo(1)) note();
+    },
+    toFit: () => {
+      stage.current?.fit();
+      note();
+    },
   };
 }
 
