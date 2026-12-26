@@ -4,8 +4,7 @@ The interpreter running this script is the one under test (the venv made from th
 wheels). It checks that only the locked distributions are installed, imports what the gateway
 and the collector load, converts a Bayer frame, finds the fake GigE camera when the GenICam
 tools are given, and runs five parts on every PLC protocol through the real gateway process,
-auditing each reject against the model's verdict on that part's own frame. A pass of the model must reach
-the PLC as a recheck: this release passes no part.
+auditing each pass and reject against the model's verdict on that part's own frame.
 
     python install_smoke.py <lock file> <work folder>
 """
@@ -80,7 +79,7 @@ async def parts(mode, folder):
             await line.ladder.cycle(seq)
         outputs = [entry["output"] for entry in line.ladder.outputs]
         wrong = audit(line.ladder.outputs, line.stub, line.camera)
-    expected = ["reject" if seq % 3 == 0 else "recheck" for seq in range(1, 6)]
+    expected = ["reject" if seq % 3 == 0 else "pass" for seq in range(1, 6)]
     assert not wrong and outputs == expected, (mode, outputs, wrong)
     print(f"{mode}: {outputs} audit clean")
 

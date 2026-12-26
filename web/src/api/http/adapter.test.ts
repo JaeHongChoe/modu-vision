@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../types';
 import { createFakeApi } from '../fake';
-import { isHeld } from '../../screens/result/PassEvidence';
 import { createHttpApi } from './index';
 import type { ServerJob, ServerPhotoPage, ServerProject } from './serverTypes';
 
@@ -850,16 +849,6 @@ describe('사이트 기능', () => {
       for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
   });
 });
-
-it.each(['unknown', 'held'] as const)(
-  '평가가 없는 운영 모델의 자동 합격 상태(%s)를 근거와 따로 읽는다',
-  async (automaticPassState) => {
-    const s = fakeServer(() => project({ latestModelId: 'j1', automaticPassState }));
-    const read = await createHttpApi({ fetch: s.fetchImpl }).getProject('p1');
-    expect(read.passState).toBe(automaticPassState);
-    expect(isHeld(read)).toBe(automaticPassState === 'held');
-  },
-);
 
 it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
   const shown = '"release-first"';

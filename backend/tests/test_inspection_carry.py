@@ -1,6 +1,5 @@
 import copy
 import pytest
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server
 from backend.api.v2.inspection_evidence import inherit
 
@@ -189,7 +188,6 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     assert row["decision"] == "NG" and row["decisionSourceRun"] == first.split("/")[-1]
     assert row["regionDecisions"][0]["sourceRun"] == row["decisionSourceRun"]
     assert row["decisionSourcePhotoId"] == row["regionDecisions"][0]["sourcePhotoId"] == 1
-    look(api, second, 1)
     api.post(second + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     assert api.get(second + "/photos").json()["items"][0]["decisionSourceRun"] is None
     assert api.get(second + "/photos").json()["items"][0]["decisionSourcePhotoId"] is None
@@ -214,7 +212,6 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     assert (blocked["자동 판정"], blocked["당시 판정"], blocked["수정 판정"]) == ("재검", "합격", "")
     assert blocked["현재 판정"] == "재검" and blocked["재검토 사유"] == row["reasonMessage"]
     assert "판정이 서로 달라" in blocked["재검토 사유"]
-    look(api, third, 1)
     api.post(third + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     reviewed = export()
     # The first inspection still says reject of the same picture, so the pass given here is no pass now.
@@ -374,7 +371,6 @@ def test_held_model_carries_identical_decision_without_new_evidence(server, monk
     first, status, rows = inspect("held", photos)
     assert status["automaticPassHeld"] and status["heldGoodReviewCount"] == 2
     assert all(r["verdict"] == "REVIEW" and r["reason"] == "pass_candidate_held" for r in rows.values())
-    look(api, first, rows["y.png"]["id"])
     for name, decision in (("x.png", "NG"), ("y.png", "OK")):
         api.post(first + f"/photos/{rows[name]['id']}/decision", json=dict(decision=decision)).raise_for_status()
     decided = {r["name"]: r for r in api.get(first + "/photos").json()["items"]}
@@ -458,7 +454,6 @@ def test_audit_sample_is_reviewed_again_and_recorded_separately(server, monkeypa
     # Rule 4: the earlier decision exists, but the sample is looked at again by a person.
     assert row["fieldAssignment"]["stream"] == "audit"
     assert row["decision"] is None and row["decisionSourceRun"] is None and row["verdict"] == "REVIEW"
-    look(api, second, row["id"])
     api.post(second + f"/photos/{row['id']}/decision", json=dict(decision="OK")).raise_for_status()
     records = ledger_rows()
     first_id, second_id = first.rsplit("/", 1)[1], second.rsplit("/", 1)[1]
@@ -549,7 +544,6 @@ def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, mo
         path = run + f"/photos/{row['id']}/decision"
         decision = dict(decision=verdict, revision=row["decisionRevision"], policyRevision=status["policyRevision"])
         assert api.post(path, json=decision).json()["code"] == "already_decided"
-        look(api, run, row["id"])
         before = api.get(run).json()
         barrier = Barrier(2)
         def overturn():
@@ -611,12 +605,10 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     # Two parts. "stands": one person decided it, nobody disagrees. "disputed": two people disagree.
     stands, disputed = ("stands.png", png(20)), ("disputed.png", png(120))
     first, _, row = inspect("a", *stands)
-    look(api, first, 1)
     api.post(first + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     first, _, row = inspect("a", *disputed)
     api.post(first + "/photos/1/decision", json=dict(decision="NG")).raise_for_status()
     second, _, row = inspect("a", *disputed)
-    look(api, second, 1)
     api.post(second + "/photos/1/decision", json=dict(decision="OK")).raise_for_status()
     predicted.update(verdict="OK", boxes=[])
 

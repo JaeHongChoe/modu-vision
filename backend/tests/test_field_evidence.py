@@ -2,21 +2,9 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-import pytest
-
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
-from backend.api.v2 import field_tally
 from backend.api.v2.history_entries import timed
-
-
-@pytest.fixture
-def field_dir(tmp_path):
-    from backend.api.v2 import store
-
-    directory = store.v2_dir({"project_dir": tmp_path})
-    directory.mkdir()
-    return directory
 
 
 def config(model="m", n=12, **extra):
@@ -93,15 +81,16 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
     assert assignment["stream"] == "held" and not assignment["automaticPass"]
 
 
-def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopening(tmp_path, field_dir, monkeypatch):
+def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopening(tmp_path, monkeypatch):
     from backend.api.v2 import designation, field_evidence, report_tables, routing_forecast, store
 
+    monkeypatch.setattr(store, "v2_dir", lambda *_: tmp_path)
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"task": "detection", "project_dir": str(tmp_path)}
     facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
                  reason="miss_bound_exceeded")
     state = {"archivedInspections": {"run": {"at": "old"}}}
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         cfg = config()
         inspect(db, cfg, "a")
         newer = inspect(db, cfg, "b", score=.9)
@@ -127,11 +116,14 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
     assert not read()["fieldEvidence"].get("deletedReview")
 
 
-def test_deleted_audit_obeys_original_deadline_even_after_a_threshold_change(tmp_path, field_dir, monkeypatch):
+def test_deleted_audit_obeys_original_deadline_even_after_a_threshold_change(tmp_path, monkeypatch):
+    from backend.api.v2 import store
+
+    monkeypatch.setattr(store, "v2_dir", lambda *_: tmp_path)
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"project_dir": str(tmp_path)}
     state = {"archivedInspections": {"run": {"deletedAt": "old"}}}
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         cfg = opened(db)
         active = inspect(db, cfg, "run-1", passed=True)
         assert active["fieldAssignment"]["stream"] == "audit"
@@ -447,20 +439,21 @@ def test_good_only_modes_and_unsampled_miss(tmp_path):
         assert not notices[-1]["goodOnlyFirstMiss"]
 
 
-def test_reviewer_revision_race(tmp_path, field_dir, monkeypatch):
+def test_reviewer_revision_race(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from backend.api.v2 import line_inference as line
     from backend.api.v2.errors import ApiV2Error
     cfg = config()
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         row = inspect(db, cfg, "a")
         row.update(source="api", verdict="재검")
         ledger.save(db, row)
     monkeypatch.setattr(line.routes, "_project", lambda request: {"project_dir": tmp_path})
+    monkeypatch.setattr(line.store, "v2_dir", lambda project: tmp_path)
     monkeypatch.setattr(line.store, "metadata", lambda project: ({}, {}))
     barrier = Barrier(2)
     def decide(user):
-        req = SimpleNamespace(state=SimpleNamespace(team_actor=dict(id=user, username=user, administrator=True)))
+        req = SimpleNamespace(state=SimpleNamespace(team_actor={"username":user}))
         barrier.wait()
         try:
             line.confirm_line("p", "a", line.LineConfirmation(revision=0, verdict="NG"), req)
@@ -469,7 +462,7 @@ def test_reviewer_revision_race(tmp_path, field_dir, monkeypatch):
             return exc.status
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(decide, ["a","b"])) == [200,409]
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         assert evidence.read(db, cfg["key"])["caught"] == 1
 
 
@@ -578,8 +571,10 @@ def test_older_anomaly_cutoff_accepts_prospective_evidence():
     assert not evidence.permission(cfg, dict(evidence.empty(), caught=97))["reviewAllNormal"]
 
 
-def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, field_dir, monkeypatch):
-    from backend.api.v2 import localization_gate
+def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, monkeypatch):
+    from backend.api.v2 import localization_gate, store
+
+    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
     from backend.engine.training_recipes import YOLOX_TINY_SHA256
     import json
     project = {"project_dir": str(tmp_path), "models_dir":str(tmp_path)}
@@ -593,13 +588,13 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, fi
     assert initial["reviewAllNormal"] and initial["independentDefects"] == 0
     cfg = initial["fieldConfig"]
     assert cfg["dense"]
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         for i in range(59):
             confirm(db, inspect(db, evidence.configuration("m", dict(
                 threshold=.6, missRateUpper95=None, independentDefects=0,
                 independentMisses=0, reason="miss_bound_exceeded"), {}), f"{i:03}", group=f"group-{i}"), "NG")
     assert localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         seed_catches(db, cfg, 97)
     assert not localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
     assert localization_gate.policy(project, "m", {"review_threshold": .8}, good)["reviewAllNormal"]
@@ -639,36 +634,37 @@ def test_sequential_bound_and_pending_sample_timeout(tmp_path, monkeypatch):
         assert not evidence.permission(cfg, evidence.read(db, cfg["key"]))["reviewAllNormal"]
         assert evidence.read(db, cfg["key"]) == evidence.summarize(evidence.assignments(db, cfg["key"]))
 
-def test_tighter_target_refreshes_stored_policy_and_preserves_passes(tmp_path, field_dir):
-    project = {"project_dir": tmp_path}
+def test_tighter_target_refreshes_stored_policy_and_preserves_passes(tmp_path, monkeypatch):
+    from backend.api.v2 import store
+    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
     cfg = config(n=0)
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         seed_catches(db, cfg, 97)
         row = inspect(db, dict(cfg, percent=0), "old", passed=True)
         assert row["fieldAssignment"]["automaticPass"]
-    assert evidence.change_target(project, {"missRateTarget": .02}) == ["old"]
-    with ledger.connection(field_dir) as db:
+    assert evidence.change_target({}, {"missRateTarget": .02}) == ["old"]
+    with ledger.connection(tmp_path) as db:
         recorded = json.loads(db.execute("select gate from mes.field_policy").fetchone()[0])
         tightened = evidence.current_controls(cfg, {"missRateTarget": .02})
         assert recorded == evidence.permission(tightened, evidence.summarize(evidence.assignments(db, cfg["key"])))
         assert inspect(db, tightened, "remaining", passed=True)["fieldAssignment"]["suspended"]
 
 
-def test_retraining_excludes_aliases_of_reused_evidence(tmp_path, field_dir, monkeypatch):
-    from backend.api.v2 import model_manifests
-    project = {"project_dir": tmp_path}
+def test_retraining_excludes_aliases_of_reused_evidence(tmp_path, monkeypatch):
+    from backend.api.v2 import model_manifests, store
+    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
     cfg = config(n=0)
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         confirm(db, inspect(db, cfg, "1", digest="a"*64, group="part-one"), "NG")
         confirm(db, inspect(db, cfg, "2", digest="b"*64, group="part-one"), "NG")
     photos = {"train": {"sha256": "a"*64}}
-    prior = evidence.prior_field_inputs(project, photos.values())
+    prior = evidence.prior_field_inputs({}, photos.values())
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: dict(photos=photos, priorFieldEvidence=prior))
-    hashes, groups, known = evidence.excluded_inputs(project, "retrained")
+    hashes, groups, known = evidence.excluded_inputs({}, "retrained")
     assert known and hashes == {"a"*64, "b"*64} and groups == {"part-one"}
     assert prior[0]["key"] == cfg["key"]
     photos["calibration"] = {}
-    assert not evidence.excluded_inputs(project, "retrained")[2]
+    assert not evidence.excluded_inputs({}, "retrained")[2]
 
 
 def test_line_request_keys_do_not_define_parts(tmp_path):
@@ -768,12 +764,14 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         assert evidence.permission(cfg, evidence.read(db, cfg["key"]))["verified"]
 
 
-def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, field_dir, monkeypatch):
+def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, monkeypatch):
     import pytest
+    from backend.api.v2 import store
     from backend.api.v2.errors import ApiV2Error
 
+    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
     project = {"project_dir": tmp_path}
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         cfg = opened(db)
         item = inspect(db, cfg, "original", passed=True)
         confirm(db, item, "NG")
@@ -784,11 +782,11 @@ def test_reapproval_cannot_override_legacy_miss_or_overdue_sample(tmp_path, fiel
         evidence.check_release(project, "m", {})
     assert error.value.status == 409 and error.value.code == "limitation_changed"
     evidence.check_release(project, "replacement", {})
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         assert evidence.stop_notice(db, "m", .05, "confirmed_pass_miss")["rowId"] == item["rowId"]
         confirm(db, item, "OK")
     evidence.check_release(project, "m", {})
-    with ledger.connection(field_dir) as db:
+    with ledger.connection(tmp_path) as db:
         confirm(db, item, None)
     monkeypatch.setattr(evidence.time, "time", lambda: item["fieldAssignment"]["auditDeadline"] + 1)
     with pytest.raises(ApiV2Error, match="기한"):
@@ -872,17 +870,13 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         assert evidence.read(db, cfg["key"])["approximateUnits"]
         confirm(db, other, "NG")
         assert not recounts and evidence.read(db, cfg["key"])["missed"] == 1   # nor does a decision (R117)
-        # The first photo that ties this bundle to the full one changes the count, whoever answers it (``add`` compares it with
-        # the count of all records). The later photos of the bundle tie nothing new.
-        tie = add(26, "000f", rejected=True)["fieldAssignment"]
-        assert (tie["bundle"], tie["linkedBundles"]) == (other["fieldAssignment"]["bundle"], [first["fieldAssignment"]["bundle"]])
-        assert add(27, "000f", rejected=True)["fieldAssignment"]["bundle"] == tie["bundle"]
-        add(28, "000f")
+        add(26, "000f", rejected=True)
+        add(27, "000f")
         confirm(db, other, None)
-        add(29, "000f")
+        add(28, "000f")
         assert not recounts
         cfg["reentryAt"] = other["fieldAssignment"]["assignedAt"]
-        add(30, "000f", rejected=True)
+        add(29, "000f", rejected=True)
         assert recounts   # what is kept was counted for another date
 
 
@@ -957,138 +951,3 @@ def test_new_folder_does_not_scan_unreviewed_photos_in_the_previous_one(tmp_path
         # Allow several thousand extra VM steps for a different B-tree depth or
         # SQLite release. Even one full-table JSON scan is well beyond this.
         assert instructions() <= baseline + 20
-
-
-def _reject(db, cfg, ident, *, group=None, digest=None):
-    """A photo the model rejects by its own rule while automatic pass is held."""
-    assignment = evidence.assign(db, cfg, digest or ident, group, "run", None, False, False, rejected=True)
-    assert assignment["stream"] == evidence.REJECTED_STREAM
-    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
-    item = dict(decisionId=ident, time=ident, modelId="m", reasons=[], verdict="불합격", photoHash=digest or ident,
-                overrideHistory=[], fieldAssignment=assignment, runId="run", rowId=number)
-    ledger.save(db, item)
-    return item
-
-
-def test_a_reject_nobody_answered_still_ties_the_parts_it_links(tmp_path):
-    """One part photographed three times: the third photo has the number of the first and the bytes of the second. The
-    links come from all photos; only then is it decided whose answer counts."""
-    cfg = config()
-    with ledger.connection(tmp_path) as db:
-        def caught():
-            data = evidence.read(db, cfg["key"])
-            assert data["caught"] == evidence.summarize(evidence.assignments(db, cfg["key"]))["caught"]
-            return data["caught"]
-
-        confirm(db, _reject(db, cfg, "a", group="part-1"), "NG")
-        confirm(db, _reject(db, cfg, "b", digest="same-bytes"), "NG")
-        assert caught() == 2                      # nothing ties them yet
-        link = _reject(db, cfg, "c", group="part-1", digest="same-bytes")
-        assert caught() == 1                      # without an answer of its own
-        confirm(db, link, "NG")
-        assert caught() == 1
-        confirm(db, link, None)
-        assert caught() == 1
-
-
-def _held_again(db):
-    """Automatic pass was open and is held again: one of the catches turned out to be a good part."""
-    cfg = opened(db)
-    row = json.loads(db.execute("select body from mes.decisions order by at limit 1").fetchone()[0])
-    confirm(db, row, "OK")
-    cfg = dict(cfg, percent=0)
-    gate = evidence.permission(cfg, evidence.read(db, cfg["key"]))
-    assert gate["reviewAllNormal"]
-    candidate = inspect(db, cfg, "a", group="part-a", passed=True)
-    a = candidate["fieldAssignment"]
-    assert (a["stream"], a["automaticPass"]) == ("unsampled", False)   # it goes to a person, outside the sample
-    return cfg, candidate
-
-
-def test_a_pass_candidate_that_waits_holds_later_catches_whatever_its_sampling_state(tmp_path):
-    with ledger.connection(tmp_path) as db:
-        cfg, candidate = _held_again(db)
-        before = evidence.read(db, cfg["key"])["caught"]
-        confirm(db, _reject(db, cfg, "b", group="part-b"), "NG")
-        data = evidence.read(db, cfg["key"])
-        assert data["caught"] == before and data["waitingForReview"]["decisionId"] == "a"
-        assert evidence.permission(cfg, data)["reviewAllNormal"]
-        assert evidence._required_photo(candidate["fieldAssignment"], "재검")   # so its photo and its run stay within reach
-        confirm(db, candidate, "OK")
-        assert evidence.read(db, cfg["key"])["caught"] == before + 1
-
-
-def _store(db, ident, change, **fields):
-    """What damage, or the very first version, left of a stored record."""
-    row = json.loads(db.execute("select body from mes.decisions where id=?", (ident,)).fetchone()[0])
-    change(row["fieldAssignment"])
-    row.update(fields)
-    db.execute("update mes.decisions set body=? where id=?", (json.dumps(row), ident))
-    field_tally.drop(db, row["fieldAssignment"]["key"])   # written past the count, which keeps what it read of each record
-    return row
-
-
-@pytest.mark.parametrize("change, counted", [
-    (lambda a: a.pop("automaticPass"), True),                  # the very first version did not write it
-    (lambda a: a.update(automaticPass="yes"), False),
-    (lambda a: a.pop("wouldPass"), False),
-    (lambda a: a.pop("excluded"), False),
-], ids=("no automaticPass", "automaticPass is a text", "no wouldPass", "no excluded"))
-def test_a_waiting_candidate_with_a_damaged_assignment_is_kept_and_stops_no_other(tmp_path, change, counted):
-    """One damaged record beside sound ones. Nothing raises, the photo stays within reach until a person has decided it, and it
-    holds back the catches of the others until then: losing the assignment makes no rule more favorable (J6-4)."""
-    with ledger.connection(tmp_path) as db:
-        cfg, _ = _held_again(db)
-        confirm(db, json.loads(db.execute("select body from mes.decisions where id='a'").fetchone()[0]), "OK")
-        before = evidence.read(db, cfg["key"])["caught"]
-        inspect(db, cfg, "b", group="part-b", passed=True)
-        row = _store(db, "b", change, verdict="재검", runId="other", decisionId="other-1")
-        db.execute("update mes.decisions set id='other-1' where id='b'")
-        assert bool(evidence.assigned(row)) is counted
-        assert evidence.pending_run_review(db, "other", {})
-        confirm(db, _reject(db, cfg, "c", group="part-c"), "NG")
-        data = evidence.read(db, cfg["key"])
-        assert data == evidence._recount(db, cfg["key"], None)
-        assert data["caught"] == before
-        assert (data.get("waitingForReview") or {}).get("decisionId") == "other-1"
-        db.execute("update mes.decisions set body=json_set(body,'$.verdict','합격') where id='other-1'")
-        # A sound pass that nobody was asked about waits for nobody; one that cannot be read is held (``legible``).
-        assert evidence.pending_run_review(db, "other", {}) is not counted
-
-
-@pytest.mark.parametrize("damaged", [7, "[", {"a": 1}])
-def test_the_links_of_a_damaged_photo_are_not_taken_for_counted_ones(tmp_path, damaged):
-    """An unanswered reject ties two parts. Another photo of its bundle has something else in the place of its links."""
-    cfg = config()
-    with ledger.connection(tmp_path) as db:
-        def caught():
-            return evidence.read(db, cfg["key"])["caught"]
-
-        confirm(db, _reject(db, cfg, "a", group="part-1"), "NG")
-        confirm(db, _reject(db, cfg, "b", digest="same-bytes"), "NG")
-        _reject(db, cfg, "c", group="part-1")
-        _store(db, "c", lambda a: a.update(linkedBundles=damaged))
-        assert caught() == 2
-        link = _reject(db, cfg, "d", group="part-1", digest="same-bytes")
-        assert link["fieldAssignment"]["linkedBundles"] and caught() == 1
-
-
-def test_a_held_pass_candidate_confirmed_as_a_defect_is_a_miss_whatever_its_sampling_state(tmp_path):
-    with ledger.connection(tmp_path) as db:
-        cfg, candidate = _held_again(db)
-        confirm(db, candidate, "NG")
-        data = evidence.read(db, cfg["key"])
-        assert data["missed"] == 1 and data["unsampledDefects"] == 1
-        assert not data["observedPassMiss"]   # nobody was given a pass for it
-
-
-def test_an_automatic_pass_does_not_wait_for_anybody(tmp_path):
-    """Only what a person still has to look at holds back a catch; the open stream does not."""
-    with ledger.connection(tmp_path) as db:
-        cfg = dict(opened(db), percent=0)
-        assert inspect(db, cfg, "a", group="part-a", passed=True)["fieldAssignment"]["automaticPass"]
-        before = evidence.read(db, cfg["key"])["caught"]
-        row = inspect(db, dict(cfg, percent=100), "b", group="part-b")
-        assert row["fieldAssignment"]["stream"] == "audit"
-        confirm(db, row, "NG")
-        assert evidence.read(db, cfg["key"])["caught"] == before + 1

@@ -19,7 +19,11 @@ export function LineIdentity({ item, zone }: { item: QueueItem; zone: string | u
   const id = item.id.slice('line/'.length);
   return (
     <span className="small muted" title={M.id(id)}>
-      {date && `${date} (${zone})`}
+      {date && (
+        <>
+          {date} ({zone})<span className="line-separator"> · </span>
+        </>
+      )}
       <span className="line-number">{M.id(formatShortId(id))}</span>
     </span>
   );
@@ -103,9 +107,7 @@ export function LinePending({
                         <div title={name}>{name}</div>
                         {item.photoAvailable === false && (
                           <p className="small muted">
-                            {item.photoUnreadable && !item.originalNote
-                              ? M.noPhoto.unreadableTag
-                              : M.noPhoto.tag}
+                            {item.photoUnreadable ? M.noPhoto.unreadableTag : M.noPhoto.tag}
                           </p>
                         )}
                         {item.partId && (

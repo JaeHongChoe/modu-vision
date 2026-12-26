@@ -2,13 +2,11 @@
 
 The review screen (web/src/screens/inspection/confirmGate.ts) refuses a key press that reached a
 photo shown for less than 400 ms, and drops a press whose photo changed before it was applied.
-The server is the second line: a pass needs its own record that this photo was sent to this account
-at least 0.4 s earlier and refuses one reported under 400 ms, the photo is the address of the request and the revision the screen displayed
-travels with it. A confirmation whose revision no longer matches is refused with 409 and
+The server is the second line: the photo is the address of the request and the revision the screen
+displayed travels with it. A confirmation whose revision no longer matches is refused with 409 and
 never lands on that photo or on any other one.
 """
 
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in, terminal
 
@@ -33,15 +31,10 @@ def test_a_confirmation_lands_only_on_the_addressed_photo(server, monkeypatch): 
     run, summary = _held_run(app, api, monkeypatch, "확정 대상 고정")
     before = _rows(api, run)
     assert [r["decision"] for r in before.values()] == [None, None, None]
-    look(api, run, 1, 3)  # the neighbours were opened, this photo was not
-    early = decide(api, run, summary, 2, "OK", before[2]["decisionRevision"], visibleMs=5000, seen=False)
-    assert early.status_code == 422 and early.json()["code"] == "photo_not_shown"
-    assert _rows(api, run) == before
-    look(api, run, 2)
-    early = decide(api, run, summary, 2, "OK", before[2]["decisionRevision"], visibleMs=399, seen=False)
+    early = decide(api, run, summary, 2, "OK", before[2]["decisionRevision"], visibleMs=399)
     assert early.status_code == 422 and early.json()["code"] == "pass_too_fast"
     assert _rows(api, run) == before
-    answer = decide(api, run, summary, 2, "OK", before[2]["decisionRevision"], visibleMs=400, seen=False)
+    answer = decide(api, run, summary, 2, "OK", before[2]["decisionRevision"], visibleMs=400)
     answer.raise_for_status()
     after = _rows(api, run)
     assert after[2]["decision"] == "OK"
@@ -65,19 +58,16 @@ def test_a_confirmation_for_a_revision_no_longer_shown_is_refused(server, monkey
     assert reopened[1]["decision"] is None
     assert reopened[1]["decisionRevision"] > shown
     # A pass sent from a screen that still shows the earlier revision is refused, not applied.
-    early = decide(api, run, summary, 1, "OK", reopened[1]["decisionRevision"], visibleMs=5000, seen=False)
-    assert early.status_code == 422 and early.json()["code"] == "photo_not_shown"
-    look(api, run, 1, 3)
-    early = decide(api, run, summary, 1, "OK", reopened[1]["decisionRevision"], visibleMs=399, seen=False)
+    early = decide(api, run, summary, 1, "OK", reopened[1]["decisionRevision"], visibleMs=399)
     assert early.status_code == 422 and early.json()["code"] == "pass_too_fast"
-    stale = decide(api, run, summary, 1, "OK", shown, visibleMs=400, seen=False)
+    stale = decide(api, run, summary, 1, "OK", shown, visibleMs=400)
     assert stale.status_code == 409, stale.text
     assert stale.json()["code"] == "revision_conflict"
     after = _rows(api, run)
     assert after[1]["decision"] is None
     assert after[1]["decisionRevision"] == reopened[1]["decisionRevision"]
     # The same stale revision sent to a different photo does not make it apply there either.
-    other = decide(api, run, summary, 3, "OK", current["decisionRevision"], seen=False)
+    other = decide(api, run, summary, 3, "OK", current["decisionRevision"])
     assert other.status_code == 409, other.text
     assert other.json()["code"] == "revision_conflict"
     assert _rows(api, run)[3]["decision"] is None

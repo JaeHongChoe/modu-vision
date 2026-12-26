@@ -2,7 +2,6 @@
 
 import copy
 import json
-import time
 
 import pytest
 from fastapi import HTTPException
@@ -10,7 +9,6 @@ from fastapi import HTTPException
 from backend.api.v2 import inspection
 from backend.assistant import decision_preview
 from backend.assistant.runtime import approval_target
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png
 from backend.tests.test_assistant_product_journeys import API, respond, session, start_journey, wait
 from backend.tests.test_inspection_runs import terminal
@@ -69,11 +67,9 @@ def test_review_approval_records_the_screen_time_instead_of_tool_arguments(sessi
     _, client = session
     args, path, policy = inspection_project
     approve(client, pending(session, "review_inspection", dict(args, body=dict(decision="NG"))))
-    look(client, path, 1)
     rid, _, event = pending(session, "review_inspection", dict(args, body=dict(
         decision="OK", override=True, policyRevision=policy, revision=1, visibleMs=9000)))
     assert all(row["path"] != "body.visibleMs" for row in event["writeValues"]["rows"])
-    time.sleep(.5)  # the card has to have been open for the time that is reported
     respond(client, rid, "approval", event, approve=True, visibleMs=471)
     assert wait(client, rid, "done", "failed")["state"] == "done"
     row, = client.get(path.split("/inspections/")[0] + "/decisions").json()["items"]
@@ -141,7 +137,6 @@ def test_another_reviewer_wins_even_if_the_geometry_is_unchanged(
             client.put(path + "/photos/1/regions/0/decision",
                        json=dict(evidenceHash=fingerprint, decision="confirm")).raise_for_status()
         else:
-            look(client, path, 1)
             client.post(path + "/photos/1/decision",
                         json=dict(decision="OK", revision=0, policyRevision=policy)).raise_for_status()
         writes.append(tool)
@@ -194,24 +189,6 @@ def test_invalid_decisions_never_reach_approval(tool, params):
         args = {"project_id": "p", "decision_id": "d" * 32}
     with pytest.raises(HTTPException, match="422"):
         approval_target(tool, {**args, **params})
-
-
-@pytest.mark.parametrize("said", [dict(partChecked=True, note="부품을 직접 확인했습니다."), dict(partChecked=True),
-                                  dict(note="부품을 직접 확인했습니다.")], ids=["statement", "box", "note"])
-def test_no_card_says_that_the_part_of_an_inspected_photo_was_checked(session, inspection_project, said):
-    _, client = session
-    args, path, _ = inspection_project
-    look(client, path, 1)
-    target = dict(args, body=dict(decision="OK", **said))
-    with pytest.raises(HTTPException) as refused:
-        approval_target("review_inspection", {**target, "jid": args["jid"]})
-    assert (refused.value.status_code, refused.value.detail) == (422, decision_preview.PART_STATEMENT)
-    rid, _ = start_journey(session, "판정을 확인하십시오.", [("review_inspection", target), ("final", {"text": "확인했습니다."})],
-                           project=args["project_id"])
-    view = wait(client, rid, "approval", "done", "failed")
-    assert view["state"] != "approval" and all(event["type"] != "approval" for event in view["events"]), view
-    row, = client.get(path + "/photos").json()["items"]
-    assert row["decision"] is None and row["decisionRevision"] == 0
 
 
 def test_line_approval_includes_undo_effect_but_not_operator_identity():
@@ -299,7 +276,6 @@ def test_claim_or_unverifiable_photo_never_writes(session, inspection_project, m
     proposal = {**args, "body": {"decision": "OK"}}
     before = client.get(path + "/photos").json()["items"][0]
     assert before["decision"] is None and before["decisionRevision"] == 0
-    look(client, path, 1)
 
     def interfere():
         if change == "claim":
@@ -333,8 +309,7 @@ def test_claim_or_unverifiable_photo_never_writes(session, inspection_project, m
                 return await invoke(run, name, params)
 
             monkeypatch.setattr(runtime, "invoke", race)
-        time.sleep(.5)
-        respond(client, rid, "approval", event, approve=True, visibleMs=450)
+        respond(client, rid, "approval", event, approve=True)
 
     view = wait(client, rid, "failed", "done", "approval")
     end = view["events"][-1]

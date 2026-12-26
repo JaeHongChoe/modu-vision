@@ -123,6 +123,7 @@ export function SegmentationReview({
           noDefects: !!onlyGood || facts.evaluationFacts?.defects === 0,
           held,
         })}
+        holdReason={pass?.reason}
         trialOnly={serverTrialOnly(reading)}
         pretraining={reading?.pretrained}
         pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}

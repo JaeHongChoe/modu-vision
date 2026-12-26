@@ -656,16 +656,11 @@ def word_in(record, run, pid, pixels):
     return [], []
 
 
-def without_photo(db, root, here, save, state):
+def without_photo(db, root, here, save):
     """The ledger records of one inspection whose photo its file does not hold (``here``: the photos it holds; none at
     all when the file cannot be read). ``save``: a pass among them is stored as a re-check from now on; without it
     (the whole file cannot be read now) the record stays as it is and ``pass_stops`` holds its pass. Returns the index
-    rows that keep the weight of what people said there, and what cannot be linked: ``(own, disputes, unlinked)``.
-    ``state``: the project's settings. A second person's agreement with a reject that still counts is kept there alone, and
-    such a photo has the row of a held one, whatever else its record says (R301)."""
-    from .carried import HELD_WORD
-    from .decision_records import agreed_reject_left
-
+    rows that keep the weight of what people said there, and what cannot be linked: ``(own, disputes, unlinked)``."""
     run = root.name
     own, disputes, unlinked = [], [], {}
     kept = {row[1]: tuple(row) for row in db.execute(
@@ -696,9 +691,7 @@ def without_photo(db, root, here, save, state):
                 unlinked[pid] = ((damaged[pid] or {}).get("name"), "record")
             continue
         else:
-            rows = word_in(record, run, pid, pixels := picture_of(root, pid, record))
-            if not rows[0] and not record.get("sorting") and agreed_reject_left(record, state):
-                rows = [(run, pid, pixels, record.get("name"), HELD_WORD, 0, int(bool(record.get("trial"))), 0, None)], [(run, pid)]
+            rows = word_in(record, run, pid, picture_of(root, pid, record))
         own += rows[0]
         disputes += rows[1]
         if any(not row[2] for row in weighing(*rows)) and not any(

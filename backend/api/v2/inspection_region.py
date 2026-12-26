@@ -734,57 +734,17 @@ def _refuse_conflicts(conflicts):
                      details=[c["photoId"] for c in conflicts])
 
 
-def masked_photo(source, region=None):
-    """The picture that stands in a training input as a copy: upright, and masked when the region masks pixels. Whoever
-    changes these steps changes what a frozen photo of an earlier training is compared with
-    (``model_manifests.frozen_difference``)."""
+def _masked_file(source, target, region):
     from PIL import Image, ImageOps
     with Image.open(source) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGB")
-    return geometry.mask_image(image, region)
-
-
-def _masked_file(source, target, region):
     # Lossless, upright and without EXIF: the same pixels prepare() gives the model at inference.
-    masked_photo(source, region).save(target, format="PNG")
+    geometry.mask_image(image, region).save(target, format="PNG")
 
 
 def applied(state):
     """For a frozen manifest: the region its photos and scores were made with."""
     return state.get(KEY)
-
-
-def training_state(recorded):
-    """The state of a frozen manifest as a state that a training starts from.
-
-    A manifest keeps the region of its photos under ``APPLIED`` and a project keeps its own under ``KEY``, which is
-    what a training reads. Whoever starts from a manifest again asks here, so that the region is not lost."""
-    state = {key: value for key, value in recorded.items() if key != APPLIED}
-    if recorded.get(APPLIED):
-        state[KEY] = recorded[APPLIED]
-    return state
-
-
-def lost_in_search(project, entry):
-    """Whether this model was trained with photos that show what its search had hidden: an earlier version gave the
-    region only to the first candidate. The record of its training says so itself, no region, so the comparison of its
-    photos with that record finds nothing. Its search says which region there was."""
-    from . import model_manifests
-    if not entry.get("searchId") or not entry.get("manifestDigest"):
-        return False
-    try:
-        if model_manifests.read(project, entry["manifestDigest"])["state"].get(APPLIED):
-            return False
-        search = store.job_entry(project, entry["searchId"])
-        if not search.get("manifestDigest"):
-            return False   # each candidate of such a search read the project itself
-    except (ApiV2Error, OSError, ValueError, KeyError):
-        return False       # the evaluation says what is wrong with the record
-    try:
-        region = model_manifests.read(project, search["manifestDigest"])["state"].get(APPLIED)
-    except (ApiV2Error, OSError, ValueError, KeyError):
-        region = (search.get("policy") or {}).get(KEY)   # the first candidate was deleted, and its record with it
-    return geometry.has_mask(region or {})
 
 
 def place_photo(original, dest, region):
@@ -806,11 +766,7 @@ def training_source(project, state, source):
     if project["task"] == "classification":
         return source
     source = Path(source)
-    # The drawn defects of a segmentation input lie beside the photos. They are the truth, not a photo: nothing is
-    # painted on them. A copy of an earlier version did paint them, so it is not taken again.
-    drawn = "-mask.png" if project["task"] == "segmentation" else None
-    key = hashlib.sha256("\n".join(
-        [str(source.resolve()), geometry.digest(region), *([drawn] if drawn else [])]).encode()).hexdigest()[:40]
+    key = hashlib.sha256(f"{source.resolve()}\n{geometry.digest(region)}".encode()).hexdigest()[:40]
     inputs = store.v2_dir(project) / "family-inputs"
     inputs.mkdir(exist_ok=True)
     dest = inputs / f"region-{key}"
@@ -824,7 +780,7 @@ def training_source(project, state, source):
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            if path.suffix.lower() in IMAGE_SUFFIXES and not (drawn and path.name.endswith(drawn)):
+            if path.suffix.lower() in IMAGE_SUFFIXES:
                 _masked_file(path, target, region)
             else:
                 try:

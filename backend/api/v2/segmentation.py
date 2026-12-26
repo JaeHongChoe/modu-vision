@@ -327,11 +327,11 @@ def labelme_document(photo, filename):
 
 
 def snapshot(project, state, assigned=None, synthetic_class=None):
-    from .inspection_region import masked_photo
     from .model_manifests import preserve
     import tempfile
     import shutil
     from .detection import assign_splits, signature, split_signature
+    from PIL import ImageOps
 
     # The evaluation worker scopes mask overlays to the parent of this dataset.
     root = store.v2_dir(project) / ("model-input-segmentation-" + signature(state) + ("-" + split_signature(assigned) if assigned else ""))
@@ -355,15 +355,23 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     try:
         rows = []
         for pid, p in checked:
-            masked_photo(preserve(project, p)).save(tmp / (pid + ".png"))
+            with Image.open(preserve(project, p)) as im:
+                ImageOps.exif_transpose(im).convert("RGB").save(tmp / (pid + ".png"))
             with Image.open(io.BytesIO(base64.b64decode(p["maskPng"]))) as mask:
                 lut = [0] * 256
                 for i, c in enumerate(p["maskClasses"]):
                     if c in classes:
                         lut[i + 1] = classes.index(c) + 1
                 mask.point(lut).save(tmp / (pid + "-mask.png"))
-            # Names inside this folder: it is read where the project lies then (segmentation_geometry.read_samples).
-            rows.append([pid + ".png", pid + "-mask.png", p["split"], pid, p["name"]])
+            rows.append(
+                [
+                    str(root / (pid + ".png")),
+                    str(root / (pid + "-mask.png")),
+                    p["split"],
+                    pid,
+                    p["name"],
+                ]
+            )
         (tmp / "samples.json").write_text(
             json.dumps(dict(rows=rows, classes=["background", *classes])),
             encoding="utf-8",
@@ -374,24 +382,12 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     return root
 
 
-def samples(source):
-    """The input a training is about to read. One whose files are not all there starts no training."""
-    from backend.engine.segmentation_geometry import MissingInput, read_samples
-
-    try:
-        return read_samples(source)
-    except MissingInput as exc:
-        raise ApiV2Error(409, "training_input_missing", str(exc)) from None
-
-
 def model_root(project, model_id):
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
-    from .model_manifests import refusing
     from .training_options import finish_evidence
-    with refusing():
-        finish_evidence(project, root, "segmentation")
+    finish_evidence(project, root, "segmentation")
     if not root or not (root / "segmentation-results.json").is_file():
         raise not_found("영역 분할 모델")
     return root

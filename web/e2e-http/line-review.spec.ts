@@ -234,17 +234,6 @@ test('사진이 보관되지 않은 라인 기록의 합격은 부품을 직접 
   const status = review.locator('.decide-status');
   await expect(pass).toBeEnabled();
 
-  // 두 사람 확인을 사용하는 동안에만, 앞선 판정이 있는지와 관계없이 양식 위에 같은 안내가 나온다.
-  const second = '사진이 없는 기록은 두 번째 확인에서 합격으로 확정할 수 없습니다.';
-  await expect(review).not.toContainText(second);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 100 }, 'PUT');
-  await page.reload();
-  await expect(review).toContainText(second);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 0 }, 'PUT');
-  await page.reload();
-  await expect(pass).toBeEnabled();
-  await expect(review).not.toContainText(second);
-
   // 표시와 내용이 없으면 합격은 누를 준비도 되지 않고 서버에 아무것도 보내지 않는다.
   await pass.click();
   await expect(review.getByRole('alert')).toContainText(
@@ -263,8 +252,6 @@ test('사진이 보관되지 않은 라인 기록의 합격은 부품을 직접 
     .fill('  보관함의 부품을 꺼내 외관을 확인함  ');
   await pass.click();
   await expect(status).toContainText('한 번 더 누르십시오');
-  await expect(status).toContainText('부품을 직접 확인해');
-  await expect(status).not.toContainText('원본');
   expect(sent).toEqual([]);
   await pass.click();
   await expect(status).toContainText('합격으로 확정했습니다.');

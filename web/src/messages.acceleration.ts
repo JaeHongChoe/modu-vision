@@ -61,10 +61,7 @@ export const acceleration = {
     '가속 실행은 운영 모델로 측정합니다. 운영 → 모델에서 검증 결과와 지정 조건을 확인하십시오.',
   unavailable: '이 서버는 가속 실행을 제공하지 않습니다.',
   loadFailed: '가속 실행 상태를 불러오지 못했습니다.',
-  latest: (runtime: string) => `최근 확인 · ${runtime}`,
-  showLatest: '결과 자세히 보기',
-  readOnly:
-    '보기 전용입니다. 동등성 확인은 이 프로젝트의 담당자, 팀원 또는 관리자가 시작할 수 있습니다.',
+  readOnly: '보기 전용입니다. 동등성 확인은 작업 권한이 필요합니다.',
   unsupported: {
     unsupported_task:
       '이 검사 유형은 가속 실행을 지원하지 않습니다. 양품/불량 분류, 이상 영역 찾기, 불량 위치 검출, 불량 영역 분할 모델에서 사용할 수 있습니다.',
@@ -159,7 +156,6 @@ export const acceleration = {
     state: {
       passed: '기준 충족',
       refused: '기준 미충족',
-      not_compared: '비교하지 못함',
       failed: '확인 실패',
       cancelled: '취소됨',
       running: '확인 중',
@@ -167,8 +163,6 @@ export const acceleration = {
     passedBody: (n: number) =>
       `평가 사진 ${n.toLocaleString('ko-KR')}장에서 불합격이 재검이나 합격으로 바뀐 사진이 없고, 점수가 허용 오차보다 합격 쪽으로 움직인 사진도 없습니다.`,
     refusedBody: '아래 이유로 비교 기준을 충족하지 못했습니다.',
-    notComparedBody:
-      '아래 이유로 두 실행을 비교하지 못했습니다. 기준을 충족하는지는 확인되지 않았습니다.',
     failedBody:
       '확인을 마치지 못했습니다. 다시 확인하십시오. 계속 실패하면 서버 기록을 관리자에게 전달하십시오.',
     cancelledBody: '확인을 취소했습니다.',
@@ -208,7 +202,6 @@ export const acceleration = {
       zero: '0장이어야 함',
       reported: '참고',
     },
-    comparedPhotos: (n: number) => `비교한 사진 ${num(n)}장`,
     comparedOf: (n: number, total: number) =>
       `${n.toLocaleString('ko-KR')} / ${total.toLocaleString('ko-KR')}`,
     shift: (

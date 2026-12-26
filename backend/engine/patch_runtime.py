@@ -73,16 +73,7 @@ def save_overlay(root, result):
     return key
 
 
-def prove_rows(root, recipe, rows):
-    from backend.api.v2.model_manifests import prove_inputs
-
-    prove_inputs(root.name, recipe["task"], [
-        (row[0], row[3] if len(row) > 4 else None, row[4] if len(row) > 4 else Path(row[0]).name) for row in rows],
-        recipe.get("snapshotDigests"))
-
-
 def evaluate(root, recipe, rows, cancelled=None):
-    prove_rows(root, recipe, rows)
     model = load(root)
     evidence = []
     for row in rows:

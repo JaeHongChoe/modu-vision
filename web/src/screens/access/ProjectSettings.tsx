@@ -38,7 +38,6 @@ import type {
 import {
   CLAIM_MINUTES,
   expectedClaim,
-  forgetVerdicts,
   type Member,
   type ProjectAccessApi,
   type QueueItem,
@@ -68,7 +67,7 @@ import {
   type RoleKey,
 } from '../../messages.access';
 import type { CriteriaField } from '../../domain/nextStep';
-import { common, inspection as I } from '../../messages';
+import { common } from '../../messages';
 import { roleChange as T } from '../../messages.sfAdmin';
 import { usePageTitle } from '../../usePageTitle';
 import { canUndo, changeResult, type RoleChange } from './roleChange';
@@ -1389,8 +1388,6 @@ function PeopleCard({
   );
 }
 
-type CheckSwitch = 'secondCheckBlind' | 'partCheckAllowed';
-
 function SecondCheck({
   id,
   api,
@@ -1449,42 +1446,29 @@ function SecondCheck({
       save.reset();
     }
   };
-  // 첫 확인자의 이름과 의견 표시 안 함. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
+  // 앞선 판정 가림. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
   const blind = current.isSuccess ? current.data.secondCheckBlind !== false : undefined;
-  const partCheck = current.isSuccess ? current.data.partCheckAllowed !== false : undefined;
-  const [switchDone, setSwitchDone] = useState<{ name: CheckSwitch; message: string }>();
-  const saveSwitch = useMutation({
-    mutationFn: async ({
-      name,
-      before,
-      on,
-    }: {
-      name: CheckSwitch;
-      before: boolean;
-      on: boolean;
-    }) => {
+  const [blindDone, setBlindDone] = useState<{ on: boolean; message: string }>();
+  const saveBlind = useMutation({
+    mutationFn: async ({ before, on }: { before: boolean; on: boolean }) => {
       const checked = await current.refetch();
       if (!checked.isSuccess) throw checked.error ?? new Error(M.second.malformed);
-      if ((checked.data[name] !== false) !== before) return false;
+      if ((checked.data.secondCheckBlind !== false) !== before) return false;
       await api.secondCheck(id, {
         secondCheckPercent: checked.data.secondCheckPercent,
-        [name]: on,
+        secondCheckBlind: on,
       });
       return true;
     },
-    onSuccess: (confirmed, { name, on }) => {
+    onSuccess: (confirmed, { on }) => {
       if (!confirmed) {
-        setSwitchDone({ name, message: M.second.blindChanged });
+        setBlindDone({ on: blind ?? true, message: M.second.blindChanged });
         return;
       }
-      cache.setQueryData<CheckSettings>(key, (old) => (old ? { ...old, [name]: on } : old));
-      setSwitchDone({
-        name,
-        message: (name === 'secondCheckBlind' ? M.second.blindSaved : M.second.partSaved)(
-          on,
-          now(),
-        ),
-      });
+      cache.setQueryData<CheckSettings>(key, (old) =>
+        old ? { ...old, secondCheckBlind: on } : old,
+      );
+      setBlindDone({ on, message: M.second.blindSaved(on, now()) });
     },
     onError: async () => {
       await current.refetch();
@@ -1606,43 +1590,32 @@ function SecondCheck({
             )}
           </div>
         </form>
-        {(
-          [
-            ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
-            ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
-          ] as const
-        ).map(([name, value, label, hint]) => {
-          const saving = saveSwitch.variables?.name === name;
-          const done = switchDone?.name === name ? switchDone.message : '';
-          return (
-            <div className="field" key={name}>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={value ?? true}
-                  disabled={value === undefined || saveSwitch.isPending || save.isPending}
-                  aria-describedby={field + '-' + name}
-                  onChange={(e) => {
-                    if (value === undefined) return;
-                    setSwitchDone(undefined);
-                    saveSwitch.mutate({ name, before: value, on: e.target.checked });
-                  }}
-                />
-                {label}
-              </label>
-              <p className="hint" id={field + '-' + name}>
-                {hint}
-              </p>
-              {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
-                <SaveLine
-                  pending={saving && saveSwitch.isPending}
-                  error={saving ? saveSwitch.error : null}
-                  done={done}
-                />
-              )}
-            </div>
-          );
-        })}
+        <div className="field">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={blind ?? true}
+              disabled={blind === undefined || saveBlind.isPending || save.isPending}
+              aria-describedby={field + '-blind'}
+              onChange={(e) => {
+                if (blind === undefined) return;
+                setBlindDone(undefined);
+                saveBlind.mutate({ before: blind, on: e.target.checked });
+              }}
+            />
+            {M.second.blind}
+          </label>
+          <p className="hint" id={field + '-blind'}>
+            {M.second.blindHint}
+          </p>
+          {(saveBlind.isPending || saveBlind.error || blindDone) && (
+            <SaveLine
+              pending={saveBlind.isPending}
+              error={saveBlind.error}
+              done={blindDone?.message ?? ''}
+            />
+          )}
+        </div>
         {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
         <h3 className="h4">{M.second.disagreements}</h3>
         {disputes.error ? (
@@ -1660,7 +1633,6 @@ function SecondCheck({
                   <th scope="col">{M.second.first}</th>
                   <th scope="col">{M.second.second}</th>
                   <th scope="col">{M.second.comment}</th>
-                  <th scope="col">{M.second.basis}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1670,19 +1642,6 @@ function SecondCheck({
                     <td>{person(d.firstReviewer)}</td>
                     <td>{person(d.who)}</td>
                     <td>{d.note || <span className="muted">{M.second.noComment}</span>}</td>
-                    <td>
-                      {d.source === 'photo' ? (
-                        <span className="muted">{M.second.basisLabel}</span>
-                      ) : (
-                        I.secondOpinionBasis[
-                          d.firstOpinionHidden === undefined
-                            ? 'unknown'
-                            : d.firstOpinionHidden
-                              ? 'hidden'
-                              : 'readable'
-                        ]
-                      )}
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -2043,7 +2002,6 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
       const to = target(id, { ...item, claimedBy: me, claimedAt: null });
       if (!to) throw new Error(M.claims.failed);
       await api.act(id, { item: item.id, action: 'claim' });
-      if (item.kind === 'second') forgetVerdicts(cache, id);
       return to;
     },
     onSuccess: (to) => navigate(to.path, { state: to.state }),

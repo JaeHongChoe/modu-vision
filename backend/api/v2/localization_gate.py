@@ -82,52 +82,13 @@ def validation_recall(task, result, counts):
     return dict(photo=photos, object=rate(found, found + missed))
 
 
-def measured_counts(detector, threshold):
-    """The found and missed locations of the detector's evaluation. One that cannot measure the photos of its training
-    found nothing: it opens no pass, and everything else goes on. The results page says which photo it is."""
-    from backend.engine.training_files import MissingPicture
-    from .errors import NotKnownYet
-    try:
-        return detection_counts(detector.saved_evaluation(threshold))
-    except MissingPicture:
-        return {}
-    except NotKnownYet as pending:
-        if not pending.failed:
-            raise
-        return {}
-
-
-def make_for_a_page(project, model_id, root):
-    """A page does not say that a model finds too little while its first job evaluates it: ``NotKnownYet``. Without an
-    evaluation, and after a job that failed, there are no counts, and those open no pass."""
-    from backend.engine.getitune_detection import Detector
-    from . import evaluation_jobs, training_options
-    from .errors import ApiV2Error, NotKnownYet
-
-    if not evaluation_jobs.in_a_job(project, model_id):
-        return
-    try:
-        if project["task"] == "detection":
-            Detector(project, model_id).saved_evaluation()
-        else:
-            training_options.finish_evidence(project, root, "segmentation")
-    except NotKnownYet as pending:
-        if not pending.failed:
-            raise
-    except (ApiV2Error, OSError, ValueError, RuntimeError):
-        pass   # the results page of the model says what is wrong with it
-
-
 def current(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
-    name = "detection_evaluation.json" if project["task"] == "detection" else "segmentation-results.json"
-    if model_files.stored(root / name) is None:
-        make_for_a_page(project, model_id, root)
     if project["task"] == "detection":
         counts = {}
         if model_files.stored(root / "detection_evaluation.json") is not None:
             from backend.engine.getitune_detection import Detector
-            counts = measured_counts(Detector(project, model_id), state.get("review_threshold"))
+            counts = detection_counts(Detector(project, model_id).saved_evaluation(state.get("review_threshold")))
     else:
         text = model_files.stored(root / "segmentation-results.json")
         counts = {} if text is None else segmentation_counts(json.loads(text))

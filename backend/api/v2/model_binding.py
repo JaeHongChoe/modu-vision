@@ -19,7 +19,6 @@ Every other part of the product that asks whether a model file changed asks here
 All compare the same identity. The reason a caller reports is ``REASON``, with its own sentence; ``pass_stop`` names its
 reason itself.
 """
-from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import logging
@@ -90,21 +89,11 @@ def stopped(project, model_id, state=None):
     return bool(found and found.get("changedAt"))
 
 
-def require_evidence(project, model_id, name, unfinished):
-    """For a reader that misses the stored evaluation ``name``. Raises ``Changed`` for a model with a recorded identity
-    that had it, or that would get it only now (``unfinished``): a read adds no file to a designated model. Only the
-    next load notes the difference in the project record."""
-    found = recorded(store.metadata(project)[0], model_id)
-    if found and (unfinished or name in (found.get("files") or {})):
-        raise Changed()
-
-
-def _finish(project, model_id, *, designating=False):
-    """Make the stored evaluation of a model that has none yet. For one whose identity is recorded only when a manager
-    designates it again."""
+def _finish(project, model_id):
+    """Make the stored evaluation of a model that has none yet. Never for one whose identity is recorded."""
     if project["task"] in ("anomaly", "segmentation"):
         from . import training_options
-        training_options.finish_evidence(project, folder(project, model_id), project["task"], designating=designating)
+        training_options.finish_evidence(project, folder(project, model_id), project["task"])
     elif project["task"] == "detection":
         _finish_detection(project, model_id)
 
@@ -156,26 +145,6 @@ def matches(project, model_id, noted):
     return bool(noted) and model_files.same(noted, fingerprint(project, model_id))
 
 
-@contextmanager
-def changing(project):
-    """Around a change of the files of a model that can be the operating one, made by the program itself.
-
-    It holds the reservation of the ledger, which a file holds while it becomes visible in a pass folder
-    (``live_copies``: the last look at the verdict and the rename are one step in it). So the files change before that
-    look, which then sees it, or after the rename. Only for the change itself, a rename: a line waits for its answer
-    meanwhile. A change by hand holds nothing; the next comparison finds it (``docs/manual/limits.md``)."""
-    from . import decision_records
-
-    directory = store.v2_dir(project)
-    if not (directory / decision_records.FILE).is_file():
-        yield   # an earlier kind of project, or one without a record: nothing is published
-        return
-    with decision_records.connection(directory) as db:
-        db.commit()
-        db.execute("begin immediate")
-        yield
-
-
 def pass_stop(state, record, current):
     """May this stored pass that the operating model gave by itself still be handed out, as far as the model is concerned?
     None, or the one reason code of the re-check it is instead.
@@ -222,12 +191,9 @@ def changed_at(state):
 def identity(project, model_id):
     """What designation records. Read before the project lock is taken: hashing a large model takes a while.
 
-    Raises when it cannot be said. A designation without an identity would accept whatever files come first. A photo
-    that keeps the missing evaluation from being made is told by name."""
-    from .model_manifests import refusing
+    Raises when it cannot be said. A designation without an identity would accept whatever files come first."""
     try:
-        with refusing():
-            _finish(project, model_id, designating=True)
+        _finish(project, model_id)
         files = _read(project, model_id)
     except (OSError, ValueError):
         log.warning("The files of model %s could not be read for its identity", model_id, exc_info=True)

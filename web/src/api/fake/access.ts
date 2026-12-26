@@ -41,10 +41,8 @@ export function fakeProjectAccess(
     { who: string; firstReviewer: string; note: string; at: string }[]
   >();
   const percentages = new Map<string, number>();
-  /** 첫 확인자의 이름과 의견을 표시하지 않는 두 번째 확인. 서버와 같이 처음에는 켜져 있다. */
+  /** 앞선 판정을 가린 두 번째 확인. 서버와 같이 처음에는 켜져 있다. */
   const blindChecks = new Map<string, boolean>();
-  /** 부품 직접 확인만으로 하는 합격. 서버와 같이 처음에는 켜져 있다. */
-  const partChecks = new Map<string, boolean>();
   const projects = new Map<string, Snapshot>();
   const flags = new Map<string, Map<string, QueueItem>>();
   let nextFlag = 0;
@@ -79,14 +77,13 @@ export function fakeProjectAccess(
     }
     return s;
   }
-  /** 서버처럼: 첫 확인자의 이름과 의견을 표시하지 않는 설정이면 합격·불합격 검사의 첫 의견을 보내지 않는다. 이름은 맡은 뒤에 뺀다. */
+  /** 서버처럼: 앞선 판정을 보지 않는 확인이면 합격·불합격 검사의 첫 판정을 보내지 않는다. */
   function hideFirst(id: string, item: QueueItem): QueueItem {
     if (item.kind !== 'second' || item.source !== 'inspection' || item.sorting) return item;
-    // ?review=second-inspection-shown: 첫 확인자의 이름과 의견을 표시하는 프로젝트
+    // ?review=second-inspection-shown: 가림을 끈 프로젝트
     if ((blindChecks.get(id) ?? scene !== 'second-inspection-shown') === false) return item;
     const rest = { ...item, blind: true };
     delete rest.decision;
-    if (rest.claimedBy) delete rest.firstReviewer;
     return rest;
   }
   function manage() {
@@ -164,20 +161,13 @@ export function fakeProjectAccess(
       percentages.set(id, settings.secondCheckPercent);
       if (typeof settings.secondCheckBlind === 'boolean')
         blindChecks.set(id, settings.secondCheckBlind);
-      if (typeof settings.partCheckAllowed === 'boolean')
-        partChecks.set(id, settings.partCheckAllowed);
-      return {
-        ...settings,
-        secondCheckBlind: blindChecks.get(id) ?? true,
-        partCheckAllowed: partChecks.get(id) ?? true,
-      };
+      return { ...settings, secondCheckBlind: blindChecks.get(id) ?? true };
     },
     async checkSettings(id) {
       manage();
       return {
         secondCheckPercent: percentages.get(id) ?? 0,
         secondCheckBlind: blindChecks.get(id) ?? scene !== 'second-inspection-shown',
-        partCheckAllowed: partChecks.get(id) ?? true,
       };
     },
     async raisePreview(id, percent) {
@@ -376,7 +366,7 @@ export function fakeProjectAccess(
         } else if ((b.action === 'agree' || b.action === 'disagree') && blindCheck) {
           throw new ApiError(
             'blind_second_check',
-            '첫 확인자의 이름과 의견을 표시하지 않는 설정입니다. 화면을 다시 열어 판정을 고르십시오.',
+            '앞선 판정을 보지 않고 확인하는 설정입니다. 화면을 다시 열어 판정을 고르십시오.',
           );
         }
       }

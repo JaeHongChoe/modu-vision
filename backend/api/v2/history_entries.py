@@ -92,10 +92,7 @@ def _verdict(value, entry, graded):
 
 
 # What only some entries have, and what it is there. ``reason``: why a manager settled, null in an entry of another kind.
-# ``partChecked`` and its ``note``: a pass given on the part itself, which no request can write on a photo any more
-# (``shown.refuse_part``).
-OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, partChecked=_flag,
-                note=lambda value, entry, graded: isinstance(value, str),
+OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands,
                 reason=lambda value, entry, graded: value is None or says(value))
 ACT_OPTIONAL = dict(target=_target, verdict=_verdict, opinion=_verdict, reason=_text, unverified=_flag, repeatEnded=_flag,
                     sampleUnreadable=_flag, via=lambda value, entry, graded: isinstance(value, str) and value in VIA,
@@ -149,8 +146,6 @@ LINE_OPTIONAL = dict(
     reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
     partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str),
     visibleMs=lambda value: type(value) is int and value >= 0,
-    # With a second opinion: was the first one not displayed to this person until then (``access.unaware``)?
-    firstOpinionHidden=lambda value: isinstance(value, bool),
     # After an undo: whose decision stands again, and since when.
     restored=lambda value: isinstance(value, dict) and value.keys() == {"actor", "at"} and all(
         value[key] is None or good(value[key]) for key, good in (("actor", says), ("at", timed))))
@@ -256,9 +251,8 @@ def last_answers(row):
 def legible(row):
     """Can everything be believed that the verdict of this record rests on: the whole history, and the entry of the good
     that stands (``signed``)? A record without any entry names nobody. One that repeats another record is asked about
-    there, and a category can be called OK. A record whose name is no text, or whose regions nobody can read, was not
-    written by any version (R296): it is as unknown."""
-    if not whole(row) or not last_answers(row) or not isinstance(row.get("name"), str | None):
+    there, and a category can be called OK."""
+    if not whole(row):
         return False
     if (row.get("humanVerdict") != "OK" or row.get("sorting") or row.get("decisionSourceRun") or row.get("carriedDecision")):
         return True
@@ -292,7 +286,7 @@ def checked_entry(history):
 # ------------------------------------------------------------------ the same for a query over ``mes.decisions``
 
 _READ = ("overrideHistory", "regionHistory", "rowId", "verdict", "humanVerdict", "sorting", "decisionSourceRun",
-         "carriedDecision", "regionDecisions", "name")
+         "carriedDecision")
 FUNCTION = "history_unread"
 # Asked only of a record on which somebody said something: the many that rest on the model alone have no entry to read.
 UNREAD = f"""case when coalesce(json_extract(body,'$.overrideHistory'),'[]')<>'[]'

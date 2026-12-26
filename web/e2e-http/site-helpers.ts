@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
+import { train } from '../src/messages';
 import { png } from './images';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
@@ -82,12 +83,6 @@ export async function api<T = unknown>(path: string, json?: unknown, method?: st
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-/** 합격을 API로 바로 보내기 전에 사진을 연다: 서버는 이 계정에 사진을 보낸 지 0.4초가 지난 합격만 받는다. */
-export async function openPhotos(run: string, ids: readonly (number | string)[]) {
-  for (const id of ids) await call(`${run}/photos/${id}/image`);
-  await sleep(500);
-}
 
 export async function until<T>(
   what: string,
@@ -248,6 +243,27 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
     );
   }
   return { id, items };
+}
+
+/**
+ * 학습 강도를 고른다. 사전 학습 파일 없이 시작하는 분류 학습은 길이가 하나라 고를 것이 없다 (R161).
+ * 그때는 안내가 있고 강도 칸이 없는 것을 확인하고 false를 돌려준다.
+ */
+export async function pickStrength(page: Page, name: '빠르게' | '보통' | '꼼꼼하게') {
+  await expect(page.locator('.recap')).toBeVisible();
+  if (await page.getByTestId('scratch-note').isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  // 다른 후보만 처음부터 시작하게 되는 서버에서도 모델은 하나다 (R283). 여기서는 문장 하나가 까닭을 말한다.
+  if (await page.getByText(train.onlyDefault.strength).isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  const radio = page.getByRole('radio', { name });
+  if (!(await radio.isVisible())) await page.getByText('학습 방식').click();
+  await radio.check({ force: true });
+  return true;
 }
 
 /**

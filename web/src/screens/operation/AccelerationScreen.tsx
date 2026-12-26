@@ -30,26 +30,10 @@ import { operatePath } from './paths';
 import './acceleration.css';
 
 const runtimeName = (id: string) => X.runtimes.name[id] ?? id;
-/** 한 장도 비교하지 못한 확인. 잰 뒤에 기준을 충족하지 못한 것과 다르다. */
-const notCompared = (report: CheckReport) => report.state === 'refused' && !report.counts?.compared;
 const checkLabel = (report: CheckReport) =>
-  notCompared(report)
-    ? X.report.state.not_compared
-    : report.state === 'passed' && !report.current
-      ? X.report.outdatedState
-      : X.report.state[report.state];
-const checkTone = (report: CheckReport) =>
-  report.state === 'passed' && report.current
-    ? 'ok'
-    : report.state === 'refused' && !notCompared(report)
-      ? 'bad'
-      : 'warn';
-const reasonText = (code: string, sorting: boolean) =>
-  (sorting ? X.sorting.reasons[code] : undefined) ??
-  X.report.reasons[code] ??
-  X.report.reasonOther(code);
-const isSorting = (report: CheckReport, sorting: boolean) =>
-  report.comparisonMode ? report.comparisonMode === 'sorting' : sorting;
+  report.state === 'passed' && !report.current
+    ? X.report.outdatedState
+    : X.report.state[report.state];
 const VERDICT_TONE = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
 
 /**
@@ -135,13 +119,11 @@ function Body({
   const shown = checks.find((c) => c.id === selected) ?? checks[0] ?? null;
   const startError = start.error instanceof ApiError ? start.error.message : null;
 
-  const showReport = (id: string) => {
-    setSelected(id);
-    if (shown?.id === id) focusReport();
-  };
-
   useEffect(() => {
-    if (selected) focusReport();
+    if (!selected) return;
+    const title = document.getElementById('accel-report');
+    title?.focus({ preventScroll: true });
+    title?.scrollIntoView({ block: 'start' });
   }, [selected]);
 
   if (!view.supported)
@@ -157,37 +139,6 @@ function Body({
 
   return (
     <div className="stack accel-body">
-      {/* 확인의 진행과 결과를 첫 화면에 둔다. 자세한 표는 아래 결과 카드에 있다. */}
-      {view.running && (
-        <Card pad className="stack" aria-busy="true">
-          <div role="status" aria-live="polite" className="stack">
-            <h2 className="h3">{X.running.title(runtimeName(view.running.runtime))}</h2>
-            <ProgressBar
-              value={view.running.total ? (view.running.done ?? 0) / view.running.total : 0}
-              label={X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
-            />
-            <p className="small">
-              {X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
-            </p>
-            <p className="small muted">{X.running.note}</p>
-          </div>
-          {canCheck && (
-            <div>
-              <Button
-                size="sm"
-                disabled={cancel.isPending}
-                onClick={() => cancel.mutate((view.running as CheckReport).id)}
-              >
-                {X.running.cancel}
-              </Button>
-            </div>
-          )}
-        </Card>
-      )}
-      {!view.running && checks[0] && (
-        <Latest report={checks[0]} sorting={sorting} onShow={() => showReport(checks[0]!.id)} />
-      )}
-
       <Current projectId={projectId} modelId={modelId} view={view} canManage={canManage} />
 
       <Card pad role="region" className="stack" aria-labelledby="accel-runtimes">
@@ -271,7 +222,40 @@ function Body({
         )}
       </Card>
 
-      {shown && <Report key={shown.id} report={shown} sorting={isSorting(shown, sorting)} />}
+      {view.running && (
+        <Card pad className="stack" aria-busy="true">
+          <div role="status" aria-live="polite" className="stack">
+            <h2 className="h3">{X.running.title(runtimeName(view.running.runtime))}</h2>
+            <ProgressBar
+              value={view.running.total ? (view.running.done ?? 0) / view.running.total : 0}
+              label={X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
+            />
+            <p className="small">
+              {X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
+            </p>
+            <p className="small muted">{X.running.note}</p>
+          </div>
+          {canCheck && (
+            <div>
+              <Button
+                size="sm"
+                disabled={cancel.isPending}
+                onClick={() => cancel.mutate((view.running as CheckReport).id)}
+              >
+                {X.running.cancel}
+              </Button>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {shown && (
+        <Report
+          key={shown.id}
+          report={shown}
+          sorting={shown.comparisonMode ? shown.comparisonMode === 'sorting' : sorting}
+        />
+      )}
 
       <History view={view} shown={shown?.id ?? null} onShow={setSelected} />
 
@@ -285,49 +269,6 @@ function Body({
         </ul>
       </Fold>
     </div>
-  );
-}
-
-function focusReport() {
-  const title = document.getElementById('accel-report');
-  title?.focus({ preventScroll: true });
-  title?.scrollIntoView({ block: 'start' });
-}
-
-/** 마지막 확인이 어떻게 끝났는지 한 줄로 */
-function Latest({
-  report,
-  sorting,
-  onShow,
-}: {
-  report: CheckReport;
-  sorting: boolean;
-  onShow: () => void;
-}) {
-  const [reason] = report.reasons ?? [];
-  const compared = report.counts?.compared ?? 0;
-  return (
-    <Card pad className="row between" data-testid="accel-latest">
-      <p role="status">
-        <b>{X.latest(runtimeName(report.runtime))}</b>{' '}
-        <span className={`pill ${checkTone(report)}`}>{checkLabel(report)}</span>{' '}
-        <span className="small muted">
-          {[
-            formatStampSeconds(report.finishedAt ?? report.startedAt),
-            compared > 0 ? X.report.comparedPhotos(compared) : null,
-            report.speedup != null ? X.report.speedup(report.speedup) : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-        {report.state === 'refused' && reason && (
-          <span className="accel-sub">{reasonText(reason, isSorting(report, sorting))}</span>
-        )}
-      </p>
-      <Button size="sm" onClick={onShow}>
-        {X.showLatest}
-      </Button>
-    </Card>
   );
 }
 
@@ -439,7 +380,12 @@ function Report({ sorting, report }: { report: CheckReport; sorting: boolean }) 
   const name = runtimeName(report.runtime);
   const counts = report.counts ?? {};
   const compared = counts.compared ?? 0;
-  const tone = checkTone(report);
+  const tone =
+    report.state === 'passed' && report.current
+      ? 'ok'
+      : report.state === 'refused'
+        ? 'bad'
+        : 'warn';
   const failures = !!(counts.referenceFailed || counts.acceleratedFailed);
   const timed = compared > 0;
   const mode = report.comparisonMode;
@@ -454,9 +400,7 @@ function Report({ sorting, report }: { report: CheckReport; sorting: boolean }) 
           ? X.sorting.passedBody(compared)
           : X.report.passedBody(compared)
       : report.state === 'refused'
-        ? notCompared(report)
-          ? X.report.notComparedBody
-          : X.report.refusedBody
+        ? X.report.refusedBody
         : report.state === 'cancelled'
           ? X.report.cancelledBody
           : X.report.failedBody;
@@ -466,7 +410,7 @@ function Report({ sorting, report }: { report: CheckReport; sorting: boolean }) 
         <h2 id="accel-report" tabIndex={-1} className="h3">
           {X.report.title(name)}
         </h2>
-        <span className={`pill ${tone}`} data-state={report.state}>
+        <span className={`pill ${tone === 'bad' ? 'bad' : tone}`} data-state={report.state}>
           {checkLabel(report)}
         </span>
       </div>
@@ -477,7 +421,11 @@ function Report({ sorting, report }: { report: CheckReport; sorting: boolean }) 
       {report.state === 'refused' && (report.reasons ?? []).length > 0 && (
         <ul className="accel-reasons" role="list">
           {(report.reasons ?? []).map((code) => (
-            <li key={code}>{reasonText(code, sorting)}</li>
+            <li key={code}>
+              {(sorting ? X.sorting.reasons[code] : undefined) ??
+                X.report.reasons[code] ??
+                X.report.reasonOther(code)}
+            </li>
           ))}
         </ul>
       )}
@@ -631,11 +579,11 @@ function Report({ sorting, report }: { report: CheckReport; sorting: boolean }) 
       <dl className="accel-conditions">
         <div>
           <dt>{X.report.cond.device}</dt>
-          <dd>{X.device({ ...report.device, cores: null })}</dd>
+          <dd>{X.device(report.device)}</dd>
         </div>
         <div>
           <dt>{X.report.cond.referenceDevice}</dt>
-          <dd>{X.device({ ...report.referenceDevice, cores: null })}</dd>
+          <dd>{X.device(report.referenceDevice)}</dd>
         </div>
         <div>
           <dt>{X.report.cond.photos}</dt>

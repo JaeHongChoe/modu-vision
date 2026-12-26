@@ -18,8 +18,6 @@ import asyncio
 import re
 import struct
 
-from line_platform import COMMAND_WORDS
-
 COMPANY = b"LSIS-XGT"
 SOURCE_CLIENT = 0x33
 SOURCE_SERVER = 0x11
@@ -182,14 +180,13 @@ class XgtLink:
         return parse_reply(body, command=command, kind=kind, invoke=invoke, expected_invoke=token, blocks=blocks)
 
     async def read(self):
-        (data,) = await self._exchange(lambda t: continuous_read(t, self.command, 2 * COMMAND_WORDS),
-                                       READ_ACK, CONTINUOUS, 1)
-        if len(data) != 2 * COMMAND_WORDS:
+        (data,) = await self._exchange(lambda t: continuous_read(t, self.command, 4), READ_ACK, CONTINUOUS, 1)
+        if len(data) != 4:
             raise XgtFrameError("XGT command size")
-        return list(struct.unpack(f"<{COMMAND_WORDS}H", data))
+        return list(struct.unpack("<2H", data))
 
     async def write(self, words):
-        data = struct.pack(f"<{len(words)}H", *words)
+        data = struct.pack("<13H", *words)
         await self._exchange(lambda t: continuous_write(t, self.status, data), WRITE_ACK, CONTINUOUS, 1)
 
 

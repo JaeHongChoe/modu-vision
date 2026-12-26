@@ -5,8 +5,8 @@ import { expectNoRawIds } from '../e2e/rawIds';
 
 /**
  * 진짜 백엔드의 검사 실행 가속 계약. 서버에 설치된 실행 방식에 따라 결과가 달라지므로 먼저 서버의 상태를 읽고,
- * 설치되지 않은 실행 방식은 확인이 '비교하지 못함'으로 끝나고(기준을 충족하지 못했다고 하지 않는다), 결과가 무엇이든
- * 서버가 가속 실행을 판정에 적용하지 않는다는 것을 화면과 서버 양쪽에서 확인한다. 사진은 모두 합성 PNG다.
+ * 설치되지 않은 실행 방식은 확인이 '기준 미충족'으로 끝나고, 결과가 무엇이든 서버가 가속 실행을 판정에 적용하지
+ * 않는다는 것을 화면과 서버 양쪽에서 확인한다. 사진은 모두 합성 PNG다.
  */
 type Status = {
   supported: boolean;
@@ -89,15 +89,8 @@ test('검사 실행 가속: 측정만 하고 판정은 기준 실행으로 한�
   if (!openvino.available) {
     expect(report.state).toBe('refused');
     expect(report.reasons).toEqual(['not_installed']);
-    expect(report.counts.compared).toBe(0);
-    await expect(result.locator('.pill')).toHaveText('비교하지 못함');
-    await expect(result).toContainText(
-      '아래 이유로 두 실행을 비교하지 못했습니다. 기준을 충족하는지는 확인되지 않았습니다.',
-    );
-    await expect(result.getByRole('listitem')).toHaveText([
-      '가속 실행 프로그램이 서버에 설치되어 있지 않습니다.',
-    ]);
-    await expect(result).not.toContainText('기준 미충족');
+    await expect(result).toContainText('기준 미충족');
+    await expect(result).toContainText('가속 실행 프로그램이 서버에 설치되어 있지 않습니다.');
   }
   if (report.state === 'passed') {
     expect(report.counts.lenient).toBe(0);

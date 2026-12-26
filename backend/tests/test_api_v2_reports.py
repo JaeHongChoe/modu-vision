@@ -284,7 +284,6 @@ def test_inspection_report_links_second_checks_only_to_their_decision_revision(s
     for rev, decision, who, action in [(1, "분류 · OK" if sorting else "합격", "둘째검사자", "다른 의견"),
                                        (3, "분류 · NG" if sorting else "불합격", "재확인자", "동의")]:
         assert f"<td>1</td><td>{rev}</td><td>{decision}</td><td>첫검사자</td><td>{who}</td><td>{action}</td>" in checks
-    assert checks.count("<td>기록 없음</td>") == 2  # opinions stored before their condition was
 
 
 @pytest.mark.parametrize("trial", [False, True])

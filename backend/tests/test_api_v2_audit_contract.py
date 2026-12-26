@@ -5,10 +5,10 @@ import io
 import json
 import time
 
+import pytest
 from PIL import Image
 
 from backend.api.v2 import inspection, routes, store, training_options
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import create, png, server, wait
 from backend.tests.test_api_v2_segmentation import sample
 
@@ -66,7 +66,6 @@ def test_review_undo_is_audited_and_stale_saves_fail(server, monkeypatch):
     payload = dict(decision="OK", policyRevision=token, revision=0)
     assert api.post(run + "/photos/2/decision", json=payload).json()["code"] == "processing_failed"
     assert api.post(path, json=dict(payload, policyRevision="x")).json()["code"] == "policy_changed"
-    look(api, run, 1)
     assert api.post(path, json=payload).json()["decisionRevision"] == 1
     assert api.delete(path, params=dict(revision=1, policyRevision=token)).json()["decisionRevision"] == 2
     assert api.delete(path, params=dict(revision=1, policyRevision=token)).status_code == 409
@@ -204,8 +203,12 @@ def test_normal_aliases_and_role_revisions_still_guard_project_changes():
     assert routes._policy_revision(dict(role, normalRevision=1)) != initial
 
 
-def test_training_preview_and_estimate_never_submit(server, monkeypatch):
+@pytest.mark.parametrize("installed", [True, False])
+def test_training_preview_and_estimate_never_submit(server, monkeypatch, installed):
     _, api = server
+    # Which files a server has decides whether the training would start from nothing; the case sets it itself.
+    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+    monkeypatch.setattr(routes, "_pretrained", lambda task: installed)
     project = create(api)
     base = "/api/v2/projects/" + project
     monkeypatch.setattr(routes, "_training_profile", lambda request: "product")
@@ -213,13 +216,18 @@ def test_training_preview_and_estimate_never_submit(server, monkeypatch):
     memory = dict(estimatedBytes=5, availableBytes=2, limitBytes=1, fits=False)
     monkeypatch.setattr(training_options, "memory_estimate", lambda *a: memory)
     payload = {"advanced": {"batchSize": 4, "inputSize": 128}}
+    from_nothing = None if installed else {
+        "reason": "file_missing", "model": "efficientnet_b0", "photos": 0, "batchSize": 4, "rounds": 100,
+        "steps": 0, "minimumSteps": 100}
     assert api.post(base + "/training/preflight", json=payload).json() == {
         "device": "cuda:0", "status": "insufficient", "memory": memory,
         "designationBlocker": None, "largePhotos": None,
+        "fromNothing": from_nothing,
     }
     for path in ("/training/preflight", "/training/estimate"):
         assert api.post(base + path, json={"advanced": {"inputSize": 0}}).json()["code"] == "invalid_training_option"
-    assert api.post(base + "/training/estimate", json=payload).json() == {"estimatedSeconds": None, "basis": None}
+    assert api.post(base + "/training/estimate", json=payload).json() == {
+        "estimatedSeconds": None, "basis": None, **({} if installed else {"fromNothing": from_nothing})}  # R358
     assert api.get(base).json()["latestJob"] is None
     model = api.get(base + "/training/catalogue").json()["models"][0]
     assert model["displayName"] == "분류 경량형"

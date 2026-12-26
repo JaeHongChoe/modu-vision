@@ -9,7 +9,7 @@ import type {
 } from '../generated';
 import { ApiError, type Photo } from '../types';
 import { UNLABELED } from '../../domain/dataset';
-import { filenameOf, type Http } from './client';
+import type { Http } from './client';
 import { labelNameOf, photoFromServer } from './mapping';
 import type { ServerPhoto } from './serverTypes';
 
@@ -20,6 +20,20 @@ const PAGE = 500;
 function photoOf(raw: Record<string, unknown>): Photo {
   const p = raw as unknown as ServerPhoto;
   return photoFromServer(p, p.thumbnailUrl);
+}
+
+/** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */
+function filenameOf(headers: Headers, fallback: string): string {
+  const value = headers.get('content-disposition') ?? '';
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(value);
+  if (star?.[1]) {
+    try {
+      return decodeURIComponent(star[1]);
+    } catch {
+      /* 그대로 둔다 */
+    }
+  }
+  return /filename="([^"]+)"/i.exec(value)?.[1] ?? fallback;
 }
 
 /** 화면의 칸 열쇠 → 서버의 칸 (이름표 이름, 양품 기준은 good·defect, 이름표 없음은 '') */

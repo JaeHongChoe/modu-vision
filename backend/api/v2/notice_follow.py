@@ -298,7 +298,7 @@ def _place(directory, db):
     row = db.execute("select mark,after,change from mes.notice_place where id=1").fetchone()
     place = dict(mark=row[0], after=row[1], change=row[2], changed=False) if row else dict(
         mark=None, after="", change=None, changed=True)
-    mark = settings_mark(directory, db)
+    mark = _mark(directory, db)
     if mark != place["mark"]:
         at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
         # Which two-person check the records were compared with before: with it the records that change can be counted
@@ -328,7 +328,7 @@ def _changed(directory, change):
     return {**dict.fromkeys(back["standing"], False), **dict.fromkeys(back["ended"], True)}
 
 
-def settings_mark(directory, db):
+def _mark(directory, db):
     """What can concern every record: the settings, and the models that were stopped."""
     if _lost(directory):
         return UNREAD + "/"
@@ -464,7 +464,7 @@ def _queue(directory, looked, identifiers, page, place):
     try:
         with decision_records.connection(directory) as db:
             db.execute("begin immediate")
-            if place["change"] and place["mark"] != settings_mark(directory, db):
+            if place["change"] and place["mark"] != _mark(directory, db):
                 return   # changed once more: from the first on again
             rows = db.execute("""select t.id,t.verdict,t.sure,t.queued,d.body from mes.notice_told t left join mes.decisions d using(id)
                                  where t.id in (select value from json_each(?)) or t.pixels in (select value from json_each(?))""",

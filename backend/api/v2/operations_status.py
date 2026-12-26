@@ -146,8 +146,7 @@ class PassCopyIssue(BaseModel):
                              "and a per-verdict copy has its own")
     name: str | None
     folder: str
-    state: Literal["missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced",
-                   "unlisted"]
+    state: Literal["missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "unlisted"]
     at: str
     file: str | None = Field(None, description="the copy's file name in the pass folder; for a per-verdict copy, "
                              "its place below the output folder")
@@ -155,18 +154,15 @@ class PassCopyIssue(BaseModel):
                              "managers and administrators")
     folderChanged: bool = Field(False, description="waiting: the connected folder is not the one the copy was put in")
     # Of a copy that waits: the verdict folder it lies in now (absent: not known) and the one it belongs in. Of one that was
-    # ``found``: the folder it was moved to (the pass folder: not yet; absent: it was gone). Of one that was
-    # ``replaced``: the folder the file was moved to. Of one that lies ``elsewhere``:
+    # ``found``: the folder it was moved to (the pass folder: not yet; absent: it was gone). Of one that lies ``elsewhere``:
     # the folder it lies in, and the pass folder.
     place: str | None = None
     target: str | None = None
     cause: Literal["name_taken", "other_file", "not_comparable"] | None = Field(
         None, description="waiting for the pass folder: a different file has the name there, the file is not the photo that was "
                           "judged, or nothing on record says what that photo held")
-    finding: int | None = Field(None, description="found, elsewhere, foreign, replaced, unlisted: the number of the finding, to "
-                                "acknowledge it with")
-    other: str | None = Field(None, description="found, elsewhere: a second, different file that had the same name and was "
-                              "kept. replaced: the name the file had in the pass folder")
+    finding: int | None = Field(None, description="found, elsewhere, foreign, unlisted: the number of the finding, to acknowledge it with")
+    other: str | None = Field(None, description="found, elsewhere: a second, different file that had the same name and was kept")
 
 
 class FolderNotCompared(BaseModel):
@@ -197,9 +193,7 @@ class PassCopyIssues(BaseModel):
     moved out at that time; the next process may have taken the part before. ``elsewhere``: the photo is a pass and its file
     lies in another folder. The server does not move that one by itself, only after a person confirmed the photo again.
     ``foreign``: another folder is connected in the place of the output folder, and in its pass folder lies a file that has
-    the name of a copy and is not the photo; it was left there. ``replaced``: the photo is no pass, and the file that had the
-    name of its copy in the pass folder does not hold the photo that was judged. It was moved out (``place``) and never goes
-    back by itself; the copy itself was not there. ``unlisted``: a per-verdict copy that is on no record (made
+    the name of a copy and is not the photo; it was left there. ``unlisted``: a per-verdict copy that is on no record (made
     after the backup that was restored) has files in its pass folder; ``run`` is empty and ``photoId`` 0."""
     missing: int
     waiting: int
@@ -209,11 +203,8 @@ class PassCopyIssues(BaseModel):
     found: int = 0
     elsewhere: int = 0
     foreign: int = 0
-    replaced: int = 0
     unlisted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
-    inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and still lie "
-                              "in the pass folder")
     moved: int = 0
     # Copies that were gone, or removed from a released folder by hand, as a manager or administrator recorded.
     acknowledged: int = 0

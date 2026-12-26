@@ -30,5 +30,4 @@ export { ApiProvider, useApi, useCapabilities } from './context';
 export * from './hooks';
 export * from './homeHooks';
 export * from './photoView';
-export * from './photoAsk';
 export * from './photoViewHooks';

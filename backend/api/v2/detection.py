@@ -206,10 +206,9 @@ def snapshot(project, state, assigned=None):
     import tempfile
     import shutil
     from pathlib import Path
-    from PIL import Image
+    from PIL import Image, ImageOps
     from backend.api.v2 import store
 
-    from .inspection_region import masked_photo
     from .model_manifests import preserve
     from .prelabel import check_training_reviews
 
@@ -237,7 +236,7 @@ def snapshot(project, state, assigned=None):
                 with Image.open(source) as im:
                     if im.getexif().get(274, 1) != 1:
                         name = pid + ".png"
-                        masked_photo(source).save(folder / name)
+                        ImageOps.exif_transpose(im).convert("RGB").save(folder / name)
                         digest = store.sha256_file(folder / name)
                     else:
                         digest = p["sha256"]

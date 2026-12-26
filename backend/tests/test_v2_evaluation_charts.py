@@ -183,25 +183,6 @@ def test_classification_preview_matches_the_server_rule_at_every_threshold(seede
         previewUrl=f"/api/v2/projects/{project_id}/photos/{PIDS[0]}/preview")
 
 
-@pytest.mark.parametrize("moved", ["the list", "the list and the folder"])
-def test_the_preview_keeps_its_photos_after_a_move_of_the_server(seeded, moved):
-    """The lists name the place of another server; behind the data folder the path is the same (``training_files``)."""
-    _, api, project_of = seeded
-    project_id = create(api, "옮긴 서버", "classification")
-    project = project_of(project_id)
-    seed_classifier(project, {"classes": ["NG", "OK"]})
-    before = charts(api, project_id)["preview"]["photos"]
-    assert [row["photoId"] for row in before] == PIDS[:7]
-    here, there = str(store.v2_dir(project)), "/srv/earlier/projects/part/v2"
-    file = Path(project["models_dir"]) / MODEL / "getitune-input.json"
-    file.write_text(file.read_text().replace(json.dumps(here)[1:-1], there))
-    assert there in file.read_text()
-    if moved == "the list and the folder":
-        with store.edit_job(project, MODEL) as entry:
-            entry["frozenSource"] = entry["frozenSource"].replace(here, there)
-    assert charts(api, project_id)["preview"]["photos"] == before
-
-
 @pytest.mark.parametrize("problem", ["selection", "missing", "duplicate", "invalid", "partial", "matrix"])
 def test_threshold_preview_never_invents_a_test_result(seeded, problem):
     _, api, project_of = seeded

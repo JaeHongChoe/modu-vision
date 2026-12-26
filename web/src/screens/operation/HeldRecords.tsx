@@ -202,7 +202,7 @@ function Page(scope: PageProps) {
     return <RetryNotice message={H.changed} onRetry={retry} />;
   const next = data.nextCursor;
   const paginate = cursors.length > 0 || !!next;
-  const hasHash = data.items.some((d) => isPhotoHash(d.photoHash ?? null));
+  const hasHash = data.items.some((d) => isPhotoHash(d.photoHash));
   const hashLabel = !hasHash ? D.photo : fullHash ? H.wholeHash : H.hashPrefix;
   const zone = scope.timeZone;
   return (
@@ -275,7 +275,7 @@ function Page(scope: PageProps) {
                 <td className="mono small">
                   <bdi>{d.decisionId}</bdi>
                 </td>
-                <td className="mono small">{photoHash(d.photoHash ?? null, fullHash)}</td>
+                <td className="mono small">{photoHash(d.photoHash, fullHash)}</td>
               </tr>
             ))}
           </tbody>

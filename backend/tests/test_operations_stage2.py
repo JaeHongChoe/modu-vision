@@ -425,7 +425,7 @@ def test_live_copy_preserves_original_basename(tmp_path):
         db.execute("insert into snapshots values(1,0)")
         fd = os.open(output, os.O_RDONLY)
         try:
-            inspection.copy_watch_results(root, db, fd, opened=None)
+            inspection.copy_watch_results(root, db, fd)
         finally:
             os.close(fd)
         assert db.execute("select copied from snapshots").fetchone()[0] == 1
@@ -461,8 +461,8 @@ def test_live_sorting_copies_class_names_separately_from_verdicts_and_keeps_revi
             db.execute("insert into snapshots values(?, 0)", (i,))
         fd = os.open(output, os.O_RDONLY)
         try:
-            inspection.copy_watch_results(root, db, fd, recipe=recipe, opened=None)
-            inspection.copy_watch_results(root, db, fd, recipe=recipe, opened=None)
+            inspection.copy_watch_results(root, db, fd, recipe=recipe)
+            inspection.copy_watch_results(root, db, fd, recipe=recipe)
         finally:
             os.close(fd)
         assert db.execute("select sum(copied) from snapshots").fetchone()[0] == 13

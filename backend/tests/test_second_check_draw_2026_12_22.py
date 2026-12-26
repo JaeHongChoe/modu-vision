@@ -14,7 +14,6 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import access, inspection, review_claims
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import photo, run_id
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
@@ -60,11 +59,10 @@ def test_a_pass_waiting_for_its_second_person_is_not_repeated_in_a_later_inspect
     assert shown["decisionSourceRun"] is None and shown["needsReview"], shown
     assert passed(api, second) == 0
     item, = [found for found in clients["member"].get(base + "/review").json()["items"]
-             if found.get("run") == run_id(first)]
-    assert item["kind"] == "inspection", item   # an ordinary re-check for an inspector; the answer is the second opinion
-    answer = decide(clients["member"], first, summary, 1, "OK", photo(clients["member"], first)["decisionRevision"],
-                    visibleMs=600)
-    assert answer.status_code == 200, answer.text
+             if found["kind"] == "second" and found.get("run") == run_id(first)]
+    for step in (dict(action="claim"), dict(action="decide", verdict="OK", visibleMs=600)):   # blind: own verdict
+        answer = clients["member"].post(base + "/review/actions", json={"item": item["id"], **step})
+        assert answer.status_code == 200, answer.text
     assert passed(api, first) == 1
     shown = photo(api, second)
     assert shown["decisionSourceRun"] is None and shown["needsReview"] and passed(api, second) == 0, shown
@@ -76,7 +74,6 @@ def _second_items(api, base):
 
 def _agree(api, base):
     item, = _second_items(api, base)
-    look(api, f"{base}/inspections/{item['run']}", item["photoId"])   # the second person opens the photo
     for step in (dict(action="claim"), dict(action="agree")):
         api.post(base + "/review/actions", json={"item": item["id"], **step}).raise_for_status()
 

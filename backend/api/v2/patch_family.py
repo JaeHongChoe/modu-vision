@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 
 from backend.api.v2 import model_manifests, store
 from backend.api.v2.errors import ApiV2Error
-from backend.engine import model_files, patch_runtime, training_files
+from backend.engine import model_files, patch_runtime
 
 
 def read(root, filename):
@@ -66,57 +66,44 @@ def evaluation_photos(project, digest, result):
     return dict(result, photos=rows)
 
 
-def _test_is_open(project, root, model_id):
-    """Whether the chosen candidate of a search still has no evaluation of its test photos.
-
-    Search ranks candidates using validation only. Independent evidence is made for a later request, while the frozen
-    split matches."""
-    from .training_options import split_digest
-
-    state = model_manifests.model_state(project, model_id)
-    job = state["jobs"][model_id]
-    return bool(job.get("manifestDigest") and job.get("validationOnly") and job["splitCounts"].get("test")
-                and split_digest(state) == job.get("splitDigest")
-                and not any(row["split"] == "test" for row in read(root, "patch-results.json")))
-
-
-def _evaluate_test(project, root, model_id):
-    """Other requests of the project do not wait: only the writing takes its lock."""
-    with model_manifests.refusing():
-        recipe = training_files.recipe(project["project_dir"], read(root, "getitune-input.json"), ("test",))
-    for row in recipe["rows"]:
-        sources = row[:2] if project["task"] == "segmentation" else row[:1]
-        if not all(Path(p).resolve().is_relative_to(store.v2_dir(project).resolve()) for p in sources):
-            raise ApiV2Error(409, "model_stale", "시험 사진 기록이 변경되었습니다.")
-    with model_manifests.refusing():
-        found = patch_runtime.evaluate(root, recipe, recipe["rows"])
-    with store.project_lock(project):
-        if _test_is_open(project, root, model_id):
-            _write(root, [*read(root, "patch-results.json"), *found])
-
-
-def _write(root, rows):
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as file:
-        json.dump(rows, file)
-    Path(file.name).replace(root / "patch-results.json")
-
-
 def results(project, model_id):
-    from . import evaluation_jobs
     from .training_options import split_digest
 
     root = Path(project["models_dir"]) / model_id
-    evaluation_jobs.evaluated(project, model_id, "test",
-                              lambda: None if _test_is_open(project, root, model_id) else True,
-                              lambda: _evaluate_test(project, root, model_id))
     with store.project_lock(project):
         state = model_manifests.model_state(project, model_id)
         job = state["jobs"][model_id]
         stale = split_digest(state) != job.get("splitDigest")
         rows = read(root, "patch-results.json")
         meta = read(root, "model_meta.json")
-        if not stale and restore_candidates(project, root, state, job, rows):
-            _write(root, rows)
+        changed = not stale and restore_candidates(project, root, state, job, rows)
+        # Search ranks candidates using validation only. Materialize independent
+        # evidence only on a later results request, while the frozen split matches.
+        if (
+            job.get("manifestDigest") and job.get("validationOnly")
+            and not stale
+            and job["splitCounts"].get("test")
+            and not any(r["split"] == "test" for r in rows)
+        ):
+            recipe = read(root, "getitune-input.json")
+            test = [r for r in recipe["rows"] if r[2] == "test"]
+            for row in test:
+                sources = row[:2] if project["task"] == "segmentation" else row[:1]
+                if not all(
+                    Path(p).resolve().is_relative_to(store.v2_dir(project).resolve())
+                    for p in sources
+                ):
+                    raise ApiV2Error(
+                        409, "model_stale", "시험 사진 기록이 변경되었습니다."
+                    )
+            rows.extend(patch_runtime.evaluate(root, recipe, test))
+            changed = True
+        if changed:
+            with NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=root, delete=False
+            ) as file:
+                json.dump(rows, file)
+            Path(file.name).replace(root / "patch-results.json")
     split = "test" if any(r["split"] == "test" for r in rows) else "val"
     photos = [r for r in rows if r["split"] == split]
     for row in photos:

@@ -50,9 +50,9 @@ test('사진을 화면 밖에 둔 채 다음 장으로 넘긴 경우 합격 키�
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('button', { name: '확인 시작' }).first().click();
+  await page.setViewportSize({ width: 680, height: 300 });
+  await page.locator('.review-image').scrollIntoViewIfNeeded();
   await page.locator('.review[data-confirm-photo]').waitFor();
-  // 사진과 단추가 위아래로 놓이는 좁은 창이어야 사진만 화면 밖으로 나간다.
-  await page.setViewportSize({ width: 580, height: 300 });
   const heading = page.locator('.review h2 .mono');
   const picture = page.locator('.review-image');
   const pass = page.getByRole('button', { name: '합격으로 확정', exact: true });

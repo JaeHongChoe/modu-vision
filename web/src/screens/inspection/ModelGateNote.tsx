@@ -1,19 +1,13 @@
 import { hasTrainedModel, modelInputBlocked } from '../../domain/tasks';
 import { Button } from '../../components/Button';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  ApiError,
-  refreshInspectionPolicy,
-  useResults,
-  useResultsChecking,
-  type Project,
-} from '../../api';
+import { ApiError, refreshInspectionPolicy, useResults, type Project } from '../../api';
 import { numberedModelTitle } from '../../domain/modelNames';
 import { gateForbids, modelGate, type ModelGate } from '../../domain/nextStep';
 import { operation as O, overview } from '../../messages.operation';
 import type { PassEvidence } from '../../api/passEvidence';
 import { evidence as E } from '../../messages.evidence';
-import { inspection as M, result } from '../../messages';
+import { inspection as M } from '../../messages';
 import { matchesResultModel, useResultModel } from '../result/useResultModel';
 import { segmentationReading } from '../result/SegmentationReview';
 
@@ -26,7 +20,6 @@ export function useModelGate(project: Project) {
   const knownHold = modelInputBlocked(project);
   const trained = hasTrainedModel(project) && !knownHold;
   const results = useResults(project.id, trained);
-  const checking = useResultsChecking(project.id);
   const { items, usedId: id, choice, models } = useResultModel(project, trained);
   const selected = items.find((item) => item.id === id);
   const r = results.data;
@@ -47,7 +40,6 @@ export function useModelGate(project: Project) {
       (results.isPending ||
         (changed && (results.isFetching || models.isFetching)) ||
         (results.isFetching && (!results.isFetchedAfterMount || results.isError))),
-    checking,
     failed: trained && (results.isError || changed),
     failureMessage: changed
       ? M.gateUnavailable
@@ -69,7 +61,7 @@ export function GateStatus({
   if (state.pending)
     return (
       <span className="why" role="status">
-        {state.checking ? result.checking : M.gateChecking}
+        {M.gateChecking}
       </span>
     );
   if (state.failed)

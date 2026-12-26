@@ -8,7 +8,6 @@ import pytest
 
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_crosscheck_paths import today
-from backend.tests.photo_shown import look
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers, undo  # noqa: F401
@@ -315,7 +314,6 @@ def test_j1_switched_on_during_a_region_answer_the_answer_says_the_pass_waits(re
 def seen_agreement(api, other, base, run, revision=1):
     """The other person agrees with the decision they were shown (the check not blind)."""
     item = f"second/inspection/{run_id(run)}-1/{revision}"
-    look(other, run, 1)
     for action in (dict(action="claim"), dict(action="agree", visibleMs=700)):
         other.post(base + "/review/actions", json=dict(item=item, **action)).raise_for_status()
     return item

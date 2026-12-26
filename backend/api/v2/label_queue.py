@@ -13,7 +13,6 @@ from pydantic import BaseModel
 
 from backend.api.routes_evaluation import _evaluation_class_semantics
 from backend.assistant.catalogue import policy
-from backend.engine import training_files
 from backend.engine.getitune_detection import Detector
 from backend.engine.getitune_runtime import classifier
 from backend.engine.label_priority import Candidate, disagree, embedding, rank, uncertainty
@@ -105,9 +104,9 @@ class Model:
         if self.task == "detection":
             return {row[3] for row in rows if row[2] == "train"}
         mapping = self.entry.get("photos", {})
-        root = store.photos_dir(self.project)
-        paths = (training_files.present(root.parent.parent, row[0]) for row in rows if row[2] == "train")
-        return {mapping.get(path.relative_to(root).as_posix()) for path in paths if path and path.is_relative_to(root)}
+        root = store.photos_dir(self.project).resolve()
+        return {mapping.get(Path(row[0]).relative_to(root).as_posix())
+                for row in rows if row[2] == "train" and Path(row[0]).is_relative_to(root)}
 
 
 def _read(project, path):

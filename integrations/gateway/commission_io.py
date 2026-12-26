@@ -1,5 +1,4 @@
 """Commissioning-only I/O. The PLC alone owns the production trigger and heartbeat."""
-import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 import json
@@ -10,13 +9,10 @@ import threading
 import time
 
 import line_platform
-from mqtt_output import LATE_SECONDS
 
-# Separate request[2] and readback[24] in the supplier's isolated test program.
+# Separate request[2] and readback[18] in the supplier's isolated test program.
 # Never accept operator-specified write addresses.
 PERMIT = 0xC105
-READS = 50   # attempts to read a whole block
-READBACK = 6 + line_platform.STATUS_WORDS   # permit, scan, trigger, heartbeat, unsafe, status image, scan again
 AREAS = {
     "melsec-3e": ("D1000", "D1002"),
     "melsec-3e-ascii": ("D1000", "D1002"),
@@ -29,27 +25,6 @@ class CheckFailed(Exception):
     """Only static, site-neutral text can be used here."""
 
 
-class LateNotice(CheckFailed):
-    """The notification says what the PLC received, but it was published late: the MES must not apply it."""
-
-    def __init__(self, last=None):
-        # ``last``: what the gateway's status file says about this notification (mqtt.last).
-        last = last or {}
-        published, stored = last.get("published"), last.get("stored")
-        if published is None:
-            self.cause = "발행까지 걸린 시간 확인 안 됨"
-        elif stored is not None and stored >= max(LATE_SECONDS / 2, published / 2):
-            self.cause = f"발행까지 {published:.2f}초 · 대기열 저장 {stored:.2f}초"
-        elif last.get("behind"):
-            self.cause = f"발행까지 {published:.2f}초 · 앞선 알림이 대기열에 남아 있음"
-        else:
-            self.cause = f"발행까지 {published:.2f}초 · 브로커 연결 또는 전송 지연"
-        super().__init__(f"MQTT 알림의 내용은 PLC 결과와 같지만 늦게 발행되어 지연 알림(late=true)이 되었습니다({self.cause}"
-                         f" · 허용 {LATE_SECONDS:g}초). "
-                         + ("알림 대기열을 저장하는 라인 PC의 디스크가 느립니다. 디스크 상태와 백신 검사 대상을 확인하십시오."
-                            if "대기열 저장" in self.cause else "브로커 연결과 라인 PC의 디스크를 확인하십시오."))
-
-
 @dataclass(frozen=True)
 class Snapshot:
     scan: int
@@ -60,10 +35,10 @@ class Snapshot:
 
     @classmethod
     def parse(cls, values):
-        if (len(values) != READBACK or any(type(w) is not int or not 0 <= w <= 65535 for w in values)
+        if (len(values) != 18 or any(type(w) is not int or not 0 <= w <= 65535 for w in values)
                 or values[0] != PERMIT):
             raise CheckFailed("PLC 시운전 허가 또는 읽기 영역을 확인하십시오.")
-        return cls(*values[1:5], values[5:-1])
+        return cls(*values[1:5], values[5:])
 
 
 def require_separate_block(config):
@@ -71,16 +46,16 @@ def require_separate_block(config):
     from families import DEFAULTS
     if config.mode not in DEFAULTS:
         return
-    for field, size in (("command", line_platform.COMMAND_WORDS), ("status", line_platform.STATUS_WORDS)):
+    for field, size in (("command", 2), ("status", 13)):
         address = getattr(config, field) or DEFAULTS[config.mode][field]
         if config.mode.startswith("melsec"):
             import melsec
             device, start = melsec.parse_device(address)
-            overlaps = device == "D" and start < 1002 + READBACK and start + size > 1000
+            overlaps = device == "D" and start < 1020 and start + size > 1000
         elif config.mode == "xgt-fenet":
             import xgt
             device, _, start = xgt.parse_address(address)
-            overlaps = device == "D" and start < 2004 + 2 * READBACK and start + size * 2 > 2000
+            overlaps = device == "D" and start < 2040 and start + size * 2 > 2000
         else:
             tag = address.split("[")[0].strip().lower()
             overlaps = tag in ("testrequest", "testreadback")
@@ -92,38 +67,29 @@ class Fixture:
     def __init__(self, link, mode):
         self.link, self.mode = link, mode
 
-    async def _block(self):
+    async def read(self):
         if self.mode == "modbus-client":
-            reply = await self.link.read_holding_registers(1002, count=READBACK, device_id=1)
+            reply = await self.link.read_holding_registers(1002, count=18, device_id=1)
             if reply.isError():
                 raise ConnectionError
             data = reply.registers
         elif self.mode.startswith("melsec"):
             import melsec
             binary = self.link.binary
-            raw = await self.link._exchange(melsec.read_words(*self.link.command, READBACK, binary=binary))
-            data = melsec.decode_words(raw, READBACK, binary)
+            raw = await self.link._exchange(melsec.read_words(*self.link.command, 18, binary=binary))
+            data = melsec.decode_words(raw, 18, binary)
         elif self.mode == "xgt-fenet":
             import xgt
-            raw, = await self.link._exchange(lambda n: xgt.continuous_read(n, self.link.command, 2 * READBACK),
+            raw, = await self.link._exchange(lambda n: xgt.continuous_read(n, self.link.command, 36),
                                              xgt.READ_ACK, xgt.CONTINUOUS, 1)
-            data = list(struct.unpack(f"<{READBACK}H", raw))
+            data = list(struct.unpack("<18H", raw))
         else:
             import enip
-            raw = await self.link.request(enip.read_tag(self.link.command, READBACK), enip.READ_TAG)
-            kind, *data = struct.unpack(f"<{1 + READBACK}H", raw)
+            raw = await self.link.request(enip.read_tag(self.link.command, 18), enip.READ_TAG)
+            kind, *data = struct.unpack("<19H", raw)
             if kind != enip.TYPES["INT"][0]:
                 raise ConnectionError
-        return data
-
-    async def read(self):
-        """A whole readback: the scan number at both ends is the same, so no scan was copied over it."""
-        for _ in range(READS):
-            data = await self._block()
-            if len(data) != READBACK or data[1] == data[-1]:
-                return Snapshot.parse(data)
-            await asyncio.sleep(.002)
-        raise CheckFailed("PLC 시운전 읽기 영역을 한 스캔에 복사하는지 확인하십시오.")
+        return Snapshot.parse(data)
 
     async def request(self, seq, operation):
         if self.mode == "modbus-client":
@@ -247,21 +213,12 @@ class Subscription:
             if data.get("decisionId") != decision:
                 continue
             seq = data.get("sequence")
-            wrong = [name for name, differs in (
-                ("시운전 표시", data.get("commissioning") is not True),
-                ("실행 번호", data.get("run") != self.run),
-                ("QoS", msg.qos != 1),
-                ("보관 표시", bool(msg.retain)),
-                ("트리거 번호", data.get("trigger") != trigger),
-                ("판정", data.get("verdict") != verdict),
-                ("순번", type(seq) is not int or seq <= self.last),
-                ("코드 판독 실패 사유", unreadable and "code_unreadable" not in data.get("reasons", [])),
-                ("지연 표시", type(data.get("late")) is not bool)) if differs]
-            if wrong:
-                raise CheckFailed(f"MQTT 알림이 PLC 결과 또는 발행 조건과 다릅니다. 다른 항목: {', '.join(wrong)}")
+            if (data.get("commissioning") is not True or data.get("run") != self.run
+                    or msg.qos != 1 or msg.retain or data.get("late") is not False or data.get("trigger") != trigger
+                    or data.get("verdict") != verdict or type(seq) is not int or seq <= self.last
+                    or (unreadable and "code_unreadable" not in data.get("reasons", []))):
+                raise CheckFailed("MQTT 알림이 PLC 결과 또는 발행 조건과 다릅니다.")
             self.last = seq
-            if data["late"]:
-                raise LateNotice
             return
         raise CheckFailed("해당 판정의 MQTT 알림을 받지 못했습니다.")
 

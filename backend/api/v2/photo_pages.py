@@ -254,8 +254,6 @@ def metadata(db):
     raw, counts = db.execute("SELECT body,counts FROM meta").fetchone()
     from .access import DEFAULT_ROLE
     state = json.loads(raw)
-    if isinstance(state.get("reviewResults"), dict):
-        state["reviewResults"] = review_claims.Answers(state["reviewResults"])
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
     return state, json.loads(counts)

@@ -1,7 +1,6 @@
 /* 검사가 끝나는 동안 ‘확인 시작’의 자리를 지킨다. */
-.lead.run-lead-kept {
-  /* 상태마다 안내의 길이가 다르다. 화면의 너비를 다 써서 두 줄 안에 들게 하고 늘 두 줄의 자리를 둔다. */
-  max-width: none;
+.run-lead-kept {
+  /* 진행 중과 끝난 뒤의 안내는 한 줄 또는 두 줄이다. */
   min-height: 3.2em;
 }
 .run-progress-kept .run-head {
@@ -15,8 +14,4 @@
 }
 .run-progress-kept .prog {
   margin-top: 0;
-}
-/* 남은 재검이 없어진 시작 카드의 빈자리 */
-.start-kept {
-  visibility: hidden;
 }

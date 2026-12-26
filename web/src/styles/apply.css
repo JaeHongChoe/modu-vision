@@ -226,8 +226,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.line-number {
+.line-pending .line-separator {
+  display: none;
+}
+.line-pending .line-number {
   display: block;
+}
+.line-number {
   white-space: nowrap;
 }
 .line-pending th:last-child {

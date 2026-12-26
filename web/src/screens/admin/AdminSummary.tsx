@@ -383,9 +383,6 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
     ...(changed ? [M.alerts.changed] : []),
     ...(a.unreadableFolders ? [M.alerts.folders(a.unreadableFolders)] : []),
     ...(a.storageIssues ?? []).map((i) => go.storage(i, M.alerts.storage[i] ?? i)),
-    ...(a.stoppedProjects ? [go.notices(M.alerts.stoppedProjects(a.stoppedProjects))] : []),
-    ...(a.copyFolders?.length ? [go.folders(M.alerts.copyFolders(a.copyFolders.length))] : []),
-    ...(a.copyNotices ? [go.notices(M.alerts.copyNotices(a.copyNotices))] : []),
     ...(a.suspendedRejectProjects
       ? [go.notices(M.alerts.suspended(a.suspendedRejectProjects))]
       : []),

@@ -218,13 +218,6 @@ def install_guide(*, can_manage=True):
     return guide
 
 
-def shown_device(device):
-    """A page names the threads that the service may use. The record of a check keeps the processors of the machine,
-    which tell one machine from another and are compared later."""
-    from .model_timing import usable_cores
-    return dict(device, cores=usable_cores()) if device["kind"] == "cpu" else device
-
-
 def inspection_device_view():
     from backend import inspection_device
 
@@ -880,10 +873,9 @@ def acceleration_status(project_id: str, model_id: str, request: Request):
     return dict(
         modelId=model_id, task=project["task"], operating=state.get("activeModelId") == model_id,
         supported=unsupported is None, unsupportedReason=unsupported, evaluationPhotos=len(photos), split=split,
-        referenceRuntime=runtime_session.reference_name(),
-        referenceDevice=shown_device(runtime_session.reference_device()),
+        referenceRuntime=runtime_session.reference_name(), referenceDevice=runtime_session.reference_device(),
         runtimes=[dict(id=name, available=(reason := runtime_session.availability(name)) is None, reason=reason,
-                       device=shown_device(runtime_session.device(name))) for name in runtime_session.RUNTIMES],
+                       device=runtime_session.device(name)) for name in runtime_session.RUNTIMES],
         earlierApproval=_earlier_approval(root), running=running,
         checks=[c for c in checks if not running or c["id"] != running["id"]], events=_events(project, model_id),
         inspection=inspection_device_view(), install=install_guide(can_manage="manage" in access.allowed_actions(assigned)),

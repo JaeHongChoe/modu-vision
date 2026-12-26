@@ -33,11 +33,9 @@ import {
 } from './InputFolder';
 import { useFolderChoice } from './useFolderChoice';
 import { StartingRegion } from './InspectionRegionNotice';
-import { FilesChangedNotice, operatingStopped } from '../operation/FilesChangedNotice';
 import { GateStatus, ModelGateLine, useModelGate } from './ModelGateNote';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { gateForbids } from '../../domain/nextStep';
-import { CopyFolderHold } from './CopyFolderHold';
 import { outputFolderLabel } from './folderNames';
 import { watchSettings } from './watchSettings';
 
@@ -122,8 +120,7 @@ export function WatchStartView({ project }: { project: Project }) {
           (project.task === 'goodbad' || project.task === 'kinds') && (
             <RejectSafetyNotice projectId={project.id} modelId={project.activeModelId} compact />
           )}
-        {hasModel && <FilesChangedNotice project={project} />}
-        {hasModel && !gatePending && !operatingStopped(project) && (
+        {hasModel && !gatePending && (
           <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
         )}
       </div>
@@ -336,7 +333,6 @@ export function WatchStartView({ project }: { project: Project }) {
                   <span className="hint">
                     {sorting ? L.watch.categoryFolders : L.watch.sortHint}
                   </span>
-                  {sorted && <CopyFolderHold projectId={project.id} folder={sorted} />}
                 </div>
               )}
             </Card>

@@ -1,5 +1,4 @@
 from modu_line import Client
-from proven_gateway import proven  # noqa: F401 (stand-in for capture evidence)
 
 
 def test_unreachable_and_bad_name(tmp_path):
@@ -80,7 +79,6 @@ def test_a_pass_is_returned_only_for_the_part_the_server_names(tmp_path):
             self.rfile.read(int(self.headers["Content-Length"]))
             sent.append(parse_qs(urlsplit(self.path).query).get("partId", [None])[0])
             body = json.dumps(dict(dict(decisionId="ab" * 16, reasons=["OK"], regions=[],
-                                        modelId="m", policyVersion="rule",
                                         photoHash=hashlib.sha256(data).hexdigest()), **answers.pop(0))).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -111,12 +109,6 @@ def test_a_pass_is_returned_only_for_the_part_the_server_names(tmp_path):
             unverified = ask(part, verdict="합격", **answer)
             assert unverified.verdict == "재검" and unverified.reasons == ["part_unverified"]
             assert unverified.decision_id == "ab" * 16 and unverified.part_id is None
-        # A pass without its model or its criterion: nobody could say later what passed the part.
-        for answer in (dict(modelId=None), dict(modelId=""), dict(policyVersion=None), dict(policyVersion=3)):
-            incomplete = ask(part, verdict="합격", partId=part, **answer)
-            assert (incomplete.verdict, incomplete.reasons) == ("재검", ["answer_incomplete"])
-            assert (incomplete.decision_id, incomplete.stored) == ("ab" * 16, "합격")
-            assert ask(part, verdict="불합격", partId=part, **answer).verdict == "불합격"
         # A reject or a review is acted on all the same.
         assert ask(part, verdict="불합격").verdict == "불합격"
         assert ask(part, verdict="불합격", partId="부품 8").verdict == "불합격"
@@ -126,14 +118,14 @@ def test_a_pass_is_returned_only_for_the_part_the_server_names(tmp_path):
         assert ask(None, verdict="합격", partId=None).part_id is None
         assert ask(None, verdict="합격", partId=part).verdict == "재검"
         assert ask(None, verdict="불합격", partId=part).verdict == "불합격"
-        assert sent == [part] * 21 + [None] * 4 and not answers
+        assert sent == [part] * 13 + [None] * 4 and not answers
     finally:
         server.shutdown()
         thread.join()
         server.server_close()
 
 
-def test_the_gateway_writes_a_pass_only_for_the_part_the_answer_names(tmp_path, proven):  # noqa: F811
+def test_the_gateway_writes_a_pass_only_for_the_part_the_answer_names(tmp_path):
     import time
 
     import pytest
@@ -144,21 +136,14 @@ def test_the_gateway_writes_a_pass_only_for_the_part_the_answer_names(tmp_path, 
     answer = []
 
     class ClientStub:
-        def inspect_bytes(self, data, name, request_id=None, part_id=None, **_):
+        def inspect_bytes(self, data, name, request_id=None, part_id=None):
             assert part_id == "41"
             return answer[0]
 
-    inspector = Inspector(ClientStub(), TemplateFrames(str(tmp_path / "{trigger}.jpg"), 2))
-
     def inspect():
+        (tmp_path / "41.jpg").write_bytes(b"frame")  # each trigger needs a new photo
         part = Part(41, "token-41", time.monotonic() + 2)
-        inspector.arm(part)
-        time.sleep(.02)
-        (tmp_path / "41.jpg").write_bytes(b"frame")  # each trigger needs a new photo, saved after it
-        try:
-            return inspector(part)
-        finally:
-            inspector.close(part)
+        return Inspector(ClientStub(), TemplateFrames(str(tmp_path / "{trigger}.jpg"), 2))(part)
 
     answer[:] = [Decision("합격", ["OK"], [], "ab" * 16, "41")]
     assert inspect().verdict == "합격"

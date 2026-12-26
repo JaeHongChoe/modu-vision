@@ -24,8 +24,7 @@ ABSENT = "absent"
 VALUES = {ABSENT: ABSENT, "null": None, "nothing": "", "a blank": " ", "0": 0, "-1": -1, "1.0": 1.0, "true": True, "'1'": "1", "[]": [],
           "{}": {}, "2^80": 2 ** 80, "a text": "no time", "false": False, "no offset": "2026-12-24T09:00:00"}
 TEXTS = ("'1'", "a text", "no offset")   # each could be a name, or what a person wrote
-ENTRY = ("pid", "revision", "event", "previous", "decision", "actor", "at", "act", "closureReason", "visibleMs", "stands", "reason",
-         "partChecked", "note")
+ENTRY = ("pid", "revision", "event", "previous", "decision", "actor", "at", "act", "closureReason", "visibleMs", "stands", "reason")
 ACT = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded", "sampleUnreadable", "reason")
 KEYS = (*ENTRY, *(f"act.{name}" for name in ACT))
 
@@ -47,8 +46,6 @@ TAKEN = {
     "stands": {ABSENT: ABSENT_BEFORE},
     "reason": {ABSENT: ABSENT_BEFORE, "null": "an entry without a settlement has null there",
                **dict.fromkeys(TEXTS, "a person's own words")},
-    "partChecked": {ABSENT: ABSENT_BEFORE, "true": "a pass that was given on the part itself"},
-    "note": {ABSENT: ABSENT_BEFORE, **dict.fromkeys(("nothing", "a blank", *TEXTS), "a person's own words")},
     "act.target": {ABSENT: "an undo that names nothing takes nothing back, and a disagreement holds without it"},
     "act.verdict": {ABSENT: ABSENT_BEFORE},
     "act.via": {ABSENT: "a disagreement whose way is not known is read as one against the pass"},
@@ -84,15 +81,9 @@ def taken(entry, place, name):
 
 
 # The record can be read, and the pass waits all the same, since somebody is missing behind it. ``{(place, key, value)}``
-# These wait with the check on and off. The second person's kept answer names the first person of the decision it agrees with,
-# and the entry names somebody else now: nobody can say which decision that answer is about (R239, since 2026-12-25).
-ANOTHER = {
-    ("rests", "actor", "'1'"): "a name that is a number is an account too, and the answer agrees with another one",
-    ("rests", "actor", "a text"): "a name that no account of the project has, and the answer agrees with one that it has",
-    ("rests", "actor", "no offset"): "a time where the name was: read as a name, and it is not the one the answer agrees with",
-}
-SUPPORTS = {   # with the check on (``ANOTHER``: always)
-    "changed": {*ANOTHER}, "returned": {*ANOTHER}, "undone by another": {*ANOTHER},
+ANOTHER = {("rests", "actor", text) for text in TEXTS}   # the second person agreed with somebody else
+SUPPORTS = {   # with the check on
+    "changed": ANOTHER, "returned": ANOTHER, "undone by another": ANOTHER,
     "settled": {("supports", "actor", "null"), ("supports", "at", "null"), ("supports", "act", ABSENT), ("supports", "act.opinion", ABSENT),
                 ("rests", "act.unverified", "true")},   # two people stand behind a settled pass
     # Whatever the check says: only the author of the reject takes it back.
@@ -272,8 +263,10 @@ def undone_by_another(plant):
 
 
 def second_says(plant, run, verdict):
-    """The photo is an ordinary re-check for an inspector, and what they decide on it is stored as the second opinion."""
-    says(plant.second, run, verdict).raise_for_status()
+    item, = [row["id"] for row in plant.second.get(plant.base + "/review").json()["items"]
+             if row["id"].startswith(f"second/inspection/{key(run)}/")]
+    for step in (dict(action="claim"), dict(action="decide", verdict=verdict, visibleMs=500, note="scratch")):
+        plant.second.post(plant.base + "/review/actions", json=dict(step, item=item)).raise_for_status()
 
 
 def settles(plant, run):
@@ -379,11 +372,10 @@ def every_value(plant, story, index, setting):
             put(row["overrideHistory"][index], name, value)
             reads = said in taken(history[index], place, name) or same(row, record)
             write(plant.project, change, row)
-            asked = setting or story == "another record" or (place, name, said) in ANOTHER
-            stands = reads and not ((place, name, said) in SUPPORTS.get(story, ()) and asked)
+            stands = reads and not ((place, name, said) in SUPPORTS.get(story, ()) and (setting or story == "another record"))
             now = seen(plant, runs[0])
-            # The second person of the changed record agreed with somebody else, so that one waits too.
-            own = stands if change is runs[0] else reads and (place, name, said) not in ANOTHER
+            # With the check on the second person of the changed record agreed with somebody else, so that one waits too.
+            own = stands if change is runs[0] else reads and not (setting and (place, name, said) in ANOTHER)
             expected = passes if stands else BESIDE[:much] if own else held
             if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
                     or confirmed(plant, change) != own):
@@ -400,7 +392,7 @@ def test_every_value_in_every_entry_reads_the_same_everywhere(plant, story, inde
 
 FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", "stream", "excluded", "wouldPass", "suspended",
          "percent")   # what the first version wrote (2026-12-03) and every one since
-SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "filesUnproven", "newBundle", "passAuthority",
+SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "newBundle", "passAuthority",
          "passWithheld", "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
 SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
 # The rest of the settings, which no case here changes: ``complete`` asks only whether the settings are there.
@@ -425,7 +417,7 @@ SAMPLE = {
     "receivedAt": {ABSENT: LATER, **NUMBERS},
     "auditDeadline": {ABSENT: LATER, "null": "a photo that is no audit sample", **NUMBERS},
     "photoScore": {ABSENT: LATER, "null": "a photo without a score, or one whose input was taken back", **NUMBERS},
-    **{name: EITHER for name in ("approximate", "automaticPass", "filesUnproven", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
+    **{name: EITHER for name in ("approximate", "automaticPass", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
                                  *SETTINGS)},
     **{name: {ABSENT: LATER, "null": "nothing to say", **dict.fromkeys(TEXTS, "a word that is shown")} for name in ("reason", "passAuthority")},
     "reentryEvidence": {ABSENT: LATER, "null": "no model came back", "{}": "it is shown, and asked for only at the draw"},
@@ -434,10 +426,10 @@ SAMPLE = {
 
 
 def is_evidence(assignment):
-    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model,
-    not of a dense model without its score, and not of files that nothing proves to be the ones that judged."""
+    """Does a good with this assignment count? Not of a photo the model knew, not while the drift watch held the model, and
+    not of a dense model without its score."""
     settings = assignment["config"]
-    return not (assignment["excluded"] or settings.get("driftHeld") or assignment.get("filesUnproven") or settings.get("dense") and assignment.get("photoScore") is None)
+    return not (assignment["excluded"] or settings.get("driftHeld") or settings.get("dense") and assignment.get("photoScore") is None)
 
 
 def every_sample(plant, setting):
@@ -617,14 +609,12 @@ def test_no_path_that_writes_a_history_leaves_a_gap_in_its_numbers(plant):  # no
 NOT_WALKED = {
     "act.sorting": "an inspection that sorts into categories, whose photos are neither good nor defect",
     "act.sampleUnreadable": "test_unmatched_records, test_a_pass_whose_assignment_cannot_be_read_ends_with_a_new_decision",
-    "closureReason": "test_inspection_runs, a photo that could not be processed and is closed as a reject",
-    **dict.fromkeys(("partChecked", "note"), "no request can write it any more: test_shown_photo, "
-                    "test_a_statement_stored_before_is_still_shown_as_that")}
+    "closureReason": "test_inspection_runs, a photo that could not be processed and is closed as a reject"}
 
 
 def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
-    """A photo that passes, one that is a reject while the pass is held and one whose model files changed meanwhile, by the
-    function that draws them, an input that is taken back, and a pass that a line was not given."""
+    """A photo that passes and one that is a reject while the pass is held, by the function that draws both, an input that is
+    taken back, and a pass that a line was not given."""
     from backend.api.v2 import decision_records, line_answers
 
     counts_as_evidence(plant)
@@ -632,9 +622,8 @@ def test_the_list_of_the_assignment_holds_what_is_written(plant):  # noqa: F811
     written = keys_of(record)
     config = record["fieldAssignment"]["config"]
     with book(plant.project) as db:
-        for index, (rejected, unproven) in enumerate(((False, True), (False, False), (True, False))):
-            found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9,
-                                          rejected=rejected, unproven=unproven)
+        for index, rejected in enumerate((False, True)):
+            found = field_evidence.assign(db, config, f"{index}" * 64, None, "run", None, False, not rejected, photo_score=.9, rejected=rejected)
             assert field_evidence.complete(found), found
             written |= {("sample", name) for name in sample_keys(found)}
     taken_back = decision_records._withdrawn_assignment(record, dict(inputIssue="unreadable"))

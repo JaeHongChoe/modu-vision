@@ -491,9 +491,6 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(notice).toContainText(
     '합격 판정을 거둔 사진 1장의 사본이 판정별 복사 폴더의 합격 폴더에 없습니다. 다음 공정에서 이미 가져갔을 수 있으니 해당 부품을 확인하십시오.',
   );
-  await expect(notice).toContainText(
-    '재검 폴더와 불합격 폴더에 이름에 ‘합격에서_옮김’이 들어 있는 파일이 있는지도 확인하십시오.',
-  );
   await expect(notice).toContainText('사본을 현재 판정의 폴더로 아직 옮기지 못했습니다.');
   await expect(notice).toContainText('그 밖에 2장의 사본은 현재 판정의 폴더로 옮겼습니다.');
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
@@ -626,37 +623,6 @@ test('서버가 폴더를 확인하다가 찾은 사본은 어디로 옮겼는�
   const rest = page.getByRole('group', { name: '합격 사진의 사본이 합격 폴더에 없습니다' });
   await expect(rest.getByRole('listitem')).toHaveCount(1);
   await expect(rest).toContainText('다시 합격으로 확정하십시오');
-});
-
-test('사본의 이름으로 합격 폴더에 있던 다른 파일은 판정한 사진이 아니라고 말하고, 담당자가 기록할 때까지 남는다', async ({
-  page,
-}) => {
-  await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-replaced&role=manager');
-  const notice = page.getByRole('group', {
-    name: '합격 폴더에 판정한 사진과 내용이 다른 파일이 있었습니다',
-  });
-  const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
-  await expect(items).toHaveCount(1);
-  await expect(items).toContainText('판정한 사진과 내용이 다른 파일');
-  await expect(items).toContainText('불합격/run-live-3-44-합격에서_옮김-cam2-000044.png');
-  await expect(items).toContainText('합격 폴더에서의 이름: run-live-3-44-cam2-000044.png');
-  await items.getByRole('button', { name: '확인 내용 기록' }).click();
-  await notice.getByLabel('확인한 내용').fill('부품을 찾아 재검으로 보냈습니다.');
-  await notice.getByRole('button', { name: '기록', exact: true }).click();
-  await expect(items).toHaveCount(0);
-});
-
-test('합격이 끝난 사진의 사본이 합격 폴더에 남아 있는 동안 남은 수를 사본 알림의 첫 줄에 보인다', async ({
-  page,
-}) => {
-  await page.goto('/p/recent-screw/operate?fake=fast&record=pass-copy-leaving&role=inspector');
-  const notice = page.getByRole('group', {
-    name: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
-  });
-  await expect(notice.getByRole('paragraph').first()).toHaveText(
-    /^합격이 아니게 된 사진의 사본 24개가 아직 합격 폴더에 있습니다\./,
-  );
-  await expect(notice.getByRole('listitem').first()).toContainText('지금 합격 폴더, 옮길 곳');
 });
 
 test('서버 프로그램에 GPU가 보이지 않으면 물리 장치가 학습에 쓰이는 것처럼 보이지 않는다', async ({

@@ -2,6 +2,64 @@
 from . import anomaly, detection, store, training_options as options
 from .verdict import project_normal_classes
 
+# What a classification compares its one-button training with. Each of them is a training of the EfficientNet model: the
+# fast classifier has no setting of its own that could differ.
+FURTHER_CLASSIFICATION = (dict(augmentation="strong"), dict(inputSize=320), dict(augmentation="none"))
+
+
+# A search for which the server would choose the candidates (``picked``).
+NO_FILE = "이 서버가 고를 수 있는 모델의 사전 학습 파일이 없어 후보 시험을 시작하지 않습니다."
+REFUSED = "이 서버가 고르는 후보는 모두 사전 학습 파일 없이 처음부터 시작하므로 후보 시험을 시작하지 않습니다."
+FILE_FIRST = "후보를 비교하려면 관리자가 먼저 ‘분류 경량형’ 모델의 사전 학습 파일을 설치해야 합니다."
+SETTING_FIRST = "후보를 비교하려면 관리자가 먼저 서버의 사전 학습 설정을 확인해야 합니다."
+ONE_BUTTON = "지금 학습하려면 학습 화면에서 기본 모델 1개를 학습하십시오."
+
+
+def from_nothing(request, project, state, plan=None):
+    """Would this candidate start without learned weights? ``None`` asks it of the one-button training itself.
+    The answer is what the page says of such a start (``scratch_recipe.facts``), or None."""
+    from . import routes
+
+    return routes._scratch_facts(request, project, state, "fast", plan)
+
+
+def further(request, project, state):
+    """The candidates beside the one-button training of a classification. None of them starts from nothing: that takes
+    many times as long, and its model could be chosen although it can never pass a photo by itself."""
+    if from_nothing(request, project, state):
+        return []  # from nothing there is one setting (scratch_recipe), so there is nothing to compare it with
+    plans = [options.Advanced(**chosen) for chosen in FURTHER_CLASSIFICATION]
+    return [plan for plan in plans if not from_nothing(request, project, state, plan)]
+
+
+def single_reason(request, project, state):
+    """Why an automatic training of this classification trains one model at every strength, or None."""
+    if project["task"] != "classification" or further(request, project, state):
+        return None
+    return "from_nothing" if from_nothing(request, project, state) else "others_from_nothing"
+
+
+def picked(request, project, state, plans, budget):
+    """The candidates of a search for which the person named none, and why the server cannot choose two (or None).
+
+    As in the one-button training, no candidate starts from nothing while a model with its file can be trained;
+    without any such file the choice stays as it is. The search answers with the reason, and the catalogue gives it to
+    the form, which says it before the press."""
+    if project["task"] != "classification":
+        return plans[:budget], None
+    if not plans:  # the server is told to use the files, and there is none (options.search_choices)
+        return [], f"{NO_FILE} {FILE_FIRST}"
+    if not options.frozen_available():
+        return plans[:budget], None
+    # The weights belong to the model, whatever its input size.
+    first = {plan.model: plan for plan in reversed(plans)}
+    nothing = {model: from_nothing(request, project, state, plan) for model, plan in first.items()}
+    chosen = [plan for plan in plans if not nothing[plan.model]][:budget]
+    if len(chosen) >= 2:
+        return chosen, None
+    way = SETTING_FIRST if nothing[plans[0].model]["reason"] == "server_disabled" else FILE_FIRST
+    return chosen, f"{REFUSED} {way} {ONE_BUTTON}"
+
 
 def candidates(request, project, budget):
     from . import routes
@@ -59,14 +117,16 @@ def candidates(request, project, budget):
         plans.extend([options.Advanced(inputMode="tile"), options.Advanced(inputSize=384, inputMode="whole"),
                       options.Advanced(inputSize=384, inputMode="combined")])
     else:
-        plans.extend([options.Advanced(augmentation="strong"), options.Advanced(inputSize=320),
-                      options.Advanced(augmentation="none")])
+        plans.extend(further(request, project, state))
     return plans[:budget]
 
 
-def winner(rows):
-    """Compare identical validation photos. Keep the baseline on ties or missing evidence."""
-    baseline = rows[0]
+def winner(rows, *, baseline=True):
+    """Compare identical validation photos. Keep the baseline on ties or missing evidence.
+
+    ``baseline`` is False when the first candidate of the plan left no model or learned nothing. Then nothing has to
+    be improved on in every count: the candidate with the fewest missed defects is chosen, and the first of equals."""
+    has_baseline, baseline = baseline, rows[0]
     reference = baseline["validation"]
     keys = ["missed", "flaggedGood"] if reference.get("missed") is not None else []
     if reference.get("wrong") is not None:
@@ -87,7 +147,8 @@ def winner(rows):
                 or any(scores.get(k) is None for k in keys)):
             continue
         candidate_rank = rank(scores)
-        if candidate_rank < best_rank and all(a <= b for a, b in zip(candidate_rank, baseline_rank)):
+        if candidate_rank < best_rank and (not has_baseline
+                                           or all(a <= b for a, b in zip(candidate_rank, baseline_rank))):
             best, best_rank = row, candidate_rank
     return best
 
@@ -105,73 +166,23 @@ def box_hits(predictions, targets, cutoff):
     return len(matches["matches"])
 
 
-def evaluation_rows(project, entry, *, splits=None):
-    """The photos of the model's frozen manifest to evaluate: the test photos, without any the validation photos.
-    ``splits``: all photos of these splits instead. Each is compared with what the manifest says of it."""
+def evaluation_rows(project, entry):
     from pathlib import Path
-    from backend.engine.training_files import ChangedPicture
-    from . import inspection_region, model_manifests
+    from . import model_manifests
     from .errors import ApiV2Error
 
     digest = entry["manifestDigest"]
     source = model_manifests.directory(project, digest) / "photos"
     if source.resolve() != Path(entry["frozenSource"]).resolve():
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")
-    state = model_manifests.read(project, digest)["state"]
-    photos, region = state["photos"].values(), state.get(inspection_region.APPLIED)
-    if splits is None:
-        splits = ("test",) if any(p.get("label") and p.get("split") == "test" for p in photos) else ("val",)
+    photos = model_manifests.read(project, digest)["state"]["photos"].values()
+    split = "test" if any(p.get("label") and p.get("split") == "test" for p in photos) else "val"
     rows = []
     for photo in photos:
-        if not photo.get("label") or photo.get("split") not in splits:
+        if not photo.get("label") or photo.get("split") != split:
             continue
         path = source / store.photo_folder(photo) / photo["file"]
-        there = path.resolve() == path and path.is_relative_to(source) and path.is_file()
-        try:
-            changed = model_manifests.frozen_difference(project, photo, path, region) if there else "photo"
-        except (ValueError, TypeError, KeyError, AttributeError):
-            raise ApiV2Error(409, "manifest_integrity", model_manifests.UNREADABLE_REGION) from None
-        if changed:
-            raise model_manifests.refusal(ChangedPicture(photo.get("name") or photo["file"], changed))
-        rows.append((str(path), photo["label"], photo["split"]))
+        if path.resolve() != path or not path.is_relative_to(source) or not path.is_file() or store.sha256_file(path) != photo["sha256"]:
+            raise ApiV2Error(409, "photo_integrity", "평가 사진의 원본을 확인하십시오.")
+        rows.append((str(path), photo["label"], split))
     return rows
-
-
-def rows_after_a_move(project, model, entry):
-    """All photos of a model that was trained at another place, or None: they are not proven, so the refusal by the
-    fingerprint of its receipt stands. That fingerprint holds the path of the training folder and the times of its
-    files, so no model keeps it through a restore.
-
-    The proof: the receipt names a frozen manifest that this project holds, every photo of it is as it was, nothing
-    else lies in the folder or in the labels kept beside it, and the reader that made the list for the training finds
-    the same photos, labels, split and classes now."""
-    from backend.api.routes_dataset import STUDIO_ANNOTATIONS_DIR
-    from backend.engine.annotation_storage import dataset_overlay_scopes
-    from backend.engine.checkpoint_paths import completed_job_receipt
-    from backend.engine.dataset_fingerprint import _files_under
-    from backend.engine.dataset_loaders import ClassificationDataset
-    from backend.engine.training_files import present
-    from . import model_manifests
-
-    digest = entry.get("manifestDigest")
-    receipt = completed_job_receipt(model.root) or {}
-    trained_on = receipt.get("source_dataset_path")
-    if not digest or entry.get("validationOnly") or not trained_on or not receipt.get("dataset_fingerprint"):
-        return None
-    source = model_manifests.directory(project, digest) / "photos"
-    if present(project["project_dir"], trained_on) != source:
-        return None
-    splits = ("train", "val", "test")
-    frozen = evaluation_rows(project, entry, splits=splits)
-    try:
-        found = [(str(path), dataset.classes[index], split) for split in splits
-                 for dataset in (ClassificationDataset(source, split=split),) for path, index in dataset.samples]
-        beside = [path for scope in dataset_overlay_scopes(source, STUDIO_ANNOTATIONS_DIR)
-                  for path in _files_under(scope) if path.relative_to(scope).parts[0] != "metadata"]
-        lying = sorted(map(str, _files_under(source)))
-    except (OSError, ValueError):
-        return None
-    if (beside or lying != sorted(path for path, _, _ in frozen) or sorted(found) != sorted(frozen)
-            or {label for _, label, _ in found} != set(model.metadata["classes"])):
-        return None
-    return found

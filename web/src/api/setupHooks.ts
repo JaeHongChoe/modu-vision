@@ -68,8 +68,6 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       | 'blockedMailProjects'
       | 'failedAlerts'
       | 'stoppedInputs'
-      | 'copyNotices'
-      | 'stoppedProjects'
       | 'projectsChecked'
       | 'projectsWithIssues',
   ) => list.reduce((n, page) => n + (page[field] ?? 0), 0);
@@ -81,10 +79,6 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       projectsChecked: total('projectsChecked'),
       projectsWithIssues: total('projectsWithIssues'),
       stoppedInputs: total('stoppedInputs'),
-      copyNotices: total('copyNotices'),
-      stoppedProjects: total('stoppedProjects'),
-      // 한 폴더를 여러 프로젝트가 쓴다. 쪽마다 이름이 오므로 한 번씩만 센다.
-      copyFolders: [...new Set(list.flatMap((page) => page.copyFolders ?? []))],
       failedAlerts: total('failedAlerts'),
       retryingAlerts: total('retryingAlerts'),
       heldAlerts: total('heldAlerts'),

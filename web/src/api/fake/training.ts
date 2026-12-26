@@ -383,8 +383,6 @@ export class FakeTraining {
   /** 시험 장면 (fake ?record=): legacy 기록 없는 이전 모델 · labels 정답이 다른 비교 · same-photos 같은 시험 사진 */
   legacy = false;
   scene = new Set<string>();
-  /** files-changed 장면에서 다시 지정하여 지금 파일을 확인한 프로젝트 */
-  private readonly confirmedFiles = new Set<string>();
   private readonly seeded = new Set<string>();
   private readonly binary = new Map<string, ReturnType<typeof binaryEvaluation>>();
   private readonly savedValidation = new Map<string, ValidationFacts>();
@@ -632,8 +630,7 @@ export class FakeTraining {
     if (!reader && !r.items.some((i) => i.id === modelId))
       throw new ApiError('not_found', '모델을 찾을 수 없습니다.');
     const candidate = reader ? null : this.facts(modelId);
-    const filesChanged = r.active === modelId && this.filesChangedAt(projectId) !== null;
-    const warning = filesChanged ? 'model_files_changed' : designationWarning(candidate);
+    const warning = designationWarning(candidate);
     const previous = r.history[r.history.length - 1]?.previousModelId ?? null;
     return {
       modelId,
@@ -641,24 +638,14 @@ export class FakeTraining {
       currentModelId: r.active,
       currentModelDisplayName: this.nameOf(projectId, r.active),
       rollback: r.active !== null && previous === modelId,
-      alreadyDesignated: r.active === modelId && !filesChanged,
+      alreadyDesignated: r.active === modelId,
       candidate,
       current: !reader && r.active && r.active !== modelId ? this.facts(r.active) : null,
       warning,
       reasonRequired: warning !== null,
-      ...(filesChanged ? { evaluationBeforeChange: true } : {}),
       fieldComparisonRequired: false,
       pretrainedRequired: pretrainingBlocks(r.items.find((i) => i.id === modelId)),
     };
-  }
-
-  /** files-changed 장면: 지정한 뒤에 운영 모델의 파일이 바뀐 때 */
-  filesChangedAt(projectId: string): string | null {
-    return this.scene.has('files-changed') &&
-      this.rec(projectId).active &&
-      !this.confirmedFiles.has(projectId)
-      ? '2026-12-01T05:10:00Z'
-      : null;
   }
 
   setActive(
@@ -692,7 +679,6 @@ export class FakeTraining {
       warning: p.warning,
     });
     r.active = modelId;
-    this.confirmedFiles.add(projectId);
     return modelId;
   }
 

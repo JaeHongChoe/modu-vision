@@ -51,23 +51,19 @@ _asked_lock = Lock()
 
 
 class _Question:
-    def __init__(self, path, allowed, own, suffixes=None, marks=None):
-        self.path, self.allowed, self.own, self.suffixes, self.marks = path, allowed, own, suffixes, marks
+    def __init__(self, path, allowed, own, suffixes=None):
+        self.path, self.allowed, self.own, self.suffixes = path, allowed, own, suffixes
         self.at = time.monotonic()
         self.done = Event()
         self.identity = None      # of the opened folder
-        self.mark = None          # of an output folder (``marks``): ``inspection_folders._mark_state``
         self.failed = True        # until the folder was opened; again if it, or one inside it, could not be read
         self.photos, self.more = 0, False
         self.beyond = False       # a photo beyond COUNT_PHOTOS was seen; not set when the time ran out
 
     def answer(self):
         try:
-            kind = "input" if self.marks is None else "output"
-            with folders.open_directory(self.path, kind, allowed=self.allowed, own=self.own) as (_, fd):
+            with folders.open_directory(self.path, "input", allowed=self.allowed, own=self.own) as (_, fd):
                 self.identity = folders._identity(fd)
-                if self.marks is not None:
-                    self.mark = folders._mark_state(self.marks, fd)
                 self.failed = False
                 until = time.monotonic() + COUNT_SECONDS
                 for photo in _entries(fd, self.suffixes, self.own.refuse) if self.suffixes else ():
@@ -103,14 +99,13 @@ def _entries(fd, suffixes, check):
             os.close(inside)
 
 
-def _ask(path, allowed, own, suffixes=None, marks=None):
+def _ask(path, allowed, own, suffixes=None):
     with _asked_lock:
         waiting = _asked.get(path, [])
-        same = [question for question in waiting if (question.suffixes is None) == (suffixes is None)
-                and question.marks == marks]
+        same = [question for question in waiting if (question.suffixes is None) == (suffixes is None)]
         if same and (time.monotonic() - same[-1].at < JOIN_SECONDS or len(waiting) >= OPEN_QUESTIONS):
             return same[-1]
-        question = _Question(path, allowed, own, suffixes, marks)
+        question = _Question(path, allowed, own, suffixes)
         if len(waiting) >= OPEN_QUESTIONS:
             return question     # not asked, so it is never answered
         _asked[path] = [*waiting, question]
@@ -167,29 +162,6 @@ def inputs(request, project, rows):
         result.append(dict(name=row["name"], path=row["input"] if _is_admin(request) else None,
                            unreadable=not opened, training=training, output=row["output"] is not None))
     return result
-
-
-def output_holds(request, rows):
-    """Ask every output folder whether it is the registered one. Returns what waits for the answers: ``{name: why nothing new
-    is put into it now}``; a folder that cannot be opened, or does not answer in time, is among them."""
-    rows = [row for row in rows if row["output"] is not None]
-    if not rows:
-        return dict
-    with folders.registry(request) as db:
-        allowed = folders.roots(request, db)
-        marks = {row["id"]: folders._marks(db, row) for row in rows}
-    own = folders.own_folders(request)
-    questions = [_ask(row["output"], allowed, own, marks=marks[row["id"]]) for row in rows]
-    until = time.monotonic() + ANSWER_SECONDS
-
-    def answers():
-        found = {}
-        for row, question in zip(rows, questions):
-            opened = question.done.wait(max(0, until - time.monotonic())) and not question.failed
-            if not opened or question.mark != folders.CONFIRMED:
-                found[row["name"]] = question.mark if opened else "no_answer"
-        return found
-    return answers
 
 
 def _created(project):

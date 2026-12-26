@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { newPhotoAsk, photoToCheck } from '../api/photoAsk';
 import { Button } from '../components/Button';
 import { Drawer } from '../components/Dialogs';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -46,10 +45,7 @@ export function DecisionCheck({
   viewport,
   onLoaded,
 }: Props) {
-  const { photo, confirm, mark } = verification;
-  // 카드를 열 때와 다시 시도할 때마다 서버에서 새로 받는다. 브라우저의 사본은 사진을 본 기록이 되지 않는다.
-  const [ask, setAsk] = useState(newPhotoAsk);
-  const url = verification.url && photoToCheck(verification.url, ask);
+  const { photo, url, confirm, mark } = verification;
   const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [open, setOpen] = useState(false);
   const [marked, setMarked] = useState(true);
@@ -62,7 +58,6 @@ export function DecisionCheck({
   };
   const retry = () => {
     onCheck(false);
-    setAsk(newPhotoAsk());
     setStatus('loading');
   };
   const title = mark ? photo + ' · ' + mark.title : photo;

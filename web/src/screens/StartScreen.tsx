@@ -1,7 +1,6 @@
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
-import { FilesChangedLine, operatingStopped } from './operation/FilesChangedNotice';
 import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
 import { permission, roles } from '../messages.access';
@@ -27,9 +26,7 @@ import {
   useHome,
   useSampleInfo,
   type ProjectSummary,
-  passHold,
   type HomeState,
-  type PassHolds,
   type ReviewEntry,
   type TaskKind,
 } from '../api';
@@ -50,7 +47,7 @@ import { canTrain, nextStep, opensTrial, orderTrainingAlerts } from '../domain/r
 import { startJoin } from '../messages.sfStart';
 import { seesNoProject } from '../domain/startJoin';
 import { common, start as M } from '../messages';
-import { operation as O, overview } from '../messages.operation';
+import { operation as O } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
 import { matchingProjects, resumeRows } from '../domain/resumeRows';
@@ -72,7 +69,6 @@ const MAIN: TaskKind[] = ['goodbad', 'location', 'segmentation'];
 /** "실험용 검사 유형" 접힘 안의 실험용 유형 (docs/STATUS.md의 실험용) */
 const MORE: TaskKind[] = ['reading', 'enhancement', 'anomaly'];
 const RECENT_SHOWN = 5;
-const copyHold = overview.copyHold;
 
 function focusCreateHeading(heading: HTMLElement | null) {
   heading?.focus({ preventScroll: true });
@@ -180,23 +176,12 @@ export function StartScreen() {
         ) : null,
       )}
       <FieldNoticeLine notices={queue.notices} projects={projects.data ?? []} />
-      {projects.data?.filter(operatingStopped).map((project) => (
-        <FilesChangedLine key={project.id} project={project} />
-      ))}
       {queue.rejectStops.map(({ projectId, name }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{calibration.noticeTitle}</Pill>
           <strong className="note-line">{name}</strong>
           {calibration.short}
           <Link to={operatePath(projectId)}>{calibration.statusLink}</Link>
-        </p>
-      ))}
-      {queue.copyHolds.map(({ projectId, name, reason }) => (
-        <p className="held-note" key={projectId} role="status">
-          <Pill tone="warn">{copyHold.tag}</Pill>
-          <strong className="note-line">{name}</strong>
-          {copyHold.reason[reason]}
-          <Link to={`${operatePath(projectId)}#op-notices`}>{copyHold.openStatus}</Link>
         </p>
       ))}
       {queue.trainingDevice && <DeviceProblemNote device={queue.trainingDevice} />}
@@ -487,7 +472,7 @@ function PassLines({
   entries,
 }: {
   rows: ProjectSummary[];
-  held: PassHolds;
+  held: ReadonlyMap<string, boolean>;
   /** 열린 방식 (현장 검증, 담당자 조기 허용, 불량 검증 없이 허용). 이전 서버는 없다 */
   authority: HomeState['passAuthority'];
   reasons: HomeState['passReasons'];
@@ -502,14 +487,13 @@ function PassLines({
       </div>
       <ul className="review-queue">
         {rows.map((p, index) => {
-          const hold = held.get(p.id);
+          const isHeld = held.get(p.id) === true;
           const entry = review.get(p.id);
           return (
-            <li
-              key={p.id}
-              className={`card review-item pass-line${hold === false ? ' is-open' : ''}`}
-            >
-              <PassFlag held={hold} authority={authority.get(p.id)} />
+            <li key={p.id} className={`card review-item pass-line${isHeld ? '' : ' is-open'}`}>
+              <span className={isHeld ? 'pass-flag held' : 'pass-flag'}>
+                {isHeld ? E.flag.held : E.flag[authority.get(p.id) ?? 'open']}
+              </span>
               <span className="meta">
                 <span className="nm">{p.name}</span>
                 <span className="st">
@@ -552,7 +536,13 @@ function PassLines({
   );
 }
 
-function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHolds }) {
+function ReviewBlock({
+  entries,
+  held,
+}: {
+  entries: ReviewEntry[];
+  held?: ReadonlyMap<string, boolean>;
+}) {
   const navigate = useNavigate();
   return (
     <section className="home-block" aria-labelledby="home-review">
@@ -579,7 +569,7 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
                 </span>
                 <ProjectHeldNote
                   projectId={e.project.id}
-                  held={held && passHold(held, e.project.id)}
+                  held={held ? (held.get(e.project.id) ?? false) : undefined}
                   className="queue-held"
                 />
               </span>
@@ -599,29 +589,6 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
         })}
       </ul>
     </section>
-  );
-}
-
-/** 자동 합격의 지금 상태 한 마디. held가 null이면 평가 중이라 아직 모른다. */
-function PassFlag({
-  held,
-  authority = 'open',
-  listed = false,
-  children,
-}: {
-  held: boolean | null | undefined;
-  authority?: keyof typeof E.flag;
-  /** 다른 말 뒤에 이어 적는다 */
-  listed?: boolean;
-  children?: ReactNode;
-}) {
-  const tone = held === null ? ' unknown' : held ? ' held' : '';
-  return (
-    <span className={`pass-flag${tone}`}>
-      {listed && ' · '}
-      {held === null ? H.passUnknown : E.flag[held ? 'held' : authority]}
-      {children}
-    </span>
   );
 }
 
@@ -651,7 +618,7 @@ function ResumeBlock({
   summaryFailed: boolean;
   next: Next;
   /** 프로젝트 요약의 자동 합격 보류 여부 (근거가 있는 프로젝트만) */
-  held: PassHolds;
+  held: ReadonlyMap<string, boolean>;
   passAuthority: HomeState['passAuthority'];
   passReasons: HomeState['passReasons'];
   /** 위 확인 목록에 이미 나온 프로젝트 (모두 보기 전에는 빼 둔다) */
@@ -781,9 +748,7 @@ function ResumeBlock({
                     className="recent-open"
                     aria-label={H.resume.openAria(
                       r.name,
-                      unconfirmed(r) || held.get(r.id) === null
-                        ? `${H.passUnknown}. ${action(r)}`
-                        : action(r),
+                      unconfirmed(r) ? `${H.passUnknown}. ${action(r)}` : action(r),
                     )}
                     onClick={() => navigate(nextStep(r, next).path)}
                   >
@@ -808,13 +773,13 @@ function ResumeBlock({
                           <span className="pass-flag unknown"> · {H.passUnknown}</span>
                         )}
                         {held.has(r.id) && (searching || !passShown.has(r.id)) && (
-                          <PassFlag
-                            held={held.get(r.id)}
-                            authority={passAuthority.get(r.id)}
-                            listed
-                          >
+                          <span className={held.get(r.id) ? 'pass-flag held' : 'pass-flag'}>
+                            {' · '}
+                            {held.get(r.id)
+                              ? E.flag.held
+                              : E.flag[passAuthority.get(r.id) ?? 'open']}
                             {passReasons.has(r.id) && ` · ${passReasons.get(r.id)}`}
-                          </PassFlag>
+                          </span>
                         )}
                       </span>
                     </span>

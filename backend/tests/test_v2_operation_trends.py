@@ -1,7 +1,6 @@
 """Operation trends: daily yield and review rate, defect Pareto, held-pass comparison and search."""
 import csv
 from datetime import datetime, timedelta, timezone
-import hashlib
 import io
 import json
 import os
@@ -11,8 +10,8 @@ from unicodedata import normalize
 
 import pytest
 
-from backend.api.v2 import line_originals, operation_trends as trends
-from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixture)
+from backend.api.v2 import operation_trends as trends
+from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
 
 
@@ -264,11 +263,6 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
         line("trial", "불합격", model_verdict="NG", trial=True, when=at(0)),
         line("old", "합격", when=at(40)),
     ]
-    photo = png(1)
-    records[5]["photoHash"] = hashlib.sha256(photo).hexdigest()
-    line_originals.folder(directory).mkdir()
-    kept = line_originals.folder(directory) / records[5]["photoHash"]
-    kept.write_bytes(photo)
     with ledger.connection(directory) as db:
         for item in records:
             put(ledger, db, item)
@@ -287,9 +281,6 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
     assert hold["lastMissDay"] == yesterday["day"] and hold["firstHeldDay"] == before["day"]
     miss, = hold["misses"]
     assert miss["decisionId"] == "h2" and miss["imageUrl"].endswith("/line-decisions/h2/photo")
-    kept.unlink()  # a photo that is no longer kept is not linked to
-    again = api.get(f"/api/v2/projects/{pid}/operation-trends?days=7", headers={"X-Modu-Timezone": "UTC"}).json()
-    assert again["hold"]["misses"][0]["imageUrl"] is None
     # The reader cannot change a shift's date. Only the installation determines the day.
     late = line("late", "합격", when=(datetime.now(timezone.utc).replace(hour=23, minute=30) - timedelta(days=3)).isoformat())
     with ledger.connection(directory) as db:

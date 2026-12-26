@@ -306,7 +306,6 @@ export const CARDS = {
   backup: ['administrator', '백업과-다른-경로서버로-복구', '백업과 복구'],
   originals: ['administrator', '사진-원본과-재색인', '사진 원본과 재색인'],
   retention: ['administrator', '모델-자동-정리', '모델 자동 정리'],
-  linePhotos: ['administrator', '라인-사진-보관', '라인 사진 보관'],
   lineKeys: ['administrator', '4-라인-api-키와-장비-연결', '라인 API 키와 장비 연결'],
   webhook: ['administrator', '결정-통보', '결정 통보'],
   mail: ['administrator', '메일-알림', '메일 알림'],

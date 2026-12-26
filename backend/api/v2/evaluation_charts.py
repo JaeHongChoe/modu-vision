@@ -156,7 +156,6 @@ def _validation_rows(model_root):
 
 
 def _classification(project, model_id, entry, state, photos):
-    from backend.engine import training_files
     from backend.engine.getitune_runtime import classifier
     model = classifier(model_id, Path(project["models_dir"]))
     if model is None:
@@ -200,20 +199,16 @@ def _classification(project, model_id, entry, state, photos):
     sweep = [dict(threshold=t, opened=_counts(at(t, False)), held=_counts(at(t, True)),
                   test=_counts(at(t, False, held_out)) if held_out else None)
              for t in _thresholds(current, facts.get("selectedThreshold"), *fine)]
-    # Validation scores follow the training recipe's validation rows in order (getitune_runtime). A move of the server
-    # leaves the paths in both lists as they were written; nothing is opened here, only the photo number is looked up.
-    def here(stored):
-        return training_files.present(project["project_dir"], stored) or Path(stored)
-
+    # Validation scores follow the training recipe's validation rows in order (getitune_runtime).
     listed = _validation_rows(model.root)
-    root = here(entry.get("frozenSource") or store.photos_dir(project))
+    root = Path(entry.get("frozenSource") or store.photos_dir(project)).resolve()
     mapping = entry.get("photos") or {}
     aligned = len(listed) == len(rows) and all(r[1] == s[0] for r, s in zip(listed, rows))
     preview_photos = []
     for index, (truth, predicted, score) in enumerate(rows):
         pid = name = None
         if aligned:
-            path = here(listed[index][0])
+            path = Path(listed[index][0])
             name = path.name
             if path.is_relative_to(root):
                 pid = photos.add(mapping.get(path.relative_to(root).as_posix()), name)
@@ -324,8 +319,7 @@ def charts(request, project, model_id):
                 confusion=confusion, photos=photos.refs)
 
 
-@router.get("/evaluation-charts", openapi_extra=policy("read"), responses=output.json_response(EvaluationCharts)
-            | output.json_response(output.EvaluationPending, 202))
+@router.get("/evaluation-charts", responses=output.json_response(EvaluationCharts), openapi_extra=policy("read"))
 def evaluation_charts(project_id: str, model_id: str, request: Request):
     """Validation score distribution with counts at each threshold, and the photos behind each confusion cell."""
     return charts(request, routes._project(request), model_id)

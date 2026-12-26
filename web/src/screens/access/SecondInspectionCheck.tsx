@@ -10,14 +10,13 @@ import { FormError } from '../../components/FormError';
 import { useToast } from '../../components/Toast';
 import { claim as C } from '../../messages.access';
 import { secondCheck as M } from '../../messages.inspect';
-import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
 import { confirmButtonHandlers, useConfirmGuard } from '../inspection/useConfirmGate';
 import type { ConfirmToken } from '../inspection/confirmGate';
 import { shownFor } from '../../api/inspection';
 
-/** 동의·다른 의견, 또는 첫 확인자의 의견을 표시하지 않는 확인에서 직접 고른 합격·불합격 */
+/** 동의·다른 의견, 또는 앞선 판정을 보지 않는 확인에서 직접 고른 합격·불합격 */
 type Choice = 'agree' | 'disagree' | 'OK' | 'NG';
 
 /** 검사 사진의 두 사람 확인인가 (사진·이름표의 두 사람 확인은 다른 화면이다) */
@@ -113,7 +112,7 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       }
     },
   });
-  // 첫 확인자의 이름과 의견을 표시하지 않는 확인: 서버가 보내지 않고, 두 번째 사람이 고른 판정과 비교해 기록한다.
+  // 앞선 판정을 보지 않는 확인: 서버가 첫 판정을 보내지 않고, 두 번째 사람이 고른 판정과 비교해 기록한다.
   const blind = item.blind === true;
   const save = useMutation({
     mutationFn: ({ choice, visibleMs }: { choice: Choice; visibleMs?: number }) =>
@@ -224,12 +223,12 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
           </span>
         )}
       </p>
-      {blind ? (
-        <p className="small">{M.blind.first}</p>
-      ) : (
-        item.firstReviewer && (
-          <p className="small">{M.first(person(item.firstReviewer), decision)}</p>
-        )
+      {item.firstReviewer && (
+        <p className="small">
+          {blind
+            ? M.blind.first(person(item.firstReviewer))
+            : M.first(person(item.firstReviewer), decision)}
+        </p>
       )}
       <p>{blind ? M.blind.question : M.question}</p>
       <div className="field">
@@ -264,13 +263,11 @@ export function SecondInspectionCheck({ projectId, item }: { projectId: string; 
       <p className="small muted" role="status">
         {save.isPending
           ? M.saving
-          : guard?.covered
-            ? RF.notInView
-            : guard?.early
-              ? M.tooEarly
-              : blind
-                ? M.blind.note
-                : M.disagreeNote}
+          : guard?.early
+            ? M.tooEarly
+            : blind
+              ? M.blind.note
+              : M.disagreeNote}
       </p>
       <div>
         <LinkButton disabled={save.isPending || release.isPending} onClick={() => release.mutate()}>

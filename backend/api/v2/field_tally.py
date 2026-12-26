@@ -21,15 +21,11 @@ ADDED = ("missed", "unsampledConfirmations", "unsampledGood", "unsampledDefects"
          "auditCaught", "auditGood", "confirmedGood", "secondChecksPending", "approximateUnits", "observedPassMiss",
          "unmeasuredPassMiss")
 FACTS = ("counted", "stream", "good", "defect", "missed", "pending", "second", "excluded", "approximate", "drift", "passMiss",
-         "deadline", "assigned", "changed", "barred", "heldMiss")
+         "deadline", "assigned", "changed")
 TABLES = ("field_tally_rows", "field_tally_units", "field_tally_names", "field_tally_cohorts", "field_tallies")
 
 
 def schema(db):
-    kept = {name for _, name, *_ in db.execute("pragma mes.table_info(field_tally_rows)")}
-    if kept and not kept >= set(FACTS):   # of a version that read less of a record: every rule is counted anew (``change``)
-        for table in TABLES:
-            db.execute(f"drop table if exists mes.{table}")
     db.execute("""create table if not exists mes.field_tallies(rule integer primary key, key text not null unique, since real,
         sums text not null)""")
     db.execute(f"""create table if not exists mes.field_tally_rows(rule integer not null, id text not null, place text not null,
@@ -63,7 +59,7 @@ def _facts(row, word):
                 defect=int(word["truth"] == "NG"), missed=int(word["miss"]), pending=int(word["waits"]),
                 second=int(word["second"]), excluded=int(word["excluded"]), approximate=int(word["approximate"]),
                 drift=int(word["drift"]), passMiss=int(word["passMiss"]), deadline=word["deadline"], assigned=word["assigned"],
-                changed=word["changed"], barred=int(word["barred"]), heldMiss=int(word["heldMiss"]))
+                changed=word["changed"])
 
 
 def _place(row):
@@ -137,34 +133,34 @@ def _load(db, rule, rows):
 
 def _measured(db, where, args):
     """What the records of each unit say together. A unit of which no record counts is none."""
-    return db.execute(f"""select unit, min(place) as place, max(excluded), max(approximate), max(drift and missed),
-            max(passMiss), sum(second), max(changed),
+    return db.execute(f"""select unit, min(place) as place, max(excluded), max(approximate), max(drift),
+            max(drift and missed), max(passMiss), sum(second), max(changed),
             max(stream=0), max(stream=0 and good), max(stream=0 and defect), max(stream=0 and missed),
             max(stream=1), max(stream=1 and good), max(stream=1 and defect), max(stream=1 and missed), max(stream=1 and pending),
-            max(stream>0), max(pending), max(stream>0 and defect), max(missed), max(good), max(defect),
-            min(deadline), max(assigned), max(barred), max(heldMiss)
+            max(stream>0), max(stream>0 and pending), max(stream>0 and defect), max(missed), max(good), max(defect),
+            min(deadline), max(assigned)
         from mes.field_tally_rows where {where} and counted=1 group by unit""", args).fetchall()
 
 
 def _store(db, rule, since, measured):
     """Write one unit. Returns what it adds to the sums (the rules of ``field_evidence.summarize``)."""
-    (unit, place, excluded, approximate, drift_miss, pass_miss, second, changed, unsampled, u_good, u_defect, u_missed,
+    (unit, place, excluded, approximate, drift, drift_miss, pass_miss, second, changed, unsampled, u_good, u_defect, u_missed,
      audit, a_good, a_defect, a_missed, a_pending, sampled, waits, s_defect, any_missed, any_good, any_defect,
-     deadline, assigned, barred, held_miss) = measured
+     deadline, assigned) = measured
     sums = dict(secondChecksPending=second, observedPassMiss=pass_miss, unmeasuredPassMiss=int(pass_miss and (excluded or u_missed)))
     caught = eligible = whole = 0
     if excluded:
         waits, sums["missed"] = 0, drift_miss
     else:
-        missed = int((sampled or drift_miss or held_miss) and any_missed)
-        good = int(any_good and not any_defect and not barred)
-        caught = int(s_defect and not missed and not unsampled and not barred)
-        eligible = int(audit and a_defect and not a_missed and not barred)
+        missed = int((sampled or drift_miss) and any_missed)
+        good = int(any_good and not any_defect and not drift)
+        caught = int(s_defect and not missed and not unsampled and not drift)
+        eligible = int(audit and a_defect and not a_missed and not drift)
         whole = int(good and sampled and not unsampled)
         sums.update(missed=missed, approximateUnits=approximate, confirmedGood=good,
                     unsampledConfirmations=int(u_good or u_defect), unsampledDefects=u_defect,
-                    unsampledGood=int(u_good and not u_defect and not barred), auditBundles=audit, auditMissed=a_missed,
-                    auditPending=a_pending, auditCaught=eligible, auditGood=int(a_good and not a_defect and not barred))
+                    unsampledGood=int(u_good and not u_defect and not drift), auditBundles=audit, auditMissed=a_missed,
+                    auditPending=a_pending, auditCaught=eligible, auditGood=int(a_good and not a_defect and not drift))
     old = 0
     if since:
         old = db.execute("""select max(c.old) from mes.field_tally_names n
@@ -217,7 +213,7 @@ def _waiting(db, unit):
     """The first photo of a unit that waits for a person."""
     second, run, row, identifier = db.execute("""select r.second,json_extract(d.body,'$.runId'),json_extract(d.body,'$.rowId'),d.id
         from mes.field_tally_rows r join mes.decisions d on d.id=r.id
-        where r.unit=? and r.counted=1 and r.pending=1 order by r.place limit 1""", (unit,)).fetchone()
+        where r.unit=? and r.counted=1 and r.pending=1 and r.stream>0 order by r.place limit 1""", (unit,)).fetchone()
     return dict(runId=run, rowId=row, decisionId=identifier, **({"secondCheck": True} if second else {}))
 
 

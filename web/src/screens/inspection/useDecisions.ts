@@ -81,19 +81,6 @@ export function storedAs(
   return recorded.decision === 'REVIEW' ? 'waiting' : 'decided';
 }
 
-/**
- * 이견 정리 창에 보일 두 판정: 효력이 남아 있는 판정과 다른 사람의 의견. 서버가 이견으로 표시한 사진은 서버의 값을 쓴다.
- * 그 밖에는 기록된 확정이 앞의 것이다. 확정한 합격이 다른 사람의 불합격 의견 때문에 보류된 사진은 decision이 REVIEW로
- * 오므로(재검으로 바뀌는 확정은 합격뿐이다) 합격과 불합격이다.
- */
-export function settlementSides(
-  row: Pick<InspectionRow, 'decision' | 'disputedDecision' | 'disputedOpinion'>,
-): { standing: string; opinion?: string | null } {
-  if (row.disputedDecision) return { standing: row.disputedDecision, opinion: row.disputedOpinion };
-  const passed = row.decision === 'OK' || row.decision === 'REVIEW';
-  return passed ? { standing: 'OK', opinion: 'NG' } : { standing: 'NG', opinion: 'OK' };
-}
-
 /** 서버가 거절한 이유를 사용자 문장으로 (모르는 오류는 서버 문장). */
 export function decisionError(e: unknown, row?: InspectionRow): string {
   if (!(e instanceof ApiError)) return M.decisionFailed;

@@ -98,26 +98,8 @@ def interrupted(project, monkeypatch, where, *, one=False, **how):
     _restart(project)
 
 
-def get_after_comparison(api, path):
-    """Retry only a read refused while the server compares records. Never replay a decision."""
-    deadline = time.monotonic() + 30
-    while True:
-        response = api.get(path)
-        if response.status_code == 200:
-            return response
-        assert response.status_code == 503 and response.json().get("code") == carried.CHECK_RUNNING, (
-            path, response.status_code, response.text)
-        assert time.monotonic() < deadline, f"Comparison still running after 30s: {path} {response.text}"
-        time.sleep(.05)
-
-
-def photo_after_comparison(api, run, pid):
-    items = get_after_comparison(api, run + "/photos").json()["items"]
-    return next(row for row in items if row["id"] == pid)
-
-
 def is_recheck(api, base, run, reason, pid=1):
-    row, record = photo_after_comparison(api, run, pid), ledger(api, base)[key(run, pid)]
+    row, record = photo(api, run, pid), ledger(api, base)[key(run, pid)]
     assert "OK" not in (row["decision"], row["verdict"]), row
     assert record["verdict"] == "재검", record
     said = row.get("returnedFor") or (row.get("handoutStop") or {}).get("code") or row.get("reasonCode")
@@ -128,11 +110,11 @@ def is_recheck(api, base, run, reason, pid=1):
 
 
 def is_reject(api, base, run, pid=1):
-    assert (photo_after_comparison(api, run, pid)["decision"], ledger(api, base)[key(run, pid)]["verdict"]) == ("NG", "불합격")
+    assert (photo(api, run, pid)["decision"], ledger(api, base)[key(run, pid)]["verdict"]) == ("NG", "불합격")
 
 
 def is_pass(api, base, run, pid=1):
-    assert (photo_after_comparison(api, run, pid)["decision"], ledger(api, base)[key(run, pid)]["verdict"]) == ("OK", "합격")
+    assert (photo(api, run, pid)["decision"], ledger(api, base)[key(run, pid)]["verdict"]) == ("OK", "합격")
 
 
 def answer(client, run, verdict, pid=1, **extra):
@@ -425,12 +407,6 @@ def test_j11_a_reject_nobody_can_link_holds_every_pass_until_its_author_decides_
     api, other, base, project = reviewers
     first, second = unlinked(reviewers)
     is_reject(api, base, first)
-    # While the photo is gone nobody can open it, and no statement stands in its place (``shown.refuse_part``).
-    assert answer(other, first, "OK").json()["code"] == "photo_not_shown"
-    assert answer(other, first, "OK", **STATED).json()["code"] == "part_check_not_for_photos"
-    assert api.get(base + "/operations-status").raise_for_status().json()["unlinkedRejects"]["count"] == 1
-    root = inspection.home(project) / run_id(first)
-    (root / "1.saved").rename(root / "1")
     answer(other, first, "OK").raise_for_status()
     assert api.get(base + "/operations-status").raise_for_status().json()["unlinkedRejects"] is None
     is_pass(api, base, second)
@@ -751,9 +727,9 @@ def test_a_row_that_becomes_no_text_while_the_server_runs(reviewers):
     spoiled = spoil(project, key(run))
     first = photo(api, run)
     assert first["decision"] == "REVIEW" and first["handoutStop"]["code"] in ("record_behind", "record_unmatched"), first
-    assert photo_after_comparison(api, run, 2)["decision"] == "OK"
+    assert photo(api, run, 2)["decision"] == "OK"
     for path in ("/decisions?limit=1000", "/review", "/operations-status", "/operation-trends?days=2", "/decision-search?q=one"):
-        get_after_comparison(api, base + path).raise_for_status()
+        api.get(base + path).raise_for_status()
     is_pass(api, base, run)
     is_pass(api, base, run, 2)
     assert trends(api, base) == totals and kept_bytes(project, key(run)) == spoiled

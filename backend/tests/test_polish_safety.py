@@ -108,10 +108,10 @@ def test_failed_defect_prediction_is_not_a_complete_reassessment(tmp_path, monke
     from backend.api.v2 import model_manifests, model_timing, routes, training_options
     project = dict(task="anomaly", project_dir=tmp_path, models_dir=tmp_path)
     region = dict(include=[LEFT_HALF], outside="mask", revision=1)
+    photo = dict(name="a.png", split="test", sha256="digest", label="defect")
+    state = dict(photos={"a": photo}, inspectionRegion=region, jobs={"m": {}})
     source = tmp_path / "a.png"
     source.write_bytes(png())
-    photo = dict(name="a.png", split="test", sha256=model_manifests.digest_bytes(png()), label="defect")
-    state = dict(photos={"a": photo}, inspectionRegion=region, jobs={"m": {}})
     monkeypatch.setattr(model_manifests, "object_path", lambda *_: source)
     monkeypatch.setattr(model_timing, "record_comparison", lambda *_: None)
     monkeypatch.setattr(training_options, "finish_evidence", lambda *_: None)
@@ -228,7 +228,7 @@ def snapshot(root):
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         if hasattr(inspection.display_names, "export_scope"):
-            return inspection.sorted_copy(root,"out",fd,project_name="검사",unprocessed=0,opened=None)
+            return inspection.sorted_copy(root,"out",fd,project_name="검사",unprocessed=0)
         return inspection.sorted_copy(root, "run", "out", fd)
     finally:
         os.close(fd)

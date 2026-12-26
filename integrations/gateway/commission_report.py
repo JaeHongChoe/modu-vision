@@ -71,7 +71,6 @@ class Report:
         self.hashes = {}
         self.checks = []
         self.clock_cycles = 0  # camera clock cycles before the trials; never reference parts
-        self.repeats = 0       # photos of a part taken again; the line of the part has the reason of each
         self.doctor = Step("사전 점검")
         self.window = Step("서버 시운전 기간과 게이트웨이 시운전 모드")
         self.ready = Step("시운전 허가와 대기 확인")
@@ -99,12 +98,6 @@ class Report:
         for name, path in code_files():
             self.hashes[name] = digest(path)
 
-    def program(self, number):
-        """The program number the PLC shows with its results. Only recorded: nothing depends on it yet."""
-        fact = ("PLC 프로그램 번호", str(number) if number else "없음(0)")
-        if fact not in self.facts:   # a second number means that the program changed during the run
-            self.facts.append(fact)
-
     @property
     def passed(self):
         return all(s.status in ("pass", "skip", "warn") for s in self.steps)
@@ -114,8 +107,6 @@ class Report:
         overall = "통과" if self.passed else "실패 · 미실시 항목도 확인하십시오."
         if self.passed and any(v == "경고" for _, v in self.checks):
             overall += " · 점검 경고 확인 필요"
-        if self.repeats:
-            overall += f" · 다시 촬영 {self.repeats}회"
         yield "시험 조건", ("항목", "기록"), [
             ("종합", overall), *self.facts,
             ("전체 소요 시간", f"{time.monotonic() - self.start:.1f} s"),
@@ -144,10 +135,6 @@ class Report:
             page.append("</tbody></table>")
         note = ("시간은 시운전 요청부터 PLC에서 결과를 읽을 때까지 측정했습니다. "
                 "통계는 기준 부품만 포함합니다. 상태 워드 순서는 응답 번호 / 검사 중 / 결과 / 오류입니다. "
-                "부품 기한이 되면 PLC는 다음 값을 읽습니다. "
-                "서버가 기한 안에 불합격으로 답했으면 기록이 아직 디스크에 저장되지 않았더라도 불합격과 오류 0입니다. "
-                "합격으로 답했지만 그 기록이 아직 저장되지 않았으면 재검과 오류 3입니다. "
-                "기한까지 서버의 답이 없으면 재검과 오류 3입니다. "
                 "시운전 기록만으로 자동 합격이나 출하를 승인하지 마십시오.")
         signatures = ["PLC 기종 / 펌웨어 ______________________________",
                       "카메라 기종 / 펌웨어 ___________________________",

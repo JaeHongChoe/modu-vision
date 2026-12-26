@@ -6,7 +6,7 @@ archiving an artifact does not pretend to free physical disk space.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager,closing,nullcontext
+from contextlib import contextmanager,closing
 import hashlib
 import json
 import os
@@ -73,8 +73,7 @@ def _review_identity(path):
 
 
 class ArtifactRetention:
-    def __init__(self, project_dir, *, changing=nullcontext):
-        self.changing = changing
+    def __init__(self, project_dir):
         root = Path(project_dir).expanduser()
         if root.is_symlink() or not root.is_dir(): raise ValueError('Retention needs an owned project directory')
         self.root = root.resolve(); self.directory = self.root / '.retention'
@@ -212,10 +211,6 @@ class ArtifactRetention:
                     # Outside-project originals cannot be moved by this retention service.
                 self.pin('derived:drift:'+reference.stem,paths,reason='drift_reference',replace=True)
 
-    def _around(self, relative):
-        """Taking files of a model away, or putting them back, waits for whoever judges by them (``changing``)."""
-        return self.changing() if Path(relative).parts[:1] == ('models',) else nullcontext()
-
     def _protected(self, relative):
         with self.connect() as db:pins=db.execute('SELECT relative_path FROM pins').fetchall()
         path=Path(relative)
@@ -284,7 +279,7 @@ class ArtifactRetention:
                 # Recheck all bytes immediately before moving the recoverable object.
                 if _inventory(self.root/relative)!=rows or _review_identity(self.root/relative)!=identities[relative]:
                     raise ValueError('Artifact changed during retention; preserved original')
-                with self._around(relative):os.replace(self.root/relative,target/'payload')
+                os.replace(self.root/relative,target/'payload')
                 with self.connect() as db:db.execute("UPDATE trash SET state='trashed' WHERE trash_id=?",(identifier,))
                 moved.append({'trash_id':identifier,'relative_path':relative,'size_bytes':sum(row['size'] for row in rows)})
             return {'dry_run':False,'preview_sha256':preview_sha256,'trashed':moved}
@@ -301,7 +296,7 @@ class ArtifactRetention:
             if _inventory(payload)!=json.loads(row['inventory']):raise ValueError('Recoverable trash hash changed')
             target.parent.mkdir(parents=True,exist_ok=True)
             with self.connect() as db:db.execute("UPDATE trash SET state='restoring' WHERE trash_id=?",(identifier,))
-            with self._around(relative):os.replace(payload,target)
+            os.replace(payload,target)
             with self.connect() as db:db.execute("UPDATE trash SET state='restored',restored_at=? WHERE trash_id=?",(time.time(),identifier))
             return {'trash_id':identifier,'state':'restored','relative_path':relative}
 

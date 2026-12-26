@@ -152,7 +152,7 @@ def test_renamed_good_class_preserves_correctness_and_pre_threshold_misses(tmp_p
                                       for pid, _, pred, conf in inputs])
     state = dict(normal_label="원판", normal_aliases=["원형"], labels=["원판", "흠"],
                  jobs={"m": dict(evaluation=evaluation)},
-                 photos={pid: dict(label=truth, split="test", name=pid, sha256=model_manifests.digest_bytes(b"stored"))
+                 photos={pid: dict(label=truth, split="test", name=pid, sha256=pid)
                          for pid, truth, _, _ in inputs})
     path = tmp_path / "photo"
     path.write_bytes(b"stored")

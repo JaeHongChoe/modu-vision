@@ -77,18 +77,3 @@ describe('여유 공간 비교', () => {
     expect(capacity(NaN)).toMatchObject({ lowSpace: null, free: '미확인' });
   });
 });
-
-describe('사진 원본을 확인하지 못했을 때', () => {
-  it('끝난 모델의 평가에서는 바뀐 사진과 할 일을, 그 밖에는 사진 폴더 확인을 안내한다', () => {
-    const evaluated = friendlyMessage('photo_integrity', '서버 문장', { evaluationPhoto: 'a.png' });
-    expect(evaluated).toBe(
-      '학습 후 사진이 없어졌거나 바뀌어 결과를 다시 계산할 수 없습니다: a.png. 다시 학습하십시오.',
-    );
-    const original = { evaluationPhoto: 'a.png', changed: 'original' };
-    expect(friendlyMessage('photo_integrity', '서버 문장', original)).toBe(
-      '서버에 보관한 사진 원본이 없거나 내용이 달라 결과를 계산할 수 없습니다: a.png. 관리자에게 사진 폴더 확인과 재색인을 요청하십시오.',
-    );
-    for (const details of [undefined, { photoIds: ['p_1'] }])
-      expect(friendlyMessage('photo_integrity', '서버 문장', details)).toContain('재색인');
-  });
-});

@@ -16,7 +16,6 @@ import threading
 import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, line_inference, store
-from backend.tests.line_photos import damage, lose
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import forget_index, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, listed, two_people, until  # noqa: F401  (fixture)
@@ -216,13 +215,13 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     decision = sent["decisionId"]
     assert sent["verdict"] == "재검"
     url = f"{base}/line-decisions/{decision}/confirmation"
-    by("member")
     item, = queued(decision)
     assert item["originalUrl"] and "photoAvailable" not in item and api.get(item["originalUrl"]).status_code == 200
-    by("admin")
     # The kept bytes are damaged (the same size: nothing but reading them tells).
     digest = stored(decision)["photoHash"]
-    damage(project, digest)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        size = db.execute("select length(data) from mes.field_images where digest=?", (digest,)).fetchone()[0]
+        db.execute("update mes.field_images set data=? where digest=?", (bytes(size), digest))
     assert api.get(item["originalUrl"]).status_code == 409  # the review screen cannot show it
     item, = queued(decision)  # ... and the list says so from then on
     assert item["photoAvailable"] is False and item["photoUnreadable"] is True and "originalUrl" not in item
@@ -245,17 +244,15 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     by("admin")
     item, = queued(decision)
     assert item["photoUnreadable"] is True
-    # The photo cannot be shown to the second person, and a statement does not take its place.
-    for stated in (dict(), statement):
-        second = api.put(url, json=dict(revision=1, verdict="OK", **stated))
-        assert second.status_code == 422, second.text
-        assert second.json()["code"] == ("photo_not_shown" if stated else "part_check_required"), second.text
-    # Audit: the decision says that the photo could not be read and carries the statement. The list and the CSV show it.
+    assert confirm(decision, 1, "OK").status_code == 422  # the second person states it too
+    agreed = api.put(url, json=dict(revision=1, verdict="OK", **statement))
+    assert agreed.status_code == 200 and agreed.json()["verdict"] == "합격", agreed.text
+    # Audit: both decisions say that the photo could not be read and carry the statement. The list and the CSV show it.
     events = stored(decision)["overrideHistory"]
     assert [(event["actor"], event["photoUnreadable"], event["partChecked"], event["note"]) for event in events] == [
-        ("member", True, True, statement["note"])]
+        ("member", True, True, statement["note"]), ("admin", True, True, statement["note"])]
     verdict, _, csv_verdict, _ = listed(api, base, decision)
-    assert (verdict, csv_verdict) == ("재검", "재검")
+    assert (verdict, csv_verdict) == ("합격", "합격")
     shown, = [row for row in api.get(base + "/decisions", params=dict(limit=1000)).json()["items"] if row["decisionId"] == decision]
     assert shown["partCheck"]["note"] == statement["note"]
 
@@ -263,7 +260,8 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
 def test_a_reject_of_a_record_whose_kept_photo_cannot_be_read_is_one_action(two_people):  # noqa: F811
     api, base, project, send, by, confirm, queued, stored = two_people
     decision = send("k-1")["decisionId"]
-    lose(project, stored(decision)["photoHash"])
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("delete from mes.field_images where digest=?", (stored(decision)["photoHash"],))  # the photo is gone
     item, = queued(decision)
     assert item["photoAvailable"] is False and item["photoUnreadable"] is True
     by("member")

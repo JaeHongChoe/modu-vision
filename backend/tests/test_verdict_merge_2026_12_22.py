@@ -87,11 +87,7 @@ def test_b2_the_review_screens_pass_over_someone_elses_hidden_reject_is_a_disagr
     exported, = csv.DictReader(io.StringIO(api.get(run + "/results.csv").content.decode("utf-8-sig")))
     assert exported["현재 판정"] != "합격", exported
     record, = [item for item in api.get(base + "/decisions").json()["items"] if item["decisionId"] == f"{run_id(run)}-1"]
-    # The answer is stored as the second opinion, in the row a second person's disagreement has always had on a photo:
-    # ``act`` says what it was (``event`` "disagreement" is an undo of, or a pass over, somebody else's decision).
-    last = record["overrideHistory"][-1]
-    assert (last["act"]["kind"], last["act"]["via"], last["act"]["opinion"]) == ("disagree", "second", "OK"), last
-    assert last["decision"] is None, last
+    assert [event["event"] for event in record["overrideHistory"]][-1] == "disagreement", record["overrideHistory"]
 
 
 def _line(api, base, key, *, part=None, dot=0):

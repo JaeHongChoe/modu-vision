@@ -624,10 +624,9 @@ def project_setup_template(request: Request):
 
 
 def _retention_action(request, action):
-    from backend.api.v2 import model_binding
     from backend.engine.artifact_retention import ArtifactRetention
     project=get_current_project(request)
-    try:return action(ArtifactRetention(project['project_dir'],changing=lambda:model_binding.changing(project)),project)
+    try:return action(ArtifactRetention(project['project_dir']),project)
     except (ValueError,OSError,KeyError,sqlite3.Error) as exc:raise HTTPException(409,str(exc)) from exc
 
 

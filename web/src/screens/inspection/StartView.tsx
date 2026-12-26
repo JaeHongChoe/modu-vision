@@ -37,7 +37,6 @@ import { line as L } from '../../messages.line';
 import { RunStatus } from './RunStatus';
 import { runStart as RS } from '../../messages.review';
 import { ModelNote } from '../result/ModelNote';
-import { operatingStopped } from '../operation/FilesChangedNotice';
 import {
   InputFolderAnswer,
   InputFolderPath,
@@ -206,7 +205,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                         compact
                       />
                     )}
-                  {!gatePending && !operatingStopped(project) && (
+                  {!gatePending && (
                     <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
                   )}
                 </>

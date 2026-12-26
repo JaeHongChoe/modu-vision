@@ -2,7 +2,6 @@
 from email import message_from_bytes, policy as email_policy
 import json
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -480,29 +479,26 @@ def test_failed_alerts_follow_the_webhook_retry_rules(project, monkeypatch):
     with decision_records.connection(directory) as db:
         alert_mail.enqueue(db, dict(type="backup_failed", time="2026-12-12T05:00:00+00:00", project=pid,
                                     message="예약 백업이 실패했습니다. 백업 로그를 확인하십시오."))
-    # Only the mail sender sees this clock. Move to each stored deadline, even on a busy host.
-    now = int(time.time())
-    monkeypatch.setattr(alert_mail, "time", SimpleNamespace(time=lambda: now))
     delays = []
     for attempt in range(decision_records.ALERT_ATTEMPT_LIMIT):
+        before = time.time()
         alert_mail.deliver(directory)
         with decision_records.connection(directory) as db:
             row = db.execute("select attempts,due from mes.mail_outbox").fetchone()
             if row:
-                assert row[0] == attempt + 1
-                delays.append(row[1] - now)
-                now = row[1]
+                delays.append(round(row[1] - before))
+                db.execute("update mes.mail_outbox set due=0")
     assert delays == [min(3600, 2 ** n) for n in range(1, decision_records.ALERT_ATTEMPT_LIMIT)]
     failed = api.get(base + "/failures").json()["failed"]
     assert [(f["type"], f["attempts"]) for f in failed] == [("backup_failed", decision_records.ALERT_ATTEMPT_LIMIT)]
     oid = failed[0]["deliveryId"]
     # Re-admission: once an hour while the retry window is open, never after it closes.
     with decision_records.connection(directory) as db:
-        alert_mail.readmit(db, now + 60)
+        alert_mail.readmit(db, time.time() + 60)
         assert db.execute("select count(*) from mes.mail_outbox").fetchone() == (0,)
-        alert_mail.readmit(db, now + decision_records.ALERT_ROUND_INTERVAL + 1)
+        alert_mail.readmit(db, time.time() + decision_records.ALERT_ROUND_INTERVAL + 1)
         assert db.execute("select id from mes.mail_outbox").fetchall() == [(oid,)]
-        alert_mail.readmit(db, now + decision_records.ALERT_RETRY_WINDOW + 1)
+        alert_mail.readmit(db, time.time() + decision_records.ALERT_RETRY_WINDOW + 1)
         assert db.execute("select count(*) from mes.mail_outbox").fetchone() == (0,)
         assert db.execute("select id from mes.mail_failed").fetchall() == [(oid,)]
         db.execute("update mes.mail_first_failure set at=at-?", (decision_records.ALERT_RETRY_WINDOW + 10,))

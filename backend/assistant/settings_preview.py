@@ -58,7 +58,7 @@ def request_settings(name, body):
         expected = values.pop("expected", None)
         if expected is not None:
             target["expectedSettings"] = _checked(schema, expected, complete=True)
-    if name == "review_settings" and None in (values.get("secondCheckBlind", True), values.get("partCheckAllowed", True)):
+    if name == "review_settings" and values.get("secondCheckBlind", True) is None:
         raise HTTPException(422, UNAVAILABLE)
     target["requestedSettings"] = _checked(schema, values)
     if name == "drift_thresholds":

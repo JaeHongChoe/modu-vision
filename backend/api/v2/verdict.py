@@ -12,19 +12,15 @@ DEFAULT_REVIEW_THRESHOLD = 0.6
 
 # Neither the absence of a trained cutoff nor changing the class it referred to
 # can be cured by opening a new stream of prospective evidence.
-NO_VALID_CUTOFF = frozenset(("no_training_pass_cutoff", "normal_label_changed"))
+# More photos cannot cure these either: this family of models never derives a cutoff (getitune_fit.py, passGate).
+NO_CUTOFF_FAMILY = frozenset(("trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels"))
+NO_VALID_CUTOFF = NO_CUTOFF_FAMILY | {"no_training_pass_cutoff", "normal_label_changed"}
 
 
 def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Optional[Mapping[str, str]] = None) -> set:
     """An explicit role is authoritative, including when a model lacks that class."""
     from . import store
     return normal_classes(classes, store.normal_names(state), model_roles, fallback_unmatched=False)
-
-
-def one_good_class(state: dict, normal: set) -> bool:
-    """With a good label in the project a model needs exactly one class for it. Two stand there when an earlier name of the
-    good label, or its name of today, was a defect when the model learned it: nobody can tell which of them means good."""
-    return not state.get("normal_label") or len(normal) == 1
 
 
 def normal_classes(classes: Iterable[str], recorded: Optional[Iterable[str]], model_roles: Optional[Mapping[str, str]],

@@ -15,7 +15,7 @@ import { FormError } from '../../components/FormError';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { RejectSafetyNotice } from './RejectSafetyNotice';
@@ -60,7 +60,6 @@ import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
 import { evidence as E } from '../../messages.evidence';
-import { home } from '../../messages.home';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
@@ -76,10 +75,9 @@ import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
 import { PassCriterionCard } from './PassCriterionCard';
 import { PassCopyNotice } from './PassCopyNotice';
-import { LineOriginalsNotice } from './LineOriginalsNotice';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeNotices } from './UpgradeNotices';
-import { FilesChangedNotice, OperatingPill } from './FilesChangedNotice';
+import { DesignateDialog } from './DesignateDialog';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
 import { DeliveryFailures } from './DeliveryFailures';
@@ -675,6 +673,7 @@ function OperationalNotices({
   status: UseQueryResult<OperationsStatus>;
 }) {
   const api = useApi();
+  const [again, setAgain] = useState<string | null>(null);
   const copy = M.deliveryFailures;
   const retry = useMutation({
     mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
@@ -715,10 +714,26 @@ function OperationalNotices({
           />
         )
       )}
-      <FilesChangedNotice
-        project={{ ...project, activeModelId: activeId }}
-        changedAt={current?.modelFilesChangedAt}
-        onClose={() => void status.refetch()}
+      {current?.modelFilesChangedAt && activeId && (
+        <WarningBox
+          tone="warn"
+          title={`${copy.types.model_files_changed} · ${formatDateTime(current.modelFilesChangedAt)}`}
+          body={M.alerts.storage.model_files_changed}
+        >
+          {(project.access?.canDesignate ?? true) && (
+            <Button size="sm" onClick={() => setAgain(activeId)}>
+              {O.designateAgain}
+            </Button>
+          )}
+        </WarningBox>
+      )}
+      <DesignateDialog
+        projectId={project.id}
+        modelId={again}
+        onClose={() => {
+          setAgain(null);
+          void status.refetch();
+        }}
       />
       {current?.unlinkedRejects && (
         <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
@@ -918,7 +933,6 @@ function OperationalNotices({
           onChanged={() => status.refetch()}
         />
       )}
-      <LineOriginalsNotice projectId={project.id} admin={admin} />
       {current?.backupScheduleRequired && (
         <WarningBox
           tone="warn"
@@ -1358,13 +1372,7 @@ function Status({
     !reentry && own && !sample && ((field?.missed ?? 0) > 0 || (e.misses ?? 0) > 0);
   const hasGroups = !!(field && (sample?.defects || field.approximateUnits));
   const team = useAccount() !== null;
-  const stopped = Boolean(activeId && inputs.data?.modelFilesChangedAt);
-  // 위의 알림이 이유와 다시 지정하는 단추를 보이므로 상태 칸에서 같은 말을 되풀이하지 않는다.
-  const alerts = inputs.data
-    ? inputAlerts(inputs.data, modelName, team, clock).filter(
-        ({ key }) => !(activeId && key === 'model_files_changed'),
-      )
-    : [];
+  const alerts = inputs.data ? inputAlerts(inputs.data, modelName, team, clock) : [];
   if (!refreshModel && !activeId && alerts.length === 0) return null;
   return (
     <Card pad className="stack" role="region" aria-labelledby="op-status">
@@ -1413,7 +1421,6 @@ function Status({
           <dt>{M.state.model}</dt>
           <dd>
             <b>{activeId ? modelName(activeId) : M.noOperating.title}</b>{' '}
-            {stopped && <OperatingPill stopped />}{' '}
             {entry && (
               <span className="muted">
                 {M.state.designated(
@@ -1426,32 +1433,17 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {stopped && project.classificationMode !== 'sorting' && (
-            <>
-              <dt>{M.state.autoPass}</dt>
-              <dd>
-                <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
-              </dd>
-            </>
-          )}
-          {!stopped &&
-            !e &&
+          {!e &&
             activeId &&
             project.classificationMode !== 'sorting' &&
-            (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
+            (project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
                 <dd>
-                  {project.passState === 'unknown' ? (
-                    <span className="pass-flag unknown">{home.passUnknown}</span>
-                  ) : project.passState === 'held' ? (
-                    <>
-                      <Pill tone="warn">{E.state.held}</Pill> {M.state.notEvaluated}
-                    </>
-                  ) : inputs.isSuccess &&
-                    inputs.data.activeModelId === activeId &&
-                    inputs.data.passCriterion?.rule === 'held' &&
-                    readableCriterion(inputs.data.passCriterion, activeId) ? (
+                  {inputs.isSuccess &&
+                  inputs.data.activeModelId === activeId &&
+                  inputs.data.passCriterion?.rule === 'held' &&
+                  readableCriterion(inputs.data.passCriterion, activeId) ? (
                     <>
                       <Pill tone="warn">{E.state.held}</Pill> {M.passCriterion.held}
                     </>
@@ -1463,7 +1455,7 @@ function Status({
                 </dd>
               </>
             )}
-          {!stopped && e && project.classificationMode !== 'sorting' && (
+          {e && project.classificationMode !== 'sorting' && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>

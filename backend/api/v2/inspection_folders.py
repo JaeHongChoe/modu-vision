@@ -335,26 +335,10 @@ def keep_mark(request, identifier, mark):
         db.execute("insert or ignore into output_marks select id,? from folders where id=?", (mark, identifier))
 
 
-class FolderNotConfirmed(ApiV2Error):
-    """``mark``: what the mark of the output folder says (``_mark_state``). Nothing new is put there."""
-
-    def __init__(self, mark):
-        super().__init__(409, "copy_folder_" + mark, MARK_ISSUES[mark])
-        self.mark = mark
-
-
 def confirmed(opened):
     """For new copies: raise unless ``opened`` is the registered output folder."""
     if opened.mark != CONFIRMED:
-        raise FolderNotConfirmed(opened.mark)
-
-
-def still_marked(opened, fd):
-    """Right before a file becomes visible in ``opened``: its mark is read once more, through ``fd``, the handle that the
-    rename uses. Raises as ``confirmed`` does when it says something else than when the folder was opened."""
-    now = _mark_state(opened.marks, fd)
-    if now != opened.mark:
-        raise FolderNotConfirmed(now)
+        raise ApiV2Error(409, "copy_folder_" + opened.mark, MARK_ISSUES[opened.mark])
 
 
 def overlap(source, dest):
@@ -932,7 +916,6 @@ class OpenedFolder(tuple):
     registered one (``_mark_state``)."""
     registration = None
     mark = None
-    marks = None   # what the mark is compared with (``_marks``)
 
 
 @contextmanager
@@ -965,7 +948,7 @@ def registered(request, kind, name, *, db=None, preview=False, use=None, former=
                                                                       own=own_folders(request))))
         opened.registration = row["id"]
         if marks is not None:
-            opened.marks, opened.mark = marks, _mark_state(marks, opened[1])
+            opened.mark = _mark_state(marks, opened[1])
             if opened.mark == CONFIRMED and marks[0] is None and db is None and not preview:
                 keep_mark(request, row["id"], read_mark(opened[1]))
         expected = approved_folders.get()

@@ -18,9 +18,8 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
-from backend.engine import training_files
 from backend.engine.getitune_detection import Detector
-from . import detection, model_manifests, photo_pages, prelabel_metrics as metrics, store
+from . import detection, photo_pages, prelabel_metrics as metrics, store
 from .errors import ApiV2Error, not_found
 from .response_models import Extensible, JobResponse, PhotoResponse, PhotoBox, json_response
 
@@ -307,16 +306,17 @@ def calibration_rows(project, detector):
     manifest = (detector.root / "getitune-input.json").read_bytes()
     training = set()
     validation = []
-    recipe = training_files.recipe(project["project_dir"], json.loads(manifest), ("train", "val"))
+    recipe = json.loads(manifest)
     snapshot_digests = recipe.get("snapshotDigests", {})
-    model_manifests.prove(project, detector.root.name, [(row[0], row[3], row[4]) for row in recipe["rows"]],
-                          snapshot_digests)
     for name, truth, split, pid, _ in recipe["rows"]:
+        if split not in ("train", "val"):
+            continue
         path = Path(name).resolve()
         if not path.is_relative_to(root):
             raise ValueError("검증 사진 경로를 확인하십시오.")
-        # The digest of the photo, also where the file is its masked copy.
-        digest = snapshot_digests.get(name) or store.sha256_file(path)
+        digest = store.sha256_file(path)
+        if snapshot_digests.get(name, digest) != digest:
+            raise ValueError("학습 시점의 사진이 바뀌었습니다.")
         if split == "train":
             training.add(digest)
         else:
@@ -463,16 +463,14 @@ def run(project, jid, detector):
             propose(project, jid, entry, detector)
     except Interrupted:
         pass
-    except Exception as exc:
+    except Exception:
         LOG.exception("Prelabel job %s failed", jid)
-        reason = (str(exc) if isinstance(exc, training_files.MissingPicture) else
-                  "검증 또는 사진 처리에 실패했습니다. 모델과 사진을 확인하십시오.")
         with store.project_lock(project), connection(project) as db:
             entry = store.job_entry(project, jid)
             if entry["last_state"] in ("failed", "stopped"):
                 return
             if not entry.get("cancelRequested"):
-                finish(db, jid, entry, "failed", reason)
+                finish(db, jid, entry, "failed", "검증 또는 사진 처리에 실패했습니다. 모델과 사진을 확인하십시오.")
                 return
     with store.project_lock(project), connection(project) as db:
         entry = store.job_entry(project, jid)

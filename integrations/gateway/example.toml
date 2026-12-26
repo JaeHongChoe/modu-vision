@@ -6,8 +6,7 @@ certificate = "/etc/modu/site-ca.pem"
 # Frames come from the camera collector through this folder (same path in camera.toml).
 spool = "/home/LINE_USER/.local/state/modu-line/spool"
 status_file = "/home/LINE_USER/.local/state/modu-line/gateway-status.json"
-# Or, without the collector, a photo file the camera software saves after the PLC took "ready". An http(s) address
-# is refused. No camera and no photo file gives a pass in this release: the PLC gets a reject or a recheck.
+# Or, without the collector, a photo the camera software writes per part number:
 # image = "/srv/camera/parts/{trigger}.jpg"
 watchdog = 2
 deadline = 7
@@ -15,7 +14,7 @@ poll = 0.05
 keep_frames = 200
 # PLC addresses for MC, XGT and EtherNet/IP explicit (defaults shown):
 # command = "D100"               # MC: D100; XGT: "%DB200"; EtherNet/IP: "ModuCommand"
-# status = "D109"                # MC: D109; XGT: "%DB218"; EtherNet/IP: "ModuStatus". 9 command words, 18 status words
+# status = "D102"                # MC: D102; XGT: "%DB204"; EtherNet/IP: "ModuStatus"
 # route = "1,0"                  # EtherNet/IP explicit: backplane port 1, slot 0; "" for none
 # io_port = 2222                 # ethernet-ip-io: UDP port for the cyclic I/O
 # Signed and encrypted OPC UA (opcua-server only; MODU_LINE_PLC_PASSWORD in key.env):

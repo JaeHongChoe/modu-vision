@@ -738,7 +738,6 @@ export function FoldersPanel() {
         }
         keepLabel={M.cancel}
         confirmLabel={M.confirmYes}
-        tone="primary"
         onConfirm={() => {
           const target = confirming;
           if (!target || locked) return;
@@ -930,18 +929,13 @@ function FolderRow({
         ) : issues.length === 0 ? (
           <Pill tone="ok">{M.ok}</Pill>
         ) : (
-          <details className="folder-issue">
-            <summary aria-label={name ? M.checkAria(name) : undefined}>
-              <Pill tone="warn">{M.check}</Pill>
-            </summary>
-            {issues.map(([kind, text]) => (
-              <p key={kind}>
-                {kind === 'input' || kind === 'output'
-                  ? M.issue(kind === 'output' ? M.kindOutput : M.kindInput, text)
-                  : text}
-              </p>
-            ))}
-          </details>
+          issues.map(([kind, text]) => (
+            <span key={kind} className="warn-text">
+              {kind === 'input' || kind === 'output'
+                ? M.issue(kind === 'output' ? M.kindOutput : M.kindInput, text)
+                : text}
+            </span>
+          ))
         )}
       </td>
       <td>

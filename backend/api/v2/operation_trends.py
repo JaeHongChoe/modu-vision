@@ -16,8 +16,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from backend.kept_line_photos import which_kept
-from . import decision_records, field_evidence, leaving, review_claims, routes, store, verdicts
+from . import decision_records, field_evidence, review_claims, routes, store, verdicts
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -432,13 +431,13 @@ def utc_bound(day, zone):
     return start.strftime("%Y-%m-%dT%H:%M")
 
 
-def evidence_url(project_id, body, ledger):
+def evidence_url(project_id, body):
     source = body.get("source")
     did = body["decisionId"]
     if source in ("run", "watch") and "-" in did:
         run, pid = did.rsplit("-", 1)
         return f"/api/v2/projects/{project_id}/inspections/{run}/photos/{pid}/image"
-    if source == "api" and which_kept(ledger, [body.get("photoHash")]):
+    if source == "api" and body.get("fieldImageAvailable"):
         return f"/api/v2/projects/{project_id}/line-decisions/{did}/photo"
     return None
 
@@ -472,7 +471,7 @@ def hold_comparison(db, project_id, model, lower, upper, zone, deleted, deleted_
             continue
         removed = item["source"] in ("run", "watch") and item["decisionId"].rpartition("-")[0] in deleted
         misses.append(dict(decisionId=item["decisionId"], name=str(item.get("name") or ""), time=item["time"],
-                           inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item, db)))
+                           inspectionDeleted=removed, imageUrl=None if removed else evidence_url(project_id, item)))
     return dict(modelId=model, held=held, confirmedPass=ok - waiting, confirmedFail=ng, open=open_ + waiting,
                 basisUnknown=unknown,
                 deletedOpen=deleted_open, firstHeldDay=local_day(first, zone, cache) if first else None,
@@ -520,9 +519,8 @@ def operation_trends(project_id: str, request: Request,
                 f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
                     from mes.trend_facts f join mes.decisions d on d.id=f.id
                    where f.q>=? and f.q<? and f.final='P' and f.trial=0 and f.human='OK'
-                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")}
-                        or {decision_records.ANSWERED.replace("body", "d.body").replace("mes.decisions.", "d.")})""",
-                (lower, upper, review_claims.checking(checks), json.dumps(review_claims.answered_photos(checks)))):
+                   and (? or json_extract(d.body,'$.source')='api' or {decision_records.ILLEGIBLE.replace("body", "d.body")})""",
+                (lower, upper, review_claims.checking(checks))):
             item = decision_records.record_recovery.readable(body)
             if item is not None and decision_records.pass_held(item, checks) is None:
                 continue
@@ -561,7 +559,6 @@ def _prefix_range(text):
 @router.get("/decision-search", openapi_extra=policy("read"), response_model=DecisionSearchPage,
             responses={200: {"content": {"text/csv": {"schema": {"type": "string"}},
                                          "application/x-ndjson": {"schema": {"type": "string"}}}}})
-@leaving.complete
 def search_decisions(project_id: str, request: Request,
                      q: str = Query("", max_length=128, description="Part number or photo name; matched at the start, or anywhere in a photo name."),
                      field: Literal["any", "part", "name"] = "any",
@@ -602,8 +599,8 @@ def search_decisions(project_id: str, request: Request,
     if defectType is not None:
         filters.append("f.final='F' and (exists(select 1 from json_each(f.types) where value=?) or (?='' and f.types='[]'))")
         args.extend((defectType, defectType))
-    # The verdict searched for is the one the page shows to every reader (``decision_records.show_verdict``): a pass
-    # that waits for its second person is found under 재검, never under 합격, and a reject under 불합격 at once.
+    # The verdict searched for is the one the page shows (``decision_records.show_verdict``): a pass that waits
+    # for its second person is found under 재검, never under 합격.
     waiting = ("((f.final='P' and f.human='OK' or f.final='S' and json_extract(d.body,'$.humanVerdict')='OK')"
                " and pass_held(cast(d.body as blob)))")
     if verdict == "재검":
@@ -627,8 +624,7 @@ def search_decisions(project_id: str, request: Request,
         if bound is not None:
             filters.append("f.at " + operator + " ?")
             args.append(bound.isoformat().replace("+00:00", ""))
-
-    def read(db):
+    with decision_records.reading(store.v2_dir(project)) as db:
         if prepare(db, directory=store.v2_dir(project)):
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
@@ -645,8 +641,7 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        return [(item, body) for (body,) in db.execute(
+        rows = [item for (body,) in db.execute(
             "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
             + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
-
-    return decision_records.decision_answer(request, project, read, limit, format)
+    return decision_records.decision_response(request, project, rows, limit, format)

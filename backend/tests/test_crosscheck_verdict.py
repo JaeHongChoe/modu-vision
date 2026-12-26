@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2 import inspection, store
-from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import create, imported, png, server, train  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
@@ -84,10 +83,7 @@ def upload(api, base, names, model="model"):
     return base + "/inspections/" + sent.json()["id"]
 
 
-def decide(api, run, summary, pid, decision, revision, *, seen=True, **extra):
-    """The person opens the photo before a pass, as the screen does (``seen=False``: sends the request only)."""
-    if seen and decision != "NG":
-        look(api, run, pid)
+def decide(api, run, summary, pid, decision, revision, **extra):
     return api.post(f"{run}/photos/{pid}/decision", json={
         "decision": decision, "revision": revision, "policyRevision": summary["policyRevision"], **extra})
 
@@ -152,10 +148,9 @@ def disagree(api, base, *, vote=None):
         action = dict(action="decide", verdict=vote, visibleMs=500)
     else:
         action = dict(action="disagree")
-    look(api, f"{base}/inspections/{item['run']}", item["photoId"])  # the second person opens the photo
     for step in (dict(action="claim"), action):
-        sent = api.post(base + "/review/actions", json={"item": item["id"], "note": "긁힘이 보입니다.", **step})
-        assert sent.is_success, sent.text
+        api.post(base + "/review/actions", json={"item": item["id"], "note": "긁힘이 보입니다.",
+                                                  **step}).raise_for_status()
 
 
 @pytest.fixture(scope="module")

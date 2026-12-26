@@ -9,7 +9,6 @@ import {
   useModels,
   useProject,
   useResults,
-  useResultsChecking,
 } from '../../api';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
@@ -26,7 +25,6 @@ import { PackageScreen } from './PackageScreen';
 import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult } from '../operation/paths';
 import { matchesResultModel } from './useResultModel';
-import { ModelNotices } from './ModelNotices';
 import { ResultModelLine, ResultRegion } from './ResultModelLine';
 import { ResultReports } from './ReportButton';
 import { PatchReview } from './PatchReview';
@@ -72,7 +70,6 @@ function GenericResultScreen() {
   const apply = sub === 'package';
   // 모델 패키지는 결과(학습 평가)를 읽지 않는다. 학습 직후가 아니어도 열 수 있어야 한다.
   const results = useResults(projectId, !apply);
-  const checking = useResultsChecking(projectId);
   const qc = useQueryClient();
   const models = useModels(projectId, !apply && !!results.data?.selection);
   const markStep = useMarkStep(projectId);
@@ -155,7 +152,7 @@ function GenericResultScreen() {
     (project.isFetching && !project.isFetchedAfterMount) ||
     (results.isFetching && !results.isFetchedAfterMount);
   if (!project.data || (!apply && (!results.data || opening)))
-    return <LoadingBlock text={checking ? M.checking : M.loading} />;
+    return <LoadingBlock text={M.loading} />;
 
   if (sub === 'package') return <PackageScreen project={project.data} />;
   const data = results.data;
@@ -206,7 +203,6 @@ function GenericResultScreen() {
           </Link>
         </p>
       )}
-      <ModelNotices project={project.data} results={data} />
       <div className="result-context">
         <ResultModelLine project={project.data} />
         <ResultRegion

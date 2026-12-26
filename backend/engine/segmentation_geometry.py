@@ -1,10 +1,6 @@
 """Shared by the isolated trainer and backend ONNX inference."""
 
 import hashlib
-import json
-from pathlib import Path
-import re
-
 import numpy as np
 from PIL import Image
 
@@ -38,28 +34,6 @@ def tile_geometry(recipe, size):
             tile *= 2
             overlap = tile // 4
     return tile, overlap
-
-
-class MissingInput(ValueError):
-    """A picture or a mask that the list of a training input names is not in that input's folder."""
-
-
-def read_samples(folder):
-    """The rows and the classes of a segmentation training input, each file taken by its name inside ``folder``.
-
-    An input stays as it was written when the server moves, and earlier versions wrote full paths into its rows. The
-    front part of such a path is a place, never a proof: at that place another server may keep other pictures under the
-    same names."""
-    folder = Path(folder)
-    samples = json.loads((folder / "samples.json").read_text(encoding="utf-8"))
-    rows = []
-    for image, mask, *rest in samples["rows"]:
-        files = [folder / re.split(r"[\\/]", name)[-1] for name in (image, mask)]
-        for file in files:
-            if file.is_symlink() or not file.is_file():
-                raise MissingInput(f"학습 입력 폴더에 사진 파일이 없어 학습을 시작하지 않았습니다: {file.name}")
-        rows.append([*map(str, files), *rest])
-    return dict(samples, rows=rows)
 
 
 def measure(rows):

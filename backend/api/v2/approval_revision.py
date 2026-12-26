@@ -55,7 +55,7 @@ PARTS = (
         "inspectionRegion",
     })),
     ("field", "현장 확인 설정", frozenset({
-        "secondCheckPercent", "secondCheckFollow", "secondCheckBlind", "partCheckAllowed", "goodOnlyStartingMode", "fieldAuditPercent", "fieldPendingHours", "fieldHoldout",
+        "secondCheckPercent", "secondCheckFollow", "secondCheckBlind", "goodOnlyStartingMode", "fieldAuditPercent", "fieldPendingHours", "fieldHoldout",
         "fieldCandidates", "fieldComparisons", "fieldFrozenAt",
     })),
     ("reviews", "재검 기록", frozenset({"reviewResults", "reviewClaims", "archivedInspections"})),
@@ -89,8 +89,7 @@ def parts(state):
 
 
 FIELDS = {
-    "secondCheckPercent": "두 사람 확인 비율", "secondCheckBlind": "첫 확인자의 이름과 의견 표시 안 함",
-    "partCheckAllowed": "부품 직접 확인 합격",
+    "secondCheckPercent": "두 사람 확인 비율", "secondCheckBlind": "첫 판정 가리기",
     "fieldAuditPercent": "현장 표본 확인 비율",
     "fieldPendingHours": "현장 표본 확인 기한", "goodOnlyStartingMode": "양품만으로 학습한 모델의 시작 조건",
     "driftThresholds": "변화 감지 기준", "keepRecentModels": "최근 모델 보관 수",
@@ -103,7 +102,7 @@ FIELDS = {
 NAMES.update(FIELDS)
 FIELD_KEYS = {"fieldAuditPercent", "fieldPendingHours", "goodOnlyStartingMode"}
 SETTINGS = {
-    "review_settings": {"secondCheckPercent", "secondCheckBlind", "partCheckAllowed", "fieldAuditPercent"},
+    "review_settings": {"secondCheckPercent", "secondCheckBlind", "fieldAuditPercent"},
     "field_settings": FIELD_KEYS | {"secondCheckPercent", "variant"},
     "drift_thresholds": {"driftThresholds"}, "set_retention": {"keepRecentModels"},
 }

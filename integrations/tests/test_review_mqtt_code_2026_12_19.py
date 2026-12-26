@@ -5,7 +5,7 @@ code (f0cd0bd2f) and are now regression tests for the fixes; the bodies are unch
 See docs/rebuild/review-mqtt-code-2026-12-19.md for the evidence, severity and fixes.
 """
 import asyncio
-from contextlib import closing, suppress
+from contextlib import suppress
 import json
 from pathlib import Path
 import socket
@@ -17,7 +17,6 @@ from types import SimpleNamespace
 import pytest
 
 import gateway
-from linesim import PlcLink as Link
 from modu_line import Decision
 import mqtt_output
 
@@ -40,16 +39,28 @@ def settings(tmp_path, name="outbox.sqlite"):
 
 
 def passed(i, part="X"):
-    """A pass with the facts an inspector vouches for (gateway.missing_fact)."""
-    return gateway.Judged("합격", [], [], f"{i:032x}", part, "model", "v1", "criterion", "2026-01-01T00:00:00Z", part,
-                          capture="test exposure", answer="test answer")
+    return Decision("합격", [], [], f"{i:032x}", part, "model", "v1", "criterion", "2026-01-01T00:00:00Z", part)
 
 
 def rows(box):
-    # Patient: the gateway's own limit is short, and its writer may keep the file for longer on a slow disk.
-    with closing(sqlite3.connect(box.path, timeout=10)) as db:
+    with box._db() as db:
         return [(sequence, json.loads(payload)) for sequence, payload in
                 db.execute("SELECT sequence, payload FROM pending ORDER BY sequence")]
+
+
+class Link:
+    """A PLC that holds each trigger until the gateway answers, recording every status frame."""
+
+    def __init__(self):
+        self.seq, self.beat, self.words, self.writes = 0, 0, [], []
+
+    async def read(self):
+        self.beat = (self.beat + 1) % 65536
+        return self.seq, self.beat
+
+    async def write(self, words):
+        self.words = words
+        self.writes.append((time.monotonic(), list(words)))
 
 
 async def until(predicate, seconds=10):
@@ -59,7 +70,6 @@ async def until(predicate, seconds=10):
 
 
 async def cycle(link, trigger):
-    link.take()
     link.seq = 0
     await until(lambda: link.words[:2] == [0, 0] and link.words[4] == 0)
     link.seq = trigger
@@ -67,8 +77,7 @@ async def cycle(link, trigger):
 
 
 def config(tmp_path, box_settings, **timing):
-    # 3 s for a part: its record goes to the disk twice, which took up to 1.6 s on a hosted Windows machine.
-    values = dict(poll=.01, watchdog=.5, deadline=3) | timing
+    values = dict(poll=.01, watchdog=.5, deadline=.5) | timing
     return gateway.Config("modbus-server", "localhost", 1502, "https://localhost", spool=str(tmp_path),
                           mqtt=box_settings, **values)
 
@@ -227,7 +236,7 @@ def test_rm5_unreadable_code_keeps_a_reject(tmp_path):
     deliver(tmp_path, "photo", photo())  # no code in view
 
     class Endpoint:
-        def inspect_bytes(self, jpeg, name, *, request_id, part_id, **_):
+        def inspect_bytes(self, jpeg, name, *, request_id, part_id):
             return Decision("불합격", ["scratch"], [], "ad" * 16, None, "model", "v1", "criterion")
 
     try:

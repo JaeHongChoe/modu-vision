@@ -124,11 +124,6 @@ def _follow(project, actor):
     actor = actor or (intent or {}).get("actor") or "server"
     moved = unread = 0
     if (store.v2_dir(project) / decision_records.FILE).is_file():
-        if review_claims.checking(state) and live_copies.compare(project, actor=actor):
-            # Every pass of one person ended at once. Their files leave the pass folder first, by what the list and the
-            # ledger say; then each inspection is asked, which takes its time.
-            live_copies.settle(project)
-            moved = 1
         for root in _runs(project, state):
             what = f"The copies of the inspection {root.name} could not be queued after the second check was changed"
             try:
@@ -174,22 +169,12 @@ def _done(project, intent):
 def resume(project):
     """Carry out a stored intent that could not be finished (an inspection was unreadable, or the server stopped).
 
-    It runs in the thread that moves the files of the project (``live_copies._carry_out``): no other project waits for it."""
+    A project without a catalogue has stored no intent; reading its state here would create the catalogue (and take
+    the project lock) from a background retry, so it is not read."""
+    if not (store.v2_dir(project) / "catalog.sqlite").is_file():
+        return
     from . import unstarted
 
     with unstarted.logged(store.v2_dir(project), "The stored follow-up of the second check is left for the retry"):
-        if waits(project):
+        if store.metadata(project)[0].get(FOLLOW):
             follow(project)
-
-
-def waits(project):
-    """Is an intent on record? A project without a catalogue has stored none; reading its state here would create the
-    catalogue (and take the project lock) from a background retry, so it is not read. Nor is there one while the settings
-    cannot be read."""
-    from . import unstarted
-
-    if not (store.v2_dir(project) / "catalog.sqlite").is_file():
-        return False
-    with unstarted.logged(store.v2_dir(project), "The stored follow-up of the second check could not be asked for"):
-        return bool(store.metadata(project)[0].get(FOLLOW))
-    return False

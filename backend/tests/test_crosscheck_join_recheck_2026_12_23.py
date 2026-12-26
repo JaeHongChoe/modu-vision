@@ -294,9 +294,9 @@ def test_late_rename_after_a_reject(floor, monkeypatch):
     check(folders == [(1, "불합격")], (saved_first, folders))
 
 
-@finding("JR13 (R16) 보고서 마지막 쓰기 동안 라인 재요청이 기본 제한 시간을 넘깁니다")
+@finding("JR13 (R16) 보고서 네 번째 쓰기 동안 라인 재요청이 기본 제한 시간을 넘깁니다")
 def test_line_waits_during_the_last_report_write(reviewers, line, monkeypatch):
-    """Pause at the last write, the third, for the default seven seconds of the gateway."""
+    """Pause at the fourth write for the default seven seconds of the gateway."""
     import threading
 
     from backend.api.v2 import report_files
@@ -316,9 +316,9 @@ def test_line_waits_during_the_last_report_write(reviewers, line, monkeypatch):
 
     def written(*args):
         writes.append(True)
-        if len(writes) < 3:   # the last one is under the project's lock, where a change by this thread would wait
+        if len(writes) < 4:
             percent(api, base, 100 if len(writes) % 2 else 0)
-        elif len(writes) == 3:
+        elif len(writes) == 4:
             caller.start()
             assert started.wait(10)
             caller.join(7.1)
@@ -329,5 +329,5 @@ def test_line_waits_during_the_last_report_write(reviewers, line, monkeypatch):
     job = finished(api, base, api.post(run + "/reports").raise_for_status().json())
     if caller.ident is not None:
         caller.join(30)
-    assert job["state"] == "completed" and replies == [200] and len(writes) == 3
+    assert job["state"] == "completed" and replies == [200] and len(writes) == 4
     check(waiting == [False], waiting)

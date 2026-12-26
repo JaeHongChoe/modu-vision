@@ -17,7 +17,7 @@ from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connectio
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REJECT, REVIEW, checked_at, inspected, plant, says, verdict  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
-SINCE = ("verdict", "visibleMs", "afterRevision", "afterRegion", "firstOpinionHidden")   # what later versions added to the answer
+SINCE = ("verdict", "visibleMs", "afterRevision", "afterRegion")   # what later versions added to the answer
 
 
 def answer_of(plant, run, revision=1):

@@ -1,17 +1,30 @@
 import type {
   EvaluationPending,
   InputChanges,
+  JobResponse,
   ManifestEvaluation,
   MissedEvaluationPage,
 } from '../generated';
-import type { EvaluationApi, EvaluationStage, InputChange, Reevaluation } from '../types';
-import { finished, type Http } from './client';
+import { friendlyMessage } from '../errors';
+import { record as M } from '../../messages.record';
+import {
+  ApiError,
+  type EvaluationApi,
+  type EvaluationStage,
+  type InputChange,
+  type Reevaluation,
+} from '../types';
+import type { Http } from './client';
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const stageOf = (stage: string | null | undefined): EvaluationStage =>
+  stage === 'evaluating' ? 'evaluating' : 'waiting';
 
 /**
  * 비교·다시 평가 요청. 서버는 20초 안에 끝나면 바로 결과를, 넘기면 202와 작업 번호를 준다.
- * 202이면 작업을 조회해 끝난 결과를 돌려준다.
+ * 202이면 작업을 조회해 끝난 결과를 돌려주고, 실패하면 서버가 말한 이유로 ApiError를 던진다.
  */
 export async function settleEvaluation<T>(
   http: Http,
@@ -23,19 +36,20 @@ export async function settleEvaluation<T>(
 ): Promise<T> {
   const first = await http.postWithStatus<T | EvaluationPending>(path, body);
   if (first.status !== 202) return first.data as T;
-  const job = await finished(http.jobs, projectId, first.data as EvaluationPending, pollMs, onWait);
-  return job.result as T;
-}
-
-/** 학습 결과 조회. 서버가 평가를 작업으로 넘기면(202) 끝날 때까지 기다리며 단계를 알린다. */
-export function settledResults<T>(
-  http: Http,
-  projectId: string,
-  path: string,
-  pollMs: number,
-  onWait?: (stage: EvaluationStage) => void,
-): Promise<T> {
-  return http.settled<T>(path, { projectId, pollMs, ...(onWait ? { onWait } : {}) });
+  const pending = first.data as EvaluationPending;
+  onWait?.(stageOf(pending.stage));
+  for (;;) {
+    await sleep(pollMs);
+    const job = await http.get<JobResponse>(
+      `${base(projectId)}/jobs/${encodeURIComponent(pending.id)}`,
+    );
+    if (job.state === 'done' && job.result) return job.result as T;
+    if (job.state === 'failed' || job.state === 'stopped') {
+      const code = job.code ?? 'evaluation_failed';
+      throw new ApiError(code, friendlyMessage(code, job.error ?? M.evaluationFailed));
+    }
+    onWait?.(stageOf(job.stage));
+  }
 }
 
 export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {

@@ -41,7 +41,6 @@ import type {
   InspectionMode,
   InspectionRow,
   InspectionRowPage,
-  UnjudgedPhotos,
   InspectionRowQuery,
   InspectionRun,
   InspectionSource,
@@ -56,7 +55,6 @@ import type { AlignedCrop, OrientedJudgment, OrientedMetrics } from './oriented'
 import type { PrelabelApi } from './prelabel';
 import type { TrendsApi } from './trends';
 import type { LineResponseApi } from './lineResponse';
-import type { LineOriginalsApi } from './lineOriginals';
 import type { OrganizeApi } from './organize';
 import type { SiteApi } from './site';
 import type { TrainingInsightApi } from './trainingInsight';
@@ -158,8 +156,6 @@ export interface Project {
   jobId?: string;
   /** 결과·검사·패키지가 쓰는 모델. 지정하지 않았으면 null이고 가장 최근 학습 결과를 쓴다. */
   activeModelId?: string | null;
-  /** 지정한 뒤에 운영 모델의 파일이 바뀐 것을 처음 확인한 때. 다시 지정할 때까지 판정하지 않는다. */
-  modelFilesChangedAt?: string | null;
   /** 학습 당시 사진의 밝기 또는 장수가 보존되지 않아 사용을 중지한 모델. */
   blockedModelIds?: string[] | null;
   /** 가장 최근 학습 결과의 모델 */
@@ -192,8 +188,6 @@ export interface Project {
    * 서버가 위험 상한을 계산하지 않는 이전 모델이면 null.
    */
   passEvidence?: PassEvidence | null;
-  /** 근거(passEvidence)가 없을 때만: unknown 평가 중이라 아직 모른다 · held 평가하지 못해 자동 합격을 보류한다 */
-  passState?: 'unknown' | 'held';
   /** 목표 미검률 (0~1, 기본 0.05). 담당자가 바꾼다. */
   missRateTarget?: number;
   /** 이 프로젝트 상세와 함께 읽은 판정 기준 버전. HTTP 응답에 없으면 null. */
@@ -240,19 +234,12 @@ export interface ProjectSummary {
   /** 마지막 학습 실패와 별개로 이전 모델의 보존과 운영 지정을 구분한다. */
   latestModelId?: string | null;
   activeModelId?: string | null;
-  modelFilesChangedAt?: string | null;
   /** 대표 사진. 아직 사진이 없는 프로젝트는 null */
   cover: Photo | null;
   /** 서버가 기록한 샘플 프로젝트 표지 */
   sample?: boolean;
   /** 사람이 시작한 가장 최근 학습. 실패·중지했으면 오늘 화면이 알린다 */
   lastTraining?: TrainingRun | null;
-}
-
-/** 서버에서 받은 파일과 서버가 정한 이름 */
-export interface DownloadedFile {
-  blob: Blob;
-  filename: string;
 }
 
 export interface SampleInfo {
@@ -472,11 +459,29 @@ export interface DuplicateConflicts {
   reviewPath: string;
 }
 
+/** from_nothing: 처음부터 시작하는 학습은 설정이 하나다. others_from_nothing: 다른 후보만 처음부터 시작하게 되어 뺀다. */
+export type SingleReason = 'from_nothing' | 'others_from_nothing';
+
+export interface TrainingFromNothing {
+  reason: 'file_missing' | 'environment_missing' | 'disabled' | 'server_disabled';
+  /** 파일이 있으면 학습이 달라지는 모델 */
+  model: string;
+  photos: number;
+  batchSize: number;
+  rounds: number;
+  steps: number;
+  minimumSteps: number;
+}
+
 export interface TrainingPlan {
   /** 같은 사진이 서로 다른 이름표로 들어 있으면 학습을 시작할 수 없다 */
   conflictingDuplicates?: DuplicateConflicts;
   /** 운영에 지정할 수 없는 모델이 되는 시작 방식: 담당자가 확인한 뒤에만 시작한다 */
   designationBlocker?: DesignationBlocker;
+  /** 분류 학습이 사전 학습 파일 없이 처음부터 시작할 때만: 까닭과 서버가 정한 길이 */
+  fromNothing?: TrainingFromNothing;
+  /** 자동 학습이 어느 강도에서도 모델 하나만 학습하는 까닭 (분류) */
+  singleReason?: SingleReason;
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
   labelChecks?: TrainingLabelChecks;
@@ -671,10 +676,6 @@ export interface Results {
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
   inputFormatBlocked?: boolean;
-  /** true: 후보를 비교하는 학습에서 검사 영역의 가림이 이 모델에 적용되지 않았다 */
-  regionLostInTraining?: boolean;
-  /** true: 현장 사진으로 학습한 운영 모델을 고정한 평가 사진 비교 없이 지정했다 */
-  designatedUncompared?: boolean;
   modelDisplayName?: string | null;
   evaluationFacts?: ValidationFacts | null;
   /** 분류: 결과 응답의 validationPolicy에서 읽은 자동 합격의 근거 (지금 목표 기준) */
@@ -925,8 +926,6 @@ export interface Api {
   readonly trends?: TrendsApi;
   /** 라인 응답 시간과 과부하. 서버가 제공할 때만 있다. */
   readonly lineResponse?: LineResponseApi;
-  /** 사람이 다시 봐야 하는 라인 사진의 원본 보관. 서버가 제공할 때만 있다. */
-  readonly lineOriginals?: LineOriginalsApi;
   smart?: SmartTools;
   /** 라벨 초안 (비슷한 곳, 박스→영역, 확인한 사진으로 만든 초안, 한꺼번에 채택). 서버가 제공할 때만 있다. */
   drafts?: LabelDraftsApi;
@@ -1087,8 +1086,7 @@ export interface Api {
   /** 학습 자료와 지금 사진·이름표의 차이. 서버가 제공할 때만 있다. */
   getInputChanges?(projectId: string): Promise<InputChange[]>;
 
-  /** 처음 여는 큰 모델은 서버가 사진을 확인하고 평가하는 동안 onWait로 알린다. */
-  getResults(projectId: string, onWait?: (stage: EvaluationStage) => void): Promise<Results>;
+  getResults(projectId: string): Promise<Results>;
   getDeletedModelSummary?(projectId: string, modelId: string): Promise<DeletedModelSummary>;
   resolveWrongPhoto(
     projectId: string,
@@ -1172,8 +1170,6 @@ export interface Api {
     runId: string,
     query?: InspectionRowQuery,
   ): Promise<InspectionRowPage>;
-  /** 접수했으나 판정하지 않은 사진의 번호와 이름. 전체 수는 첫 쪽에만 있다. */
-  listUnjudgedPhotos(projectId: string, runId: string, after?: number): Promise<UnjudgedPhotos>;
   /**
    * 재검 대기 사진을 확정한다. 이미 확정했으면 ApiError('already_decided'), 행·검사 기준이 오래되면
    * ApiError('revision_conflict' | 'policy_changed'). 확정은 서버에 감사 기록으로 남는다.
@@ -1243,8 +1239,6 @@ export interface Api {
   ): string;
   /** 결과 CSV 주소 (Excel용 UTF-8) */
   inspectionCsvUrl(projectId: string, runId: string): string;
-  /** 결과 CSV의 내용. 서버가 거절하면 이유를 담은 ApiError */
-  downloadInspectionCsv(projectId: string, runId: string): Promise<DownloadedFile>;
   /** 완료·중지된 검사를 판정별 폴더로 복사한다. */
   copyInspection(projectId: string, runId: string, folder: string): Promise<InspectionCopy>;
 

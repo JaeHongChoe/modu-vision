@@ -10,7 +10,6 @@ interface Deps {
   speedUp: number;
   /** 결정 기록을 오늘 0시(이 컴퓨터 시간대)부터 쌓인 것으로 둔다. 없으면 2026-12-01 0시(UTC)부터 */
   today?: boolean;
-  exportRefused?: boolean;
   reservations: (id: string) => ReadonlyMap<string, 'training' | 'holdout'>;
   search?: TrendsApi['search'];
   startWatch(projectId: string, watch: WatchSettings): InspectionRun;
@@ -20,13 +19,6 @@ interface Deps {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const fail = (code: string) => new ApiError(code, friendlyMessage(code, ''));
-
-/** 파일을 만드는 동안 판정이 계속 바뀐 내려받기를 서버가 거절하는 문장 */
-export const changedWhileWritten = () =>
-  new ApiError(
-    'changed_while_written',
-    '파일을 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 내려받지 못했습니다. 진행 중인 판정이 끝난 뒤 다시 내려받으십시오.',
-  );
 
 const TOTAL = 230;
 
@@ -212,7 +204,6 @@ export function createFakeLine(deps: Deps): LineApi {
     async exportDecisions(projectId, { search, ...query }, format) {
       await sleep(80 / deps.speedUp);
       if (search && !deps.search) throw fail('not_found');
-      if (deps.exportRefused) throw changedWhileWritten();
       const { items, nextCursor } =
         search && deps.search
           ? await deps.search(projectId, { ...search, ...query })

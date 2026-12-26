@@ -7,7 +7,6 @@ import pytest
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, history_entries
 from backend.tests import test_history_entries_2026_12_24 as cases
 from backend.tests import test_history_entries_line_2026_12_24 as lines
-from backend.tests.photo_shown import keep_line_photo
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, trends
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
@@ -387,7 +386,6 @@ def test_who_stands_behind_the_new_good_after_a_start(plant, line, setting):
     # their first one, and the wait goes on. The second person's entry names what it is about: not the first person's good (2),
     # but the entry nobody can read (1).
     assert answer(plant.first, url, 2, "OK") == 200 and word() == "재검"
-    keep_line_photo(plant.project, lines.LINE, png(dot=0))   # the second person agrees on the photo only (``shown.require``)
     lines.act_on(plant.second, url, 3, "OK")
     last = stored(plant.project, lines.LINE)["overrideHistory"][-1]
     assert last["actor"] != fresh["actor"] and last["act"]["target"] == fresh["act"]["target"] == 1
@@ -409,5 +407,5 @@ def test_which_word_the_second_person_agreed_with(plant, setting):
         assert history_entries.legible(other)
         write(plant.project, run, other)
         state = cases.seen(plant, run)[3:]
-        assert state == cases.ALONE[1], state   # R239: with the check off as with it on
-        assert cases.confirmed(plant, run) == 0
+        assert state == cases.ALONE[int(bool(setting))], state
+        assert cases.confirmed(plant, run) == int(not setting)

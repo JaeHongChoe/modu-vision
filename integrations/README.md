@@ -9,7 +9,7 @@
 | dotnet/Checks | .NET SDK 검사. `dotnet run --project integrations/dotnet/Checks` |
 | cpp | libcurl 기반 C++17 단일 사진 검사 예제 |
 | gateway | 독립 PLC 서비스, 점검 명령(`doctor.py`), TOML 예시, systemd 사용자 유닛, 해시 고정 잠금 파일. Modbus TCP, OPC UA(익명 또는 서명·암호화), MELSEC MC 3E(바이너리·ASCII), XGT FEnet, EtherNet/IP 명시적 메시지와 암시적 I/O(클래스 1 어댑터) |
-| collector | 독립 카메라 수집기. GenICam(GenTL), RTSP, ONVIF 프로브, UVC. 이 버전은 어떤 카메라의 부품도 자동 합격하지 않음. 수집기는 판정하지 않고 게이트웨이의 스풀(라인 요청)과 감시 폴더 사본으로 넘김 |
+| collector | 독립 카메라 수집기. GenICam(GenTL), RTSP, ONVIF 프로브, UVC. 판정하지 않고 게이트웨이의 스풀(라인 요청)과 감시 폴더 사본으로 넘김 |
 | tests | PLC·카메라 시뮬레이터, 고장 주입, 독립 구현과의 바이트 대조, 측정·장시간 시험, 오프라인 설치·systemd·설명서 명령 시험 |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | 사용 파일별 의존성·라이선스 |
 
@@ -34,7 +34,6 @@ Windows 10/11 x64의 [설치·설정·점검·제거](../docs/manual/line-connec
 
 서버는 같은 요청 키의 재전송에 처음 응답을 되풀이하지 않고 그 판정 기록의 현재 판정을 돌려줍니다. 처음 응답이 합격이었더라도 사람이 불합격으로 고친 뒤에는 `불합격`이 돌아옵니다. 처음 응답 뒤에 판정이 바뀐 응답에는 `changedAfterFirstReply`(`firstVerdict`, `firstReasons`)가 들어 있습니다. 판정한 사람과 시각, 판정 변경 이력은 응답에 담지 않습니다. 사람이 불합격을 되돌려도 기록은 모델의 자동 합격으로 돌아가지 않습니다. 앞서 다른 사람이 확정한 판정이 있으면 그 판정이, 없으면 `재검`이 재전송의 응답입니다. 자동 합격이 답으로 남아 있는 기록도 다른 검사에서 같은 사진에 사람이 내린 판정이 이를 부정하면 재전송의 응답은 `재검`(사유 `conflicting_decisions`)입니다. 아무도 고치지 않은 자동 합격의 재전송도 같습니다. 두 경우 모두 서버는 그 판정 기록을 `재검`으로 바꾸고 `line_pass_withdrawn` 알림을 보내며, 사람이 그 기록을 확정할 때까지 재전송의 응답은 `재검`입니다. 사람의 합격을 이어받은 `합격`은 그 판정이 바뀐 뒤 재전송하면 `재검`(사유 `source_decision_changed`)이고, 서버는 그 판정 기록을 `재검`으로 바꾼 뒤 운영 알림 `line_pass_withdrawn`(`decisionId`, `name`, `partId`, `reason`)을 보냅니다.
 
-- 합격 응답에 모델 번호(`modelId`)나 판정 기준(`policyVersion`)이 없으면 Python SDK는 재검(사유 `answer_incomplete`)을 돌려줍니다. `Decision.decision_id`는 그대로입니다.
 - 응답의 `partId`는 서버가 그 요청 키로 저장한 부품 번호입니다. 처음 응답과 재전송에 똑같이 들어 있고, 부품 번호 없이 보낸 요청은 null입니다. Python SDK(`inspect_bytes`, `inspect_file`의 `part_id`)는 이 값이 보낸 번호와 같을 때만 합격을 돌려주고 `Decision.part_id`에 담습니다. 다르거나 없으면 `재검`(사유 `part_unverified`, `decision_id`는 유지)을 돌려줍니다. 부품 번호를 보내지 않았는데 응답에 번호가 있어도 같습니다. 불합격과 재검은 대조하지 않고 그대로 돌려줍니다. 게이트웨이는 SDK의 결과에서 합격의 `part_id`가 트리거 번호와 같은지 한 번 더 확인합니다. .NET 라이브러리와 C++ 예제는 부품 번호를 보내지 않으므로 바뀌지 않았습니다.
 - Python SDK, .NET 라이브러리, C++ 예제는 그 밖에 응답의 `verdict`, `decisionId`, `photoHash`, `reasons`, `regions`만 읽으므로 재전송에서도 현재 판정을 그대로 돌려줍니다. `changedAfterFirstReply`는 읽지 않습니다. 처음 응답으로 이미 배출했는지 확인해야 하는 장비는 응답 본문에서 이 항목을 직접 확인하십시오.
 - 처음에 합격으로 답한 요청의 판정 기록을 찾을 수 없으면 HTTP 409 `decision_record_missing`이 오고, 세 구현 모두 `재검`으로 처리합니다.

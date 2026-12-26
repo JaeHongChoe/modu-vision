@@ -48,17 +48,6 @@ async function upload(page: Page, path: string, name: string, data: string) {
   );
 }
 
-/** 사진을 화면에서 여는 것과 같게 받아 본다. 합격은 이 계정이 사진을 열어 본 뒤에만 기록된다. */
-async function look(page: Page, photo: string) {
-  const status = await page.evaluate(async (path) => {
-    const response = await fetch(`/api/v2${path}/image?view=${Date.now()}`);
-    await response.arrayBuffer();
-    return response.status;
-  }, photo);
-  expect(status).toBe(200);
-  await page.waitForTimeout(600);
-}
-
 async function login(page: Page, username: string, password: string) {
   await page.goto('/');
   await page.getByLabel('로그인 아이디').fill(username);
@@ -140,9 +129,6 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         policyRevision,
         override: revision > 0,
       });
-    const unseen = await decide('OK', 0);
-    expect([unseen.status, unseen.value.code]).toEqual([422, 'photo_not_shown']);
-    await look(page, run + '/photos/1');
     expect((await decide('OK', 0)).status).toBe(200);
 
     const row = page.locator('[data-inspection-row="1"]');
@@ -183,7 +169,6 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         kind: string;
       }[];
       const item = items.find((entry) => entry.kind === 'second')!.id;
-      await look(second, run + '/photos/1');
       for (const action of ['claim', 'agree'])
         expect(
           (await send(second, project + '/review/actions', 'POST', { item, action })).status,
@@ -238,7 +223,6 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       const runs: string[] = [];
       for (const seed of [3200, 3300]) {
         const { next, policyRevision } = await inspected(seed);
-        await look(page, next + '/photos/1');
         const first = await send(page, next + '/photos/1/decision', 'POST', {
           decision: 'OK',
           revision: 0,
@@ -294,7 +278,6 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         expect(rejected.status).toBe(200);
         const query = new URLSearchParams({ revision: '1', policyRevision });
         expect((await send(second, `${photo}/decision?${query}`, 'DELETE')).status).toBe(200);
-        await look(page, photo);
         const outcome = await send(page, photo + '/settlement', 'POST', {
           ...body,
           revision: 2,
@@ -307,41 +290,6 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       };
       const passed = await answer(await settled(3400), '합격으로 확정');
       expect([passed.decision, passed.secondCheck]).toEqual(['OK', 'agreed']);
-
-      // 두 번째 사람이 동의한 불합격을 첫 사람이 합격으로 바꾼 사진: 이견 정리는 합격이 남아 있고 불합격이 다른 의견이라고 말한다.
-      const both = await inspected(3600);
-      const first = async (decision: string, revision: number) =>
-        send(page, both.next + '/photos/1/decision', 'POST', {
-          decision,
-          revision,
-          policyRevision: both.policyRevision,
-          override: revision > 0,
-        });
-      expect((await first('NG', 0)).status).toBe(200);
-      const asked = (await send(second, project + '/review')).value.items as { id: string }[];
-      const item = asked.find((entry) => entry.id.includes(both.next.split('/').at(-1)!))!.id;
-      for (const body of [
-        { item, action: 'claim' },
-        { item, action: 'decide', verdict: 'NG' },
-      ])
-        expect((await send(second, project + '/review/actions', 'POST', body)).status).toBe(200);
-      await look(page, both.next + '/photos/1');
-      const changed = await first('OK', 1);
-      expect([changed.status, changed.value.decision]).toEqual([200, 'REVIEW']);
-      for (const [width, height] of [
-        [1366, 768],
-        [1920, 1080],
-      ] as const) {
-        await page.setViewportSize({ width, height });
-        await page.goto(`/p/${id}/operate/inspect/${both.next.split('/').at(-1)}`);
-        await page.locator('[data-inspection-row="1"]').getByRole('button').first().click();
-        const said = page.getByText(
-          '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.',
-        );
-        await said.scrollIntoViewIfNeeded();
-        await expect(said).toBeVisible();
-      }
-      await page.setViewportSize({ width: 1366, height: 900 });
       const later = await settled(3500);
       // 정리한 담당자 자신에게는 확정 단추가 켜지지 않는다. 다른 담당자에게는 켜진다.
       await page.goto(`/p/${id}/operate/inspect/${later.split('/').at(-1)}`);
