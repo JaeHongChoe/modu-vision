@@ -41,6 +41,7 @@ import {
   runSource,
   reviewRank,
   runHeadline,
+  heldPassCount,
   openReviewCount,
   runStateText,
   sortForReview,
@@ -286,6 +287,40 @@ describe('검사가 끝난 것으로 읽혀도 되는가 (fail closed)', () => {
       expect(runHeadline(run({ secondChecks, state: 'aborted' }))).toBe('aborted');
       expect(runHeadline(run({ secondChecks, state: 'failed' }))).toBe('failed');
     }
+  });
+  it('두 사람 확인을 쓰지 않을 때 보류된 합격만 남아도 끝났다고 하지 않는다', () => {
+    const held = run({ reviewCount: 1, unconfirmedPassCount: 1 });
+    expect([runHeadline(held), openReviewCount(held), heldPassCount(held)]).toEqual([
+      'heldPass',
+      0,
+      1,
+    ]);
+    const beside = run({ reviewCount: 2, unconfirmedPassCount: 1 });
+    expect([runHeadline(beside), heldPassCount(beside)]).toEqual(['attention', 1]);
+    const others = run({ reviewCount: 2, unconfirmedPassCount: 1, othersRejectCount: 1 });
+    expect([runHeadline(others), heldPassCount(others)]).toEqual(['heldReject', 1]);
+    // 두 사람 확인을 쓰면 그 확인의 말로 알린다
+    const secondChecks = { pending: 0, agreed: 0, disagreed: 0, unmatched: 1 };
+    const checked = run({ reviewCount: 1, unconfirmedPassCount: 1, secondChecks });
+    expect([runHeadline(checked), heldPassCount(checked)]).toEqual(['secondCheck', 0]);
+  });
+  it('재검이 한 장이라도 있으면 어느 수의 조합도 끝났다고 하지 않는다', () => {
+    const some = [undefined, null, 0, 1, 2];
+    const checks = [
+      undefined,
+      ...[0, 1].flatMap((pending) =>
+        [0, 1].flatMap((disagreed) =>
+          [0, 1].map((unmatched) => ({ pending, agreed: 1, disagreed, unmatched })),
+        ),
+      ),
+    ];
+    for (const reviewCount of [1, 2, 3])
+      for (const unconfirmedPassCount of some)
+        for (const othersRejectCount of some)
+          for (const secondChecks of checks) {
+            const counts = { reviewCount, unconfirmedPassCount, othersRejectCount, secondChecks };
+            expect(runHeadline(run(counts)), JSON.stringify(counts)).not.toBe('done');
+          }
   });
   it('재검이 남았으면 끝나지 않은 것으로 읽는다', () => {
     expect(runHeadline(run({ reviewCount: 2 }))).toBe('attention');

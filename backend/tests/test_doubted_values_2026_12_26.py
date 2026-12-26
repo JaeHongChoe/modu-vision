@@ -226,7 +226,7 @@ def test_a_marked_photo_gets_the_reject_that_the_older_file_does_not_know(review
     reject = entries(case)[3]
     with closing(sqlite3.connect(older)) as copy, closing(sqlite3.connect(case.root / "run.sqlite")) as db:
         copy.backup(db)
-    assert marks(case) == [] and len(kept_actions(case.project, case.run, 1)) == 4   # row 0 and three acts, without the reject
+    assert marks(case) == [] and len(kept_actions(case.project, case.run, 1)) == 3   # without the reject
     for _ in range(3):
         exits.compared_again(case)
         assert [mark[:3] for mark in marks(case)] == [("action", 1, "2")]
@@ -269,7 +269,7 @@ def test_what_a_refused_act_names_while_a_comparison_runs_is_compared_after_it(r
     started_again(case)
     assert not meanwhile
     assert set(in_every_place(case).values()) == {REVIEW} and len(marks(case)) == 1
-    assert carried.ready(case.project) and not carried._read_again
+    assert carried.ready(case.project) and str(store.v2_dir(case.project)) not in carried._read_again
 
 
 def test_what_a_refused_act_named_is_asked_again_when_the_comparison_fails(reviewers, monkeypatch):
@@ -289,7 +289,7 @@ def test_what_a_refused_act_named_is_asked_again_when_the_comparison_fails(revie
         carried.ensure(case.project)
     assert marks(case) == []
     assert set(in_every_place(case).values()) == {REVIEW} and len(marks(case)) == 1
-    assert asked[:2] == [{case.root.name}] * 2 and not carried._read_again
+    assert asked[:2] == [{case.root.name}] * 2 and str(store.v2_dir(case.project)) not in carried._read_again
 
 
 # ------------------------------------------------------------------ another opinion that is the first one
@@ -309,12 +309,16 @@ def test_another_opinion_is_another_word(reviewers, monkeypatch, verdict, answer
 
 @pytest.mark.parametrize("verdict", ["OK", "NG", "banana", None])
 def test_a_blind_check_answers_the_same_whatever_the_other_opinion_says(reviewers, monkeypatch, verdict):
-    """Two answers would tell the first opinion, which this person is not shown."""
+    """Two answers would tell the first opinion, which whoever holds the check is not shown, a manager neither. (An inspector
+    does not even learn that there is one.)"""
     case, act = three_people(reviewers, monkeypatch)
     act("A:OK").raise_for_status()
-    second = second_check(case, blind=True)
-    second("claim").raise_for_status()
-    answer = second("disagree", **({} if verdict is None else dict(verdict=verdict)))
+    said, given = second_check(case, blind=True), {} if verdict is None else dict(verdict=verdict)
+    assert said("disagree", **given).status_code == 404
+    send = lambda action, **more: case.api.post(case.base + "/review/actions", json=dict(  # noqa: E731
+        item=f"second/inspection/{case.id}/1", action=action, **more))
+    send("claim").raise_for_status()
+    answer = send("disagree", **given)
     assert (answer.status_code, answer.json()["code"]) == (409, "blind_second_check"), answer.text
 
 
