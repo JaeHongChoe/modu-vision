@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { png } from '../e2e-http/images';
+import { png, writeFolder } from '../e2e-http/images';
 
 /**
  * 한 PC를 여러 사람이 이어 쓸 때: 로그인하면 오늘에서 시작하고, 앞사람의 화면·요청·초안은 남지 않는다.
@@ -219,7 +219,8 @@ for (const [first, second] of [
       await expect(page.getByRole('heading', { name: place.title }).first()).toBeVisible();
 
       await signOut(page);
-      expect(new URL(page.url()).pathname).toBe('/');
+      // 로그인이 먼저 보일 수 있으므로 앞사람의 주소를 바꾸는 이동까지 기다린다.
+      await expect(page).toHaveURL('/');
       const door = await page.content();
       expect(door).not.toContain(place.title);
       expect(door).not.toContain(who(first).username + '<');
@@ -1007,5 +1008,42 @@ test('150% 배율(911x512)에서도 사용자 줄의 단추와 입력란이 옆�
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       911,
     );
+  }
+});
+
+test('사진 전송을 예약한 뒤 다른 계정으로 바뀌면 사진을 보내지 않는다', async ({
+  page,
+  browser,
+}) => {
+  const { context, people, project } = await prepare(browser, ['manager']);
+  try {
+    await page.goto('/');
+    await signIn(page, people[0]!);
+    await expect(today(page)).toBeVisible();
+    await page.goto(`/p/${project.id}/data`);
+    const uploads = requests(page);
+    let reserved = false;
+    await page.route('**/imports/reserve', async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await page.context().clearCookies();
+      const login = await page.request.post('/api/session/login', {
+        data: ADMIN,
+        headers: { Origin: new URL(page.url()).origin },
+      });
+      expect(login.status()).toBe(200);
+      reserved = true;
+      await route.fulfill({ response });
+    });
+    const button = page.getByRole('button', { name: '폴더 선택' }).first();
+    await expect(button).toBeVisible();
+    const chooser = page.waitForEvent('filechooser');
+    await button.click();
+    await (await chooser).setFiles(writeFolder(test.info().outputDir, 2));
+    await expect.poll(() => reserved).toBe(true);
+    await expect(today(page)).toBeVisible();
+    expect(uploads).not.toContain(`/api/v2/projects/${project.id}/imports`);
+  } finally {
+    await context.close();
   }
 });

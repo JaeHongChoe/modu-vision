@@ -339,7 +339,7 @@ export function describeApproval(
       break;
     case 'import_staged_labels':
     case 'import_labels_folder':
-      lines.push(...(labelChanges(a) ?? [missingPreview]));
+      lines.push(...(labelChanges(a) ?? [missingPreview(a)]));
       break;
     case 'inspect_uploaded':
     case 'inspect_folder':

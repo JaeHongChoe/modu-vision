@@ -18,7 +18,7 @@ from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
-from . import access, carried, decision_records, display_names, inspection, label_quality, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
+from . import access, carried, decision_records, display_names, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
 from . import live_copies, second_check_raise, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
@@ -26,7 +26,7 @@ from .inspection_contract import SettlementState
 from .legacy_inputs import require_readable
 
 router = APIRouter(prefix="/projects/{project_id}/review")
-KINDS = {"photo":"label", "proposal":"label", "inspection":"inspect", "blocked":"inspect",
+KINDS = {"photo":"label", "proposal":"label", "correction":"label", "inspection":"inspect", "blocked":"inspect",
          "expert":"manage", "line":"inspect"}
 LINE_WITHOUT_PHOTO = "lineWithoutPhoto"  # the key of ``counts`` for line records whose photo was not kept
 
@@ -54,13 +54,21 @@ class ReviewGroup(BaseModel):
     runCount: int | None = None
 
 
-ReviewKind = Literal["line", "photo", "proposal", "inspection", "blocked", "expert", "second"]
+ReviewKind = Literal["line", "photo", "proposal", "inspection", "blocked", "expert", "second", "correction"]
 
 
 class LineSender(BaseModel):
     """The line key a record arrived with: its number and the equipment name it had then."""
     id: str
     name: str | None = None
+
+
+class LabelCorrection(BaseModel):
+    """A label change somebody asked another person to confirm. The photo still has the original label."""
+    original: label_requests.OriginalLabel
+    proposal: label_requests.LabelProposal
+    missed: bool
+    evaluatedLabel: str | None = None
 
 
 class Disagreement(BaseModel):
@@ -113,6 +121,7 @@ class ReviewItem(ClaimView):
     flaggedBy: str | None = None
     at: str | None = None
     rejection: LabelRejection | None = None
+    correction: LabelCorrection | None = None
 
 
 class ReviewQueueView(BaseModel):
@@ -256,7 +265,7 @@ def _unreadable_photos(db):
     db.commit()  # the update opened a transaction, and the ledger cannot be detached inside one
 
 
-def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False):
+def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own_rejects=()):
     """Release the decision ledger before opening any run or yielding a partial page.
 
     Inspection commits update the run and ledger together. A reader holding a ledger
@@ -264,6 +273,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False):
     projection and the latest review event in SQLite's temporary store.
     Historical corrections without an explicit decision are not second checks.
     They may have no run reference, so exclude them before opening any run.
+    ``own_rejects``: passes that wait for the person asking (``carried.held_passes``).
     """
     if only_line:
         db.execute(f"""CREATE TEMP TABLE review_items AS
@@ -307,7 +317,8 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False):
         WHERE ({_LINE_WAITS})
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
-               OR whole IS NOT NULL))""", (json.dumps(answered), second_checks, second_checks))
+               OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?))))""",
+               (json.dumps(answered), second_checks, second_checks, json.dumps(list(own_rejects))))
     _unreadable_photos(db)
     db.execute("DETACH DATABASE mes")
 
@@ -366,6 +377,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         if not review_claims.answered(state.get("reviewResults", {}).get(item["id"]), kind):
             yield item
     run_names, specs = {}, {}
+    mine = {}   # the photos that somebody passed and that only the person asking can end: the reject that holds them is theirs
 
     def spec_of(run):
         """What an inspection was started with: None where it has no file any more, whose photos are shown all the same, and
@@ -406,10 +418,12 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 return
             if not db.execute("SELECT 1 FROM mes.decisions LIMIT 1").fetchone():
                 return
+            own_rejects = {f"{run}-{pid}" for run, photos in (carried.held_passes(project, state) if not only_line else {}).items()
+                           for pid, people in photos.items() if actor in people}
             # With the check on every person's pass is asked about anyway; switched off, only the ones somebody answered about.
             checking = review_claims.checking(state)
             _inspection_snapshot(db, second_checks=checking, answered=() if checking else review_claims.answered_photos(state),
-                                 only_line=only_line)
+                                 only_line=only_line, own_rejects=own_rejects)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
                  opinion, body) in db.execute(
@@ -481,6 +495,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["trial"] = True
                 if spec.get("mode") == "sorting" and not d.get("sorting"):
                     decision_records.sorting_result(d)
+                if did in own_rejects:
+                    mine[run, pid] = did, fields
                 # A row that SQLite reads and nobody else does is no whole record: the next comparison sets it aside.
                 record = decision_records.record_recovery.readable(whole)
                 if record is None:
@@ -528,9 +544,14 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         fields["sorting"] = True
                     yield from second("inspection", did, event.get("actor"), value, revision, at=event.get("at"), **fields)
     def pending():
-        yield from inspections()
+        for item in inspections():
+            mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
+            yield item
+        for did, fields in mine.values():
+            yield row("inspection", did, **fields, reason=verdicts.DELETED_REJECT, reasonText=reason_message(verdicts.DELETED_REJECT))
         if only_line or only_inspection:
             return
+        corrections = label_requests.by_photo(state)
         for pid,p in (state["photos"].items() if photos is None else photos):
             # Keep unreadable originals available for correction, not as impossible assignments.
             if p.get("inputIssue"):
@@ -541,6 +562,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 yield row("photo", pid, **fields, **({"rejection": rejection} if rejection else {}))
             else:
                 yield from second("photo",pid,p.get("reviewedBy"),p.get("label") or "confirmed",p.get("revision",0), **fields)
+            for item in label_requests.queue_items(corrections.get(pid, ()), p, actor):
+                yield dict(item, **fields)
             for item_id, question in review_claims.expert_requests(state, pid).items():
                 yield dict(id=item_id, kind="expert", **fields, **question)
         # The GET already has the photo catalogue open. Projects without a pre-label
@@ -1157,6 +1180,9 @@ def _act(project_id, request, body, *, take=False):
                 claims[body.item] = {"owner": user, "at": at.isoformat()}
             elif body.action=="claim":
                 claims[body.item] = claim or {"owner": user, "at": at.isoformat()}
+            elif owner == user and row["kind"] == "correction" and body.action in ("agree", "disagree"):
+                label_requests.decide(request, project, state, body.item, body.action, body.note, user)
+                del claims[body.item]
             elif owner==user and ((row["kind"]=="second" and body.action in ("agree","disagree"))
                                     or (row["kind"]=="expert" and body.action=="resolve")):
                 if row["kind"] == "second" and row.get("source") == "photo":

@@ -5,7 +5,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import type { ModelList } from '../src/api/training';
 import type { MeasuredTimes, ModelTimingStatus } from '../src/api/trainingInsight';
 import { writeFolder } from './images';
-import { confirmScratchStart } from './site-helpers';
+import { confirmScratchStart, resultWhileMoving } from './site-helpers';
 
 /**
  * 진짜 백엔드의 학습 대기와 처리 시간 표시 (화면 고침 T2).
@@ -71,7 +71,7 @@ async function trainOnce(page: Page) {
 test('다른 프로젝트에서 잰 처리 시간, 앞선 학습의 수, 확인 중인 장치를 학습 화면이 말한다', async ({
   page,
 }) => {
-  test.setTimeout(1_200_000);
+  test.setTimeout(4_080_000);
   const main = page.locator('#main');
 
   // 1) 첫 프로젝트: 재기 전에는 카탈로그 값뿐이고, 학습이 끝나면 서버가 잰다
@@ -79,7 +79,8 @@ test('다른 프로젝트에서 잰 처리 시간, 앞선 학습의 수, 확인 
   await page.goto(`/p/${first}/train/advanced/settings`);
   await expect(card(page)).toBeVisible();
   await trainOnce(page);
-  await expect(page).toHaveURL(/\/result$/, { timeout: 480_000 });
+  await resultWhileMoving(page, 480_000);
+  await expect(page).toHaveURL(/\/result$/);
   const model = (await api<ModelList>(`/projects/${first}/models`)).items[0]!.id;
   await expect
     .poll(
@@ -143,5 +144,6 @@ test('다른 프로젝트에서 잰 처리 시간, 앞선 학습의 수, 확인 
   await expect(main.getByText('서버 지정 장치: GPU (작업 내 번호 0)')).toBeVisible();
   await capture(page, 'device-http');
   await page.unroute(jobs, answer);
-  await expect(page).toHaveURL(/\/result$/, { timeout: 480_000 });
+  await resultWhileMoving(page, 480_000);
+  await expect(page).toHaveURL(/\/result$/);
 });

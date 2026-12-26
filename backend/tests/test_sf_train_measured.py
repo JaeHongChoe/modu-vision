@@ -86,3 +86,13 @@ def test_an_anomaly_model_is_named_by_its_own_record_and_a_broken_folder_is_left
     unnamed = keep(mine, "job_record", {"backbone": "resnet34.a1_in1k"}, 70.0, name="patchcore-input.json")
     (unnamed / model_timing.FILE).write_text("{}", encoding="utf-8")
     assert {k: t["medianMs"] for k, t in times(mine).json()["measuredTimes"].items()} == {"resnet18.a1_in1k": 61.0}
+
+
+def test_the_project_limit_counts_only_other_projects_of_the_same_task(site, monkeypatch):
+    from backend.api.v2 import paging
+    create, _, _, _ = site
+    mine, other, same = create("내 부품"), create("다른 과제", "classification"), create("같은 과제")
+    keep(same, "job_b", {"recipe": "yolox_tiny"}, 10.0)
+    monkeypatch.setattr(model_timing, "MEASURED_PROJECTS", 1)
+    monkeypatch.setattr(paging, "visible_projects", lambda _: iter([mine, other, same]))
+    assert "yolox_tiny" in model_timing.measured_times(None, mine)

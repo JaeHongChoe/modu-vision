@@ -296,16 +296,10 @@ def _upgrade_normal_label(project, meta, counts):
 
 
 def _end_missing_role(project, meta, db):
-    """An earlier version deleted the good label and left its role behind. Without a training nobody can tell: the good label
-    of a new project is chosen before any label is there."""
-    good = meta.get("normal_label")
-    if (project["task"] != "classification" or not good
-            or good.casefold() in {label.casefold() for label in _labels_of_today(meta, db)}
-            or not db.execute("SELECT 1 FROM jobs WHERE json_extract(body,'$.kind')='training' LIMIT 1").fetchone()):
-        return False
-    store.ask_for_good_label(
-        meta, f"양품 이름표(‘{good}’)가 사진과 이름표 목록에 없어 양품 지정을 해제하고 자동 합격과 라인 검사를 중지했습니다.", origin="upgrade")
-    return True
+    """An earlier version deleted the good label and left its role behind."""
+    return store.end_missing_role(
+        project, meta, _labels_of_today(meta, db),
+        lambda: db.execute("SELECT 1 FROM jobs WHERE json_extract(body,'$.kind')='training' LIMIT 1").fetchone(), origin="upgrade")
 
 
 def _labels_of_today(meta, db):
@@ -406,6 +400,8 @@ def migrate_all(app) -> None:
                 logging.getLogger(__name__).exception("The model files of %s could not be recorded at the start", directory.name)
             initialize_pass_policy(project)
             reconcile_pass_policy(project)
+            from . import missed_evidence
+            missed_evidence.refresh_at_start(project)
             if ((hasattr(app.state, "team_accounts") and undesignate_unapproved(project))
                     or (changed and store.metadata(project)[0].get("designationRemoval"))):
                 from . import operations_status

@@ -32,7 +32,7 @@ test('편집기: 회전 박스를 그리고 숫자·키보드·손잡이로 돌�
   await picker.getByRole('radio', { name: '축 정렬' }).check({ force: true });
   await expect(box).toHaveAttribute('data-angle', '30');
   await expect(page.getByRole('button', { name: '축 정렬 박스로 바꾸기' })).toBeVisible();
-  await box.focus();
+  await box.click();
   await page.keyboard.press('.');
   await expect(box).toHaveAttribute('data-angle', '31');
   await page.keyboard.press(',');

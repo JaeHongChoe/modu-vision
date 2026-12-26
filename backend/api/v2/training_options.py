@@ -20,7 +20,7 @@ from backend.engine.training_recipes import SOURCES
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation
+from . import designation, missed_evidence
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -588,6 +588,7 @@ def check_memory(task, batch, size, device):
 
 def split_digest(state):
     import hashlib
+    from .missed_evidence import flag
 
     rows = [
         (
@@ -599,6 +600,8 @@ def split_digest(state):
             p.get("groupKey"),
         )
         for pid, p in sorted(state["photos"].items())
+        # Kept in the input record for evaluations, never part of the split a model was trained on.
+        if not flag(p, "carried")
     ]
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
@@ -668,7 +671,7 @@ def compare(request, project, models, split=None, policy_snapshot=None):
             cache_key += "-detector-cutoff-v4"
         cache_key += "-scored-v2"
         if project["task"] == "classification":
-            cache_key += "-roles-v4"
+            cache_key += "-roles-v5"   # v4: answers of now were held without field evidence, and kept ones were not
         if at_saved_criterion:
             # Keep the recorded photos and label roles, and replay the current criterion.
             # A user comparison is distinct from the more conservative selection ranking.
@@ -746,6 +749,8 @@ def compared_photo(task, photo_id, photo, normal):
         label = photo.get("label")
         truth = [label] if label else []
         defective = None if not normal or label is None else label not in normal
+    if photo.get("recordedMiss"):
+        defective = True
     return dict(id=photo_id, name=photo.get("file") or photo.get("name") or photo_id, defective=defective, truth=truth,
                 width=photo.get("width"), height=photo.get("height"))
 
@@ -834,13 +839,13 @@ def _model_good_classes(runtime, evaluation, state):
     return verdict.project_normal_classes(classes, state, roles)
 
 
-def _good_role(project, runtime, evaluation, state, comparison):
+def _good_role(project, runtime, evaluation, state):
     """The classes that count as good, whether the model has one good class, and whether it is the one of its own record: what
-    the doors ask before a pass. A comparison reads the labels of the training, for which the model has its class."""
+    the doors ask before a pass."""
     from . import verdict
-    normal = _model_good_classes(runtime, evaluation, state) if project["task"] == "classification" else set()
-    if comparison or project["task"] != "classification":
-        return normal, True, True
+    if project["task"] != "classification":
+        return set(), True, True
+    normal = _model_good_classes(runtime, evaluation, state)
     record = getattr(runtime, "metadata", None) or getattr(runtime, "meta", None) or {}
     if record.get("normalClasses"):   # a patch model names its good class so, and has no pass line
         record = dict(passGate=dict(normalClass=record["normalClasses"][0]))
@@ -870,7 +875,7 @@ def _classification_comparison_facts(project, model, state, cohort, normal, reco
         return recorded
     if not predicted_good:
         return recorded
-    defective = {pid for pid, photo in cohort.items() if photo["label"] not in normal}
+    defective = {pid for pid, photo in cohort.items() if photo["label"] not in normal or photo.get("recordedMiss")}
     annotated = [dict(call, misclassifiedDefect=call["photoId"] in defective and call["prediction"] in predicted_good)
                  for call in calls]
     errors = sum(call["misclassifiedDefect"] for call in annotated)
@@ -900,6 +905,7 @@ def classification_comparison(state):
 def _score(request, project, models, split, state, ranking_candidates=False, *, comparison=False):
     import time
     from . import inspection_region, model_manifests, model_timing, routes, store, verdict
+    from .missed_evidence import flag
     from backend.engine.getitune_runtime import classifier
     from backend.engine.getitune_detection import Detector
 
@@ -917,6 +923,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
     if not photos:
         invalid("비교할 보류 사진이 없습니다.")
     normal, misclassified = classification_comparison(state)
+    if comparison:
+        # Asked in one place for stored answers and for answers of now, or the same two models would be counted by two rules.
+        state = {**state, verdict.OF_TRAINING: True}
 
     entries, proven = [], False
     for model in models:
@@ -934,8 +943,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():
                 runtime = classifier(model, root.parent)
-                policy_normal, one, own = _good_role(project, runtime, evaluation, state, comparison)
-                policy = routes._validation_policy(runtime, state, own=True if comparison else None) or {}
+                policy_normal, one, own = _good_role(project, runtime, evaluation, state)
+                policy = routes._validation_policy(runtime, state) or {}
                 threshold = store.review_threshold(state)
                 missed = rejected = review = wrong = flagged_good = 0
                 calls = []
@@ -949,15 +958,16 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)):
                         decision = "REVIEW"
                     # Ranking and safety checks still count every defect classified as good.
-                    miss = truth not in normal and (raw == "OK" if comparison and not ranking_candidates
-                                                    else pred in policy_normal)
+                    recorded = bool(state["photos"][pid].get("recordedMiss"))
+                    miss = (recorded or truth not in normal) and (raw == "OK" if comparison and not ranking_candidates
+                                                                  else pred in policy_normal)
                     calls.append(photo_call(pid, dict(prediction=pred, confidence=predictions[pid]["confidence"],
                                                       verdict=decision), raw, missed=miss if normal and one else None))
                     missed += miss
-                    flagged_good += truth in normal and decision != "OK"
-                    rejected += truth in normal and decision == "NG"
+                    flagged_good += not recorded and truth in normal and decision != "OK"
+                    rejected += not recorded and truth in normal and decision == "NG"
                     review += decision == "REVIEW"
-                    wrong += misclassified(truth, pred)
+                    wrong += miss or misclassified(truth, pred)
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
                                     missed=missed if normal and one else None,falseRejects=rejected if normal else None,
                                     **({} if own else {"foreignGood": True}),
@@ -972,7 +982,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         patch = (root / "patch.onnx").is_file()
         if runtime is None and task == "classification":
             runtime = classifier(model, root.parent)
-        policy_normal, one, own = _good_role(project, runtime, evaluation, state, comparison)
+        policy_normal, one, own = _good_role(project, runtime, evaluation, state)
         if runtime is None and task == "detection":
             runtime = Detector(project, model)
         if runtime is None and task == "segmentation":
@@ -986,8 +996,15 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         location_hits = 0
         missed = rejected = review = wrong = flagged_good = 0
         durations, sizes, calls = [], [], []
-        failed = limited = 0
+        failed = limited = unreadable = 0
         for photo, pid in zip(photos, ids):
+            if flag(photo, "unreadable"):
+                # The picture of a recorded miss is gone. It cannot be shown to pass inspection now, so it is a miss.
+                unreadable += 1
+                missed += 1
+                wrong += 1
+                calls.append(photo_call(pid, {}, None, missed=True))
+                continue
             try:
                 data = model_manifests.object_path(project, photo["sha256"]).read_bytes()
                 begin = time.perf_counter()
@@ -1030,7 +1047,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 else photo["label"] != "good"
                 if task == "anomaly"
                 else photo["label"] not in normal
-            )
+            ) or bool(photo.get("recordedMiss"))
             raw = model_verdict(result)
             # Keep the per-photo flags and model totals tied to the same recorded decision.
             miss = defect and (raw == "OK" if task == "classification" and comparison and not ranking_candidates
@@ -1041,8 +1058,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             flagged_good += not defect and decision != "OK"
             rejected += not defect and decision == "NG"
             review += decision == "REVIEW"
-            wrong += task == "classification" and misclassified(photo["label"], result["prediction"])
-        extra = {}
+            wrong += task == "classification" and (miss or misclassified(photo["label"], result["prediction"]))
+        extra = dict(unreadableMisses=unreadable) if unreadable else {}
         if failed:
             if comparison and failed != limited:
                 invalid("판정하지 못한 사진이 있어 모델을 비교할 수 없습니다. 원본 사진과 모델 상태를 확인한 뒤 다시 시도하십시오.")
@@ -1621,6 +1638,9 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 canReevaluate=not entry.get("inputFormatBlocked") and model_manifests.can_reevaluate(project, entry),
                 searchId=entry.get("searchId") or legacy_searches.get(model),
                 validationOnly=bool(entry.get("validationOnly")),
+                # None: trained before evaluations kept this record, so nobody counted.
+                recordedMissesLeftOut=(entry.get("recordedMissesLeftOut") if project["task"] in missed_evidence.SUPPORTED
+                                       else 0),
                 metrics=metrics,
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),

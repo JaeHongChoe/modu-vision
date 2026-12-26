@@ -7,7 +7,7 @@ import { ReportButton, ResultReports } from '../result/ReportButton';
 import { usePersonName } from '../TeamSession';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewAssignment } from './ReviewAssignment';
-import { ExpertSlot, type ExpertHost } from './ExpertSlot';
+import { ExpertSlot, type EditorPhoto, type ExpertHost } from './ExpertSlot';
 import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
 import { secondCheck as SC } from '../../messages.inspect';
@@ -16,6 +16,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import {
   ApiError,
+  isOpenRun,
   refreshInspectionPolicy,
   type Results,
   useApi,
@@ -48,6 +49,7 @@ import { RunStatus } from '../inspection/RunStatus';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
 import { useFitHeight } from '../data/useFitHeight';
+import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { useReviewRows } from '../inspection/useRunRows';
 import { useReviewEntry, useReviewReturn } from '../inspection/useReviewEntry';
@@ -94,13 +96,22 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
   const item = (state as { assignment?: QueueItem } | null)?.assignment;
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const [host, attach] = useState<ExpertHost | null>(null);
+  const [editorPhoto, report] = useState<EditorPhoto | null>(null);
   const slot =
-    (item?.kind === 'expert' || (item?.kind === 'photo' && item.rejection)) && item.photoId
-      ? { kind: item.kind, photoId: item.photoId, attach }
+    (item?.kind === 'expert' ||
+      item?.kind === 'correction' ||
+      (item?.kind === 'photo' && item.rejection)) &&
+    item.photoId
+      ? { kind: item.kind, photoId: item.photoId, attach, report }
       : null;
   return (
     <ExpertSlot.Provider value={slot}>
-      <ReviewAssignment key={key} labelReady={readyFor === key} expertHost={slot ? host : null} />
+      <ReviewAssignment
+        key={key}
+        labelReady={readyFor === key}
+        expertHost={slot ? host : null}
+        editorPhoto={slot ? editorPhoto : null}
+      />
       <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
     </ExpertSlot.Provider>
   );
@@ -847,6 +858,10 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory projectId={project.id} run={run} />
         {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
+        {!!run.othersRejectCount && (
+          <p className="small">{inspection.heldReject(run.othersRejectCount)}</p>
+        )}
+        {isOpenRun(run) && run.waitsForFile && <WaitingNotice waits={run.waitsForFile} />}
       </div>
       <div className="row">
         {/* 상태와 장수의 글이 달라져도 단추가 움직이지 않도록 맨 앞에 둔다. */}
@@ -864,6 +879,13 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
       </div>
       {run.trial && <p className="small">{operation.trial.note}</p>}
+      {!!run.displacedRejects?.length && (
+        <DisplacedRejectNotice
+          projectId={project.id}
+          count={run.displacedRejectCount ?? run.displacedRejects.length}
+          items={run.displacedRejects}
+        />
+      )}
       <SecondCheckNotice projectId={project.id} run={run} />
       <RunRejectNotice run={run} />
       {!inspect && <p className="small muted">{L.rows.readOnly}</p>}

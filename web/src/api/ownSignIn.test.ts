@@ -151,3 +151,33 @@ it('도우미의 승인 작업 조회와 내려받기도 현재 로그인만 쓴
   await expect(receiveFile(file, signal)).rejects.toThrow();
   expect(sent).toEqual(['/api/session/me', '/api/session/me']);
 });
+
+it('다른 계정으로 바뀌면 다음 사진 묶음을 보내지 않는다', async () => {
+  const m = await load();
+  const { Http } = await import('./http/client');
+  const open = vi.fn();
+  vi.stubGlobal(
+    'XMLHttpRequest',
+    class {
+      upload = {};
+      open = open;
+      setRequestHeader = vi.fn();
+      status = 200;
+      responseText = '{}';
+      getResponseHeader = () => null;
+      onload = () => {};
+      send() {
+        this.onload();
+      }
+    },
+  );
+  m.holdSignIn('one');
+  const http = new Http();
+  const part = () => http.postFormWithProgress('/imports', new FormData(), vi.fn());
+  await part();
+  token('b');
+  who = () => Response.json({ id: 'two' });
+  await expect(part()).rejects.toThrow();
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(other).toHaveBeenCalledExactlyOnceWith(m.OTHER_PERSON);
+});

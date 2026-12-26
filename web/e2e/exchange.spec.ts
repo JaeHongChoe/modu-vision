@@ -51,14 +51,14 @@ test('미리보기는 프로젝트에 등록하지 않고, 매핑을 바꾸면 �
   await expect(report.getByText('images/IMG_0003.png')).toBeVisible();
   await expect(report.getByText(/완전히 벗어나거나 면적이 없는 도형 1개/)).toBeVisible();
   await expect(report.getByText('images/IMG_0004.png')).toBeVisible();
-  await expect(report.getByText(/이미 있는 사진과 같은 사진 1장/)).toBeVisible();
+  await expect(report.getByText('이 프로젝트에 이미 있는 사진 1장')).toBeVisible();
   const importButton = page.getByRole('button', { name: '가져오기', exact: true });
   await expect(importButton).toBeEnabled();
 
-  await expect(report.getByRole('radio', { name: /^중복 사진 건너뛰기/ })).toBeChecked();
-  await expect(report).toContainText('추가할 사진 7장 · 건너뛸 사진 1장');
-  await expect(report).toContainText('확인 0장 · 미확인 7장');
-  await report.getByRole('radio', { name: '중복 사진도 별도 사진으로 추가' }).check();
+  await expect(report.getByRole('radio', { name: /^이미 있는 사진에 이름표 넣기/ })).toBeChecked();
+  await expect(report).toContainText('이름표를 넣을 기존 사진 1장 · 새로 추가할 사진 7장');
+  await expect(report).toContainText('확인 0장 · 미확인 8장');
+  await report.getByRole('radio', { name: '같은 사진을 하나 더 추가하기' }).check();
   await expect(importButton).toBeDisabled();
 
   const rename = page.getByLabel('scratch의 새 이름');
@@ -178,4 +178,62 @@ test('내보내기: COCO와 YOLO zip을 내려받는다', async ({ page }) => {
   expect((await second).suggestedFilename()).toBe('labels-yolo.zip');
   await expect(page.getByText('‘labels-yolo.zip’ 파일 내려받기를 시작했습니다.')).toBeVisible();
   await expect(page.getByText(/labels-coco\.zip/)).toHaveCount(0);
+});
+
+test('분류의 등록 폴더 목록은 하위 폴더가 있는 폴더를 먼저 보이고, 없는 폴더를 알린다', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/p/recent-screw/data?fake=fast');
+  await openTool(page, '이름표 가져오기');
+  const dialog = page.getByRole('dialog', { name: '이름표 가져오기' });
+  const folders = dialog.getByRole('combobox', { name: '서버에 등록된 폴더' });
+  await expect(folders.getByRole('option')).toHaveText([
+    '폴더를 고르십시오',
+    '3라인 입고 (하위 폴더 4개)',
+    '2라인 입고 (하위 폴더 없음)',
+  ]);
+  await expect(dialog).toContainText('분류는 하위 폴더의 이름을 종류로 씁니다.');
+  await folders.selectOption('2라인 입고');
+  await expect(dialog.getByRole('button', { name: '미리보기', exact: true })).toBeEnabled();
+});
+
+test('진행 문장은 서랍을 어디까지 내렸든 서랍 안에 보인다 (1366x768)', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  // 느린 가짜 어댑터: 가져오는 동안 자리를 잰다
+  await page.goto('/p/recent-bracket/data?fake=1');
+  await openTool(page, '이름표 가져오기');
+  const dialog = page.getByRole('dialog', { name: '이름표 가져오기' });
+  await pick(page);
+  await dialog.getByRole('button', { name: '미리보기', exact: true }).click();
+  await dialog.getByRole('button', { name: '가져오기', exact: true }).click();
+  const progress = dialog.getByRole('status').filter({ hasText: '가져오는 중입니다.' });
+  await expect(progress).toBeInViewport({ ratio: 1 });
+  await dialog.locator('.drawer-in').evaluate((drawer) => drawer.scrollTo(0, 0));
+  await expect(progress).toBeInViewport({ ratio: 1 });
+});
+
+test('모르는 이름과 읽을 수 없는 줄은 가져오기 전에 사람이 정한다', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/p/recent-bracket/data?fake=fast&record=unknown-labels,faulty-labels');
+  await openTool(page, '이름표 가져오기');
+  await pick(page);
+  await page.getByRole('button', { name: '미리보기', exact: true }).click();
+  const report = page.getByRole('group', { name: '미리보기 결과' });
+  const start = page.getByRole('button', { name: '가져오기', exact: true });
+  await expect(report).toContainText('읽을 수 없는 줄이 4개 있습니다 (이름표 파일 3개).');
+  await expect(report).toContainText('labels/사진 4.txt · 7번째 줄 · 숫자가 아닌 좌표가 있습니다.');
+  await expect(report).toContainText('labels/사진 6.txt · 파일 전체 · 글자를 읽을 수 없습니다');
+  await expect(start).toBeDisabled();
+  await report.getByRole('button', { name: '이 파일 3개를 빼고 다시 미리보기' }).click();
+  await expect(report).toContainText('이름표 파일 3개와 그 사진은 뺍니다.');
+  await expect(start).toBeDisabled();
+  await report.getByRole('combobox', { name: 'scratch의 종류' }).selectOption('new');
+  await report.getByRole('combobox', { name: 'dent의 종류' }).selectOption('same:긁힘');
+  await report.getByRole('checkbox', { name: 'crack 건너뛰기' }).check();
+  await expect(page.getByLabel('scratch의 새 이름')).toHaveValue('scratch');
+  await expect(page.getByLabel('dent의 새 이름')).toBeHidden();
+  await report.getByRole('button', { name: '매핑을 적용해 다시 미리보기' }).click();
+  await expect(report.getByRole('alert')).toHaveCount(0);
+  await expect(start).toBeEnabled();
 });

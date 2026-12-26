@@ -106,10 +106,12 @@ def test_every_operating_notice_has_a_body_mail_and_page_names(tmp_path, monkeyp
     origin = link_first(GIVEN, NUMBER)[0]
     for kind in kinds:
         assert kind in notice_body.ALERTS
-        assert notice_body.alert({'type': kind, 'time': 'now'}) == {'type': kind, 'time': 'now'}
+        when = {'day': '2026-12-26'} if kind == 'drift_alert' else {'time': '2026-12-26T00:00:00Z'}
+        body = {'type': kind, 'project': 'project', **when}
+        assert notice_body.alert(body) == body
         title = alert_mail.TITLES[kind]
         assert title and title in manual and alert_mail.ACTIONS[kind], kind
-        raw = alert_mail.compose(tmp_path / 'project' / 'v2', {'type': kind}, 1, [address('receiver')], origin)
+        raw = alert_mail.compose(tmp_path / 'project' / 'v2', body, 1, [address('receiver')], origin)
         mail = message_from_bytes(raw, policy=policy.default)
         assert title in str(mail['Subject']) and alert_mail.ACTIONS[kind] in mail.get_content(), kind
         assert NUMBER + '/p/project/' in mail.get_content(), kind

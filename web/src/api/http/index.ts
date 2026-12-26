@@ -23,6 +23,8 @@ import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
 import { projectAccessHttp } from '../projectAccess';
 import { labelQualityHttp } from '../labelQuality';
+import { labelRequestsHttp } from '../labelRequests';
+import { labelUndoHttp } from '../labelUndo';
 import {
   ApiError,
   type Api,
@@ -569,6 +571,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   const api: Api = {
     projectAccess: projectAccessHttp(http),
     labelQuality: labelQualityHttp(http),
+    labelRequests: labelRequestsHttp(http),
+    labelUndo: labelUndoHttp(http),
     capabilities: {
       teamSettings: import.meta.env.VITE_TEAM_AUTH === '1',
       readFiles: true,
@@ -676,6 +680,16 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return toProject(await freshProject(id));
     },
 
+    async projectFound(id) {
+      try {
+        await http.get<ServerProject>(`/projects/${id}`);
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'not_found') return false;
+        throw e;
+      }
+    },
+
     async renameProject(id, name) {
       requireProject(id);
       const p = await projectCall(() =>
@@ -780,6 +794,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       let done = 0;
       let bytesDone = 0;
       let added = 0;
+      let recordedDefects = 0;
       let lastError: ApiError | null = null;
       let failCode = 'import-failed';
       const receivedPaths: string[] = [];
@@ -893,6 +908,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         }
         if (job && job.state === 'done') {
           added += job.import?.added ?? 0;
+          recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
@@ -963,13 +979,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         skipped: skippedAll.length,
         skippedLines: skippedLines(skippedAll),
         ...(plan.loneFolder ? { loneFolder: plan.loneFolder } : {}),
+        ...(recordedDefects ? { recordedDefects } : {}),
         failed,
         cancelled,
         ...(interrupted ? { interrupted, receivedPaths, retryOriginal } : {}),
       };
     },
 
-    async movePhotos(projectId, photoIds, target, onProgress, revisions, reason) {
+    async movePhotos(projectId, photoIds, target, onProgress, revisions) {
       const label = target === UNLABELED ? null : labelNameOf(target);
       // 서버가 한 번에 옮긴다: 모두 옮기거나, 오류가 나면 한 장도 옮기지 않는다.
       onProgress?.(0, photoIds.length);
@@ -979,7 +996,6 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             ids: photoIds,
             label,
             revisions,
-            reason,
           }),
         );
       onProgress?.(photoIds.length, photoIds.length);
@@ -1082,7 +1098,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               id: b.id,
               cls: b.cls,
               // 회전 박스는 픽셀 좌표와 그 외접 사각형(서버가 1e-3 안에서 같아야 받는다)을 보낸다.
-              ...(b.rotated ? { rotated: b.rotated, ...envelope(b.rotated) } : toPixels(b, size)),
+              // 축 정렬 박스는 null로 알린다: 빼고 보내면 서버는 외접 사각형이 같은 회전을 그대로 둔다.
+              ...(b.rotated
+                ? { rotated: b.rotated, ...envelope(b.rotated) }
+                : { rotated: null, ...toPixels(b, size) }),
             })),
           }),
         },
@@ -1341,8 +1360,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       http.get<PassCopyIssues | null>(
         `/projects/${projectId}/operations-status/pass-copies?offset=${offset}`,
       ),
-    async acknowledgeUpgradeNotices(projectId) {
-      await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`);
+    async acknowledgeUpgradeNotices(projectId, items) {
+      await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`, {
+        items,
+      });
     },
     async changePassCriterion(projectId, input, approvalRevision) {
       await http.json(`/projects/${projectId}/operations-status/pass-criterion`, {
@@ -1583,14 +1604,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async resolveWrongPhoto(projectId, wrongIdValue, action, correction, reason) {
+    async resolveWrongPhoto(projectId, wrongIdValue, action, correction) {
       if (action !== 'relabel') throw notReady(M.soonNames.thisAction);
       // Saving the newest revision fetched on click would overwrite an edit made after the page was displayed.
       if (!correction)
         throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       await http.patch(`/projects/${projectId}/photos/${encodeURIComponent(wrongIdValue)}`, {
         ...correction,
-        reason,
         existingLabelOnly: true,
       });
       return api.getResults(projectId);

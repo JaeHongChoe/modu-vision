@@ -43,6 +43,7 @@ settle a disagreement. Nobody else reads opinions out of a history: ``reading`` 
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -499,11 +500,19 @@ def with_agreements(events, run, pid, state, trial):
 def with_regions(events, answers):
     """The actions of an inspected photo with people's answers to its regions, each at the place in the order where it
     was given. ``answers``: the rows of the region history, oldest first (``inspection_evidence.region_answers``). One
-    without its place (``after``) was given after everything else, as far as anybody can tell."""
+    without its place (``after``) was given after everything else, as far as anybody can tell. A release never comes behind a
+    confirmation of the same region that follows it in the history: where its place says so, the place is damaged."""
+    answers, afters, confirmed = list(answers), [], {}
+    for answer in reversed(answers):
+        after, region = answer.get("after") if type(answer.get("after")) is int else math.inf, answer["evidenceHash"]
+        if answer["decision"] == "confirm":
+            confirmed[region] = min(after, confirmed.get(region, math.inf))
+        else:
+            after = min(after, confirmed.get(region, math.inf))
+        afters.append(after)
     places = []
-    for answer in answers:
-        after = answer.get("after")
-        place = _place(events, after, None) if type(after) is int else len(events) - 1
+    for answer, after in zip(answers, reversed(afters)):
+        place = _place(events, after, None) if after != math.inf else len(events) - 1
         places.append((place, dict(rev=f"region@{answer['id']}", kind=REGION, region=answer["id"], actor=answer.get("actor"),
                                    at=answer.get("at"), evidenceHash=answer["evidenceHash"], held=answer.get("held"),
                                    seq=answer.get("seq"), verdict=DEFECT if answer["decision"] == "confirm" else None)))

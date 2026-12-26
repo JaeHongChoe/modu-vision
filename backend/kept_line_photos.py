@@ -26,6 +26,7 @@ Only the standard library is used, and nothing of the product except in ``kept_p
 the new release, copied out of it, on an installation whose own code may not have this file yet.
 """
 from collections import Counter
+from concurrent.futures import Future
 from contextlib import closing
 import hashlib
 import os
@@ -68,16 +69,17 @@ class Kept(NamedTuple):
     mark: tuple
 
 
-def kept_photo(db, digest):
+def kept_photo(db, digest, *, bounded=False):
     """The photo with this SHA-256, or None: it is not kept, or what is stored is not that photo any more."""
-    data = unverified_photo(db, digest)
+    data = unverified_photo(db, digest, bounded=bounded)
     return data if isinstance(data, bytes) and hashlib.sha256(data).hexdigest() == digest else None
 
 
-def unverified_photo(db, digest):
+def unverified_photo(db, digest, *, bounded=False):
     """What is stored for this digest now, whether or not it is still that photo, or None when nothing is."""
     home, ledger = _home(db)
-    data = _read(home, digest) if home else None
+    read = _read_soon if bounded else _read
+    data = read(home, digest) if home else None
     if data is None and digest and _has_table(db, ledger):
         rows = db.execute(f"select data from {ledger}.field_images where digest=?", (digest,)).fetchall()
         data = rows[0][0] if rows else None
@@ -137,12 +139,40 @@ def all_kept(db):
     return found
 
 
+_picture_readers = threading.BoundedSemaphore(4)
+
+
+def _read_soon(home, digest):
+    """Bound the disk wait under a project lock. Only the caller touches SQLite. A timeout is not
+    proof of a missing picture: let the transaction fail instead of forgetting a possible reject."""
+    if not digest:
+        return None
+    if not _picture_readers.acquire(blocking=False):
+        raise TimeoutError("Line picture readers busy")
+    result = Future()
+
+    def read():
+        try:
+            result.set_result(_read(home, digest))
+        except Exception as exc:
+            result.set_exception(exc)
+        finally:
+            _picture_readers.release()
+
+    try:
+        threading.Thread(target=read, name="KeptPicture", daemon=True).start()
+    except Exception:
+        _picture_readers.release()
+        raise
+    return result.result(timeout=1)
+
+
 def kept_picture(db, digest):
     """``inspection_evidence.pixel_identity`` of a kept photo. None: there is nothing to compare with (not kept,
     changed or not a picture), which does not say that it shows something else. Decodes the photo each time."""
     from PIL import Image
     from backend.api.v2.inspection_evidence import pixel_identity
-    data = kept_photo(db, digest)
+    data = kept_photo(db, digest, bounded=True)
     if data is None:
         return None
     try:

@@ -22,8 +22,17 @@ import { ProjectHeldNote } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
 type Kind = QueueItem['kind'];
-/** 먼저 할 일부터: 두 사람 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
-const ORDER: Kind[] = ['second', 'expert', 'inspection', 'line', 'blocked', 'photo', 'proposal'];
+/** 먼저 할 일부터: 두 사람 확인 → 이름표 변경 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
+const ORDER: Kind[] = [
+  'second',
+  'correction',
+  'expert',
+  'inspection',
+  'line',
+  'blocked',
+  'photo',
+  'proposal',
+];
 const SHOWN = 5;
 
 interface Group {
@@ -119,7 +128,8 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
     const decision = first.source === 'photo' ? M.independent : firstDecision(first);
     return opening(M.firstBy(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
   }
-  if (g.kind === 'expert' && first.reason) return opening(M.because(first.reason));
+  if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
+    return opening(M.because(first.reason));
   if (g.kind === 'blocked') return M.blockedWhy;
   if (g.noPhoto) return M.lineNoPhotoWhy;
   const rejected = g.items.filter((i) => i.rejection);

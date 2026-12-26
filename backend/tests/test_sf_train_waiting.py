@@ -143,3 +143,19 @@ def test_an_unreadable_queue_gives_no_number(waiting, monkeypatch):
     monkeypatch.setattr(JobScheduler, "trainings_ahead", broken)
     body = waiting.view().json()
     assert body["state"] == "queued" and body["trainingsAhead"] is None and body["trainingsAheadSeconds"] is None
+
+
+def test_no_zero_time_for_a_training_still_ahead(monkeypatch):
+    from backend.api.v2 import waiting_trainings
+    monkeypatch.setattr(waiting_trainings, "_left", lambda *_: .01)
+    assert waiting_trainings._seconds(None, [dict(state="running")]) is None
+
+
+@pytest.mark.parametrize("status", ["{}", "[" * 5000], ids=["missing", "nested"])
+def test_an_unreadable_device_is_unknown(tmp_path, status):
+    (tmp_path / "status.json").write_text(status)
+    row = SimpleNamespace(remote_device_name=None, trainer=None, launch_spec={"device": "invalid"},
+                          job_id="job", status="running", output_dir=tmp_path)
+    assert routes_training._job_device_name(row) is None
+    row.launch_spec["device"] = "cpu"
+    assert routes_training._job_device_name(row) == "cpu"
