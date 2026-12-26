@@ -14,7 +14,7 @@ import sqlite3
 import pytest
 
 from backend.api.v2 import (
-    calibration, carried, decision_records, field_evidence, history_entries, inspection, inspection_evidence, photo_history, store, verdicts,
+    calibration, carried, decision_records, doubted_values, field_evidence, history_entries, inspection, inspection_evidence, photo_history, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
@@ -833,9 +833,11 @@ def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypat
 @pytest.fixture(params=[True, False], ids=["", "any form"])
 def by_form(request, monkeypatch):
     """These two cases ask what the count says beside a text that is read. Every text that led there has a form that its row
-    cannot have, so they run a second time with the forms unknown: whoever finds another one finds the record asked."""
+    cannot have, and an entry in the record that contradicts it, so they run a second time with both unknown: whoever finds
+    another one finds the record asked."""
     if not request.param:
         monkeypatch.setattr(photo_history, "_belongs", lambda *a: True)
+        monkeypatch.setattr(doubted_values, "differing", lambda *a: [])
     return request.param
 
 

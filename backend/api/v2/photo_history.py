@@ -472,6 +472,7 @@ class History:
         revision, state = self.frozen
         self.db.execute("insert or replace into main.decision_actions values(?,?,?)",
                         (self.pid, revision, json.dumps(dict(kind=verdicts.LEGACY, state=state))))
+        doubted_values.written_now(self.db, self.pid, revision)
         self.metas[revision] = dict(kind=verdicts.LEGACY, state=state)
         self.frozen = None
         return True

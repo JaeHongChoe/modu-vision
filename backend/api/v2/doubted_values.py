@@ -75,6 +75,19 @@ def differing(pid, rows, actions, record):
     return found
 
 
+def written_now(db, pid, row):
+    """The change that is under way writes this action itself, beside a row that had none: what an earlier version left
+    (``photo_history.History.keep_frozen``). Nobody found it there, so the change is not asked about it (``against_record``),
+    and the entry of the record is written anew with it (``unwritten``)."""
+    db.execute("create temp table if not exists written_now(pid integer, place integer)")
+    db.execute("insert into temp.written_now values(?,?)", (pid, row))
+
+
+def _written_now(db):
+    there = db.execute("select 1 from temp.sqlite_master where name='written_now'").fetchone()
+    return {tuple(row) for row in db.execute("select pid,place from temp.written_now")} if there else set()
+
+
 def compared(history, record):
     """A comparison, before anything is taken from one of the two: the photo's history, read again when an action of it was
     marked now."""
@@ -99,18 +112,26 @@ def against_record(db, run, pid):
         return []
     with ledger as book:
         record = record_recovery.record_of(book, run, pid)
-    return differing(pid, rows, {revision: said for _, revision, said in photo_history.read_actions(db, [pid])}, record)
+    now = _written_now(db)
+    return differing(pid, rows, {revision: said for _, revision, said in photo_history.read_actions(db, [pid])
+                                 if (pid, revision) not in now}, record)
 
 
 def unwritten(db, run):
-    """The photos with a mark that their decision record does not say yet: a comparison writes it anew, once."""
+    """The photos whose decision record does not say yet that an action is marked, or still names one that was gone from
+    the inspection (``written_now``): a comparison writes it anew, once."""
     from . import record_recovery
 
-    found = set()
-    for pid, place in marked(db, ACTION):
+    def entry(pid, place):
         entries = record_recovery.record_of(db, run, pid).get("overrideHistory")
-        if isinstance(entries, list) and int(place) <= len(entries) and not (
-                isinstance(entries[int(place) - 1], dict) and entries[int(place) - 1].get(DOUBTED) is True):
+        if not isinstance(entries, list) or int(place) > len(entries):
+            return None
+        return entries[int(place) - 1] if isinstance(entries[int(place) - 1], dict) else {}
+
+    found = {pid for pid, place in marked(db, ACTION) if (said := entry(pid, place)) is not None and said.get(DOUBTED) is not True}
+    for pid, place in _written_now(db):
+        act = (entry(pid, place) or {}).get("act")
+        if isinstance(act, dict) and act.get("kind") != "legacy":
             found.add(pid)
     return found
 

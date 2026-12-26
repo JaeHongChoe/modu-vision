@@ -186,6 +186,27 @@ def test_a_record_of_an_earlier_version_says_nothing_against_an_action(reviewers
     assert marks(case) == []
 
 
+@pytest.mark.parametrize("check", [0, 100])
+@pytest.mark.parametrize("then", ["A:NG", "B:NG", "A:undo", "B:undo"])
+def test_what_an_act_writes_beside_a_row_without_an_action_is_not_a_difference(reviewers, monkeypatch, then, check):
+    """The actions of the photo are gone and the record still has them. The next act writes beside the last row what was left
+    there: nobody found that in the file, so the act is stored, a reject above all, and nothing is marked."""
+    case, act = three_people(reviewers, monkeypatch, check=check)
+    for step in ("A:OK", "A:NG", "A:undo"):
+        act(step).raise_for_status()
+    with inspection.connection(case.root) as db:
+        db.execute("delete from decision_actions where pid=1")
+    if then == "A:NG":
+        exits.compared_again(case)
+        assert marks(case) == []
+    answer = act(then)
+    if then.endswith("NG"):
+        assert answer.status_code == 200 and set(in_every_place(case).values()) == {exits.REJECT}, answer.text
+    assert answer.status_code != 503, answer.text
+    exits.compared_again(case)
+    assert marks(case) == []
+
+
 def test_an_entry_that_no_version_wrote_marks_nothing(reviewers, monkeypatch):
     case, act = three_people(reviewers, monkeypatch, check=0)
     act("A:NG").raise_for_status()
