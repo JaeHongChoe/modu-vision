@@ -29,10 +29,13 @@ import { isInspectionCheck } from './SecondInspectionCheck';
 /** 오늘에서 맡고 연 항목: 프로젝트 화면 위에 무엇을 맡았는지와 끝내는 단추를 둔다. */
 export function ReviewAssignment({
   onPhoto = false,
+  asFirst = false,
   labelReady = false,
   expertHost = null,
 }: {
   onPhoto?: boolean;
+  /** 두 사람 확인으로 맡은 사진을 첫 확인처럼 확정한다 (불합격만 저장되는 사진): 맡기 해제도 여기에 둔다 */
+  asFirst?: boolean;
   labelReady?: boolean;
   expertHost?: ExpertHost | null;
 }) {
@@ -108,10 +111,19 @@ export function ReviewAssignment({
     },
   });
   // 검사 사진의 두 사람 확인은 한 장씩 확인 화면 옆 칸이 받는다 (동의·다른 의견·위치·다음 장)
-  if (!access || !item || item.kind === 'line' || (isInspectionCheck(item) && canInspect))
+  if (
+    !access ||
+    !item ||
+    item.kind === 'line' ||
+    (isInspectionCheck(item) && canInspect && !asFirst)
+  )
     return null;
   // 한 장씩 확인에서는 화면에 연 사진이 배정과 맞을 때만 제목 옆에 표시한다.
-  if (item.kind === 'inspection' || item.kind === 'blocked') {
+  if (
+    item.kind === 'inspection' ||
+    item.kind === 'blocked' ||
+    (asFirst && isInspectionCheck(item))
+  ) {
     if (!onPhoto) return null;
     return (
       <div className="claim-bar claim-photo small">

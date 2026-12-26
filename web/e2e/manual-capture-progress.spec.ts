@@ -29,6 +29,7 @@ test('자동 학습의 전체 경과 시간과 남은 시간', async ({ page }) 
 test('폴더 검사의 처리 속도와 남은 시간', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=&record=auto-pass-open');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   const pace = page.getByTestId('inspection-pace');
   await expect(pace).toContainText(/분당 [\d.,]+장 · /);

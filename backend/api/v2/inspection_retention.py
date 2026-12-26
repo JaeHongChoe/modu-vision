@@ -96,10 +96,11 @@ def start(app):
         while not stop.is_set():
             try:
                 with inspection_folders.registry(request) as db:
-                    rows = db.execute("select distinct output,legacy from folders where output is not null").fetchall()
+                    rows = db.execute("select min(name) as name from folders where output is not null group by output").fetchall()
                 for row in rows:
                     try:
-                        with inspection_folders.open_directory(row["output"], "output", legacy=bool(row["legacy"])) as (_, fd):
+                        with inspection_folders.registered(request, "output", row["name"], use=dict(
+                                project=None, watch=False, copying=True)) as (_, fd):
                             sweep(fd, time.time() - days * 86400)
                     except (ApiV2Error, OSError):
                         logging.warning("검사 사본 보관 기한을 확인할 수 없습니다.")
@@ -107,4 +108,7 @@ def start(app):
                 logging.exception("검사 사본 보관 기한 점검 실패")
             stop.wait(3600)
 
-    threading.Thread(target=loop, name="InspectionCopyRetention", daemon=True).start()
+    thread = threading.Thread(target=loop, name="InspectionCopyRetention", daemon=True)
+    thread.start()
+    from . import decision_records
+    decision_records.background(app, thread)

@@ -241,6 +241,11 @@ export function BackupCard() {
                           <ArchiveName archive={row.archive} />
                         )}
                         {row.error ? <span className="small muted"> · {row.error}</span> : null}
+                        {(row.warnings ?? []).map((item) => (
+                          <p key={item.project} className="small warn">
+                            {M.linePhotosMissing(item.project, item.count, item.decisions)}
+                          </p>
+                        ))}
                         {row.result === 'failed' && row.photoProjectId && (
                           <div>
                             <Link

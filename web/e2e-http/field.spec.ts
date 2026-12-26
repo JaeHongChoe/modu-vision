@@ -441,7 +441,7 @@ test('현장 화면에서 응답을 기다리거나 요청이 거절되면 해�
     release();
     await expect(page.getByRole('alert')).toBeVisible({ timeout: 20000 });
     await fieldCapture(page, path + '-error');
-    await page.unroute(endpoint);
+    await page.unrouteAll({ behavior: 'wait' });
     await page.getByRole('button', { name: '다시 시도' }).click();
     await expect(page.locator('#main .card').first()).toBeVisible();
   }

@@ -240,7 +240,7 @@ def test_schema_project_denials(assigned_session, method, template, name):
     from backend.api.v2.scope import not_found_body
     client, pid, headers, assigned, shared, foreign = assigned_session
     path = re.sub(r"\{[^}]+}", "1", template.replace("{project_id}", pid))
-    if name == "infer":
+    if name in ("infer", "line_commissioning_window", "line_answer_not_delivered"):
         assert client.post(path, headers=headers).status_code == 401
     elif assigned is None or name == "activate_model" or ROUTES[name] not in allowed_actions(assigned):
         response = client.request(method, path, headers=headers, json={})
@@ -368,15 +368,20 @@ def test_line_key_is_only_accepted_for_its_own_project_inference(team):
             if template.startswith("/api/v2/"):
                 operations.update((method, template) for method in methods)
     inference = projects + "/{project_id}/models/{model_id}/infer"
-    assert ("post", inference) in operations
+    commissioning = projects + "/{project_id}/line-commissioning"
+    undelivered = projects + "/{project_id}/line-answers/not-delivered"
+    line_only = {("post", inference), ("post", commissioning), ("post", undelivered)}
+    assert line_only <= operations
     for method, template in sorted(operations):
-        if (method, template) == ("post", inference):
+        if (method, template) in line_only:
             continue
         path = re.sub(r"\{[^}]+}", "1", template.replace("{project_id}", ids[0]))
         assert client.request(method, path, headers=headers).status_code == 401, (method, template)
     for project, expected in zip(ids, (200, 401)):
         path = inference.format(project_id=project, model_id="missing")
         assert client.post(path, headers=headers, files={"file":("photo.png", b"test")}).status_code == expected
+        window = commissioning.format(project_id=project)
+        assert client.post(window, headers=headers, json={"run": "0" * 16, "seconds": 0}).status_code == expected
 
 @pytest.mark.parametrize("rendition", ["original","preview","thumbnail"])
 def test_frozen_photo_visibility_after_admin_read(assigned_session,rendition):
@@ -561,3 +566,63 @@ def test_synthetic_source_search_requires_the_same_role_as_generation(team, assi
     assert result.status_code == status, result.text
     if status == 403:
         assert result.json()["code"] == "forbidden"
+
+
+def test_today_queue_checks_each_role_claim_and_blind_second_label(team):
+    from backend.tests.test_api_v2 import png
+
+    app, client = team
+    admin = login(client, "admin")
+    uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
+
+    def path(pid):
+        return "/api/v2/projects/" + pid
+
+    def project(name, role):
+        pid = client.post("/api/v2/projects", headers=admin, json={"name": name, "task": "classification"}).json()["id"]
+        if role:
+            client.put(path(pid) + "/access/assignment", headers=admin,
+                       json={"userId": uid, "role": role}).raise_for_status()
+        else:
+            client.put(path(pid) + "/access", headers=admin,
+                       json={"mode": "assigned", "losingAccess": [uid]}).raise_for_status()
+        client.post(path(pid) + "/imports", headers=admin, files={"files": (name + ".png", png())}).raise_for_status()
+        return pid
+
+    primary = project("첫 확인", "labeller")
+    second = project("독립 확인", "labeller")
+    claimed = project("다른 사람", "labeller")
+    inspection = project("판정만", "inspector")
+    viewer = project("보기만", "viewer")
+    private = project("접근 제한", None)
+    client.put(path(second) + "/review/settings", headers=admin, json={"secondCheckPercent": 100}).raise_for_status()
+    photo, = client.get(path(second) + "/review").json()["items"]
+    client.patch(path(second) + "/photos/" + photo["photoId"], headers=admin,
+                 json={"label": "OK", "revision": photo.get("revision", 0)}).raise_for_status()
+    taken, = client.get(path(claimed) + "/review").json()["items"]
+    client.post(path(claimed) + "/review/actions", headers=admin,
+                json={"action": "claim", "item": taken["id"]}).raise_for_status()
+
+    member = login(client, "member")
+    mine, = client.get(path(primary) + "/review").json()["items"]
+    client.post(path(primary) + "/review/actions", headers=member,
+                json={"action": "claim", "item": mine["id"]}).raise_for_status()
+    summary = "/review?summary=true"
+    today = summary + "&includeOtherProjects=true"
+    result = client.get(path(primary) + today)
+    assert result.status_code == 200, result.text
+    data = result.json()
+    assert data["unavailable"] == {}
+    assert data["counts"] == {"photo": 1} and data["items"][0]["group"]["mine"] == 1
+    assert set(data["otherProjects"]) == {second, claimed, inspection}
+    assert data["otherProjects"][claimed] == data["otherProjects"][inspection] == []
+    blind, = data["otherProjects"][second]
+    assert blind["kind"] == "second" and blind["source"] == "photo" and "decision" not in blind
+    assert data["otherProjects"][second] == client.get(path(second) + summary).json()["items"]
+    assert "otherProjects" not in client.get(path(primary) + summary).json()
+    assert client.get(path(private) + today).status_code == 404
+    assert client.get(path(viewer) + today).status_code == 403
+    for option in ("claimedOnly=true", "includeClaimed=true", "kind=photo", "source=photo", "focus=x",
+                   "offset=1", "limit=1"):
+        assert client.get(path(primary) + today + "&" + option).status_code == 422
+    assert client.get(path(primary) + "/review?includeOtherProjects=true").status_code == 422
