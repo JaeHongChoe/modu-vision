@@ -1,10 +1,17 @@
-import { prelabel as PM } from '../../messages.site';
+import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
+import { reviewedAfter } from '../../domain/reviewedState';
+import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
+import { useLeftUnconfirmed } from './useLeftUnconfirmed';
 import { useQueryClient } from '@tanstack/react-query';
 import { synthetic as SY } from '../../messages.synthetic';
 import { synthesisEntry } from '../../domain/checks';
 import { keys, type Dataset } from '../../api';
 import { useMaskProposalHistory } from './useMaskProposalHistory';
+import { useMaskTools } from './useMaskTools';
+import { useEditorPhoto } from './openPhoto';
 import { AssistEditor } from './AssistEditor';
+import { useAssistLeave } from './useAssistLeave';
+import { useDrawnEarly } from './useDrawnEarly';
 import { photoWork as W } from '../../messages.photowork';
 import {
   DraftBar,
@@ -18,7 +25,7 @@ import { drafts as DM } from '../../messages.assist';
 import { useEditorDataset, useReloadEditedPhoto } from '../../api';
 import { ExpertFlag } from '../access/ExpertFlag';
 import { useLocation } from 'react-router-dom';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -26,6 +33,7 @@ import {
   useExportMask,
   useSaveMask,
   type MaskExportFormat,
+  type MaskInfo,
   type SegmentationDataset,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -56,6 +64,7 @@ import { useMaskRecovery } from './useMaskRecovery';
 import { MaskRecoveryNotice } from './MaskRecoveryNotice';
 import { MaskExitGuard } from './MaskExitGuard';
 import { useHoldEditor } from './useOrganize';
+import { useClaimedPhoto } from '../access/ExpertSlot';
 import { maskRecovery as R } from '../../messages.editorFrame';
 
 interface Props {
@@ -71,15 +80,26 @@ const idle: MaskCanvasState = {
   photoId: '',
   revision: -1,
   ready: false,
+  failed: false,
   restored: false,
   count: 0,
   drawing: false,
+  dropped: false,
   canUndo: false,
   canRedo: false,
   redoCount: 0,
   painted: false,
   classes: [],
 };
+
+/** 저장된 마스크에 칠한 영역이 있는가. 픽셀 수를 주지 않는 이전 서버이면 쓰인 종류로 본다. */
+const hasAreas = (mask: MaskInfo | undefined): boolean =>
+  mask?.defectPixels
+    ? Object.values(mask.defectPixels).some((n) => n > 0)
+    : Boolean(mask?.classes.length);
+
+const paintedKinds = (mask: MaskInfo): string[] =>
+  mask.classes.filter((c) => !mask.defectPixels || (mask.defectPixels[c] ?? 0) > 0);
 
 /** 영역 분할: 사진 목록 + 큰 사진 위에서 결함 영역 칠하기 (마우스·터치·키보드). */
 export function SegmentationEditor({
@@ -114,6 +134,7 @@ export function SegmentationEditor({
   const [lastSave, setLastSave] = useState<{ id: string; revision: number; at: Date }>();
   const [submitting, setSubmitting] = useState(false);
   const canvas = useRef<MaskCanvasHandle>(null);
+  const tools = useMaskTools(projectId);
   const toTraining = useRef(false);
   const saving = useRef(false);
   // 편집 칸(사진 띠, 사진, 옆 막대)은 남은 화면 높이를 채운다. 아래 `다음` 막대 자리는 남긴다.
@@ -137,11 +158,15 @@ export function SegmentationEditor({
   const reload = useReloadEditedPhoto(projectId);
   const cache = useQueryClient();
   const [armed, setArmed] = useState(false);
-  const acceptPending = useRef<() => Promise<boolean>>(null);
+  const assist = useAssistLeave();
   const canLabel = Boolean(project && (project.access?.actions.includes('label') ?? true));
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
-  const history = useMaskProposalHistory(photo?.id, info, save, toast, setAssistBusy);
+  const number = cur + 1;
+  const history = useMaskProposalHistory(photo?.id, info, save, toast, setAssistBusy, () =>
+    toast(L.reopened(number)),
+  );
+  const reopenedByDraft = useRef(false);
   // 되돌리기용 원본을 받아 오는 동안에도 추가 편집이 저장 응답으로 지워지지 않게 잠근다.
   const busySaving = submitting || save.isPending;
   const exportChanged =
@@ -164,6 +189,11 @@ export function SegmentationEditor({
       : idle;
   const dirty = canvasState.count > 0;
   useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy);
+  useClaimedPhoto(photo?.id, {
+    shown: canvasState.ready,
+    unsaved: dirty || canvasState.drawing || busySaving,
+    revision: info?.revision ?? 0,
+  });
   const pendingHidden = dirty && !showMask;
   // 저장하지 않은 획의 복구본 (새로 고치거나 창이 닫혀도 이 브라우저에서 다시 물어본다)
   const recovery = useMaskRecovery({
@@ -175,7 +205,25 @@ export function SegmentationEditor({
   });
 
   const waiting = !canvasState.ready || recovery.checking;
+  /** 사진이나 마스크를 아직 받는 중이다. 받지 못했으면 그 이유와 다시 불러오는 단추가 사진 자리에 있다. */
+  const loading =
+    Boolean(info) && !photo?.inputIssue && waiting && !canvasState.failed && !assisting;
   const editBlocked = locked || waiting || Boolean(recovery.offer) || !showMask;
+  /** 지금 그린 것을 받지 않지만 기다리면 풀리는 이유. 나머지는 그리지 못하는 까닭이 화면에 있다. */
+  const settled = Boolean(
+    photo?.inputIssue || stalePhoto || reloadFailed || managingClasses || exportChanged,
+  );
+  const early: EarlyCause | null =
+    settled || recovery.offer || !showMask || (canvasState.failed && !assisting)
+      ? null
+      : busySaving || assistBusy
+        ? 'saving'
+        : exportMask.isPending
+          ? 'export'
+          : loading
+            ? 'photo'
+            : null;
+  const drawnEarly = useDrawnEarly();
 
   // 저장하지 않은 획이 있으면 탭을 닫기 전에 브라우저가 확인한다.
   useEffect(() => {
@@ -220,11 +268,19 @@ export function SegmentationEditor({
       return l.slice(i + 1).filter((p) => !p.inputIssue && !masks[p.id]?.reviewed);
     },
     hasLabels: Boolean(canvasState.painted || info?.classes.length),
+    savedLabels: (id, revision) => {
+      const saved = masks[id];
+      if (saved?.revision !== revision) return 'unknown';
+      if (saved.defectPixels)
+        return Object.values(saved.defectPixels).some((n) => n > 0) ? 'mask' : 0;
+      return saved.classes.length ? 'unknown' : 0;
+    },
     reviewed: Boolean(info?.reviewed),
     settle: async () => (dirty || !info || editBlocked ? null : info.revision),
     before: history.before,
     accepted: async (revision, accepted) => {
       if (!photo || !info) return;
+      reopenedByDraft.current = info.reviewed;
       history.accepted(revision);
       if (!info.maskUrl.startsWith('data:'))
         cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
@@ -237,6 +293,8 @@ export function SegmentationEditor({
                     ...info,
                     revision,
                     reviewed: false,
+                    // 새 마스크를 다시 읽기 전에는 이전 버전의 픽셀 수를 쓰지 않는다.
+                    defectPixels: undefined,
                     classes: [...new Set([...info.classes, ...accepted.map((a) => a.cls)])],
                   },
                 },
@@ -247,10 +305,57 @@ export function SegmentationEditor({
     },
     photoById: (id) => photos.find((p) => p.id === id),
     openPhoto: (id) => openRef.current(id),
-    notify: toast,
+    notify: (message) => {
+      toast(reopenedByDraft.current ? L.reopenedByDraft(number) : message);
+      reopenedByDraft.current = false;
+    },
     keysPaused: assisting || assistBusy || !showMask,
   };
   const drafts = useLabelDrafts(draftHost);
+  const [shownId, setShownId] = useState<string | null>(null);
+  const reduced = useReducedPhoto({
+    photoId: photo?.id,
+    ready: Boolean(photo) && shownId === photo?.id && !assisting,
+  });
+  const act = useOneConfirmPerAct({
+    photoId: photo?.id,
+    ready: !waiting,
+    marks: 'areas',
+    say: toast,
+  });
+  // 저장이 거절되어 다른 사람이 바꾼 영역을 다시 읽으면, 이어 누른 C가 보지 않은 그 영역을 확인하지 않게 다시 센다.
+  // 마스크는 목록보다 늦게 오므로 화면에 나온 때부터 센다.
+  const { changed } = act;
+  const refused =
+    save.error instanceof ApiError &&
+    (save.error.code === 'revision_conflict' || reloadFailed) &&
+    save.variables?.photoId === photo?.id
+      ? save.error
+      : null;
+  const unseen = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (refused) unseen.current = photo?.id;
+  }, [refused, photo?.id]);
+  useLayoutEffect(() => {
+    if (waiting || reloadFailed || !unseen.current || unseen.current !== photo?.id) return;
+    unseen.current = undefined;
+    changed(photo.id);
+  }, [changed, refused, waiting, reloadFailed, photo?.id]);
+  const left = useLeftUnconfirmed({
+    projectId,
+    current: photo?.id,
+    settle: async () => true,
+    describe: (id) => {
+      const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
+      const saved = data?.kind === 'segmentation' ? data.masks[id] : undefined;
+      const number = photos.findIndex((p) => p.id === id) + 1;
+      if (!canLabel || !number || !saved || saved.reviewed || !hasAreas(saved)) return null;
+      return { number, content: String(saved.revision), message: L.leftAreas(number) };
+    },
+    open: (id) => openRef.current(id),
+  });
+
+  useEditorPhoto(photo?.id, (id) => openRef.current(id));
 
   if (!photo || !info) return null;
 
@@ -262,8 +367,8 @@ export function SegmentationEditor({
     return true;
   };
 
-  /** 서버에 보낸다. 성공하면 done을 부른다. 충돌이면 훅이 최신 마스크를 다시 받아 둔다. */
-  const send = (done?: (reviewed: boolean) => void) => {
+  /** 확인 상태와 함께 서버에 보낸다. 성공하면 done을 부른다. 충돌이면 훅이 최신 마스크를 다시 받아 둔다. */
+  const send = (reviewed: boolean, done: (mask: MaskInfo) => void) => {
     if (saving.current || editBlocked || !canvas.current || drawing()) return;
     saving.current = true;
     setSubmitting(true);
@@ -278,14 +383,14 @@ export function SegmentationEditor({
         {
           photoId: id,
           // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
-          edit: { revision: from, reviewed: true, base: 'current', strokes },
+          edit: { revision: from, reviewed, base: 'current', strokes },
         },
         {
           onSuccess: (result) => {
             history.saved(id, before, from, result.mask.revision);
             recovery.saved(id);
             setLastSave({ id, revision: result.mask.revision, at: new Date() });
-            done?.(result.mask.reviewed);
+            done(result.mask);
           },
           onSettled: () => {
             saving.current = false;
@@ -301,9 +406,17 @@ export function SegmentationEditor({
     if (saving.current || drawing()) return;
     const pending = canvas.current?.strokes().length ?? 0;
     if (!dirty && pending === 0) return done?.();
-    send((checked) => {
-      toast(checked ? M.saved : S.emptyMask(cur + 1));
-      if (checked || !beforeTraining) done?.();
+    // 저장은 확인 상태를 바꾸지 않는다. 이 획으로 영역이 모두 지워졌는지는 서버가 세어 확인을 푼다.
+    send(reviewedAfter(info.reviewed, { kind: 'edit', marks: pending }), (mask) => {
+      const painted = hasAreas(mask);
+      toast(
+        !painted
+          ? S.emptyMask(cur + 1)
+          : info.reviewed && !mask.reviewed
+            ? L.reopened(cur + 1)
+            : M.saved,
+      );
+      if (painted || !beforeTraining) done?.();
     });
   };
 
@@ -313,9 +426,10 @@ export function SegmentationEditor({
   const goToId = async (id: string | undefined) => {
     if (saving.current || assistBusy || !id || id === photo.id) return;
     // 저장하지 않은 변경이 있으면 저장한 뒤에 옮긴다. 저장하지 못하면 이 사진에 머문다.
-    if (assisting && acceptPending.current && !(await acceptPending.current())) return;
+    if (assisting && !(await assist.leave(photo.file))) return;
     saveStrokes(() => {
       setPhotoId(id);
+      void left(photo.id);
     });
   };
   openRef.current = (id) => void goToId(id);
@@ -325,19 +439,40 @@ export function SegmentationEditor({
 
   const markNoDefect = () => {
     if (!showMask) return;
+    if (loading) return toast(L.loading);
     if (waiting) return toast(S.noEmptySave(cur + 1));
     if (recovery.offer) return toast(S.recoveryPending);
+    if (locked || drawing()) return;
+    const areas = canvas.current?.areas() ?? 0;
+    if (areas) return toast(L.hasAreas(areas));
     if (dirty || canvasState.painted || canvas.current?.strokes().length)
       return toast(S.maskPaintedNoDefect);
-    send(() => {
+    if (act.refused() || !reduced.pass()) return;
+    act.spend();
+    send(reviewedAfter(info.reviewed, { kind: 'confirm' }), () => {
       toast(board.markedNone(cur + 1));
       const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
       if (next) setPhotoId(next);
     });
   };
 
-  const reviewable = !info.reviewed && !dirty && canvasState.painted;
-  const confirmPhoto = () => send();
+  // 확인한 사진에서는 저장하지 않은 획이 있을 때만 한다 (획을 저장하고 다음 사진으로).
+  const reviewable = canvasState.painted && (!info.reviewed || dirty);
+  const confirmPhoto = () => {
+    // 방금 마친 획은 아직 화면 상태(reviewable)에 없을 수 있다. 편집 영역에 직접 묻는다.
+    const pending = canvas.current?.strokes().length ?? 0;
+    if (showMask && loading) return toast(L.loading);
+    if (!showMask || waiting || (!reviewable && pending === 0)) return;
+    if (recovery.offer) return toast(S.recoveryPending);
+    if (act.refused()) return;
+    act.spend();
+    send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
+      if (!mask.reviewed || !hasAreas(mask)) return toast(S.emptyMask(cur + 1));
+      toast(L.confirmedAreas(cur + 1, paintedKinds(mask)));
+      const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
+      if (next) setPhotoId(next);
+    });
+  };
   pageKey.current = (e: KeyboardEvent) => {
     if (!editBlocked && (e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat) {
       const k = e.key.toLowerCase();
@@ -369,6 +504,9 @@ export function SegmentationEditor({
     } else if (e.key === 'N' && e.shiftKey && !locked) {
       e.preventDefault();
       markNoDefect();
+    } else if (e.key.toLowerCase() === 'c' && !assisting) {
+      e.preventDefault();
+      confirmPhoto();
     }
   };
 
@@ -379,7 +517,7 @@ export function SegmentationEditor({
     body: M.fewer(cls, count),
   }));
   // 지금 그은 획이 있으면 위의 확인 상태는 저장된 이전 상태다. 지금 획의 저장 여부는 저장 단추 앞에 따로 보인다.
-  const savedLabel = info.reviewed ? M.reviewedYes : M.reviewedNo;
+  const savedLabel = info.reviewed ? L.stateConfirmed : L.stateOpen;
   const statusLabel = dirty ? M.previousState(savedLabel) : savedLabel;
   const download = (format: MaskExportFormat) =>
     exportMask.mutate(
@@ -397,7 +535,7 @@ export function SegmentationEditor({
       },
     );
   const exportBlocked =
-    dirty || recovery.offer ? M.exportDirty : !info.reviewed ? M.exportUnreviewed : null;
+    dirty || recovery.offer ? M.exportDirty : !info.reviewed ? L.exportUnreviewed : null;
   const exportDisabled = exportBlocked !== null || locked || waiting;
 
   const keyRows = [...maskKeyRows, ...(drafts.enabled ? draftKeyRows('segmentation') : [])];
@@ -529,8 +667,16 @@ export function SegmentationEditor({
               goToId(target.id);
               return null;
             }}
-            flag={(p: Photo) => (reviewed(p.id) ? <CheckIcon size={10} /> : undefined)}
-            ariaLabel={(p: Photo) => `${p.file}${reviewed(p.id) ? M.reviewedAria : ''}`}
+            flag={(p: Photo) =>
+              reviewed(p.id) ? (
+                <CheckIcon size={10} />
+              ) : hasAreas(masks[p.id]) ? (
+                <span className="unconfirmed">{L.areaFlag}</span>
+              ) : undefined
+            }
+            ariaLabel={(p: Photo) =>
+              `${p.file}${reviewed(p.id) ? L.confirmedAria : hasAreas(masks[p.id]) ? L.openAreasAria : ''}`
+            }
             label={M.photoList}
           />
         )}
@@ -551,7 +697,7 @@ export function SegmentationEditor({
             redo={() => canvas.current?.redo()}
             canUndo={canvasState.canUndo || Boolean(history.undo)}
             canRedo={canvasState.canRedo || (!dirty && Boolean(history.redo))}
-            undoSteps={canvasState.count + history.undoSteps}
+            undoSteps={canvasState.count + Number(canvasState.dropped) + history.undoSteps}
             redoSteps={canvasState.redoCount + (dirty ? 0 : history.redoSteps)}
             disabled={editBlocked}
           />
@@ -559,19 +705,25 @@ export function SegmentationEditor({
             key={photo.id}
             project={projectId}
             photo={photo}
+            viewKey={tools.viewKey({ width: info.width, height: info.height })}
             label={activeClass}
             classes={classes}
             mask
             disabled={locked || dirty || (!assisting && editBlocked)}
             allowed={canLabel}
             active={assisting}
-            acceptPending={acceptPending}
+            acceptPending={assist.pending}
+            note={assist.note}
             onMode={setArmed}
             onBusy={setAssistBusy}
             beforeAccept={history.before}
             revision={info.revision}
+            onRefused={(cause) => {
+              if (!settled) drawnEarly.tell(number, exportMask.isPending ? 'export' : cause);
+            }}
             onAccepted={async (_, revision) => {
               history.accepted(revision);
+              if (info.reviewed) toast(L.reopenedByAssist(number));
               if (!info.maskUrl.startsWith('data:'))
                 cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
                   d?.kind === 'segmentation'
@@ -583,6 +735,7 @@ export function SegmentationEditor({
                             ...info,
                             revision,
                             reviewed: false,
+                            defectPixels: undefined,
                             classes: info.classes.includes(activeClass)
                               ? info.classes
                               : [...info.classes, activeClass],
@@ -595,23 +748,29 @@ export function SegmentationEditor({
             }}
           >
             <MaskCanvas
+              stageProps={reduced.stageProps}
               undoAccepted={history.undo}
               redoAccepted={dirty ? undefined : history.redo}
               ref={canvas}
               photo={photo}
               info={info}
+              tools={tools}
               classes={classes}
               activeClass={activeClass}
               disabled={editBlocked}
               showMask={showMask}
               onShowMask={setShowMask}
               onState={onState}
-              onSave={() => (reviewable ? confirmPhoto() : saveStrokes())}
+              onSave={() => saveStrokes()}
               onMaskChanged={() => void query.refetch()}
               onPickClass={(i) => classes[i] && setPickedClass(classes[i] as string)}
               onNavigate={(d) => goTo(d)}
               onNoDefect={markNoDefect}
+              onConfirm={confirmPhoto}
+              onShown={setShownId}
+              warning={canvasState.painted || dirty ? null : reduced.notice}
               onProblem={onProblem}
+              onRefused={() => early && drawnEarly.tell(number, early, 'area')}
               overlay={<DraftOverlay state={drafts} size={draftHost.size} classes={classes} />}
               pick={
                 drafts.pick === 'similar'
@@ -646,6 +805,7 @@ export function SegmentationEditor({
               {M.next} <kbd aria-hidden="true">]</kbd>
             </Button>
           </div>
+          {panels.side === 'closed' && drawnEarly.line}
         </div>
 
         {panels.side === 'closed' ? (
@@ -701,7 +861,10 @@ export function SegmentationEditor({
                 )}
               </div>
               {assisting ? (
-                <p>{statusLabel}</p>
+                <>
+                  <p>{statusLabel}</p>
+                  {drawnEarly.line}
+                </>
               ) : (
                 <>
                   <div>
@@ -723,14 +886,23 @@ export function SegmentationEditor({
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={editBlocked || (!dirty && !reviewable)}
-                      onClick={() => (reviewable ? confirmPhoto() : saveStrokes())}
+                      disabled={!loading && (editBlocked || !reviewable)}
+                      aria-disabled={loading || undefined}
+                      onClick={confirmPhoto}
                     >
-                      {busySaving ? M.saving : reviewable ? PM.confirmPhoto : M.save}
+                      {L.confirm} <kbd aria-hidden="true">C</kbd>
                     </Button>
                     <Button
                       size="sm"
-                      disabled={editBlocked || dirty || canvasState.painted}
+                      disabled={editBlocked || !dirty}
+                      onClick={() => saveStrokes()}
+                    >
+                      {busySaving ? M.saving : M.save}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={!loading && (editBlocked || dirty || canvasState.painted)}
+                      aria-disabled={loading || undefined}
                       title={canvasState.painted ? M.noDefect : undefined}
                       onClick={markNoDefect}
                     >
@@ -738,6 +910,7 @@ export function SegmentationEditor({
                     </Button>
                   </div>
                   {saveLine}
+                  {drawnEarly.line}
                   <div className="stack">
                     <span className="flabel" id="seg-export-label">
                       {M.exportTitle}

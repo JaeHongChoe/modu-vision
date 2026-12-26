@@ -1,5 +1,8 @@
 import json
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 
 from backend.compare_readings import replay
 
@@ -35,9 +38,26 @@ def test_reread_detects_text_and_keeps_the_stored_decision(tmp_path):
     assert ledger.read_bytes() == before
 
 
-def test_large_replay_reads_one_photo_at_a_time(tmp_path):
-    import tracemalloc
+# In a process of its own: ``tracemalloc`` counts the memory of every thread of a process, so whatever earlier tests left
+# running would be counted into the replay.
+MEASURED = """
+import sys, tracemalloc
+from pathlib import Path
+from backend.compare_readings import replay
 
+held = []
+def predict(name, image):
+    if sys.argv[2] == "all photos at once":
+        held.append(image)
+    return {"verdict": "NG"}
+
+tracemalloc.start()
+counts = replay(Path(sys.argv[1]), "reader", predict, lambda _: None)
+print(tracemalloc.get_traced_memory()[1], *(counts[key] for key in ("compared", "changed", "unavailable")))
+"""
+
+
+def test_large_replay_reads_one_photo_at_a_time(tmp_path):
     run = tmp_path / "v2" / "inspections" / ("b" * 32)
     run.mkdir(parents=True)
     count = 3000
@@ -50,10 +70,14 @@ def test_large_replay_reads_one_photo_at_a_time(tmp_path):
     sample = b'x' * 8192
     for i in range(count):
         (run / str(i)).write_bytes(sample)
-    tracemalloc.start()
-    try:
-        counts = replay(tmp_path, "reader", lambda *_: {"verdict": "NG"}, lambda _: None)
-        assert tracemalloc.get_traced_memory()[1] < 4 * 1024**2
-    finally:
-        tracemalloc.stop()
-    assert counts == {"compared": count, "changed": count, "unavailable": 0}
+
+    def measured(held):
+        done = subprocess.run([sys.executable, "-c", MEASURED, str(tmp_path), held], capture_output=True, text=True, timeout=120,
+                              cwd=Path(__file__).parents[2])
+        assert done.returncode == 0, done.stderr
+        peak, *counts = map(int, done.stdout.split())
+        assert counts == [count, count, 0]
+        return peak
+
+    assert measured("one photo at a time") < 4 * 1024**2
+    assert measured("all photos at once") > 4 * 1024**2   # the measure sees it when they are kept

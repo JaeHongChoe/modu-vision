@@ -252,13 +252,15 @@ test('두 사람 확인: 먼저 박스를 가린 채 다시 그리고, 종류별
     await expect(release).toBeVisible();
     await labeller.route('**/annotation', (route) => route.abort('connectionreset'), { times: 1 });
     await labeller.getByRole('button', { name: '+ 박스 추가', exact: true }).click();
+    await labeller.keyboard.press('Enter');
     await expect(labeller.getByRole('button', { name: '다시 저장' })).toBeVisible();
     await expect(release).toBeVisible();
     await labeller.getByRole('button', { name: '다시 저장' }).click();
     await expect(labeller.locator('.save-line')).toContainText('저장됨');
-    await expect(labeller.locator('.claim-bar')).toContainText(
-      '확인이 끝났거나 맡은 사람이 바뀌었습니다.',
-    );
+    // 박스를 저장해도 맡은 확인은 끝나지 않는다. C로 확인하면 끝난다.
+    await expect(release).toBeVisible();
+    await labeller.keyboard.press('c');
+    await expect(labeller.locator('.claim-bar')).toContainText('이 사진의 확인이 끝났습니다.');
     await expect(release).toHaveCount(0);
     await expect(labeller.locator('.claim-bar')).toContainText('plate.png');
     expect((await send(page, project + '/review?claimedOnly=true')).value.items).toHaveLength(0);

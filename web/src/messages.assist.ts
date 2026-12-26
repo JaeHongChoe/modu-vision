@@ -12,9 +12,21 @@ export const assist = {
   failed: '제안을 처리하지 못했습니다.',
   cannotApply: '제안을 처리할 수 없습니다.',
   photoChanged: '사진이 변경되었습니다. 사진을 다시 열고 제안을 확인하십시오.',
+  gone: '이 사진의 표시가 바뀌어 앞서 만든 제안은 사용할 수 없습니다. 필요하면 위치를 다시 그리십시오.',
+  promptLost:
+    '제안을 만드는 동안 이 사진의 표시나 제안이 바뀌었습니다. 필요하면 위치를 다시 그리십시오.',
+  late: '제안이 늦어지고 있습니다. 기다리지 않고 보조 도구를 끈 뒤 직접 표시할 수 있습니다.',
+  /** 떠난 사진의 제안을 채택하지 않은 까닭. 도착한 사진에서 보인다. */
+  leaving: {
+    void: (file: string) =>
+      `${file}: 사진의 표시가 바뀌어 앞서 만든 제안은 채택하지 않았습니다. 필요하면 그 사진에서 위치를 다시 그리십시오.`,
+    left: (file: string) =>
+      `${file}: 제안을 채택하지 않고 사진을 옮겼습니다. 제안이 남아 있으면 그 사진을 다시 열어 확인할 수 있습니다.`,
+  },
+  replaces: (kinds: string[], label: string) =>
+    `채택하거나 사진을 옮기면 ${kinds.map((k) => `‘${k}’`).join(', ')} 영역과 겹친 부분이 ‘${label}’ 영역으로 바뀝니다.`,
   lead: '대략 그린 박스로 불량 영역을 추정합니다. 다음 박스를 그리거나 사진을 옮기면 채택합니다. 제외하려면 R을 누르십시오.',
   cpuOnly: ' 이 서버는 CPU를 사용해 제안을 만드는 데 시간이 더 걸립니다.',
-  cpuMaybe: ' CPU로 추론하면 제안을 만드는 데 시간이 더 걸립니다.',
   stageAria: '불량 제안 영역',
   accept: '채택',
   reject: '제외',
@@ -78,7 +90,13 @@ export const drafts = {
   convert: '박스를 영역으로',
   convertTitle: '박스를 그리면 그 안의 영역 테두리를 초안으로 만듭니다 (G)',
   convertPick: '영역으로 바꿀 박스를 그리십시오. 여러 개를 이어 그릴 수 있습니다. Esc로 끝냅니다.',
+  convertStatus: (text: string) => `${text} Esc로 끝냅니다.`,
   converting: '영역 테두리를 만드는 중입니다.',
+  convertWait: '이전 작업이 끝난 뒤 박스를 다시 그리십시오.',
+  convertEmpty:
+    '새로 표시할 영역 초안이 없습니다. 이미 칠한 영역과 겹치는지 확인하거나 박스를 다시 그리십시오.',
+  convertUnknown:
+    '영역 초안을 만들었는지 확인할 수 없습니다. 다시 그리기 전에 초안 목록을 확인하십시오.',
   engineOutline: (name: string, licence: string) => `영역 테두리: ${name} · ${licence}`,
   engineSimilar: (name: string, licence: string) => `비슷한 곳: ${name} · ${licence}`,
   examplesTitle: '확인한 사진으로 초안 만들기',
@@ -115,7 +133,12 @@ export const drafts = {
   review: (photos: number) => `초안 한꺼번에 확인 (${photos.toLocaleString('ko-KR')}장)`,
   reviewTitle: '초안 한꺼번에 확인',
   reviewLead:
-    '초안이 있는 사진을 모아 보입니다. 맞는 초안만 남기고 채택하십시오. 채택해도 사진은 확인 전 상태이며, 편집기에서 사진 전체를 보고 확인합니다.',
+    '처음에는 목록의 초안이 모두 선택됩니다. 점선은 초안만 표시합니다. 맞는 초안만 선택해 채택하고 편집기에서 사진 전체를 확인하십시오. 채택해도 사진은 확인 전 상태입니다.',
+  reviewBoxes: '편집기에서 기존 박스와 대조하십시오. 채택한 박스는 기존 박스에 추가됩니다.',
+  reviewMasks: '기존 마스크와 겹친 부분은 채택한 초안의 불량 종류로 바뀝니다.',
+  reviewSavedBoxes: (n: number) => `저장된 박스 ${num(n)}개 · 이 목록에서는 숨김`,
+  reviewSavedMask: '저장된 마스크 있음 · 이 목록에서는 숨김',
+  reviewUnknown: '저장된 이름표를 편집기에서 확인하십시오.',
   reviewEmpty: '확인할 초안이 없습니다.',
   reviewLoading: '초안을 불러오는 중입니다.',
   reviewSelected: (drafts: number, photos: number) =>

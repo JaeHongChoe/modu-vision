@@ -324,6 +324,9 @@ def _write_job_receipt(record: JobRecord) -> None:
         "loss_history": record.loss_history,
         "error": record.error,
     }
+    device = _worker_device(record)
+    if device:
+        receipt["device"] = device
     if record.source_dataset_path and record.dataset_fingerprint:
         receipt["source_dataset_path"] = record.source_dataset_path
         receipt["dataset_fingerprint"] = record.dataset_fingerprint
@@ -1990,16 +1993,36 @@ def _completed_receipt_record(job_id: str, request: Request) -> Optional[JobReco
         return None
 
 
+_DEVICE_NAME = re.compile(r'cpu|mps|cuda(?::[0-9]+)?')
+
+
+def _worker_device(record) -> Optional[str]:
+    """The device the training itself reported when it started, for every model family; None until it has."""
+    if record.trainer is not None:  # trained inside this process
+        value = str(getattr(record.trainer, 'device', None))
+    else:
+        from backend.engine.file_replace import read_text
+        try:
+            status = json.loads(read_text(Path(record.output_dir) / 'status.json'))
+        except (ValueError, OSError, RecursionError):
+            return None
+        value = status.get('device') if isinstance(status, dict) and status.get('job_id') == record.job_id else None
+    return value if isinstance(value, str) and _DEVICE_NAME.fullmatch(value) else None
+
+
 def _job_device_name(record):
     if record.remote_device_name:return record.remote_device_name
-    if record.status!='completed':return (record.launch_spec or {}).get('device')
+    if record.status != 'completed':
+        spec = record.launch_spec
+        value = _worker_device(record) or (spec.get('device') if isinstance(spec, dict) else None)
+        return value if isinstance(value, str) and _DEVICE_NAME.fullmatch(value) else None
     try:
         output=Path(record.output_dir)
         receipt=json.loads((output/'job_receipt.json').read_text(encoding='utf-8'))
-        metadata=json.loads((output/'model_meta.json').read_text(encoding='utf-8'))
-        value=receipt.get('device') or metadata.get('device')
-        return value if isinstance(value,str) and re.fullmatch(r'cpu|mps|cuda(?::[0-9]+)?',value) else None
-    except (ValueError,OSError,TypeError):return None
+        metadata=json.loads((output/'model_meta.json').read_text(encoding='utf-8')) if (output/'model_meta.json').is_file() else {}
+        value=receipt.get('device') or metadata.get('device') or _worker_device(record)
+        return value if isinstance(value,str) and _DEVICE_NAME.fullmatch(value) else None
+    except (ValueError,OSError,TypeError,AttributeError,RecursionError):return None
 
 @router.get("/status")
 def get_training_status(job_id: Optional[str] = Query(None), request: Request = None):

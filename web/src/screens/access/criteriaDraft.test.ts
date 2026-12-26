@@ -14,15 +14,15 @@ const saved: Draft['initial'] = {
   },
 };
 
-it('목표 미검률은 0.1부터 50까지 모든 입력 단위를 정확히 저장하며 새로 입력한 소수 자릿수를 반올림하지 않는다', () => {
-  for (let i = 1; i <= 500; i++) {
+it('목표 미검률은 0.1부터 5까지 모든 입력 단위를 정확히 저장하며 새로 입력한 소수 자릿수를 반올림하지 않는다', () => {
+  for (let i = 1; i <= 50; i++) {
     const v = criteriaValues(saved, { miss: String(i / 10) });
     expect(v.valid).toBe(true);
     expect(v.changed).toEqual(['miss']);
     expect(v.missRate).toBe(i / 1000);
     expect(rateText(v.missRate)).toBe(String(i / 10) + '%');
   }
-  for (const miss of ['', '0', '0.09', '0.14', '1.2341', '50.1', '100', 'NaN'])
+  for (const miss of ['', '0', '0.09', '0.14', '1.2341', '5.1', '10', '50', '50.1', '100', 'NaN'])
     expect(criteriaValues(saved, { miss }).valid).toBe(false);
 });
 

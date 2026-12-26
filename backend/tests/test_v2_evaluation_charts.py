@@ -57,11 +57,19 @@ def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
     prediction_rows = [dict(photoId=PIDS[i], name=f"photo-{i}.png", truth=t, prediction=p, confidence=c)
                        for i, (t, p, c) in enumerate(CLASSIFICATION_ROWS)]
     with store.transaction(project) as state:
-        state["normal_label"] = "OK"
+        state.update(normal_label="OK", labels=["NG", "OK"])
         store.add_job(state, MODEL, "training", last_state="done", frozenSource=str(source),
                       photos={f"{truth}/photo-{i}.png": PIDS[i] for i, (truth, _, _) in enumerate(scores)},
                       evaluation=dict(split="test", predictionRows=prediction_rows,
                                       confusion=dict(labels=["NG", "OK"], cells=[[2, 1], [1, 3]])))
+
+
+def without_a_good_label(project):
+    """A project from before the good label was recorded: the names that the product knows as good count, and the server chooses the
+    pass line of a model without a record of its own. With a good label such a model passes nothing (R373)."""
+    with store.transaction(project) as state:
+        for key in ("normal_label", "explicit_roles", "variant"):
+            state.pop(key, None)
 
 
 def charts(api, project_id):
@@ -74,10 +82,87 @@ def point(preview, threshold):
     return next(p for p in preview["sweep"] if p["threshold"] == threshold)
 
 
+def test_classification_pre_hold_counts_are_shared_across_surfaces(seeded):
+    """Two defects called good, one over the saved cutoff, none passed after the hold."""
+    from backend.tests.test_api_v2_reports import files
+    _, api, project_of = seeded
+    pid = create(api, "합격 기준과 오분류", "classification")
+    project = project_of(pid)
+    validation = [("OK", "OK", .99), ("NG", "OK", .53), ("NG", "OK", .92), ("NG", "NG", .85)]
+    test = [("OK", "OK", .88), ("NG", "OK", .53), ("NG", "OK", .94), ("NG", "NG", .9)]
+    seed_classifier(project, {"classes": ["NG", "OK"], "passGate": {"cutoff": .8739, "normalClass": "OK"}}, validation)
+    with store.transaction(project) as state:
+        entry = state["jobs"][MODEL]
+        entry["splitCounts"] = dict(train=12, val=4, test=4)
+        entry["evaluation"] = dict(split="test", total=4, correct=2, usedForSelection=False,
+                                    confusion=dict(labels=["NG", "OK"], cells=[[1, 2], [0, 1]]),
+                                    predictionRows=[dict(photoId=PIDS[10+i], name=f"test-{i}.png", truth=t,
+                                                         prediction=p, confidence=c) for i, (t, p, c) in enumerate(test)])
+        entry["frozenResults"] = dict(modelId=MODEL, split="test", total=4, correct=2,
+                                      confusion=entry["evaluation"]["confusion"], mistakes=[],
+                                      validationPolicy=dict(counts=dict(missed=0)))
+        store.add_job(state, "search", "search", last_state="done",
+                      candidates=[dict(jobId=MODEL, validation=dict(total=4, wrong=2, missed=2))])
+    base = f"/api/v2/projects/{pid}"
+    path = base + f"/models/{MODEL}"
+
+    def check(expected_val, expected_test):
+        result = api.get(path + "/results").json()
+        val = result["validationPolicy"]["counts"]["missed"]
+        held_out = result["evaluationFacts"]["missed"]
+        assert (val, held_out) == (expected_val, expected_test)
+        assert result["evaluationFacts"]["misclassifiedDefects"] == 2
+        assert result["validationPolicy"]["reviewAllNormal"] is True
+        assert result["validationPolicy"]["heldCounts"]["missed"] == 0
+        listing = api.get(base + "/models").json()["items"][0]["metrics"]
+        assert listing["val"]["missed"] == val and listing["val"]["wrong"] == 2
+        assert listing["test"]["missed"] == held_out and listing["test"]["wrong"] == 2
+        assert listing["val"]["misclassifiedDefects"] == listing["test"]["misclassifiedDefects"] == 2
+        preview = charts(api, pid)["preview"]
+        current = point(preview, preview["currentThreshold"])
+        assert current["opened"]["missed"] == val
+        assert current["test"]["missed"] == held_out
+        assert point(preview, .93)["opened"]["missed"] == 0
+        assert point(preview, .93)["test"]["missed"] == 1
+        dialog = api.get(path + "/designation-preview").json()
+        assert dialog["candidateTraining"]["validationMissed"] == val
+        assert dialog["candidateTest"]["missed"] == dialog["candidate"]["missed"] == held_out
+        assert dialog["reasonRequired"] and dialog["passCriterion"]["rule"] == "held"
+        assert dialog["passCriterion"]["facts"]["missed"] == held_out
+        assert dialog["passCriterion"]["facts"]["misclassifiedDefects"] == 2
+        # Read the report tables rendered for screen, print and workbook.
+        html, _, sheets = files(api, api.post(path + "/reports"), expected_missed=held_out, expected_class_errors=2)
+        raw = 'kpi t-fail"><p class="k-label">불량을 양품으로 오분류</p><p class="k-value">2장'
+        assert html.index(raw) < html.index('k-label">놓친 불량')
+        assert sheets.index("불량을 양품으로 오분류") < sheets.index("놓친 불량")
+        if not held_out:
+            assert 'kpi t-review"><p class="k-label">놓친 불량' in html
+            for report in (html, sheets):
+                assert "오분류한 불량을 모두 재검으로 보냅니다." in report
+        assert f'k-label">놓친 불량</p><p class="k-value">{held_out}장' in html
+        assert f"검증에서 놓친 불량 {val}장" in html and f"검증에서 놓친 불량 {val}장" in sheets
+        for report in (html, sheets):
+            assert f"불량을 양품으로 오분류 2장 · 검증에서 놓친 불량 {val}장" in report
+        return result
+
+    check(1, 1)
+    for threshold, expected in ((.93, 1), (.95, 0)):
+        etag = api.get(base).headers["etag"]
+        api.patch(base, json={"reviewThreshold": threshold}, headers={"If-Match": etag}).raise_for_status()
+        check(0, expected)
+    assert api.put(path + "/active", json={}).status_code == 422
+    api.put(path + "/active", json={"reason": "오분류 사진을 계속 확인합니다."}).raise_for_status()
+    history = api.get(base + "/designations").json()["items"][0]
+    assert history["validation"]["missed"] == history["training"]["validationMissed"] == 0
+    assert history["training"]["validationMisclassifiedDefects"] == 2
+    assert history["passCriterion"]["rule"] == "held"
+
+
 def test_classification_preview_matches_the_server_rule_at_every_threshold(seeded):
     app, api, project_of = seeded
     project_id = create(api, "분포", "classification")
     seed_classifier(project_of(project_id), {"classes": ["NG", "OK"]})
+    without_a_good_label(project_of(project_id))
     body = charts(api, project_id)
     no_server_paths(body, app)
     preview = body["preview"]
@@ -105,6 +190,51 @@ def test_classification_preview_matches_the_server_rule_at_every_threshold(seede
     assert body["photos"][PIDS[0]] == dict(
         name="photo-0.png", thumbnailUrl=f"/api/v2/projects/{project_id}/photos/{PIDS[0]}/thumbnail",
         previewUrl=f"/api/v2/projects/{project_id}/photos/{PIDS[0]}/preview")
+
+
+@pytest.mark.parametrize("moved", ["the list", "the list and the folder"])
+def test_the_preview_keeps_its_photos_after_a_move_of_the_server(seeded, moved):
+    """The lists name the place of another server; behind the data folder the path is the same (``training_files``)."""
+    _, api, project_of = seeded
+    project_id = create(api, "옮긴 서버", "classification")
+    project = project_of(project_id)
+    seed_classifier(project, {"classes": ["NG", "OK"]})
+    before = charts(api, project_id)["preview"]["photos"]
+    assert [row["photoId"] for row in before] == PIDS[:7]
+    here, there = str(store.v2_dir(project)), "/srv/earlier/projects/part/v2"
+    file = Path(project["models_dir"]) / MODEL / "getitune-input.json"
+    file.write_text(file.read_text().replace(json.dumps(here)[1:-1], there))
+    assert there in file.read_text()
+    if moved == "the list and the folder":
+        with store.edit_job(project, MODEL) as entry:
+            entry["frozenSource"] = entry["frozenSource"].replace(here, there)
+    assert charts(api, project_id)["preview"]["photos"] == before
+
+
+@pytest.mark.parametrize("problem", ["selection", "missing", "duplicate", "invalid", "partial", "matrix"])
+def test_threshold_preview_never_invents_a_test_result(seeded, problem):
+    _, api, project_of = seeded
+    pid = create(api, "시험 근거 확인", "classification")
+    project = project_of(pid)
+    seed_classifier(project, {"classes": ["NG", "OK"]})
+    with store.edit_job(project, MODEL) as entry:
+        evaluation = entry["evaluation"]
+        rows = evaluation["predictionRows"]
+        if problem == "selection":
+            evaluation["usedForSelection"] = True
+        elif problem == "missing":
+            evaluation.pop("predictionRows")
+        elif problem == "duplicate":
+            rows[1]["photoId"] = rows[0]["photoId"]
+        elif problem == "invalid":
+            rows[0]["confidence"] = None
+        elif problem == "partial":
+            entry["splitCounts"] = {"test": len(rows) + 1}
+        else:
+            evaluation["confusion"]["cells"][0][0] += 1
+    preview = charts(api, pid)["preview"]
+    assert all(p["test"] is None for p in preview["sweep"])
+    assert point(preview, .6)["opened"]["missed"] == 1
 
 
 def test_confusion_cells_list_their_photos_and_refuse_a_mismatch(seeded):
@@ -232,12 +362,14 @@ def test_routing_forecast_answers_for_a_saved_classifier(seeded, monkeypatch):
             moment = (shift + timedelta(minutes=i - 2)).isoformat()
             decision_records.save(db, dict(decisionId=f"line-{i}", source="api", time=moment, verdict="합격",
                                            modelId=MODEL, modelVerdict="OK", name=f"part-{i}.png"))
-    for zone, days, photos in (("Asia/Seoul", 2, 2), ("UTC", 1, 4)):
-        response = api.get(f"/api/v2/projects/{project_id}/models/{MODEL}/routing-forecast",
-                           headers={"X-Modu-Timezone": zone})
-        assert response.status_code == 200, response.text
-        daily = response.json()["daily"]
-        assert (daily["source"], daily["days"], daily["photos"]) == ("recent", days, photos)
+    for server_zone, days, photos in (("Asia/Seoul", 2, 2), ("UTC", 1, 4)):
+        monkeypatch.setenv("TZ", server_zone)
+        for browser_zone in ("UTC", "Asia/Seoul"):
+            response = api.get(f"/api/v2/projects/{project_id}/models/{MODEL}/routing-forecast",
+                               headers={"X-Modu-Timezone": browser_zone})
+            assert response.status_code == 200, response.text
+            daily = response.json()["daily"]
+            assert (daily["source"], daily["days"], daily["photos"]) == ("recent", days, photos)
 
 
 def test_model_without_a_training_cutoff_is_shown_but_not_adjustable(seeded):
@@ -406,6 +538,7 @@ def test_web_fixture_is_the_servers_answer(seeded):
         project_id = create(api, name, task)
         seed(project_of(project_id))
         if name == "classificationProject":
+            without_a_good_label(project_of(project_id))
             etag = api.get(f"/api/v2/projects/{project_id}").headers["etag"]
             assert api.patch(f"/api/v2/projects/{project_id}", json={"reviewThreshold": .77},
                              headers={"If-Match": etag}).status_code == 200

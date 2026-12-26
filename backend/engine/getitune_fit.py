@@ -380,7 +380,8 @@ def fit(path, work):
     if recipe.get("requirePassEvidence"):
         # Its checkpoints already used validation labels, so this family has no
         # independent release cohort or cross-fitted pass cutoff.
-        metadata["passGate"] = dict(cutoff=None, normalClass=recipe["normal_classes"][0])
+        from pass_cutoff import learned_good
+        metadata["passGate"] = dict(cutoff=None, normalClass=learned_good(recipe["normal_classes"]))
     if detection:
         head = engine.model.model.bbox_head.test_cfg
         metadata.update(recipe=model, task="detection", input_size=[size, size], preprocessing="rgb_letterbox_top_left",

@@ -1,6 +1,7 @@
 """S3-01 slice 4: source annotations recorded per image from the source's own files (read once per document)."""
 import hashlib
 import json
+from types import SimpleNamespace
 
 from PIL import Image
 
@@ -42,12 +43,18 @@ def test_a_coco_document_is_parsed_once_for_every_image(tmp_path, monkeypatch):
     names = [f'images/{index}.png' for index in range(50)]
     for name in names:
         _image(source / name)
-    (source / 'annotations.json').write_text(json.dumps({
+    document = json.dumps({
         'images': [{'id': index, 'file_name': name, 'width': 16, 'height': 16} for index, name in enumerate(names)],
-        'categories': [{'id': 1, 'name': 'defect'}], 'annotations': [{'id': 1, 'image_id': 7, 'category_id': 1, 'bbox': [0, 0, 1, 1]}]}))
+        'categories': [{'id': 1, 'name': 'defect'}], 'annotations': [{'id': 1, 'image_id': 7, 'category_id': 1, 'bbox': [0, 0, 1, 1]}]})
+    (source / 'annotations.json').write_text(document)
     loads = []
-    real = dataset_annotations.json.loads
-    monkeypatch.setattr(dataset_annotations.json, 'loads', lambda text, *args, **kwargs: loads.append(1) or real(text, *args, **kwargs))
+
+    def count_document(text, *args, **kwargs):
+        if text == document:
+            loads.append(1)
+        return json.loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(dataset_annotations, 'json', SimpleNamespace(loads=count_document))
     scanner = SourceAnnotationScanner(source)
     results = [scanner.scan(source / name, name) for name in names]
     assert len(loads) == 1 and results[7].labels == ('defect',) and results[0].labels == ()

@@ -4,12 +4,14 @@ Corrections and audit deadlines live in the decision ledger. Agreement lives in
 the catalog. If a restart separates the two commits, compare their generations
 before using a cached policy. Never replay the inspection or its webhook.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from datetime import datetime
 import hashlib
 import json
+import logging
 from uuid import uuid4
 
-from . import store
+from . import review_claims, store
 
 
 def schema(db):
@@ -21,9 +23,9 @@ def schema(db):
 
 
 def _version(state):
-    percent = state.get("secondCheckPercent", 0)
-    if not percent:
-        return "off"
+    if not review_claims.checking(state):
+        # With answers kept, what a second person said is asked about with the check off as well: read once more after an update.
+        return "off, with answers" if state.get("reviewResults") else "off"
     generation = state.get("inspectionReviewRevision")
     if not generation:
         # A legacy project gets a permanent marker on its next inspection review.
@@ -31,29 +33,46 @@ def _version(state):
         if isinstance(results, dict):
             results = {k: v for k, v in results.items() if k.startswith("second/inspection/")}
         generation = hashlib.sha256(json.dumps(results, sort_keys=True).encode()).hexdigest()
-    return f"{percent}/{generation}"
+    return f"{review_claims.percent(state)}/{generation}"
 
 
 def _check(item, state):
     from . import decision_records
 
-    if item.get("humanVerdict") not in ("OK", "NG"):
+    from .field_evidence import assigned, countable
+
+    if item.get("humanVerdict") not in ("OK", "NG") or not countable(assignment := assigned(item)):
         return
     outcome = decision_records.current_check(item, state)
+    if outcome is None and decision_records.held_by_answer(item, state):
+        return assignment["key"], None   # no evidence for a pass that a second person's answer holds, with the check off too
     if outcome is None:
         return
-    agreed = None
-    if outcome == "agreed":
-        event = item["overrideHistory"][-1]
-        key = f"second/inspection/{item['runId']}-{event['pid']}/{event['revision']}"
-        agreed = state["reviewResults"][key]["at"]
-    return item["fieldAssignment"]["key"], agreed
+    agreed = decision_records.agreed_at(item, state) if outcome == "agreed" else None
+    if agreed is not None:
+        try:
+            datetime.fromisoformat(agreed)
+        except (TypeError, ValueError):
+            agreed = None
+    if outcome == "agreed" and agreed is None:
+        # One record: it is no evidence until its second person can be read, and every other record is counted.
+        logging.getLogger(__name__).warning("When the second person agreed to %s cannot be read", item.get("decisionId"))
+    return assignment["key"], agreed
+
+
+def _mark_held(db, item, state, agreed):
+    if agreed:
+        from . import drift_watch
+        if drift_watch.held(state, item.get("modelId")):
+            db.execute("update mes.decisions set body=json_set(body,'$.driftReviewHeld',1) where id=?",
+                       (item["decisionId"],))
 
 
 def update(db, item, state):
     """In the same transaction as a new, corrected or undone verdict, before counting it."""
     identifier = item["decisionId"]
     if check := _check(item, state):
+        _mark_held(db, item, state, check[1])
         return db.execute("""insert into mes.field_checks values(?,?,?)
             on conflict(check_id) do update set rule=excluded.rule, agreed_at=excluded.agreed_at
             where rule!=excluded.rule or agreed_at is not excluded.agreed_at""", (identifier, *check)).rowcount
@@ -61,16 +80,21 @@ def update(db, item, state):
 
 
 def _rebuild(db, state):
-    from . import field_evidence
+    from . import decision_records, field_evidence
 
     previous = {i: (rule, at) for i, rule, at in db.execute("select check_id,rule,agreed_at from mes.field_checks")}
     checks = {}
-    if state.get("secondCheckPercent"):
-        # Use the partial index, not a scan of every unreviewed arrival.
-        for identifier, body in db.execute(f"""select id,body from mes.decisions where {field_evidence._REQUIRES_REPLAY}
+    if (checking := review_claims.checking(state)) or state.get("reviewResults"):
+        # Use the partial index, not a scan of every unreviewed arrival. ``json``: SQLite reads what no strict reader
+        # does, and gives it back in the strict form.
+        for identifier, body in db.execute(f"""select id,json(body) from mes.decisions where {field_evidence._REQUIRES_REPLAY}
                 and json_extract(body,'$.humanVerdict') in ('OK','NG')
-                and json_extract(body,'$.source') is not 'api'"""):
-            if check := _check(json.loads(body), state):
+                and json_extract(body,'$.source') is not 'api' and (? or {decision_records.ANSWERED})""",
+                                           (checking, json.dumps(review_claims.answered_photos(state)))):
+            item = json.loads(body)
+            if check := _check(item, state):
+                if previous.get(identifier) != check:
+                    _mark_held(db, item, state, check[1])
                 checks[identifier] = check
     changed = previous.items() ^ checks.items()
     if not changed:
@@ -110,15 +134,42 @@ def sync(db, state, *, previous=None, opinion=None, verify=False):
         return _rebuild(db, state)
     # An uninterrupted second review only has to update one receipt.
     identifier = f"{opinion['run']}-{opinion['photoId']}"
-    row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+    row = db.execute("select json(body) from mes.decisions where id=?", (identifier,)).fetchone()
     if not row:
         return False
     item = json.loads(row[0])
-    if item.get("fieldAssignment") and update(db, item, state):
+    if not field_evidence.countable(field_evidence.assigned(item)):
+        # No evidence. Where something is counted of it, it was some before and that goes (J3-12).
+        counted = db.execute("select 1 from mes.field_checks where check_id=?", (identifier,)).fetchone()
+        return bool(counted) and _rebuild(db, state)
+    if update(db, item, state):
         item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], state)
         field_evidence.refresh(db, item, item, reviewed_at=opinion["at"])
         return True
     return False
+
+
+def supposed(directory, state):
+    """``{rule: evidence}`` (``field_evidence.supposed``) of the rules whose evidence would be another one with these
+    settings: a catch that one person confirmed is none while its second person is awaited. The settings themselves would
+    count it so; here everything that was written for the count is taken back."""
+    from . import decision_records, field_evidence
+
+    with decision_records.connection(directory) as db:
+        db.execute("begin immediate")
+        try:
+            keys = [key for key, in db.execute("select key from mes.field_summary")]
+            before = {key: json.dumps(field_evidence.read(db, key), sort_keys=True) for key in keys}
+            if not sync(db, state):
+                return {}
+            after = {key: json.dumps(field_evidence.read(db, key), sort_keys=True) for key in keys}
+            return {key: after[key] for key in keys if after[key] != before[key]}
+        finally:
+            db.rollback()
+
+
+def is_current(db, state):
+    return _cached(db) == _version(state)
 
 
 def ensure_current(db, project, state):
@@ -133,18 +184,20 @@ def ensure_current(db, project, state):
 
 @contextmanager
 def transaction(project, check=None):
-    """Keep the project lock across the catalog commit and the corresponding recount."""
+    """Keep the project lock across the catalog commit and the corresponding recount. The recount is made before the
+    catalog is written and stored after it: when it fails nothing of the change is stored, and a stop between the two is
+    noticed by the next reader (``ensure_current``)."""
     from . import decision_records
 
-    with store.project_lock(project):
+    with store.project_lock(project), ExitStack() as recounted:
         with store.transaction(project) as state:
             previous = _version(state)
             yield state
             opinion = None
-            if check and check.action in ("agree", "disagree") and check.item.startswith("second/inspection/"):
+            if check and check.action in ("agree", "disagree", "decide") and check.item.startswith("second/inspection/"):
                 opinion = state["reviewResults"][check.item]
                 state["inspectionReviewRevision"] = uuid4().hex
-        directory = store.v2_dir(project)
-        if previous != _version(state) and (directory / decision_records.FILE).is_file():
-            with decision_records.connection(directory) as db:
-                sync(db, state, previous=previous, opinion=opinion)
+            directory = store.v2_dir(project)
+            if previous != _version(state) and (directory / decision_records.FILE).is_file():
+                sync(recounted.enter_context(decision_records.connection(directory)), state,
+                     previous=previous, opinion=opinion)
