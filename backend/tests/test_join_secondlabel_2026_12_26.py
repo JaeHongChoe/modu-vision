@@ -115,6 +115,7 @@ def test_excluded_photos_cannot_restore_a_defect_under_a_good_alias(site):  # no
         state.update(normal_aliases=[OLD], labelRenames=[])
     denied = place.api.post(place.base + "/photos/restore", json=dict(ids=ids))
     assert (denied.status_code, denied.json()["code"]) == (409, "label_source_name_used")
-    assert OLD in denied.json()["message"]
+    assert denied.json()["message"] == (
+        f"다른 이름표에서 ‘{OLD}’ 이름을 쓴 적이 있어 선택한 사진을 되돌리지 않고 ‘제외한 사진’ 목록에 그대로 두었습니다.")
     assert place.api.get(place.base + "/photos/excluded").json()["total"] == len(ids)
     assert store.normal_names(store.read_state(place.project)) == [GOOD, OLD]

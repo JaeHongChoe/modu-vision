@@ -1398,10 +1398,13 @@ export function ClassificationBoard({
                 <GoodLabelWaitingNote
                   waiting={setNormal.error}
                   label={wantedNormal}
-                  onConfirm={(misses) => saveNormal(wantedNormal, setNormal.variables?.revision, misses)}
+                  onConfirm={(misses) =>
+                    saveNormal(wantedNormal, setNormal.variables?.revision, misses)
+                  }
                 />
               ) : (
-                refused && !askHere && (
+                refused &&
+                !askHere && (
                   <p className="small" role="alert">
                     {refused}
                   </p>

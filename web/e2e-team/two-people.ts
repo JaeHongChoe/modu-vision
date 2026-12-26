@@ -102,14 +102,18 @@ export async function importPhotos(
 export async function jobDone(page: Page, id: string, job: string, timeout: number) {
   let result = '';
   await expect
-    .poll(async () => {
-      const { value } = await send(page, `/projects/${id}/jobs/${job}`);
-      result = value?.state === 'failed' ? `failed (${value.failure?.code ?? 'unknown'})` : value?.state;
-      return result;
-    }, {
-      timeout,
-      intervals: [1_000],
-    })
+    .poll(
+      async () => {
+        const { value } = await send(page, `/projects/${id}/jobs/${job}`);
+        result =
+          value?.state === 'failed' ? `failed (${value.failure?.code ?? 'unknown'})` : value?.state;
+        return result;
+      },
+      {
+        timeout,
+        intervals: [1_000],
+      },
+    )
     .toMatch(/^(done|failed|stopped)/);
   expect(result).toBe('done');
 }

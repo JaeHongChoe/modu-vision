@@ -358,3 +358,32 @@ def test_an_imported_label_waiting_for_a_person_keeps_its_name(bare):
         next(iter(state["photos"].values())).update(pendingLabel="오염", labelSource="import", reviewed=False)
     rename(client, base, "오염", "얼룩").raise_for_status()
     refused(rename(client, base, "양품", "오염"), "오염")
+
+
+@pytest.mark.parametrize("logged", [True, False], ids=["logged", "before the log"])
+def test_a_deletion_before_the_log_loses_no_excluded_photos(bare, logged):
+    from backend.api.v2 import verdict
+
+    _, client, pid, base, project = bare
+    rename(client, base, "양품", "정상").raise_for_status()
+    gone = [p["id"] for p in photos(client, pid)["items"] if p["label"] == "균열"]
+    client.post(base + "/photos/exclude", json=dict(ids=gone)).raise_for_status()
+    client.delete(base + "/labels", params=dict(label="균열")).raise_for_status()
+    with store.transaction(project) as state:
+        if not logged:
+            state.pop("labelRenames", None)
+        store.add_job(state, MODEL, "training", last_state="done")
+        state["jobs"][MODEL]["frozenResults"] = classified(LABELS, [[2, 0, 0], [0, 2, 0], [0, 0, 2]])
+    if not logged:
+        refused(create(client, base, "균열"), "균열")
+    before = store.normal_names(store.read_state(project))
+    assert before == ["정상", "양품"]
+    response = client.post(base + "/photos/restore", json=dict(ids=gone))
+    assert response.status_code == 200, response.text
+    assert response.json() == dict(labelsAdded=["균열"], restored=gone)
+    state = store.read_state(project)
+    assert len(gone) == 2 and all(state["photos"][key]["label"] == "균열" for key in gone)
+    assert store.normal_names(state) == before
+    normal = verdict.project_normal_classes(LABELS, state)
+    assert normal == {"양품"} and verdict.verdict("균열", 1., normal) == "NG"
+    assert client.get(base + "/photos/excluded").json()["total"] == 0

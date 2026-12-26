@@ -308,11 +308,11 @@ function Body({
         ? M.dialog.warnLocationsTitle
         : filesChanged
           ? M.dialog.filesChangedTitle
-        : preview.warning === 'no_defect_comparison'
-          ? noneTitle
-          : unreadWarning
-            ? M.dialog.unreadTitle
-            : null;
+          : preview.warning === 'no_defect_comparison'
+            ? noneTitle
+            : unreadWarning
+              ? M.dialog.unreadTitle
+              : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
@@ -344,7 +344,7 @@ function Body({
             ? filesChangedText
             : unreadWarning
               ? M.dialog.unreadBody
-            : heldOut
+              : heldOut
           : preview.warning === 'no_defect_comparison'
             ? failed
               ? noneBody

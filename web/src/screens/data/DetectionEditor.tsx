@@ -1047,7 +1047,14 @@ export function DetectionEditor({
             onBusy={setAssistBusy}
             disabled={Boolean(locked || edits.pending || review.batch)}
             onRefused={(cause) => {
-              if (!(outdated || hideBoxes || separateDrafts || editingProposal || review.batch || removed.locked))
+              if (!(
+                outdated ||
+                hideBoxes ||
+                separateDrafts ||
+                editingProposal ||
+                review.batch ||
+                removed.locked
+              ))
                 drawnEarly.tell(cur + 1, cause);
             }}
             onAccepted={async (proposal, revision) => {

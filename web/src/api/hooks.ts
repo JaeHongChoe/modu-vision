@@ -316,8 +316,15 @@ export function useSetNormalLabel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ label, revision, misses }: { label: string | null; revision: string | null; misses?: number }) =>
-      api.setNormalLabel(projectId, label, revision, misses),
+    mutationFn: ({
+      label,
+      revision,
+      misses,
+    }: {
+      label: string | null;
+      revision: string | null;
+      misses?: number;
+    }) => api.setNormalLabel(projectId, label, revision, misses),
     // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택과 지금의 이름표를 읽는다.
     onError: () =>
       Promise.all([

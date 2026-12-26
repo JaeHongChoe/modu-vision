@@ -254,7 +254,7 @@ def folded(state, name):
     return name if found is None or name in theirs(state, found) else found
 
 
-def others(project, state, names, label=None, db=None):
+def others(project, state, names, label=None, db=None, *, restoring=False):
     """Those of the names that were another label's: ``label`` is the one being renamed, None is a new one. A label may
     take back its own earlier name, and that name in another spelling if no other label has or had it in any. Where no
     history says whose a known name was, it was another's."""
@@ -281,7 +281,9 @@ def others(project, state, names, label=None, db=None):
             found.append(name)
         elif key not in mine:
             open_.append(name)
-    taken = keys([*(state.get("normal_aliases") or []), *known(project, state, db)]) if open_ else ()
+    # An excluded photo and the results that describe it are records of the very label we are restoring.
+    # Without a rename log they do not show that anybody else owned its name.
+    taken = keys([*(state.get("normal_aliases") or []), *(elsewhere if restoring else known(project, state, db))]) if open_ else ()
     return [name for name in names if name in found or name in open_ and store.label_key(name) in taken]
 
 
@@ -299,9 +301,15 @@ SOURCES = dict(folder=("폴더", "다시 가져오십시오"), file=("이름표 
 def refuse_source(project, state, names, source, db=None):
     """The same rule for names that come with the photos (``SOURCES``). There is no field for a name: the folder, or the
     name in the label file, has to be changed, to today's name of its label where the history knows it."""
-    found = others(project, state, names, db=db)
+    found = others(project, state, names, db=db, restoring=source == "restore")
     if not found:
         return
+    if source == "restore":
+        name = found[0]
+        raise ApiV2Error(409, "label_source_name_used",
+                         f"다른 이름표에서 ‘{name}’ 이름을 쓴 적이 있어 선택한 사진을 되돌리지 않고 "
+                         "‘제외한 사진’ 목록에 그대로 두었습니다.",
+                         details={"names": [dict(name=value, label=None) for value in found]})
     what, again = SOURCES[source]
     labels = [label for label in store.all_labels(state) if label not in names]  # An import has listed the new ones.
     today = {name: label for name in found if (label := present(state, name, labels)) != name}

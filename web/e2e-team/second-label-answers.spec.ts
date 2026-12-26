@@ -67,9 +67,13 @@ test('영역에서 답을 기다리면 빈 마스크도 불량 없음으로 안�
     await noDefect(second);
     await expect(dialog(second)).toContainText(QUESTION);
     await dialog(second).getByRole('button', { name: '답을 기다리기' }).click();
-    await expect.poll(async () => (await stored(page, plate)).revision).toBeGreaterThan(before.revision);
+    await expect
+      .poll(async () => (await stored(page, plate)).revision)
+      .toBeGreaterThan(before.revision);
     expect((await stored(page, plate)).reviewed).toBeFalsy();
-    await expect(second.locator('.toast', { hasText: '불량 없음으로 표시했습니다' })).toHaveCount(0);
+    await expect(second.locator('.toast', { hasText: '불량 없음으로 표시했습니다' })).toHaveCount(
+      0,
+    );
     expect(errors).toEqual([]);
   } finally {
     await context.close();

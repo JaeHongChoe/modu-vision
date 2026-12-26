@@ -8,7 +8,6 @@ import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';
 import { num } from './domain/num';
 
-
 const changeScope =
   '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진은 자동 합격이 보류되고 합격 후보는 재검으로 넘어갑니다.';
 

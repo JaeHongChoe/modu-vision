@@ -881,7 +881,7 @@ def record_stopped(project, root, recipe, writes, *, without_copy=False):
             watch.clean_spool(root, db)
 
 
-def hold_pass(result, project, recipe, state, field_config):
+def hold_pass(result, project, recipe, state, field_config, files):
     """Hold a photo that the model finds good where ``state`` allows this model no automatic pass, and say why.
 
     Every inspected photo and the single photo (``judge_single``) are asked here, so that they give one answer."""
@@ -894,6 +894,9 @@ def hold_pass(result, project, recipe, state, field_config):
         result.update(verdict="REVIEW", reason=field_evidence.REENTRY_REASON if reentry is not None else "pass_candidate_held")
     elif recipe.get("trial"):
         result.update(verdict="REVIEW", reason="trial_run")
+    elif files is not None and not files.digest:
+        from . import model_binding
+        result.update(verdict="REVIEW", reason=model_binding.UNCONFIRMED, heldModelGood=False)
     elif state.get("activeModelId") and state["activeModelId"] != model_id:
         result.update(verdict="REVIEW", reason="model_not_designated")
     else:
@@ -929,7 +932,7 @@ def judge_single(project, model_id, result, received_at, files, stamp):
     """The model's files and a stop set during this reading are checked last, as in work()."""
     from . import model_binding
     try:
-        result = _single_policy(project, model_id, result, received_at)
+        result = _single_policy(project, model_id, result, received_at, files)
     except NotKnownYet:
         result.update(verdict="REVIEW", reason="model_evidence_unavailable", heldModelGood=False)
     if not failed(result) and result.get("verdict") != "NG":
@@ -942,7 +945,7 @@ def judge_single(project, model_id, result, received_at, files, stamp):
     return result
 
 
-def _single_policy(project, model_id, result, received_at):
+def _single_policy(project, model_id, result, received_at, files):
     """Answer a photo that nobody keeps as an inspection started now would: never a pass where that one holds it, and with
     its reason. It draws no sample, records nothing and asks for no person's word on the same photo."""
     from . import drift_watch, field_evidence
@@ -960,7 +963,7 @@ def _single_policy(project, model_id, result, received_at):
         assignment = field_evidence.undrawn(project, config, state, field_evidence.model_answer(result, recipe), drift_held)
         result.update(field_evidence.route(result["verdict"], assignment) or {}, fieldAssignment=assignment)
     good = result["verdict"] == "OK"
-    hold_pass(result, project, recipe, state, config)
+    hold_pass(result, project, recipe, state, config, files)
     if good:
         result["heldModelGood"] = True  # The row of a trial leaves this out. Here the page explains the hold with it.
     if state.get("normalLabelRequired"):
@@ -1287,7 +1290,7 @@ def work(request, project, root):
                     if not recipe.get("trial"):
                         # Automatic rejection held for this model (calibration.py): the reject goes to a person.
                         calibration.hold_reject(result, db, current_state, recipe["modelId"])
-                    hold_pass(result, project, recipe, current_state, field_config)
+                    hold_pass(result, project, recipe, current_state, field_config, files)
                     if missing_label:
                         if not failed(result):
                             result.update(verdict="REVIEW", reason="normal_label_required", heldModelGood=False)

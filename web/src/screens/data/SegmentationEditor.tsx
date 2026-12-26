@@ -912,7 +912,9 @@ export function SegmentationEditor({
                     </Button>
                     <Button
                       size="sm"
-                      disabled={marksHeld || (!loading && (editBlocked || dirty || canvasState.painted))}
+                      disabled={
+                        marksHeld || (!loading && (editBlocked || dirty || canvasState.painted))
+                      }
                       aria-disabled={loading || undefined}
                       title={canvasState.painted ? M.noDefect : undefined}
                       onClick={markNoDefect}

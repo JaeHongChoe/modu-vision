@@ -378,7 +378,7 @@ def _restore_record(project, state, photo) -> list[str]:
         for cls in sorted(c for c in used if c and c not in classes):
             classes.append(cls)
             added.append(cls)
-    label_names.add(project, state, added, source="stored")
+    label_names.add(project, state, added, source="restore")
     photo["revision"] = photo.get("revision", 0) + 1
     return added
 

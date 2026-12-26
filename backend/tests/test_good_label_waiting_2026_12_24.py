@@ -115,7 +115,8 @@ def test_the_number_of_misses_confirms_the_change_and_is_recorded(missed):  # no
     waits(make_good(client, base, "NG", unsettledMisses=1), 0, 2)
     assert store.normal_label(store.read_state(project)) == "OK"
     make_good(client, base, "ng", unsettledMisses=2).raise_for_status()
-    entry = client.get(base + "/access").json()["history"][-1]
+    history = client.get(base + "/access").json()["history"]
+    entry, = [event for event in history if event["event"] == "good_label_with_missed_defects"]
     assert entry.pop("at")
     assert entry == dict(event="good_label_with_missed_defects", actor="admin", label="NG", previous="OK",
                          unsettledMisses=2, photoIds=sorted([photo["id"], other["id"]]))
@@ -217,6 +218,7 @@ def test_the_forecast_counts_the_miss_as_a_labelled_defect(missed):  # noqa: F81
 def test_the_search_does_not_plan_with_the_miss_as_its_good_validation_photo(made_good, monkeypatch):
     _, client, pid, _, project, photo = made_good
     monkeypatch.setattr(routes, "_training_profile", lambda request: "product")
+    monkeypatch.setattr(automatic_training, "from_nothing", lambda *args: None)
     monkeypatch.setattr(store, "assign_splits", lambda state: None)
     other = other_defect(client, pid, photo)
     defect = next(p["id"] for p in photos(client, pid)["items"] if p["label"] == "OK")

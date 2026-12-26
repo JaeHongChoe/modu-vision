@@ -121,10 +121,10 @@ def test_one_person_makes_no_defect_good_while_the_good_label_changes(slowed, mo
     # No moment between the new good label and its misses: both are in one commit.
     kept, write = [], photo_pages.write_metadata
 
-    def written(db, project, state):
+    def written(db, project, state, *, first=False):
         kept.append((state["normal_label"], {pid for pid, in db.execute(
             "SELECT photo FROM missed_defects WHERE model='sorter'")}))
-        return write(db, project, state)
+        return write(db, project, state, first=first)
 
     monkeypatch.setattr(photo_pages, "write_metadata", written)
     s.go.set()
@@ -186,7 +186,11 @@ def test_a_result_stored_during_the_reading_is_read_in_the_commit(slowed):
 
     assert Act(store_a_result).answered()
     s.go.set()
-    assert change.answered() and change.reply.status_code == 200, change.reply.text
+    # The set of finished models is part of the revision. A fresh choice includes the new result.
+    assert change.answered()
+    assert (change.reply.status_code, change.reply.json()["code"]) == (409, "policy_changed")
+    assert not store.normal_label(store.read_state(s.project))
+    make_good(s.client, s.base, "OK").raise_for_status()
     assert recorded(s.project) == [s.defect] and recorded(s.project, "new") == others[:1]
 
 

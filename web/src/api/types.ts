@@ -1031,7 +1031,12 @@ export interface Api {
    * revision은 사람이 본 이름표와 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
    * 번호를 모르거나(null) 그 뒤에 이름표나 설정이 바뀌었으면 서버가 거절한다.
    */
-  setNormalLabel(id: string, label: string | null, revision: string | null, unsettledMisses?: number): Promise<Project>;
+  setNormalLabel(
+    id: string,
+    label: string | null,
+    revision: string | null,
+    unsettledMisses?: number,
+  ): Promise<Project>;
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 

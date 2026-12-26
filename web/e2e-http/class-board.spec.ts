@@ -153,17 +153,24 @@ for (const viewport of SIZES)
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
 
-    test('여러 장을 옮기는 중 양품 이름이 바뀌면 이전 이름을 다시 만들지 않는다', async ({ page }) => {
+    test('여러 장을 옮기는 중 양품 이름이 바뀌면 이전 이름을 다시 만들지 않는다', async ({
+      page,
+    }) => {
       const id = await project('이름표 이동', ['양품', '긁힘'], 3);
       await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
       await page.goto(`/p/${id}/data`);
-      for (const n of [0, 1]) await page.getByRole('button', { name: title(n), exact: true }).click();
+      for (const n of [0, 1])
+        await page.getByRole('button', { name: title(n), exact: true }).click();
       const release = await holdNextMove(page);
       const sent = page.waitForRequest('**/photos/move');
       await page.getByRole('button', { name: "선택한 2장을 '양품'으로 이동", exact: true }).click();
       await sent;
       try {
-        await api(`/projects/${id}/labels?label=${encodeURIComponent('양품')}`, { name: '정상' }, 'PATCH');
+        await api(
+          `/projects/${id}/labels?label=${encodeURIComponent('양품')}`,
+          { name: '정상' },
+          'PATCH',
+        );
       } finally {
         release();
       }

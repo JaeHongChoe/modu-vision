@@ -139,8 +139,12 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *a: (set(), set(), True))
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
 
-    def build(task):
+    def build(task, *, weights=True):
         client, base, project = two(task)
+        if weights and task in ("anomaly", "segmentation"):
+            # A bound engine must have an identity, even when the network response is a stand-in.
+            name = "patchcore.onnx" if task == "anomaly" else "segmenter.onnx"
+            (Path(project["models_dir"]) / WHOLE / name).touch()
         change(project, dict(fieldAuditPercent=0, secondCheckPercent=0))
         if task == "anomaly":
             assessed = anomaly.assessment
@@ -176,6 +180,15 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
 
 
 KINDS = ("detection", "segmentation", "anomaly")
+
+
+@pytest.mark.parametrize("task", ["anomaly", "segmentation"])
+def test_even_a_network_answer_is_not_a_pass_without_a_model_identity(doors, task):
+    from backend.api.v2 import model_binding
+
+    answers, _ = doors(task, weights=False)[1]()
+    assert all(verdict == "REVIEW" for verdict, reason in answers.values()), answers
+    assert answers["single"][1] == answers["line"][1] == model_binding.UNCONFIRMED
 
 
 @pytest.mark.parametrize("task", KINDS)
