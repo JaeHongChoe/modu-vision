@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.engine.dense_backbones import BACKBONES
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
 from backend.engine.training_recipes import SOURCES
+from backend.engine.finished_model import CHECK_FAILED
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
@@ -1374,7 +1375,7 @@ def validation_metrics(project, model, root, state):
             continue
         result = inspection_region.finish(result, region)
         defect = row["label"] == "defect" if task == "anomaly" else row["defective"]
-        defect = defect or bool(state["photos"][row["photoId"]].get("recordedMiss"))
+        defect = defect or bool((state["photos"].get(row["photoId"]) or {}).get("recordedMiss"))
         missed += defect and pass_candidate(result, task, ())
         answers[not defect].append(answer_of(result, task, ()))
         flagged_good += not defect and result["verdict"] != "OK"
@@ -1713,6 +1714,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 canReevaluate=not entry.get("inputFormatBlocked") and model_manifests.can_reevaluate(project, entry),
                 searchId=entry.get("searchId") or legacy_searches.get(model),
                 validationOnly=bool(entry.get("validationOnly")),
+                learningCheckFailed=(folder / CHECK_FAILED).is_file(),
                 # None: trained before evaluations kept this record, so nobody counted.
                 recordedMissesLeftOut=(entry.get("recordedMissesLeftOut") if project["task"] in missed_evidence.SUPPORTED
                                        else 0),

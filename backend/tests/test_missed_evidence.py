@@ -739,3 +739,54 @@ def test_no_sequence_of_renames_and_reused_names_returns_a_good_label_for_a_miss
             assert missed_evidence.recorded_label(project, state, record) == (None if current == good else current)
             if good:
                 assert not missed_evidence.shows_defect(project, state, record, dict(label=good))
+
+
+def test_refresh_copies_before_writing_and_can_resume(missed, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, _, _, _, project, photo = missed
+    catalogue = store.v2_dir(project) / "catalog.sqlite"
+    with closing(sqlite3.connect(catalogue)) as db:
+        db.execute("DROP TABLE missed_scans")
+        db.execute("DROP TABLE missed_defects")
+    copies = []
+    preserve = model_manifests.preserve
+
+    def copy(project, truth):
+        with closing(sqlite3.connect(catalogue, timeout=0)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            copies.append(truth["sha256"])
+            if len(copies) == 1:
+                raise InterruptedErrorForTest()
+        return preserve(project, truth)
+
+    class InterruptedErrorForTest(Exception):
+        pass
+
+    monkeypatch.setattr(model_manifests, "preserve", copy)
+    with pytest.raises(InterruptedErrorForTest):
+        missed_evidence.refresh(project)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(missed_evidence.refresh, [project, project]))
+    assert len(copies) == 2
+    assert record_of(project, photo["id"]).last["model"] == "model"
+
+
+def test_model_list_reads_the_learning_warning_from_the_copied_model(missed):
+    from backend.engine import finished_model
+    import shutil
+
+    _, client, _, base, project, _ = missed
+    root = Path(project["models_dir"]) / "job_unchecked"
+    root.mkdir(parents=True)
+    (root / "model_meta.json").write_text(json.dumps(dict(classes=["OK", "NG"])), encoding="utf-8")
+    finished_model.require_learned(root, "classification", dict(normal_classes=["OK"]))
+    copied = shutil.copytree(root, root.with_name("job_copy"))
+    checked = shutil.copytree(root, root.with_name("job_checked"))
+    (checked / finished_model.CHECK_FAILED).unlink()
+    with store.transaction(project) as state:
+        for folder in (copied, checked):
+            store.add_job(state, folder.name, "training", last_state="done")
+    items = client.get(base + "/models").raise_for_status().json()["items"]
+    flags = {item["id"]: item["learningCheckFailed"] for item in items}
+    assert flags[copied.name] and not flags[checked.name]

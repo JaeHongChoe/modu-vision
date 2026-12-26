@@ -319,7 +319,7 @@ def _measured(project, job, outside):
             and (any(job.get(key) for key in RESULTS) or project["task"] == "detection" and bool(outside)))
 
 
-def scan(db, project, meta, jobs, raw=None):
+def scan(db, project, meta, jobs, raw=None, *, refreshing=False):
     """Append what the results in ``jobs`` show. Called inside the commit that writes them."""
     from .approval_revision import previewing
     if previewing.get():
@@ -332,6 +332,7 @@ def scan(db, project, meta, jobs, raw=None):
         return
     meta = {"photos": {}, **meta}  # The commit of a single job reads the settings without the photos.
     ready = None
+    pending, scanned = [], []
     for model_id, job in jobs.items():
         try:
             outside = _outside(project, model_id, meta)
@@ -358,9 +359,18 @@ def scan(db, project, meta, jobs, raw=None):
             if row["live"]:
                 live = True
             else:
-                _append(db, row)
+                if refreshing:
+                    pending.append(row)
+                else:
+                    _append(db, row)
                 _keep_original(project, row["truth"])
-        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(live or bool(odd))))
+        scanned.append((model_id, stamp, int(live or bool(odd))))
+    # Refresh holds the project lock across both phases. Only after the
+    # last original is safe do the rows and their stamps take a write lock.
+    for row in pending:
+        _append(db, row)
+    if scanned:
+        db.executemany("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", scanned)
 
 
 def refresh(project):
@@ -379,7 +389,8 @@ def refresh(project):
                 jobs[jid] = json.loads(raw[jid])
             except ODD:
                 name_it(project, f"the record of job {jid}")
-        scan(db, project, meta, jobs, raw)
+        db.commit()  # Finish any catalogue repairs before copying files.
+        scan(db, project, meta, jobs, raw, refreshing=True)
 
 
 def refresh_at_start(project):

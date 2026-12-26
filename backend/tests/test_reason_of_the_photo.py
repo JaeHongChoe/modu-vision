@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2 import decision_records, decision_reasons, store
-from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
+from backend.tests.test_api_v2 import save_good_label, png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import (
     decide, goodbad, held_pass, model_pass, stand_in, terminal, upload)
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
@@ -30,7 +30,7 @@ def inspected(server, monkeypatch, tmp_path):  # noqa: F811
     base = f"/api/v2/projects/{pid}"
     for name in ("good", "defect", "dent"):
         api.post(base + "/labels", json={"name": name}).raise_for_status()
-    api.patch(base, json={"normalLabel": "good"}).raise_for_status()
+    save_good_label(api, base, "good").raise_for_status()
     root = tmp_path / "model"
     root.mkdir()
     fake = FakeClassifier(root, {10: ("good", 1.), 20: ("good", .9999), 40: ("defect", .55)}, cutoff=None)

@@ -8,6 +8,7 @@ import unicodedata
 
 import pytest
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import store
 from backend.tests.test_a_good_role_without_its_label_ends_2026_12_26 import HELD
 from backend.tests.test_api_v2 import move_photos, photos
@@ -49,7 +50,7 @@ def test_the_rename_of_a_label_that_looks_like_the_good_one_ends_the_role(site, 
 def test_a_person_names_the_good_label_again(site, monkeypatch):  # noqa: F811
     place = recorded_in_other_letters(site)
     place.rename(APART, GOOD)
-    place.api.patch(place.base, json=dict(normalLabel=GOOD)).raise_for_status()
+    save_good_label(place.api, place.base, GOOD).raise_for_status()
     place.move(COMPOSED)
     place.train()
     assert said(place, monkeypatch, GOOD, COMPOSED) == {GOOD: dict.fromkeys(DOORS, "OK"), COMPOSED: dict.fromkeys(DOORS, "NG")}

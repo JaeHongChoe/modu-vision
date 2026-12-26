@@ -239,8 +239,23 @@ def normal_names(state: dict) -> Optional[List[str]]:
     return None if explicit_roles(state) else []
 
 
+CRITERION_EVENTS = "criterionEvents"
+
+
+def criterion_event(state: dict, kind: str, actor: str) -> None:
+    """Record when a part of the criterion in use was changed (evaluation_sheets.py counts only later evidence).
+
+    A change back is one more event. Without an operating model nothing is judged by the setting yet, and its
+    designation is an event of its own."""
+    from datetime import datetime, timezone
+    if state.get("activeModelId"):
+        state[CRITERION_EVENTS] = [*state.get(CRITERION_EVENTS, []), dict(
+            kind=kind, at=datetime.now(timezone.utc).isoformat(), actor=actor)][-200:]
+
+
 def invalidate_normal_role(state: dict, actor: str) -> None:
     """A return to an old role must not revive its approval or a pending automatic pass."""
+    criterion_event(state, "normal_label", actor)
     state["normalRevision"] = state.get("normalRevision", 0) + 1
     invalidate_pass_exceptions(state, actor, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다.",
                                changed_rule=bool(state.get("normal_label") or state["normalRevision"] > 1))
@@ -271,6 +286,7 @@ def leaves_good_role_behind(state: dict, label: str) -> bool:
 def ask_for_good_label(state: dict, reason: str, *, actor="server", origin=None) -> None:
     """The good role ends without another one, and nothing passes until a person names the good label."""
     from datetime import datetime, timezone
+    criterion_event(state, "normal_label", actor)
     state.update(explicit_roles=True, normal_label=None, normal_aliases=[], normalLabelRequired=True,
                  normalRevision=state.get("normalRevision", 0) + 1)
     invalidate_pass_exceptions(state, actor, "양품 이름표를 확인할 수 없어 자동 합격 예외를 해제했습니다.", origin=origin)
@@ -354,6 +370,7 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
     label_taken(state, new)
     if was_normal:
+        criterion_event(state, "normal_label", "server")
         aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
         state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
     apply(project, state, selected, new, keep_old_labels=False)

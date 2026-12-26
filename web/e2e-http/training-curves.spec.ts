@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { ModelList } from '../src/api/training';
 import type { ModelTimingStatus, TrainingCurves } from '../src/api/trainingInsight';
 import { colourImage, writeFolder } from './images';
-import { confirmScratchStart, resultWhileMoving } from './site-helpers';
+import { answerNormal, confirmScratchStart, resultWhileMoving } from './site-helpers';
 
 /**
  * 진짜 백엔드의 학습 곡선과 한 장 처리 시간 (경쟁 제품 비교 b6·a5).
@@ -65,6 +65,7 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await page.getByRole('button', { name: '폴더 선택' }).click();
   await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량'], false, 410, colourImage));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  await answerNormal(page, '정상');
   await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   expect(await api(`/projects/${projectId}`)).toMatchObject({ normalLabel: '정상' });

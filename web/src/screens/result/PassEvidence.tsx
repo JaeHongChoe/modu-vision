@@ -9,6 +9,7 @@ import { TypedConfirmDialog } from '../../components/Dialogs';
 import { ProgressBar } from '../../components/ProgressBar';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { RoutingForecastBlock } from './RoutingForecast';
+import { PassProgressDetails, PassProgressLine } from './PassProgress';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import {
@@ -218,6 +219,9 @@ export function PassEvidencePanel({
           </span>
         </div>
       )}
+
+      <PassProgressLine forecast={forecast.data} />
+      {open && <PassProgressDetails forecast={forecast.data} />}
 
       {canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock

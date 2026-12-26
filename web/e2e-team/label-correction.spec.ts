@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { png } from '../e2e-http/images';
 import { detectionImage } from '../e2e-http/site-helpers';
 import { importPhotos, login, secondPerson, send, shot, train } from './two-people';
 
@@ -25,7 +26,29 @@ const samples = (bad: number, doubt: number, good: number) =>
     ...detectionImage(i, i < bad),
     name: `plate-${String(i).padStart(2, '0')}.png`,
     marked: i < bad + doubt,
+    cls: '긁힘',
   }));
+
+// 분할은 표시 종류별로 사진을 나눈다. 보이는 찍힘 12장과 보이지 않는 긁힘 4장 중
+// 각각 3장과 1장이 시험 몫에 들어간다. 배경이 같은 양품과 섞여도 사진마다 픽셀은 다르다.
+const maskSamples = () =>
+  Array.from({ length: 28 }, (_, i) => {
+    const visible = i < 12;
+    const side = visible ? 36 : 5;
+    const rect = { x: 12 + ((i * 13) % 32), y: 14 + ((i * 11) % 32), w: side, h: side };
+    const buffer = png(96, (x, y) => {
+      if (visible && x >= rect.x && x < rect.x + side && y >= rect.y && y < rect.y + side)
+        return [240, 40, 20];
+      return [20 + ((x * 7 + y * 11 + i) % 29), 25, 25];
+    });
+    return {
+      name: `plate-${i}.png`,
+      buffer,
+      rect,
+      marked: i < 16,
+      cls: visible ? '찍힘' : '긁힘',
+    };
+  });
 
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y);
@@ -61,7 +84,11 @@ for (const task of ['detection', 'segmentation'] as const)
       expect((await send(page, project + '/labels', 'POST', { name: '긁힘' })).status).toBeLessThan(
         300,
       );
-      const plates = samples(8, 16, 8);
+      if (task === 'segmentation')
+        expect((await send(page, project + '/labels', 'POST', { name: '찍힘' })).status).toBeLessThan(
+          300,
+        );
+      const plates = task === 'segmentation' ? maskSamples() : samples(8, 16, 8);
       await importPhotos(
         page,
         id,
@@ -90,7 +117,7 @@ for (const task of ['detection', 'segmentation'] as const)
                   ? [
                       {
                         kind: 'rectangle',
-                        cls: '긁힘',
+                        cls: plate.cls,
                         points: [
                           [x, y],
                           [x + w, y + h],
@@ -107,7 +134,12 @@ for (const task of ['detection', 'segmentation'] as const)
       });
       expect(given.status).toBe(200);
       const model = await train(page, id, {
-        advanced: { epochs: 2, splitRatios: [0.5, 0.25, 0.25] },
+        advanced: {
+          splitRatios: [0.5, 0.25, 0.25],
+          ...(task === 'segmentation'
+            ? { epochs: 20, inputSize: 256, batchSize: 4, augmentation: 'none', seed: 42 }
+            : { epochs: 2 }),
+        },
       });
       const evaluations = `${project}/models/${model}/evaluations`;
       const reevaluate = async () => {

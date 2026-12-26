@@ -25,7 +25,13 @@ import type {
 import { expect, test, type Page } from '@playwright/test';
 import { partImage, png, writeFolder } from './images';
 import { chooseTask, openMoreTasks } from '../e2e/home';
-import { call, confirmScratchStart, pickStrength, resultWhileMoving } from './site-helpers';
+import {
+  answerNormal,
+  call,
+  confirmScratchStart,
+  pickStrength,
+  resultWhileMoving,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드(/api/v2)와 HTTP 어댑터로 걷는 네 화면.
@@ -140,7 +146,9 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   );
   await expect(bin(page, '정상').getByText('8장', { exact: true })).toBeVisible();
   await expect(bin(page, '불량').getByText('8장', { exact: true })).toBeVisible();
-  await expect(page.getByText('사진 16장 · 이름표 2개로 학습할 수 있습니다.')).toBeVisible();
+  // 폴더 이름 '정상'은 제안일 뿐이다. 사람이 확인해야 저장하고 학습으로 넘어간다.
+  await answerNormal(page, '정상');
+  await expect(page.getByText(/^양품은 ‘정상’, 불량은 ‘불량’입니다\./)).toBeVisible();
   // 서버가 준 썸네일이 프록시를 거쳐 실제로 그려진다
   await expect
     .poll(() =>
@@ -239,17 +247,26 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   }
 
   // 같은 조건으로 끝난 학습이 생겼으므로, 다시 학습할 때는 서버의 실측으로 예상 시간을 보인다
+  // 자동 학습의 예상 시간이 도착하면 위쪽 요약이 한 줄 늘어 아래의 단추가 밀린다. 도착한 뒤에 누른다.
+  const whole = chosen
+    ? page.waitForResponse((r) => r.url().includes('/training/estimate?automaticRuns='))
+    : undefined;
   await page.goto(`/p/${projectId}/train`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습된 모델이 있습니다');
   if (chosen) {
+    await whole;
     await page.getByText('학습 방식').click();
     await expect(page.getByRole('radio', { name: '보통' })).toBeChecked();
-    await expect(page.locator('.recap')).not.toContainText('예상 시간');
-    await pickStrength(page, '빠르게');
+    // 한 후보만 돌린 '빠르게'의 기록을 후보 둘을 비교하는 '보통'의 시간으로 쓰지 않는다.
+    // (앞선 시험이 같은 조건의 후보 둘을 모두 기록했으면 '후보 2개 전체'는 보일 수 있다.)
+    await expect(page.locator('.recap')).not.toContainText('예상 시간 (');
+    await expect(async () => {
+      await page.getByRole('radio', { name: '빠르게' }).check({ force: true, timeout: 5_000 });
+    }).toPass({ timeout: 30_000 });
   }
   await expect(page.locator('.recap')).toContainText(chosen ? '예상 시간 (빠르게)' : '예상 시간');
   await expect(page.locator('.recap')).toContainText(
-    '같은 조건(사진 수·속도·장치)으로 끝난 학습 1번',
+    '같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번',
   );
   await shot(page, '3-train-estimate');
   await page.goto(`/p/${projectId}/result`);
@@ -283,6 +300,7 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
   await expect(bin(page, '불량').getByText('8장', { exact: true })).toBeVisible({
     timeout: 60_000,
   });
+  await answerNormal(page, '정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 
   // 꼼꼼하게는 최대 네 후보를 비교한다. 실제 후보가 학습 중일 때 탐색을 멈춘다.
@@ -368,10 +386,12 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
 });
 
 /** 폴더를 올려 가장 빠르게 학습하고 결과 화면까지 간다. */
-async function trainFast(page: Page, folder: string) {
+async function trainFast(page: Page, folder: string, normal?: string) {
   test.setTimeout(4 * SCRATCH_MS + 300_000);
   await pickFolder(page, folder);
   await expect(page.getByText(/사진 \d+장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  // 양품/불량 분류는 학습 전에 한 번 묻는다 (빈 값은 종류만 분류)
+  if (normal !== undefined) await answerNormal(page, normal);
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
@@ -458,7 +478,7 @@ test('좋음/나쁨 폴더 이름: 학습·판정이 되고, 판정은 합격/�
   page.on('pageerror', (e) => errors.push(e.message));
   const projectId = await startProject(page, 'e2e 좋음나쁨 폴더');
   await expect(page.locator('.eyebrow').first()).toHaveText('양품/불량 분류');
-  await trainFast(page, writeFolder(join(work, 'goodbad'), 8, ['좋음', '나쁨']));
+  await trainFast(page, writeFolder(join(work, 'goodbad'), 8, ['좋음', '나쁨']), '');
   expect((await api<{ variant: string }>(`/projects/${projectId}`)).variant).toBe('goodbad');
   await judgeWithoutVerdict(page, projectId, ['좋음', '나쁨']);
   await shot(page, '4-result-goodbad-names');
@@ -581,13 +601,22 @@ test('양품 이름표를 저장하는 동안 학습으로 넘어가지 않고 �
   });
   const saving = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith(path));
   const next = page.getByRole('button', { name: '다음: 학습' });
+  const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
   try {
     await pickFolder(page, writeFolder(join(work, 'normal-conflict'), 6));
+    await question.getByRole('button', { name: '정상 · 6장' }).click();
     const first = await saving;
     expect(first.postDataJSON()).toMatchObject({ normalLabel: '정상' });
     await expect(next).toBeDisabled();
     await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toBeVisible();
-    const other = await request.patch(path, { data: { normalLabel: '불량' } });
+    // 다른 창은 자기가 읽은 설정 번호로 저장한다. 번호가 없는 저장은 서버가 거절한다.
+    const blind = await request.patch(path, { data: { normalLabel: '불량' } });
+    expect(blind.status()).toBe(409);
+    const seen = (await request.get(path)).headers()['etag']!;
+    const other = await request.patch(path, {
+      data: { normalLabel: '불량' },
+      headers: { 'If-Match': seen },
+    });
     expect(other.ok()).toBe(true);
   } finally {
     release();
@@ -603,7 +632,7 @@ test('양품 이름표를 저장하는 동안 학습으로 넘어가지 않고 �
   expect(await api('/projects/' + project)).toMatchObject({ normalLabel: '불량' });
 });
 
-test('양품 이름표: 이름으로 알아보면 지정해 두고, 바꾸거나 지울 수 있으며 서버에 저장된다', async ({
+test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, 바꾸거나 지울 수 있다', async ({
   page,
 }) => {
   const projectId = await startProject(page, 'e2e 양품 이름표');
@@ -628,8 +657,12 @@ test('양품 이름표: 이름으로 알아보면 지정해 두고, 바꾸거나
   const normalOf = async () =>
     (await api<{ normalLabel: string | null }>(`/projects/${projectId}`)).normalLabel;
 
-  // 폴더 이름 '정상'을 알아보고 사용자가 묻기 전에 지정한다
+  // 폴더 이름 '정상'을 제안하지만 확인하기 전에는 저장하지 않는다
   const select = page.getByLabel('양품 이름표', { exact: true });
+  await expect(page.getByText(/이름으로 보아 ‘정상’을 제안합니다/)).toBeVisible();
+  await expect(select).toHaveValue('');
+  expect(await normalOf()).toBeNull();
+  await answerNormal(page, '정상');
   await expect(select).toHaveValue('정상');
   await expect.poll(normalOf).toBe('정상');
   await expect(
@@ -970,6 +1003,7 @@ test('엔진이 설정되지 않은 서버의 503은 관리자에게 문의하�
   await startProject(page, 'e2e 엔진 없음');
   await pickFolder(page, writeFolder(join(work, 'noengine'), 6));
   await expect(page.getByText(/사진 12장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  await answerNormal(page, '정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.route('**/api/v2/projects/*/training', (route) =>
     route.fulfill({
@@ -1400,7 +1434,7 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   // 실행하지 못했거나 답이 늦으면 패키지가 없다고 단정하지 않고 실패로 알린다
   if (asked.error) throw asked.error;
   test.skip(asked.status !== 0, 'the interpreter in MODU_ANOMALY_PYTHON has no anomalib');
-  test.setTimeout(360_000);
+  test.setTimeout(1_500_000); // 학습 두 번, 바쁜 서버에서 진행 중일 때만 170초의 4배까지
   const leaks = watchForToken(page);
   await page.goto('/');
   await openMoreTasks(page);
@@ -1463,7 +1497,7 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   await shot(page, 'anomaly-train');
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 170_000 });
+  await resultWhileMoving(page, 170_000);
   // 현장 근거 계약: 양품만으로 시작한 모델은 기본(검증될 때까지 보류)으로 보류이고, 검증된 것처럼 보이지 않는다
   const passBox = page.getByRole('region', { name: '자동 합격' });
   await expect(passBox.getByText('보류', { exact: true })).toBeVisible();
@@ -1497,7 +1531,7 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   await uploadRole('defect', 4);
   await next.click();
   await page.getByRole('button', { name: '다시 학습', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 170_000 });
+  await resultWhileMoving(page, 170_000);
   const calibrated = await results();
   expect(calibrated.calibration.defects).toBe(2);
   expect(calibrated.independent.defects).toBe(2);

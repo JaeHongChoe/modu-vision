@@ -998,28 +998,36 @@ def test_an_inspection_writes_no_verdict_after_the_service_has_stopped(tmp_path,
     monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "state"))
     app = create_app(project_dir=str(tmp_path / "projects"))
 
+    entered, resume = threading.Event(), threading.Event()
+    calls = []
+
     def slow(name):
-        time.sleep(.25)
+        calls.append(name)
+        if len(calls) == 3:
+            entered.set()
+            assert resume.wait(30)
         return model_pass(name)
 
-    stand_in(monkeypatch, slow)
-    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
-        _, base, project = goodbad(app, api, "멈춘 뒤의 검사")
-        assert allow_exception(api, base).status_code == 200
-        run = upload(api, base, [f"p{i}.png" for i in range(12)])
-        time.sleep(1.5)  # a few photos are scored; the service then stops in the middle of the inspection
-    path = inspection.home(project) / run_id(run) / "run.sqlite"
-
     def scored():
-        with closing_connection(path) as db:
+        with closing_connection(root / "run.sqlite") as db:
             return db.execute("select count(*) from photos where result is not null").fetchone()[0]
 
-    at_stop = scored()
+    stand_in(monkeypatch, slow)
+    root = None
     try:
-        time.sleep(1.5)
-        assert scored() == at_stop, (at_stop, scored())
+        with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
+            _, base, project = goodbad(app, api, "멈춘 뒤의 검사")
+            assert allow_exception(api, base).status_code == 200
+            run = upload(api, base, [f"p{i}.png" for i in range(12)])
+            root = inspection.home(project) / run_id(run)
+            assert entered.wait(30), "the third photo never reached the model"
+        at_stop = scored()
+        assert at_stop == 2
     finally:
-        until(lambda: not inspection._workers, 30)  # leave no worker behind for the tests that follow
+        resume.set()
+        if root:
+            until(lambda: root not in inspection._workers, 30)
+    assert scored() == at_stop, (at_stop, scored())
 
 
 @contextmanager

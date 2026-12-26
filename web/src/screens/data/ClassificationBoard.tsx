@@ -66,6 +66,7 @@ import { Tag } from '../../components/Tag';
 import { usePageToast, useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import {
+  asksNormalLabel,
   classificationReadiness,
   classificationWarnings,
   synthesisEntry,
@@ -95,6 +96,7 @@ import { organize as O } from '../../messages.organize';
 import { photoWork as W } from '../../messages.photowork';
 import { BIN_PAGE } from '../../domain/selection';
 import type { useNormalLabel } from './useNormalLabel';
+import { NormalQuestion } from './NormalQuestion';
 import { useOrganizeContext } from './useOrganize';
 
 // 이름표가 많아도 자주 쓰는 정리 단추는 한 줄에서 바로 누를 수 있어야 한다.
@@ -246,7 +248,9 @@ export function ClassificationBoard({
   const navigate = useNavigate();
   const toast = usePageToast();
   const qc = useQueryClient();
-  const { setNormal, saveNormal } = normal;
+  const { setNormal, saveNormal, revision, declined } = normal;
+  /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
+  const [answeredNormal, setAnsweredNormal] = useState(false);
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -338,7 +342,8 @@ export function ClassificationBoard({
     legacy != null ||
     (operate &&
       (project.task === 'goodbad' ||
-        (project.task === 'kinds' && (requestedRole || !!project.normalLabel))));
+        (project.task === 'kinds' &&
+          (requestedRole || !!project.normalLabelRequired || !!project.normalLabel))));
   useEffect(() => {
     if (!requestedRole || !showNormal) return;
     normalControl.current?.scrollIntoView({ block: 'nearest' });
@@ -376,7 +381,7 @@ export function ClassificationBoard({
     if (requested && request?.linked && zoom?.id === requested)
       void navigate(location, { replace: true, state: null });
   }, [requested, request?.linked, zoom?.id, navigate, location]);
-  const [pendingRole, setPendingRole] = useState<string | undefined>();
+  const [pendingRole, setPendingRole] = useState<{ value: string; seen: string | null }>();
   const trained = Boolean(project.activeModelId || project.latestModelId);
   const dragIds = useRef<string[] | null>(null);
   const labelInput = useRef<HTMLInputElement>(null);
@@ -981,12 +986,42 @@ export function ClassificationBoard({
       </div>
     ));
 
+  const labelNames = full.labels.map((l) => l.name);
+  const asksNormal =
+    operate &&
+    !fixedRoles &&
+    !training.active &&
+    readiness.ready &&
+    asksNormalLabel(project, labelNames, { declined });
+  const askHere = asksNormal && manage;
+  const refused = setNormal.isError
+    ? !(setNormal.error instanceof ApiError)
+      ? M.normalFailed
+      : setNormal.error.code !== 'policy_changed'
+        ? setNormal.error.message
+        : askHere
+          ? M.normalAskChanged
+          : M.normalConflict
+    : null;
   const readinessNote = (
     <span className="why">
       {work?.progress ? (
         <b>{work.progress}</b>
       ) : setNormal.isPending ? (
         <span role="status">{M.normalSaving}</span>
+      ) : asksNormal ? (
+        manage ? (
+          <b>{M.normalAsk}</b>
+        ) : (
+          M.normalAskManager
+        )
+      ) : answeredNormal && readiness.ready && project.normalLabel && !training.readyNote ? (
+        <span role="status">
+          {M.normalAsked(
+            project.normalLabel,
+            labelNames.filter((name) => name !== project.normalLabel),
+          )}
+        </span>
       ) : (readiness.ready || trySynthesis) && training.readyNote ? (
         training.readyNote
       ) : experiment ? (
@@ -1324,7 +1359,8 @@ export function ClassificationBoard({
                 disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
                 onChange={(e) => {
                   const value = e.currentTarget.value;
-                  if (legacy || trained || project.task === 'kinds') setPendingRole(value);
+                  if (legacy || trained || project.task === 'kinds')
+                    setPendingRole({ value, seen: revision });
                   else saveNormal(value);
                 }}
               >
@@ -1347,17 +1383,17 @@ export function ClassificationBoard({
                       : M.normalUnset}
               </p>
               {legacy && operate && manage && (
-                <Button size="sm" disabled={setNormal.isPending} onClick={() => setPendingRole('')}>
+                <Button
+                  size="sm"
+                  disabled={setNormal.isPending}
+                  onClick={() => setPendingRole({ value: '', seen: revision })}
+                >
                   {M.normalLegacyStop}
                 </Button>
               )}
-              {setNormal.isError && (
+              {refused && !askHere && (
                 <p className="small" role="alert">
-                  {setNormal.error instanceof ApiError
-                    ? setNormal.error.code === 'policy_changed'
-                      ? M.normalConflict
-                      : setNormal.error.message
-                    : M.normalFailed}
+                  {refused}
                 </p>
               )}
             </div>
@@ -1533,17 +1569,32 @@ export function ClassificationBoard({
           </div>
         )}
         <div className="footbar sticky">
-          {selected.size === 0 && readinessNote}
-          <NextTrainingButton
-            variant={training.operate ? 'primary' : 'default'}
-            title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
-            disabled={!operate || (!readiness.ready && !trySynthesis) || busy}
-            onClick={() =>
-              navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
-            }
-          >
-            {training.label}
-          </NextTrainingButton>
+          {askHere && selected.size === 0 && !setNormal.isPending ? (
+            <NormalQuestion
+              key={revision}
+              labels={full.labels}
+              disabled={busy}
+              error={refused}
+              onAnswer={(name) => {
+                setAnsweredNormal(true);
+                saveNormal(name);
+              }}
+            />
+          ) : (
+            <>
+              {selected.size === 0 && readinessNote}
+              <NextTrainingButton
+                variant={training.operate && !training.settings ? 'primary' : 'default'}
+                title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
+                disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
+                onClick={() =>
+                  navigate(`/p/${projectId}/train${training.settings ? '/advanced/settings' : ''}`)
+                }
+              >
+                {training.label}
+              </NextTrainingButton>
+            </>
+          )}
         </div>
       </div>
 
@@ -1590,11 +1641,11 @@ export function ClassificationBoard({
           if (!open) setPendingRole(undefined);
         }}
         title={M.normalConfirm}
-        body={M.normalChange(project.normalLabel, pendingRole || null, legacy != null)}
+        body={M.normalChange(project.normalLabel, pendingRole?.value || null, legacy != null)}
         keepLabel={common.cancel}
         confirmLabel={M.normalSave}
         onConfirm={() => {
-          if (pendingRole !== undefined) saveNormal(pendingRole);
+          if (pendingRole) saveNormal(pendingRole.value, pendingRole.seen);
         }}
       />
       <ConfirmDialog

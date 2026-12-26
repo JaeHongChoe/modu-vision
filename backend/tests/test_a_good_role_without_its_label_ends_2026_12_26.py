@@ -7,6 +7,7 @@ good label which is in no list does the same at once (R387). Site as in
 ``test_earlier_good_name_by_a_photo_2026_12_26``."""
 import pytest
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import designation, store
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import move_photos, photos
@@ -46,7 +47,7 @@ def test_the_role_that_a_deletion_left_behind_ends_at_a_start(site, monkeypatch)
     before = asked(place.state())
     place.restart()   # only once
     assert asked(place.state()) == before
-    place.api.patch(place.base, json=dict(normalLabel=OLD)).raise_for_status()
+    save_good_label(place.api, place.base, OLD).raise_for_status()
     assert "normalLabelRequired" not in place.state()
 
 
@@ -152,3 +153,19 @@ def test_without_a_training_the_photo_folder_ends_no_role(site):  # noqa: F811
     place = site(OLD, listed=False)
     read_again(place)
     assert place.state()["normal_label"] == OLD and "normalLabelRequired" not in place.state()
+
+
+def test_an_answer_from_before_a_folder_reread_cannot_replace_the_missing_good_label(site):  # noqa: F811
+    place = site(OLD, listed=False)
+    place.train()
+    before = place.state()
+    counts = place.api.get(place.base + "/photos/counts").raise_for_status()
+    shown = counts.headers["x-mv-settings-revision"]
+    read_again(place)
+    ended = place.state()
+    assert ended["normalLabelRequired"] and ended["labelRevision"] > before.get("labelRevision", 0)
+    refused = place.api.patch(place.base, headers={"If-Match": shown}, json={"normalLabel": SCRATCH})
+    assert (refused.status_code, refused.json()["code"]) == (409, "policy_changed")
+    assert place.state() == ended
+    save_good_label(place.api, place.base, SCRATCH).raise_for_status()
+    assert store.normal_label(place.state()) == SCRATCH

@@ -32,6 +32,7 @@ from PIL import Image, ImageDraw
 import onnx  # a requirement of the server: without it these tests must fail, not be skipped
 from onnx import TensorProto, helper, numpy_helper
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import anomaly, decision_records as ledger, drift, drift_watch as watch  # noqa: E402
 from backend.api.v2 import drift_reference as reference, field_evidence as field, inspection, line_keys, routes, store  # noqa: E402
 from backend.tests.test_api_v2 import create, server  # noqa: E402,F401  (fixture)
@@ -112,7 +113,7 @@ def operating(app, api, monkeypatch):
     base = f"/api/v2/projects/{pid}"
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     project = project_of(app, pid)
     root = Path(project["models_dir"]) / MODEL
     red_mark_classifier(root)

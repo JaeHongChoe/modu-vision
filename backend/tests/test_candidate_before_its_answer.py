@@ -10,7 +10,7 @@ import pytest
 from backend.api.v2 import line_inference, photo_pages, routes, search_jobs, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.learnable_photos import coloured, imported_learnable
-from backend.tests.test_api_v2 import create, server, wait  # noqa: F401
+from backend.tests.test_api_v2 import save_good_label, create, server, wait  # noqa: F401
 from backend.tests.test_automatic_training_restart import _child, _ledger, _project, _search
 from backend.tests.test_getitune_journey import live_daemon
 
@@ -169,7 +169,7 @@ def test_in_the_window_no_door_takes_the_candidate_and_the_operating_model_stays
         pid = create(api)
         base = f"/api/v2/projects/{pid}"
         imported_learnable(api, pid, per_label=24)
-        api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+        save_good_label(api, base, "OK").raise_for_status()
         same = dict(model=api.get(base + "/training/catalogue").json()["default"])
         operating = api.post(base + "/training", json={"advanced": same}).json()["id"]
         assert wait(api, pid, operating, timeout=900, while_moving=True)["state"] == "done"
@@ -230,7 +230,7 @@ def test_a_stop_in_the_window_settles_the_candidate(tmp_path):
         pid = create(api)
         base = f"/api/v2/projects/{pid}"
         imported_learnable(api, pid, per_label=24)
-        api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+        save_good_label(api, base, "OK").raise_for_status()
         same = dict(model=api.get(base + "/training/catalogue").json()["default"])
         search = api.post(base + "/training/search", json=dict(maxRuns=2, candidates=[same, same])).json()["id"]
         first = _until(folder / "waiting")

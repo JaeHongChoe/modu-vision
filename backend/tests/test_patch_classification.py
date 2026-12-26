@@ -8,7 +8,7 @@ import pytest
 
 from backend.engine.patch_inspection import candidates, inspect, label_tile
 from backend.tests.learnable_photos import learnable_drop
-from backend.tests.test_api_v2 import create, imported, wait, folder_drop
+from backend.tests.test_api_v2 import save_good_label, create, imported, wait, folder_drop
 from backend.tests.test_getitune_journey import live_daemon
 
 
@@ -70,7 +70,7 @@ def test_patch_journey(tmp_path):
         pid = create(api)
         base = f"/api/v2/projects/{pid}"
         imported(api, pid, per_label=10)
-        api.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+        save_good_label(api, base, "OK").raise_for_status()
         options = dict(
             model="patch_resnet18",
             patchSize=128,

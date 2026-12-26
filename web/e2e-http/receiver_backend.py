@@ -26,8 +26,13 @@ class Receiver(BaseHTTPRequestHandler):
 def plan_every_candidate():
     """Automatic training plans no candidate that would start from nothing beside one that has its file, and this
     server has no file of the EfficientNet model. A case that needs several candidates names its project so."""
-    from backend.api.v2 import automatic_training
+    from backend.api.v2 import automatic_training, routes
 
+    # These two projects only query the time of a two-model comparison. The fixture records that plan even
+    # on a server without either file. Other projects, including the training journeys, keep their actual default.
+    facts = routes._scratch_facts
+    routes._scratch_facts = lambda request, project, *args, **kwargs: (
+        None if project["name"].endswith("(후보 시간)") else facts(request, project, *args, **kwargs))
     ask = automatic_training.from_nothing
     automatic_training.from_nothing = lambda request, project, state, plan=None: (
         not (plan and project["name"].endswith("(여러 후보)")) and ask(request, project, state, plan))

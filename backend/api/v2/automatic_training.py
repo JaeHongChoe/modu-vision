@@ -68,6 +68,18 @@ def kept(task, plans):
     return [promise(plan) for plan in plans]
 
 
+def plan(request, project, budget):
+    """The candidates both submitted and timed. No comparison possible still means one ordinary training."""
+    choices = candidates(request, project, budget)
+    reason = single_reason(request, project, store.read_state(project)) if len(choices) == 1 else None
+    return choices or [options.Advanced()], reason
+
+
+def run_settings(budget, count, index, candidate):
+    """The first automatic candidate is the one-button recipe, without any advanced options."""
+    return ("precise" if budget == 4 else "fast", candidate if index else None, count > 1)
+
+
 def candidates(request, project, budget):
     from . import routes
 

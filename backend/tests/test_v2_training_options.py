@@ -529,6 +529,8 @@ def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch,
         project["task"] = "segmentation"
         rows = [dict(photoId=pid, defective=False, split="val", score=0, perClass={}, falseRegions=[])
                 for pid in photos]
+        # A stored validation row outlives a removed project photo. Its own answer still counts.
+        rows.append(dict(rows[0], photoId="removed"))
         (root / "validation-only.json").write_text(json.dumps(rows), encoding="utf-8")
     else:
         answer = dict(prediction="정상", confidence=1.0, verdict="OK")
@@ -545,5 +547,6 @@ def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch,
             monkeypatch.setattr(routes, "_predict", lambda *args, **kwargs: answer)
 
     score, = opts._score(None, project, ["m"], "val", state, ranking_candidates=True)["models"]
-    assert (score["defects"], score["goods"], score["missed"], score["rejectedGoods"]) == (1, 1, 1, 0)
+    goods = 2 if source == "validation_rows" else 1
+    assert (score["defects"], score["goods"], score["missed"], score["rejectedGoods"]) == (1, goods, 1, 0)
     assert search_jobs.learned_nothing(score)

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from backend.tests.test_api_v2 import create, server  # noqa: F401
+from backend.tests.test_api_v2 import save_good_label, create, server  # noqa: F401
 
 REFUSED = ("이 서버가 고르는 후보는 모두 사전 학습 파일 없이 처음부터 시작하므로 후보 시험을 시작하지 않습니다. "
            "후보를 비교하려면 관리자가 먼저 ‘분류 경량형’ 모델의 사전 학습 파일을 설치해야 합니다. ")
@@ -38,7 +38,7 @@ def ready(server, monkeypatch):  # noqa: F811
             photo_pages.insert_photos(db, {f"p_{i:032x}": dict(
                 name=f"{i}.png", label=("양품", "불량")[i % 2], file=f"{i}.png", split=split and split(i), width=64, height=64,
                 sha256=f"{i:064x}", added_at=time.time() + i) for i in range(photos)})
-        assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "양품"}).status_code == 200
+        assert save_good_label(api, f"/api/v2/projects/{pid}", "양품").status_code == 200
         return api, project, f"/api/v2/projects/{pid}/training"
 
     return make

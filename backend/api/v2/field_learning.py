@@ -698,11 +698,8 @@ def decided_line_photos(project_id: str, request: Request, after: str = "",
     from .line_inference import unreadable_photos
     project = routes._project(request)
     directory = store.v2_dir(project)
-    order = "coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at)"
-    # A row that is no record keeps the others from nobody (as in ``GET /decisions``).
-    filters = [f"not {record_recovery.UNREADABLE}", "json_extract(body,'$.source')='api'", "json_extract(body,'$.humanVerdict') in ('OK','NG')",
-               "json_extract(body,'$.verdict') in ('합격','불합격')", "json_extract(body,'$.decisionSourceRun') is null",
-               "json_extract(body,'$.carriedDecision') is null",
+    order = decision_records.LINE_PAGE_ORDER
+    filters = [decision_records.LINE_PAGE_CANDIDATE, f"not {record_recovery.UNREADABLE}",
                # A good that its own record does not support is not decided: it is in the list of what to confirm.
                f"not {history_entries.UNSUPPORTED_GOOD}"]
     args = []

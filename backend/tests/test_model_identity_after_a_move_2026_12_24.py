@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import team_restore
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import model_binding, store
 from backend.engine import model_files
@@ -203,7 +204,7 @@ def _photos(api, pid, task):
     base = f"/api/v2/projects/{pid}"
     if task == "classification":
         imported_learnable(api, pid, per_label=12)
-        api.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+        save_good_label(api, base, "OK").raise_for_status()
         return png()
     if task == "anomaly":
         return upload(api, pid, 6)[0][1][1]

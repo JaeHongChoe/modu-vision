@@ -60,6 +60,7 @@ import { watchHistory } from '../../messages.inspect';
 import { reviewFlow, runStart as RS } from '../../messages.review';
 import {
   decisionStatus,
+  heldPassCount,
   isPending,
   reviewReason,
   runReviewLead,
@@ -860,6 +861,9 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
         {!!run.othersRejectCount && (
           <p className="small">{inspection.heldReject(run.othersRejectCount)}</p>
+        )}
+        {heldPassCount(run) > 0 && (
+          <p className="small">{inspection.heldPass(heldPassCount(run))}</p>
         )}
         {isOpenRun(run) && run.waitsForFile && <WaitingNotice waits={run.waitsForFile} />}
       </div>

@@ -14,6 +14,7 @@ import logging
 from backend.engine.training_rounds import NothingLearned, answered, nothing_learned_text, tells_nothing
 
 LOG = logging.getLogger(__name__)
+CHECK_FAILED = "learning-check-failed"
 
 
 def _split(rows, defective, answer):
@@ -96,7 +97,12 @@ def require_learned(root, task, recipe, cancelled=None):
         row = counts(root, task, recipe, cancelled)
     except Exception:
         LOG.exception("The finished model %s could not be checked on its validation photos", root.name)
+        try:
+            (root / CHECK_FAILED).touch()
+        except OSError:
+            LOG.exception("The warning for model %s could not be saved", root.name)
         return
+    (root / CHECK_FAILED).unlink(missing_ok=True)
     if row and not (cancelled is not None and cancelled.is_set()) and tells_nothing(row):
         LOG.warning("The finished model %s tells nothing apart: %s", root.name, row)
         raise NothingLearned(nothing_learned_text(dict(recipe, task=task)))

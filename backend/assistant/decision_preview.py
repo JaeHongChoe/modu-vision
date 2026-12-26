@@ -273,7 +273,7 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     return meta, out, waits
 
 
-def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None):
+def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None, root=None):
     """``plain``: this account, when somebody's pass waits for the second person and they are not told so
     (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
     it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``)."""
@@ -300,7 +300,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     _require(recipe.get("mode") in ("sorting", "inspection"))
     if name != "review_inspection" or target["decision"] != "NG" and not sorting:
         # No card for what the route refuses (``change_decision``): the tool answers with its reason.
-        inspection.require_readable(db, pid)
+        inspection.require_readable(db, root or Path(jid), pid)
     if class_prediction:
         _require(initial in recipe["classes"])
     else:
@@ -431,7 +431,7 @@ def decision_preview(core, user, name, target):
                         # Also the refusal of an unchanged answer would tell what the first person said.
                         raise HTTPException(409, HIDDEN)
                     view = _from_inspection(db, target, name, project, user, state,
-                                            reader if unseen else None)
+                                            reader if unseen else None, root)
                     raw = _snapshot(db, ident)
                     if hidden:
                         # The card shows the verdict every reader gets, not that the first person said something.

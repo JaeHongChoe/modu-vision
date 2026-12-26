@@ -12,6 +12,7 @@ import { region } from '../../messages.region';
 import { markerWait, reviewQueue, runStateText, waitsToStore } from '../../domain/inspection';
 import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
+import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
@@ -41,6 +42,7 @@ import {
   keys,
   useApi,
   useCanAdminister,
+  useCapabilities,
   useDesignations,
   useInspections,
   useModels,
@@ -59,8 +61,10 @@ import { formatDateTime, formatRunName, formatUnix } from '../../domain/format';
 import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
+import { offersFirstInspection } from '../../domain/nextStep';
 import { evidence as E } from '../../messages.evidence';
 import { home } from '../../messages.home';
+import { countScope } from '../../messages.counts';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
@@ -309,6 +313,11 @@ export function OperationOverview({ project }: { project: Project }) {
               </Button>
             )}
             {pretrainedMissing && registrationHelps(cause) && <PretrainedAdminLink button />}
+            <FirstInspection
+              project={project}
+              operate={operate}
+              pretrainingBlocked={pretrainingBlocks(latest)}
+            />
           </WarningBox>
         </div>
       )}
@@ -342,6 +351,28 @@ export function OperationOverview({ project }: { project: Project }) {
         </>
       )}
     </section>
+  );
+}
+
+/** 지정 전에도 할 수 있는 폴더 검사(비운영 검사)로 바로 간다. 검사할 수 없거나 아직 모르면 아무것도 두지 않는다. */
+function FirstInspection({
+  project,
+  operate,
+  pretrainingBlocked,
+}: {
+  project: Project;
+  operate: boolean;
+  pretrainingBlocked: boolean;
+}) {
+  const navigate = useNavigate();
+  const caps = useCapabilities();
+  const gate = useModelGate(project);
+  if (!caps.inspection || !offersFirstInspection(gate, { operate, pretrainingBlocked }))
+    return null;
+  return (
+    <Button size="sm" onClick={() => navigate(operatePath(project.id, 'inspect'))}>
+      {M.todo.startInspection}
+    </Button>
   );
 }
 
@@ -915,6 +946,11 @@ function OperationalNotices({
         />
       )}
       {current?.stopped && <StoppedNotice stopped={current.stopped} />}
+      {!!current?.omittedInspectionCount && (
+        <p className="warn" role="status">
+          {M.omittedInspections(current.omittedInspectionCount)}
+        </p>
+      )}
       {current?.waitingInspections?.map((waits) => (
         <WaitingNotice key={waits.reason} waits={waits} inspections={waits.inspections} />
       ))}
@@ -1061,7 +1097,7 @@ function Todo({
           <div>
             <p className="op-big">{M.todo.review(total)}</p>
             <p className="small muted">
-              {M.todo.reviewRuns(openCount)}
+              {M.todo.reviewRuns(openCount)} · {countScope.inspections}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
             {waiting > 0 && (
@@ -1262,6 +1298,9 @@ function Todo({
                   <span className="small muted">{M.todo.lineScope}</span>
                 </p>
                 <p className="small muted">{M.todo.lineDetails}</p>
+                {line.total > 0 && line.total !== lineCount && (
+                  <p className="small muted">{countScope.lineAll}</p>
+                )}
                 <p className="small">{M.todo.lineHold}</p>
               </div>
             ) : (

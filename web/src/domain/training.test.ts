@@ -390,6 +390,7 @@ describe('입력을 서버 옵션으로', () => {
   it('종류가 바뀌면 입력한 가중치를 다른 이름에 넘기지 않는다', () => {
     const names = weightNames({
       kind: 'classification',
+      settingsRevision: null,
       photos: {},
       unlabeled: [],
       labels: [

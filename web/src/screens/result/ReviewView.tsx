@@ -264,6 +264,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       <ThresholdPreviewCard
         project={project}
         testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
+        decided={{
+          missed: missedNow,
+          misclassifiedDefects: classErrors,
+          missedLocations: R.evaluationFacts?.missedLocations,
+        }}
       />
       <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 

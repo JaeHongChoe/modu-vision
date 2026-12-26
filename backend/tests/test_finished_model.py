@@ -135,3 +135,17 @@ def test_a_person_who_switched_the_file_off_reads_that(tmp_path, detector):
 ])
 def test_held_photos_count_as_told_apart_from_rejected_ones(defects, goods, nothing):
     assert tells_nothing(answered(defects, goods)) is nothing
+
+
+def test_failed_learning_check_follows_the_model_but_a_checked_model_has_no_warning(tmp_path):
+    import shutil
+
+    recipe = dict(normal_classes=["양품"])
+    root = tmp_path / "model"
+    root.mkdir()
+    finished_model.require_learned(root, "classification", recipe)
+    copy = shutil.copytree(root, tmp_path / "copy")
+    assert (copy / "learning-check-failed").is_file()
+    classification_rows(root, ["NG"], ["OK"])
+    finished_model.require_learned(root, "classification", recipe)
+    assert not (root / "learning-check-failed").exists()

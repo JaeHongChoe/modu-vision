@@ -840,7 +840,8 @@ for (const viewport of SIZES)
           .toEqual(['긁힘']);
       } finally {
         try {
-          if (registered) await api(`/server/inspection-folders/${registered}`, undefined, 'DELETE');
+          if (registered)
+            await api(`/server/inspection-folders/${registered}`, undefined, 'DELETE');
         } finally {
           rmSync(input, { recursive: true, force: true });
         }

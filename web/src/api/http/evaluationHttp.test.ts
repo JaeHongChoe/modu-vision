@@ -58,6 +58,7 @@ describe('샘플 프로젝트', () => {
     expect(info.available).toBe(false);
     expect(info.unavailableTasks?.reading).toBeTruthy();
     expect(info.unavailableTasks?.enhancement).toBeTruthy();
+    expect(info.unavailableTasks?.anomaly).toBeTruthy();
   });
 });
 

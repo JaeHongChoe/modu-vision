@@ -22,7 +22,7 @@ from backend.api.v2 import explanations as api_maps, image_cache, inspection
 from backend.api.v2 import lifecycle, model_manifests, store
 from backend.engine import class_activation as cam, inspection_session, linear_head_map as linear
 from backend.engine.getitune_runtime import Classifier
-from backend.tests.test_api_v2 import create, png, server  # noqa: F401
+from backend.tests.test_api_v2 import save_good_label, create, png, server  # noqa: F401
 from backend.tests.test_crosscheck_verdict import DESIGNATED, project_of, stand_in, terminal, upload
 from backend.tests.test_team_server import login, team  # noqa: F401
 
@@ -60,7 +60,7 @@ def seed(app, api):
     base = "/api/v2/projects/" + pid
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     project = project_of(app, pid)
     with store.transaction(project) as state:
         store.add_job(state, JOB, "training", last_state="done")

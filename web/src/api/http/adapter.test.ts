@@ -493,8 +493,8 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null);
+    expect((await api.setNormalLabel('p1', '양품', '"seen"')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null, '"seen"');
     expect(s.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { normalLabel: '양품' },
       { normalLabel: null },

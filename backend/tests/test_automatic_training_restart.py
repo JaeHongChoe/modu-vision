@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -105,6 +106,32 @@ def test_a_surviving_candidate_is_followed_and_later_candidates_still_run(server
     entry = store.job_entry(project, jid)
     assert [row["state"] for row in entry["candidates"]] == ["done", "training", "queued"]
     assert entry["candidates"][1]["jobId"] == alive and not ledger.cancelled
+
+
+@pytest.mark.parametrize("late", [1, 99])
+def test_a_candidate_is_left_only_when_its_end_is_known(server, monkeypatch, late):  # noqa: F811
+    """A model can be complete before the ledger commits its end. That view records no duration, so the search reads it
+    again; a ledger that never tells the end does not hold the search."""
+    app, api = server
+    project = _project(app, create(api, "종료 시각"))
+    child = _child()
+    jid = _search(project, [dict(options={}, state="training", jobId=child, startedAt=1.0)])
+    with store.transaction(project) as state:
+        store.add_job(state, child, "training", last_state="done")
+    views = []
+
+    def view(request, project, job, entry=None):
+        views.append(job)
+        ended = "2026-12-22T00:00:00Z" if len(views) > late else None
+        return dict(id=job, state="done", finishedAt=ended, elapsedSeconds=14.2 if ended else 14.3)
+
+    monkeypatch.setattr(search_jobs, "child_view", view)
+    monkeypatch.setattr(search_jobs.time, "sleep", lambda seconds: None)
+    search_jobs.run(SimpleNamespace(app=app), project, jid)
+    entry = store.job_entry(project, jid)
+    assert entry["last_state"] == "done" and entry["selectedModelId"] == child
+    assert len(views) == min(late, search_jobs.END_CHECKS) + 1
+    assert bool(entry["candidates"][0]["progress"]["finishedAt"]) is (late == 1)
 
 
 def test_a_search_being_stopped_finishes_stopping(server, monkeypatch):  # noqa: F811

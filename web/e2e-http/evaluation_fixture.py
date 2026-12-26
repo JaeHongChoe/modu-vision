@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import routes, store
+from backend.api.v2 import routes, store, task_availability
 from backend.main import create_app
 
 MODEL = "job_browser_saved_evaluation"
@@ -65,6 +65,8 @@ def evaluation(method, cohort, model=MODEL):
 
 
 def seed(project_dir, method, second=False):
+    # The saved evaluation replaces training, so the optional anomaly engine is not needed to make the project.
+    task_availability.anomaly_installed = lambda: True
     app = create_app(project_dir=project_dir)
     task = "classification" if method in ("binary", "classes") else method
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
@@ -176,8 +178,18 @@ def upgrade_normal_roles(project_dir):
             state.update(activeModelId=MODEL, normal_label=None, normal_aliases=[])
         designation.migrate(project)
         assert not designation.migrate(project)
+    reread = ids["missed"]
+    imported(api, reread, labels=("OK", "NG"), per_label=6, root="")
+    folder, = Path(project_dir).glob(f"*-{reread}")
+    project = _load_project_unfenced(folder)
+    with store.transaction(project) as state:
+        state.update(activeModelId=MODEL, labels=["NG"], explicit_roles=True)
+    good = next(p for p in state["photos"].values() if p["label"] == "OK")
+    store.photo_path(project, good).parent.rename(store.photos_dir(project) / "변경")
+    api.post(f"/api/v2/projects/{reread}/photos/reindex").raise_for_status()
+    assert store.read_state(project)["normalLabelRequired"]
     api.close()
-    return dict(pending=ids["legacy"], recorded=ids["zero"])
+    return dict(pending=ids["legacy"], recorded=ids["zero"], reread=reread)
 
 
 if __name__ == "__main__":

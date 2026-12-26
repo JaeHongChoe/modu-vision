@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from backend import line_timing
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
-from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -1162,6 +1162,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         logging.exception("A line decision could not be recorded")
         raise ApiV2Error(503, "decision_pending",
                          "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.") from exc
+    if data and item.get("photoHash") and commissioning is None:
+        evaluation_newness.note(project, data)  # the record is kept; read by a thread of its own, after the answer
     if item["verdict"] != "합격":
         return item
     if commissioning is not None:

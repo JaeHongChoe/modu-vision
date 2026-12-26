@@ -106,6 +106,10 @@ for (const labels of [
   }) => {
     const id = await project(`시작 전 안내 ${labels.length}`, labels);
     const facts = await fromNothing(id);
+    let sums = 0;
+    page.on('request', (request) => {
+      if (request.url().includes('/training/estimate?automaticRuns=')) sums++;
+    });
     test.info().annotations.push({ type: 'pretrained', description: facts?.reason ?? 'installed' });
     await page.goto(`/p/${id}/train`);
     const start = page.getByRole('button', { name: '학습 시작', exact: true });
@@ -133,6 +137,8 @@ for (const labels of [
       await atBothSizes(page, `start-${labels.length}-few`, few);
     }
     await expect(start).toBeEnabled();
+    await expect(start).toBeInViewport({ ratio: 1 });
+    expect(sums).toBe(0);
   });
 }
 

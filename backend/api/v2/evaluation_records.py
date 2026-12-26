@@ -1,0 +1,388 @@
+"""The decision ledger as the evaluation sheet reads it (evaluation_sheets.py): what a person said about each record,
+whether the model alone would pass it under the criterion now in force, and which records show one part.
+
+The period a sheet is made for plays no part here. Everything in this module is worked out over the whole ledger first;
+the period then only chooses what is counted as new evidence.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+
+from . import (
+    decision_records, field_evidence, inspection_region, opinions, pass_stops, record_recovery, store, verdicts,
+)
+
+REVIEW, PASS = ("재검", "REVIEW"), ("합격", "OK")
+PAGE = 500
+"""Records read by one statement. A longer read would keep the line from writing its next answer meanwhile."""
+
+
+def criterion_of(facts, model_created=None):
+    """The part of a recorded policy that decides verdicts. Approvals, holds and evidence are not part of it."""
+    if not isinstance(facts, dict) or "reviewThreshold" not in facts:
+        return None
+    region = facts.get("inspectionRegion") or {}
+    return dict(passThreshold=facts.get("reviewThreshold"), rejectThreshold=facts.get("defectThreshold"),
+                normalLabel=facts.get("normalLabel"),
+                region=region.get("digest") or inspection_region.digest_of(None),
+                enhancement=facts.get("enhancement"), modelCreatedAt=facts.get("modelCreatedAt") or model_created)
+
+
+def instant(value):
+    from .operation_trends import decision_time_utc
+    try:
+        return decision_time_utc(value)
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return None
+
+
+KEPT = ("decisionId", "source", "trial", "runId", "rowId", "photoHash", "name", "partId", "verdict", "initialVerdict",
+        "reasons", "initialReasons", "modelVerdict", "modelWouldPass", "wouldPass", "capture", "score", "prediction",
+        "fieldAssignment", "fieldScoreValid", "normalRevision")
+"""What a sheet keeps of a record, as it is stored. ``verdict`` is the stored word; the current one is ``now``."""
+LINKS = ("decisionId", "photoHash", "partId", "fieldAssignment", "name", "runId")
+LARGE = "'$.regions','$.inputStats','$.alignment','$.upright'"
+"""Not read with a record: they say nothing about its verdict, and there can be thousands of areas on a photo."""
+
+NAMELESS = "unknown"
+"""The model of a record that was damaged and written again without it (``record_recovery.placeholder``). It may be any
+model's, so it is this one's too."""
+ODD = (*decision_records.ODD, ArithmeticError, OSError, RecursionError)
+"""What a record of another form raises while it is read."""
+_told = set()   # the records named in the log already
+
+_READ = f"""select at, id, case when {record_recovery.UNREADABLE} then null
+        else coalesce(json_extract(body,'$.modelId') in (:model,'{NAMELESS}'),0) end,
+    case when {record_recovery.UNREADABLE} then body
+         when json_extract(body,'$.modelId') in (:model,'{NAMELESS}') then json_remove(body,{LARGE})
+         else json_extract(body,{",".join(f"'$.{name}'" for name in LINKS)}) end
+    from mes.decisions where (at,id)>(:at,:id) order by at, id limit {PAGE}"""
+
+
+def _pages(db, model):
+    at = did = ""
+    while True:
+        rows = db.execute(_READ, dict(model=model, at=at, id=did)).fetchall()
+        yield from rows
+        if len(rows) < PAGE:
+            return
+        at, did = rows[-1][:2]
+
+
+def read_records(db, project, state, model, links=None, unread=None):
+    """Every ledger record of the model, without pictures, areas or input statistics, in arrival order. ``links``
+    receives what joins the records of other models to a part or a picture. Those are no evidence; they only join.
+    ``unread`` receives the records nobody can read as one, by name: each could be a missed defect of this model.
+
+    Beside what the record stores (``KEPT``) each one says what is true of it now: ``now`` (the current verdict, as every
+    list shows it), ``held`` (why its pass is none now, ``pass_stops``), ``person`` (the person's verdict it shows) and
+    what people say about the part (``state``, ``found``, ``fell``)."""
+    stops, modes, directory, rows = pass_stops.Stops(project, state, db), {}, store.v2_dir(project), []
+    for at, did, own, raw in _pages(db, model):
+        record = None
+        try:
+            if own is None:
+                # SQLite calls a text with NaN no JSON; Python wrote it and reads it.
+                record = record_recovery.readable(raw)
+                own = record["modelId"] in (model, NAMELESS)
+            if not own:
+                record = record if record is not None else dict(zip(LINKS, json.loads(raw), strict=True))
+                item = _link(did, record)
+                _usable(item)
+                if links is not None:
+                    links.append(item)
+                continue
+            record = record or json.loads(raw)
+            item = _read_one(did, record, state, stops, modes, directory)
+            _usable(item)
+        except ODD:
+            if unread is None:
+                raise
+            if did not in _told and len(_told) < decision_records.NAMED:
+                _told.add(did)
+                logging.warning("The decision record %s cannot be read; every evaluation sheet of the project holds", did,
+                                exc_info=True)
+            unread.append(_named(did, at, record))
+            continue
+        rows.append(item)
+    return rows
+
+
+def _assignment(record):
+    # Never treat a damaged assignment as an absent one: it might connect parts or name a miss.
+    assignment = field_evidence.assigned(record)
+    if record.get("fieldAssignment") is not None and not field_evidence.complete(assignment):
+        raise ValueError("The sample assignment of the record cannot be interpreted")
+    return assignment
+
+
+def _link(did, record):
+    return dict(decisionId=did, photoHash=record.get("photoHash"), partId=record.get("partId"),
+                fieldAssignment=_assignment(record))
+
+
+def _named(did, at, record):
+    """What can still be said about a record that cannot be read."""
+    known = {name: value for name in ("name", "partId", "runId") if isinstance(value := (record or {}).get(name), str)}
+    moment = instant(at)
+    return dict(kind="unreadable", name=known.get("name") or did, partId=known.get("partId"),
+                time=moment.isoformat() if moment else None, decisionId=did, runId=known.get("runId"), rowId=None)
+
+
+def _usable(item):
+    """Ask everything a sheet will ask of this record alone, so that a record of another form shows here, by its name,
+    and not in the middle of the count."""
+    from .operation_trends import initial_verdict
+    assignment = item.get("fieldAssignment") or {}
+    hash((item["photoHash"], *group_of(item), assignment.get("bundle"), *(assignment.get("linkedBundles") or [])))
+    if "verdict" in item:
+        judged(item), recorded_pass(item), hash(initial_verdict(item))
+
+
+def _read_one(did, record, state, stops, modes, directory):
+    assignment = _assignment(record)
+    item = {name: record.get(name) for name in KEPT}
+    item["decisionId"] = did
+    item["criterion"] = criterion_of(record.get("policy"))
+    item["moment"] = instant(record.get("time"))
+    if item["moment"] is None:
+        raise ValueError("The record has no time")
+    received = record.get("receivedAt")
+    # A photo handed over before the criterion was fixed is not a later one, whenever it was judged.
+    item["arrived"] = item["moment"] if type(received) not in (int, float) or received <= 0 else min(
+        item["moment"], datetime.fromtimestamp(received, timezone.utc))
+    item["history"] = [e for e in record.get("overrideHistory") or [] if isinstance(e, dict)]
+    said = opinions.reading(record, state)
+    shown = dict(record)
+    if record.get("verdict") in PASS:
+        decision_records.restore_sorting(shown, directory, modes)
+    stop = stops.reason(shown) if decision_records.pass_held(shown, state) is None else None
+    decision_records.show_verdict(shown, state)
+    item.update(now=pass_stops.current(shown.get("verdict"), stop), held=stop)
+    word = shown.get("humanVerdict") or (shown.get("carriedDecision") or {}).get("decision")
+    item["person"] = word if word in ("OK", "NG") else None
+    current = dict(shown, verdict=item["now"])
+    item["state"] = verdict_state(current, state, said)
+    # Opinions and misses survive a hold. Only affirmative evidence asks for a legible
+    # record and, on a sampled photo, the field count's own reading of that decision.
+    # A line has its own history format, read by opinions and pass_held via verdicts.line.
+    item["barred"] = (verdicts.capture_unproven(record) if record["source"] == "api"
+                      else not decision_records.legible(record))
+    if assignment:
+        evidence = field_evidence.word(dict(record, needsSecondCheck=decision_records.needs_second_check(record, state)))
+        item["barred"] |= (not evidence["counts"] or evidence["barred"] or evidence["excluded"]
+                           or item["state"] == "OK" and not evidence["good"])
+    if damaged(item) and item["state"] in OPEN:
+        raise ValueError("The record was damaged and nobody has decided it again")
+    rejected = item["person"] == "NG" and item["state"] != "closed"
+    item["rejected"] = rejected
+    item["found"] = rejected or item["state"] != "closed" and said.defect_counts
+    item["fell"] = item["state"] in OPEN and not item["found"] and ever_against(record, state)
+    return item
+
+
+# ---------------------------------------------------------------- what a person said
+
+OPEN = ("none", "pending", "disputed")
+"""States in which somebody has still to answer."""
+
+
+def verdict_state(record, state, said):
+    """What people's answers amount to on this very record. ``record``: the record as it is shown now
+    (``decision_records.show_verdict``, ``pass_stops``); ``said``: people's opinions (``opinions.reading``).
+
+    * ``OK``, ``NG``: complete, and nobody speaks against it. A confirmed good part and a caught defect are favourable,
+      so each is asked of ``opinions`` as such.
+    * ``none``: no person's verdict stands. ``pending``: one was given, and the record still waits for a person.
+    * ``disputed``: people disagree and a manager has still to settle it. ``settled``: a manager did, and somebody's
+      other opinion stands: the verdict holds, and it is no favourable evidence.
+    * ``carried``: a verdict taken over from another record, or a good that may be one.
+    * ``unproven``: a person said good of a photo that is not proven to show its part. Nobody can answer it better.
+    * ``closed``: a photo without a result that was closed as rejected."""
+    history = record.get("overrideHistory") or []
+    human = record.get("humanVerdict") or (record.get("carriedDecision") or {}).get("decision")
+    good = any(opinion.opinion == "OK" and opinion.stated for opinion in said.opinions)
+    if history and isinstance(history[-1], dict) and history[-1].get("closureReason"):
+        return "closed"
+    if human not in ("OK", "NG"):
+        if verdicts.capture_unproven(record) and good and not said.defect_counts:
+            return "unproven"
+        if not verdicts.rejected_first(record):
+            return "none"
+        # The part went to the reject side and stays a reject; nothing on this record waits for anybody.
+        human = "OK" if good else None
+        if human is None:
+            return "none"
+    elif record.get("verdict") in REVIEW or record.get("secondCheck") not in (None, "agreed"):
+        return "pending"
+    elif record.get("decisionSourceRun") is not None or record.get("carriedDecision") is not None or not history:
+        return "carried"
+    # The one function that says whether a second person is still missing.
+    elif decision_records.needs_second_check(record, state):
+        return "pending"
+    if said.undisputed_good if human == "OK" else said.undisputed_defect:
+        return human
+    if said.can_be_settled:
+        return "disputed" if said.to_settle else "settled"
+    return "carried"
+
+
+def ever_against(record, state):
+    """Did anybody hold a defect opinion or dispute a decision at any moment of this history, taken back since or not?
+    Asked of a record whose outcome is open. It is no opinion of anybody now; it only keeps a sheet from passing over
+    a photo that somebody once refused."""
+    def against(**until):
+        said = opinions.reading(dict(record, **until), state)
+        return said.defect_counts or bool(said.disputes)
+
+    history, answers = record.get("overrideHistory") or [], record.get("regionHistory") or []
+    return (any(against(overrideHistory=history[:end], regionHistory=[]) for end in range(1, len(history) + 1))
+            or any(against(regionHistory=answers[:end]) for end in range(1, len(answers) + 1)))
+
+
+# ---------------------------------------------------------------- what the model alone would do now
+
+def damaged(item):
+    """Does the record stand in the place of one that could not be read (``record_recovery``)? What the model had said
+    is not known."""
+    return record_recovery.DAMAGED in (item.get("initialReasons") or [])
+
+
+def judged(item):
+    """Whether the model gave this photo a usable result (a time-out or an unreadable photo has none)."""
+    from .anomaly import CAPTURE_FAULT
+    if CAPTURE_FAULT in [*(item.get("reasons") or []), *(item.get("initialReasons") or [])]:
+        return False  # the score describes a failed capture, not the part
+    if item.get("modelVerdict") in ("OK", "NG") or item.get("modelWouldPass") is True:
+        return True
+    if item.get("fieldScoreValid") is True or "photoScore" in (item.get("fieldAssignment") or {}):
+        # Areas were measured; a segmentation record has no score of the whole photo. An assignment is made only from a
+        # valid result. A withdrawn one keeps the key without a value: its photo ends ``undetermined``, which holds.
+        return True
+    score = item.get("score")
+    return type(score) in (int, float) and 0 <= score <= 1
+
+
+def recorded_pass(item):
+    """Whether the model alone judged the photo good when it was inspected, whatever held its pass afterwards.
+    None when the record cannot tell."""
+    from .operation_trends import would_pass
+    if damaged(item):
+        return None
+    if (item.get("fieldAssignment") or {}).get("wouldPass") is True or item.get("wouldPass") is True:
+        return True  # a line record keeps the model's own answer here; its flag is set after the pass was held
+    return would_pass(item)
+
+
+def pass_again(task, item, criterion, regions):
+    """``field_evidence.model_answer``, the function the automatic-pass gate asks, over the stored figures of the record
+    and the cut-offs of ``criterion``. None when the figures cannot answer it."""
+    from . import inspection
+    spec = dict(task=task, policy=dict(reviewThreshold=criterion["passThreshold"], normalLabel=criterion["normalLabel"],
+                                       automaticPassSuspended=True))
+    if task in ("detection", "segmentation"):
+        if not isinstance(regions, list):
+            return None
+        result = dict(boxes=regions, regions=regions)
+    else:
+        result = dict(verdict="REVIEW", score=item.get("score"), confidence=item.get("score"))
+        if task == "classification":
+            result["prediction"] = item.get("prediction")
+    try:
+        if task not in ("detection", "segmentation") and inspection.defect_score(result, spec) is None:
+            return None
+        return field_evidence.model_answer(result, spec)
+    except ODD:
+        return None
+
+
+def passes_now(task, item, criterion, regions=None):
+    """Would the model with the criterion now in force pass this photo alone? None: the record cannot answer it.
+    ``regions`` reads the stored areas of the record (only where the task needs them)."""
+    recorded = recorded_pass(item)
+    if damaged(item):
+        return None
+    if (item.get("fieldAssignment") or {}).get("withdrawn"):
+        return True if recorded and item["criterion"] == criterion else None
+    if not judged(item):
+        return False
+    before = item["criterion"]
+    if before == criterion:
+        if recorded is True or item.get("modelVerdict") == "NG":
+            return recorded is True
+    elif before is None or any(before[k] != criterion[k] for k in ("region", "enhancement", "modelCreatedAt")):
+        return None  # another picture or another model was judged; its figures say nothing about this criterion
+    needed = task in ("detection", "segmentation")
+    again = pass_again(task, item, criterion, regions(item) if needed and regions else None)
+    return recorded if again is None and before == criterion else again
+
+
+def regions_of(db):
+    def read(item):
+        row = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
+        return (record_recovery.readable(row[0]) or {}).get("regions") if row else None
+    return read
+
+
+def mark_risks(task, records, criterion, picture, regions):
+    """Set what each record says about the model now, over the whole ledger (``found`` and ``fell`` come from
+    ``read_records``):
+
+    * ``pass``: the model alone would pass it. Worked out for every photo someone rejected; elsewhere as recorded.
+    * ``miss``: a defect opinion about it counts and the model would pass it now, also when one other person settled it as
+      good. A record that its figures cannot answer stays a miss when it was a pass candidate, until the same picture is
+      judged and not passed under this criterion.
+    * ``risk``: a pass candidate that somebody refused at some time and that nobody has settled.
+    * ``unanswered``: a rejected photo whose figures cannot say whether it would pass now. It is no catch."""
+    for item in records:
+        item["pass"] = (passes_now(task, item, criterion, regions) if item["found"] or item["fell"]
+                        else recorded_pass(item))
+    caught = {picture(item) for item in records if item.get("photoHash") and item["criterion"] == criterion
+              and judged(item) and item["pass"] is False}
+    for item in records:
+        unknown = item["pass"] is None and picture(item) not in caught
+        candidate = item["pass"] is True or (unknown and recorded_pass(item) is True)
+        item["miss"] = item["found"] and candidate
+        item["risk"] = item["fell"] and candidate
+        item["unanswered"] = item["rejected"] and unknown and not candidate
+
+
+# ---------------------------------------------------------------- which records show one part
+
+def group_of(item):
+    assignment = item.get("fieldAssignment") or {}
+    return [value for value in (item.get("partId"), assignment.get("group")) if value]
+
+
+def numbered(item):
+    """Whether the record names the part it shows: a part number, or the folder or bundle an inspection was sent as.
+    A line photo with only a bundle number stays uncertain, as it does for automatic pass (``approximate``)."""
+    assignment = item.get("fieldAssignment") or {}
+    return bool(item.get("partId") or (assignment.get("group") and not assignment.get("approximate")))
+
+
+def units_of(records, picture, looks=True):
+    """{decisionId: unit}. Records of one part number or folder, or of one picture, are one unit; with ``looks`` also
+    records that look alike. Looking alike only takes evidence away: a photo that looks like a missed part is no proof
+    of a miss, so what is known about a part is asked without it."""
+    parents = {}
+
+    def root(tag):
+        while parents[tag] != tag:
+            parents[tag] = parents[parents[tag]]
+            tag = parents[tag]
+        return tag
+
+    first = {}
+    for item in records:
+        assignment = item.get("fieldAssignment") or {}
+        tags = [("picture", picture(item)), *(("number", value) for value in group_of(item)),
+                *(("bundle", value) for value in (assignment.get("bundle"), *(assignment.get("linkedBundles") or []))
+                  if looks and value)]
+        for tag in tags:
+            parents.setdefault(tag, tag)
+            parents[root(tag)] = root(tags[0])
+        first[item["decisionId"]] = tags[0]
+    return {did: root(tag) for did, tag in first.items()}

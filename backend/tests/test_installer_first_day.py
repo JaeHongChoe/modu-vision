@@ -255,3 +255,50 @@ def test_a_taken_port_is_refused_with_what_to_change(site):
         assert f"포트 {port}을(를)" in reply.stderr and "--origin" in reply.stderr
     assert not (Path(env["XDG_CONFIG_HOME"]) / "systemd" / "user" / "modu-team.service").exists()
     assert not (Path(env["MV_DATA"]) / "tls").exists()
+
+
+def test_a_new_installation_warns_about_overdue_backups_and_an_existing_one_keeps_its_setting(site, monkeypatch):
+    """The alert is on from the start, and counts from the installation until the first backup succeeds."""
+    from backend.api.v2 import lifecycle, operations_status
+
+    _, env, _ = site
+    data, config = Path(env["MV_DATA"]), Path(env["XDG_CONFIG_HOME"]) / "modu-team" / "env"
+    options = ("--port", free_port(), "--self-signed", "--no-start")
+    assert run(site, "install").returncode == 0
+    first = run(site, "install-service", *options)
+    assert first.returncode == 0, first.stderr
+    settings = dict(line.split("=", 1) for line in config.read_text().splitlines())
+    assert settings["MODU_BACKUP_MAX_AGE_SECONDS"] == "93600" and "26시간" in first.stdout
+    monkeypatch.setenv("MODU_BACKUP_MAX_AGE_SECONDS", settings["MODU_BACKUP_MAX_AGE_SECONDS"])
+    monkeypatch.setattr(lifecycle, "capacity", lambda path: (1000, 1000, 10))
+    installed = (data / "backups" / "schedule-started").stat().st_mtime
+    assert operations_status.storage_issues(data, installed + 60) == []
+    assert operations_status.storage_issues(data, installed + 93600) == ["backup_overdue"]
+
+    config.write_text("".join(f"{name}={value}\n" for name, value in settings.items()
+                              if name != "MODU_BACKUP_MAX_AGE_SECONDS"))
+    before = config.read_bytes()
+    (data / "backups" / "schedule-started").unlink()
+    again = run(site, "install-service", *options)
+    assert again.returncode == 0, again.stderr
+    assert config.read_bytes() == before and not (data / "backups" / "schedule-started").exists()
+    # An installation that set the alert itself, with no backup at all, is told at once as before.
+    assert operations_status.storage_issues(data, installed + 60) == ["backup_overdue"]
+
+
+def test_the_service_follows_the_data_folder_when_it_is_registered_again(site):
+    """The manual's move to another data folder: change the environment file, then register again."""
+    _, env, tmp = site
+    config = Path(env["XDG_CONFIG_HOME"])
+    options = ("--port", free_port(), "--self-signed", "--no-start")
+    assert run(site, "install").returncode == 0
+    assert run(site, "install-service", *options).returncode == 0
+    moved = tmp / "moved data"
+    refused = run(site, "install-service", *options, extra={"MV_DATA": str(moved)})
+    assert refused.returncode == 1 and "MV_DATA와 다릅니다" in refused.stderr
+    settings = config / "modu-team" / "env"
+    settings.write_text(settings.read_text().replace(env["MV_DATA"], str(moved)))
+    done = run(site, "install-service", *options, extra={"MV_DATA": str(moved)})
+    assert done.returncode == 0, done.stderr
+    unit = (config / "systemd" / "user" / "modu-team.service").read_text()
+    assert env["MV_DATA"] + "/" not in unit and f'"{moved}"' in unit and f"{moved}/tls/server.key" in unit

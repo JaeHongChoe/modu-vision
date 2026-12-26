@@ -12,8 +12,7 @@ import pytest
 from backend.assistant.tool_help import ROUTE_NAMES, TOOL_AREA
 from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable, learnable_drop
 from backend.tests.test_api_v2 import (
-    folder_drop,
-    imported,
+    save_good_label,
     installed_optional_task_engines,
     png,
     wait as wait_job,
@@ -203,7 +202,7 @@ def test_search_three_and_keep_fewest_misses(product_session):
     _, c = session
     project = c.post(API, json={"name": "후보 셋"}).json()["id"]
     imported_learnable(c, project)
-    c.patch(f"{API}/{project}", json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(c, f"{API}/{project}", "OK").raise_for_status()
     options = [
         dict(SMALL_RECIPE, splitRatios=[.6, .2, .2], augmentation=augmentation)
         for augmentation in ("none", "standard", "strong")

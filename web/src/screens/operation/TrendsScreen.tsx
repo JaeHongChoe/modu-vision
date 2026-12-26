@@ -37,6 +37,7 @@ import {
   type TrendPoint,
 } from '../../domain/trends';
 import { area as A } from '../../messages.operation';
+import { countScope } from '../../messages.counts';
 import { trends as T, search as S } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
 import { operatePath } from './paths';
@@ -204,7 +205,11 @@ function Body({
                 sub={T.routed(t.routed, t.total)}
               />
               <Kpi label={T.kpi.failed} value={countText(t.failed)} />
-              <Kpi label={T.kpi.pending} value={countText(t.pending)} />
+              <Kpi
+                label={T.kpi.pending}
+                value={countText(t.pending)}
+                note={countScope.trendsPending}
+              />
             </div>
             <PendingNotice data={data} />
             <Daily

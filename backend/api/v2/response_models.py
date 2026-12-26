@@ -340,7 +340,7 @@ class MemoryEstimate(BaseModel):
 
 class TrainingDeviceState(BaseModel):
     """The training device the server was started for (see training_device.py)."""
-    state: Literal["ok", "cpu", "unavailable", "unchecked"]
+    state: Literal["ok", "cpu", "unavailable", "unchecked", "engine_missing"]
     preference: str
     visibleDevices: int | None = None
     message: str | None = None
@@ -844,6 +844,7 @@ class ModelResponse(BaseModel):
     validationOnly: bool
     # Recorded misses that had left the project when this model was trained. Its first result does not contain them;
     # comparisons and re-evaluations do. None: not counted at that time.
+    learningCheckFailed: bool = False
     recordedMissesLeftOut: int | None = None
     metrics: dict[str, ModelMetric | None]
     speed: str | None

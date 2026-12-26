@@ -7,7 +7,7 @@ import time
 import pytest
 
 from backend.api.v2 import designation, photo_pages, store
-from backend.tests.test_api_v2 import create, imported, png, server, train, wait  # noqa: F401  (fixtures)
+from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -216,7 +216,7 @@ def test_list_separates_external_test_use_from_the_frozen_training_metrics(serve
     pid = create(api, "따로 둔 사진 사용")
     imported(api, pid, per_label=32)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     ids = [train(api, pid)["modelId"] for _ in range(2)]
 
     def items():
@@ -321,7 +321,7 @@ def test_rollback_preview_warns_about_the_original_field_stop_without_a_forecast
     pid = create(api, "운영 재확인")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     first = train(api, pid)["modelId"]
     second = train(api, pid)["modelId"]
     path = base + f"/models/{first}/designation-preview"
@@ -736,7 +736,7 @@ def judged(server):  # noqa: F811
     app, api = server
     pid = create(api, "놓친 불량 표시")
     imported(api, pid)
-    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "OK"}).status_code == 200
+    assert save_good_label(api, f"/api/v2/projects/{pid}", "OK").status_code == 200
     model = train(api, pid)["modelId"]
     assert api.get(f"/api/v2/projects/{pid}/models/{model}/results").status_code == 200
     return app, api, pid, model
@@ -1446,7 +1446,7 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     pid = create(api, "지정 전 양품 이름표 변경")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     model = train(api, pid)["modelId"]
     path = base + f"/models/{model}"
     api.get(path + "/results").raise_for_status()
@@ -1461,7 +1461,7 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
                 cells[bad][bad], cells[bad][good] = 3 - historic, historic
                 confusion["cells"] = cells
 
-    api.patch(base, json={"normalLabel": "NG"}).raise_for_status()
+    save_good_label(api, base, "NG").raise_for_status()
     assert api.get(path + "/results").json()["evaluationFacts"]["missed"] == current
     preview = api.get(path + "/designation-preview").json()
     assert preview["candidate"]["missed"] == current
@@ -1478,11 +1478,11 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     saved = _designate(api, pid, model, reason="두 기준의 불량 사진 확인")
     assert saved.status_code == 200
     assert saved.json()["entry"]["training"] == recorded
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     log = api.get(base + "/designations").json()["items"][0]
     assert log["training"] == recorded and log["validation"]["missed"] == current
     assert log["warning"] == "missed_defects" and log["reason"] == "두 기준의 불량 사진 확인"
-    api.patch(base, json={"normalLabel": None}).raise_for_status()
+    save_good_label(api, base, None).raise_for_status()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
     assert item["metrics"][preview["candidate"]["split"]]["missed"] == historic

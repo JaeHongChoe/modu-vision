@@ -29,7 +29,7 @@ import sqlite3
 
 from PIL import Image
 
-from . import history_entries, inspection_evidence, photo_history, verdicts
+from . import doubted_values, history_entries, inspection_evidence, photo_history, verdicts
 from .decision_reasons import reason_details
 from .original_input import INPUT_GUIDANCE
 
@@ -436,10 +436,12 @@ def _explains(record, history, *, indexed):
     in dispute for it. Then nothing is lost. ``indexed``: the index has that very row; without one the record's own re-check
     is asked.
 
-    Only a history that can be read whole says so (``opinions.whole``). An emptied one can be read too and explains nothing,
-    and neither does one that leads to anything else than the record itself says: what it waits for (``reasons``, which not
-    every version named) and the regions that are confirmed on it (``regionDecisions``). A repeat that the server returned
-    without saying why is no evidence for a pass (``history_entries``), but it is no reject either: here it is read."""
+    Only a history that can be read whole says so (``opinions.whole``), whose entries belong together
+    (``history_entries.coherent``). An emptied one can be read too and explains nothing, and neither does one that leads to
+    anything else than the record itself says: what it waits for (``reasons``, which not every version named; every one that
+    knew ``BEHIND`` and ``UNMATCHED`` named these) and the regions that are confirmed on it (``regionDecisions``). A repeat
+    that the server returned without saying why is no evidence for a pass (``history_entries``), but it is no reject either:
+    here it is read."""
     from . import carried, opinions
 
     entries = record.get("overrideHistory")
@@ -450,6 +452,8 @@ def _explains(record, history, *, indexed):
     if record.get("verdict") != verdicts.LABEL["REVIEW"] or not record.get("overrideHistory") or not opinions.whole(record):
         return False
     answers = record.get("regionHistory") or []
+    if not history_entries.coherent(record["overrideHistory"], regions=bool(answers)):
+        return False
     last = {answer["evidenceHash"]: answer["decision"] for answer in answers}
     if any(isinstance(region, dict) and region.get("decision") == "confirm" and region.get("reviewedAt") and not region.get("sourceRun")
            and last.get(region.get("evidenceHash")) != "confirm" for region in record.get("regionDecisions") or []):
@@ -458,6 +462,8 @@ def _explains(record, history, *, indexed):
     out = verdicts.photo(history.base, events, {})
     reasons = record.get("reasons") if isinstance(record.get("reasons"), list) else []
     if reasons[:1] == ["changed_evidence"] and len(reasons) > 1 and reasons[1] != out["returnedFor"]:
+        return False
+    if out["returnedFor"] in (BEHIND, UNMATCHED) and out["returnedFor"] not in reasons:
         return False
     if indexed:
         own, disputes, _ = carried.index_rows(None, None, None, None, out, False)
@@ -778,6 +784,7 @@ def catch_up(db, root, *, in_step, next_seq, only=None, strange=False):
         recipe = inspection.photo_recipe(db, spec, pid)
         history = photo_history.History(db, pid, row, details, recipe)
         word, record = index.get(pid), ledger.get(pid) or {}
+        history = doubted_values.compared(history, record)
         derived = history.derive()
         seq = derived["decisionSeq"] or 0
         number = word["seq"] if word and word["seq"] > seq else None

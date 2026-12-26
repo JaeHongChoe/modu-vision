@@ -196,6 +196,7 @@ export interface FakeOptions {
    *   changed 운영 모델 뒤에 고친 사진 3장 · legacy 기록 없는 이전 모델 · partial 일부 사진으로 다시 평가한 기록
    *   labels 정답 이름표가 다른 비교 · same-photos 같은 시험 사진의 비교 · slow-eval 비교·다시 평가가 작업으로 넘어감
    *   saved-evaluation 검출 결과(dense-*)에 사진 판정과 위치별 누락을 구분한 저장 평가가 있다
+   *   retry-training 첫 학습에서 후보가 실패하고 두 번째 학습은 진행 상태 조회가 한 번 끊긴다
    *   integrity 학습이 원본 확인에서 실패 · transfer 학습 준비가 기존 원본 보관부터
    *   transfer-partial 관리자 화면의 원본 옮기기가 일부 실패 · upload-quota 사진 올리기 허용량 · job-quota 작업 허용량
    *   auto-pass-open 양품/불량 결과가 독립 불량 60개를 모두 막아 자동 합격이 열린 예시 (기본은 7개 중 1개 놓침, 보류)
@@ -372,6 +373,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     let state: TrainingRun['state'] = 'running';
     let failure: TrainingRun['failure'] = null;
     let modelId: string | null = null;
+    let failedCandidates = 0;
     if (e.job) {
       const j = jobs.get(e.job);
       const snap = j ? jobSnapshot(j) : null;
@@ -387,6 +389,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const s = training.getSearch(projectId, e.search);
       state = s.state;
       if (s.state === 'failed') {
+        if (scene.has('retry-training'))
+          failedCandidates = s.candidates.filter(
+            (candidate) => candidate.state === 'failed',
+          ).length;
         const child = s.candidates.find((c) => c.state === 'failed')?.jobId;
         const j = child ? jobs.get(child) : undefined;
         failure = (j && jobSnapshot(j).failureCause) ?? { code: 'unknown', detail: s.error };
@@ -408,6 +414,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       createdBy: e.createdBy,
       modelId,
       failure,
+      ...(failedCandidates ? { failedCandidates } : {}),
     };
   };
   const lastRun = (projectId: string): TrainingRun | null => {
@@ -624,9 +631,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     fieldSettings.set(projectId, { ...fieldSettingsOf(projectId), ...settings });
     return { ...settings };
   }
+  // 앞선 후보의 실패 기록을 펼쳐 둔 채 다음 학습을 중지하거나 끝내는 장면.
+  let firstCandidate: string | undefined;
+  let interrupted = false;
   const training = new FakeTraining(
     opts.speedUp,
     (projectId, child, stopping) => {
+      if (scene.has('retry-training')) firstCandidate ??= child;
       const p = rec(projectId).project;
       let j = jobs.get(child);
       if (!j) {
@@ -1069,8 +1080,22 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         : null,
     };
   }
+  /** 이름표의 생성·이름 변경·삭제와 양품 이름표 변경마다 달라지는 설정 번호 (실제 서버의 설정 ETag에 해당) */
+  const settingsRevisionOf = (r: ProjectRecord): string =>
+    JSON.stringify([
+      r.dataset.kind === 'classification' ? r.dataset.labels.map((l) => [l.id, l.name]) : [],
+      r.project.normalLabel,
+      !!r.project.normalLabelCleared,
+    ]);
+  /** 화면에 주는 데이터에는 그때의 설정 번호가 들어간다. 받은 뒤에 바뀌면 번호가 어긋난다. */
+  const seenDataset = (r: ProjectRecord): Dataset =>
+    r.dataset.kind === 'classification'
+      ? { ...r.dataset, settingsRevision: settingsRevisionOf(r) }
+      : r.dataset;
+
   const snapshot = (p: Project): Project => ({
     ...p,
+    settingsRevision: settingsRevisionOf(rec(p.id)),
     photoCount: Object.keys(rec(p.id).dataset.photos).length,
     ...(passesBefore.has(p.id) && access.actions.includes('manage')
       ? { passesBeforeTightening: passesBefore.get(p.id)! }
@@ -1124,7 +1149,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     const integrity = scene.has('integrity') && stage >= 1;
     // 학습 실패 장면: 모델 학습 칸에 들어서면 작업자가 결과 없이 끝난다.
     const killed =
-      Boolean(opts.trainFail || opts.trainFailRaw || opts.trainFailNothing) &&
+      Boolean(
+        opts.trainFail || opts.trainFailRaw || opts.trainFailNothing || j.id === firstCandidate,
+      ) &&
       stage >= 2 &&
       j.stopAt === undefined &&
       !j.cancelled;
@@ -1727,8 +1754,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return { name: r.project.name, photos, models };
     },
 
-    async setNormalLabel(id, label) {
+    async setNormalLabel(id, label, revision) {
       const r = rec(id);
+      // 실제 서버와 같은 순서로 거절한다: 번호 없음, 달라진 번호, 없는 이름표.
+      if (revision === null)
+        throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
+      if (revision !== settingsRevisionOf(r))
+        throw new ApiError('policy_changed', friendlyMessage('policy_changed', ''));
       if (label !== null) {
         const known =
           r.dataset.kind === 'classification' && r.dataset.labels.some((l) => l.name === label);
@@ -1785,7 +1817,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async getDataset(projectId, targetPhoto) {
       if (opts.slow) await sleep(600);
-      const d = rec(projectId).dataset;
+      const d = seenDataset(rec(projectId));
       // 실제 서버처럼 첫 쪽과 첫 미확인 사진이 든 쪽까지만 주고 나머지는 이어 받게 한다 (many).
       if (!targetPhoto && opts.manyPhotos > 0 && d.kind === 'detection') return firstPages(d);
       return d;
@@ -1855,14 +1887,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       onProgress?.(photoIds.length, photoIds.length);
       r.dataset = movePhotos(classification(projectId), photoIds, target);
       touch(projectId, photoIds);
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async removePhotos(projectId, photoIds) {
       const r = rec(projectId);
       r.dataset = removePhotos(classification(projectId), photoIds);
       touch(projectId, photoIds);
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async listDuplicates(projectId) {
@@ -1873,7 +1905,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const r = rec(projectId);
       const out = removeDuplicates(classification(projectId), choice);
       r.dataset = out.dataset;
-      return { removed: out.removed, dataset: out.dataset };
+      return {
+        removed: out.removed,
+        dataset: { ...out.dataset, settingsRevision: settingsRevisionOf(r) },
+      };
     },
 
     async addLabel(projectId, name) {
@@ -1884,14 +1919,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           throw new ApiError('duplicate-label', F.duplicateLabel(next));
         r.dataset = { ...r.dataset, classes: [...r.dataset.classes, next] };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return r.dataset;
+        return seenDataset(r);
       }
       const ds = classification(projectId);
       if (ds.labels.some((l) => l.name === name.trim()))
         throw new ApiError('duplicate-label', F.duplicateLabel(name.trim()));
       labelSeq += 1;
       r.dataset = addLabel(ds, name, `L-new-${labelSeq}`);
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async renameLabel(projectId, labelId, name) {
@@ -1913,7 +1948,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           ),
         };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return r.dataset;
+        return seenDataset(r);
       }
       const ds = classification(projectId);
       const next = name.trim();
@@ -1923,7 +1958,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         ...ds,
         labels: ds.labels.map((l) => (l.id === labelId ? { ...l, name: next } : l)),
       };
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async deleteLabel(projectId, labelId) {
@@ -1934,13 +1969,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         if (used) throw new ApiError('label-not-empty', F.labelNotEmpty);
         r.dataset = { ...r.dataset, classes: r.dataset.classes.filter((c) => c !== name) };
         r.dataset.readiness = readinessOf(r.dataset, r.masks);
-        return r.dataset;
+        return seenDataset(r);
       }
       const ds = classification(projectId);
       const l = ds.labels.find((x) => x.id === labelId);
       if (l && l.photoIds.length > 0) throw new ApiError('label-not-empty', F.labelNotEmpty);
       r.dataset = { ...ds, labels: ds.labels.filter((x) => x.id !== labelId) };
-      return r.dataset;
+      return seenDataset(r);
     },
 
     async saveAnnotation(projectId, photo, annotation: Annotation) {
@@ -2287,6 +2322,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       await sleep(120 / opts.speedUp);
       return training.estimateCandidate(advanced);
     },
+    async estimateAutomatic(projectId) {
+      void projectId;
+      await sleep(120 / opts.speedUp);
+      return { estimatedSeconds: null, basis: null };
+    },
     async describeModel(projectId, modelId, description) {
       await sleep(100 / opts.speedUp);
       return training.describe(projectId, modelId, description);
@@ -2366,6 +2406,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
     async operationsStatus(projectId) {
       return {
+        omittedInspectionCount: scene.has('omitted-inspections') ? 2 : 0,
         activeModelId: training.designations(projectId).activeModelId,
         ...(training.filesChangedAt(projectId)
           ? {
@@ -2571,7 +2612,18 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return job;
     },
     async getSearch(projectId, searchId) {
-      return training.getSearch(projectId, searchId);
+      const job = training.getSearch(projectId, searchId);
+      if (
+        scene.has('retry-training') &&
+        !interrupted &&
+        runLog.get(projectId)?.[1]?.search === searchId &&
+        job.state === 'running' &&
+        job.elapsedSeconds
+      ) {
+        interrupted = true;
+        throw new ApiError('network', '학습 진행 상태를 읽지 못했습니다.');
+      }
+      return job;
     },
     async cancelSearch(projectId, searchId) {
       return training.cancelSearch(projectId, searchId);

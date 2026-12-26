@@ -929,6 +929,10 @@ def second_opinion(project, state, user, row, body, blind):
     else:
         if blind and inspection_check and not row.get("sorting"):
             raise ApiV2Error(409, "blind_second_check", "첫 확인자의 이름과 의견을 표시하지 않는 설정입니다. 화면을 다시 열어 판정을 고르십시오.")
+        if inspection_check and body.action == "disagree" and body.verdict is not None and (
+                body.verdict == first or not row.get("sorting") and body.verdict not in ("OK", "NG")):
+            # Another opinion that is the first one says nothing, and the history would hold an action nobody can read.
+            raise ApiV2Error(422, "invalid_decision", "판정 값을 확인하십시오.")
         # Agreeing with a pass lets it stand; a disagreement always leaves the photo for review.
         chose_pass = body.action == "agree" and passing(first)
     if inspection_check:
@@ -1166,8 +1170,9 @@ def _act(project_id, request, body, *, take=False):
                 if (body.action == "agree" and row.get("source") == "inspection" and not row.get("sorting")
                         and row.get("decision") != "NG"):
                     # No pass is stored on a photo with an action nobody can read, whoever sends it.
-                    with inspection.connection(inspection.context(request, row["run"])) as db:
-                        inspection.require_readable(db, int(row["photoId"]))
+                    root = inspection.context(request, row["run"])
+                    with inspection.connection(root) as db:
+                        inspection.require_readable(db, root, int(row["photoId"]))
                 # Whether the first opinion was displayed to this person before theirs is stored with it. Everyone in a
                 # sorting inspection could read it, and a manager or an administrator before they took the check.
                 unaware = row.get("source") == "inspection" and not row.get("sorting") and access.unaware(

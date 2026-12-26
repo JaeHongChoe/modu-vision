@@ -430,6 +430,8 @@ def _inspection(stops, run):
         if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
             return None
         root = store.v2_dir(stops.project) / "inspections" / run
+        if unstarted.unreadable(stops.project, run):
+            return record_recovery.UNAVAILABLE
         if os.path.islink(root / "run.sqlite") or not store.run_file(root) or stops.ledger.execute(
                 "select 1 from mes.unread_runs where run=?", (run,)).fetchone():
             if exc := unstarted.does_not_open(root):

@@ -271,10 +271,10 @@ def test_a_name_that_only_looks_alike_is_backed_up(place, name):
 
 
 def test_the_rule_is_for_models_and_weights_only(place):
-    other = root_of(place) / "state" / "note.tmp"
-    other.parent.mkdir(exist_ok=True)
+    other = root_of(place) / "state" / "jobs" / "note.tmp"
+    other.parent.mkdir(parents=True, exist_ok=True)
     other.write_text("kept")
-    assert (root_of(there_and_back(place)) / "state" / "note.tmp").read_text() == "kept"
+    assert (root_of(there_and_back(place)) / "state" / "jobs" / "note.tmp").read_text() == "kept"
 
 
 def test_the_work_folder_of_a_running_training_does_not_stop_the_backup(place):
@@ -328,12 +328,12 @@ def test_a_link_to_a_file_the_backup_leaves_out_is_no_backup(place):
 
 
 def test_a_private_key_that_comes_during_the_copy_is_no_backup(place, monkeypatch):
-    note = root_of(place) / "state" / "note.txt"
-    note.parent.mkdir(exist_ok=True)
+    note = root_of(place) / "state" / "jobs" / "note.txt"
+    note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("nothing")
     key = "\n".join(("-----BEGIN PRIVATE KEY" + "-----", "AAAA", "-----END PRIVATE KEY" + "-----"))
     while_copying(monkeypatch, "note.txt", lambda path, count: path.write_text(key))
-    with pytest.raises(ValueError, match="state/note.txt"):
+    with pytest.raises(ValueError, match="state/jobs/note.txt"):
         team_restore.backup(root_of(place), root_of(place).parent / "backup.tar.gz")
 
 

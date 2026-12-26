@@ -3,7 +3,9 @@
 param(
     [Parameter(Mandatory)][string]$Python,
     [Parameter(Mandatory)][string]$Wheels,
-    [string]$Destination = (Join-Path $env:ProgramFiles 'Modu Line')
+    [string]$Destination = (Join-Path $env:ProgramFiles 'Modu Line'),
+    # Without this, an existing configuration or key file is always kept.
+    [switch]$ReplaceConfiguration
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot
@@ -147,9 +149,26 @@ foreach ($role in 'gateway','collector') {
     Copy-Item -LiteralPath (Join-Path $source $role) -Destination $Destination -Recurse
 }
 Copy-Item -LiteralPath (Join-Path $source 'python\modu_line') -Destination (Join-Path $Destination 'gateway') -Recurse
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+# Returns whether the file has to be written. An existing one stays, or is moved aside on request.
+function Test-LineConfigurationNeeded([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path)) { return $true }
+    Assert-LineItem $Path
+    if (!$ReplaceConfiguration) {
+        Write-Host "기존 설정을 그대로 둡니다. $Path"
+        return $false
+    }
+    $old = "$Path.before-$stamp"
+    for ($n = 2; Test-Path -LiteralPath $old; $n++) { $old = "$Path.before-$stamp-$n" }
+    Move-Item -LiteralPath $Path -Destination $old
+    # The moved file may hold a key. No service reads it any more.
+    Set-LineAccess $old @() 'Read' -File
+    Write-Host "기존 설정을 옮겼습니다. $old"
+    return $true
+}
 foreach ($file in 'site.toml','camera.toml') {
     $target = Join-Path $cfg $file
-    if (!(Test-Path -LiteralPath $target)) {
+    if (Test-LineConfigurationNeeded $target) {
         $role = if ($file -eq 'site.toml') { 'gateway' } else { 'collector' }
         $sample = [IO.File]::ReadAllText((Join-Path $source "$role\example.toml"), [Text.Encoding]::UTF8)
         $sample = $sample.Replace('/home/LINE_USER/.local/state/modu-line', $state.Replace('\','/'))
@@ -160,13 +179,12 @@ foreach ($file in 'site.toml','camera.toml') {
         $sample = $sample.Replace('/srv/camera/parts', $state.Replace('\','/') + '/parts')
         $sample = $sample.Replace('/home/LINE_USER/watched/line-1', $state.Replace('\','/') + '/watched')
         [IO.File]::WriteAllText($target, $sample, [Text.UTF8Encoding]::new($false))
-    } else { Assert-LineItem $target }
+    }
     Set-LineAccess $target $both 'Read' -File
 }
 foreach ($file in 'key.env','camera.env') {
     $target = Join-Path $cfg $file
-    if (!(Test-Path -LiteralPath $target)) { New-Item -ItemType File -Path $target | Out-Null }
-    else { Assert-LineItem $target }
+    if (Test-LineConfigurationNeeded $target) { New-Item -ItemType File -Path $target | Out-Null }
     $reader = if ($file -eq 'key.env') { $gateway } else { $collector }
     Set-LineAccess $target @($reader) 'Read' -File
 }

@@ -42,14 +42,14 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     page = cover_part(html)
     assert html.index('<section class="cover"') < html.index("<h2>보고서 정보</h2>")
     for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "확인 및 승인",
-                 "작성", "검토", "승인", "서명", "문서 번호", "RPT-", "재검률", "놓친 불량"):
+                 "작성", "검토", "승인", "서명", "문서 번호", "RPT-", "평가 재검률", "놓친 불량"):
         assert text in page, text
     assert page.count('<svg class="chart"') == 2
     assert "정답 종류별 분류 결과" in page and "사진 수 (장)" in page
     # The headline missed count is the model's recorded one (the same number every screen shows), even when
     # operating verdicts cannot be measured; those are never written as zero.
     assert re.search(r'k-label">놓친 불량</p><p class="k-value">1장', page)
-    assert re.search(r'k-label">재검률</p><p class="k-value">미측정', page)
+    assert re.search(r'k-label">평가 재검률</p><p class="k-value">미측정', page)
     assert "운영 모델이 아닙니다" in page and "보류" in page
     assert 'k-label">평가 사진</p><p class="k-value">4장' in page
     assert "삭제한 모델" in page and "모델 삭제 시각" in page
@@ -135,7 +135,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     with inspection.connection(root) as db:
         db.execute("create table run(spec text)")
         db.execute("insert into run values(?)", (json.dumps(dict(modelId=model_id, policy=policy,
-                                                                createdAt="2026-12-02T00:30:00+00:00")),))
+                                                                mode="verdict", createdAt="2026-12-02T00:30:00+00:00")),))
         db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
         db.execute("insert into photos values(1,'a.png',?,'OK','process-token','2026-12-02T01:00:00Z')",
                    (json.dumps(dict(verdict="REVIEW", prediction="defect")),))
@@ -157,8 +157,13 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     page = cover_part(html)
     kpi = dict(re.findall(r'k-label">([^<]+)</p><p class="k-value">([^<]+)</p>', page))
     assert kpi == {"놓친 불량 정정": "1장", "재검률": "50.0%", "과검출 정정": "0장", "확인 없이 자동 합격": "1장"}
-    assert "자동 판정 재검 2장 / 처리 4장 · 재검 대기 1장" in page
-    assert "자동 판정 재검 2장 / 처리 4장 · 재검 대기 1장" in sheets
+    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in page
+    assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in sheets
+    # The photo a person settled still counts as sent to review, and no longer as waiting.
+    text = re.sub(r"(<[^>]+>\s*)+", "|", html)
+    assert "|처음 재검|2|확인 대기|1|" in text and "현재 재검" not in text
+    # The live count is kept in SQL beside the settle paths; it must stay the report's 확인 대기.
+    assert inspection.status(root, project=project)["reviewCount"] == 1
     assert "미처리 1장" not in page
     assert f"번호 {model_id[:6]}" in page and f"번호 {model_id[:6]}" in sheets
     assert "None" not in page
@@ -200,7 +205,7 @@ def test_stopped_inspection_reports_review_among_processed_photos(server, proces
     page = cover_part(html)
     assert f'k-label">재검률</p><p class="k-value">{rate}</p>' in page
     assert "재검률" in sheets and rate in sheets
-    for words in (f"자동 판정 재검 {processed}장 / 처리 {processed}장", f"재검 대기 {processed}장",
+    for words in (f"자동 판정 재검 {processed}장 / 처리 {processed}장", f"확인 대기 {processed}장",
                   f"미처리 {3 - processed}장", "다시 검사하십시오"):
         assert words in page and words in sheets, words
     assert f"<td>미처리</td><td>미처리</td><td>{3 - processed}</td>" in html
@@ -449,7 +454,7 @@ def test_partial_box_counts_are_unmeasured_on_cover_and_spreadsheet(named, monke
     assert "박스 수 한도" in rc.html(report.cover)
     kpi = {k.label: k.value for k in report.cover.kpis}
     assert kpi["놓친 불량"] == kpi["과검출"] == "미측정"
-    assert kpi["재검률"] == "100.0%"
+    assert kpi["평가 재검률"] == "100.0%"
     assert "놓친 불량 (합격) 0장" not in str(report.cover.rows())
     assert "놓친 불량 (합격)" in str(rc.verdict_bar("불량 사진", ["OK", "REVIEW"], True, limited=True))
     info = dict(report[0].rows)
@@ -497,7 +502,7 @@ def test_previous_region_never_becomes_a_green_zero_or_the_current_headline(name
                          dict(defective=False, verdict="REVIEW", verdictAtThreshold="OK")], policy=policy,
                         evidence={"independentDefects": 0, "independentMisses": 0, "missRateTarget": .05})
     page, summary = rc.html(cover), dict(cover.rows())
-    for label in ("놓친 불량", "재검률", "과검출", "평가 사진"):
+    for label in ("놓친 불량", "평가 재검률", "과검출", "평가 사진"):
         assert f"이전 영역 · {label}" in page and f"이전 영역 · {label}" in summary
         assert label not in summary
     assert cover.kpis[0].value == "0장" and cover.kpis[0].tone == "muted"
@@ -552,7 +557,7 @@ def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named
                         evidence={"status": "open"})
     kpi = {k.label: k for k in cover.kpis}
     assert kpi["놓친 불량"].value == "2장" and kpi["놓친 불량"].tone == "fail"
-    assert kpi["재검률"].value == "5.0%"
+    assert kpi["평가 재검률"].value == "5.0%"
     assert cover.basis_status.startswith("보류")
     page = rc.html(cover)
     assert "놓친 불량 (합격)" in page and "불량 사진: " in page

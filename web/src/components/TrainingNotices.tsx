@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useId, useRef, useState } from 'react';
 import { registrationHelps } from '../domain/denseReading';
 import { candidateTitle } from '../domain/training';
 import { trainingRunNumber } from '../domain/modelNames';
@@ -180,12 +180,13 @@ export function DeviceProblemNote({
   link?: boolean;
 }) {
   const admin = useCanAdminister();
+  const engine = device.state === 'engine_missing';
   return (
     <div className="warn device-note" role="alert">
-      <b>{S.device.title}</b>
+      <b>{engine ? S.device.engineTitle : S.device.title}</b>
       <p>{device.message}</p>
-      <p>{admin ? device.action : S.device.member}</p>
-      {admin && (
+      <p>{admin ? device.action : engine ? S.device.engineMember : S.device.member}</p>
+      {admin && !engine && (
         <>
           <p className="small muted">
             {S.device.configured(device.preference, device.visibleDevices)}
@@ -207,12 +208,10 @@ export function DeviceProblemNote({
 export function PretrainedMissingNote({
   reason,
   detection = false,
-  children,
 }: {
   reason: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled';
   /** 불량 위치 검출: 파일 없이 학습한 모델을 재 본 결과도 말한다 */
   detection?: boolean;
-  children?: ReactNode;
 }) {
   const admin = useCanAdminister();
   const advice = usePretrainedNeedsText(inspectionNeedsPretrained, reason);
@@ -223,15 +222,13 @@ export function PretrainedMissingNote({
         {S.pretrained[reason]} {advice}
       </p>
       {detection && <p>{S.pretrained.detection}</p>}
-      {/* 단추와 확인 상자를 한 줄에 두어 작은 화면에서도 시작 단추가 함께 보인다 */}
-      <div className="acts pretrained-acts">
-        {admin && registrationHelps(reason) && (
+      {admin && registrationHelps(reason) && (
+        <div className="acts">
           <Link className="btn sm" to="/admin/pretrained">
             {P.link}
           </Link>
-        )}
-        {children}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

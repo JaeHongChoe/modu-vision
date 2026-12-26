@@ -267,6 +267,42 @@ def whole(row, *, words=None):
     return all(map(_answer, answers or []))
 
 
+def coherent(entries, *, regions=False):
+    """Do these entries belong together, each of which was ``accepted`` by itself? One value of one entry can be wrong and
+    still be a valid one: the name of somebody else, a good where a reject stood. Then another entry of the history says so.
+    ``regions``: people answered about the regions of the photo as well.
+
+    - An entry began with the word that the entry before it left (not where a region was answered: that changes the word
+      between two rows).
+    - A disagreement leaves nothing standing, or the good it says (the second one that a held settlement waited for).
+    - What it is about is somebody else's word, and it says which. (One about a repeat, which is no action of the photo, names
+      nothing. What an entry without an ``act`` or one that is ``legacy`` said is not known.)
+    - An undo is about an action of its own author.
+    - A disagreement by a good says that good (``opinion``); one by pressing undo says nothing more.
+
+    For the rows of an inspected photo, from the first on. It says nothing about a history whose last entries are gone."""
+    for place, entry in enumerate(entries):
+        act = entry.get("act") or {}
+        if place and not regions and entry["previous"] != entries[place - 1]["decision"]:
+            return False
+        if act.get("kind") == DISAGREE and (
+                entry["decision"] not in (None, act.get("opinion") if act.get("via") == "decide" else None)
+                or act.get("via") in ("decide", "undo") and ("opinion" in act) != (act["via"] == "decide")):
+            return False
+        if act.get("kind") not in (DISAGREE, UNDO) or type(act.get("target")) is not int:
+            continue
+        about = entries[act["target"] - 1]
+        own = says(entry["actor"]) and about["actor"] == entry["actor"]
+        if own != (act["kind"] == UNDO):
+            return False
+        said = about.get("act") or {}
+        if said.get("kind") in (UNDO, RETURN):   # nobody's word
+            return False
+        if act["kind"] == DISAGREE and said.get("kind", LEGACY) != LEGACY and act["verdict"] != said.get("verdict", about["decision"]):
+            return False
+    return True
+
+
 def last_answers(row):
     """The answers to the regions as a record from before their history says them: only the last of each."""
     regions = row.get("regionDecisions") if row.get("regionHistory") is None else None

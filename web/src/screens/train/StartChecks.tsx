@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type {
   DesignationBlocker,
@@ -36,22 +37,17 @@ export function DuplicateConflictNote({ conflicts }: { conflicts: DuplicateConfl
   );
 }
 
-/**
- * 운영에 지정할 수 없는 모델이 되는 시작은 확인 상자를 눌러야 시작할 수 있다.
- * 이미 같은 사실을 말하는 사전 학습 파일 안내 안에 놓일 때는 확인 상자만 그린다 (`inline`).
- */
-export function DesignationBlockerNote({
-  blocker,
+/** 운영에 지정할 수 없는 모델이 되는 시작의 확인란. 이것을 눌러야 시작할 수 있으므로 시작 단추와 함께 보이는 곳에 둔다. */
+export function StartConfirmation({
   confirmed,
   onConfirm,
-  inline = false,
+  titled = false,
 }: {
-  blocker: DesignationBlocker;
   confirmed: boolean;
   onConfirm: (value: boolean) => void;
-  inline?: boolean;
+  titled?: boolean;
 }) {
-  const box = (
+  return (
     <label className="check start-confirm">
       <input
         type="checkbox"
@@ -59,15 +55,24 @@ export function DesignationBlockerNote({
         onChange={(event) => onConfirm(event.target.checked)}
       />
       <span>
-        {inline || <b>{C.blocker.title}. </b>}
+        {titled && <b>{C.blocker.title}. </b>}
         {C.blocker.confirm}
       </span>
     </label>
   );
-  if (inline) return box;
+}
+
+/** 운영에 지정할 수 없는 모델이 되는 까닭과 할 일. 확인란을 다른 곳에 두는 화면에서는 `children` 없이 제목만 적는다. */
+export function DesignationBlockerNote({
+  blocker,
+  children,
+}: {
+  blocker: DesignationBlocker;
+  children?: ReactNode;
+}) {
   return (
     <div className="warn" role="alert">
-      {box}
+      {children ?? <b>{C.blocker.title}</b>}
       <p className="small">
         {blocker.message} {blocker.howToRegister}
       </p>

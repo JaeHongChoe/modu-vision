@@ -16,6 +16,7 @@ from . import photo_pages, store
 from .errors import ApiV2Error
 
 TERMINAL = {"done", "failed", "stopped"}
+END_CHECKS = 10  # about one per second; an unreadable ledger must not hold the search
 LOG = logging.getLogger(__name__)
 
 
@@ -206,17 +207,15 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                     require_weights(project["task"], candidate)
                     require_class_weights(project["task"], counts, candidate)
                     require_synthesis_catalogue(db, candidate)
+        from .task_availability import require_engine
+        require_engine(project)
         if confirmations is not None:
             # A manual search asks what a single training asks, after the options are known to be valid.
             routes.search_gate(project, candidates, confirmations)
         if automatic:
-            from . import automatic_training, training_options
+            from . import automatic_training
             routes._finalize_imports(request, project)
-            candidates = automatic_training.candidates(request, project, budget)
-            # Only a plan that could be compared at all is short for this reason.
-            single = (automatic_training.single_reason(request, project, store.read_state(project))
-                      if len(candidates) == 1 else None)
-            candidates = candidates or [training_options.Advanced()]
+            candidates, single = automatic_training.plan(request, project, budget)
         routes._refuse_while_busy(request, project, "후보 탐색")
         from backend.member_allowances import thread_slot
         with thread_slot() as wrap:
@@ -404,6 +403,7 @@ def run(request, project, jid, index=0):
     """Train the candidates in order from ``index``; a resumed search starts at its first unfinished candidate."""
     from . import routes, training_options as options
 
+    unended = {}  # child -> how often it was seen complete without the time it ended
     try:
         while not getattr(request.app.state, "search_shutdown", False):
             evaluate = False
@@ -425,11 +425,12 @@ def run(request, project, jid, index=0):
                     save(project, jid, entry)
                     from . import training_preparation
                     candidate = options.Advanced(**row["options"])
-                    automatic = entry.get("automatic", False)
-                    selection = len(entry["candidates"]) > 1
-                    speed = "precise" if automatic and entry["maxRuns"] == 4 else "fast"
-                    if automatic and index == 0:
-                        candidate = None
+                    if entry.get("automatic"):
+                        from . import automatic_training
+                        speed, candidate, selection = automatic_training.run_settings(
+                            entry["maxRuns"], len(entry["candidates"]), index, candidate)
+                    else:
+                        speed, selection = "fast", len(entry["candidates"]) > 1
                     def prepare(child_id, state, candidate=candidate):
                         routes._start_training(request,project,speed,candidate,validation_only=selection,
                                                search_id=jid,child_id=child_id,recorded_state=state)
@@ -445,7 +446,12 @@ def run(request, project, jid, index=0):
                     entry.update(manifestDigest=trained["manifestDigest"],splitDigest=trained["splitDigest"])
                     save(project,jid,entry)
                 progress = child_view(request,project,child,trained)
-                if progress["state"] in TERMINAL:
+                checks = unended.get(child, 0)
+                if progress["state"] == "done" and not progress.get("finishedAt") and checks < END_CHECKS:
+                    # The model can be complete just before the ledger commits its end. Only a view that knows the end
+                    # records how long the candidate took, and nobody may open this candidate again.
+                    unended[child] = checks + 1
+                elif progress["state"] in TERMINAL:
                     row["progress"] = progress
                     if (
                         entry["last_state"] == "stopping"

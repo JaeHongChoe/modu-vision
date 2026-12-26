@@ -184,7 +184,9 @@ def test_an_automatic_training_with_a_masked_region_shows_its_test_photos(tmp_pa
     with live_daemon(tmp_path, setup=EVERY_CANDIDATE) as start:
         api, _ = start()
         pid = create(api)
-        imported_learnable(api, pid)
+        # With the right half masked, the second candidate sometimes missed every defect
+        # at all seven checks on 16 photos per label. Give it more training steps.
+        imported_learnable(api, pid, per_label=64)
         mask_the_right_half(api, pid)
         started = api.post(f"/api/v2/projects/{pid}/training", json=dict(candidateBudget=2))
         assert started.status_code == 202, started.text

@@ -6,11 +6,11 @@ import hashlib
 import io
 import json
 import os
-import select
 import subprocess
 import threading
 import time
 import uuid
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Literal
 
@@ -46,13 +46,27 @@ def unavailable():
     return ApiV2Error(503, "smartlabel_unavailable", "스마트 라벨링 엔진을 확인하십시오.")
 
 
+def _exchange(process, payload, reply):
+    # A pipe may block both before the first byte and after a partial line.
+    # Keep this request tied to its own child even if it is replaced.
+    try:
+        process.stdin.write(json.dumps(payload) + "\n")
+        process.stdin.flush()
+        line = process.stdout.readline()
+        if not line.endswith("\n"):
+            raise ValueError("Incomplete smart labeling reply")
+        reply.set_result(json.loads(line))
+    except Exception as exc:
+        reply.set_exception(exc)
+
+
 def infer(payload):
     global _process, _ran_out
     until, seen = time.monotonic() + LIMIT_S, _ran_out
-    if not _lock.acquire(timeout=LIMIT_S):
+    if not _lock.acquire(timeout=max(0, until - time.monotonic())):
         raise unavailable()
     try:
-        if _ran_out != seen:
+        if _ran_out != seen or time.monotonic() >= until:
             # The request before this one ran into the limit: the engine does not answer.
             raise unavailable()
         try:
@@ -71,16 +85,14 @@ def infer(payload):
                     cwd=Path(__file__).resolve().parents[3],
                     **session_isolation(),
                 )
-            _process.stdin.write(json.dumps(payload) + "\n")
-            _process.stdin.flush()
-            left = max(0, until - time.monotonic())
-            if not select.select([_process.stdout], [], [], left)[0]:
-                _ran_out += 1
-                raise TimeoutError
-            data = json.loads(_process.stdout.readline())
+            reply = Future()
+            threading.Thread(target=_exchange, args=(_process, payload, reply), daemon=True).start()
+            data = reply.result(timeout=max(0, until - time.monotonic()))
             if not isinstance(data, dict) or "error" in data:
                 raise ValueError("Smart labeling worker failed")
         except (KeyError, OSError, ValueError) as exc:
+            if isinstance(exc, TimeoutError):
+                _ran_out += 1
             shutdown()
             raise unavailable() from exc
     finally:

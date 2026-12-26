@@ -150,6 +150,12 @@ export const evalCharts = {
       `실제 ${truth}, 판정 ${outcome} ${num(n)}장 사진 보기`,
   },
 
+  /** 접은 카드의 제목. 저장된 기준의 값이며 카드 안에서 움직여 보는 값이 아니다. 어느 사진에서 센 수인지 함께 쓴다. */
+  foldTitle: (cutoff: string, missed: number | null, defects: number) =>
+    `저장된 판정 기준 ${cutoff} · 이 기준에서 놓친 불량 ${
+      missed === null ? '미측정' : `${num(missed)}장`
+    } (검증 불량 ${num(defects)}장 중)`,
+
   /* 조절과 저장 */
   control: {
     label: '판정 기준',

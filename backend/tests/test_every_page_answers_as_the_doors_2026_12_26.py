@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import field_evidence, inspection, model_manifests, report_tables, store, training_options
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_crosscheck_paths import until
@@ -132,7 +133,7 @@ def test_a_new_evaluation_without_a_good_label_sends_every_photo_to_a_person(sit
     assert metrics["review"] == metrics["total"] == 50 and set.union(*calls(metrics).values()) == {"REVIEW"}
     assert metrics.get("missed") is None and {row.get("missed") for row in metrics["photos"]} == {None}
     assert report["rankingAllowed"] is False
-    place.api.patch(place.base, json=dict(normalLabel=OLD)).raise_for_status()
+    save_good_label(place.api, place.base, OLD).raise_for_status()
     assert single(place) == ("NG", None)
     report = evaluated(place)
     assert calls(report["metrics"]) == calls(before["metrics"]) and report["rankingAllowed"] is before["rankingAllowed"] is True
@@ -231,7 +232,7 @@ def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkey
     told = forecast(place)
     assert (told["held"], told["holdReason"], told.get("evaluation"), told.get("daily")) == (True, "normal_label_changed", None, None)
     html = report(place)
-    assert "<td>재검</td><td>50</td>" in html
+    assert "<td>평가 사진의 재검</td><td>50</td>" in html
     assert "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다." in html
     # The defects that such a model lets go are not measured, and no 0 says otherwise.
     assert "<td>자동 합격 보류 전 판정에서 합격한 불량 사진</td><td>미측정</td>" in html
@@ -249,7 +250,7 @@ def test_the_report_and_the_forecast_of_a_project_without_a_good_label(site, kin
     told = forecast(place)
     assert (told["held"], told.get("evaluation"), told.get("daily")) == (True, None, None)
     html = report(place)
-    assert "<td>재검</td><td>50</td>" in html and "학습 당시와" not in html
+    assert "<td>평가 사진의 재검</td><td>50</td>" in html and "학습 당시와" not in html
     assert "양품 이름표가 정해지지 않아 사람이 판정을 확인합니다." in html
     assert "<td>자동 합격 보류 전 판정에서 합격한 불량 사진</td><td>미측정</td>" in html
 

@@ -661,7 +661,11 @@ test('삭제한 검사의 근거가 남으면 확인할 수 없는 사진 대신
   const evidence = page.locator('#pass-evidence');
   await expect(evidence).toContainText('관리자와 삭제 전 백업');
   await evidence.getByRole('button', { name: /근거 보기/ }).click();
-  await expect(evidence.getByTestId('routing-forecast')).toContainText('삭제한 검사로 집계 보류');
+  const counted = evidence.locator('[data-condition="field_defects"]');
+  await expect(counted).toContainText('집계 보류');
+  await expect(counted).toContainText('삭제한 검사에 확인하지 않은 사진이 있어');
+  // 셀 수 없는 수를 0개로 적지 않는다.
+  await expect(counted.getByText('0개', { exact: true })).toHaveCount(0);
   await expect(evidence.getByRole('link', { name: '앞선 검사 확인' })).toHaveCount(0);
   await expect(evidence).not.toContainText('앞선 합격 후보의 재검을 끝내십시오');
 });

@@ -1,0 +1,72 @@
+/* 운영 → 모델 → 품목 평가표 (screens/operation/EvaluationSheets.tsx) */
+.sheet-screen .sheet-body {
+  gap: var(--s-5);
+}
+.sheet-screen .card .h3,
+.sheet-screen .sheet-body > div p {
+  margin: 0;
+}
+.sheet-holds {
+  margin: 0;
+  padding-left: var(--s-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.sheet-holds p {
+  margin: var(--s-1) 0 0;
+  max-width: 80ch;
+  color: var(--text-2);
+}
+.stat-row.sheet-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.sheet-stats .defect-risk {
+  color: var(--fail);
+}
+.sheet-stats small {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.sheet-screen .data-table caption {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+.sheet-form {
+  align-items: flex-end;
+  gap: var(--s-3) var(--s-4);
+}
+.input.sheet-number {
+  width: 7em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-facts th[scope='row'] {
+  width: 20em;
+  vertical-align: top;
+}
+.sheet-facts td {
+  overflow-wrap: anywhere;
+}
+.sheet-loose {
+  gap: var(--s-1);
+}
+.sheet-limits {
+  margin: var(--s-2) 0 0;
+  padding-left: var(--s-5);
+  max-width: 90ch;
+  color: var(--text-2);
+}
+@media (max-width: 960px) {
+  .stat-row.sheet-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .stat-row.sheet-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sheet-facts th[scope='row'] {
+    width: 9em;
+  }
+}

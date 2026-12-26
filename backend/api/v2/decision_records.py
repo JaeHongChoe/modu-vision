@@ -129,9 +129,19 @@ def forget(directory):
     _sure.pop(str(directory / FILE), None)
 
 
+# Index only the page candidates. The full record and its history are still
+# checked on read. A damaged body must not prevent an unrelated write.
+LINE_PAGE_ORDER = "case when json_valid(body) then coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at) end"
+LINE_PAGE_CANDIDATE = """case when json_valid(body) then json_extract(body,'$.source')='api'
+    and json_extract(body,'$.humanVerdict') in ('OK','NG') and json_extract(body,'$.verdict') in ('합격','불합격')
+    and json_extract(body,'$.decisionSourceRun') is null and json_extract(body,'$.carriedDecision') is null end"""
+
+
 def _schema(db):
     db.execute("create table if not exists mes.decisions(id text primary key, at text, body text)")
     db.execute("create index if not exists mes.decision_time on decisions(at,id)")
+    db.execute(f"create index if not exists mes.decided_line_page on decisions({LINE_PAGE_ORDER},id) "
+               f"where {LINE_PAGE_CANDIDATE}")
     field_evidence.schema(db)
     from . import line_commissioning
     line_commissioning.schema(db)
@@ -412,7 +422,8 @@ def restore_sorting(record, directory, modes):
 
 def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     """Write the stored record of one inspected photo from the inspection, and note that the ledger is in step."""
-    from . import carried
+    from . import carried, doubted_values
+    doubted_values.note(db, pid, doubted_values.against_record(db, root.name, pid))   # before the record is written anew
     save(db, derive(db, root, project_id, spec, pid, data), field_state=field_state)
     carried.sync(db, root)
 
@@ -424,7 +435,7 @@ ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverif
 
 def derive(db, root, project_id, spec, pid, data=None):
     """The decision record that the inspection gives for one photo. Nothing is written."""
-    from . import inspection as runs
+    from . import doubted_values, inspection as runs
     attach(db, root.parent.parent)
     raw = item = runs.photo(db, pid)
     details = runs.carry.read(db, pid) or {}
@@ -464,6 +475,8 @@ def derive(db, root, project_id, spec, pid, data=None):
             if meta is None:
                 if event["revision"] in acts:   # nobody can read it: ``history_entries.accepted`` takes no such entry
                     event["act"] = None
+                    if (pid, str(event["revision"])) in doubted_values.marked(db, doubted_values.ACTION, [pid]):
+                        event[doubted_values.DOUBTED] = True   # an older copy of the inspection has no mark of it
                 continue
             # What the person did and meant, as a line record says it (``act``): the opinions are read from it
             # (``opinions``), and the row alone does not tell a dispute from an undo, nor what was disputed.

@@ -48,6 +48,7 @@ httpx.Client.__init__ = _compat_httpx_init
 
 from backend.api.routes_automation import router as automation_router
 from backend.automation.catalog import is_catalog_metadata
+from backend.product_version import VERSION
 from backend.api.routes_annotation import router as annotation_router
 from backend.api.routes_compute import router as compute_router
 from backend.api.routes_dataset import router as dataset_router
@@ -106,7 +107,6 @@ from backend.utils.error_catalog import (
 
 logger = logging.getLogger("vision_ai_studio.daemon")
 
-VERSION = "0.1.0"
 
 from backend.contracts.context import (
     ArtifactRef, ArtifactRegistration, ContextRegistry, current_project_context,
@@ -324,6 +324,7 @@ async def lifespan(app: FastAPI):
         async with _admitted_lifespan(app):yield
 
 
+INSPECTION_SHUTDOWN_SECONDS = 5
 
 
 @asynccontextmanager
@@ -350,6 +351,8 @@ async def _admitted_lifespan(app: FastAPI):
             inspection.recover_watches(app)
             inspection_retention.start(app)
             line_originals.start(app)
+            from backend.api.v2 import server_care
+            server_care.recover(app)
             inspection.decision_records.dispatch(app)
             # Away from the delivery loop: a busy inspection or an output folder that does not answer
             # must not hold up the alerts.
@@ -365,11 +368,11 @@ async def _admitted_lifespan(app: FastAPI):
         logger.info("Vision AI Studio backend daemon initialized (v%s).", VERSION)
         yield
     finally:
-        if hasattr(app.state, "inspection_shutdown"):
-            app.state.inspection_shutdown.set()
+        if hasattr(app.state, "inspection_writes"):
+            until = time.monotonic() + INSPECTION_SHUTDOWN_SECONDS
+            app.state.inspection_writes.close(until)
             # The delivery, mail, retention and follow-up loops open project stores. Give the pass they
             # are in a moment to end, so nothing of this service touches a store after it has stopped.
-            until = time.monotonic() + 5
             for worker in getattr(app.state, "inspection_threads", ()):
                 worker.join(max(0, until - time.monotonic()))
             app.state.inspection_threads = []
@@ -447,10 +450,13 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     # Store project base directory in app state
     p_dir = Path(project_dir) if project_dir else (ROOT_DIR / "projects")
     p_dir.mkdir(parents=True, exist_ok=True)
-    app.state.inspection_shutdown = threading.Event()
+    from backend.api.v2 import inspection_writes
+    inspection_writes.start(app)
     app.state.project_dir = p_dir
     from backend.api.v2.inspection_folders import validate_startup
     validate_startup(app)
+    from backend.api.v2.evaluation_newness import start_reader
+    start_reader()
     app.state.context_registry = ContextRegistry(p_dir)
 
     # The Electron supervisor provides a fresh capability for each daemon process.

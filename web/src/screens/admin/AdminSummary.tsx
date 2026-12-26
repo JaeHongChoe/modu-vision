@@ -248,6 +248,7 @@ function backupTile(b: Summary['backup']): Tile {
   const base = { key: 'backup', title: M.backup.title, to: '/admin/storage#backup-title' };
   if (!b.teamInstall) return { ...base, tone: 'info', value: M.backup.single, details: [] };
   const details = (b.issues ?? []).map((i) => M.alerts.storage[i] ?? i);
+  if (b.files?.nextFits === false) details.push(M.backup.lowSpace);
   if (b.historyIncomplete) details.push(M.backup.damaged);
   if (b.restoreIncomplete) details.push(M.backup.restoreDamaged);
   // 백업 기록은 최신순이다. 앞선 성공 이후의 실패와 완료 미확인을 별도로 대조한다.
@@ -270,7 +271,11 @@ function backupTile(b: Summary['backup']): Tile {
       ? M.backup.next(next)
       : b.schedule === 'inactive'
         ? M.backup.off
-        : M.backup.unknown,
+        : b.schedule === 'missing'
+          ? M.backup.missing
+          : b.schedule === 'other'
+            ? M.backup.other
+            : M.backup.unknown,
   );
   const receipt = b.lastRestore;
   if (receipt) {

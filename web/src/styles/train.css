@@ -220,8 +220,26 @@ select:not([class]),
   border-top: 1px solid var(--line);
   padding-top: var(--s-4);
 }
+/* 시작 단추와 그것을 여는 확인란은 화면 아래에 붙인다. 위 안내의 수와 글꼴 높이에 따라 창 밖으로 밀려나지 않는다. */
 .train-acts {
-  padding: var(--s-4) 0;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  flex-flow: row wrap;
+  justify-content: center;
+  padding-block: var(--s-2);
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.train-acts > .start-confirm {
+  flex: 0 0 100%;
+  justify-content: center;
+  margin-top: 0;
+  text-align: left;
+}
+/* 키보드로 옮긴 초점이 붙은 막대 뒤에 놓이지 않게 한다 */
+:root:has(.train-acts) {
+  scroll-padding-bottom: 10rem;
 }
 @media (max-height: 840px) {
   .screen.s3 {
@@ -240,11 +258,6 @@ select:not([class]),
   }
   .train-acts {
     padding-block: var(--s-1);
-  }
-  .train-acts:has(> button + button) {
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: center;
   }
 }
 .recap span.small {
@@ -339,14 +352,4 @@ select:not([class]),
 }
 .start-confirm input {
   margin-top: 4px;
-}
-/* 사전 학습 파일 안내 안에서는 파일 등록 단추 옆에 놓인다 */
-.pretrained-acts {
-  align-items: center;
-}
-.pretrained-acts:empty {
-  display: none;
-}
-.pretrained-acts .start-confirm {
-  margin-top: 0;
 }
