@@ -524,7 +524,7 @@ export function useBoxEdits({
     if (
       refused?.kind === 'error' &&
       refused.code === 'label_request_open' &&
-      sameBoxes(res.value, serverBoxes(photoId))
+      sameBoxes(res.value.boxes, serverBoxes(photoId))
     ) {
       // 요청이 열려 거절된 변경을 모두 되돌렸다. 저장된 박스와 같으므로 다시 보내지 않는다.
       setLocal(photoId, undefined);

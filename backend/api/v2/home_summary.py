@@ -222,9 +222,7 @@ def summarize(project, actor=None):
     reject_held = held = notice = config = authority = pass_reason = criterion = None
     unknown = False
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
-        policy_state = dict(state, photos={}, labels=sorted(
-            set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold
-        ))
+        policy_state = store.without_photos(state, counts)
         with evaluation_jobs.only_looking():
             try:
                 facts = inspection.run_policy(project, designated, policy_state)

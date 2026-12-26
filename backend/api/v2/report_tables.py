@@ -407,7 +407,7 @@ def _classification_validation_line(project, model_id, entry, current, facts, va
     """Only pair counts from the same assessment. Older reports can lack the scored rows."""
     from . import classification_assessment
     from .missed_evidence import keep_misses
-    state = dict(current, jobs={model_id: entry}, photos={})
+    state = dict(store.without_photos(current, store.metadata(project)[1]), jobs={model_id: entry})
     assessment = missed_evidence.or_unknown(
         project, model_id, lambda: classification_assessment.read(project, state, model_id, entry))
     raw = "미측정"

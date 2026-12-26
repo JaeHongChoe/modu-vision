@@ -2972,8 +2972,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             raise stored_results.Unread()
         if "evaluationFacts" not in summary:
             from .designation import summarize
-            state, _ = store.metadata(project)
-            facts = summarize(project, dict(state, photos={}), summary)
+            state = store.without_photos(*store.metadata(project))
+            facts = summarize(project, state, summary)
             summary = dict(summary, evaluationFacts=missed_evidence.keep_misses(project, state, model_id, entry, facts))
         return {**summary, "modelId":model_id, "deletedAt":entry["deletedAt"], "modelDisplayName":name,
                 "cleanupPending":bool(pending_model_cleanup(project, {model_id: entry})),
@@ -3064,7 +3064,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             result = dict(result, currentLabels=targets)
     from .designation import needs_pretrained_file, summarize
     state, counts = store.metadata(project)
-    facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
+    facts_state = store.without_photos(state, counts)
     if project["task"] == "classification" and result.get("mistakes"):
         result = dict(result, mistakes=missed_evidence.mistake_kinds(project, model_id, entry, facts_state, result["mistakes"]))
     if project["task"] in ("detection", "segmentation"):
@@ -3306,6 +3306,8 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     with store.one_reading():
         # A photo that cannot be judged is refused with its own reason, whatever is known about the model.
         await run_in_threadpool(require_original_bytes, data)
+        from . import inspection
+        stamp = await run_in_threadpool(inspection.carry.runtime_stamp, Path(project["models_dir"]) / model_id)
         try:
             files = await run_in_threadpool(_files_for_answer, project, model_id)
         except model_binding.Changed as exc:
@@ -3325,9 +3327,8 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
                 logging.getLogger(__name__).exception("Prediction preview unavailable")
         await run_in_threadpool(inspection_region.recheck, project, result)
         if project["task"] != "image_enhancement":
-            from . import inspection
             with model_files.using(files):
-                result = await run_in_threadpool(inspection.judge_single, project, model_id, result, received_at)
+                result = await run_in_threadpool(inspection.judge_single, project, model_id, result, received_at, files, stamp)
     from .field_evidence import ANSWER
     result.pop(ANSWER, None)   # for the records of an inspection and of a line
     return dict(result, processingMs=round((time.monotonic() - started) * 1000, 2))
@@ -3424,7 +3425,7 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
         result = patch.predict(io.BytesIO(data))
         digest = save_overlay(Path(project["models_dir"]) / model_id, result)
         from .inspection import lacks_one_good_class
-        if lacks_one_good_class(project, policy_state or store.metadata(project)[0], meta=patch.meta):
+        if lacks_one_good_class(project, policy_state or store.without_photos(*store.metadata(project)), meta=patch.meta):
             result.update(verdict="REVIEW", reason="normal_label_changed", heldModelGood=False)
         return dict(modelId=model_id, name=name, **result,
                     heatmapUrl=_heatmap_url(project, model_id, digest) if digest else None)

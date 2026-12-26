@@ -36,6 +36,11 @@ def drifted(model):
 
 HOLDS = {
     "too few defects": (lambda model: dict(autoPassMinimumDefects=5000), "pass_candidate_held"),
+    "masked region": (lambda model: {inspection_region.KEY: dict(REGION, outside="mask")}, inspection_region.HIDDEN_REASON),
+    "masked region and drift": (lambda model: {inspection_region.KEY: dict(REGION, outside="mask"),
+                                              drift_watch.HOLD: drifted(model)}, inspection_region.HIDDEN_REASON),
+    "changed region and drift": (lambda model: {inspection_region.KEY: REGION, drift_watch.HOLD: drifted(model)},
+                                 field_evidence.DRIFT_HOLD),
     "another region": (lambda model: {inspection_region.KEY: REGION}, inspection_region.CHANGED_REASON),
     "back in operation": (lambda model: {designation.HISTORY: served_before(model)}, field_evidence.REENTRY_REASON),
     "a change seen": (lambda model: {drift_watch.HOLD: drifted(model)}, field_evidence.DRIFT_HOLD),
@@ -228,3 +233,41 @@ def test_a_patch_model_passes_nothing_at_any_door(doors, monkeypatch, task, oper
     answers, one = ask()
 
     assert set(answers.values()) == {("REVIEW", "automatic_pass_suspended")} and one["heldModelGood"] is True
+
+
+@pytest.mark.parametrize("when", ["before", "during", "stop", "same bytes", "region", "unreadable"])
+def test_a_single_answer_does_not_outlive_the_files_or_region_it_read(site, monkeypatch, when):  # noqa: F811
+    from backend.api.v2 import model_binding
+    from backend.engine.getitune_runtime import Classifier
+
+    place = site(NFC, NFD, missed=0)
+    files = model_binding.load(place.project, MODEL)
+    path = files.root / "classifier.onnx"
+    expected = model_binding.REASON
+    if when == "before":
+        path.write_bytes(b"another model")
+    elif when == "unreadable":
+        def broken(*args):
+            raise OSError("region unavailable")
+        monkeypatch.setattr(inspection_region, "prepare", broken)
+        expected = inspection_region.UNREADABLE_REASON
+    else:
+        def while_judging(self, image):
+            if when == "region":
+                change(place.project, {inspection_region.KEY: REGION})
+            elif when == "stop":
+                with store.transaction(place.project) as state:
+                    state[model_binding.KEY]["changedAt"] = "2026-12-26T00:00:00+00:00"
+            else:
+                path.write_bytes(b"another model" if when == "during" else path.read_bytes())
+            return NFC, .99
+        monkeypatch.setattr(Classifier, "predict", while_judging)
+        if when == "region":
+            expected = inspection_region.CHANGED_REASON
+        elif when == "same bytes":
+            expected = "changed_evidence"
+    reply = place.api.post(f"{place.base}/models/{MODEL}/predict", files=dict(file=("part.png", place.picture(), "image/png")))
+    answer = reply.raise_for_status().json()
+    assert (answer["verdict"], answer["reason"]) == ("REVIEW", expected)
+    if when in ("before", "during", "stop", "same bytes"):
+        assert answer["heldModelGood"] is False

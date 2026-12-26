@@ -466,7 +466,7 @@ def _normal_changed(state, answers):
         return True
     # Older reassessments did not store a revision. A rename preserves the old spelling as
     # an alias. Dropping it, assigning the role elsewhere or choosing sorting changes the rule.
-    names = store.normal_names(dict(state, photos={}))
+    names = store.normal_names(state)
     if names is None:
         return bool(answers.good)
     if names:
@@ -505,7 +505,8 @@ def assessment(project, state, entry):
                        **{key: scores.get(key) if _count(scores.get(key), item["evaluated"]) else None
                           for key in ("missed", "falseRejects", "review")})
         answers = applied[2] if len(applied) > 2 else None
-        if _normal_changed(state, answers):
+        current = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
+        if _normal_changed(current, answers):
             # The previous measurements remain in history. With no normal class, only a
             # historical comparison can be shown and it can never authorize a pass.
             historical = store.explicit_roles(state) and not state.get("normal_label")
@@ -554,7 +555,8 @@ def check_approval(project, model_id, state, expected_revision):
         from .verdict import own_good_class, project_normal_classes
         runtime = classifier(model_id, Path(project["models_dir"]))
         if runtime is not None:
-            normal = project_normal_classes(runtime.metadata["classes"], dict(state, photos=state.get("photos", {})))
+            current = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
+            normal = project_normal_classes(runtime.metadata["classes"], current)
             if not own_good_class(state, normal, runtime.metadata):
                 raise ApiV2Error(409, "normal_label_changed",
                                  "양품 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")

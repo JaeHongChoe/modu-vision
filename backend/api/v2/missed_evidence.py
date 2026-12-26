@@ -131,11 +131,18 @@ def _detection_files(project, model_id):
     return [path for path in (root / name for name in DETECTION_FILES) if stored_results.there(path)]
 
 
+def _roles(state):
+    """Keep labels known only from photos, also in a reading prepared outside the project lock."""
+    if not state.get("photos"):
+        return store.without_photos(state, {})
+    return store.without_photos(state, {"labels": store.all_labels(state)})
+
+
 def _good_names(meta):
     """The good label of today with its earlier names, as the mark of a reading keeps it; "" while there is none."""
     if not meta.get("normal_label"):
         return ""
-    meta = dict(meta, photos={})  # One answer for the whole state and for its settings alone.
+    meta = _roles(meta)
     others = sorted(label_names.of_others(meta))
     return _encoded(sorted({store.role_key(name) for name in store.normal_names(meta)}) + ([others] if others else []))
 
@@ -377,6 +384,9 @@ def scan(db, project, meta, jobs, raw=None, late=False, failed=None):
         if _ready(db):
             db.executemany("DELETE FROM missed_scans WHERE job=?", [(model_id,) for model_id in jobs])
         return
+    if "photos" not in meta and meta.get("normal_label"):
+        from . import photo_pages
+        meta = store.without_photos(meta, photo_pages.metadata(db)[1])
     ahead = _ahead.get().get(_good_names(meta), {}) if _ahead.get() and not late else {}
     # Written at the end: reading many results takes long, and nobody else can write to the catalogue meanwhile.
     read = list(_read(db, project, meta, jobs, raw, ahead, not late and reading(project), failed))
@@ -394,7 +404,7 @@ def _read(db, project, meta, jobs, raw, ahead, leave=False, failed=None):
     """``(model, mark, new rows, odd)`` of each result that is not read under these conditions yet. ``ahead`` has what
     was read already, or None for a model whose reading failed. ``leave``: only new results are read. ``failed`` is told
     a model whose reading raises, and the others go on."""
-    meta = {**meta, "photos": {}}  # Only the settings are needed. Looking for a label among all photos takes long.
+    meta = _roles(meta)
     ready = _ready(db)
     stamps = dict(rows_of(db, "missed_scans", ("job", "stamp"))) if ready else {}
     for model_id, job in jobs.items():
@@ -462,7 +472,7 @@ def require_read(project, state):
     if ahead is None or _good_names(state) in ahead or project["task"] != "classification" or reading(project):
         return
     if _unread(project, state):
-        raise ReadFirst({key: value for key, value in state.items() if key not in ("photos", "jobs")})
+        raise ReadFirst({key: value for key, value in _roles(state).items() if key not in ("photos", "jobs")})
 
 
 def require_all_read(project, state):
@@ -520,7 +530,7 @@ def _read_ahead(project, meta):
         log.exception("Project %s: the results of model %s could not be read", name, model_id)
 
     with photo_pages.connection(project) as db:
-        if _good_names(photo_pages.metadata(db)[0]) != _good_names(meta):
+        if _good_names(store.without_photos(*photo_pages.metadata(db))) != _good_names(meta):
             raw, jobs = _stored_jobs(db, project)
             for model_id, *read in _read(db, project, meta, jobs, raw, {}, failed=failed):
                 found[model_id] = read
@@ -555,7 +565,7 @@ def refresh(project, *, start=False, stop=None, failed=None):
     with store.project_lock(project), photo_pages.connection(project) as db:
         if _ready(db):
             _create(db)  # Each table and each trigger that refuses changes is put back by itself if it is missing.
-        meta, _ = photo_pages.metadata(db)
+        meta = store.without_photos(*photo_pages.metadata(db))
         raw, jobs = _stored_jobs(db, project)
         if start and project["task"] == "classification" and _ready(db):
             good = _good_names(meta)
@@ -593,7 +603,7 @@ def start_reading(app):
     def ended(project, good):
         """The good label may have been cleared or renamed meanwhile. Under the lock, so that no change falls between."""
         with store.project_lock(project):
-            if stop.is_set() or _covers(project, "|" + good, _good_names(store.metadata(project)[0])):
+            if stop.is_set() or _covers(project, "|" + good, _good_names(store.without_photos(*store.metadata(project)))):
                 _late.pop(str(store.v2_dir(project)), None)
                 return True
 
@@ -779,13 +789,13 @@ def load(project, state, db=None, *, stored=False):
             unread[model_id] = job
         elif live:
             again[model_id] = job
-    if unread and not previewing.get() and _good_names(photo_pages.metadata(db)[0]) == _good_names(state):
+    if unread and not previewing.get() and _good_names(store.without_photos(*photo_pages.metadata(db))) == _good_names(state):
         scan(db, project, state, unread, None, True)
         ready = _ready(db)
         marks = dict(rows_of(db, "missed_scans", ("job", "live"))) if ready else {}
         unread = {model_id: job for model_id, job in unread.items() if marks.get(model_id)}
     # Not stored: a preview, a good label that is not saved yet, and what cannot be interpreted.
-    rows, meta = [], dict(state, photos={})
+    rows, meta = [], _roles(state)
     for model_id, job in {**again, **unread}.items():
         known = rows_of(db, "missed_defects", ("photo", "source"), "WHERE model=?", (model_id,)) if ready else ()
         odd = []
@@ -890,7 +900,7 @@ def shows_defect(project, state, record, photo):
         recorded = renamed(state, record.truth).get("label")
         if recorded and store.same_label(label, recorded):
             return True
-        return record.roles_known and store.label_key(label) not in record.good
+        return record.roles_known and record.good.isdisjoint(store.label_key(value) for value in label_names.names_of(state, label))
     if not record.placed:
         return False  # Whether the marks are still in the recorded place cannot be told: two people have to look.
     if task == "segmentation":
@@ -909,8 +919,12 @@ def present_name(state, name, names=None, *, renames=0):
     current = name
     for old, new in (state.get("labelRenames") or [])[renames:]:
         if old == current:
+            if new is None:
+                break  # A later [None, name] belongs to another label.
             current = new
-    return current if current in names else name
+    if current in names:
+        return current
+    return label_names.present(state, name, names) if not renames and current == name else name
 
 
 def renamed(state, photo, names=None):

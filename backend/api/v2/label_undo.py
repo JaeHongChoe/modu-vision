@@ -78,7 +78,10 @@ def _remembered(project, revisions, actor):
 def _present(state, name, renames):
     """The name a kind has today, when it was renamed after the move."""
     for old, new in (state.get("labelRenames") or [])[renames:]:
-        name = new if name == old else name
+        if name is not None and name == old:
+            if new is None:
+                return name  # The caller skips a label that is no longer listed.
+            name = new
     return name
 
 

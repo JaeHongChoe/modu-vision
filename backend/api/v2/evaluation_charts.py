@@ -293,8 +293,7 @@ def charts(request, project, model_id):
     require_usable(entry)
     state, counts = store.metadata(project)
     # The photo pages are not read: the labels that name the normal class are the recorded ones and those in use.
-    state = dict(state, photos={}, labels=sorted(
-        set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold))
+    state = store.without_photos(state, counts)
     photos = _Photos(project, model_id, entry)
     if project["task"] == "classification":
         preview, missing = missed_evidence.or_unknown(

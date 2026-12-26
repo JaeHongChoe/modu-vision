@@ -1073,7 +1073,7 @@ def stored_pass_facts(project, state, model_id):
         # Read both cohorts from the same current evaluation. Designation history
         # describes what the operator saw then, even after that evidence is removed.
         if "photos" not in state:
-            state = dict(state, photos={})
+            state = store.without_photos(state, store.metadata(project)[1])
         if project["task"] == "segmentation" and saved.get("family") != "patch" and saved.get("photos"):
             saved = _segmentation_evaluation(saved, entry.get("splitCounts") or saved.get("splitCounts"))
             if not saved:

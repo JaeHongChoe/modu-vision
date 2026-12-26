@@ -339,8 +339,9 @@ def crossed_good_classes(state, recipe):
     frozen = recipe.get("policyState") or {}
     if recipe.get("task") != "classification" or not frozen.get("normal_label") or not state.get("normal_label"):
         return False   # a role that was set or ended has a number of its own
-    then, now = (project_normal_classes(recipe.get("classes") or (), dict(of, photos={})) for of in (frozen, state))
-    return then != now
+    classes = recipe.get("classes") or ()
+    then = project_normal_classes(classes, dict(frozen, photos={}))
+    return then != project_normal_classes(classes, state)
 
 
 def crossed_pass_rule(state, recipe):
@@ -402,7 +403,7 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                 continue
             # A persisted batch belongs to the model that admitted it, including after a restart.
             if not db.execute(pending + " limit 1").fetchone():
-                state = store.metadata(project)[0]
+                state = store.without_photos(*store.metadata(project))
                 if watch_policy_changed(state, recipe):
                     model, revision = watch_designation(state)
                     if not model:
@@ -427,7 +428,7 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                         raise
                     # Loading may take longer than another designation. Recheck before admitting.
                     with store.project_lock(project), writes.store(root.name, db):
-                        if watch_policy_changed(store.metadata(project)[0], next_recipe):
+                        if watch_policy_changed(store.without_photos(*store.metadata(project)), next_recipe):
                             loaded = False
                             continue
                         loaded = True
@@ -452,7 +453,7 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                         raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
                     with writes.store(root.name, db):
                         watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
-                                   may_admit=lambda: not watch_policy_changed(store.metadata(project)[0], recipe),
+                                   may_admit=lambda: not watch_policy_changed(store.without_photos(*store.metadata(project)), recipe),
                                    record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
                                    check=registry.own_folders(request).refuse)
             elif not loaded:
@@ -922,7 +923,24 @@ def explain_hold(result, recipe):
         result["reason"] = anomaly.review_reason(result)
 
 
-def judge_single(project, model_id, result, received_at):
+def judge_single(project, model_id, result, received_at, files, stamp):
+    """The model's files and a stop set during this reading are checked last, as in work()."""
+    from . import model_binding
+    try:
+        result = _single_policy(project, model_id, result, received_at)
+    except NotKnownYet:
+        result.update(verdict="REVIEW", reason="model_evidence_unavailable", heldModelGood=False)
+    if not failed(result) and result.get("verdict") != "NG":
+        if stamp is None or carry.runtime_stamp(files.root) != stamp:
+            same = model_binding.still(project, model_id, files.digest)
+            result.update(verdict="REVIEW", reason="changed_evidence" if same else model_binding.REASON,
+                          heldModelGood=False)
+        if model_binding.stopped(project, model_id):
+            result.update(verdict="REVIEW", reason=model_binding.REASON, heldModelGood=False)
+    return result
+
+
+def _single_policy(project, model_id, result, received_at):
     """Answer a photo that nobody keeps as an inspection started now would: never a pass where that one holds it, and with
     its reason. It draws no sample, records nothing and asks for no person's word on the same photo."""
     from . import drift_watch, field_evidence
@@ -931,7 +949,7 @@ def judge_single(project, model_id, result, received_at):
     if designation.HISTORY not in store.metadata(project)[0]:
         designation.migrate(project)
     recipe = freeze_policy(project, model_id)
-    state = store.metadata(project)[0]  # after the evaluation was read: a hold placed meanwhile counts
+    state = store.without_photos(*store.metadata(project))  # after the evaluation was read: a hold placed meanwhile counts
     recipe["trial"] = model_id != model_kind.active_model(project, dict(state, jobs={model_id: store.job_entry(project, model_id)}))
     drift_held = drift_watch.overlaps(state, model_id, received_at)
     policy = recipe["policy"] or {}
@@ -1064,7 +1082,7 @@ def work(request, project, root):
                 field_config = None if spec.get("trial") else (spec.get("policy") or {}).get("fieldConfig")
                 learned = getattr(runtime, "metadata", None)
                 if field_config and learned and project["task"] == "classification" and not own_good_class(
-                        spec["policyState"], _classification_roles(project, model_id, spec["policyState"], meta=learned)[1], learned):
+                        spec["policyState"], _classification_roles(project, model_id, dict(spec["policyState"], photos={}), meta=learned)[1], learned):
                     field_config = None   # nothing opens the passes of such a model: no evidence for it
                 if field_config:
                     hashes, groups, known = field_evidence.excluded_inputs(project, model_id)
@@ -1200,7 +1218,7 @@ def work(request, project, root):
                 # Admission and shutdown share a lock. A refused photo stays pending for the next start.
                 with store.project_lock(project), writes.store(jid, db):
                     decision_records.begin_run_write(db, root)
-                    current_state = store.metadata(project)[0]
+                    current_state = store.without_photos(*store.metadata(project))
                     if model_binding.stopped(project, recipe["modelId"], current_state):
                         # The stop was recorded after this photo was judged and before its result is stored.
                         unproven = True
@@ -1415,17 +1433,12 @@ def start(request, project, model_id, sources, folder=None, options=None, bundle
 def _classification_roles(project, model_id, state, *, meta=None, labels=()):
     if meta is None:
         root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
-        sidecar = root / "model_meta.json" if root else None
-        meta = (
-            json.loads(sidecar.read_text(encoding="utf-8"))
-            if sidecar and sidecar.is_file() and not sidecar.is_symlink()
-            else {"classes": list(labels)}
-        )
+        from backend.engine import model_files
+        text = model_files.stored(root / "model_meta.json") if root else None
+        meta = json.loads(text) if text is not None else {"classes": list(labels)}
     classes = meta.get("classes", labels)
     roles = _evaluation_class_semantics(meta, "classification")["roles"]
-    # Project summaries may only carry metadata. Aliases are sufficient for the
-    # case-insensitive lookup even if the photo list was not loaded.
-    source = state if "photos" in state else dict(state, photos={})
+    source = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
     return classes, project_normal_classes(classes, source, roles)
 
 

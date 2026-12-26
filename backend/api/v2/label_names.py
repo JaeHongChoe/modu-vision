@@ -148,8 +148,11 @@ def keep_aliases(state):
     logged = earlier_names(state, good)
     missing = [name for name in good_aliases(state) if name not in (good, *logged)]
     if good and missing:
-        chain = [*reversed(missing), (logged or [good])[-1]]
-        state["labelRenames"] = [*map(list, zip(chain, chain[1:])), *(state.get("labelRenames") or [])]
+        # Misses, undo and requests keep an offset in this log. Never shift an existing entry.
+        chain = [*reversed(missing), good]
+        if state.get("labelRenames"):
+            chain.insert(0, good)
+        state.setdefault("labelRenames", []).extend(map(list, zip(chain, chain[1:])))
 
 
 def _named(value, found):
@@ -242,9 +245,12 @@ def others(project, state, names, label=None, db=None):
         own, standing = {*names_of(state, label)} if label == good else {label, *earlier.get(label, ())}, set()
         shared = keys(elsewhere)
     mine, found, open_ = keys(own), [], []
+    aliases = {store.role_key(alias) for alias in state.get("normal_aliases") or ()}
     for name in names:
         key = store.label_key(name)
-        if key in standing and name in {*elsewhere, *gone}:
+        if label != good and store.role_key(name) in aliases:
+            found.append(name)  # Two names can compare equal for a role even with distinct label keys.
+        elif key in standing and name in {*elsewhere, *gone}:
             found.append(name)  # It looks like a label that is there, and was another's.
         elif name not in own and key in mine and key in shared:
             found.append(name)

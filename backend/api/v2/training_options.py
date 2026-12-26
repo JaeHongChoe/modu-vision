@@ -1592,7 +1592,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
         state, counts = photo_pages.metadata(db)
         state["jobs"] = photo_pages.records(db, "jobs")
     # The missed-defect counts need the label names but not the photos themselves.
-    facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
+    facts_state = store.without_photos(state, counts)
     default_kind = project_model_kind(project)
     kind = kind or default_kind
     if kind not in available_model_kinds(project):

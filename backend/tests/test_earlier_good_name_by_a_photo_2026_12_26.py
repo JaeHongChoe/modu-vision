@@ -419,8 +419,11 @@ def test_the_good_role_ends_with_its_label_in_every_spelling(site, again):
     """The photo folder of the good label gets its name in capitals and is read again: the good label is recorded in one spelling
     and stands on the board in the other. It is deleted, and a later label of the name is a new label."""
     place = site(OLD, listed=False)
-    (store.photos_dir(place.project) / OLD).rename(store.photos_dir(place.project) / "FINE")
-    place.api.post(place.base + "/photos/reindex").raise_for_status()
+    # Reindex now folds this spelling into the existing label. Reproduce the earlier catalogue directly.
+    with store.transaction(place.project) as state:
+        for photo in state["photos"].values():
+            if photo["label"] == OLD:
+                photo.update(storageFolder=store.photo_folder(photo), label="FINE")
     good = [row["id"] for row in photos(place.api, place.project["id"])["items"] if row["label"] == "FINE"]
     assert len(good) == 6
     move_photos(place.api, place.project["id"], good, CRACK).raise_for_status()

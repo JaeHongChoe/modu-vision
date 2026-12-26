@@ -28,13 +28,14 @@ CALLERS = {
     "reads the good classes of a model for its answers, not the label of a photo": """
         api/v2/acceleration.py:_normal
         api/v2/calibration.py:proposal
+        api/v2/inspection.py:crossed_good_classes
         api/v2/inspection.py:_classification_roles
         api/v2/inspection.py:policy_view
         api/v2/inspection_region.py:check_approval
         api/v2/label_queue.py:Model
         api/v2/packages.py:metadata
         api/v2/routes.py:_field_policy
-        api/v2/routes.py:_predict_model
+        api/v2/routes.py:_predict_from
         api/v2/training_options.py:_model_good_classes""",
     "reads the rows of an evaluation stored with a model by class name, not the photos of today": """
         api/v2/classification_assessment.py:read
@@ -60,6 +61,10 @@ CALLERS = {
         api/v2/routes.py:_patch_project
         api/v2/routes.py:_project_view
         api/v2/routes.py:_roles
+        api/v2/label_pairing.py:_relabel
+        api/v2/missed_evidence.py:recorded_label
+        api/v2/missed_evidence.py:names_in_use
+        api/v2/store.py:leaves_good_role_behind
         api/v2/store.py:normal_names
         api/v2/store.py:rename_label
         api/v2/verdict.py:project_normal_classes
@@ -105,3 +110,14 @@ def test_no_reader_of_the_good_label_is_given_the_settings_alone():
     meta, _ = photo_pages.metadata(db)
     return label_names.good_aliases(meta), store.normal_label(store.metadata(project)[0])""").body
     assert list(given_settings_alone(fell)) == ["good_aliases(meta)", "normal_label(store.metadata(project)[0])"]
+
+
+def test_a_label_on_photos_alone_does_not_change_the_live_policy():
+    from backend.api.v2 import inspection, store
+
+    settings = dict(normal_label="OK", normal_aliases=["Fine"], labels=["OK"])
+    current = store.without_photos(settings, {"labels": {"FINE": 3}})
+    frozen = dict(normal_label="OK", normal_aliases=[], labels=["OK", "FINE"])
+    recipe = dict(task="classification", classes=["OK", "Fine"], policyState=frozen)
+    assert not inspection.crossed_good_classes(current, recipe)
+    assert inspection.crossed_good_classes(store.without_photos(settings, {}), recipe)
