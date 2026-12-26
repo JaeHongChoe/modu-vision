@@ -964,7 +964,7 @@ def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
         if not submitted.wait(30) or link.job_id != jid:
             return finish(link, status, error)
         entered.set()
-        if not release.wait(60):
+        if not release.wait(240):
             return finish(link, status, error)
         finish(link, status, error)
         committed.set()
@@ -977,6 +977,8 @@ def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
         submitted.set()
         assert entered.wait(180), f"{jid} did not reach ledger completion"
         first = api.get(base + "/jobs/" + jid).raise_for_status().json()
+        # Measuring prediction speed also reads the job. Let that read precede the commit too.
+        wait_for_model_timings()
     finally:
         release.set()
     assert committed.wait(60), f"{jid} did not finish writing the ledger"
