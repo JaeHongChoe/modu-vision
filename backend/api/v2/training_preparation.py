@@ -194,6 +194,8 @@ def submit(request, project, speed, advanced):
         if advanced and advanced.classWeights is not None:
             from .training_options import require_class_weights
             require_class_weights(project["task"], counts, advanced)
+        from .training_options import require_weights
+        require_weights(project["task"], advanced)
         if project["task"] == "segmentation":
             from . import segmentation
             segmentation.require_training_classes(segmentation.active_classes(counts["photosPerClass"]), advanced)

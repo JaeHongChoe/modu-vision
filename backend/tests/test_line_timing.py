@@ -45,6 +45,7 @@ FAILURES = {"processing_failed", "engine_error", "no_verdict", "unreadable", "to
             "inference_busy", "timeout", "model_not_designated", "model_evidence_unavailable", "legacy_model_inputs",
             "training_history_unavailable", "duplicate_content", "derived_image", "synthetic", "unsupported_format",
             "no_photo", "photo_incomplete", "invalid_request_key", "model_files_changed", "inspection_region_unreadable",
+            "model_not_ready",  # no model could judge it
             "removed_before_inspection", "replaced_before_inspection",
             "stopped_before_inspection", "stopped_without_copy", "kept_photo_unused",  # the model never saw the photo
             "record_damaged",  # nobody can read what was decided: not known is not judged

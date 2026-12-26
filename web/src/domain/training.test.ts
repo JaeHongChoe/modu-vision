@@ -3,6 +3,7 @@ import { hasTrainedModel, inspectionTask, supportsCalibration, trainingTask } fr
 import type { CandidateValidation } from '../api/training';
 import {
   bestMarks,
+  firstSearchChoices,
   nextSearchChoice,
   sameSearchChoice,
   searchScores,
@@ -35,7 +36,31 @@ import {
   comparisonTestCount,
   unreportedTestCount,
   fieldCandidateStatus,
+  shortScratch,
 } from './training';
+
+describe('사전 학습 없이 시작하면서 직접 넣은 회차', () => {
+  const scratch = { photos: 32, rounds: 50, batchSize: 16, minimumSteps: 100 };
+  it('서버의 최소 단계보다 짧을 때만 필요한 회차를 말한다', () => {
+    expect(shortScratch({ epochs: 12 }, scratch)).toEqual({ epochs: 12, needed: 50 });
+    expect(shortScratch({ epochs: 50 }, scratch)).toBeNull();
+    expect(shortScratch({}, scratch)).toBeNull();
+    // 배치를 줄이면 한 회차의 단계가 늘어난다.
+    expect(shortScratch({ epochs: 12, batchSize: 4 }, scratch)).toEqual({ epochs: 12, needed: 13 });
+    expect(shortScratch({ epochs: 13, batchSize: 4 }, scratch)).toBeNull();
+  });
+  it('직접 정한 분할 비율이면 이름표가 있는 사진 수로 다시 센다', () => {
+    const labels = [
+      { id: 'a', name: '양품', photoIds: [], count: 40 },
+      { id: 'b', name: '불량', photoIds: [], count: 40 },
+    ];
+    const dataset = { kind: 'classification', labels } as never;
+    expect(shortScratch({ epochs: 30, splitRatios: [0.5, 0.25, 0.25] }, scratch, dataset)).toEqual({
+      epochs: 30,
+      needed: 34,
+    });
+  });
+});
 
 it('중지 중 취소한 후보가 있어도 완료한 수와 진행률을 부풀리지 않는다', () => {
   const cancelled = { options: {}, state: 'cancelled' as const, jobId: null };
@@ -111,6 +136,29 @@ it('시험 후보는 훈련할 수 있는 일반 모델을 고르고 같은 기�
   expect(nextSearchChoice(models, [first, second])).toEqual({ model: 'second', inputSize: '' });
   expect(nextSearchChoice([base], [first, second])).toEqual(first);
   expect(nextSearchChoice([{ ...base, model: 'patch_only' }], []).model).toBe('patch_only');
+});
+it('직접 지정은 프로젝트의 기본 모델로 시작한다', () => {
+  const light = {
+    model: 'efficientnet_b0',
+    trainable: true,
+    defaults: { inputSize: 256 },
+    ranges: { inputSize: [128, 224] },
+  };
+  const fast = { model: 'frozen_resnet18', trainable: true, defaults: {}, ranges: {} };
+  expect(firstSearchChoices([light, fast], 'frozen_resnet18')).toEqual([
+    { model: 'frozen_resnet18', inputSize: '' },
+    { model: 'efficientnet_b0', inputSize: '' },
+  ]);
+  const plain = [
+    { model: 'efficientnet_b0', inputSize: '' },
+    { model: 'efficientnet_b0', inputSize: '128' },
+  ];
+  expect(firstSearchChoices([light, fast], 'efficientnet_b0')).toEqual(plain);
+  // 학습할 수 없는 기본 모델과 목록에 없는 기본 모델로는 시작하지 않는다
+  expect(firstSearchChoices([light, { ...fast, trainable: false }], 'frozen_resnet18')).toEqual(
+    plain,
+  );
+  expect(firstSearchChoices([light], undefined)).toEqual(plain);
 });
 it('분류를 처음 고른 방법과 관계없이 지금의 양품 이름표가 다음 학습 방식을 정한다', () => {
   for (const task of ['kinds', 'goodbad'] as const) {
@@ -228,6 +276,8 @@ it('자동 학습의 단일 기본 모델을 검증에서 고른 후보로 표�
 
 it('자동 후보에서 타일과 학습률·불량 합성을 기본 설정과 구별한다', () => {
   expect(candidateSettings({})).toBe('');
+  expect(candidateSettings({ pretrained: true })).toBe('');
+  expect(candidateSettings({ pretrained: false })).not.toBe('');
   expect(candidateSettings({ inputMode: 'tile' })).toBe('입력 방식 타일');
   expect(candidateSettings({ tileSize: 512, tileOverlap: 128 })).toBe(
     '타일 크기 512px · 겹침 폭 128px',

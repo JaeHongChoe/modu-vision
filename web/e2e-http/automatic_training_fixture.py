@@ -23,7 +23,7 @@ def seed(project_dir, first_only=False):
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
-        pid = classification(api, project_dir, caught=True)
+        pid = classification(api, project_dir, caught=True, suffix=" (후보 시간)")
     finally:
         api.close()
     project = project_of(project_dir, pid)
@@ -44,7 +44,8 @@ def seed(project_dir, first_only=False):
         asked.append(basis)
         return dict(estimatedSeconds=0, basis=None)
 
-    with patch.object(durations, "estimate", ask):
+    # Match the two installed files simulated for timing projects in receiver_backend.
+    with patch.object(durations, "estimate", ask), patch.object(routes, "_scratch_facts", return_value=None):
         routes._automatic_estimate(request, project, 2)
     first, second = asked
     durations.record(request, pid, "job_first_" + pid, first, SECONDS[0])

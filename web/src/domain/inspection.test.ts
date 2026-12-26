@@ -7,6 +7,7 @@ import {
   type InspectionRun,
 } from '../api/inspection';
 import {
+  isProcessingFailed,
   watchChange,
   watchPeriods,
   inspectionOutlines,
@@ -207,6 +208,18 @@ describe('검사 목록의 판정 출처', () => {
     expect(reviewReason(row(1, { reason: 'stored_evaluation_required' }))).toContain('저장 평가');
     expect(reviewReason(row(1, { reason: 'automatic_pass_override_revoked' }))).toContain('예외');
     expect(reviewReason(row(1, { reason: 'model_not_designated' }))).toContain('운영 모델');
+  });
+  it('합격 기준을 정하지 못하는 모델의 합격 후보에는 근거가 갖추어질 때까지라고 하지 않는다 (S478)', () => {
+    const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
+    expect(reviewReason(held)).toContain('갖추어질 때까지');
+    for (const [passHoldReason, says] of [
+      ['more_than_two_labels', '이름표가 3개 이상'],
+      ['trained_from_nothing', '사전 학습 파일 없이'],
+      ['model_without_pass_cutoff', '합격 기준을 정하지 않는'],
+    ] as const) {
+      expect(reviewReason({ ...held, passHoldReason })).toContain(says);
+      expect(reviewReason({ ...held, passHoldReason })).not.toContain('갖추어질 때까지');
+    }
   });
   it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
     for (const reason of ['reject_sample', 'audit_sample']) {
@@ -1214,4 +1227,9 @@ describe('기다리는 검사와 다른 사람의 불합격으로 보류한 합�
       true,
     ]);
   });
+});
+
+it('모델이 준비되지 않아 판정하지 않은 사진은 사유만 있어도 처리 실패로 본다', () => {
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'model_not_ready' }))).toBe(true);
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'low_confidence' }))).toBe(false);
 });

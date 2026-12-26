@@ -7,6 +7,7 @@ from PIL import Image
 import pytest
 
 from backend.engine.patch_inspection import candidates, inspect, label_tile
+from backend.tests.learnable_photos import learnable_drop
 from backend.tests.test_api_v2 import save_good_label, create, imported, wait, folder_drop
 from backend.tests.test_getitune_journey import live_daemon
 
@@ -129,6 +130,10 @@ def test_region_journey(tmp_path, task):
             photo, annotation = sample(i)
             # Include reviewed background as well as labeled foreground.
             if i % 2:
+                # Remove the pit from the photo as well as from the annotation.
+                background = io.BytesIO()
+                Image.new("RGB", (96, 96), (20 + i, 25, 25)).save(background, "PNG")
+                photo = ("files", (photo[1][0], background.getvalue(), "image/png"))
                 content = json.loads(annotation[1][1])
                 content["shapes"] = []
                 annotation = (
@@ -143,7 +148,8 @@ def test_region_journey(tmp_path, task):
             json=dict(
                 advanced=dict(
                     model="patch_resnet18",
-                    epochs=1,
+                    epochs=8,
+                    seed=2,  # Reproduces identical answers with mislabeled backgrounds in a single epoch.
                     patchSize=128,
                     stride=64,
                     unfreezeBlocks=1,
@@ -197,9 +203,15 @@ def test_search_and_inspection(tmp_path):
         api, _ = start()
         pid = create(api)
         base = f"/api/v2/projects/{pid}"
-        imported(api, pid, per_label=16)
+        # Both candidates must have a visible class difference to learn.
+        files, data = learnable_drop(per_label=16)
+        response = api.post(base + "/imports", files=files, data=data)
+        assert response.status_code == 202, response.text
+        upload = response.json()
+        assert upload["kind"] == "import" and upload["projectId"] == pid
+        assert wait(api, pid, upload["id"])["state"] == "done"
         options = [
-            dict(model="patch_resnet18", patchSize=128, stride=s, epochs=1)
+            dict(model="patch_resnet18", patchSize=128, stride=s, epochs=8)
             for s in (64, 128)
         ]
         job = api.post(

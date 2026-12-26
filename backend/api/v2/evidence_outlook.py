@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass, replace
 
 from . import field_evidence, store
 from .sequential_gate import needed, upper95
-from .verdict import NO_VALID_CUTOFF
+from .verdict import NO_CUTOFF_FAMILY, NO_VALID_CUTOFF
 
 STRICTEST_TARGET = .001
 """The strictest target the project settings accept (routes.py). The loosest is ``store.DEFAULT_MISS_RATE_TARGET``."""
@@ -82,6 +82,9 @@ CLOSED_BECAUSE = {
     "insufficient_localization": "평가에서 위치를 찾은 불량이 전체의 10% 이하입니다.",
     "scratch_initialization": "승인된 사전 학습 파일로 학습한 모델이 아닙니다.",
     "no_training_pass_cutoff": "이 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
+    "trained_from_nothing": "사전 학습 파일 없이 만든 모델이라 합격선이 없으며, 어떤 사진도 합격 후보가 되지 않습니다.",
+    "model_without_pass_cutoff": "합격선을 정하지 않는 종류의 모델이라 어떤 사진도 합격 후보가 되지 않습니다.",
+    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격선을 정하지 않으므로 어떤 사진도 합격 후보가 되지 않습니다.",
     "normal_label_changed": "학습할 때와 양품 이름표가 달라 이 모델의 합격선을 쓸 수 없습니다.",
     "independent_defect_missed": "시험 사진의 불량을 합격 후보로 보았습니다.",
     "calibration_defect_missed": "판정 기준을 정할 때 쓴 불량 사진을 합격 후보로 보았습니다.",
@@ -301,7 +304,7 @@ def not_counted(gate):
     if not isinstance(gate, dict) or not gate:
         return "not_recorded"
     if gate.get("reason") in NO_VALID_CUTOFF:
-        return "no_pass_line" if gate["reason"] == "no_training_pass_cutoff" else gate["reason"]
+        return "no_pass_line" if gate["reason"] in NO_CUTOFF_FAMILY | {"no_training_pass_cutoff"} else gate["reason"]
     config, evidence = gate.get("fieldConfig"), gate.get("fieldEvidence")
     if not config:
         return "not_recorded" if evidence else "not_tracked"

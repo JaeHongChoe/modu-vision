@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { grayTiff, partImage, png } from './images';
+import { colourImage, grayTiff, partImage, png } from './images';
 import {
   api,
   call,
@@ -829,15 +829,15 @@ test('후보의 지정 검토와 비교가 별도 시험 사진을 사용하기 
 }) => {
   test.setTimeout(2_700_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '별도 시험 확인',
+    name: '별도 시험 확인 (여러 후보)',
     task: 'classification',
   });
   await upload(
     id,
-    Array.from({ length: 120 }, (_, i) => ({
+    Array.from({ length: 320 }, (_, i) => ({
       name: i + '.png',
-      path: (i < 60 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 100, i >= 60),
+      path: (i < 160 ? '양품' : '불량') + '/' + i + '.png',
+      buffer: colourImage(i + 100, i >= 160),
     })),
   );
   const base = '/projects/' + id;

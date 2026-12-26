@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classificationReadiness,
   asksNormalLabel,
+  fewestPhotos,
   synthesisEntry,
   classificationWarnings,
   labelImbalance,
@@ -43,6 +44,16 @@ describe('classificationReadiness', () => {
   it('이름표가 없는 사진은 세지 않는다', () => {
     const ds = smallDataset();
     expect(classificationReadiness(ds).ready).toBe(false); // 불량 2장, 양품 3장
+  });
+});
+
+describe('fewestPhotos', () => {
+  it('기준보다 적은 이름표 가운데 가장 적은 것을 찾고, 빈 이름표와 충분한 이름표는 넘긴다', () => {
+    const least = (counts: Record<string, number>) =>
+      fewestPhotos(datasetWithCounts(counts), 40)?.name ?? null;
+    expect(least({ 양품: 80, 긁힘: 39, 찍힘: 24 })).toBe('찍힘');
+    expect(least({ 양품: 40, 불량: 40 })).toBeNull();
+    expect(least({ 양품: 80, 불량: 0 })).toBeNull();
   });
 });
 

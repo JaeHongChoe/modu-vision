@@ -25,7 +25,13 @@ import type {
 import { expect, test, type Page } from '@playwright/test';
 import { partImage, png, writeFolder } from './images';
 import { chooseTask, openMoreTasks } from '../e2e/home';
-import { answerNormal, call, confirmScratchStart, resultWhileMoving } from './site-helpers';
+import {
+  answerNormal,
+  call,
+  confirmScratchStart,
+  pickStrength,
+  resultWhileMoving,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드(/api/v2)와 HTTP 어댑터로 걷는 네 화면.
@@ -109,11 +115,14 @@ async function pickFolder(page: Page, folder: string) {
   await (await chooser).setFiles(folder);
 }
 
+/** 사전 학습 파일 없이 시작한 분류 학습은 100단계를 채울 때까지 이어진다 (R161). CPU에서 몇 분 걸린다. */
+const SCRATCH_MS = 480_000;
+
 test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 보고 새 사진을 판정한다', async ({
   page,
   request,
 }) => {
-  test.setTimeout(960_000); // 바쁜 서버에서 진행 중인 학습은 180초의 4배까지 기다린다
+  test.setTimeout(4 * SCRATCH_MS + 300_000);
   const leaks = watchForToken(page);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -183,15 +192,14 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   // 3. 만들기 — 가장 빠른 설정
   await expect(page).toHaveURL(/\/train$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습 시작');
-  await page.getByText('학습 방식').click();
-  await page.getByRole('radio', { name: '빠르게' }).check({ force: true });
+  const chosen = await pickStrength(page, '빠르게');
   await expect(page.locator('.recap')).not.toContainText('예상 시간');
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중|학습 완료/);
   await expect(page.getByText('수 분 이상 걸릴 수 있습니다')).toBeVisible(); // 긴 학습 안내
   await shot(page, '3-train');
-  await resultWhileMoving(page, 180_000);
+  await resultWhileMoving(page, SCRATCH_MS);
   await expect(page).toHaveURL(/\/result$/);
 
   // 4. 결과 확인 — 서버의 평가와 같은 숫자
@@ -240,19 +248,23 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
 
   // 같은 조건으로 끝난 학습이 생겼으므로, 다시 학습할 때는 서버의 실측으로 예상 시간을 보인다
   // 자동 학습의 예상 시간이 도착하면 위쪽 요약이 한 줄 늘어 아래의 단추가 밀린다. 도착한 뒤에 누른다.
-  const whole = page.waitForResponse((r) => r.url().includes('/training/estimate?automaticRuns='));
+  const whole = chosen
+    ? page.waitForResponse((r) => r.url().includes('/training/estimate?automaticRuns='))
+    : undefined;
   await page.goto(`/p/${projectId}/train`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습된 모델이 있습니다');
-  await whole;
-  await page.getByText('학습 방식').click();
-  await expect(page.getByRole('radio', { name: '보통' })).toBeChecked();
-  // 한 후보만 돌린 '빠르게'의 기록을 후보 둘을 비교하는 '보통'의 시간으로 쓰지 않는다.
-  // (앞선 시험이 같은 조건의 후보 둘을 모두 기록했으면 '후보 2개 전체'는 보일 수 있다.)
-  await expect(page.locator('.recap')).not.toContainText('예상 시간 (');
-  await expect(async () => {
-    await page.getByRole('radio', { name: '빠르게' }).check({ force: true, timeout: 5_000 });
-  }).toPass({ timeout: 30_000 });
-  await expect(page.locator('.recap')).toContainText('예상 시간 (빠르게)');
+  if (chosen) {
+    await whole;
+    await page.getByText('학습 방식').click();
+    await expect(page.getByRole('radio', { name: '보통' })).toBeChecked();
+    // 한 후보만 돌린 '빠르게'의 기록을 후보 둘을 비교하는 '보통'의 시간으로 쓰지 않는다.
+    // (앞선 시험이 같은 조건의 후보 둘을 모두 기록했으면 '후보 2개 전체'는 보일 수 있다.)
+    await expect(page.locator('.recap')).not.toContainText('예상 시간 (');
+    await expect(async () => {
+      await page.getByRole('radio', { name: '빠르게' }).check({ force: true, timeout: 5_000 });
+    }).toPass({ timeout: 30_000 });
+  }
+  await expect(page.locator('.recap')).toContainText(chosen ? '예상 시간 (빠르게)' : '예상 시간');
   await expect(page.locator('.recap')).toContainText(
     '같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번',
   );
@@ -292,20 +304,14 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
   await page.getByRole('button', { name: /다음: 학습/ }).click();
 
   // 꼼꼼하게는 최대 네 후보를 비교한다. 실제 후보가 학습 중일 때 탐색을 멈춘다.
-  await page.getByText('학습 방식').click();
-  await page
-    .getByRole('radio', { name: '꼼꼼하게' })
-    .check({ force: true })
-    .catch(async () => {
-      await page.getByText('꼼꼼하게', { exact: true }).first().click();
-    });
+  const chosen = await pickStrength(page, '꼼꼼하게');
   const accepted = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/training'),
   );
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   const search = (await (await accepted).json()) as SearchJob;
-  expect(search).toMatchObject({ automatic: true, maxRuns: 4 });
+  expect(search).toMatchObject({ automatic: true, maxRuns: chosen ? 4 : 2 });
   const searchPath = `/projects/${projectId}/jobs/${search.id}`;
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
   await expect
@@ -381,7 +387,7 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
 
 /** 폴더를 올려 가장 빠르게 학습하고 결과 화면까지 간다. */
 async function trainFast(page: Page, folder: string, normal?: string) {
-  test.setTimeout(900_000); // 바쁜 서버에서 진행 중인 학습은 180초의 4배까지 기다린다
+  test.setTimeout(4 * SCRATCH_MS + 300_000);
   await pickFolder(page, folder);
   await expect(page.getByText(/사진 \d+장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   // 양품/불량 분류는 학습 전에 한 번 묻는다 (빈 값은 종류만 분류)
@@ -389,7 +395,7 @@ async function trainFast(page: Page, folder: string, normal?: string) {
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await resultWhileMoving(page, 180_000);
+  await resultWhileMoving(page, SCRATCH_MS);
   await expect(page).toHaveURL(/\/result$/);
 }
 

@@ -19,6 +19,8 @@ from pydantic import BaseModel
 from backend.assistant.catalogue import policy
 from . import designation, field_evidence, inspection_region, pass_progress, response_models as output, review_claims, review_counts, routes, store
 from .review_counts import routed_counts
+from .classification_gate import cutoff_remedy
+from .verdict import NO_CUTOFF_FAMILY
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -96,8 +98,11 @@ class RoutingForecast(BaseModel):
     modelId: str
     held: bool
     holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
-                        "normal_label_changed", "redesignation_confirmation_required"] | None = None
+                        "normal_label_changed", "redesignation_confirmation_required", "trained_from_nothing",
+                        "model_without_pass_cutoff", "more_than_two_labels"] | None = None
     """A stop or prerequisite that a successful stored comparison cannot clear."""
+    remedy: Literal["fast_classifier"] | None = None
+    """What would open the pass of a model that never derives a cutoff; null where no other training would."""
     auditPercent: int
     basis: Literal["random_within_training"] = "random_within_training"
     """How far the evaluation photos stand for later production: they were drawn at random from the photos the
@@ -222,14 +227,15 @@ def forecast(request, project, model_id, seen=None):
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
     hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, "normal_label_changed",
-                                             "unverifiable_inputs", field_evidence.REENTRY_REASON)
+                                             "unverifiable_inputs", *sorted(NO_CUTOFF_FAMILY),
+                                             field_evidence.REENTRY_REASON)
                         if reason in reasons), None)
     if not hold_reason and designation.would_reenter(state, model_id) and applied.get("mode") != "sorting":
         hold_reason = field_evidence.REENTRY_REASON
     if hold_reason:
         held = True
-        out.update(held=True, holdReason=hold_reason)
-        if "normal_label_changed" in reasons:
+        out.update(held=True, holdReason=hold_reason, remedy=cutoff_remedy(hold_reason, state))
+        if "normal_label_changed" in reasons or gate.get("normalLabelChanged"):
             # A new normal role invalidates the old cutoff and the cohort counts used to justify it.
             return out
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "OK" else row for row in rows]

@@ -144,9 +144,9 @@ test('첫 모델의 결과에서 바로 시작한 폴더 검사는 비운영 검
 });
 
 /** 이름표마다 count장씩 올린 양품/불량 분류 프로젝트 */
-async function goodbadProject(labels: Record<string, number>) {
+async function goodbadProject(labels: Record<string, number>, suffix = '') {
   const { id } = await api<{ id: string }>('/projects', {
-    name: `첫날 사진 ${Date.now()}`,
+    name: `첫날 사진 ${Date.now()}${suffix}`,
     task: 'classification',
     variant: 'goodbad',
   });
@@ -538,7 +538,7 @@ test('기본 학습은 지금 비교할 모든 후보의 기록이 있을 때만
   };
 
   // 끝난 학습이 없으면 시간을 말하지 않는다
-  const fresh = await goodbadProject({ OK: 8, NG: 8 });
+  const fresh = await goodbadProject({ OK: 8, NG: 8 }, ' (후보 시간)');
   expect(await (await open(fresh, 16)).json()).toMatchObject({ estimatedSeconds: null });
   await expect(recap).not.toContainText('예상 시간');
   await capture(page, '8-no-evidence');

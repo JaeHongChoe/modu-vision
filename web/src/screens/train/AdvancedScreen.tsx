@@ -198,6 +198,7 @@ export function AdvancedScreen() {
                 blockedReason={plan.data?.blockedReason}
                 project={p}
                 estimatedSeconds={trainingEstimateSeconds(plan.data)}
+                labels={plan.data?.classCount ?? 0}
                 busy={searchActive || trainingBusy || plan.isError}
                 ready={!unavailable && !plan.data?.blockedReason && !needConfirm}
                 confirmations={confirmations}

@@ -27,7 +27,7 @@ from backend.assistant.catalogue import policy
 from backend import webhook_transport
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, notice_body, record_recovery, review_claims,
-    routes, store, verdicts,
+    routes, store, stored_values, verdicts,
 )
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
@@ -250,7 +250,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
             db, record.get("fieldAssignment"), record.get("modelId"))}
         rules |= {rule for rule, in db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],))}
         db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
-    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
+    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"), item)
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
                          (item["decisionId"],)).fetchone()
@@ -371,7 +371,7 @@ def sorting_result(record):
     An evidence hold or a failed photo closed as rejected still takes precedence.
     """
     record["sorting"] = True
-    reasons = record.get("reasons", [])
+    reasons = stored_values.reason_codes(record.get("reasons"))
     if "changed_evidence" in reasons:
         return
     history = record.get("overrideHistory") or []
@@ -1552,7 +1552,7 @@ def _held_now(row, stop):
     if stop:
         pass_stops.put(row, stop)
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
-    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
+    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"), row)
     return row
 
 
@@ -1593,6 +1593,9 @@ def decision_response(request, project, rows, limit, format, moment=None):
     zone = display_zone(request)
     model_names = {}
     modes = {}
+    for row in rows:
+        if "reasons" in row:
+            row["reasons"] = stored_values.reason_codes(row["reasons"])
     reader = getattr(request.state, "review_reader", None)
     blind = getattr(request.state, "blind_reader", None)
     review_state = store.metadata(project)[0] if rows else None    # once for the whole answer
@@ -1686,7 +1689,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
             if col == "modelNumber":
                 val = model_number(row.get("modelId"))
             elif col in ("passRule", "exceptionReason"):
-                criterion = (row.get("policy") or {}).get("passCriterion") or {}
+                criterion = stored_values.pass_criterion(row.get("policy")) or {}
                 val = PASS_RULE_LABELS.get(criterion.get("rule")) if col == "passRule" else criterion.get("reason")
             elif col in ("time", "modelVersion"):
                 val = local_timestamp(val, zone)

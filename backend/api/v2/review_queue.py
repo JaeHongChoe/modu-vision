@@ -19,7 +19,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import live_copies, second_check_raise, unstarted
+from . import live_copies, second_check_raise, stored_values, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -235,6 +235,9 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          THEN coalesce(json_extract(body,'$.sourceDecisionChanged.reason'), json_extract(body,'$.initialReasons[0]'))
          WHEN json_extract(body,'$.verdict')='합격' THEN '{verdicts.LEGACY_HELD}'
          ELSE json_extract(body,'$.reasons[0]') END AS reason,
+    json_object('prediction', json_extract(body,'$.prediction'), 'policy', json_object(
+        'normalLabel', json_extract(body,'$.policy.normalLabel'),
+        'noCutoffReason', json_extract(body,'$.policy.noCutoffReason'))) AS judged,
     CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'NG'
          WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
          THEN coalesce(json_extract(body,'$.overrideHistory[#-1].act.verdict'),
@@ -391,7 +394,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     raise closed
                 if store.run_file(root) and not (root.is_symlink() or os.path.islink(root / "run.sqlite")):
                     with closing(sqlite3.connect((root / "run.sqlite").as_uri() + "?mode=ro", uri=True)) as run_db:
-                        specs[run] = json.loads(run_db.execute("select spec from run").fetchone()[0])
+                        specs[run] = stored_values.run_spec(run_db)
             except unstarted.UNREADABLE as exc:
                 if unstarted.passing(exc):
                     raise
@@ -426,9 +429,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                  only_line=only_line, own_rejects=own_rejects)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
-                 opinion, body) in db.execute(
+                 opinion, body, judged) in db.execute(
                     """SELECT id, name, revision, at, part, first, basis, automatic, reason, sender, sender_name,
-                              disputed, opinion, said
+                              disputed, opinion, said, judged
                        FROM review_items WHERE source='api' ORDER BY basis!='photo', at, id"""):
                 if first is not None and first == actor:
                     # Their own pass waits for a different person: it is not theirs to confirm again.
@@ -443,7 +446,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     fields["originalUrl"] = f"/api/v2/projects/{project['id']}/line-decisions/{did}/photo"
                 else:
                     fields.update(photoAvailable=False, automaticResult=automatic, reason=reason,
-                                  reasonText=reason_message(reason) if reason else None,
+                                  reasonText=reason_message(reason, judged=json.loads(judged)) if reason else None,
                                   **({"photoUnreadable": True} if basis == UNREADABLE else {}),
                                   **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
@@ -515,7 +518,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     reason, read = decision_records.held_by_answer(record, state), dict(record, decisionId=did)
                     if reason and actor not in (opinions.goods(opinions.reading(read, state)) if reason == verdicts.CONFLICT
                                                 else opinions.good_since_unclear(read, state)):
-                        yield row("inspection", did, **fields, reason=reason, reasonText=reason_message(reason))
+                        yield row("inspection", did, **fields, reason=reason,
+                                  reasonText=reason_message(reason, judged=record))
                     continue
                 if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
@@ -526,7 +530,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     if decision_records.settled_check(record, state) is not None:
                         continue
                 if d["verdict"] == "재검":
-                    yield row("blocked" if "changed_evidence" in d["reasons"] else "inspection", did, **fields)
+                    yield row("blocked" if "changed_evidence" in stored_values.reason_codes(d["reasons"]) else "inspection", did, **fields)
                 else:
                     if not d["overrideHistory"]:
                         continue

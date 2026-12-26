@@ -136,7 +136,7 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   await expect(
     main.locator('.taskcard', { hasText: '불량 위치 검출' }).locator('.limit'),
   ).toHaveText(
-    '운영 검사에는 승인된 사전 학습 파일이 필요합니다.불량 종류마다 사진 100장 이상 권장',
+    '운영 검사에는 승인된 사전 학습 파일이 필요합니다.불량 종류마다 사진 100장이 시작점',
   );
   await expect(
     main.locator('.taskcard', { hasText: '불량 영역 분할' }).locator('.limit'),
@@ -144,11 +144,18 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   await chooseTask(page, '불량 위치 검출');
   const notice = main.locator('.location-notice');
   await expect(notice).toContainText('승인된 사전 학습 파일');
-  await expect(notice.locator('dd').nth(1)).toContainText('사진 100장 이상 권장');
+  await expect(notice.locator('dd').nth(1)).toContainText('사진 100장이 시작점');
   await expect(notice).toContainText('불량 종류마다 그 불량이 찍힌 사진을 100장 이상');
   await expect(notice).toContainText('운영 사용을 막고');
   await expect(notice.locator('dd').last()).toHaveText('시험·운영 검사 시작 불가');
   await expect(notice).toContainText('시험 불량 사진 120장 중 3장');
+  await expect(notice).toContainText(
+    '불량 사진 800장으로 학습한 모델도 시험 불량 사진 120장 중 12~23장',
+  );
+  await expect(notice).toContainText('합격으로 본 사진은 모두 사람이 확인');
+  await expect(notice).toContainText(
+    '800장을 이름표 하나로 학습했을 때는 시험 불량 사진 120장 중 3~6장',
+  );
   // 만들기 전에 승인된 파일이 없다고 경고하고 등록 화면으로 가는 길을 준다
   const warning = main.getByTestId('pretrained-create-warning');
   await expect(warning).toContainText('승인된 사전 학습 파일이 없습니다');
@@ -295,4 +302,55 @@ test('고급 학습 설정도 사전 학습 파일 없이 처음부터 학습하
   await expect(start).toBeEnabled();
   await confirm.uncheck();
   await expect(start).toBeDisabled();
+});
+
+test('다시 학습해도 펼친 실패 후보와 접기 단추가 그대로 남는다', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/p/recent-screw/train?record=retry-training');
+  const retry = page.getByRole('button', { name: '다시 학습', exact: true });
+  await retry.click();
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('학습에 실패했습니다', { timeout: 30_000 });
+  const history = page.locator('.training-history');
+  const open = history.getByRole('button', { name: '실패한 후보 보기' });
+  const button = await open.elementHandle();
+  await open.click();
+  const panel = history.getByRole('region', { name: '실패한 후보' });
+  await expect(panel).toContainText('후보 1');
+  const candidates = await panel.elementHandle();
+
+  // 중지 접수와 결과 화면 이동 사이의 짧은 상태도 놓치지 않게 가짜 서버의 시계만 진행한다.
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 10_000));
+  async function state(title: string, shown: boolean) {
+    await expect
+      .poll(
+        async () => {
+          await page.clock.runFor(250);
+          return heading.textContent();
+        },
+        { intervals: [25], timeout: 20_000 },
+      )
+      .toBe(title);
+    expect(await button.evaluate((element) => element.isConnected)).toBe(true);
+    expect(await candidates.evaluate((element) => element.isConnected)).toBe(true);
+    await expect(history).toBeVisible({ visible: shown });
+    await expect(panel).toBeVisible({ visible: shown });
+    if (shown)
+      await expect(history.getByRole('button', { name: '실패한 후보 접기' })).toBeVisible();
+  }
+
+  await retry.click();
+  await state('모델 학습 중', false);
+  await state('학습 상태를 확인할 수 없습니다', false);
+  await state('모델 학습 중', false);
+  await page.getByRole('button', { name: '학습 중지', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '중지', exact: true }).click();
+  await state('학습을 중지하는 중', false);
+  await state('학습을 중지했습니다', true);
+  await retry.click();
+  await state('모델 학습 중', false);
+  await state('학습된 모델이 있습니다', true);
+  await expect(history.locator('tbody tr').first()).toContainText('완료');
+  await button.click();
+  await expect(panel).toHaveCount(0);
 });

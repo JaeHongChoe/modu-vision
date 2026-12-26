@@ -417,7 +417,9 @@ def test_no_plan_from_fewer_than_five_defects_or_three_days(defects, days, why):
 
 
 @pytest.mark.parametrize("changes,why", (
-    (dict(reason="no_training_pass_cutoff"), "no_pass_line"), (dict(fieldConfig=None, fieldEvidence=None), "not_tracked"),
+    (dict(reason="no_training_pass_cutoff"), "no_pass_line"), (dict(reason="trained_from_nothing"), "no_pass_line"),
+    (dict(reason="model_without_pass_cutoff"), "no_pass_line"), (dict(reason="more_than_two_labels"), "no_pass_line"),
+    (dict(fieldConfig=None, fieldEvidence=None), "not_tracked"),
     (dict(reason="unverifiable_inputs"), "unverifiable_inputs"), (dict(reason="confirmed_pass_miss"), "stopped_by_miss"),
     (dict(reason="overdue_audit"), "stopped"), (dict(reason="unmeasured_pass_miss"), "stopped"), (dict(additionalZeroMissDefectsNeeded=None), "other_condition"),
     (dict(additionalZeroMissDefectsNeeded=0), "enough")))
@@ -665,14 +667,16 @@ def codes(function, sources):
                     read(node.value)
         elif isinstance(node, ast.keyword) and node.arg == "reason":
             read(node.value)
-        elif isinstance(node, ast.Return) and function is field_evidence.stop_reason:
+        elif isinstance(node, ast.Return) and function in (field_evidence.stop_reason,
+                                                           classification_gate.missing_cutoff_reason):
             read(node.value)
     return found
 
 
 def test_every_reason_of_the_gate_has_a_sentence():
     region = set(get_args(inspection_region.RegionHold))
-    policies = set().union(*(codes(policy, {}) for policy in (
+    missing = {"missing": codes(classification_gate.missing_cutoff_reason, {})}
+    policies = set().union(*(codes(policy, missing) for policy in (
         localization_gate.policy, classification_gate.policy, anomaly.assessment)))
     gate = codes(field_evidence.permission, {"config['baseReason']": policies,
                                              "config['watchHeld']": getattr(drift_watch, "UNWATCHED", ())})
@@ -680,8 +684,9 @@ def test_every_reason_of_the_gate_has_a_sentence():
         designation.describe_field_policy, {"criterion['regionHold']": region})
     # The reading above finds the reasons known to exist; an empty result would prove nothing.
     assert {"miss_bound_exceeded", "drift_hold", "overdue_audit", "unmeasured_pass_miss", "stored_evaluation_required",
-            "no_training_pass_cutoff", "scratch_initialization", "inspection_region_changed",
-            "calibration_processing_failed", "model_not_designated"} <= returned
+            "no_training_pass_cutoff", "scratch_initialization", "inspection_region_changed", "trained_from_nothing",
+            "model_without_pass_cutoff", "more_than_two_labels", "calibration_processing_failed",
+            "model_not_designated"} <= returned
     assert returned - set(outlook.CLOSED_BECAUSE) == set()
 
 

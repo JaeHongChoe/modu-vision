@@ -35,10 +35,10 @@ def project_of(project_dir, project_id):
     return _load_project_unfenced(folder)
 
 
-def classification(api, project_dir, caught=False, *, held_out=False, paired=False, legacy=False):
+def classification(api, project_dir, caught=False, *, held_out=False, paired=False, legacy=False, suffix=""):
     from backend.tests.test_api_v2 import folder_drop
 
-    response = api.post("/api/v2/projects", json={"name": f"판정 기준 분류 {uuid4().hex[:8]}",
+    response = api.post("/api/v2/projects", json={"name": f"판정 기준 분류 {uuid4().hex[:8]}{suffix}",
                                                  "task": "classification", "variant": "goodbad"})
     response.raise_for_status()
     project_id = response.json()["id"]

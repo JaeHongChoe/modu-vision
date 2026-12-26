@@ -14,6 +14,9 @@ if __name__ == "__main__" and "--owned" in sys.argv:
     threading.Thread(target=stop_on_exit, daemon=True).start()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.special import logsumexp

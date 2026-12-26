@@ -245,6 +245,20 @@ select:not([class]),
   .screen.s3 {
     gap: var(--s-4);
   }
+  /* 낮은 창: 숫자와 이름을 한 줄에 두어 긴 안내가 있어도 시작 단추가 첫 화면에 보인다 */
+  .recap div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--s-2);
+    padding-block: var(--s-2);
+  }
+  .recap span.small {
+    flex-basis: 100%;
+  }
+  .train-acts {
+    padding-block: var(--s-1);
+  }
 }
 .recap span.small {
   display: block;

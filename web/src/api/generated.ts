@@ -609,6 +609,7 @@ export type CarriedDecision = {
 };
 
 export type CatalogueModel = {
+  fromNothing?: ScratchChoice | null;
   parameterScope?: "training" | "recipe" | null;
   exclusiveMinimums?: Array<string> | null;
   parameterLengths?: {
@@ -645,6 +646,7 @@ export type CatalogueResponse = {
   task: string;
   default: string;
   models: Array<CatalogueModel>;
+  searchRefusal?: string | null;
 };
 
 export type ChangedAfterFirstReply = {
@@ -756,6 +758,9 @@ export type ComparedModel = {
   notRecomputed?: number | null;
   modelId: string;
   defects?: number | null;
+  goods?: number | null;
+  rejectedGoods?: number | null;
+  locationHits?: number | null;
   photos?: Array<ComparedPhotoResult> | null;
   timing?: ModelTiming | null;
   orientedMetrics?: OrientedMetrics | null;
@@ -2233,6 +2238,7 @@ export type InspectionPhoto = {
   reason?: string | null;
   reasonCode?: string | null;
   reasonMessage?: string | null;
+  passHoldReason?: "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
   processingError?: string | null;
   closureReason?: string | null;
   partCheck?: PartStatement | null;
@@ -3512,6 +3518,7 @@ export type OperatingEvidence = {
   modelId: string;
   status: "no_evidence" | "held" | "open" | "manager_release" | "unverified_pass";
   reason: string | null;
+  remedy?: "fast_classifier" | null;
   missRateTarget: number;
   independentDefects?: number | null;
   independentMisses?: number | null;
@@ -5154,7 +5161,8 @@ export type RoutedCounts = {
 export type RoutingForecast = {
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | null;
+  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
+  remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
   regionMismatch?: "held" | "evaluated" | null;
@@ -5214,6 +5222,13 @@ export type ScoreSummary = {
   min: number;
   median: number;
   max: number;
+};
+
+export type ScratchChoice = {
+  photos: number;
+  rounds: number;
+  batchSize: number;
+  minimumSteps: number;
 };
 
 export type Search = {
@@ -5750,6 +5765,8 @@ export type TrainingEstimateResponse = {
   initializationWarning?: string | null;
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
   trainingDevice?: TrainingDeviceState | null;
+  fromNothing?: TrainingFromNothing | null;
+  singleReason?: "from_nothing" | "others_from_nothing" | null;
   estimatedSeconds: number | null;
   basis: { [key: string]: unknown } | null;
   measuredTimes?: {
@@ -5759,8 +5776,18 @@ export type TrainingEstimateResponse = {
 };
 
 export type TrainingFailure = {
-  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "unknown";
+  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "unknown";
   detail?: string | null;
+};
+
+export type TrainingFromNothing = {
+  reason: "file_missing" | "environment_missing" | "disabled" | "server_disabled";
+  model: string;
+  photos: number;
+  batchSize: number;
+  rounds: number;
+  steps: number;
+  minimumSteps: number;
 };
 
 export type TrainingHistory = {
@@ -5773,6 +5800,7 @@ export type TrainingLabelChecks = {
 };
 
 export type TrainingPreflightResponse = {
+  fromNothing?: TrainingFromNothing | null;
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
   initializationWarning?: string | null;

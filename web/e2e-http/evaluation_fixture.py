@@ -184,7 +184,8 @@ def upgrade_normal_roles(project_dir):
     project = _load_project_unfenced(folder)
     with store.transaction(project) as state:
         state.update(activeModelId=MODEL, labels=["NG"], explicit_roles=True)
-    (store.photos_dir(project) / "OK").rename(store.photos_dir(project) / "변경")
+    good = next(p for p in state["photos"].values() if p["label"] == "OK")
+    store.photo_path(project, good).parent.rename(store.photos_dir(project) / "변경")
     api.post(f"/api/v2/projects/{reread}/photos/reindex").raise_for_status()
     assert store.read_state(project)["normalLabelRequired"]
     api.close()

@@ -1196,6 +1196,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(estimate?.designationBlocker
           ? { designationBlocker: estimate.designationBlocker }
           : {}),
+        ...(estimate?.fromNothing ? { fromNothing: estimate.fromNothing } : {}),
+        ...(estimate?.singleReason ? { singleReason: estimate.singleReason } : {}),
         ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
       };
       const known = estimate?.labelChecks

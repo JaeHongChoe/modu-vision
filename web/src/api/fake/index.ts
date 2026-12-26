@@ -51,6 +51,7 @@ import {
   server as serverMessages,
 } from '../../messages';
 import { trainingState } from '../../messages.trainingState';
+import { rounds } from '../../messages.rounds';
 import { friendlyMessage } from '../errors';
 import { createFakePrelabel } from './prelabel';
 import { changedWhileWritten } from './line';
@@ -172,6 +173,8 @@ export interface FakeOptions {
   trainFail?: boolean;
   /** 학습 엔진이 오류로 끝난다 (작업자의 원문이 내부 문장이다: 예외 이름, 내부 파일 이름) */
   trainFailRaw?: boolean;
+  /** 파일 없이 끝까지 돌았지만 배운 것이 없는 학습 */
+  trainFailNothing?: boolean;
   /** 서버가 설정된 GPU를 쓸 수 없다 */
   gpuOff?: boolean;
   /** 검출·영역 분할의 사전 학습 파일이 서버에 없다 */
@@ -193,6 +196,7 @@ export interface FakeOptions {
    *   changed 운영 모델 뒤에 고친 사진 3장 · legacy 기록 없는 이전 모델 · partial 일부 사진으로 다시 평가한 기록
    *   labels 정답 이름표가 다른 비교 · same-photos 같은 시험 사진의 비교 · slow-eval 비교·다시 평가가 작업으로 넘어감
    *   saved-evaluation 검출 결과(dense-*)에 사진 판정과 위치별 누락을 구분한 저장 평가가 있다
+   *   retry-training 첫 학습에서 후보가 실패하고 두 번째 학습은 진행 상태 조회가 한 번 끊긴다
    *   integrity 학습이 원본 확인에서 실패 · transfer 학습 준비가 기존 원본 보관부터
    *   transfer-partial 관리자 화면의 원본 옮기기가 일부 실패 · upload-quota 사진 올리기 허용량 · job-quota 작업 허용량
    *   auto-pass-open 양품/불량 결과가 독립 불량 60개를 모두 막아 자동 합격이 열린 예시 (기본은 7개 중 1개 놓침, 보류)
@@ -244,6 +248,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     gpuUnavailable: flags.has('gpu-unavailable'),
     trainFail: flags.has('train-fail'),
     trainFailRaw: flags.has('train-fail-raw'),
+    trainFailNothing: flags.has('train-fail-nothing'),
     gpuOff: flags.has('gpu-off'),
     noPretrained: flags.has('no-pretrained'),
     gpuHidden: flags.has('gpu-hidden'),
@@ -273,6 +278,14 @@ const ESTIMATE: Record<Speed, number> = { 빠르게: 2, 보통: 4, 꼼꼼하게:
 
 /** 작업자가 결과를 남기지 않고 끝났을 때 서버가 남기는 원문 (train-fail 장면) */
 const KILLED = 'Owned worker exited before terminal publication (exit -9)';
+/** 서버의 문장 (backend/engine/training_rounds.py의 NOTHING_LEARNED). 관리자가 아닌 사람에게 하는 말이다 */
+const NOTHING_LEARNED = [
+  rounds.failure.reason,
+  rounds.failure.fromNothing.member,
+  '그다음',
+  rounds.failure.next,
+].join(' ');
+
 /** 학습 엔진이 오류로 끝났을 때의 원문 (train-fail-raw 장면, 서버 getitune_adapter의 문장과 같은 꼴) */
 const ENGINE_FAILED =
   'RuntimeError: getitune 학습 엔진이 오류로 끝났습니다 (종료 코드 1). 자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.';
@@ -360,6 +373,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     let state: TrainingRun['state'] = 'running';
     let failure: TrainingRun['failure'] = null;
     let modelId: string | null = null;
+    let failedCandidates = 0;
     if (e.job) {
       const j = jobs.get(e.job);
       const snap = j ? jobSnapshot(j) : null;
@@ -375,6 +389,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const s = training.getSearch(projectId, e.search);
       state = s.state;
       if (s.state === 'failed') {
+        if (scene.has('retry-training'))
+          failedCandidates = s.candidates.filter(
+            (candidate) => candidate.state === 'failed',
+          ).length;
         const child = s.candidates.find((c) => c.state === 'failed')?.jobId;
         const j = child ? jobs.get(child) : undefined;
         failure = (j && jobSnapshot(j).failureCause) ?? { code: 'unknown', detail: s.error };
@@ -396,6 +414,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       createdBy: e.createdBy,
       modelId,
       failure,
+      ...(failedCandidates ? { failedCandidates } : {}),
     };
   };
   const lastRun = (projectId: string): TrainingRun | null => {
@@ -612,9 +631,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     fieldSettings.set(projectId, { ...fieldSettingsOf(projectId), ...settings });
     return { ...settings };
   }
+  // 앞선 후보의 실패 기록을 펼쳐 둔 채 다음 학습을 중지하거나 끝내는 장면.
+  let firstCandidate: string | undefined;
+  let interrupted = false;
   const training = new FakeTraining(
     opts.speedUp,
     (projectId, child, stopping) => {
+      if (scene.has('retry-training')) firstCandidate ??= child;
       const p = rec(projectId).project;
       let j = jobs.get(child);
       if (!j) {
@@ -1126,7 +1149,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     const integrity = scene.has('integrity') && stage >= 1;
     // 학습 실패 장면: 모델 학습 칸에 들어서면 작업자가 결과 없이 끝난다.
     const killed =
-      Boolean(opts.trainFail || opts.trainFailRaw) &&
+      Boolean(
+        opts.trainFail || opts.trainFailRaw || opts.trainFailNothing || j.id === firstCandidate,
+      ) &&
       stage >= 2 &&
       j.stopAt === undefined &&
       !j.cancelled;
@@ -1163,10 +1188,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         deviceNote: F.deviceNote,
         elapsedSeconds: elapsed * SIMULATED_FACTOR,
         timeLeft: { seconds: null, basis: 'done' },
-        error: opts.trainFailRaw ? ENGINE_FAILED : KILLED,
-        failureCause: opts.trainFailRaw
-          ? { code: 'unknown', detail: ENGINE_FAILED }
-          : { code: 'worker_stopped', detail: KILLED },
+        error: opts.trainFailNothing ? NOTHING_LEARNED : opts.trainFailRaw ? ENGINE_FAILED : KILLED,
+        failureCause: opts.trainFailNothing
+          ? { code: 'nothing_learned', detail: NOTHING_LEARNED }
+          : opts.trainFailRaw
+            ? { code: 'unknown', detail: ENGINE_FAILED }
+            : { code: 'worker_stopped', detail: KILLED },
       };
     if (integrity)
       return {
@@ -1988,7 +2015,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               designationBlocker: {
                 code: 'pretrained_required' as const,
                 message:
-                  '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. 학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.',
+                  '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. 학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.' +
+                  (d.kind === 'detection'
+                    ? ' 파일 없이 학습한 모델은 불량을 거의 찾지 못할 수 있으며, 그 결과로 검출 성능을 판단할 수 없습니다.'
+                    : ''),
                 howToRegister:
                   '서버 관리자가 관리 → 사전 학습 파일 화면에서 승인한 파일을 등록하면 운영에 지정할 수 있는 모델을 학습할 수 있습니다.',
               },
@@ -2581,7 +2611,18 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return job;
     },
     async getSearch(projectId, searchId) {
-      return training.getSearch(projectId, searchId);
+      const job = training.getSearch(projectId, searchId);
+      if (
+        scene.has('retry-training') &&
+        !interrupted &&
+        runLog.get(projectId)?.[1]?.search === searchId &&
+        job.state === 'running' &&
+        job.elapsedSeconds
+      ) {
+        interrupted = true;
+        throw new ApiError('network', '학습 진행 상태를 읽지 못했습니다.');
+      }
+      return job;
     },
     async cancelSearch(projectId, searchId) {
       return training.cancelSearch(projectId, searchId);
