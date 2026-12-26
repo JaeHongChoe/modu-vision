@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { partImage } from './images';
-import { api, call, fixture, trainFast, until, upload } from './site-helpers';
+import { api, call, expectLedgerName, fixture, trainFast, until, upload } from './site-helpers';
 
 // 파일로 나가는 것을 서버가 거절하면 그 문장이 단추에 보이고, 큰 파일을 받는 동안 화면이 멈추지 않는다.
 
@@ -53,7 +53,7 @@ async function refusedThenLarge(
   button: ReturnType<Page['getByRole']>,
   filename: string,
   name: string,
-  headers: Record<string, string> = {},
+  projectName?: string,
 ) {
   let refuse = true;
   const line = 'x'.repeat(82);
@@ -64,7 +64,7 @@ async function refusedThenLarge(
       : route.fulfill({
           status: 200,
           contentType: 'text/csv; charset=utf-8',
-          headers: { 'Content-Disposition': `attachment; filename="${filename}"`, ...headers },
+          headers: { 'Content-Disposition': `attachment; filename="${filename}"` },
           body: large,
         }),
   );
@@ -78,7 +78,8 @@ async function refusedThenLarge(
     const received = page.waitForEvent('download');
     await button.click();
     const file = await received;
-    expect(file.suggestedFilename()).toBe(filename);
+    if (projectName) expectLedgerName(file.suggestedFilename(), projectName, filename.split('.')[1]);
+    else expect(file.suggestedFilename()).toBe(filename);
     expect((await readFile(await file.path())).length).toBe(large.length);
   });
   console.log(
@@ -94,6 +95,7 @@ test('결정 기록 파일 둘: 거절한 이유와 큰 파일', async ({ page }
   const { project } = JSON.parse(await fixture('calibration_fixture')) as { project: string };
   await page.goto(`/p/${project}/operate/records`);
   await expect(page.locator('.decision-table tbody tr').first()).toBeVisible();
+  const projectName = (await api<{ name: string }>(`/projects/${project}`)).name;
   for (const [name, file] of [
     ['CSV로 내려받기', 'decisions.csv'],
     ['JSON 줄로 내려받기', 'decisions.jsonl'],
@@ -104,6 +106,7 @@ test('결정 기록 파일 둘: 거절한 이유와 큰 파일', async ({ page }
       page.getByRole('button', { name }),
       file,
       file.replace('.', '-'),
+      projectName,
     );
     await page.unrouteAll();
   }

@@ -431,3 +431,11 @@ export function barImage(i: number) {
     envelope: { x: cx - half, y: cy - halfY, w: half * 2, h: halfY * 2 },
   };
 }
+
+/** 필터 없이 받은 결정 기록에 요청한 프로젝트와 전체 기간, 저장 시각, 파일 형식이 모두 있어야 한다. */
+export function expectLedgerName(filename: string, project: string, ext: string) {
+  expect(filename.slice(0, project.length)).toBe(project);
+  const title = filename.slice(project.length);
+  expect(title).toMatch(/^_결정 기록 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.(csv|jsonl)$/);
+  expect(title.endsWith(`.${ext}`)).toBe(true);
+}

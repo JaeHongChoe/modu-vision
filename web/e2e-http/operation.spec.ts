@@ -60,7 +60,8 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
   await expect(page.getByText('운영 모델을 지정하면 운영을 시작합니다')).toBeVisible();
   await expect(page.getByRole('button', { name: '결과 확인으로' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '상태' })).toHaveCount(0);
+  // ‘상태’ 영역만 검사한다. 다른 제목에 들어 있는 상태 설명은 이 영역이 아니다.
+  await expect(page.getByRole('region', { name: '상태', exact: true })).toHaveText([]);
 
   // 화면: 실시간 검사 시작 화면이 이유와 할 일을 말하고 시작 단추를 막는다
   await page.goto(`/p/${id}/operate/inspect`);

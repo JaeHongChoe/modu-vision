@@ -77,7 +77,7 @@ jobs:
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-http-browser-${{ matrix.shard }}.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" npx playwright test -c playwright.http.config.ts 'e2e-http/pass-progress.spec.ts' 'e2e-http/operation.spec.ts' 'e2e-http/calibration.spec.ts' 'e2e-http/downloads.spec.ts' --shard=${{ matrix.shard }}/1 --pass-with-no-tests --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" npx playwright test -c playwright.http.config.ts 'e2e-http/operation.spec.ts' 'e2e-http/downloads.spec.ts' 'e2e-http/calibration.spec.ts' 'e2e-http/pass-progress.spec.ts' --shard=${{ matrix.shard }}/1 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
