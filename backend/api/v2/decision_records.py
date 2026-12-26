@@ -278,7 +278,7 @@ def skipped_frame(db, root, spec, number, name, digest, at, frozen, seen):
     ``at``: when it was skipped. ``seen``: when the folder scan first saw this publication."""
     from . import alert_mail, operation_trends
     reasons = ["duplicate_content"]
-    entry = dict(decisionId=f"{root.name}-skip-{number:012d}", runId=root.name, time=at, project=spec["projectId"],
+    entry = dict(decisionId=record_recovery.skip_key(root.name, number), runId=root.name, time=at, project=spec["projectId"],
                  source="watch", modelId=spec["modelId"], modelDisplayName=spec.get("modelDisplayName"),
                  modelVersion=(spec.get("policy") or {}).get("modelCreatedAt"), policy=None, policyVersion=None,
                  photoHash=digest, name=name, verdict="건너뜀", reasons=reasons, reasonDetails=reason_details(reasons),

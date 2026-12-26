@@ -51,7 +51,7 @@ test('마스크 편집: 칠하고, 되돌리고, 다각형·사각형·지우개
   // 아직 확인하지 않은 사진(11번째)으로 간다
   await page.getByRole('button', { name: /IMG_011/ }).click();
   await ready(page);
-  await expect(page.getByText('아직 확인하지 않음')).toBeVisible();
+  await expect(page.getByText('확인 전', { exact: true })).toBeVisible();
   await expect(page.getByText('칠한 영역이 없습니다.')).toBeVisible();
 
   // 브러시: 종류 1번 키, B 키
@@ -117,16 +117,28 @@ test('마스크 편집: 칠하고, 되돌리고, 다각형·사각형·지우개
   // 저장
   await page.keyboard.press('Control+s');
   await expect(page.getByText('저장했습니다.')).toBeVisible();
-  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
+  await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
   await expect(page.getByText(/저장 전/)).toHaveCount(0);
-  await expect(page.getByText('확인함', { exact: true })).toBeVisible();
+  await expect(page.getByText('확인 전', { exact: true })).toBeVisible();
+  // 저장은 확인이 아니다. C로 확인하면 다음 사진이 열리므로 돌아와 상태를 본다.
+  await page.keyboard.press('c');
+  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
+  await page.keyboard.press('[');
+  await expect(page.getByText('확인됨', { exact: true })).toBeVisible();
 });
 
 test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 옮길 때 저장한다', async ({ page }) => {
   await segmentationProject(page);
   await page.getByRole('button', { name: /IMG_012/ }).click();
   await ready(page);
-  await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  // 시험용 그림은 마스크보다 작아서 원본 해상도로 본 면적이 없다.
+  const noDefect = page.getByRole('button', { name: '불량 없음으로 저장' });
+  await noDefect.click();
+  await expect(page.locator('.reduced-photo')).toContainText('한 번 더 누르십시오.');
+  await expect(page.getByText('확인한 사진 10 / 14장')).toBeVisible();
+  await page.waitForTimeout(1100);
+  await noDefect.click();
   await expect(
     page.getByText('12번 사진을 불량 없음으로 표시했습니다.', { exact: true }),
   ).toBeVisible();
@@ -140,7 +152,12 @@ test('불량 없음으로 저장하고, 저장하지 않은 변경은 사진을 
   await drag(page, [0.3, 0.3], [0.6, 0.5]);
   await expect(page.getByText(/사진을 옮기면 변경을 저장합니다/)).toBeVisible();
   await page.keyboard.press('PageUp');
-  await expect(page.getByText('저장했습니다.')).toBeVisible();
+  await expect(page.getByText(/^14번 사진은 영역이 저장되었고 확인 전입니다/)).toBeVisible();
+  await expect(page.getByText('확인한 사진 11 / 14장')).toBeVisible();
+  await page.getByRole('button', { name: '14번 사진 열기' }).click();
+  await ready(page);
+  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await page.keyboard.press('c');
   await expect(page.getByText('확인한 사진 12 / 14장')).toBeVisible();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page).toHaveURL(/\/train$/);

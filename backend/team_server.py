@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import time
 import getpass
+import ipaddress
 import logging
 import os
 import secrets
@@ -126,9 +127,61 @@ async def beside(step, *args):
 LINE_INFER = re.compile(r"/api/v2/projects/([0-9a-f]{8})/models/[^/]+/infer")
 
 
+def own_address(text):
+    """One address the administrator gave, written the way a browser sends it in ``Origin``: https, a name in lower
+    case or an IP address, the port unless it is 443, nothing after it. Raises ValueError for anything else."""
+    parts = urlsplit(text)
+    if parts.scheme != 'https' or not parts.hostname or parts.username is not None or text[8:] != parts.netloc:
+        raise ValueError(f'Specify the exact public HTTPS origin: {text}')
+    host = parts.hostname
+    if ':' in host or re.fullmatch(r'[0-9.]+', host):
+        address = ipaddress.ip_address(host)
+        host = f'[{address.compressed}]' if address.version == 6 else address.compressed
+    elif not re.fullmatch(r'[a-z0-9_-]+(\.[a-z0-9_-]+)*', host):
+        raise ValueError(f'Specify the exact public HTTPS origin: {text}')
+    return 'https://' + host + ('' if parts.port in (None, 443) else f':{parts.port}')
+
+
+def link_first(origins, link=None):
+    """The addresses, each once, with the one for links in front (``make_app`` puts the first one in every link)."""
+    origins = tuple(dict.fromkeys(origins))
+    if link and link not in origins:
+        raise ValueError('--link-origin must be one of the --origin addresses')
+    return tuple(dict.fromkeys((link, *origins))) if link else origins
+
+
+def address_refusal(request, origins):
+    """Why this request does not count as sent by the server's own page, or None.
+
+    ``origins`` are the addresses the administrator gave (``--origin``), compared as whole strings with the
+    ``Origin`` header the browser sets. Nothing is taken from the request to widen them. For every address after the
+    first the request must also have been sent to that same address (``Host``), so a page at one of the server's
+    addresses cannot act on another. The first keeps its rule: a proxy may hide the host from this server.
+    """
+    origin = request.headers.get('origin')
+    if origin not in origins:
+        return 'address_not_allowed'
+    if request.scope['scheme'] != 'https':
+        return 'address_unconfirmed'
+    if origin != origins[0] and 'https://' + request.headers.get('host', '').lower() != origin:
+        return 'address_unconfirmed'
+    return None
+
+
+def address_answer(code, origins):
+    """The certificate already names these addresses to everyone who can reach the port."""
+    if code == 'address_not_allowed':
+        return account_error(403, code, '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: '
+                             + ', '.join(origins), addresses=list(origins))
+    return account_error(403, code, '서버가 접속 주소를 확인하지 못했습니다. '
+                         '서버 관리자에게 HTTPS와 프록시 설정 확인을 요청하십시오.')
+
+
 class TeamAccess:
-    def __init__(self, app, core, accounts, origin, policy):
-        self.app, self.core, self.accounts, self.origin, self.policy = app, core, accounts, origin, policy
+    def __init__(self, app, core, accounts, origins, policy):
+        self.app, self.core, self.accounts, self.policy = app, core, accounts, policy
+        # Direct callers also pass a single origin. Membership must compare whole addresses.
+        self.origins = (origins,) if isinstance(origins, str) else tuple(origins)
         # When the listener-wide total is used up, each address still gets its first few attempts in the minute,
         # so a handful of addresses cannot shut everyone else out (a person who knows the password gets in). The
         # reserve has its own ceiling: at most 480 password checks a minute in all (security review RV-2).
@@ -186,6 +239,8 @@ class TeamAccess:
                 response = account_error(status, "session_expired", "로그인이 끝났습니다. 다시 로그인하십시오.",
                                          reason=ended)
                 response.headers["X-Session-End"] = ended
+            elif code in ("address_not_allowed", "address_unconfirmed"):
+                response = address_answer(code, self.origins)
             elif code == "password_change_required":
                 response = account_error(status, code, "임시 비밀번호를 새 비밀번호로 바꾼 뒤 사용할 수 있습니다.")
             elif path.startswith("/api/session/"):
@@ -222,6 +277,10 @@ class TeamAccess:
             # The line key authorizes only the line request, its commissioning window and the answer that did not arrive.
             line = re.fullmatch(r"/api/v2/projects/([0-9a-f]{8})/(?:models/[^/]+/infer|line-commissioning"
                                 r"|line-answers/not-delivered)", path)
+            # Devices and scripts need not send Origin. If a browser sends one, a key cannot add an address.
+            if (script or line) and request.method not in {'GET', 'HEAD'} and 'origin' in request.headers:
+                if wrong := address_refusal(request, self.origins):
+                    return await reject(403, code=wrong)
             if line and request.method == "POST":
                 request.state.line_received_monotonic = time.monotonic()  # what is left of the part's time counts from here
                 request.state.line_received_at = time.time()
@@ -274,14 +333,27 @@ class TeamAccess:
                 except ValueError:
                     return await reject(401, 'ended')
                 if request.method not in {'GET', 'HEAD'}:
-                    if request.headers.get('origin') != self.origin or scope['scheme'] != 'https':
-                        return await reject(403)
+                    if wrong := address_refusal(request, self.origins):
+                        return await reject(403, code=wrong)
+                    # Ending this one sign-in needs no token: a person must always be able to leave, and the check
+                    # above has shown that the request comes from the server's own page.
+                    if path != '/api/session/logout' or scope['query_string']:
+                        try:
+                            await run_in_threadpool(self.accounts.cookie_session, token,
+                                                    request.headers.get('x-csrf-token', ''))
+                        except (OSError, sqlite3.OperationalError) as error:
+                            return await account_storage_failure(error)
+                        except ValueError:
+                            # Not a matter of rights: the browser lost the token, or it belongs to another sign-in.
+                            return await reject(403, 'missing')
+                elif path == '/api/session/me' and request.query_params.get('optional') == '1':
+                    # A page that opens without the token could only look. It asks for a sign-in instead.
                     try:
-                        await run_in_threadpool(self.accounts.cookie_session, token, request.headers.get('x-csrf-token', ''))
+                        await run_in_threadpool(self.accounts.cookie_session, token, request.cookies.get(CSRF, ''))
                     except (OSError, sqlite3.OperationalError) as error:
                         return await account_storage_failure(error)
                     except ValueError:
-                        return await reject(403)
+                        return await JSONResponse(None)(scope, receive, headers)
                 if actor.get('password_change_required') and path not in TEMPORARY_PASSWORD_PATHS:
                     return await reject(403, code='password_change_required')
                 # Changes count as activity; reads do not, so screens that poll cannot keep an idle session alive.
@@ -403,10 +475,11 @@ def set_device_marker(response, accounts, user):
 
 def set_session_cookies(response, session, policy):
     lifetime = max(0, int(session['absolute_expires_at'] - time.time()))
-    # The cookie lives to the absolute limit; the server enforces the shorter idle limit.
+    # Both cookies live to the absolute limit; the server enforces the shorter idle limit. Without a lifetime of its
+    # own the second would end with the browser and leave a sign-in that can read and change nothing.
     response.set_cookie(COOKIE, session['token'], httponly=True, secure=True, samesite='strict',
                         max_age=lifetime, path='/')
-    response.set_cookie(CSRF, session['csrf_token'], secure=True, samesite='strict', path='/')
+    response.set_cookie(CSRF, session['csrf_token'], secure=True, samesite='strict', max_age=lifetime, path='/')
     return response
 
 
@@ -422,6 +495,9 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     if (Path(data) / INCOMPLETE).exists():
         # A restore was cut before its last check: serving this folder would show part of the data as if whole.
         raise RuntimeError('복원이 끝나지 않은 데이터 폴더입니다. 같은 백업으로 복원을 다시 실행하십시오.')
+    # The addresses people open the server at. The first one stands in alert mail and company sign-in.
+    origins = (origin,) if isinstance(origin, str) else tuple(origin)
+    origin = origins[0]
     # Importing backend.api initializes the training and thumbnail stores.
     # The CLI must configure the team's data paths before loading those routers.
     from backend.api.routes_accounts import Credentials
@@ -455,11 +531,11 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     app.state.accounts = accounts
     app.state.session_policy = policy
     app.state.context_registry = core.state.context_registry
-    app.state.browser_origins = {origin}
+    app.state.browser_origins = set(origins)
     app.state.behind_proxy = behind_proxy
     app.state.team_data = Path(data)
     core.state.team_behind_proxy = behind_proxy
-    app.add_middleware(TeamAccess, core=core, accounts=accounts, origin=origin, policy=policy)
+    app.add_middleware(TeamAccess, core=core, accounts=accounts, origins=origins, policy=policy)
 
     from backend.api.v2.errors import ApiV2Error, storage_full
     app.add_exception_handler(ApiV2Error, core.exception_handlers[ApiV2Error])
@@ -517,8 +593,8 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
 
     @app.post('/api/session/login')
     def login(body: Credentials, request: Request):
-        if request.headers.get('origin') != origin or request.url.scheme != 'https':
-            return account_error(403, 'forbidden', '허용된 HTTPS 출처에서 로그인하십시오.')
+        if wrong := address_refusal(request, origins):
+            return address_answer(wrong, origins)
         try:
             session = accounts.login(body.username, body.password, transport='cookie',
                                      ttl_seconds=policy.idle_seconds, absolute_seconds=policy.absolute_seconds,
@@ -534,7 +610,7 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
         return set_device_marker(signed_in_response(session), accounts, session['user'])
 
     from backend.team_sso import install as install_sso
-    sso = install_sso(app, accounts, policy, origin, set_session_cookies)
+    sso = install_sso(app, accounts, policy, origins, set_session_cookies)
 
     def with_sign_in(*people):
         identifiers = [p['id'] for p in people]
@@ -699,7 +775,10 @@ def main():
     parser.add_argument('--admin')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8443)
-    parser.add_argument('--origin', default='https://localhost:8443')
+    parser.add_argument('--origin', action='append',
+                        help='an address people open (repeat for each: a name, an IP address)')
+    parser.add_argument('--link-origin', help='the one of these addresses that every link outside the browser uses: '
+                        'alert mail, company sign-in, the assistant (the first --origin unless given)')
     parser.add_argument('--cert')
     parser.add_argument('--key')
     parser.add_argument('--behind-proxy', action='store_true')
@@ -814,16 +893,20 @@ def serve(parser, args, data):
     import uvicorn
 
     os.environ["MODU_REQUIRE_DENSE_REGISTRATION"] = "1"
-    origin = urlsplit(args.origin)
-    if origin.scheme != 'https' or not origin.hostname or origin.geturl() != 'https://' + origin.netloc or origin.username:
-        parser.error('Specify the exact public HTTPS origin')
+    try:
+        origins = link_first(map(own_address, args.origin or ['https://localhost:8443']),
+                             args.link_origin and own_address(args.link_origin))
+    except ValueError as error:
+        parser.error(str(error))
     if args.behind_proxy:
         if args.host != '127.0.0.1':
             parser.error('Proxy mode requires a loopback listener')
     elif not (args.cert and args.key):
         parser.error('Supply --cert and --key or --behind-proxy')
-    app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', args.origin, args.device,
+    app = make_app(data, Path(__file__).resolve().parents[1] / 'web/dist', origins, args.device,
                    SessionPolicy.from_environment(), behind_proxy=args.behind_proxy)
+    from backend.api.v2 import server_certificate
+    server_certificate.serve(None if args.behind_proxy else args.cert)
     # Bound HTTP draining so the lifespan can cancel training before the service stop deadline.
     uvicorn.run(app, host=args.host, port=args.port, ssl_certfile=args.cert, ssl_keyfile=args.key,
                 proxy_headers=args.behind_proxy, forwarded_allow_ips='127.0.0.1', access_log=False,

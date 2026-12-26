@@ -385,6 +385,10 @@ def tiny_classifier(root):
 
 @pytest.fixture(scope="module")
 def model(server):
+    return new_model(server)
+
+
+def new_model(server):
     app, api = server
     project = create(api, "가속 확인")
     imported(api, project, offset=7000)
@@ -436,9 +440,10 @@ def test_a_runtime_that_is_not_installed_is_refused_with_the_reason(server, mode
     assert refused.status_code == 409 and refused.json()["code"] == "measurement_only"
 
 
-def test_a_passed_measurement_cannot_be_applied_and_is_outdated_by_a_new_criterion(server, model, fake_openvino):
+def test_a_passed_measurement_cannot_be_applied_and_is_outdated_by_a_new_criterion(server, fake_openvino):
     app, api = server
-    project, model_id = model
+    # Releasing an earlier approval leaves a permanent event. This check needs an unused history.
+    project, model_id = new_model(server)
     root = root_of(app, model_id)
     before = inspection_evidence.runtime_identity(root)
     report = finish(api, project, model_id, api.post(url(project, model_id, "/checks"), json={"runtime": "openvino"}).json())

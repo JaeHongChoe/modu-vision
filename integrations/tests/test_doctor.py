@@ -837,8 +837,9 @@ def test_camera_discovery_finds_the_fake_gige_camera(line_pc, monkeypatch):
     site.camera["camera"] = {"kind": "genicam", "producer": PRODUCER, "serial": SERIAL, "trigger": "software"}
     rows, _ = site.check(monkeypatch)
     _expect(rows, "camera", "fail", "")
-    camera = FakeCamera().start()
+    camera = FakeCamera()
     try:
+        camera.start()
         rows, failed = site.check(monkeypatch)
         _expect(rows, "camera", "warn", "GenICam 카메라")
         assert not failed
@@ -846,7 +847,7 @@ def test_camera_discovery_finds_the_fake_gige_camera(line_pc, monkeypatch):
         rows, _ = site.check(monkeypatch)
         _expect(rows, "camera", "fail", SERIAL)
     finally:
-        camera.stop()
+        camera.close()
 
 
 @pytest.mark.skipif(not (MEDIAMTX and FFMPEG), reason="set MODU_MEDIAMTX and MODU_FFMPEG")

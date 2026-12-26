@@ -18,7 +18,7 @@ import pytest
 from backend.api.v2 import decision_records, drift_watch, inspection, live_copies, pass_stops, store
 from backend.tests.test_carried_decisions import photo
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (fixture)
-    KINDS, PASS, REJECT, REVIEW, floor, folders, team,
+    KINDS, PASS, REJECT, REVIEW, finish_retry, floor, folders, team,
 )
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import (  # noqa: F401  (fixtures)
     REG, allow, client_for, isolated, local, register,
@@ -54,7 +54,7 @@ def a_start(project):
 
 def a_round(project):
     live_copies._retry_at.clear()
-    live_copies.retry_waiting(project)
+    finish_retry(project)
 
 
 def findings(floor):
@@ -181,7 +181,7 @@ def test_a_pass_folder_that_comes_back_is_looked_into_again(sorted_pass, recorde
     assert status_of_copy(project) == ("missing", "pass_folder_missing")
     away.rename(copy.parent)
     live_copies._retry_at.clear()
-    live_copies.retry_waiting(project)   # the loop, not a start
+    finish_retry(project)   # the loop, not a start
     assert not copy.exists() and (share / "out" / REJECT / copy.name).is_file()
     assert status_of_copy(project)[0] == "moved" and shown(api, run) is None and len(alerts(project)) == 1
 

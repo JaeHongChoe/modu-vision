@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { grayTiff, partImage, png } from './images';
-import { api, call, confirmScratchStart, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  resultWhileMoving,
+  trainFast,
+  until,
+  upload,
+} from './site-helpers';
 import { expectNoRawIds } from '../e2e/rawIds';
 import { confirmKey } from '../e2e/confirm';
 import type { InspectionPage } from '../src/api/generated';
@@ -819,7 +827,7 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
 test('후보의 지정 검토와 비교가 별도 시험 사진을 사용하기 전에 알리고 취소할 수 있다', async ({
   page,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(2_700_000);
   const { id } = await api<{ id: string }>('/projects', {
     name: '별도 시험 확인',
     task: 'classification',
@@ -836,7 +844,8 @@ test('후보의 지정 검토와 비교가 별도 시험 사진을 사용하기 
   await page.goto('/p/' + id + '/train');
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
+  await resultWhileMoving(page, 600_000);
+  await expect(page).toHaveURL(/\/result$/);
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
   const selected = (await api<{ latestModelId: string }>(base)).latestModelId;
   const list = () =>

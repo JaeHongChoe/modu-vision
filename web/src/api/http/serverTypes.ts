@@ -103,6 +103,8 @@ export interface ServerPhoto {
   duplicateOriginal?: DuplicateOriginal | null;
   originalUrl?: string | null;
   groupKey?: string | null;
+  labelSource?: string | null;
+  pendingLabel?: string | null;
   /** 크게 보기용 JPEG (긴 변 2048px, EXIF 회전 적용). 오래된 서버는 주지 않는다. */
   previewUrl?: string;
   width?: number | null;
@@ -135,6 +137,10 @@ export interface ServerCounts {
   test: number;
   unlabeled: number;
   labels: Record<string, number>;
+  /** 만든 순서의 이름표. labels는 숫자로 된 이름이 앞으로 오므로 순서로 쓰지 않는다. /photos/counts만 준다 */
+  labelOrder?: string[] | null;
+  /** 아직 확인하지 않은 가져온 이름표마다의 사진 수. /photos/counts만 준다 */
+  importedLabels?: Record<string, number> | null;
 }
 
 export interface ServerPhotoPage {
@@ -176,7 +182,12 @@ export interface ServerJob {
   waitReason?: string | null;
   modelId?: string;
   cancel?: { requested: boolean; exitConfirmed: boolean; reservationReleased: boolean };
-  import?: { added: number; skipped: { name: string; reason: string; sourceIndex?: number }[] };
+  import?: {
+    added: number;
+    skipped: { name: string; reason: string; sourceIndex?: number }[];
+    /** 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
+    recordedDefects?: number;
+  };
   /** 가져오기: 이 요청으로 추가된 사진 */
   keptPhotoIds?: string[];
   receivedPaths?: string[] | null;
@@ -197,6 +208,8 @@ export interface ServerMistake {
   prediction: string;
   confidence: number | null;
   summary: string;
+  /** 평가할 때의 양품 이름표로 정한 오판정의 종류. 양품을 정하지 않은 모델과 이전 서버에는 없다 */
+  kind?: 'missed' | 'falseAlarm' | 'other';
 }
 
 export interface ServerEvaluation {

@@ -561,7 +561,9 @@ test('크게 보기에서 이름표를 바꾸면 같은 칸의 다음 사진을 
       await page.keyboard.press(await move.locator('kbd').innerText());
       await expect.poll(async () => (await counts(id)).labels?.['불량']).toBe(i + 1);
       await expect(lightbox.locator('.lb-title')).toHaveText(`part-${i + 1}.png`);
-      await expect(lightbox.locator('.lb-pos')).toHaveText(`2 / ${6 - i}`);
+      await expect(lightbox.locator('.lb-pos')).toHaveText(
+        `${i + 2 - round * 2} / ${6 - round * 2}`,
+      );
       expect(
         await opened.evaluate((el) => el.isConnected && el.contains(document.activeElement)),
       ).toBe(true);
@@ -614,7 +616,7 @@ test('이름표를 옮기는 동안 다른 사진을 열거나 창을 닫아도 
     await expect(good.locator('button.thumb')).toHaveCount(4 - i);
     if (i === 0) {
       await expect(lightbox.locator('.lb-title')).toHaveText('part-4.png');
-      await expect(lightbox.locator('.lb-pos')).toHaveText('4 / 4');
+      await expect(lightbox.locator('.lb-pos')).toHaveText('5 / 5');
       await page.keyboard.press('Escape');
     }
     await expect(lightbox).toHaveCount(0);
@@ -655,11 +657,11 @@ test('숫자 키를 누른 채 다음 사진이 열려도 처음 한 장만 옮�
   expect((await counts(id)).labels).toMatchObject({ 양품: 3, 불량: 2 });
   await expect(move).toBeEnabled();
   await page.keyboard.press(key);
-  await expect(lightbox.locator('.lb-title')).toHaveText('part-2.png');
-  await expect(lightbox.locator('.lb-feedback')).toHaveText(
+  await expect(lightbox.locator('.lb-title')).toHaveText('part-3.png');
+  await expect(lightbox.locator('.lb-feedback')).toContainText(
     'part-3.png · 이름표 변경 완료 · 불량 · 사진 1장',
   );
-  await expect(lightbox.locator('.lb-pos')).toHaveText('2 / 2');
+  await expect(lightbox.locator('.lb-pos')).toHaveText('4 / 4');
   expect(writes).toHaveLength(2);
   expect((await counts(id)).labels).toMatchObject({ 양품: 2, 불량: 3 });
 });

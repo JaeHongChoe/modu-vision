@@ -305,9 +305,10 @@ def model_rows(request, project, model_id):
                 # With no good class the inspection worker tests the project cutoff, even for a trial run.
                 policy = dict(mode="sorting", reviewThreshold=store.review_threshold(recipe["policyState"]))
             elif project["task"] == "classification" and inspection.lacks_one_good_class(
-                    project, recipe["policyState"], model_id=model_id):
-                # At every door each photo of such a model goes to a person, its rejects too.
-                policy.update(automaticPassSuspended=True, fieldReason="normal_label_changed", everyPhotoAsked=True)
+                    project, recipe["policyState"], model_id=model_id, learned=(result.get("confusion") or {}).get("labels")):
+                # At every door each photo of such a model goes to a person, its rejects too, for this reason.
+                policy.update(automaticPassSuspended=True, fieldReason="normal_label_changed", everyPhotoAsked=(
+                    "normal_label_required" if recipe["policyState"].get("normalLabelRequired") else "normal_label_changed"))
         else:
             policy = inspection.run_policy(project, model_id, state) or {}
     if result.get("family") == "patch":
@@ -373,7 +374,7 @@ def model_rows(request, project, model_id):
         policy_known = False
     if policy.get("everyPhotoAsked"):
         # Which of them the model misses is not measured: nobody can tell which of its answers mean good.
-        rows = [dict(row, verdict="REVIEW", verdictAtThreshold=None, defective=None, reason="normal_label_changed") for row in rows]
+        rows = [dict(row, verdict="REVIEW", verdictAtThreshold=None, defective=None, reason=policy["everyPhotoAsked"]) for row in rows]
         policy_known = bool(rows)
     return result, state, entry, policy, rows, policy_known
 

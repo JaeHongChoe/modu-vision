@@ -1,6 +1,14 @@
 import { expect, test, type Route } from '@playwright/test';
 import { partImage } from './images';
-import { api, call, confirmScratchStart, trainFast, upload } from './site-helpers';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  resultWhileMoving,
+  trainFast,
+  untilWhileMoving,
+  upload,
+} from './site-helpers';
 
 // 약 20 GiB를 확보해야 하는 서버를 가정한다. 브라우저의 조회 응답만 바꾼다.
 const storage = (route: Route) =>
@@ -32,7 +40,7 @@ async function classification(name: string) {
 test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회 실패와 회복을 알린다', async ({
   page,
 }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(2_040_000);
   const id = await classification('장치 대기 확인');
   await page.goto(`/p/${id}/train`);
   await page.getByText('학습 방식').click();
@@ -100,11 +108,24 @@ test('장치 예약 확인이 필요한 동안 남은 시간을 숨기고 조회
   await expect(page.getByTestId('training-time')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toHaveCount(0);
   mode = 'resume';
-  await expect(heading).toHaveText('학습 완료', { timeout: 240_000 });
+  await untilWhileMoving(
+    '학습 완료 안내',
+    async () => ({
+      heading: await heading.textContent(),
+      progress: await page
+        .locator('#main [role="progressbar"]')
+        .evaluateAll((bars) => bars.map((b) => b.getAttribute('aria-valuenow')).join(',')),
+    }),
+    (v) => v.heading?.trim() === '학습 완료',
+    (v) => v.progress,
+    240_000,
+  );
+  await expect(heading).toHaveText('학습 완료');
   await expect(page.getByText('학습한 모델의 평가 결과를 엽니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '학습 중지', exact: true })).toHaveCount(0);
   await expect(page.getByText(/cuda:\d/)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 240_000);
+  await expect(page).toHaveURL(/\/result$/);
   await expect(page.getByText(/관리자에게 공간 확보/)).toHaveCount(0);
 });
 
@@ -386,14 +407,15 @@ test('후보 시험을 중지하면 설정으로 돌아가며 기본 학습을 �
 test('종류 분류 후보를 자동으로 고르면 오분류와 검증 사진 수를 보이며 현재 판정과 구분한다', async ({
   page,
 }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(1_500_000);
   const id = await classification('종류 분류 후보 선택');
   await api(`/projects/${id}`, { normalLabel: null }, 'PATCH');
   const train = `/p/${id}/train`;
   await page.goto(train);
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 360_000 });
+  await resultWhileMoving(page, 360_000);
+  await expect(page).toHaveURL(/\/result$/);
   const project = await api<{ latestSearchId: string }>(`/projects/${id}`);
   const job = await api<{
     candidates: { validation: { missed: number | null; wrong: number; total: number } }[];

@@ -85,3 +85,35 @@ def test_every_other_notice_carries_only_its_named_fields(tmp_path, monkeypatch,
 def test_every_kind_of_notice_is_named():
     """A kind added later is named together with its fields, or this fails."""
     assert set(notice_body.ALERTS) == {"test", *FIELD, *alert_retries.ALERT_KINDS}
+
+
+def test_every_operating_notice_has_a_body_mail_and_page_names(tmp_path, monkeypatch):
+    from email import message_from_bytes, policy
+    from backend.tests.test_alert_mail import address
+    from backend.tests.test_team_addresses import GIVEN, NUMBER, link_first
+    from pathlib import Path
+    from backend.api.v2 import alert_mail, unread_notices
+
+    root = Path(__file__).parents[2]
+    kinds = alert_retries.ALERT_KINDS
+    assert {'certificate_ending', 'model_files_changed', 'passes_changed'} <= kinds
+    assert kinds == unread_notices.ALERT_KINDS == alert_mail.MAIL_ALERTS
+    assert kinds == set(alert_mail.ACTIONS) == set(alert_mail.TITLES) - {'test'}
+    manual = (root / 'docs/manual/administrator.md').read_text(encoding='utf-8').split('### 메일 알림', 1)[-1]
+    pages = [(root / 'web/src' / f'messages.{name}.ts').read_text(encoding='utf-8')
+             for name in ('notify', 'operation')]
+    monkeypatch.setattr(alert_mail.mail_transport, 'settings', lambda: {'sender': address('sender')})
+    origin = link_first(GIVEN, NUMBER)[0]
+    for kind in kinds:
+        assert kind in notice_body.ALERTS
+        when = {'day': '2026-12-26'} if kind == 'drift_alert' else {'time': '2026-12-26T00:00:00Z'}
+        body = {'type': kind, 'project': 'project', **when}
+        assert notice_body.alert(body) == body
+        title = alert_mail.TITLES[kind]
+        assert title and title in manual and alert_mail.ACTIONS[kind], kind
+        raw = alert_mail.compose(tmp_path / 'project' / 'v2', body, 1, [address('receiver')], origin)
+        mail = message_from_bytes(raw, policy=policy.default)
+        assert title in str(mail['Subject']) and alert_mail.ACTIONS[kind] in mail.get_content(), kind
+        assert NUMBER + '/p/project/' in mail.get_content(), kind
+        for page in pages:
+            assert f"{kind}: '{title}'" in page, kind

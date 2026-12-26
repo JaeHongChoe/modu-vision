@@ -339,7 +339,9 @@ def evaluation_answers(task, state, source=None):
     elif task == "detection":
         defective = {pid for pid, photo in photos.items() if photo.get("boxes")}
     else:
-        defective = {pid for pid, photo in photos.items() if photo.get("defectPixels", 0) > 0}
+        defective = {pid for pid, photo in photos.items() if photo.get("defectPixels")}
+    # A recorded miss counts as a defect even if its label has the good role today.
+    defective |= {pid for pid, photo in photos.items() if photo.get("recordedMiss")}
     return EvaluationAnswers(task, source, frozenset(photos), frozenset(defective),
                              frozenset(name.casefold() for name in good))
 

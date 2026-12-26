@@ -279,6 +279,18 @@ def ask_for_good_label(state: dict, reason: str, *, actor="server", origin=None)
         reason=reason, **({"origin": origin} if origin else {})))
 
 
+def end_missing_role(project: dict, state: dict, labels, trained, *, origin=None) -> bool:
+    """The good label is in no list and on no photo (``labels``): its role ends. Without a training (``trained()``) nobody can
+    tell: the good label of a new project is chosen before any label is there."""
+    good = state.get("normal_label")
+    if (project["task"] != "classification" or not good
+            or good.casefold() in {label.casefold() for label in labels} or not trained()):
+        return False
+    ask_for_good_label(
+        state, f"양품 이름표(‘{good}’)가 사진과 이름표 목록에 없어 양품 지정을 해제하고 자동 합격과 라인 검사를 중지했습니다.", origin=origin)
+    return True
+
+
 def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> None:
     if label == state.get("normal_label") and explicit_roles(state):
         return  # Re-saving the current choice must preserve its earlier names.
@@ -522,7 +534,7 @@ def edit_job(project, jid):
         entry = job_entry(project,jid)
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db,{jid:entry})
+        photo_pages.insert_jobs(db,{jid:entry},project)
 
 
 def metadata(project):

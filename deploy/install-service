@@ -3,23 +3,29 @@
 # real paths (the files in deploy/ assume ~/modu-vision and the default data folder).
 #
 #   deploy/install-service [--port 8443] [--host 0.0.0.0] [--origin https://vision.example.internal:8443]
+#                          [--origin https://192.0.2.10:8443] [--link-origin https://192.0.2.10:8443]
 #                          [--cert FILE --key FILE | --self-signed] [--replace] [--no-start]
 #
 # Writes ~/.config/systemd/user/modu-team.service, modu-team-backup.{service,timer} and, when missing,
 # ~/.config/modu-team/env (mode 600). Keep existing settings unless the operator explicitly supplies new roots.
-# --self-signed creates $MV_DATA/tls/server.{crt,key} for the --origin name when they do not exist (trials only).
+# Repeat --origin for every address people type in the browser. Sign-in works at these addresses only. --link-origin
+# says which of them every link uses (alert mail, company sign-in, assistant); without it, the first. To add or change an address: stop the service, run this again with all of
+# them. --self-signed creates $MV_DATA/tls/server.{crt,key} for the --origin names when they do not exist, and renews
+# a pair made by deploy/self-signed-cert that does not name them all. An issued certificate is never replaced; a
+# warning names the addresses it lacks.
 # Stops before writing anything when the port is taken or this account's service runs another checkout (--replace).
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 root=$PWD
 data=${MV_DATA:-"$HOME/.local/share/modu-team"}
-port=8443 host= origin= cert= key= start=1 self_signed=0 replace=()
+port=8443 host= origins=() link= cert= key= start=1 self_signed=0 replace=()
 while (($#)); do
     case $1 in
         --port) port=$2; shift;;
         --host) host=$2; shift;;
-        --origin) origin=$2; shift;;
+        --origin) origins+=("$2"); shift;;
+        --link-origin) link=$2; shift;;
         --cert) cert=$2; shift;;
         --key) key=$2; shift;;
         --no-start) start=0;;
@@ -34,7 +40,18 @@ if ((self_signed)) && [[ -n $cert$key ]]; then
     echo "--self-signed는 --cert, --key와 함께 쓸 수 없습니다. 발급받은 인증서가 있으면 --self-signed를 빼십시오." >&2
     exit 2
 fi
-origin=${origin:-https://localhost:$port}
+((${#origins[@]})) || origins=("https://localhost:$port")
+for origin in "${origins[@]}"; do
+    [[ $origin =~ ^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?$ ]] || {
+        echo "--origin은 https://로 시작하고 이름이나 IP 주소와 포트만 적으십시오: $origin" >&2
+        exit 2
+    }
+done
+if [[ -n $link ]]; then
+    given=0
+    for origin in "${origins[@]}"; do [[ $origin != "$link" ]] || given=1; done
+    ((given)) || { echo "--link-origin에는 --origin으로 적은 주소 가운데 하나를 그대로 적으십시오: $link" >&2; exit 2; }
+fi
 cert=${cert:-$data/tls/server.crt}
 key=${key:-$data/tls/server.key}
 for path in "$data" "$cert" "$key"; do
@@ -56,7 +73,7 @@ if [[ -f $config/env ]]; then
         roots_value=$(sed -n 's/^MODU_INSPECTION_ROOTS=//p' "$config/env")
     fi
 fi
-for value in "$root" "$config" "$data" "$cert" "$key" "$roots_value" "$origin" "$host"; do
+for value in "$root" "$config" "$data" "$cert" "$key" "$roots_value" "$host"; do
     case $value in
         *[[:cntrl:]%\$\\\"\']*|" "*|*" ")
             echo "서비스 설정에서 제어 문자, 따옴표, %, 달러 기호, 역슬래시와 앞뒤 공백을 제거하십시오." >&2
@@ -74,18 +91,36 @@ for allowed in "${roots[@]}"; do
     [[ $allowed == /* ]] || { echo "검사 폴더는 절대 경로로 지정하십시오." >&2; exit 2; }
     writable+=" $(word "-$allowed")"
 done
-if ((self_signed)) && [[ ! -e $cert && ! -e $key ]]; then
-    name=${origin#*://}
-    name=${name%%/*}
-    if [[ $name == \[*\]* ]]; then
-        name=${name#\[}
-        name=${name%%\]*}
+names=()
+for origin in "${origins[@]}"; do
+    name=${origin#https://}
+    if [[ $name == \[* ]]; then name=${name#\[}; name=${name%%\]*}; else name=${name%%:*}; fi
+    names+=("$name")
+done
+# The addresses the present certificate does not name: a browser refuses them even where the certificate is trusted.
+unnamed=()
+if [[ -r $cert ]] && openssl x509 -in "$cert" -noout 2>/dev/null; then
+    for name in "${names[@]}"; do
+        check=-checkhost
+        [[ ! $name =~ ^[0-9.]+$ && $name != *:* ]] || check=-checkip
+        openssl x509 -in "$cert" -noout "$check" "$name" 2>/dev/null | grep -q 'does match certificate' || unnamed+=("$name")
+    done
+fi
+if ((self_signed)); then
+    arguments=()
+    for name in "${names[@]}"; do arguments+=(--name "$name"); done
+    if [[ ! -e $cert && ! -e $key ]]; then
+        MV_DATA="$data" deploy/self-signed-cert "${arguments[@]}"
+    elif { ((${#unnamed[@]})) || MV_DATA="$data" deploy/self-signed-cert --signs-others; } &&
+         MV_DATA="$data" deploy/self-signed-cert --renew "${arguments[@]}"; then
+        unnamed=()
     else
-        name=${name%%:*}
+        echo "인증서 파일이 이미 있어 자체 서명 인증서를 만들지 않고 그대로 씁니다: $cert"
     fi
-    MV_DATA="$data" deploy/self-signed-cert --name "$name" --cert "$cert" --key "$key"
-elif ((self_signed)); then
-    echo "인증서 파일이 이미 있어 자체 서명 인증서를 만들지 않고 그대로 씁니다: $cert"
+fi
+if ((${#unnamed[@]})); then
+    echo "경고: 인증서에 다음 주소가 없어 이 주소로 열면 브라우저가 경고합니다: ${unnamed[*]}" >&2
+    echo "  주소가 모두 들어간 인증서를 발급받아 바꾸십시오. 자체 서명 인증서를 쓰면 --self-signed를 붙여 다시 실행하십시오." >&2
 fi
 for path in "$cert" "$key"; do
     [[ -r $path ]] || {
@@ -135,7 +170,7 @@ else
     echo "기존 서비스 환경 파일을 사용합니다. $config/env"
 fi
 
-args="--port $port --origin $(word "$origin") --cert $(word "$cert") --key $(word "$key")"
+args="--port $port$(printf ' --origin %s' "${origins[@]}")${link:+ --link-origin $link} --cert $(word "$cert") --key $(word "$key")"
 [[ -z $host ]] || args="--host $(word "$host") $args"
 render() {
     local line
@@ -168,4 +203,5 @@ if ((start)); then
 else
     echo "시작하려면: systemctl --user daemon-reload && systemctl --user enable --now modu-team modu-team-backup.timer"
 fi
-echo "접속 주소: $origin"
+echo "접속 주소: ${origins[*]}"
+echo "링크에 쓰는 주소: ${link:-${origins[0]}} (알림 메일, 사내 계정 로그인, 도우미)"

@@ -629,10 +629,11 @@ def test_a_line_pass_judged_with_the_same_place_hidden_is_none(judged_with_it_hi
 
 def test_a_resend_of_a_line_pass_judged_with_the_same_place_hidden(operating, judged_with_it_hidden):
     try:
-        verdict = line(operating, part(), key="first")["verdict"]
+        answer = line(operating, part(), key="first")
     except ApiV2Error as refused:
-        verdict = refused.status
-    assert verdict in ("재검", 409)
+        assert (refused.status, refused.code) == (409, HIDDEN)
+    else:
+        assert (answer["verdict"], answer["reasons"]) == ("재검", [HIDDEN])
 
 
 def test_an_unchanged_region_and_a_person_keep_their_pass(operating, output):

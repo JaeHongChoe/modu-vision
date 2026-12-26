@@ -161,6 +161,15 @@ def test_staged_label_change_cannot_misrepresent_the_preview(session, change):
     assert c.get(f"{API}/{project}/photos").json()["items"] == []
 
 
+def label_counts(**known):
+    """The numbers of a card: every one that a case does not name is 0."""
+    names = """photos matchedPhotos eligiblePhotos eligibleMatches emptyPhotos duplicatePhotos unmatchedFiles mergedClasses
+               clipped dropped attached new keptConfirmed keptUnconfirmed replaced replacedConfirmed cleared protected
+               repeated skippedCopies addedCopies confirmedEmpty unknownNames faultyLines""".split()
+    assert known.keys() <= set(names)
+    return {**dict.fromkeys(names, 0), **known}
+
+
 def test_label_preview_only_uses_counts_and_cannot_cross_projects():
     from fastapi import HTTPException
     from backend.assistant.label_preview import label_result, label_target, validated_options
@@ -169,15 +178,20 @@ def test_label_preview_only_uses_counts_and_cannot_cross_projects():
         previewToken="b" * 64, photos=3, matchedPhotos=2, labelsPerClass={"합침": 4},
         boxesClipped=2, boxesDropped=1, unmatchedFiles=["숨김"], clippedFiles=["가림"],
         boxesOutsideImage=["원본"], classCollisions={"묶음": "합침"},
-        emptyLabels=["확인"], duplicatePhotos=["복제"],
+        emptyLabels=["확인"], duplicatePhotos=["복제"], eligiblePhotos=3, eligibleMatches=2,
+        attachedPhotos=2, newPhotos=1, keptConfirmed=["가"], keptUnconfirmed=["나", "다"], replacedPhotos=["라", "마"],
+        replacedConfirmed=1, clearedPhotos=["라"], protectedPhotos={"바": "expert"}, repeatedPhotos=["사"],
+        confirmedEmpty=["라"], emptyRecords=["아"], newLabels=["자"], faultyTotal=3,
     ), job=None)
     run = {"project": "a"}
     name = "import_labels_folder"
     options = validated_options(name, {"format": "coco", "reviewed": True, "folder": "입력"})
     assert label_target(run, options) == {"applying": False}
     preview = label_result(run, options, raw)
-    counts = dict(photos=3, matchedPhotos=2, emptyPhotos=1, duplicatePhotos=1,
-                  unmatchedFiles=1, mergedClasses=1, clipped=2, dropped=1)
+    counts = dict(photos=3, matchedPhotos=2, eligiblePhotos=3, eligibleMatches=2, emptyPhotos=1, duplicatePhotos=1,
+                  unmatchedFiles=1, mergedClasses=1, clipped=2, dropped=1, attached=2, new=1, keptConfirmed=1,
+                  keptUnconfirmed=2, replaced=2, replacedConfirmed=1, cleared=1, protected=1, repeated=1,
+                  skippedCopies=0, addedCopies=0, confirmedEmpty=1, unknownNames=2, faultyLines=3)
     assert preview == dict(labelPreview=counts, applied=False, reviewed=True)
     target = dict(options, previewToken=raw["preview"]["previewToken"])
     assert label_target(run, target) == dict(labelPreview=counts, applying=True)
@@ -192,6 +206,51 @@ def test_label_preview_only_uses_counts_and_cannot_cross_projects():
     assert done == dict(labelPreview=counts, applied=True, reviewed=True, added=2, skippedCount=1)
     with pytest.raises(HTTPException):
         label_target(run, target)
+
+
+def test_card_and_receipt_count_the_photos_that_were_there(session, tmp_path_factory, monkeypatch):
+    """One photo of the project gets labels, one keeps its own, one takes the labels of the file."""
+    tmp_path = tmp_path_factory.mktemp("share")
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
+    app, client = session
+    project = client.post(API, json={"name": "있던 사진", "task": "detection"}).json()["id"]
+    source = tmp_path / "source"
+    source.mkdir()
+    names = ["빈 사진", "확인", "미확인"]
+    photos = [(f"{name}.png", png(dot=20 + i)) for i, name in enumerate(names)]
+    for name, data in photos:
+        (source / name).write_bytes(data)
+        (source / name).with_suffix(".txt").write_text("0 0.5 0.5 0.5 0.5", encoding="utf-8")
+    (source / "classes.txt").write_text("흠집", encoding="utf-8")
+    base = f"{API}/{project}"
+    client.post(base + "/imports", files=[("files", row) for row in photos]).raise_for_status()
+    client.post(base + "/labels", json={"name": "흠집"}).raise_for_status()
+    for photo in client.get(base + "/photos").json()["items"]:
+        if photo["name"] != "빈 사진.png":
+            client.put(f"{base}/photos/{photo['id']}/annotation", json=dict(
+                revision=photo["revision"], reviewed=photo["name"] == "확인.png",
+                boxes=[dict(id="b", cls="흠집", x=1, y=1, w=5, h=5)])).raise_for_status()
+    row = client.post("/api/v2/server/inspection-folders", json=dict(name="inbox", input=str(source)))
+    row.raise_for_status()
+    tool = "import_labels_folder"
+    options = dict(folder="inbox", format="yolo", reviewed=True, replaceExisting=True)
+
+    def apply(ctx):
+        token = result(ctx, tool)["preview"]["previewToken"]
+        return dict(project_id=project, body={**options, "previewToken": token})
+    rid, _ = start_journey(session, "폴더의 이름표를 미리 보고, 있던 이름표를 바꿔 가져오십시오.", [
+        (tool, dict(project_id=project, body=options)), (tool, apply),
+        ("final", {"text": "가져온 이름표를 확인하십시오."})], project=project)
+    approve(client, rid, tool, applying=False)
+    card = wait(client, rid, "approval")["events"][-1]["target"]
+    counts = label_counts(photos=3, matchedPhotos=3, eligiblePhotos=2, eligibleMatches=2, duplicatePhotos=3,
+                          mergedClasses=1, attached=2, keptConfirmed=1, replaced=1)
+    assert card["labelPreview"] == counts
+    approve(client, rid, tool, applying=True)
+    done = [e["result"] for e in wait(client, rid, "done")["events"] if e["type"] == "result"][-1]
+    assert done["applied"] is True and done["added"] == 0 and done["labelPreview"] == counts
+    boxes = {p["name"]: p["boxes"][0]["x"] for p in client.get(base + "/photos").json()["items"]}
+    assert boxes == {"빈 사진.png": 16, "확인.png": 1, "미확인.png": 16}
 
 
 @pytest.mark.parametrize("replace_after_preview", [False, True])
@@ -231,10 +290,8 @@ def test_assistant_folder_has_two_approvals_and_rechecks_the_files(session, tmp_
     event = view["events"][-1]
     assert sum(row["type"] == "approval" for row in view["events"]) == 2
     assert "등록 폴더의 이름표 적용" in event["text"] and "미리보기" not in event["text"]
-    assert event["target"]["labelPreview"] == dict(
-        photos=2, matchedPhotos=2, emptyPhotos=1, duplicatePhotos=0, unmatchedFiles=0,
-        mergedClasses=0, clipped=1, dropped=1,
-    )
+    assert event["target"]["labelPreview"] == label_counts(
+        photos=2, matchedPhotos=2, eligiblePhotos=2, eligibleMatches=2, new=2, emptyPhotos=1, clipped=1, dropped=1)
     assert client.get(base).json()["items"] == []
     if replace_after_preview:
         (source / "b.txt").write_text("0 0.5 0.5 0.5 0.5", encoding="utf-8")
@@ -321,10 +378,8 @@ def test_label_upload_preview_cannot_bypass_apply_approval(session):
     event = wait(c, rid, "approval")["events"][-1]
     token = event["target"]["previewToken"]
     assert event["target"]["applying"] is True and event["target"]["reviewed"] is False
-    assert event["target"]["labelPreview"] == dict(
-        photos=1, matchedPhotos=1, emptyPhotos=0, duplicatePhotos=0, unmatchedFiles=0,
-        mergedClasses=0, clipped=0, dropped=0,
-    )
+    assert event["target"]["labelPreview"] == label_counts(
+        photos=1, matchedPhotos=1, eligiblePhotos=1, eligibleMatches=1, new=1)
     assert c.get(base + "/photos").json()["items"] == []
 
     alternate = upload()

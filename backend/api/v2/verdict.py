@@ -21,17 +21,25 @@ def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Opt
     return normal_classes(classes, store.normal_names(state), model_roles, fallback_unmatched=False)
 
 
+OF_TRAINING = "labelsOfTraining"   # in the state of a comparison: its labels are those of the training of the model
+
+
 def one_good_class(state: dict, normal: set) -> bool:
     """With a good label in the project a model needs exactly one class for it. Two stand there when an earlier name of the
-    good label, or its name of today, was a defect when the model learned it: nobody can tell which of them means good."""
+    good label, or its name of today, was a defect when the model learned it: nobody can tell which of them means good. A
+    project that is asked for its good label (``normalLabelRequired``) has none, and no class of a model stands for it."""
+    if state.get(OF_TRAINING):   # for them the model has its good class
+        return True
+    if state.get("normalLabelRequired"):
+        return False
     return not state.get("normal_label") or len(normal) == 1
 
 
 def own_good_class(state: dict, normal: set, metadata: Mapping) -> bool:
     """With a good label in the project a model passes by itself only by the one class that its own record names as the good one
     it learned (the pass line, ``passGate``). A name alone does not tell: a label of the same name can have been a defect then."""
-    return not state.get("normal_label") or (
-        one_good_class(state, normal) and (metadata.get("passGate") or {}).get("normalClass") in normal)
+    return one_good_class(state, normal) and (
+        not state.get("normal_label") or state.get(OF_TRAINING, False) or (metadata.get("passGate") or {}).get("normalClass") in normal)
 
 
 def normal_classes(classes: Iterable[str], recorded: Optional[Iterable[str]], model_roles: Optional[Mapping[str, str]],

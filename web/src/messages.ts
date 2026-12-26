@@ -1277,6 +1277,12 @@ export const accounts = {
   stateDisabled: '사용 중지됨',
   resetAria: (name: string) => `${name}의 새 비밀번호`,
   forbidden: '관리자만 볼 수 있는 화면입니다.',
+  addressNotAllowed: (addresses: readonly string[]) =>
+    addresses.length
+      ? `이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ${addresses.join(', ')}`
+      : '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오.',
+  addressUnconfirmed:
+    '서버가 접속 주소를 확인하지 못했습니다. 서버 관리자에게 HTTPS와 프록시 설정 확인을 요청하십시오.',
   creator: (name: string) => `처음 만든 사람 ${name}`,
   jobCreator: (name: string) => `학습 요청자 ${name}`,
   trainer: (name: string) => `최근 학습 요청자 ${name}`,
@@ -2704,6 +2710,8 @@ export const inspection = {
     failed: '실패',
     needs_review: '재검토 필요',
   },
+  /** 결과를 지금 저장할 수 없어 기다리는 검사의 상태 (waitsForFile). 오늘·검사 목록·검사 화면이 같은 말을 쓴다. */
+  waitingState: '저장 대기',
   processingDone: '처리 완료 · 재검 대기',
   /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
   recordedVerdict: (word: string) => `당시 판정 ${word}`,
@@ -2740,9 +2748,11 @@ export const inspection = {
   runTitle: {
     accepted: '검사를 시작하는 중입니다',
     running: '검사하는 중입니다',
+    waiting: '검사가 결과를 저장할 수 있을 때까지 기다리는 중입니다',
     stopping: '검사를 중지하는 중입니다',
     done: '검사를 마쳤습니다',
     secondCheck: '첫 판정을 마쳤습니다',
+    heldReject: '검사를 마쳤지만 재검이 남아 있습니다',
     attention: '검사를 마쳤지만 확인할 사진이 남아 있습니다',
     aborted: '검사를 중지했습니다',
     abortedAttention: '검사를 중지했고 확인할 사진이 남아 있습니다',
@@ -2751,6 +2761,9 @@ export const inspection = {
     paused: '실시간 검사를 일시 정지했습니다',
     needsReview: '자동 검사 후 다시 판정할 사진이 있습니다',
   },
+  /** 합격으로 판정했지만 같은 사진의 불합격이 유지되어 재검인 사진. 그 불합격을 판정한 사람만 해제할 수 있다. */
+  heldReject: (n: number) =>
+    `재검 ${num(n)}장은 다른 검사에서 같은 사진을 불합격으로 판정한 사람이 다시 합격으로 판정해야 합격이 됩니다. 다른 사람이 합격으로 판정해도 재검으로 유지됩니다.`,
   runLead: {
     running:
       '화면을 닫아도 서버에서 검사는 계속됩니다. 처리한 사진부터 아래에서 확인할 수 있습니다.',

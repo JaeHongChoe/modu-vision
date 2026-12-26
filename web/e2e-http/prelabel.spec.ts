@@ -291,10 +291,16 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
         r.request().method() === 'PUT' && r.url().endsWith('/photos/' + target.id + '/annotation'),
       { timeout: 15000 },
     );
+    // 편집기가 바뀐 사진의 수정 번호로 사전 박스 목록을 다시 읽은 뒤 제외한다.
+    const refreshed = page.waitForResponse('**/photos/' + target.id + '/prelabel');
     await page.keyboard.press('Control+Shift+ArrowLeft');
     const response = await saved;
     expect(response.ok()).toBe(true);
-    expect((await response.json()).photo.reviewed).toBe(false);
+    const written = (await response.json()).photo;
+    expect(written.reviewed).toBe(false);
+    const updated = await refreshed;
+    expect((await updated.json()).photo.revision).toBe(written.revision);
+    await expect(page.locator('.save-line')).toContainText('저장됨');
     const edited = await api<{
       photo: { reviewed: boolean; boxes: { w: number; id: string }[] };
       batch: { confirmedAt: string | null };
@@ -307,7 +313,13 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
       await expect(page.locator('.box.proposal')).toHaveCount(left - 1);
     }
   }
+  // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 세고, 박스가 없는 줄여 본 사진은 한 번 더 눌러야 저장한다.
+  await page.waitForTimeout(500);
   await page.keyboard.press('c');
+  if (count === 0) {
+    await page.waitForTimeout(1100);
+    await page.keyboard.press('c');
+  }
   await until(
     '사진 확인 완료',
     () =>
@@ -322,6 +334,8 @@ test('사전 박스: 예산 계산, 만들기, 편집기에서 채택·제외·�
   }>(`/projects/${id}/photos/${target.id}/prelabel`);
   expect(done.batch.counters.shown).toBe(count);
   expect(done.batch.counters.activeMs).toBeGreaterThan(0);
+  // 확인하면 다음 사진이 열린다. 기록은 확인한 사진의 옆 칸에 있다.
+  await page.getByRole('button', { name: /part-000\.png/ }).click();
   await page.getByText('검수 기록').click();
   await expect(page.getByText(/활성 검수 시간/)).toBeVisible();
   await shot(page, 'prelabel-4-confirmed');

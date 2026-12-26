@@ -163,6 +163,47 @@ export function pixelsPerClass(r: Raster, palette: readonly string[]): Record<st
   return out;
 }
 
+/**
+ * 칠한 영역의 수: 같은 종류의 픽셀이 (대각선 포함) 이어진 덩어리를 하나로 센다. 0은 배경이다.
+ * 줄마다 이어진 구간을 모으고 윗줄의 닿는 구간과 합친다.
+ */
+export function countAreas({ width, height, data }: Raster): number {
+  const parent: number[] = [];
+  const find = (i: number): number => {
+    let root = i;
+    while (parent[root] !== root) root = parent[root]!;
+    while (parent[i] !== root) [parent[i], i] = [root, parent[i]!];
+    return root;
+  };
+  let count = 0;
+  let above: { from: number; to: number; value: number; id: number }[] = [];
+  for (let y = 0; y < height; y++) {
+    const row: typeof above = [];
+    let at = 0; // 윗줄에서 아직 지나지 않은 첫 구간
+    for (let x = 0; x < width; x++) {
+      const value = data[y * width + x]!;
+      if (!value) continue;
+      const from = x;
+      while (x + 1 < width && data[y * width + x + 1] === value) x++;
+      const id = parent.push(parent.length) - 1;
+      count++;
+      while (at < above.length && above[at]!.to < from - 1) at++;
+      for (let k = at; k < above.length && above[k]!.from <= x + 1; k++) {
+        const other = above[k]!;
+        if (other.value !== value) continue;
+        const a = find(other.id);
+        const b = find(id);
+        if (a === b) continue;
+        parent[b] = a;
+        count--;
+      }
+      row.push({ from, to: x, value, id });
+    }
+    above = row;
+  }
+  return count;
+}
+
 /** 종류 색 (밝은·어두운 화면 모두에서 사진 위에서 구분되는 고정 색) */
 export const CLASS_COLORS = [
   '#e5484d',

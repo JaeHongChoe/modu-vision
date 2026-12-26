@@ -470,7 +470,8 @@ export function TeamSession({ children }: { children: ReactNode }) {
             // 다른 사람이 쓰던 문서다. 받아 둔 답, 입력과 보던 주소를 버리고 오늘을 새로 연다.
             const another = holder.current !== null && holder.current !== result.user.id;
             // 앞사람의 화면에서 아직 끝나지 않은 저장이 새 로그인으로 이어지지 않게 한다.
-            if (another) closeSignIn();
+            if (another)
+              closeSignIn(result.user.password_change_required ? result.user.id : undefined);
             else holdSignIn(result.user.id);
             if ((another || refusedAddress(result.user)) && !result.user.password_change_required) {
               openToday();

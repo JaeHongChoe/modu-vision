@@ -672,10 +672,10 @@ test('도우미 설정이 바뀌면 이전 창에서 저장, 연결 시험과 �
     await expect(second.getByText('설정을 저장했습니다.', { exact: true })).toBeVisible();
     await expectBlocked('PUT', () => save(page).click());
     await expect(steps).not.toHaveValue(initial);
-    await expect(key(page)).not.toHaveValue('');
+    await expect.poll(async () => (await key(page).inputValue()) === '').toBe(false);
     await reload();
     await expect(steps).toHaveValue(initial);
-    await expect(key(page)).toHaveValue('');
+    await expect.poll(async () => (await key(page).inputValue()) === '').toBe(true);
     await expect(allow(page)).not.toBeChecked();
     await expect(model(page)).toHaveValue('stub-tools');
 

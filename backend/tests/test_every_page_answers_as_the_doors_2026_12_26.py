@@ -1,7 +1,8 @@
 """What a page or a running inspection says of a model whose good class changed is what the doors say of its photos.
 
 R376: a new evaluation with the labels of today. R375: the model report and the forecast. R374: a live inspection that runs
-while a rename changes which classes of its model count as good. Site, stand-ins and changes as in
+while a rename changes which classes of its model count as good. R387: a project that is asked for its good label, two
+candidates of one comparison, and a model of an earlier format. Site, stand-ins and changes as in
 ``test_model_without_the_good_class_2026_12_26``."""
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import inspection, model_manifests, report_tables, training_options
+from backend.api.v2 import field_evidence, inspection, model_manifests, report_tables, store, training_options
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import terminal
@@ -109,6 +110,76 @@ def test_a_comparison_reads_the_labels_of_the_training(site, monkeypatch, change
     assert calls(before) == {GOOD: {"REVIEW" if record["passGate"] else "OK"}, CRACK: {"NG"}, SCRATCH: {"NG"}} and before["missed"] == 0
 
 
+# ---------------------------------------------------------------- a project that is asked for its good label (R387)
+
+REQUIRED = ("REVIEW", "normal_label_required")
+
+
+def ask(place):
+    with store.transaction(place.project) as state:
+        store.ask_for_good_label(state, "양품 이름표를 다시 지정합니다.")
+
+
+def test_a_new_evaluation_without_a_good_label_sends_every_photo_to_a_person(site, monkeypatch):  # noqa: F811
+    place = site(OLD)
+    place.train(**line_for(OLD))
+    monkeypatch.setattr(Classifier, "predict", lambda self, image: (CRACK, .99))
+    before = evaluated(place)
+    ask(place)
+    assert single(place) == REQUIRED
+    report = evaluated(place)
+    metrics = report["metrics"]
+    assert metrics["review"] == metrics["total"] == 50 and set.union(*calls(metrics).values()) == {"REVIEW"}
+    assert metrics.get("missed") is None and {row.get("missed") for row in metrics["photos"]} == {None}
+    assert report["rankingAllowed"] is False
+    place.api.patch(place.base, json=dict(normalLabel=OLD)).raise_for_status()
+    assert single(place) == ("NG", None)
+    report = evaluated(place)
+    assert calls(report["metrics"]) == calls(before["metrics"]) and report["rankingAllowed"] is before["rankingAllowed"] is True
+
+
+# ---------------------------------------------------------------- two candidates of one comparison (R387)
+
+@pytest.mark.parametrize("evidence", [True, False], ids=["field evidence", "no field evidence"])
+@pytest.mark.parametrize("record, good", [(dict(passGate=None), "OK"), (line_for(GOOD), "REVIEW")], ids=["no record", "pass line"])
+def test_stored_answers_and_answers_of_now_are_compared_by_one_rule(site, monkeypatch, record, good, evidence):  # noqa: F811
+    """The answers of a model are kept with its evaluation, or it is asked again."""
+    from PIL import Image
+    place = site(GOOD)
+    place.train(**record)
+    if not evidence:
+        monkeypatch.setattr(field_evidence, "read", place.count)
+    request = SimpleNamespace(app=place.api.app.state.core, state=SimpleNamespace(), headers={})
+    pixels = lambda photo: Image.open(store.photo_path(place.project, photo)).convert("RGB").tobytes()  # noqa: E731
+    truth = {pixels(photo): photo["label"] for photo in place.state()["photos"].values()}
+    seen = []
+
+    def predict(self, image):
+        seen.append(truth[image.convert("RGB").tobytes()])
+        return seen[-1], .99
+    monkeypatch.setattr(Classifier, "predict", predict)
+
+    def score(*, stored, comparison):
+        state = model_manifests.model_state(place.project, MODEL)
+        if not stored:
+            del state["jobs"][MODEL]["evaluation"]
+        seen.clear()
+        metrics = training_options._score(request, place.project, [MODEL], "test", state, comparison=comparison)["models"][0]
+        assert len(seen) == (0 if stored else 50)
+        return metrics
+
+    counts = ("total", "missed", "falseRejects", "flaggedGood", "review", "wrong")
+    kept, now = score(stored=True, comparison=True), score(stored=False, comparison=True)
+    assert calls(now) == calls(kept) == {GOOD: {good}, CRACK: {"NG"}, SCRATCH: {"NG"}}
+    assert [now[k] for k in counts] == [kept[k] for k in counts]
+    assert (now["missed"], now["wrong"], now["review"]) == (0, 0, 0 if good == "OK" else 6)
+    if record["passGate"]:
+        return
+    # A new evaluation is no comparison: there both are held, as at the doors.
+    for metrics in score(stored=True, comparison=False), score(stored=False, comparison=False):
+        assert calls(metrics)[GOOD] == {"REVIEW"} and metrics["foreignGood"] is True
+
+
 # ---------------------------------------------------------------- the model report and the forecast (R375)
 
 def as_patch_model(place, good):
@@ -138,15 +209,19 @@ def report(place):
     return place.api.get(f"{place.base}/report-jobs/{job['id']}/html").raise_for_status().text
 
 
+def report_rows(place):
+    return report_tables.model_rows(
+        SimpleNamespace(app=place.api.app.state.core, state=SimpleNamespace(scoped_project=place.project), headers={},
+                        path_params=dict(project_id=place.project["id"]), query_params={}), place.project, MODEL)
+
+
 @pytest.mark.parametrize("kind", ["patch", "classifier"])
 def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkeypatch, kind):  # noqa: F811
     place = site(OLD)
     place.train(**line_for(OLD))
     if kind == "patch":
         as_patch_model(place, OLD)
-    asked = lambda: report_tables.model_rows(  # noqa: E731
-        SimpleNamespace(app=place.api.app.state.core, state=SimpleNamespace(scoped_project=place.project), headers={},
-                        path_params=dict(project_id=place.project["id"]), query_params={}), place.project, MODEL)
+    asked = lambda: report_rows(place)  # noqa: E731
     assert "NG" in {row["verdict"] for row in asked()[4]}
     assert forecast(place)["evaluation"]["rejected"] == 44
     never_learned(place, monkeypatch, None)
@@ -160,6 +235,42 @@ def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkey
     assert "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다." in html
     # The defects that such a model lets go are not measured, and no 0 says otherwise.
     assert "<td>자동 합격 보류 전 판정에서 합격한 불량 사진</td><td>미측정</td>" in html
+
+
+@pytest.mark.parametrize("kind", ["patch", "classifier"])
+def test_the_report_and_the_forecast_of_a_project_without_a_good_label(site, kind):  # noqa: F811
+    place = site(OLD)
+    place.train(**line_for(OLD))
+    if kind == "patch":
+        as_patch_model(place, OLD)
+    ask(place)
+    *_, rows, known = report_rows(place)
+    assert known and len(rows) == 50 and {(row["verdict"], row["reason"]) for row in rows} == {REQUIRED}
+    told = forecast(place)
+    assert (told["held"], told.get("evaluation"), told.get("daily")) == (True, None, None)
+    html = report(place)
+    assert "<td>재검</td><td>50</td>" in html and "학습 당시와" not in html
+    assert "양품 이름표가 정해지지 않아 사람이 판정을 확인합니다." in html
+    assert "<td>자동 합격 보류 전 판정에서 합격한 불량 사진</td><td>미측정</td>" in html
+
+
+def test_a_model_of_an_earlier_format_is_known_by_the_classes_of_its_evaluation(site, monkeypatch):  # noqa: F811
+    """It has a checkpoint and no file with its classes. The doors read them from the checkpoint."""
+    from backend.engine import trainer
+    place = site(OLD)
+    place.train()
+    root = Path(place.project["models_dir"]) / MODEL
+    (root / "classifier.onnx").rename(root / "best_model.pt")
+    (root / "model_meta.json").unlink()
+    monkeypatch.setattr(trainer, "infer", lambda *a, **kw: SimpleNamespace(
+        metadata=dict(classes=[OLD, SCRATCH, CRACK]), predictions=dict(predicted_class=CRACK, confidence=.99)))
+    assert single(place) == ("NG", None)
+    assert "NG" in {row["verdict"] for row in report_rows(place)[4]}
+    place.rename(CRACK, "흠집")
+    place.rename(OLD, CRACK)   # the model learned "균열" as a defect: two of its classes are good by their names now
+    assert single(place) == ASKED
+    assert {(row["verdict"], row["reason"]) for row in report_rows(place)[4]} == {ASKED}
+    assert forecast(place).get("evaluation") is None
 
 
 # ---------------------------------------------------------------- a live inspection that runs (R374)
