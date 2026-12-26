@@ -235,6 +235,21 @@ describe('로그인 만료', () => {
 });
 
 describe('비밀번호 거절 문장', () => {
+  it('로그인 거절 사유를 추측하지 않고 반복 입력 후 대기와 관리자 재설정을 안내합니다', () => {
+    const refusal = (detail: string) =>
+      accountError(new SessionError(401, detail, 'invalid_credentials'), 'login');
+    const message = refusal('');
+    expect(message).toContain('로그인 아이디와 비밀번호를 확인하십시오.');
+    expect(message).toContain('여러 번 잘못 입력했다면 15분 뒤');
+    expect(message).toContain('관리자에게 비밀번호 재설정');
+    expect(refusal('계정 상태')).toBe(message);
+  });
+  it('로그인 요청이 몰린 경우에는 비밀번호 오류나 15분 차단을 단정하지 않습니다', () => {
+    const busy = accountError(new SessionError(429, '', 'rate_limited'), 'login');
+    expect(busy).toContain('로그인 요청이 많습니다.');
+    expect(busy).toContain('잠시 뒤');
+    expect(busy).not.toMatch(/비밀번호|15분/);
+  });
   it('계정 변경과 로그인은 공간 부족 안내가 다르며 본문이 없어도 구별합니다', () => {
     for (const error of [
       new SessionError(507, ''),
