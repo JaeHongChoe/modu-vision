@@ -8,7 +8,6 @@ import pytest
 from PIL import Image
 
 from backend.tests.test_api_v2 import create, server, state_of, wait
-from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 from backend.engine.getitune_detection import Detector, MAX_BOXES
 
 
@@ -91,7 +90,7 @@ def test_saturated_false_pass_cannot_be_fixed_with_a_higher_cutoff():
 def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
     import os
     import pytest
-    from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
+    from backend.tests.test_api_v2 import imported
     from backend.tests.test_getitune_journey import live_daemon
 
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
@@ -99,9 +98,9 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
-        imported_learnable(api, project)
+        imported(api, project, per_label=16)
         base = f"/api/v2/projects/{project}"
-        job = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE}).json()["id"]
+        job = api.post(base + "/training", json={"speed":"fast", "advanced":{"model":"efficientnet_b0"}}).json()["id"]
         assert wait(api, project, job, timeout=300, while_moving=True)["state"] == "done"
         endpoint = base + f"/models/{job}/results"
         result = api.get(endpoint).json()
@@ -124,7 +123,7 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         changed = api.patch(base, json={"reviewThreshold": .99}).json()["validationPolicy"]
         assert changed["releaseRevision"] != current["releaseRevision"]
         assert changed == api.get(base).json()["validationPolicy"]
-        assert changed["reason"] == "trained_from_nothing" and changed["reviewAllNormal"]
+        assert changed["reason"] == "no_training_pass_cutoff" and changed["reviewAllNormal"]
         assert changed["effectiveThreshold"] == policy["effectiveThreshold"]
         assert api.get(endpoint).json() == result
         from zipfile import ZipFile
@@ -142,7 +141,7 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert revision.startswith('"release-')
         assert revision not in (current["releaseRevision"], changed["releaseRevision"])
         assert restored == dict(current, releaseRevision=revision)
-        assert restored["reason"] == "trained_from_nothing" and restored["reviewAllNormal"]
+        assert restored["reason"] == "no_training_pass_cutoff" and restored["reviewAllNormal"]
         assert api.get(endpoint).json() == result
 
 
@@ -169,7 +168,7 @@ def test_gpu_input_uses_training_box_scale():
     assert detection_input_size(train, "cuda:0") == 416
 
 
-def test_detection_exports_recall_checkpoint_and_limited_evaluation(unlearned_is_kept, tmp_path):  # noqa: F811
+def test_detection_exports_recall_checkpoint_and_limited_evaluation(tmp_path):
     import os
     import pytest
     from backend.tests.test_getitune_journey import live_daemon

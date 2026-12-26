@@ -46,8 +46,8 @@ def record(tmp_path_factory):
 
 
 def test_rc1_commissioning_notifications_are_distinguishable_from_production(tmp_path, broker, monkeypatch):
-    """A failed commissioning run must not leave an ordinary pass for a reject reference part on the MES
-    topic: for one part number only the latest message counts."""
+    """A failed commissioning run must not leave an ordinary message for a reject reference part on the MES
+    topic: for one part number only the latest message counts. No pass is on any topic."""
     wrongly_passing_reject_reference(monkeypatch)
 
     async def verify():
@@ -56,32 +56,32 @@ def test_rc1_commissioning_notifications_are_distinguishable_from_production(tmp
                 report = await run.run(tmp_path / "report")
                 assert not report.passed and report.parts[1].status == "fail"
                 await until(lambda: any(m.get("partId") == "private-part-2" for m in broker.messages))
+        assert "합격" not in {message["verdict"] for message in broker.messages}
         for message, (topic, *_) in zip(broker.messages, broker.received):
-            if message.get("partId") == "private-part-2" and message["verdict"] == "합격":
-                assert set(message) - PRODUCTION_KEYS or topic != broker.config["topic"], message
+            if message.get("partId") == "private-part-2" and message["reasons"][0] == "capture_unproven":
+                assert set(message) - PRODUCTION_KEYS and topic != broker.config["topic"], message
                 return
-        pytest.fail("no pass notification for the reject reference part")
+        pytest.fail("no notification for the reject reference part")
     asyncio.run(verify())
 
 
 def test_rc2_wrong_readback_verdict_cannot_hide_a_wrong_pass(tmp_path, monkeypatch):
-    """The gateway writes a pass for the reject reference part, but the readback shows a reject (for
-    example a mis-mapped result word). The decision ID matches, so today the trial and the run pass."""
+    """The model passes the reject reference part, so the gateway writes a recheck, but the readback shows a reject
+    (for example a mis-mapped result word). The decision ID matches; the result word must be compared too."""
     wrongly_passing_reject_reference(monkeypatch)
     parse = io.Snapshot.parse.__func__
 
     def misread(cls, values):
         values = list(values)
-        if values[2] == 2 and values[5:8] == [2, 0, 1]:
-            values[7] = 2  # the readback copy shows a reject where the status image holds a pass
+        if values[2] == 2 and values[5:8] == [2, 0, 3]:
+            values[7] = 2  # the readback copy shows a reject where the status image holds a recheck
         return parse(cls, values)
     monkeypatch.setattr(io.Snapshot, "parse", classmethod(misread))
 
     async def verify():
         async with setup(tmp_path / "station", "modbus-client") as (run, plc, stub, _):
             report = await run.run(tmp_path / "report")
-            # The gateway really wrote a pass for part 2 (camera clock cycles come before the parts).
-            assert [r["verdict"] for r in stub.records if r["frame_part"] == "2"] == ["합격"]
+            assert [(r["model"], r["verdict"]) for r in stub.records if r["frame_part"] == "2"] == [("합격", "재검")]
             assert report.parts[1].status == "fail" and not report.passed
     asyncio.run(verify())
 

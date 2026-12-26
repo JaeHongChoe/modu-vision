@@ -13,9 +13,7 @@ from backend import team_restore
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import model_binding, store
 from backend.engine import model_files
-from backend.tests.learnable_photos import imported_learnable
-from backend.tests.test_api_v2 import create, imported, png, train, wait
-from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
+from backend.tests.test_api_v2 import create, imported, png, train, wait, wait_for_model_timings
 
 FORMS = ("today", "older")
 PLACES = ("another folder", "the same folder")
@@ -54,6 +52,7 @@ def installation(tmp_path_factory):
         pid = create(api, "자료 이전")
         imported(api, pid, per_label=6)
         model = train(api, pid)["modelId"]
+        wait_for_model_timings()   # the measurement after a training still writes into this folder
     project = opened(root, pid)
     with store.transaction(project) as state:
         state["activeModelId"] = model
@@ -201,7 +200,7 @@ def _photos(api, pid, task):
 
     base = f"/api/v2/projects/{pid}"
     if task == "classification":
-        imported_learnable(api, pid, per_label=12)
+        imported(api, pid, per_label=12)
         api.patch(base, json=dict(normalLabel="OK")).raise_for_status()
         return png()
     if task == "anomaly":
@@ -221,7 +220,7 @@ def _answer(api, pid, model, photo):
 
 @pytest.mark.parametrize("kind", [pytest.param(kind, marks=pytest.mark.skipif(
     not installed, reason="isolated CPU engine required")) for kind, (_, installed) in ENGINES.items()])
-def test_a_trained_model_judges_the_same_after_the_move(unlearned_is_kept, tmp_path, kind):  # noqa: F811
+def test_a_trained_model_judges_the_same_after_the_move(tmp_path, kind):
     from backend.tests.test_getitune_journey import live_daemon
 
     task = ENGINES[kind][0]

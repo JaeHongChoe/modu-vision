@@ -84,7 +84,7 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
   test.setTimeout(1_500_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const projectId = await seedGoodBad('e2e 남은 시간 (여러 후보)', 16);
+  const projectId = await seedGoodBad('e2e 남은 시간', 16);
 
   // 1. 자동 학습: 전체 경과·남은 시간, 지금 후보의 시간, 서버에서 이어진다는 안내
   await page.goto(`/p/${projectId}/train`);

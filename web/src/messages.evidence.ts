@@ -1,6 +1,4 @@
 import type { RoutingForecast } from './api/generated';
-import type { CutoffRemedy } from './api/passEvidence';
-import { neverOpens } from './domain/nextStep';
 import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
@@ -52,12 +50,6 @@ export const evidence = {
         '운영 모델을 다시 지정한 뒤 받은 사진을 확인하고 있습니다. 합격 후보도 사람이 확인합니다.',
       normal_label_changed:
         '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
-      trained_from_nothing:
-        '사전 학습 파일 없이 만든 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
-      model_without_pass_cutoff:
-        '합격 기준을 정하지 않는 종류의 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
-      more_than_two_labels:
-        '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않아 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       no_training_pass_cutoff:
         '판정 기준을 정할 불량 사진이 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
@@ -158,12 +150,6 @@ export const evidence = {
       '학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없어 자동 합격을 열 수 없습니다.',
     other: '근거가 부족합니다.',
   } as Record<string, string>,
-  /** 합격 기준을 정하지 못하는 모델: 자동 합격을 여는 길. 길이 있을 때만 다시 학습을 권한다 (S478). */
-  opens: {
-    fast_classifier:
-      '고급 학습에서 ‘빠른 분류’ 모델로 다시 학습하십시오. 합격 기준은 이 모델만 학습하면서 정합니다. 서버에 이 모델의 사전 학습 파일이 없으면 관리자가 먼저 설치해야 합니다.',
-    none: '합격 기준은 양품과 불량, 이름표가 2개인 분류에서만 정합니다. 불량 사진이 모자라서 보류한 것이 아닙니다.',
-  },
   fact: {
     checked: '따로 확인한 불량',
     checkedAll: '근거로 센 현장 불량',
@@ -519,14 +505,6 @@ export function routingHold(reason: RoutingForecast['holdReason']) {
     ? '이전에 운영한 모델입니다. 다시 지정한 뒤 새 부품의 양품·불량 판정을 확인하고, 불량을 놓치지 않으면서 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.'
     : (evidence.summary.held[reason] ?? evidence.summary.held.other);
 }
-
-/** 보류를 푸는 길 한 문장. 결과 확인, 운영 모델 지정, 프로젝트 설정이 같은 답을 쓴다. */
-export const holdAdvice = (reason: string, remedy?: CutoffRemedy): string =>
-  neverOpens(reason)
-    ? evidence.opens[remedy ?? 'none']
-    : Object.hasOwn(evidence.reason, reason)
-      ? evidence.reason[reason]!
-      : evidence.reason.other!;
 
 /** 웹 표시용 시각 (초 단위 기록) */
 export const evidenceTime = (at: number): string =>

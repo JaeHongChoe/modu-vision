@@ -121,6 +121,7 @@ export function projectFromServer(
   if (p.latestJob) out.jobId = composeJobId(p.id, p.latestJob.id);
   out.lastTraining = p.lastTraining ?? null;
   out.activeModelId = p.activeModelId ?? null;
+  if (p.modelFilesChangedAt) out.modelFilesChangedAt = p.modelFilesChangedAt;
   if (p.blockedModelIds?.length) out.blockedModelIds = p.blockedModelIds;
   out.latestModelId = p.latestModelId;
   out.latestAutoModelId = p.latestAutoModelId ?? null;
@@ -213,6 +214,7 @@ export function summaryFromServer(
     resumeAt: status === 'training' ? 'train' : RESUME_AT[p.resume],
     latestModelId: p.latestModelId,
     activeModelId: p.activeModelId ?? null,
+    ...(p.modelFilesChangedAt ? { modelFilesChangedAt: p.modelFilesChangedAt } : {}),
     cover,
     ...(p.sample ? { sample: true } : {}),
     ...(p.lastTraining ? { lastTraining: p.lastTraining } : {}),

@@ -1,5 +1,5 @@
 """Project decision ledger and transactional webhook outbox."""
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 import csv
 from datetime import date, datetime, time as midnight, timedelta, timezone
@@ -25,7 +25,10 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import alert_retries, field_evidence, field_reviews, history_entries, notice_body, record_recovery, review_claims, routes, store, stored_values, verdicts
+from . import (
+    alert_retries, field_evidence, field_reviews, history_entries, leaving, notice_body, record_recovery, review_claims,
+    routes, store, verdicts,
+)
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
 from .operation_time import midnight_utc, server_zone, zone_name
@@ -247,7 +250,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
             db, record.get("fieldAssignment"), record.get("modelId"))}
         rules |= {rule for rule, in db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],))}
         db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
-    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"), item)
+    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
                          (item["decisionId"],)).fetchone()
@@ -368,7 +371,7 @@ def sorting_result(record):
     An evidence hold or a failed photo closed as rejected still takes precedence.
     """
     record["sorting"] = True
-    reasons = stored_values.reason_codes(record.get("reasons"))
+    reasons = record.get("reasons", [])
     if "changed_evidence" in reasons:
         return
     history = record.get("overrideHistory") or []
@@ -470,6 +473,8 @@ def derive(db, root, project_id, spec, pid, data=None):
             if isinstance(meta.get("visibleMs"), int):
                 # How long the photo was on the reviewer's screen, as recorded with the action (absent: unmeasured).
                 event["visibleMs"] = meta["visibleMs"]
+            if meta.get("partChecked") is True and isinstance(meta.get("note"), str):
+                event.update(partChecked=True, note=meta["note"])   # a pass given on the part itself
         if history and history[-1]["event"] in RESTORING and item.get("decision") is not None:
             # An undo brought an earlier decision back, or a pass that disputes a settled reject was what the
             # settlement waited for (verdicts rule 2). That decision is what stands and what a second person
@@ -503,8 +508,10 @@ def derive(db, root, project_id, spec, pid, data=None):
     suspicion = runs.defect_score(item, spec)
     model_verdict = item.get("verdict")
     initial = "재검" if details.get("needsReview") or model_verdict not in ("OK", "NG") else runs.LABEL[model_verdict]
-    would_pass = bool(model_verdict == "OK" or runs.held_model_good(item, spec)
-                      or field_evidence.assigned(item).get("wouldPass") is True)
+    would_pass = item.get(field_evidence.ANSWER)
+    if type(would_pass) is not bool:   # an earlier version did not keep the answer: what its verdict and sample still say
+        would_pass = bool(model_verdict == "OK" or runs.held_model_good(item, spec)
+                          or field_evidence.assigned(item).get("wouldPass") is True)
     record = dict(fieldAssignment=item.get("fieldAssignment"), runId=root.name, rowId=pid, defectScore=suspicion, modelVerdict=item.get("verdict"), humanVerdict=item.get("decision"),
                   initialVerdict=initial, modelWouldPass=would_pass and not runs.failed(item),
                   **({"prediction": item["prediction"]} if isinstance(item.get("prediction"), str) else {}),
@@ -519,6 +526,8 @@ def derive(db, root, project_id, spec, pid, data=None):
                                        reviewer=item.get("reviewer"), reviewedAt=item.get("reviewedAt"))
                   if details.get("sourceRun") and item.get("decision") else None,publication=options["publication"] if options else None,
                   discovery="scan" if options else None, **({"trial": True} if spec.get("trial") else {}))
+    if checked := part_check(history, item):
+        record["partCheck"] = checked
     if answers:
         # Everything people answered about its regions, in order: a confirmed defect is their opinion on the photo and
         # stays it when somebody else answers the region (``opinions``). ``regionDecisions`` says only the last answers.
@@ -566,7 +575,7 @@ class SourceDecisionChanged(BaseModel):
 
 
 class PartCheck(BaseModel):
-    """A pass on a line record without a kept photo: who stated that the part itself was checked, and how."""
+    """A pass without the photo: who stated that the part itself was checked, and how."""
     by: str | None = None
     at: str | None = None
     note: str
@@ -639,12 +648,13 @@ class DecisionRecord(BaseModel):
     time: str
     project: str
     source: Literal["api", "watch", "run"]
-    modelId: str
-    modelVersion: str | None
+    # An old or incomplete record may lack any of these.
+    modelId: str | None = None
+    modelVersion: str | None = None
     modelDisplayName: str | None = None
-    policy: dict | None
-    policyVersion: str | None
-    photoHash: str | None
+    policy: dict | None = None
+    policyVersion: str | None = None
+    photoHash: str | None = None
     reservedHoldout: bool | None = None
     reservedTraining: bool | None = None
     name: str
@@ -654,6 +664,8 @@ class DecisionRecord(BaseModel):
     regions: list[dict]
     overrideHistory: list[dict]
     secondCheck: Literal["pending", "agreed", "disagreed", "unmatched"] | None = None
+    # 두 번째 의견을 저장할 때까지 첫 확인자의 이름과 의견을 그 계정에 표시했는지: hidden 표시하지 않음, readable 표시했거나 확인할 수 없음, unknown 기록 없음.
+    secondOpinionBasis: Literal["hidden", "readable", "unknown"] | None = None
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasons와 같은 사유다.
     handoutStop: DecisionReason | None = None
     # 지금은 재검인 합격이 판정 당시에 받은 판정. verdict는 언제나 지금의 판정이다.
@@ -663,7 +675,7 @@ class DecisionRecord(BaseModel):
     @classmethod
     def _shown(cls, value):
         return shown_history(value)
-    # 사진을 보관하지 않은 라인 기록을 합격으로 판정한 사람이 남긴 부품 직접 확인(마지막 판정의 것).
+    # 사진을 보지 않고 합격으로 판정한 사람이 남긴 부품 직접 확인(지금 적용된 판정의 것).
     partCheck: PartCheck | None = None
     # 같은 NG라도 종류 이름과 처리 불가 마감은 다르다. 검사 당시의 모드를 따른다.
     sorting: bool | None = None
@@ -671,8 +683,6 @@ class DecisionRecord(BaseModel):
     decisionSourceRun: str | None = None
     carriedDecision: CarriedDecision | None = None
     sourceDecisionChanged: SourceDecisionChanged | None = None
-    # 합격으로 남아 있지만 지금 내보내면 재검이 되는 까닭. 없으면 그대로 내보낸다.
-    handoutStop: DecisionReason | None = None
     publication: str | None = None
     discovery: str | None = None
     # 비운영 검사(운영 모델이 아닌 모델의 일회 검사)의 판정. 현장 근거가 되지 않는다.
@@ -740,7 +750,7 @@ class DecisionSummary(BaseModel):
     unreadable: list[str] = []
 
 
-def _daily_rows(directory, lower, upper):
+def _daily_rows(directory, lower, upper, answered):
     # Read one indexed range and one snapshot. Do not send images, regions, policies or
     # entire histories to the browser. Release the ledger before opening any legacy run.
     from . import verdicts
@@ -765,10 +775,12 @@ def _daily_rows(directory, lower, upper):
                     select 1 from json_each(body, '$.overrideHistory')
                     where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
                 -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
-                case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end
+                case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
+                -- A person's pass on a photo that a second person answered about (``held_by_answer``).
+                case when """ + ANSWERED + """ then json(body) end
             ) end
             from mes.decisions where at >= ? and at < ? order by at, id
-        """, (f"$.{verdicts.CAPTURE_FIELD}", lower, upper)).fetchall()
+        """, (f"$.{verdicts.CAPTURE_FIELD}", json.dumps(answered), lower, upper)).fetchall()
 
 
 def _summary_unavailable(identifier):
@@ -797,9 +809,9 @@ def decision_summary(project_id: str, request: Request,
     # A local day that includes the end of daylight saving time can be 25 hours long.
     if not timedelta(0) < upper - lower <= timedelta(hours=25):
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦고 25시간 이내여야 합니다.")
-    rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper))
-    checks = store.metadata(project)[0]
-    checks = checks if review_claims.checking(checks) else None
+    settings = store.metadata(project)[0]
+    rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
+    checks = settings if review_claims.checking(settings) else None
     from . import verdicts
     counts = DecisionSummary(inspected=0, passed=0, failed=0, waiting=0, sorted=0,
                              confirmed=0, trial=0, lineLast=None, lastByWatch={})
@@ -808,7 +820,7 @@ def decision_summary(project_id: str, request: Request,
     for at, identifier, payload in rows:
         if not payload:
             raise _summary_unavailable(identifier)
-        fields, has_verdicts, history_valid, standing, settled, odd = json.loads(payload)
+        fields, has_verdicts, history_valid, standing, settled, odd, answered = json.loads(payload)
         (source, run, verdict, trial, latest, sorting, human, model, reasons, prediction,
          prior, carried, stored_id, stamp, model_id, capture) = fields
         if isinstance(odd, dict) and stored_id == identifier:   # an older record does not say that it only sorts
@@ -865,6 +877,9 @@ def decision_summary(project_id: str, request: Request,
                                            standing if isinstance(standing, dict) else latest, human, checks))):
             counts.waiting += 1   # a pass that waits for its second person is no pass yet
             continue
+        if verdict in ("합격", "OK") and isinstance(answered, dict) and held_by_answer(answered, settings):
+            counts.waiting += 1
+            continue
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
             counts.waiting += 1
             continue
@@ -892,6 +907,7 @@ def _ledger_bound(bound):
 @router.get("/decisions", openapi_extra=policy("read"), responses={200: {
     "model": DecisionPage, "content": {"text/csv": {"schema": {"type": "string"}},
                                       "application/x-ndjson": {"schema": {"type": "string"}}}}})
+@leaving.complete
 def decisions(project_id: str, request: Request,
               start: str | None = Query(None, description=BOUND_FORMAT + " Inclusive."),
               end: str | None = Query(None, description=BOUND_FORMAT + " Exclusive."),
@@ -899,7 +915,6 @@ def decisions(project_id: str, request: Request,
               format: Literal["json","csv","jsonl"] = "json",
               reviewedOnly: bool = False, newestFirst: bool = False):
     project = routes._project(request)
-    directory = store.v2_dir(project)
     lower, upper = parse_bound(start), parse_bound(end)
     if lower and upper and lower >= upper:
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦어야 합니다.")
@@ -922,7 +937,14 @@ def decisions(project_id: str, request: Request,
                         "json_extract(body,'$.overrideHistory[#-1].event') is not 'undo'",
                         "nullif(json_extract(body,'$.overrideHistory[#-1].decision'),'') is not null"))
         order = "coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at)"
-    with reading(directory) as db:
+
+    def read(db):
+        if reviewedOnly and (blind := getattr(request.state, "blind_reader", None)):
+            # A list of what people decided would tell when somebody did.
+            state = store.metadata(project)[0]
+            db.create_function("hidden_review", 1, lambda body: int(
+                (record := record_recovery.readable(body)) is None or hidden_review(record, state, blind)))
+            filters.append("not hidden_review(body)")
         if after:
             cursor = db.execute(f"select {order},id from mes.decisions where id=?",(after,)).fetchone()
             if not cursor:
@@ -931,10 +953,11 @@ def decisions(project_id: str, request: Request,
             filters.append(f"({order},id) {comparison} (?,?)")
             args.extend(cursor)
         where = " where " + " and ".join(filters) if filters else ""
-        rows = [json.loads(row[0]) for row in db.execute(
+        return [(json.loads(body), body) for (body,) in db.execute(
             "select body from mes.decisions" + where + f" order by {order}{direction},id{direction} limit ?",
             (*args,limit+1))]
-    if reviewedOnly and format == "json":
+
+    def reserved(rows):
         from . import photo_pages
         # Look up only the visible page by digest. The freeze transaction checks
         # these sets again in case another operator imported a photo meanwhile.
@@ -950,7 +973,8 @@ def decisions(project_id: str, request: Request,
                     row["reservedTraining"] = digest in training or db.execute(
                         "SELECT 1 FROM photos WHERE digest=? LIMIT 1", (digest,)
                     ).fetchone() is not None
-    return decision_response(request, project, rows, limit, format)
+
+    return decision_answer(request, project, read, limit, format, shown=reserved if reviewedOnly else None)
 
 
 _uninterpreted = set()   # the records named in the log by this process
@@ -1029,7 +1053,79 @@ def unsupported(row, state):
     if not legible(row):
         uninterpreted(row)
         return True
-    return row.get("humanVerdict") == "OK" and current_check(row, state() if callable(state) else state) == "unmatched"
+    if row.get("humanVerdict") != "OK":
+        return False
+    state = state() if callable(state) else state
+    return current_check(row, state) == "unmatched" or unclear_answer(row, state) == record_recovery.UNMATCHED
+
+
+# A person's pass on a photo about which a second person's answer is kept: the ones that ``held_by_answer`` is asked about, for
+# a query over ``mes.decisions``. Its one parameter: ``review_claims.answered_photos`` as JSON.
+ANSWERED = """(json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.humanVerdict')='OK'
+    and mes.decisions.id in (select value from json_each(?)))"""
+
+
+def _persons_pass(row):
+    return (row.get("source") in ("run", "watch") and not row.get("sorting") and row.get("humanVerdict") == "OK"
+            and row.get("verdict") not in ("재검", "REVIEW"))
+
+
+def tells_a_pass(row):
+    """Is this a person's pass whose whole history can be read? What it says about the photo is then all there is."""
+    return _persons_pass(row) and legible(row)
+
+
+def reject_agreed(row, state):
+    """R220. Is this a person's pass on an inspected photo that somebody rejected before, where a second person had agreed
+    with that reject and their defect opinion still counts (``verdicts`` rule 12)? The one who rejected first changed their
+    own mind only. While the two-person check is on the pass waits for its second person anyway; switched off, nothing else
+    asks. It ends as every defect opinion does: the second person says good, or two others have since.
+    ``state``: the project's catalogue state, or a function that reads it."""
+    return _persons_pass(row) and agreed_reject_left(row, state)
+
+
+def agreed_reject_left(row, state):
+    """The question of ``reject_agreed`` whatever stands on the inspected photo now, asked of its record alone. While the
+    inspection can be read it says so itself (``carried.agreed_left``)."""
+    history = row.get("overrideHistory")
+    if not isinstance(history, list) or not any(isinstance(entry, dict) and entry.get("decision") == "NG" for entry in history):
+        return False
+    from . import opinions
+
+    try:
+        return opinions.agreed_reject_counts(_whole(row), (state() if callable(state) else state) or {})
+    except ODD:
+        uninterpreted(row)
+        return True
+
+
+def unclear_answer(row, state):
+    """R239. Is there a kept answer to a decision of this photo that nobody can read or match with it, with the two-person
+    check off? The reading is then the one with the check on, and so is the reason: the setting that is switched off makes no
+    pass of a word that may have been against it. It ends as with the check on, once two people said good after it
+    (``opinions.good_since_unclear``). None: no such answer, or the check is on and asks itself.
+    ``state``: the project's catalogue state, or a function that reads it."""
+    from . import opinions, pass_stops
+
+    if not _persons_pass(row) or review_claims.checking(state := (state() if callable(state) else state) or {}):
+        return None
+    try:
+        since = opinions.good_since_unclear(_whole(row), state)
+        if since is None or len(since) >= 2:
+            return None
+        outcome = current_check(row, dict(state, secondCheckPercent=review_claims.ON))
+    except ODD:
+        uninterpreted(row)
+        return record_recovery.UNMATCHED
+    return {"pending": pass_stops.SECOND_PERSON, "unmatched": record_recovery.UNMATCHED}.get(outcome)
+
+
+def held_by_answer(row, state):
+    """What a second person answered, and the catalogue alone keeps, holds this person's pass: the reason, or None. Asked with
+    the two-person check on or off (``reject_agreed``, ``unclear_answer``)."""
+    from . import verdicts
+
+    return verdicts.CONFLICT if reject_agreed(row, state) else unclear_answer(row, state)
 
 
 def agreed_at(row, state):
@@ -1079,6 +1175,21 @@ def _current_check(row, state):
             or not last.get("revision") or not last.get("actor") or not last.get("at")):
         return "unmatched"
     return review_claims.inspection_check_outcome(state, run, last)
+
+
+def opinion_basis(row, state):
+    """Whether the first person's name and opinion were displayed to the account that gave the latest second opinion
+    on the record, as stored with it (``access.unaware``); ``unknown`` for one stored before this was recorded; None
+    without a second opinion. ``row``: the record as it is kept. An entry that ``history_entries`` does not take says
+    nothing certain (``unknown``); the opinion on a photo is found by the place of the entry, which is its number."""
+    history = row.get("overrideHistory") or []
+    if row.get("source") == "api":
+        for place, event in reversed([*enumerate(history, 1)]):
+            if isinstance(event, dict) and event.get("secondCheck") in ("agreed", "disagreed"):
+                return review_claims.basis_of(event) if history_entries.of_line(event, place) else "unknown"
+        return None
+    run, _, photo = row["decisionId"].rpartition("-")
+    return review_claims.photo_basis(state, run, photo, len(history))
 
 
 def settled_check(row, state):
@@ -1148,6 +1259,10 @@ def _waits_for_second_person(row, state):
         return [SECOND_CHECK_PENDING]
 
 
+def _answer_holds(row, state):
+    return [reason] if (reason := held_by_answer(row, state)) else None
+
+
 def _line_says_otherwise(row, state):
     """A stored line pass is derived again by ``verdicts.line``, the derivation a resend is answered by
     (``line_inference.current_answer`` stores what it gives). The counts read the stored result of it."""
@@ -1162,7 +1277,7 @@ def _line_says_otherwise(row, state):
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``.
-PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _answer_holds, _line_says_otherwise)
 
 
 def pass_held(row, state):
@@ -1223,9 +1338,9 @@ def _stands_now(row, state):
 
 def needs_second_check(row, state):
     """A run's direct verdict is still provisional until the required second reviewer agrees (``awaits_second``), or until
-    a person decides again (``unmatched``). A caller that says which of the two it is, or names the photo, asks
-    ``awaits_second`` and ``sample_unreadable``."""
-    return unmatched(row, state) or awaits_second(row, state)
+    a person decides again (``unmatched``), or while a second person's answer holds the pass (``held_by_answer``). A caller that
+    says which of them it is, or names the photo, asks ``awaits_second`` and ``sample_unreadable``."""
+    return unmatched(row, state) or awaits_second(row, state) or bool(held_by_answer(row, state))
 
 
 def awaits_second(row, state):
@@ -1249,8 +1364,60 @@ def hide_pending_prediction(row):
     row.update(regions=[], regionDecisions=[])
 
 
+def unanswered_regions(regions, reader):
+    """The marked areas without the answers of anybody but ``reader``. The areas themselves are the model's."""
+    return [region if region.get("reviewer") == reader else
+            {**{key: value for key, value in region.items() if key != "sourcePhotoId"},
+             "decision": None, "sourceRun": None, "reviewer": None, "reviewedAt": None,
+             **{key: False for key in ("defectStands", "ownDefect") if key in region}} for region in regions or []]
+
+
+def part_check(history, photo=None):
+    """Who checked the part itself instead of the photo, for the decision that stands after ``history``: the one
+    the photo names (``reviewer``, ``reviewedAt``), or for a line record its last entry. An undo can leave an
+    earlier decision standing; its basis is then the one to show. The history of a line record is given as it is kept: of
+    a last entry that ``history_entries`` does not take, nobody can say what stands after it."""
+    last = history[-1] if history else None
+    if photo is not None:
+        stands = dict(actor=photo.get("reviewer"), at=photo.get("reviewedAt")) if photo.get("decision") else None
+    elif history_entries.of_line(last, len(history or [])):
+        stands = last.get("restored")
+    else:
+        return None
+    if photo is not None or stands:
+        last = next((e for e in reversed(history or []) if stands and isinstance(e, dict) and e.get("partChecked")
+                     and (e.get("actor"), e.get("at")) == (stands.get("actor"), stands.get("at"))), None)
+    if isinstance(last, dict) and last.get("partChecked") and isinstance(last.get("note"), str):
+        return dict(by=last.get("actor"), at=last.get("at"), note=last["note"])
+    return None
+
+
+def kept_part_check(value):
+    """The part check that a photo's record keeps (``derive``), as every screen and file can show it. A value without its
+    text is none, and a name or a time that is no text is not known: one damaged record takes no list from the others."""
+    if not isinstance(value, dict) or not isinstance(value.get("note"), str):
+        return None
+    return dict({key: value[key] if isinstance(value.get(key), str) else None for key in ("by", "at")}, note=value["note"])
+
+
+def photo_part_checks(db, photos):
+    """The same for inspected photos read from their own run: ``{photo: {by, at, note}}``."""
+    if not photos or not db.execute(
+            "select 1 from main.sqlite_master where name='decision_actions' and type='table'").fetchone():
+        return {}
+    marks = ",".join("?" for _ in photos)
+    histories = {}
+    for pid, actor, at, event, note in db.execute(f"""select d.pid, d.actor, d.at, d.event, json_extract(a.body,'$.note')
+            from main.decision_actions a join main.decisions d on d.pid=a.pid and d.revision=a.revision
+            where a.pid in ({marks}) and case when json_valid(a.body) then json_extract(a.body,'$.partChecked') end
+            order by d.revision""", list(photos)):
+        histories.setdefault(pid, []).append(dict(actor=actor, at=at, event=event, partChecked=True, note=note))
+    found = {pid: part_check(history, photos[pid]) for pid, history in histories.items()}
+    return {pid: checked for pid, checked in found.items() if checked}
+
+
 def hidden_review(row, state, reader):
-    """Does this record wait for a second person who may be ``reader`` (``access``: ``blind_reader``)? What the first
+    """Does this record wait for a second person who may be ``reader`` (``access.blind_reader``)? What the first
     person said is kept from them; its current verdict is not."""
     if not reader or not state.get("secondCheckBlind", True) or row.get("sorting"):
         return False
@@ -1281,12 +1448,16 @@ def require_unmasked_document(project, state, reader):
                 raise ApiV2Error(403, "blind_second_check", "두 사람 확인이 끝나면 조회할 수 있습니다.")
 
 
+# What a record keeps once somebody acted on it: it tells a possible second person what was said, or that something was.
+SAID_FIRST = ("partCheck", "lineSecondCheck", "secondCheck", "secondOpinionBasis", "carriedDecision", "recordedVerdict",
+              "regionHistory", "saidPass", "fieldReviewPolicy", "fieldOpenedAt", "driftReviewHeld", "initialVerdict",
+              "initialReasons", "initialCarriedDecision", "legacyState", "changedAfterFirstReply")
 OWN_FACTS = ("passBasis", "pixels", "saidPass", "modelReason")   # what the record keeps for the server's own later questions
 
 
-def _stops(project, rows, modes):
+def _stops(project, rows, modes, moment=None):
     """``{decision: stop}`` of the stored passes that are none now (``pass_stops``). Asked of the records as they are
-    kept, before anything in them is changed for the reader."""
+    kept, before anything in them is changed for the reader. ``moment``: the rows leave as a file (``leaving``)."""
     from . import pass_stops
 
     directory, found = store.v2_dir(project), {}
@@ -1298,9 +1469,9 @@ def _stops(project, rows, modes):
             passes.append(row)
     if not passes:
         return found
-    state = store.metadata(project)[0]
-    with connection(directory) as db:
-        stops = pass_stops.Stops(project, state, db)
+    state = moment.state if moment else store.metadata(project)[0]
+    with nullcontext(moment.ledger) if moment else connection(directory) as db:
+        stops = moment.stops if moment else pass_stops.Stops(project, state, db)
         for row in passes:
             if pass_held(row, state) is None and (code := stops.reason(row)):
                 found[row["decisionId"]] = pass_stops.shown(code, row.get("fieldAssignment"))
@@ -1321,7 +1492,7 @@ def _held_now(row, stop):
     if stop:
         pass_stops.put(row, stop)
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
-    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"), row)
+    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
     return row
 
 
@@ -1335,59 +1506,88 @@ def stands_now(project, state, db, record):
     return _held_now(row, stop)
 
 
-def decision_response(request, project, rows, limit, format):
+def decision_answer(request, project, read, limit, format, *, shown=None):
+    """The page, or the file, of the records that ``read(ledger)`` gives, each with its text as the ledger keeps it.
+    ``shown``: what a page adds to them. A file is complete, and compared once more with those texts, before its first
+    byte is sent. Only this function reads, so nothing of a file is read before the moment it is compared with."""
+    if format == "json":
+        with reading(store.v2_dir(project)) as db:
+            rows = [row for row, _ in read(db)]
+        if shown:
+            shown(rows)
+        return decision_response(request, project, rows, limit, format)
+    with leaving.moment(project) as moment:
+        rows = moment.of_records(read, limit)
+        response = decision_response(request, project, rows, limit, format, moment)
+        if not moment.holds():
+            raise leaving.Changed
+        return response
+
+
+def decision_response(request, project, rows, limit, format, moment=None):
     """Use the same page and display policy for browsing, searching and downloading."""
     from . import pass_stops
 
-    directory = store.v2_dir(project)
     more = len(rows) > limit
     rows = rows[:limit]
     zone = display_zone(request)
     model_names = {}
     modes = {}
-    for row in rows:
-        if "reasons" in row:
-            row["reasons"] = stored_values.reason_codes(row["reasons"])
     reader = getattr(request.state, "review_reader", None)
     blind = getattr(request.state, "blind_reader", None)
-    review_state = store.metadata(project)[0] if blind else None
-    stops = _stops(project, rows, modes)
+    review_state = store.metadata(project)[0] if rows else None    # once for the whole answer
+    stops = _stops(project, rows, modes, moment)
     for row in rows:
-        restore_sorting(row, directory, modes)
         ended = pass_stops.ended(row)   # asked of the record as it is kept: ``show_verdict`` changes its history
         row["overrideHistory"] = shown_history(row.get("overrideHistory"))   # one damaged record takes no list from the others
-        if review_state is None and row.get("source") in ("run", "watch") and row.get("humanVerdict"):
-            review_state = store.metadata(project)[0]
+        # Both of the entries as they are kept, like ``ended``.
+        basis = opinion_basis(row, review_state)
+        checked = part_check(row["overrideHistory"]) if row.get("source") == "api" else kept_part_check(row.get("partCheck"))
         show_verdict(row, review_state)
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
-        for key in ("partCheck", *OWN_FACTS):
+        for key in OWN_FACTS:
             row.pop(key, None)
-        last = (row.get("overrideHistory") or [None])[-1] if row.get("source") == "api" else None
-        if isinstance(last, dict) and last.get("partChecked") and isinstance(last.get("note"), str):
-            row["partCheck"] = dict(by=last.get("actor"), at=last.get("at"), note=last["note"])
+        row.pop("partCheck", None)
+        if checked:
+            row["partCheck"] = checked
+        if basis:
+            row["secondOpinionBasis"] = basis
         if reader:
             for event in row.get("overrideHistory") or []:
                 if isinstance(event, dict):
                     event.pop("visibleMs", None)
         if blind and hidden_review(row, review_state, blind):
             # The verdict is the one every reader gets. What the first person said is left out, and so is the sign that
-            # they said something (only a pass waits): the reason is the one from before. The revision count stays for
-            # line confirmations.
+            # they said something (only a pass waits): the reason is the one from before, and the history is empty as on
+            # a record nobody decided (R6-29). A reject is everybody's verdict: its history says how many entries it has.
+            entries = row.get("overrideHistory") or []
+            row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
-                row["reasons"] = list(before)
-            row.update(humanVerdict=None, overrideHistory=[
-                {"revision": index + 1} for index in range(len(row.get("overrideHistory") or []))])
-            for key in ("partCheck", "lineSecondCheck", "secondCheck", "carriedDecision", "changedAfterFirstReply",
-                        "legacyState", pass_stops.RECORDED):
-                row.pop(key, None)
+                row.update(reasons=list(before), overrideHistory=[])
+            if row.get("regionDecisions"):
+                row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
+            # The keys too are those of a record nobody decided. That of an inspected photo has its first answer and an
+            # empty ``carriedDecision``; for a line see below.
+            kept = () if row.get("source") == "api" or row.get("verdict") != "재검" else ("carriedDecision", "initialVerdict")
+            for key in SAID_FIRST:
+                if key not in kept:
+                    row.pop(key, None)
+            if kept:
+                row["carriedDecision"] = None
+        if blind and row.get("source") == "api":
+            # A line writes the first of the two only once somebody acted, and the second is empty until then. Every record
+            # has the one and none has the other empty, at the same places: they tell nothing.
+            row["humanVerdict"] = row.pop("humanVerdict", None)
+            if not row.get("carriedDecision"):
+                row.pop("carriedDecision", None)
         assignment = field_evidence.assigned(row)
         if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
             hide_pending_prediction(row)
         _sample_shown(row, assignment)
         _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None)
-        model_id = row["modelId"]
+        model_id = row.get("modelId")  # a record of an earlier version may have none, and empty fields are dropped above
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
         else:
@@ -1408,7 +1608,7 @@ def decision_response(request, project, rows, limit, format):
     # 사람이 읽는 모델 이름과 짧은 모델 번호를 앞에 두고, 지원 문의용 전체 식별자는 맨 끝에 둔다.
     columns = ("decisionId","time","project","source","modelDisplayName","modelNumber","modelVersion","policyVersion",
                "policy","photoHash","name","verdict","recordedVerdict","reasons","regions","overrideHistory","regionDecisions",
-               "decisionSourceRun","publication","discovery","reasonDetails","passRule","exceptionReason","trial","secondCheck","handoutStop","partCheck","partId","modelId")
+               "decisionSourceRun","publication","discovery","reasonDetails","passRule","exceptionReason","trial","secondCheck","secondOpinionBasis","handoutStop","partCheck","partId","modelId")
     from .report_tables import PASS_RULE_LABELS, label, local_timestamp
     from .display_names import zone_label
 
@@ -1417,7 +1617,7 @@ def decision_response(request, project, rows, limit, format):
     writer.writerow(("판정 번호", f"시각({shown})", "프로젝트", "출처", "모델", "모델 번호", f"모델 생성 시각({shown})",
                      "판정 기준 버전", "판정 기준", "사진 해시", "사진", "판정", pass_stops.RECORDED_HEADING, "사유",
                      "영역", "판정 변경 이력", "영역 판정", "이전 검사 번호",
-                     "게시", "검사 설정", "사유 상세", "자동 합격 기준", "자동 합격 예외 사유", "검사 구분", "두 사람 확인", pass_stops.Stops(project, None, None).heading, "부품 직접 확인", "부품 번호", "모델 식별자(지원용)"))
+                     "게시", "검사 설정", "사유 상세", "자동 합격 기준", "자동 합격 예외 사유", "검사 구분", "두 사람 확인", "첫 확인자의 이름과 의견 표시 여부", pass_stops.Stops(project, None, None).heading, "부품 직접 확인", "부품 번호", "모델 식별자(지원용)"))
     for row in rows:
         values = []
         for col in columns:
@@ -1425,7 +1625,7 @@ def decision_response(request, project, rows, limit, format):
             if col == "modelNumber":
                 val = model_number(row.get("modelId"))
             elif col in ("passRule", "exceptionReason"):
-                criterion = stored_values.pass_criterion(row.get("policy")) or {}
+                criterion = (row.get("policy") or {}).get("passCriterion") or {}
                 val = PASS_RULE_LABELS.get(criterion.get("rule")) if col == "passRule" else criterion.get("reason")
             elif col in ("time", "modelVersion"):
                 val = local_timestamp(val, zone)
@@ -1435,6 +1635,8 @@ def decision_response(request, project, rows, limit, format):
                 val = TRIAL_NOTICE if val else ""
             elif col == "secondCheck":
                 val = review_claims.CHECK_LABELS.get(val, "")
+            elif col == "secondOpinionBasis":
+                val = review_claims.BASIS_LABELS.get(val, "")
             elif col == "handoutStop":
                 val = (val or {}).get("message", "")
             elif col == "partCheck":

@@ -179,7 +179,8 @@ def test_warm_line_model_sees_atomic_replacement(model, monkeypatch):
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     monkeypatch.setattr(line.store, "metadata", lambda *_: ({},))
     monkeypatch.setattr(line.store, "job_entry", lambda *_: {"created_at": 1})
-    monkeypatch.setattr(line.inspection, "freeze_policy", lambda *_: dict(mode="classification", policy={}))
+    monkeypatch.setattr(line.inspection, "freeze_policy", lambda *_: dict(
+        mode="classification", policy={}, policyState=dict(normal_label="OK", photos={})))
     monkeypatch.setattr(line.inspection, "classifier", lambda *_: Classifier(model.parent))
     monkeypatch.setattr(patch_runtime, "load", lambda *_: None)
     project = dict(models_dir=model.parent.parent, task="classification")
@@ -745,7 +746,5 @@ def test_resume_waits_for_error_persistence(server, monkeypatch):
     item = line.infer(pid, "operating", request, UploadFile(io.BytesIO(png()), filename="p.png"),
                       timeoutSeconds=10)
     assert item["reasons"] == ["model_not_ready"]
-    assert item["reasonDetails"] == [dict(  # R359: a sentence, not only the code
-        code="model_not_ready", message="학습이 끝나지 않았거나 학습 결과 파일이 없는 모델이어서 판정하지 않았습니다.")]
     with line_keys.connect(directory) as db:
         assert db.execute("select at,message from key_errors where id=?", (kid,)).fetchone() == (2, "준비 중")

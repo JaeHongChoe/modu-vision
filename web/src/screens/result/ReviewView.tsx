@@ -235,7 +235,6 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         <DecisionStrip
           project={project}
           verdict={verdict}
-          holdReason={evidence?.reason}
           missed={missedFigure}
           errorsLink={canShowErrors ? '#wrong-good' : undefined}
           boxLimit={R.dense?.next === 'boxLimit'}

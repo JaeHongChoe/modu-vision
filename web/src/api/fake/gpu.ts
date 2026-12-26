@@ -24,6 +24,7 @@ export function createFakeGpu(
   unavailable: boolean,
   hidden = false,
   deviceOff = false,
+  copyFolderHeld = false,
 ): GpuApi {
   // 설정을 저장하지 않은 서버는 동시 학습 수의 기본값을 GPU 수로 준다
   let settings: GPUSettings = { allowedGpuIndices: null, maxConcurrentJobs: 2 };
@@ -39,6 +40,19 @@ export function createFakeGpu(
       issues: {},
     },
   ];
+  // 이전 버전에서 등록해 관리자가 아직 확인하지 않은 복사 폴더 (record=copy-folder-held)
+  if (copyFolderHeld)
+    folders.push({
+      id: 'f-line3',
+      name: '3라인 입고',
+      input: '/srv/modu/line/line3/incoming',
+      output: '/srv/modu/line/line3/sorted',
+      outputMark: 'unconfirmed',
+      issues: {
+        output:
+          "이전 버전에서 등록한 판정별 복사 폴더입니다. 공유 폴더가 연결되어 있는지 확인한 뒤 '복사 폴더 확인'을 누르십시오. 확인하기 전에는 이 폴더에 사본을 새로 넣지 않습니다.",
+      },
+    });
   // 관리자가 화면에서 추가한 허용 경로 (설치 설정의 ROOTS는 고정)
   let allowed: AllowedFolder[] = [];
   const within = (path: string, root: string) => path === root || path.startsWith(`${root}/`);

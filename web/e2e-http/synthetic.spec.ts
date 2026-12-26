@@ -144,8 +144,7 @@ test('결함 생성: 양품에 만든 미리보기는 실제 사진에 세지 �
   await expect(section).toContainText('학습용 양품 타일이 있으면 한 번 이상 합성을 시도합니다.');
   await rate.fill(originalRate);
   await main.getByText('학습 설정 바꾸기').click();
-  // 배운 것이 없으면 모델이 남지 않는다. 1회차로는 늘 모자라고 5회차로는 가끔 모자랐다.
-  await main.getByLabel('최대 회차').fill('30');
+  await main.getByLabel('최대 회차').fill('1');
   await shot(page, 'synthetic-2-train');
   const started = page.waitForRequest(
     (r) => r.method() === 'POST' && r.url().endsWith(`/projects/${id}/training`),

@@ -2,7 +2,7 @@ import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ApiError, useAnomalyChange, useProject, type Project } from '../../api';
-import type { CutoffRemedy, PassEvidence } from '../../api/passEvidence';
+import type { PassEvidence } from '../../api/passEvidence';
 import type { SuspensionReason } from '../../api/anomaly';
 import { Button } from '../../components/Button';
 import { TypedConfirmDialog } from '../../components/Dialogs';
@@ -23,9 +23,10 @@ import {
   percentText,
   type EvidenceState,
 } from '../../domain/passEvidence';
-import { evidence as M, evidenceTime, holdAdvice } from '../../messages.evidence';
+import { evidence as M, evidenceTime } from '../../messages.evidence';
+import { home } from '../../messages.home';
 import { overview } from '../../messages.operation';
-import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
+import { holdAction, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
 import { useFieldNotice } from '../../api/homeHooks';
 
@@ -55,9 +56,11 @@ export const evidencePath = (projectId: string) => `/p/${projectId}/result#${EVI
 
 /** 폴더 검사에서 합격 후보를 사람이 확인하는가 */
 export function isHeld(
-  project: Pick<Project, 'passEvidence' | 'activeModelId'> | undefined | null,
+  project: Pick<Project, 'passEvidence' | 'activeModelId' | 'passState'> | undefined | null,
 ): boolean {
-  return folderPassHeld(project?.passEvidence, project?.activeModelId);
+  return (
+    project?.passState === 'held' || folderPassHeld(project?.passEvidence, project?.activeModelId)
+  );
 }
 
 /** 자동 합격 블록의 첫 문장 (작업자의 말). 운영 현황의 상태 줄도 같은 문장을 쓴다. */
@@ -349,7 +352,7 @@ function EvidenceDetails({
         e.reason &&
         !(designationBlocked && e.reason === 'scratch_initialization') &&
         state !== 'open' &&
-        state !== 'unverified' && <p>{holdAdvice(e.reason, e.remedy)}</p>
+        state !== 'unverified' && <p>{M.reason[e.reason] ?? M.reason.other}</p>
       )}
       <ReentryDetails evidence={e} />
       {ff && (
@@ -617,11 +620,17 @@ export function ProjectHeldNote({
   className,
 }: {
   projectId: string;
-  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. */
+  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. null이면 아직 모른다. */
   held?: boolean | null;
   className?: string;
 }) {
-  if (typeof held === 'boolean')
+  if (held === null)
+    return (
+      <span className={[className, 'pass-flag unknown'].filter(Boolean).join(' ')}>
+        {home.passUnknown}
+      </span>
+    );
+  if (held !== undefined)
     return <HeldNote project={{ id: projectId }} held={held} className={className} />;
   return <ProjectHeldFromDetail projectId={projectId} className={className} />;
 }
@@ -639,8 +648,7 @@ function ProjectHeldFromDetail({
 }
 
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string, remedy?: CutoffRemedy): string {
-  if (neverOpens(reason)) return `${M.summary.held[reason]} ${holdAdvice(reason, remedy)}`;
+export function refusalReason(reason: string): string {
   const refusal = M.actions.releaseRefused;
   if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];
   const why = Object.hasOwn(M.reason, reason) ? M.reason[reason] : null;
@@ -678,7 +686,7 @@ export function AutoPassRelease({ project }: { project: Project }) {
     state === 'held' && !reasonOk && e.reason !== null
       ? project.task === 'anomaly'
         ? M.actions.noException
-        : refusalReason(e.reason, e.remedy)
+        : refusalReason(e.reason)
       : null;
   const revision =
     e.releaseRevision ??

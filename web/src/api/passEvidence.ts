@@ -26,14 +26,8 @@ export type HoldReason =
   | 'calibration_defect_missed'
   | 'normal_label_changed'
   | 'no_training_pass_cutoff'
-  | 'trained_from_nothing'
-  | 'model_without_pass_cutoff'
-  | 'more_than_two_labels'
   | 'redesignation_confirmation_required'
   | (string & {});
-
-/** 다시 학습해 자동 합격을 열 수 있는 모델. null이면 이 프로젝트에서는 열 수 없다 */
-export type CutoffRemedy = 'fast_classifier' | null;
 
 export interface PassEvidence {
   /** 허용 창을 열 때 확인한 정책·판정 이력·현장 근거의 버전입니다. */
@@ -46,8 +40,6 @@ export interface PassEvidence {
   threshold: number | null;
   /** 보류 이유. null이면 자동 합격이 열려 있다. */
   reason: HoldReason | null;
-  /** 합격 기준을 정하지 못하는 모델의 자동 합격을 여는 길 (서버 classification_gate.cutoff_remedy). 없으면 열 길이 없다 */
-  remedy?: CutoffRemedy;
   /** 담당자가 근거 부족을 알고 먼저 허용한 기록 (감사 기록). 기준·근거가 바뀌면 서버가 지운다. */
   override: { actor: string; at: number; writtenReason?: string } | null;
   /** 보류 사유를 확인할 수 없거나 전수 재검과 모순되어 허용으로 단정할 수 없는 정책 */
@@ -300,7 +292,6 @@ export function passEvidenceFromPolicy(
     // 분류는 effectiveThreshold, 이상 영역은 threshold(= 합격 기준)
     threshold: num(policy.effectiveThreshold) ?? num(policy.threshold),
     reason,
-    ...(policy.remedy === 'fast_classifier' ? { remedy: policy.remedy } : {}),
     override,
     ...(incompleteOpenPolicy ? { incompleteOpenPolicy: true as const } : {}),
     missRateTarget: target ?? 0.05,
@@ -333,7 +324,6 @@ export function passEvidenceFromOperating(oe: unknown): PassEvidence | null {
       reason:
         o.reason ??
         (o.status === 'open' || o.status === 'unverified_pass' ? null : 'miss_bound_exceeded'),
-      remedy: o.remedy,
       // 운영 근거는 프로젝트의 전수 재검 필드 대신 status로 허용 여부를 보낸다.
       reviewAllNormal: o.status !== 'open' && o.status !== 'unverified_pass',
       autoOkOverride: o.autoOkOverride,

@@ -219,7 +219,8 @@ for (const [first, second] of [
       await expect(page.getByRole('heading', { name: place.title }).first()).toBeVisible();
 
       await signOut(page);
-      expect(new URL(page.url()).pathname).toBe('/');
+      // 로그인이 먼저 보일 수 있으므로 앞사람의 주소를 바꾸는 이동까지 기다린다.
+      await expect(page).toHaveURL('/');
       const door = await page.content();
       expect(door).not.toContain(place.title);
       expect(door).not.toContain(who(first).username + '<');

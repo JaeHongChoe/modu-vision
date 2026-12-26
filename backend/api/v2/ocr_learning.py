@@ -261,9 +261,9 @@ def train(project, model_id, body, model, recipe, python, stop):
             rows, manifest = [], []
             groups = {"fit": [], "audit": []}
             from . import model_manifests
-            for key, (photo, texts) in accepted(
-                project, model_id, model_manifests.model_state(project, model)
-            ):
+            confirmed = accepted(project, model_id, model_manifests.model_state(project, model))
+            model_manifests.prove_originals(project, [photo for _, (photo, _) in confirmed])
+            for key, (photo, texts) in confirmed:
                 if stop.is_set():
                     raise InterruptedError
                 if key in recipe.get("calibrationPhotos", []):
@@ -371,7 +371,9 @@ def score_current(project, model_id, parent, photos):
     from backend.engine.ocr_train import distance
     from . import model_manifests
     crops = characters = edits = exact = 0
-    for digest, (photo, truth) in accepted(project, parent, {"photos": photos}):
+    rows = accepted(project, parent, {"photos": photos})
+    model_manifests.prove_originals(project, [photo for _, (photo, _) in rows])
+    for digest, (photo, truth) in rows:
         data = model_manifests.object_path(project, digest).read_bytes()
         prediction = family.prediction(project, model_id, data, photo["name"])
         readings = prediction.get("readings", [])

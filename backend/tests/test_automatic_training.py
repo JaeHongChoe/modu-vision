@@ -5,9 +5,8 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2.automatic_training import winner
-from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
-from backend.tests.test_getitune_journey import EVERY_CANDIDATE, live_daemon
+from backend.tests.test_getitune_journey import live_daemon
 
 
 def scored(missed, flagged, hits=4, cohort="val"):
@@ -80,49 +79,32 @@ def test_single_training_and_automatic_fallback_keep_working(server):
 
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
-@pytest.mark.parametrize("budget, photos, setup", [
-    (2, 160, EVERY_CANDIDATE), (4, 40, EVERY_CANDIDATE), (2, "sample", EVERY_CANDIDATE), (4, 40, None),
-], ids=["2", "4", "few photos and no test photos", "as installed"])
-def test_budget_from_training_endpoint(tmp_path, budget, photos, setup):
-    with live_daemon(tmp_path, setup=setup) as start:
+@pytest.mark.parametrize("budget", [2, 4])
+def test_budget_from_training_endpoint(tmp_path, budget):
+    with live_daemon(tmp_path) as start:
         client, _ = start()
-        few = photos == "sample"
-        if few:
-            # The product's own sample: 24 photos, so none is set aside as a test photo.
-            pid = client.post("/api/v2/sample-project").json()["id"]
-        else:
-            pid = create(client)
-            imported_learnable(client, pid, per_label=photos)
+        pid = create(client)
+        imported(client, pid, per_label=16 if budget == 2 else 12)
         base = f"/api/v2/projects/{pid}"
         body = dict(candidateBudget=budget)
         headers = {"Idempotency-Key": "one-click-normal"}
         first = client.post(base + "/training", json=body, headers=headers)
         assert first.status_code == 202, first.text
         job = first.json()
-        # A training from nothing has one setting (scratch_recipe), so without the feature model it is one candidate.
-        # With it, the others have no file here (MODU_GETITUNE_PRETRAINED=0) and none is planned beside it (R283).
-        fast = client.get(base + "/training/catalogue").json()["default"] == "frozen_resnet18"
-        reason = "from_nothing" if not fast else None if setup else "others_from_nothing"
-        assert job["singleReason"] == client.get(base + "/training/estimate").json()["singleReason"] == reason
-        if reason:
-            budget = 1
         assert job["automatic"] and len(job["candidates"]) == budget
         assert client.post(base + "/training", json=body, headers=headers).json()["id"] == job["id"]
         done = wait(client, pid, job["id"], timeout=1200, while_moving=True)
         assert done["state"] == "done", done
         rows = done["candidates"]
         assert [r["state"] for r in rows] == ["done"] * budget, rows
-        if budget == 1:  # one candidate is not compared with anything, so it has no scores for a choice
-            assert done["selectedModelId"] == rows[0]["jobId"]
-        else:
-            assert len({r["validation"]["photoIdsHash"] for r in rows}) == 1
-            assert done["selectedModelId"] == winner(rows)["jobId"]
+        assert len({r["validation"]["photoIdsHash"] for r in rows}) == 1
+        assert done["selectedModelId"] == winner(rows)["jobId"]
         project = client.get(base).json()
         assert project["latestAutoModelId"] == done["selectedModelId"]
         result = client.get(base + "/models/" + done["selectedModelId"] + "/results")
         assert result.status_code == 200, result.text
-        assert result.json()["split"] == ("val" if few else "test")
-        assert result.json()["usedForSelection"] is few
+        assert result.json()["split"] == ("test" if budget == 2 else "val")
+        assert result.json()["usedForSelection"] is (budget == 4)
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
 def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):
@@ -160,55 +142,3 @@ def test_segmentation_compares_real_masks_with_training_only_paste(tmp_path):
         assert baseline["validation"]["photoIdsHash"] == pasted["validation"]["photoIdsHash"]
         assert pasted["validation"]["locationHits"] >= 0
         assert api.get(base + "/models/" + done["selectedModelId"] + "/results").status_code == 200
-
-
-# The comparison and the check at the end of the training disagree about the first model a server compares.
-FIRST_IS_DROPPED = """
-from backend.api.v2 import search_jobs
-first = []
-def dropped(metrics):
-    first.append(metrics["modelId"])
-    return metrics["modelId"] == first[0]
-search_jobs.learned_nothing = dropped
-"""
-
-
-@pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")
-def test_a_candidate_the_comparison_drops_is_no_model_at_any_door(tmp_path):
-    """R284: its training had ended as completed, and the model was listed, judged photos and could be designated."""
-    from backend.tests.learnable_photos import coloured
-
-    with live_daemon(tmp_path, setup=FIRST_IS_DROPPED) as start:
-        api, daemon = start()
-        pid = create(api)
-        base = f"/api/v2/projects/{pid}"
-        imported_learnable(api, pid, per_label=24)
-        api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
-        same = dict(model=api.get(base + "/training/catalogue").json()["default"])
-        started = api.post(base + "/training/search", json=dict(maxRuns=2, candidates=[same, same]))
-        assert started.status_code == 202, started.text
-        done = wait(api, pid, started.json()["id"], timeout=1200, while_moving=True)
-        dropped, kept = done["candidates"]
-        assert (done["state"], dropped["state"], kept["state"]) == ("done", "failed", "done"), done
-        assert done["selectedModelId"] == kept["jobId"]
-
-        def closed():
-            job, model = dropped["jobId"], f"{base}/models/{dropped['jobId']}"
-            view = api.get(f"{base}/jobs/{job}").json()
-            assert (view["state"], view["failure"]["code"], view.get("modelId")) == ("failed", "nothing_learned", None)
-            assert [m["id"] for m in api.get(base + "/models").json()["items"]] == [kept["jobId"]]
-            assert api.get(base).json()["latestModelId"] == kept["jobId"]
-            refused = [api.post(model + "/predict", files={"file": coloured("OK", 90)}), api.get(model + "/results"),
-                       api.get(model + "/designation-preview"), api.get(model + "/routing-forecast"),
-                       api.put(model + "/active", json={"reason": "지정 시도"}),
-                       api.post(base + "/models/compare", json={"models": [job, kept["jobId"]]})]
-            assert [r.status_code // 100 for r in refused] == [4] * len(refused), [r.text[:200] for r in refused]
-            curves = api.get(f"{base}/trainings/{done['id']}/curves").json()["series"]
-            assert [c["state"] for c in curves] == ["failed", "done"]
-
-        closed()
-        assert api.post(f"{base}/models/{kept['jobId']}/predict", files={"file": coloured("OK", 90)}).status_code == 200
-        daemon.kill()
-        daemon.wait(timeout=30)
-        api, _ = start()
-        closed()

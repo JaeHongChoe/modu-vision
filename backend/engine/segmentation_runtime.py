@@ -101,20 +101,22 @@ def overlay(mask, classes):
 
 def evaluate(root, recipe, cancelled, validation_only=False):
     from backend.api.v2.image_cache import save_mask
+    from backend.api.v2.model_manifests import prove_inputs
 
+    given = [row for row in recipe["rows"] if row[2] == "val" or row[2] != "train" and not validation_only]
+    prove_inputs(root.name, "segmentation", [(row[0], row[3], row[4]) for row in given])
     runtime = Segmenter(root)
     rows = []
-    for image, maskpath, split, pid, name in recipe["rows"]:
+    for image, maskpath, split, pid, name in given:
         if cancelled.is_set():
             return
-        if split == "train" or validation_only and split != "val":
-            continue
         with Image.open(image) as im, Image.open(maskpath) as mask:
             start = time.monotonic()
             pred, confidence = runtime.run(im)
             elapsed = time.monotonic() - start
             row = compare(np.asarray(mask), pred, recipe["classes"], confidence)
-        project_root = Path(image).parent.parent
+        # The input lies directly in the project's v2 folder, or one level below it when a region is hidden.
+        project_root = next((p for p in Path(image).parents if p.name == "v2"), Path(image).parent.parent)
         key = save_mask(project_root, root.name, overlay(pred, recipe["classes"]))
         rows.append(dict(inferenceSeconds=elapsed, photoId=pid, name=name, split=split, width=pred.shape[1],
                          height=pred.shape[0], maskClasses=recipe["classes"][1:],

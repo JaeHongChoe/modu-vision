@@ -90,7 +90,6 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
           held,
           noDefects: anomalyDefects === 0,
         })}
-        holdReason={evidence?.reason}
         missed={missedFigure(
           anomalyMissed,
           anomalyDefects,

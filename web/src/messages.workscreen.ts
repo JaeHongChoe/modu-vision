@@ -90,7 +90,7 @@ export const shortcuts = {
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '오늘로 돌아가기'],
     ] as readonly KeyRow[],
-  /** 앞선 판정을 보지 않는 두 사람 확인 */
+  /** 첫 확인자의 의견을 표시하지 않는 두 사람 확인 */
   reviewSecondBlind: (overlay: boolean): readonly KeyRow[] =>
     [
       ['P', '합격으로 판정'],
@@ -99,7 +99,6 @@ export const shortcuts = {
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
       ['Esc', '오늘로 돌아가기'],
     ] as readonly KeyRow[],
-  hiddenDecision: '앞선 판정 가림',
   reviewBinary: (overlay: boolean): readonly KeyRow[] =>
     [
       ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],

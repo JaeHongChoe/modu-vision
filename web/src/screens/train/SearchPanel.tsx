@@ -4,7 +4,6 @@ import {
   ApiError,
   isActiveSearch,
   waitingCandidate,
-  useCanAdminister,
   useCancelSearch,
   useCandidateEstimates,
   useSearch,
@@ -36,7 +35,6 @@ import {
   chosenByValidation,
   totalSeconds,
   type SearchChoice,
-  firstSearchChoices,
   nextSearchChoice,
   defaultSize,
   searchSizes,
@@ -47,10 +45,9 @@ import {
 } from '../../domain/training';
 import { formatClock } from '../../domain/format';
 import { candidateTime, roundFraction, searchTime } from '../../domain/progress';
-import { failureReason, failureSentence, serverSentence } from '../../domain/trainingFailure';
+import { failureReason, serverSentence } from '../../domain/trainingFailure';
 import { trainingState } from '../../messages.trainingState';
 import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices';
-import { ScratchCandidatesNote, scratchCause } from './StartChecks';
 import { progress as P } from '../../messages.progress';
 import { server, train as TR, training as M } from '../../messages';
 
@@ -58,7 +55,6 @@ import { server, train as TR, training as M } from '../../messages';
 export function SearchPanel({
   project,
   estimatedSeconds,
-  labels,
   blockedReason,
   ready,
   busy,
@@ -66,8 +62,6 @@ export function SearchPanel({
 }: {
   project: Project;
   estimatedSeconds: number | null | undefined;
-  /** 이름표 수: 처음부터 학습하는 후보의 한계를 적는 문장이 달라진다 */
-  labels: number;
   blockedReason?: string | undefined;
   ready: boolean;
   busy: boolean;
@@ -114,9 +108,6 @@ export function SearchPanel({
             }
             projectId={project.id}
             catalogue={catalogue}
-            preferred={options.data?.default}
-            labels={labels}
-            refusal={options.data?.searchRefusal ?? null}
             estimatedSeconds={estimatedSeconds}
             busy={busy || start.isPending}
             ready={ready}
@@ -174,9 +165,6 @@ function SearchForm({
   previous,
   projectId,
   catalogue,
-  preferred,
-  labels,
-  refusal,
   estimatedSeconds,
   busy,
   ready,
@@ -187,11 +175,6 @@ function SearchForm({
   previous: SearchJob | null;
   projectId: string;
   catalogue: CatalogueModel[];
-  /** 이 프로젝트의 기본 모델 */
-  preferred: string | undefined;
-  labels: number;
-  /** 서버가 후보를 고르지 않는 까닭. 직접 지정한 후보에는 해당하지 않는다. */
-  refusal: string | null;
   estimatedSeconds: number | null | undefined;
   busy: boolean;
   ready: boolean;
@@ -205,12 +188,13 @@ function SearchForm({
   const [maxRuns, setMaxRuns] = useState(2);
   const [restored] = useState(() => previousChoices(previous));
   const [manual, setManual] = useState(restored !== null);
-  const [rows, setRows] = useState<SearchChoice[]>(
-    () => restored ?? firstSearchChoices(catalogue, preferred),
-  );
+  const [rows, setRows] = useState<SearchChoice[]>(() => {
+    if (restored) return restored;
+    const first = nextSearchChoice(catalogue, []);
+    return [first, nextSearchChoice(catalogue, [first])];
+  });
   const key = useRef<{ plan: string; id: string } | null>(null);
   const runs = manual ? rows.length : maxRuns;
-  const refused = manual ? null : refusal;
   const models = rows.map((row) => catalogue.find((m) => m.model === row.model));
   const repeated =
     manual &&
@@ -244,50 +228,38 @@ function SearchForm({
   const unavailable = [...new Set(estimates.filter((q) => q.isError))];
   const warning = unavailable.map((q) => storageWarning(q.error)).find(Boolean);
   const settled = manual && !invalid && estimates.every((q) => q.isSuccess);
-  // 파일 없이 처음부터 학습하는 후보는 단일 학습과 같은 문장으로 시작 전에 알린다.
-  const scratch = estimates.map((q) => q.data?.fromNothing ?? null);
-  // 다른 모델의 파일만 있는 서버에서 고른 모델: 파일로 시작해야 하지만 이 서버에는 그 파일이 없다.
-  const causes = models.map((m, i) => {
-    if (scratch[i]) return scratchCause(scratch[i]);
-    return m?.fromNothing && m.defaults?.pretrained && !m.pretrainedAvailable
-      ? scratchCause({ reason: 'file_missing', model: m.model })
-      : null;
-  });
-  const firstScratch = scratch.find((facts) => facts !== null);
   const total = settled ? totalSeconds(estimates.map((q) => q.data?.estimatedSeconds)) : null;
   return (
     <Card pad className="stack search-form">
-      {!refused && (
-        <div className="budget" role="status">
-          <b>{M.budgetTitle}</b>
-          <p>{M.budget(runs)}</p>
-          {!invalid &&
-            (unavailable.length ? (
-              <div role="alert" className="row">
-                <span className="small warn-text">{warning ?? M.budgetFailed}</span>
-                <Button
-                  size="sm"
-                  disabled={unavailable.some((q) => q.isFetching)}
-                  onClick={() => unavailable.forEach((q) => void q.refetch())}
-                >
-                  {M.budgetRetry}
-                </Button>
-              </div>
-            ) : (
-              <p className="small muted">
-                {manual
-                  ? !settled
-                    ? M.budgetEstimating
-                    : total !== null
-                      ? M.budgetTotal(total)
-                      : M.budgetPartial
-                  : estimatedSeconds
-                    ? M.budgetPer(estimatedSeconds, runs)
-                    : M.budgetUnknown}
-              </p>
-            ))}
-        </div>
-      )}
+      <div className="budget" role="status">
+        <b>{M.budgetTitle}</b>
+        <p>{M.budget(runs)}</p>
+        {!invalid &&
+          (unavailable.length ? (
+            <div role="alert" className="row">
+              <span className="small warn-text">{warning ?? M.budgetFailed}</span>
+              <Button
+                size="sm"
+                disabled={unavailable.some((q) => q.isFetching)}
+                onClick={() => unavailable.forEach((q) => void q.refetch())}
+              >
+                {M.budgetRetry}
+              </Button>
+            </div>
+          ) : (
+            <p className="small muted">
+              {manual
+                ? !settled
+                  ? M.budgetEstimating
+                  : total !== null
+                    ? M.budgetTotal(total)
+                    : M.budgetPartial
+                : estimatedSeconds
+                  ? M.budgetPer(estimatedSeconds, runs)
+                  : M.budgetUnknown}
+            </p>
+          ))}
+      </div>
       {previous && (
         <p className={restored ? 'small muted' : 'small warn-text'}>
           {restored ? M.recoverChoices : M.chooseAgain}
@@ -302,11 +274,7 @@ function SearchForm({
         ]}
         onChange={(v) => setManual(v === 'manual')}
       />
-      {refused ? (
-        <div role="status">
-          <WarningBox tone="warn" title={M.searchRefused} body={refused} />
-        </div>
-      ) : !manual ? (
+      {!manual ? (
         <>
           <div className="field">
             <label htmlFor="search-runs">{M.maxRuns}</label>
@@ -390,7 +358,6 @@ function SearchForm({
                   {issues[i]}
                 </p>
               )}
-              {causes[i] && <p className="small warn-text">{causes[i]}</p>}
             </div>
           ))}
           <div className="row">
@@ -403,7 +370,6 @@ function SearchForm({
             </Button>
             <span className="small muted">{M.candidateRule}</span>
           </div>
-          {firstScratch && <ScratchCandidatesNote facts={firstScratch} labels={labels} />}
           {repeated && (
             <p role="status" className="small warn-text">
               {M.candidateRepeat}
@@ -414,14 +380,7 @@ function SearchForm({
       <div className="row">
         <Button
           variant="primary"
-          disabled={
-            busy ||
-            !ready ||
-            invalid ||
-            Boolean(refused) ||
-            Boolean(warning) ||
-            catalogue.length === 0
-          }
+          disabled={busy || !ready || invalid || Boolean(warning) || catalogue.length === 0}
           aria-busy={starting}
           onClick={() => {
             const plan = JSON.stringify(input);
@@ -478,7 +437,6 @@ export function SearchProgress({
     job.candidates.flatMap((c) => (c.validation ? [c.validation] : [])),
   );
   const { completed, ratio } = searchProgress(job);
-  const admin = useCanAdminister();
   const soleResult = onlySelectedCandidate(job);
   const classification = task === 'kinds' || task === 'goodbad';
   const selectedNote =
@@ -518,7 +476,7 @@ export function SearchProgress({
       )}
       <p className="small">
         {active
-          ? M.searchRuns(job.runs, job.candidates.length)
+          ? M.searchRuns(job.runs, job.maxRuns)
           : M.searchCompleted(completed, job.candidates.length)}
       </p>
       {/* 전체 지난 시간·남은 시간: 서버가 끝난 후보의 실제 시간과 지금 후보의 진행으로 잰다 */}
@@ -536,7 +494,7 @@ export function SearchProgress({
           <WarningBox
             tone="warn"
             title={M.candidateFailedReason}
-            body={failureSentence(job.failure ?? { code: 'unknown', detail: job.error }, admin)}
+            body={failureReason(job.failure ?? { code: 'unknown', detail: job.error })}
           />
           <FailureDetail detail={job.failure?.detail ?? job.error} />
         </div>
@@ -570,7 +528,7 @@ export function SearchProgress({
       {job.state === 'done' && (
         <p className="small muted">
           {job.automatic && !job.usedForSelection ? (
-            M.singleBaseline[job.singleReason ?? 'other']
+            M.singleBaseline
           ) : soleResult ? (
             M.noComparison
           ) : (

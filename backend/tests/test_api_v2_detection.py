@@ -3,7 +3,7 @@ import io
 from PIL import Image
 
 from backend.tests.test_api_v2 import create, server, wait
-from backend.tests.test_getitune_journey import daemon, unlearned_is_kept
+from backend.tests.test_getitune_journey import daemon
 
 
 def test_detection_edits(server):
@@ -43,7 +43,7 @@ def test_detection_edits(server):
     api.delete(path + "/labels/mark").raise_for_status()
 
 
-def test_cpu_journey(unlearned_is_kept, daemon, tmp_path):
+def test_cpu_journey(daemon, tmp_path):
     import os
     from pathlib import Path
     import pytest

@@ -5,6 +5,7 @@ import {
   designationWarning,
   differentNormalRole,
 } from './designation';
+import { operation as M } from '../messages.operation';
 
 describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
   const facts = (defects: number, missed: number, overcalls: number | null = 0) => ({
@@ -76,4 +77,10 @@ describe('운영 모델 지정 경고 (서버와 같은 규칙)', () => {
     expect(designationWarning(facts(4, 0, 3))).toBeNull();
     expect(designationWarning(facts(4, 0, null))).toBeNull();
   });
+});
+
+it('바뀌기 전 파일의 평가라는 말은 서버가 그렇다고 한 때만 한다', () => {
+  const earlier = '표시한 평가는 바뀌기 전 파일의 결과입니다.';
+  expect(M.dialog.filesChanged(true)).toContain(earlier);
+  expect(M.dialog.filesChanged(false)).not.toContain('바뀌기 전');
 });

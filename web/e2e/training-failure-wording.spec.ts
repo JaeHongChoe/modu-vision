@@ -1,8 +1,4 @@
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { rounds } from '../src/messages.rounds';
-import { trainingState } from '../src/messages.trainingState';
 
 // 학습 실패의 까닭과 자동 학습의 단계 표시 (판매 가능성 독립 판정 5절 2·3행). 가짜 어댑터 위에서 돈다.
 // 작업자의 원문(예외 이름, 내부 파일 이름, 다른 어미)은 고객에게 까닭으로 보이지 않고 관리자용 접힘 안에만 있다.
@@ -55,60 +51,6 @@ test('엔진이 오류로 끝난 학습: 까닭과 할 일은 제품 문장, 원
   await expect(block).toContainText('학습이 예상하지 못한 오류로 끝났습니다.');
   expect(await visibleText(page, '#main')).not.toMatch(RAW);
 });
-
-/** MV_CAPTURE_DIR을 주면 두 크기의 화면을 그 폴더(저장소 밖)에 남긴다. */
-async function look(page: Page, name: string) {
-  for (const size of [
-    { width: 1366, height: 768 },
-    { width: 1920, height: 1080 },
-  ]) {
-    await page.setViewportSize(size);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      size.width,
-    );
-    if (!process.env.MV_CAPTURE_DIR) continue;
-    mkdirSync(process.env.MV_CAPTURE_DIR, { recursive: true });
-    await page.screenshot({
-      path: join(process.env.MV_CAPTURE_DIR, `${name}-${size.width}.png`),
-      animations: 'disabled',
-    });
-  }
-}
-
-for (const role of ['admin', 'team'] as const) {
-  test(`배운 것이 없는 학습: ${role}에게 파일 설치를 누가 하는지 바르게 말한다`, async ({
-    page,
-  }) => {
-    const reader = role === 'admin' ? 'admin' : 'member';
-    const { fromNothing } = rounds.failure;
-    const says = fromNothing[reader];
-    const wrong = fromNothing[reader === 'admin' ? 'member' : 'admin'];
-    // 시작 전 안내와 같은 말이다 (S484).
-    expect(says).toContain(rounds.scratch.ask.file_missing[reader]);
-
-    await page.goto(`/p/recent-screw/train?fake=fast,train-fail-nothing&role=${role}`);
-    await page.getByRole('button', { name: '다시 학습', exact: true }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/실패/, { timeout: 30_000 });
-    const main = page.locator('#main');
-    await expect(main.locator('.training-note').first()).toContainText(says);
-    await expect(main).not.toContainText(wrong);
-    await look(page, `failed-${role}-train`);
-
-    const row = page.locator('.training-history tbody tr').first();
-    await row.getByRole('button', { name: trainingState.history.showNext }).click();
-    const advice = page.getByRole('region', { name: /의 원인과 할 일$/ });
-    await expect(advice).toContainText(says);
-    await expect(advice).not.toContainText(wrong);
-    await advice.scrollIntoViewIfNeeded();
-    await look(page, `failed-${role}-history`);
-
-    await page.getByRole('link', { name: '모두비전 오늘로' }).click();
-    const block = page.locator('#main section[aria-labelledby="home-training"]');
-    await expect(block).toContainText(says);
-    await expect(block).not.toContainText(wrong);
-    await look(page, `failed-${role}-home`);
-  });
-}
 
 test('자동 학습의 단계 표시는 두 번째 후보로 넘어가도 되돌아가지 않는다', async ({ page }) => {
   await page.goto('/p/recent-screw/train?fake=');

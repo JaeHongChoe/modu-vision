@@ -22,6 +22,7 @@ import {
   useProject,
   useDataset,
   useResults,
+  useResultsChecking,
   useInspections,
   useInspectionRecord,
   useInspectionPhotoView,
@@ -66,6 +67,7 @@ import {
 import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult, operatePath } from '../operation/paths';
 import { matchesResultModel, useResultModel } from '../result/useResultModel';
+import { ModelNotices } from '../result/ModelNotices';
 import { ResultModelLine, ResultRegion } from '../result/ResultModelLine';
 import { modelInputBlocked } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from '../result/DeletedModel';
@@ -310,6 +312,7 @@ function ResultView({ project }: { project: Project }) {
   const qc = useQueryClient();
   const { models, usedId } = useResultModel(project);
   const q = useResults(project.id, !!usedId);
+  const checking = useResultsChecking(project.id);
   const showRegion = project.task !== 'reading' && project.task !== 'enhancement' && !!usedId;
   const forecast = useRoutingForecast(project.id, showRegion ? usedId : null);
   // ‘오늘’에서 근거 보기를 연 검사자에게도 현재 모델의 근거를 보여 준다.
@@ -323,7 +326,8 @@ function ResultView({ project }: { project: Project }) {
   const deleted = lastDeletedModel(project);
   if (deleted && !usedId) return <DeletedResult project={project} modelId={deleted} />;
   if (usedId && !error && !matchesResultModel(project, models.data, q.data?.selection)) {
-    if (models.isFetching || q.isFetching) return <LoadingBlock />;
+    if (models.isFetching || q.isFetching)
+      return <LoadingBlock text={checking ? result.checking : common.loading} />;
     return (
       <section className="screen">
         <ErrorBlock
@@ -368,10 +372,11 @@ function ResultView({ project }: { project: Project }) {
           />
         ) : opening || models.isLoading || (usedId && !q.data) ? (
           <p className="muted small" role="status">
-            {common.loading}
+            {checking ? result.checking : common.loading}
           </p>
         ) : usedId && q.data ? (
           <>
+            <ModelNotices project={project} results={q.data} />
             <ResultModelLine project={project} />
             {showEvidence && evidence && (
               <PassEvidencePanel project={project} evidence={evidence} />
@@ -704,7 +709,7 @@ function ClaimedReview({
   const item = (location.state as { assignment?: QueueItem } | null)?.assignment;
   if (
     isInspectionCheck(item) &&
-    // 앞선 판정을 보지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
+    // 첫 확인자의 의견을 표시하지 않는 확인은 판정 없이 온다. 그때는 확정 차례만 맞춰 본다.
     ((item.blind !== true && (!item.decision || item.decision !== claimed.decision)) ||
       !item.id.endsWith('/' + claimed.decisionRevision))
   )
@@ -729,7 +734,7 @@ function ClaimedReview({
           startId={claimed.id}
           rank={rank}
           check={<SecondInspectionCheck projectId={project.id} item={item} />}
-          hideDecision={item.blind === true}
+          ownDecision={item.blind === true}
           returnToToday
           onClose={() => navigate('/')}
         />

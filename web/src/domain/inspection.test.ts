@@ -17,6 +17,7 @@ import {
   reviewRunStatus,
   reviewListLabel,
   reviewReason,
+  secondCheckText,
   runReviewLead,
   decisionStatus,
   previousDecisionLine,
@@ -204,18 +205,6 @@ describe('검사 목록의 판정 출처', () => {
     expect(reviewReason(row(1, { reason: 'stored_evaluation_required' }))).toContain('저장 평가');
     expect(reviewReason(row(1, { reason: 'automatic_pass_override_revoked' }))).toContain('예외');
     expect(reviewReason(row(1, { reason: 'model_not_designated' }))).toContain('운영 모델');
-  });
-  it('합격 기준을 정하지 못하는 모델의 합격 후보에는 근거가 갖추어질 때까지라고 하지 않는다 (S478)', () => {
-    const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
-    expect(reviewReason(held)).toContain('갖추어질 때까지');
-    for (const [passHoldReason, says] of [
-      ['more_than_two_labels', '이름표가 3개 이상'],
-      ['trained_from_nothing', '사전 학습 파일 없이'],
-      ['model_without_pass_cutoff', '합격 기준을 정하지 않는'],
-    ] as const) {
-      expect(reviewReason({ ...held, passHoldReason })).toContain(says);
-      expect(reviewReason({ ...held, passHoldReason })).not.toContain('갖추어질 때까지');
-    }
   });
   it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
     for (const reason of ['reject_sample', 'audit_sample']) {
@@ -1181,4 +1170,16 @@ it('사용 중지 모델의 사진은 처리 불가와 이전 판정 변경을 �
   expect(sortForReview(rows, (r) => suspicion(r, 'goodbad', 'OK')).map((r) => r.id)).toEqual([
     1, 3, 2,
   ]);
+});
+
+it('두 번째 의견은 어떤 조건에서 낸 것인지 함께 적는다', () => {
+  expect(secondCheckText('agreed')).toBe('두 사람 확인 동의');
+  expect(secondCheckText('agreed', 'hidden')).toContain('첫 확인자의 이름과 의견을 표시하지 않음');
+  expect(secondCheckText('disagreed', 'readable')).toContain(
+    '첫 확인자의 이름과 의견을 표시했거나 확인할 수 없음',
+  );
+  // 모르는 것은 어느 쪽으로도 적지 않는다.
+  const unknown = secondCheckText('agreed', 'unknown');
+  expect(unknown).toContain('기록 없음');
+  expect(unknown).not.toMatch(/표시하지 않음|표시했거나/);
 });

@@ -14,7 +14,6 @@ Records are kept with the model (``<models>/<model>/timing.json``) and are made
 """
 from __future__ import annotations
 
-import contextvars
 import io
 import json
 import logging
@@ -34,7 +33,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import store
+from . import evaluation_jobs, store
 from .errors import ApiV2Error
 
 LOG = logging.getLogger(__name__)
@@ -339,12 +338,12 @@ def after_training(request: Request, project: dict, job_id: str, entry: dict, st
     if (state != "done" or project.get("task") not in TASKS or entry.get("kind") != "training" or entry.get("validationOnly")
             or entry.get("searchId") or entry.get("enhancementFit") or entry.get("ocr")):
         return
-    context = contextvars.copy_context()
+    context = evaluation_jobs.behind_the_page()
 
     def work():
         try:
             if read(project, job_id) is None:
-                measure(request, project, job_id, actor=None)
+                evaluation_jobs.after_its_job(lambda: measure(request, project, job_id, actor=None))
         except ApiV2Error as exc:
             LOG.info("Automatic timing of %s skipped: %s", job_id, exc.message)
         except Exception:

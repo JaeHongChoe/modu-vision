@@ -18,6 +18,7 @@ from PIL import Image
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2 import verdict
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_field_evidence import config, confirm
 
@@ -244,46 +245,6 @@ CLASSIFIED = {  # shade: (truth, (prediction, confidence))
     60: ("good", ("defect", .91)),     # over-rejection
     70: ("good", ("good", .9996)),     # passes the training cutoff, not a stricter project cutoff
 }
-
-
-@pytest.mark.parametrize(("extra", "engine", "reason", "remedy"), [
-    ("dent", "frozen_classifier", "more_than_two_labels", None),
-    (None, "getitune", "trained_from_nothing", "fast_classifier"),
-])
-def test_a_held_pass_of_a_model_without_a_cutoff_is_not_promised_a_pass(
-        server, monkeypatch, tmp_path, extra, engine, reason, remedy):  # noqa: F811
-    """The photo, its record, the table, the report and the forecast give the one answer (S478)."""
-    from backend.api.v2 import decision_reasons, inspection
-    import backend.engine.getitune_runtime as runtime_module
-    app, api, pid, project = _held_project(server, monkeypatch, "classification")
-    for name in ("good", "defect", *([extra] if extra else [])):
-        api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
-    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "good"}).status_code == 200
-    root = tmp_path / "model"
-    root.mkdir()
-    fake = FakeClassifier(root, {10: ("good", 1.), 20: ("good", .9999), 40: ("defect", .55)}, cutoff=None)
-    fake.metadata.update(engine=engine, pretrained=False, classes=["defect", "good", *([extra] if extra else [])])
-    monkeypatch.setattr(runtime_module, "classifier", lambda *args, **kwargs: fake)
-    monkeypatch.setattr(inspection, "classifier", lambda *args, **kwargs: fake)
-    rows = _inspect(api, pid, [(f"{shade}.png", _image(shade)) for shade in (10, 20, 40)])
-    sentence = decision_reasons.NEVER_OPENS[reason]
-    held, unsure = rows["10.png"], rows["40.png"]
-    # The recorded code stays: the rules about held passes read it.
-    assert held["reason"] == held["reasonCode"] == "pass_candidate_held"
-    assert held["passHoldReason"] == reason and held["reasonMessage"] == sentence
-    # Without a cutoff the threshold is 100%, so any other confidence is "low". What holds the photo is the model.
-    assert rows["20.png"]["reason"] == "low_confidence" and rows["20.png"]["passHoldReason"] == reason
-    assert rows["20.png"]["reasonMessage"] == sentence
-    # A photo the model called a defect without being sure is the ordinary case.
-    assert unsure["reason"] == "low_confidence" and unsure["passHoldReason"] is None
-    assert unsure["reasonMessage"] == decision_reasons.MESSAGES["low_confidence"]
-    base = f"/api/v2/projects/{pid}"
-    run = base + "/inspections/" + api.get(base + "/inspections").json()["items"][0]["id"]
-    policy = api.get(run).json()["policy"]
-    assert (policy["noCutoffReason"], policy["cutoffRemedy"]) == (reason, remedy)
-    assert sentence in api.get(run + "/results.csv").content.decode("utf-8-sig")
-    record, = [r for r in api.get(base + "/decisions").json()["items"] if r["reasons"] == ["pass_candidate_held"]]
-    assert record["reasonDetails"] == [dict(code="pass_candidate_held", message=sentence)]
 
 
 @pytest.mark.parametrize("stricter", [None, .9998])
@@ -588,12 +549,16 @@ def test_delete_preserves_pending_field_reviews_until_last_agreement(server, mon
     assert row["verdict"] == "REVIEW"
     retained()
     waiting(True)
+    second_person = inspection.actor
     monkeypatch.setattr(inspection, "actor", lambda request: "first")
+    look(api, run, 1)
     api.post(run + "/photos/1/decision", json={"decision": candidate, "revision": 0,
                                                "policyRevision": policy}).raise_for_status()
     retained()
     waiting(False)
     item, = api.get(base + "/review?summary=true&kind=second&source=inspection").json()["items"]
+    monkeypatch.setattr(inspection, "actor", second_person)
+    look(api, run, 1)
     for action in ("claim", "agree"):
         api.post(base + "/review/actions", json={"item": item["id"], "action": action}).raise_for_status()
     assert api.delete(run).json()["deletedAt"] and not root.exists()
@@ -877,8 +842,10 @@ def test_project_normal_role_never_falls_back_to_a_previous_model_class(server, 
     assert inspection.crossed_normal_role(state, before)
     assert not verdict.project_normal_classes(["good", "defect"], state, {"good": "normal"})
     assert routes._validation_policy(fake, state) is None
-    assert inspection.freeze_policy(project, model_id)["mode"] == "sorting"
-    assert api.get(base).json()["classificationMode"] == "sorting"
+    # R367: the model has no good class now. It is no sorter: each photo goes to a person.
+    asked = inspection.freeze_policy(project, model_id)
+    assert asked["mode"] == "inspection" and asked["policy"]["automaticPassSuspended"] and not asked["policy"]["normalLabel"]
+    assert api.get(base).json()["classificationMode"] == "inspection"
     rejected = api.put(base + "/pass-criterion", json=approval)
     assert rejected.status_code == 409 and rejected.json()["code"] == "exception_miss_bound_exceeded"
     # A real role switch must not be accepted as a renaming of the original good label.

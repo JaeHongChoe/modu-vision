@@ -12,15 +12,17 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from backend.engine import model_files
+from backend.engine import model_files, training_files
 from backend.engine.checkpoint_paths import trusted_job_dir
 
 from backend.engine.getitune_portable import detect, iou, rect, MAX_BOXES
 
 
+OWN_EVALUATION = "detection_evaluation.json"   # at the threshold of the model itself
+
+
 class Detector:
     files = None  # model_files.ModelFiles once bound
-    cancelled = None  # the event of a training that may stop while its model is evaluated
 
     def __init__(self, project, model_id):
         models = Path(project["models_dir"]).resolve()
@@ -89,12 +91,16 @@ class Detector:
     def saved_evaluation(self, override=None, *, finish=False):
         """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
         written once, before the model is designated, and never again while the model is the operating one. For
-        another threshold setting the counts that decide are kept in the project record (``model_binding``)."""
-        from backend.api.v2 import model_binding, store
+        another threshold setting the counts that decide are kept in the project record (``model_binding``).
+
+        An operating model that lost this file is not the one that was designated, and every page says so. One
+        whose identity was recorded without it keeps the evaluation outside its folder (``evaluation_jobs.keep``)."""
+        from backend.api.v2 import evaluation_jobs, model_binding, store
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
         own = cutoff == detection_threshold(self.meta)
-        path = self.root / ("detection_evaluation.json" if own else "detection_evaluation_override.json")
+        stored = self.root / OWN_EVALUATION
+        path = stored if own else self.root / "detection_evaluation_override.json"
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
 
@@ -110,19 +116,47 @@ class Detector:
                     countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept
-        if path.is_file():
-            if saved := valid(path.read_text(encoding="utf-8")):
+        if not finish and not stored.is_file() and evaluation_jobs.for_a_page():
+            model_binding.require_evidence(self.project, self.root.name, OWN_EVALUATION, False)
+
+        def beside():
+            """Whether the evaluation must not become a file of the model."""
+            return own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+
+        def have():
+            if path.is_file() and (saved := valid(path.read_text(encoding="utf-8"))):
                 return saved
-        result = self.evaluate(cutoff)
-        if own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name):
-            return result
+            return evaluation_jobs.kept(self.project, self.root.name, cutoff) if beside() else None
+
+        def make():
+            detector, noted = self, None
+            if beside():
+                noted = evaluation_jobs.basis(self.project, self.root.name)
+                detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
+            result = detector.evaluate(cutoff)
+            if beside():
+                evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
+                return result
+            return self._write(path, result, valid if own else None)
+
+        def job():
+            """The results of a project with a threshold of its own read two evaluations. One job makes both."""
+            for each in cutoffs:
+                self.saved_evaluation(each)
+
+        setting = store.metadata(self.project)[0].get("review_threshold")
+        cutoffs = sorted({cutoff, detection_threshold(self.meta), detection_threshold(self.meta, setting)})
+        return evaluation_jobs.evaluated(self.project, self.root.name, tuple(cutoffs), have, make, job=job)
+
+    def _write(self, path, result, valid):
+        """``valid``: another reader may have finished the same evaluation first, and that one is kept."""
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(result, stream, ensure_ascii=False)
-            if own:
+            if valid:
                 try:
-                    os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
+                    os.link(temporary, path)
                     return result
                 except FileExistsError:
                     if saved := valid(path.read_text(encoding="utf-8")):
@@ -144,8 +178,11 @@ class Detector:
         classes = self.meta["classes"]
         counts = {c: dict(found=0, missed=0, false=0) for c in classes}
         mistakes = []
-        recipe = json.loads((self.root / "getitune-input.json").read_text(encoding="utf-8"))
+        recipe = training_files.recipe(self.project["project_dir"], json.loads(
+            (self.root / "getitune-input.json").read_text(encoding="utf-8")), ("val",))
         rows = recipe["rows"]
+        from backend.api.v2.model_manifests import prove
+        prove(self.project, self.root.name, [(row[0], row[3], row[4]) for row in rows], recipe.get("snapshotDigests"))
         oriented_rows = []
         total = 0
         limited = 0
@@ -156,8 +193,6 @@ class Detector:
         for name, truth, split, pid, display in rows:
             if split != "val":
                 continue
-            if self.cancelled is not None and self.cancelled.is_set():
-                raise InterruptedError("The training was cancelled during its evaluation.")
             path = Path(name).resolve()
             if not path.is_relative_to(
                 (Path(self.project["project_dir"]) / "v2").resolve()

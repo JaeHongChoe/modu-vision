@@ -12,6 +12,7 @@ import type {
   InspectionSource,
   InspectionState,
   InspectionVerdict,
+  UnjudgedPhotos,
   WatchSettings,
 } from '../inspection';
 import { canDecide, canOverride, isCarried, isPending } from '../../domain/inspection';
@@ -994,6 +995,18 @@ export class FakeInspections {
       this.withdraw(run, rowId, null);
     }
     return this.view(run, row);
+  }
+
+  /** 접수했으나 판정하지 않은 사진 (서버처럼 100장씩) */
+  unjudged(projectId: string, runId: string, after: number): UnjudgedPhotos {
+    const run = this.get(projectId, runId);
+    const left = run.names.map((name, index) => ({ id: index + 1, name })).slice(run.processed);
+    const items = left.filter((photo) => photo.id > after);
+    return {
+      items: items.slice(0, 100),
+      nextCursor: items.length > 100 ? items[99]!.id : null,
+      total: after ? null : left.length,
+    };
   }
 
   csv(projectId: string, runId: string): string {

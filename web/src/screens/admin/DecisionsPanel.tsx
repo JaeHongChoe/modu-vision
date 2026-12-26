@@ -9,6 +9,7 @@ import { records as T } from '../../messages.sfAdmin';
 import {
   ApiError,
   useDecisions,
+  decisionFileName,
   useExportDecisions,
   type Decision,
   type DecisionExportFormat,
@@ -19,7 +20,7 @@ import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
-import { saveBlob } from '../../domain/download';
+import { DownloadRefusal } from '../../components/FileDownload';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { secondCheckText } from '../../domain/inspection';
 import { operationBound, operationStamp } from '../../domain/operationTime';
@@ -29,6 +30,7 @@ import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { LinePhotoView } from './LinePhotoView';
 import { VERDICTS, searchFrom, withConditions, type VerdictChoice } from './recordsAddress';
 
 const PAGE = 50;
@@ -199,11 +201,11 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
           limit,
         },
         format,
+        part,
       },
       {
-        onSuccess: ({ blob, filename, nextCursor, count }) => {
-          const name = part === 1 ? filename : filename.replace(/(\.[^.]+)$/, `-${part}$1`);
-          saveBlob(blob, name);
+        onSuccess: ({ filename, nextCursor, count }) => {
+          const name = decisionFileName(filename, part);
           toast(T.exportToast(name, count));
           setSaved({ format, after: nextCursor, part, count, name });
         },
@@ -426,6 +428,7 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
             {L.decisions.jsonl}
           </Button>
         </div>
+        {ready && <DownloadRefusal error={exporter.error} fallback={L.decisions.exportFailed} />}
         <p className="small muted">
           {L.decisions.csvNote} {L.decisions.jsonlNote}
         </p>
@@ -448,11 +451,6 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
               </div>
             )}
           </div>
-        )}
-        {ready && exporter.isError && (
-          <p role="alert">
-            {exporter.error instanceof ApiError ? exporter.error.message : L.decisions.exportFailed}
-          </p>
         )}
       </Card>
     </>
@@ -521,7 +519,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
       </div>
       <p>
         {M.current} · <b>{verdictLabel(d.verdict)}</b>
-        {d.secondCheck && <> · {secondCheckText(d.secondCheck)}</>}
+        {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
       </p>
       <RecordedVerdict row={d} />
       {d.partCheck && (
@@ -601,7 +599,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
         <RecordedVerdict row={d} reason={false} />
         {d.secondCheck && (
           <div>
-            <b>{secondCheckText(d.secondCheck)}</b>
+            <b>{secondCheckText(d.secondCheck, d.secondOpinionBasis)}</b>
           </div>
         )}
         {d.partCheck && (
@@ -637,6 +635,9 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           closeLabel={count ? L.decisions.closeHistory : L.decisions.closeDetails}
         >
           <ChangeHistory d={d} timeZone={timeZone} zoneLabel={zoneLabel} />
+          {d.source === 'api' && (
+            <LinePhotoView projectId={d.project} decisionId={d.decisionId} name={d.name} />
+          )}
         </Drawer>
       </td>
     </tr>

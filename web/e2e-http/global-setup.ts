@@ -12,7 +12,7 @@ import { build, preview, type PreviewServer } from 'vite';
  *
  * 학습은 실제 엔진(GetiTune EfficientNet-B0, CPU)이다. 엔진 환경은 `MV_E2E_ENGINE_PYTHON`(또는 MODU_GETITUNE_PYTHON)이
  * 가리키는 인터프리터이며 읽기만 한다 (설치는 docs/rebuild/engine-getitune.md). 사전학습 가중치는 받지 않는다.
- * 분류를 처음부터 학습하면 강도와 관계없이 100단계를 채울 때까지 이어진다 (backend/api/v2/scratch_recipe.py).
+ * 빠르게=5 epoch(이 시험은 64px 작은 사진으로 약 1분), 꼼꼼하게=25 epoch(중지 시험이 첫 회차에 멈춘다).
  */
 const WEB = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const REPO = resolve(WEB, '..');
@@ -62,24 +62,6 @@ function otelOverlay(py: string, tmp: string): string | undefined {
   if (r.status !== 0) throw new Error(`opentelemetry-sdk 설치 실패:\n${r.stderr}`);
   return target;
 }
-
-/**
- * 파일 없이 처음부터 학습한 검출 모델은 시험이 쓸 수 있는 시간 안에 아무것도 배우지 못하고, 제품은 그런 모델을 남기지 않는다
- * (backend/engine/finished_model.py). 모델이 있어야 시작하는 시험은 학습 뒤의 화면을 보므로 이 서버의 학습 프로세스는
- * 검출 모델만 그 점검에서 뺀다. 분류의 점검은 그대로 돌고, 검출의 점검은 backend/tests/test_finished_model.py가 본다.
- */
-const KEEP_UNLEARNED_DETECTORS = `
-import os
-if os.environ.get("MODU_VISION_LOCAL_WORKER_TOKEN"):
-    try:
-        import backend.engine.finished_model as finished
-    except ImportError:
-        pass  # the separate interpreter of the engine
-    else:
-        check = finished.require_learned
-        finished.require_learned = lambda root, task, *args, **kwargs: (
-            None if task == "detection" else check(root, task, *args, **kwargs))
-`;
 
 let backend: ChildProcess | undefined;
 let web: PreviewServer | undefined;
@@ -186,10 +168,7 @@ print(json.dumps({"Cookie":"__Host-mv-session=" + auth["token"],"X-CSRF-Token":a
     process.env.MV_E2E_FOLDER_PASSWORD = password;
     delete env.VISION_RESOURCE_LEASE_DB;
     delete env.MODU_V2_TRAINING_PROFILE; // smoke 프리셋이 아니라 제품 기본(GetiTune)으로 학습한다
-    const site = join(tmp, 'site');
-    mkdirSync(site);
-    writeFileSync(join(site, 'sitecustomize.py'), KEEP_UNLEARNED_DETECTORS);
-    env.PYTHONPATH = [site, REPO, overlay, process.env.PYTHONPATH].filter(Boolean).join(':');
+    if (overlay) env.PYTHONPATH = [overlay, process.env.PYTHONPATH].filter(Boolean).join(':');
 
     const args = [
       '-m',

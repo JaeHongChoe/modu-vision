@@ -12,7 +12,6 @@ from backend.engine.process_isolation import session_isolation
 from backend.engine.runtime_deadline import _terminate_owned
 
 from backend.engine.dataset_loaders import ClassificationDataset
-from backend.engine.finished_model import require_learned
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
 
 
@@ -67,8 +66,8 @@ def train(spec, callback, cancelled):
         recipe = dict(paths=paths,tileSize=256,overlap=32,merge="max",epochs=1,device=device,
                       pretrained=True,backbone="resnet18.a1_in1k", autoBackbone=not options.get("advanced"))
     elif spec["task"] == "segmentation":
-        from backend.engine.segmentation_geometry import measure
-        samples = json.loads((Path(spec["dataset_path"])/"samples.json").read_text(encoding="utf-8"))
+        from backend.engine.segmentation_geometry import measure, read_samples
+        samples = read_samples(spec["dataset_path"])
         advanced = options.get("advanced") or {}
         if patch:
             geometry = {}
@@ -159,8 +158,6 @@ def train(spec, callback, cancelled):
         for option, key in (("epochs", "epochs"), ("batchSize", "batch"), ("pretrained", "pretrained")):
             if option in advanced:
                 recipe[key] = advanced[option]
-        if options.get("pretrained") and not recipe["pretrained"]:
-            recipe["pretrainedSwitchedOff"] = True
     if spec["task"] == "detection" and options.get("input_size_policy"):
         policy = options["input_size_policy"]
         recipe["inputSizePolicy"] = (
@@ -266,7 +263,6 @@ def train(spec, callback, cancelled):
         if cancelled.is_set():
             return {"status":"aborted"}
         (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
-        require_learned(root, spec["task"], recipe, cancelled)
         return {"status":"completed"}
     if anomaly:
         if selection_only:
@@ -279,8 +275,7 @@ def train(spec, callback, cancelled):
     if spec["task"] == "classification":
         from backend.engine.getitune_runtime import Classifier
         Classifier(root).save_validation_scores(recipe["rows"])
-    require_learned(root, spec["task"], recipe, cancelled)
-    return {"status": "aborted" if cancelled.is_set() else "completed"}
+    return {"status": "completed"}
 
 
 def epoch_record(callback, text, epochs):
@@ -300,8 +295,12 @@ def epoch_record(callback, text, epochs):
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):
+    from backend.api.v2.model_manifests import prove_inputs
     from backend.engine.patchcore_runtime import evaluate
     import numpy as np
+    given = [(str(source/row["file"]), row) for row in rows if row["split"] != "train"]
+    prove_inputs(root.name, "anomaly", [(path, row["photoId"], row["name"]) for path, row in given],
+                 {path: row["sha256"] for path, row in given if row.get("sha256")})
     evidence = []
     for row in rows:
         if cancelled.is_set():

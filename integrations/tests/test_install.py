@@ -166,7 +166,7 @@ def test_manual_commands_run_as_written(tmp_path):
         (cfg / "site.toml").write_text(toml({"mode": "melsec-3e", "host": host, "port": port,
                                              "inference_url": server.url(), "spool": spool}), encoding="utf-8")
         (cfg / "camera.toml").write_text(toml({"spool": spool, "camera": {"kind": "rtsp",
-                                                                         "url": f"rtsp://localhost:{_port()}/cam"}}), encoding="utf-8")
+                                                                         "url": f"rtsp://localhost:{_port()}/cam", "settle_s": .5}}), encoding="utf-8")
         done = run("2) 점검", check=False)
     server.stop()
     rows = dict(line.split("\t")[:2] for line in done.stdout.splitlines())

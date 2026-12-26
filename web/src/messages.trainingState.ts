@@ -5,7 +5,6 @@
  * 까닭마다 현장 담당자가 할 일과 관리자가 할 일을 따로 둔다. 원문은 관리자에게만 접힘 안에 보인다.
  */
 import type { TrainingFailureCode, TrainingRun } from './api/types';
-import { rounds } from './messages.rounds';
 import { pretrainedCause } from './messages.weak';
 import { num } from './domain/num';
 
@@ -16,9 +15,8 @@ const ko = (n: number) => n.toLocaleString('ko-KR');
  * 근거: docs/rebuild/detection-quality-defaults.md의 공개 자료 측정(GPU 기본 학습, 시험 사진 160장). 잘 보이는 불량
  * 한 종류는 불량 사진 50장에서 시험 불량 사진 120장 중 8장이 합격했고 100장부터 3장 이하였다. 여덟 종류 자료는
  * 500장(박스 약 600개)에서도 불량 사진의 17%가 합격했다. 그보다 앞선 감사(공개 기판 자료 8종류 200장, 종류당
- * 약 25장)에서는 사전 학습 파일이 있어도 시험 불량의 41%만 찾았다. 여덟 종류의 실제 기판에서는 800장으로도 120장 중
- * 12·23·13장이 합격했다(docs/rebuild/small-project-without-pretrained-2026-12-24.md 16절). 설명서
- * (docs/manual/labelling-guide.md)와 같은 시작점을 쓴다. 이만큼이면 된다는 권장이 아니다.
+ * 약 25장)에서는 사전 학습 파일이 있어도 시험 불량의 41%만 찾았다. 설명서(docs/manual/labelling-guide.md)와 같은
+ * 시작점을 쓴다. 보증 값이 아니다.
  */
 export const LOCATION_PHOTOS_PER_KIND = 100;
 
@@ -99,11 +97,6 @@ export const trainingState = {
       admin:
         '학습용 불량 사진의 영역을 칠하고 확인하거나 고급 학습에서 실제 불량을 붙여넣을 확률을 0으로 바꾸십시오.',
     },
-    nothing_learned: {
-      reason: rounds.failure.reason,
-      member: rounds.failure.next,
-      admin: rounds.failure.next,
-    },
     unknown: {
       reason: '학습이 예상하지 못한 오류로 끝났습니다.',
       member: '다시 학습하십시오. 같은 일이 반복되면 관리자에게 알리십시오.',
@@ -145,9 +138,6 @@ export const trainingState = {
     failed: '학습 기록을 불러오지 못했습니다.',
     showFailures: '실패한 후보 보기',
     hideFailures: '실패한 후보 접기',
-    showNext: '할 일 보기',
-    hideNext: '할 일 접기',
-    nextOf: (number: string) => `학습 번호 ${number}의 원인과 할 일`,
     failedCandidates: '실패한 후보',
     loadingCandidates: '후보별 학습 기록을 불러오고 있습니다.',
     missingCandidates: '실패한 후보의 기록이 일부 남아 있지 않습니다.',
@@ -216,17 +206,12 @@ export const trainingState = {
   location: {
     title: '불량 위치 검출을 쓰기 전에 확인하십시오',
     /** 유형 카드의 한 줄 */
-    card: `불량 종류마다 사진 ${num(LOCATION_PHOTOS_PER_KIND)}장이 시작점`,
+    card: `불량 종류마다 사진 ${num(LOCATION_PHOTOS_PER_KIND)}장 이상 권장`,
     operating: '운영 검사에는 승인된 사전 학습 파일이 필요합니다.',
-    short: `운영 검사에는 승인된 사전 학습 파일이 필요합니다. 불량 종류마다 사진 ${num(LOCATION_PHOTOS_PER_KIND)}장은 시작점이며 그보다 많아도 모자랄 수 있습니다. 불량 위치를 충분히 찾지 못하면 시험·운영 검사를 시작할 수 없습니다.`,
+    short: `운영 검사에는 승인된 사전 학습 파일이 필요합니다. 불량 종류마다 사진 ${num(LOCATION_PHOTOS_PER_KIND)}장 이상을 권장합니다. 불량 위치를 충분히 찾지 못하면 시험·운영 검사를 시작할 수 없습니다.`,
     pretrained:
       '운영 검사에 쓰려면 승인된 사전 학습 파일로 학습해야 합니다. 파일 없이 학습한 모델은 운영 모델로 지정할 수 없습니다.',
-    photos: `시작점으로 불량 종류마다 그 불량이 찍힌 사진을 ${num(LOCATION_PHOTOS_PER_KIND)}장 이상 준비하십시오. 잘 보이는 불량 한 종류를 공개 자료로 시험했을 때, 불량 사진 100장으로 학습한 모델은 시험 불량 사진 120장 중 3장을 합격으로 보았습니다.`,
-    boards:
-      '불량이 여러 종류인 실제 기판 사진으로 시험했을 때, 불량 사진 800장으로 학습한 모델도 시험 불량 사진 120장 중 12~23장을 합격으로 보았습니다. 사진을 늘려도 모자랄 수 있으므로 이런 모델이 합격으로 본 사진은 모두 사람이 확인해야 합니다.',
-    /** 같은 문서의 19절: 시드 세 개에서 4·6·3장, 첫 시드를 다시 학습해 6장. 기준(2장)을 만족한 학습은 없다 */
-    oneLabel:
-      '불량의 종류를 구분할 필요가 없으면 이름표를 하나만 만들어 모든 불량의 박스를 그 이름표로 그리십시오. 같은 사진 800장을 이름표 하나로 학습했을 때는 시험 불량 사진 120장 중 3~6장을 합격으로 보았습니다. 이름표가 하나여도 모자랄 수 있으므로 모델이 합격으로 본 사진은 모두 사람이 확인해야 합니다. 이 시험들은 현장 성능을 보장하지 않습니다.',
+    photos: `시작점으로 불량 종류마다 그 불량이 찍힌 사진을 ${num(LOCATION_PHOTOS_PER_KIND)}장 이상 준비하십시오. 잘 보이는 불량 한 종류를 공개 자료로 시험했을 때, 불량 사진 100장으로 학습한 모델은 시험 불량 사진 120장 중 3장을 합격으로 보았습니다. 현장 성능을 보장하는 수치는 아닙니다. 종류가 여럿이거나 불량이 작으면 더 많은 사진이 필요합니다.`,
     guard:
       '불량 위치를 충분히 찾지 못하면 운영 사용을 막고 시험 폴더 검사도 시작할 수 없습니다. 자동 합격만 보류된 경우에는 합격 후보를 재검으로 보내 사람이 확인합니다.',
     count: (label: string, count: number) => `${label} ${ko(count)}장`,
@@ -242,9 +227,8 @@ export const trainingState = {
     hash_mismatch: `${pretrainedCause.hash_mismatch} 처음부터 학습합니다.`,
     disabled: `${pretrainedCause.disabled} 처음부터 학습합니다.`,
     server_disabled: `${pretrainedCause.server_disabled} 처음부터 학습합니다.`,
-    /** 검출에서만 잰 사실이다. 영역 분할은 재지 않았다 */
-    detection:
-      '파일 없이 학습한 모델은 불량을 거의 찾지 못할 수 있으며, 그 결과로 검출 성능을 판단할 수 없습니다. 실제 기판의 불량 사진 160장으로 학습한 모델은 시험 불량 사진 120장 중 42~71장을 합격으로 보았습니다.',
+    effect:
+      '이 상태로 학습한 모델은 불량 위치를 거의 찾지 못하며, 품질 확인에서 운영 사용이 막힐 수 있습니다.',
     admin:
       'GPU 화면에서 사전 학습 파일 상태를 확인하고, 배포 안내서의 ‘검출·분할 사전학습 가중치’ 절에 따라 파일을 설치하십시오.',
     member: '관리자에게 사전 학습 파일 설치를 요청하십시오.',

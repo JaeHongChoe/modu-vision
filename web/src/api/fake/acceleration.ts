@@ -18,6 +18,7 @@ import { ApiError } from '../types';
  *   none     가속 실행을 하나도 쓸 수 없다.
  *   stateful 앞서 판정한 사진에 따라 결과가 달라져 사진마다 모델을 새로 준비한다.
  *   unshown  앞 사진의 영향을 받지 않는다고 구조로 확인할 수 없어 사진마다 모델을 새로 준비한다.
+ *   not-compared 가속 실행 프로그램이 없어 한 장도 비교하지 못한 확인 기록이 있다.
  *   slow     기준은 충족하지만 한 장 처리 시간은 늘어난다.
  */
 export interface FakeAccelerationOptions {
@@ -182,6 +183,21 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
           });
         }
       }
+      if (scene.has('not-compared'))
+        s.checks.push({
+          ...passedReport('acc_seed02', modelId, 'openvino', total),
+          state: 'refused',
+          reasons: ['not_installed'],
+          current: false,
+          done: 0,
+          counts: { compared: 0 },
+          examples: [],
+          maxPassShift: null,
+          maxAbsShift: null,
+          reference: {},
+          accelerated: {},
+          speedup: null,
+        });
       states.set(id, s);
     }
     return s;

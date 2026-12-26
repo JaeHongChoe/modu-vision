@@ -6,9 +6,8 @@ from pydantic import ValidationError
 
 from backend.api.v2 import training_options as opts
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
-from backend.tests.test_getitune_journey import live_daemon, unlearned_is_kept
+from backend.tests.test_getitune_journey import live_daemon
 
 
 @pytest.mark.parametrize(
@@ -163,23 +162,21 @@ def test_advanced_journey(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
-        imported_learnable(api, project, per_label=32)
+        imported(api, project, per_label=12)
         base = f"/api/v2/projects/{project}"
         catalogue = api.get(base + "/training/catalogue").json()
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
         assert catalogue["default"] == expected
         fast = next(m for m in catalogue["models"] if m["model"] == "frozen_resnet18")
-        assert "이름표가 2개 이상일 때 기본으로" in fast["typicalUse"] and "자동 합격을 보류" in fast["typicalUse"]
-        # R357: above that number only a server with the file of the other model takes the other model.
-        assert "5,195장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 분류 경량형을" in fast["typicalUse"]
+        assert "이름표가 2개" in fast["typicalUse"] and "이름표가 3개 이상" in fast["typicalUse"]
         candidates = [
             dict(
                 model=m,
                 inputSize=128,
                 batchSize=4,
-                epochs=20,
-                patience=20,
-                learningRate=0.01,
+                epochs=1,
+                patience=2,
+                learningRate=0.002,
                 seed=7,
                 augmentation=a,
                 classWeights={"OK": 1, "NG": 2},
@@ -233,7 +230,7 @@ def test_advanced_journey(tmp_path):
             "trainingOptions"
         ]
         assert all(settings[k] == v for k, v in candidates[1].items())
-        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 20
+        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 1
         transforms = settings["transforms"]
         assert all(
             "Flip" not in t["class_path"] for t in transforms["cpu"] + transforms["gpu"]
@@ -287,7 +284,7 @@ def test_advanced_journey(tmp_path):
 
 
 @pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
-def test_other_models(tmp_path, task, unlearned_is_kept):
+def test_other_models(tmp_path, task):
     import requests
     from backend.tests.test_api_v2_segmentation import sample
     from backend.tests.test_api_v2_patchcore import upload
@@ -298,7 +295,7 @@ def test_other_models(tmp_path, task, unlearned_is_kept):
         and not os.getenv("MODU_ANOMALY_WEIGHTS")
     ):
         pytest.skip("isolated engines and approved weights required")
-    with live_daemon(tmp_path, setup=unlearned_is_kept) as start:
+    with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api, task, task)
         base = f"/api/v2/projects/{project}"
@@ -444,14 +441,14 @@ def test_assistant_receives_search_winner_and_candidate_metrics():
 @pytest.mark.parametrize("automatic", [False, True])
 def test_box_limit_retains_elapsed_time_without_ranking_or_clearing_a_hold(tmp_path, monkeypatch, automatic):
     from PIL import Image
-    from backend.api.v2 import model_manifests, model_timing, routes, search_jobs
+    from backend.api.v2 import model_manifests, model_timing, routes, search_jobs, store
     from backend.engine import patch_runtime
 
     project = dict(task="detection", project_dir=tmp_path, models_dir=tmp_path)
-    photo = dict(name="a.png", split="val", sha256="digest", label=None, boxes=[dict(cls="pit")])
-    state = dict(photos={"a": photo}, jobs={"m": {}})
     source = tmp_path / "a.png"
     Image.new("RGB", (64, 64)).save(source)
+    photo = dict(name="a.png", split="val", sha256=store.sha256_file(source), label=None, boxes=[dict(cls="pit")])
+    state = dict(photos={"a": photo}, jobs={"m": {}})
     monkeypatch.setattr(model_manifests, "object_path", lambda *_: source)
     monkeypatch.setattr(model_timing, "record_comparison", lambda *args: {"medianMs": 3.5})
     monkeypatch.setattr(patch_runtime, "load", lambda *_: object())

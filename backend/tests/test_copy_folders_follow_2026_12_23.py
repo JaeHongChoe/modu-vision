@@ -23,6 +23,7 @@ import pytest
 from backend.api.v2 import carried, decision_records, inspection, line_inference, live_copies, pass_stops, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_crosscheck_paths import shade, until
+from backend.tests.photo_shown import look
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
     decide, goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal,
 )
@@ -118,14 +119,17 @@ class Floor:
         assert answer.status_code == 200, answer.text
 
     def second(self, part, verdict):
-        """The other person's answer in the second check."""
+        """The other person's answer. The photo is an ordinary re-check in their list (ADDITIONS, turn 12): they take it
+        and decide it in the one-by-one review."""
         item, = [row["id"] for row in self.other.get(self.base + "/review").raise_for_status().json()["items"]
-                 if row["kind"] == "second" and row["run"] == part.id]
-        for action in (dict(action="claim"), dict(action="decide", verdict=verdict, visibleMs=700)):
-            self.other.post(self.base + "/review/actions", json=dict(item=item, **action)).raise_for_status()
+                 if row["kind"] == "inspection" and (row["run"], row["photoId"]) == (part.id, str(part.pid))]
+        self.other.post(self.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+        self.say(part, verdict, self.other, override=False)
 
     def settle(self, part, word):
         revision = photo(self.api, part.run, part.pid)["decisionRevision"]
+        if word == "OK":
+            look(self.api, part.run, part.pid)   # who settles as good has opened the photo
         self.api.post(f"{part.run}/photos/{part.pid}/settlement", json=dict(
             decision=word, reason="부품 확인", revision=revision, policyRevision=part.summary["policyRevision"])).raise_for_status()
 
@@ -417,8 +421,7 @@ def test_an_agreement_that_was_not_saved_leaves_the_file_in_the_review_folder(fl
             floor.second(part, "OK")
     _restart(floor.project)
     floor.check(part, REVIEW)
-    item, = [row["id"] for row in floor.other.get(floor.base + "/review").json()["items"] if row["kind"] == "second"]
-    floor.other.post(floor.base + "/review/actions", json=dict(item=item, action="decide", verdict="OK", visibleMs=700)).raise_for_status()
+    floor.say(part, "OK", floor.other, override=False)
     floor.check(part, PASS)
 
 
@@ -557,11 +560,11 @@ def test_a_folder_that_cannot_be_written_is_told_until_the_file_is_there(floor, 
     assert floor.files(part.run) == [(part.pid, place)]
     assert floor.issues() == (0, 1, [("waiting", place, folder)])
     live_copies._retry_at.clear()
-    live_copies.retry_waiting(floor.project)
+    finish_retry(floor.project)
     assert floor.issues() == (0, 1, [("waiting", place, folder)])   # tried again, not reported twice
     path.unlink()
     live_copies._retry_at.clear()
-    live_copies.retry_waiting(floor.project)
+    finish_retry(floor.project)
     floor.check(part, folder)
 
 
@@ -742,7 +745,7 @@ def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch
     hold(floor.project)
     live_copies._retry_at.clear()
     live_copies._compare_at.clear()
-    live_copies.retry_waiting(floor.project)
+    finish_retry(floor.project)
     assert floor.files(part.run) == [(part.pid, REVIEW)]
     assert floor.issues() is None
     floor.say(part, "OK")
@@ -751,12 +754,18 @@ def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch
 
 # ---------------------------------------------------------------- a person's pass that something outside its record ends
 
+def finish_retry(project):
+    # The service moves on to another project after ROUND_SECONDS. The assertions need this pass's result.
+    live_copies.retry_waiting(project)
+    live_copies.settle(project, wait=None, join=True)
+
+
 def a_round_of_the_loop(project):
     """What the server does by itself about once a minute (``carried.follow_up``), with its own choice of files."""
     key = str(store.v2_dir(project))
     live_copies._retry_at.pop(key, None)
     live_copies._compare_at.pop(key, None)
-    live_copies.retry_waiting(project)
+    finish_retry(project)
     live_copies._retry_at[key] = time.monotonic() + 3600
 
 

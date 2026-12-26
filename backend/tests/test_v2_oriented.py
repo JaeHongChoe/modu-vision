@@ -1,7 +1,6 @@
 import numpy as np
 import pytest
 from backend.tests.test_api_v2 import create, png, server
-from backend.tests.test_getitune_journey import unlearned_is_kept
 
 
 def test_aligned_crop_refuses_missing_geometry_and_large_upload(server, monkeypatch):
@@ -86,7 +85,7 @@ def test_oriented_export_import(tmp_path, fmt):
 
 
 @pytest.mark.parametrize(("recipe", "size"), [("oriented_yolox_tiny", 320), ("rfdetr_nano_obb", 384)])
-def test_oriented_worker_journey(unlearned_is_kept, tmp_path, tmp_path_factory, recipe, size, monkeypatch):
+def test_oriented_worker_journey(tmp_path, tmp_path_factory, recipe, size, monkeypatch):
     import json
     import time
     import io

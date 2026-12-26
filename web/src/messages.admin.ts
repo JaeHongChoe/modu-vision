@@ -88,6 +88,9 @@ export const admin = {
     colState: '상태',
     none: '없음',
     ok: '사용 가능',
+    /** 상태 칸의 표시. 누르면 까닭이 열린다 */
+    check: '확인 필요',
+    checkAria: (name: string) => `'${name}' 확인 필요, 까닭 보기`,
     issue: (kind: string, text: string) => `${kind}: ${text}`,
     kindInput: '입력',
     kindOutput: '판정별 복사',
