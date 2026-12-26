@@ -260,7 +260,7 @@ export function recognisedNormalLabel(names: readonly string[]): string | null {
   return hits.length === 1 ? (hits[0] ?? null) : null;
 }
 
-/** 정상 이름표가 있는 프로젝트에서만 이름표에 의미 색을 쓴다. 없으면 undefined(중립). */
+/** 양품 이름표가 있는 프로젝트에서만 이름표에 의미 색을 쓴다. 없으면 undefined(중립). */
 export function labelTone(
   normalLabel: string | null | undefined,
   name: string,

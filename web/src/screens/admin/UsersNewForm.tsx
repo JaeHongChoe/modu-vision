@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi, useProjects } from '../../api';
+import { ownSignIn } from '../../api/ownSignIn';
 import { SessionError, USERNAME_PATTERN, session, type User } from '../../api/session';
 import { Button } from '../../components/Button';
 import { ReadFailure } from '../StorageReadNotice';
@@ -8,6 +9,7 @@ import { addedUser, changeProblem, type UserNotice } from './accountUpdates';
 import { accounts as M } from '../../messages';
 import { permission } from '../../messages.access';
 import { newUser as N, userList as U } from '../../messages.team';
+import { userForm as F } from '../../messages.signin';
 import { helpPath } from '../help/manual';
 import {
   changes,
@@ -21,6 +23,8 @@ import {
 } from './newUserAccess';
 import { NewUserRoles } from './NewUserRoles';
 import { useAccountName } from './AccountNames';
+import type { HandoverPassword } from './Handover';
+import { temporaryPassword } from './temporaryPassword';
 
 /**
  * 사용자 관리의 새 사용자 양식. 계정과 함께 프로젝트마다 역할을 정한다.
@@ -38,19 +42,23 @@ export function NewUserForm({
   users: User[];
   onClear: () => void;
   onSaving: (active: boolean) => void;
-  /** 결과 문장과 성공 여부. 목록을 다시 읽는 일은 부르는 쪽이 한다. */
-  onDone: (result: UserNotice & { created: boolean }) => Promise<void> | void;
+  /** 결과 문장과 성공 여부, 추가했으면 전달할 비밀번호. 목록을 다시 읽는 일은 부르는 쪽이 한다. */
+  onDone: (
+    result: UserNotice & { created: boolean; handover?: HandoverPassword },
+  ) => Promise<void> | void;
 }) {
   const access = useApi().projectAccess;
   const projects = useProjects();
   const cache = useQueryClient();
   const [chosen, setChosen] = useState<Record<string, NewUserRole>>({});
   const [pending, setPending] = useState(false);
+  const [rules, setRules] = useState(false);
   const [unverified, setUnverified] = useState('');
   const found = !!unverified && users.some((user) => user.username === unverified);
   const holdDraft = !!unverified && (disabled || found);
   const [rejected, setRejected] = useState(false);
   const [lastAdded, setLastAdded] = useState<string>();
+  const passwordInput = useRef<HTMLInputElement>(null);
   const [reviewed, accept] = useState<ProjectReview>();
   const review = useMemo(() => projects.data && projectReview(projects.data), [projects.data]);
   const ready = projects.isSuccess && !projects.isFetching && !!review;
@@ -83,6 +91,17 @@ export function NewUserForm({
     !!username.error ||
     !!displayName.error;
 
+  function generate() {
+    const input = passwordInput.current;
+    if (!input) return;
+    const name = input.form?.elements.namedItem('username');
+    input.value = temporaryPassword(name instanceof HTMLInputElement ? name.value : '');
+    // 앞선 제출에서 남은 형식 안내를 지운다.
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    input.select();
+  }
+
   function acknowledge() {
     accept(review);
     setRejected(false);
@@ -114,6 +133,7 @@ export function NewUserForm({
     setPending(true);
     onSaving(true);
     try {
+      if (!(await ownSignIn())) return;
       let request;
       try {
         request = roleRequest(review, chosen, {
@@ -165,6 +185,7 @@ export function NewUserForm({
         ok: true,
         text: N.done(count) + '\n' + N.accessReceipt(added.username, receipt),
         created: true,
+        handover: { username: added.username, password: body.password },
       });
     } finally {
       setPending(false);
@@ -193,12 +214,15 @@ export function NewUserForm({
             required
             minLength={3}
             pattern={USERNAME_PATTERN}
-            title={M.usernameHelp}
+            title={F.usernameHint}
             autoComplete="off"
             spellCheck={false}
             {...username.props}
           />
           {username.notice}
+          <p className="small muted" id="new-user-help">
+            {F.usernameHint}
+          </p>
         </div>
         <div className="field">
           <label htmlFor="new-display-name">{M.displayName}</label>
@@ -212,34 +236,54 @@ export function NewUserForm({
             {...displayName.props}
           />
           {displayName.notice}
+          <p className="small muted" id="new-display-name-help">
+            {F.displayNameHint}
+          </p>
         </div>
         <div className="field">
           <label htmlFor="new-password">{M.password}</label>
+          {/* 다른 사람의 비밀번호다. 암호 칸(type=password)이면 브라우저가 관리자의 비밀번호로 저장하겠느냐고 묻는다.
+              전달하려면 어차피 읽어야 하므로 보이는 글자 칸으로 두고, 입력 기억과 맞춤법 전송도 끈다. */}
           <input
+            ref={passwordInput}
             id="new-password"
-            className="input"
+            className="input mono"
             disabled={pending}
             name="password"
             readOnly={holdDraft}
-            type="password"
-            autoComplete="new-password"
+            type="text"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
             required
             minLength={12}
-            aria-describedby="new-password-help"
+            aria-describedby="new-password-help new-password-rule"
           />
+          <div className="row">
+            <Button size="sm" disabled={pending || holdDraft} onClick={generate}>
+              {F.generate}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={rules}
+              aria-controls="new-password-rule"
+              onClick={() => setRules((open) => !open)}
+            >
+              {F.passwordRuleTitle}
+            </Button>
+          </div>
+          <p className="small muted" id="new-password-help">
+            {F.passwordHint}
+          </p>
+          <p className="small muted" id="new-password-rule" hidden={!rules}>
+            {F.passwordRule}
+          </p>
         </div>
       </div>
-      <p className="small muted" id="new-user-help">
-        {M.usernameHelp}
-      </p>
-      <p className="small muted" id="new-display-name-help">
-        {M.displayNameHelp}
-      </p>
-      <p className="small muted" id="new-password-help">
-        {M.passwordHelp}
-      </p>
       <fieldset className="team-add-roles">
         <legend>{N.rolesTitle}</legend>
+        <p className="small">{F.roleLine}</p>
         <p className="small muted">
           {N.rolesLead} {permission.viewerDownload}{' '}
           <a

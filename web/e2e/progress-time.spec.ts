@@ -42,6 +42,7 @@ test('후보 시험: 전체 경과와 남은 시간, 후보별 경과를 보인�
 test('폴더 검사: 처리 속도와 남은 시간을 서버가 잰 대로 보인다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=&record=auto-pass-open');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   const pace = page.getByTestId('inspection-pace');
   await expect(pace).toContainText(/처리 속도와 남은 시간 계산 중|처리 속도: 분당 [\d.,]+장/);
@@ -50,6 +51,7 @@ test('폴더 검사: 처리 속도와 남은 시간을 서버가 잰 대로 보�
 
 test('실시간 검사: 들어오는 속도를 재기 전에는 계산 중이라고 말한다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect/watch?fake=');
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
   await expect(
     page.getByRole('heading', { level: 1, name: '실시간으로 검사하는 중입니다' }),

@@ -1,6 +1,6 @@
 """Project-local immutable originals and canonical training inputs."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from collections import Counter
 import threading
 import errno
@@ -9,9 +9,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 from pathlib import Path
 
+from backend.engine import training_files
 from . import store
 from .errors import ApiV2Error
 
@@ -148,6 +150,180 @@ def freeze(project, state, options, *, edit_baseline=None):
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return digest
+
+
+def original(project, photo):
+    """The bytes of the kept original, or None: it is not there, or it is not the photo with this digest."""
+    path = object_path(project, photo["sha256"])
+    if path.resolve() != path or not path.is_file():
+        return None
+    data = path.read_bytes()
+    return data if digest_bytes(data) == photo["sha256"] else None
+
+
+_painted = {}  # both files of a painted copy with their stamps, and what it was painted with -> the answer
+
+
+def frozen_difference(project, photo, path, region, *, upright=False):
+    """Whether the frozen file at ``path`` is the photo that its manifest names: None, or what is not as it was,
+    "photo" or "original". ``region``: the one of that manifest (``APPLIED``), never the project's of today.
+
+    A manifest holds the digests of the originals. Without a masking region the file is a second name of one, so its
+    bytes are compared. With one it is a painted copy: the kept original is painted again, and what the evaluation
+    reads from the file has to be the same picture, pixel for pixel. ``upright``: the writer of this input stored the
+    photo turned upright, so it is a copy without a masking region as well."""
+    from io import BytesIO
+    from PIL import Image
+    from .inspection_region import geometry, masked_photo
+
+    if not upright and (not region or not geometry.has_mask(region)):
+        return None if store.sha256_file(path) == photo["sha256"] else "photo"
+    # Painting again takes tens of milliseconds a photo: the answer is kept while this server runs, until the manifest
+    # names another photo or region, the folder is another one, or one of the two files is not the same file any more.
+    source = object_path(project, photo["sha256"])
+    key = str(path), _stamp(path), str(source), _stamp(source), encoded(region)
+    if key in _painted:
+        return _painted[key]
+    if len(_painted) > 50_000:
+        _painted.clear()
+    data = original(project, photo)
+    if data is None:
+        return "original"
+    painted = masked_photo(BytesIO(data), region)
+    try:
+        with Image.open(path) as image:
+            same = (image.getexif().get(0x0112, 1) == 1 and (image.mode, image.size) == (painted.mode, painted.size)
+                    and image.tobytes() == painted.tobytes())
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        same = False
+    _painted[key] = None if same else "photo"
+    return _painted[key]
+
+
+def recorded_photos(project, model_id):
+    """The photos of the frozen manifest that the project record of this model names, and the region they were frozen
+    with, or None when it names none: a model from before the manifests.
+
+    Only reads: the process of a training asks as well."""
+    from .inspection_region import APPLIED
+    catalog = store.v2_dir(project) / "catalog.sqlite"
+    if not catalog.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            row = db.execute("SELECT body FROM jobs WHERE id=?", (model_id,)).fetchone()
+        digest = json.loads(row[0]).get("manifestDigest") if row else None
+        if not digest:
+            return None
+        state = read(project, digest)["state"]
+        return state["photos"], state.get(APPLIED)
+    except (ApiV2Error, OSError, ValueError, KeyError, sqlite3.Error):
+        raise training_files.UnreadableRecord(
+            "학습 입력 기록이 없거나 손상되어 평가하지 않았습니다. 다시 학습하십시오.") from None
+
+
+MANY = 100     # a painted copy takes about 40 ms, so this many take 4 s
+_refused = {}  # (project folder, model, the photos it evaluates) -> the files of the one that was refused, and why
+
+
+def compared(project, entry):
+    """How many photos may have to be compared for an evaluation of this model. A page waits for ``MANY`` at most."""
+    try:
+        photos = read(project, entry["manifestDigest"])["state"]["photos"].values()
+        return sum(bool(photo.get("split")) for photo in photos)
+    except (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0   # the evaluation itself says what is wrong with the record
+
+
+def prove(project, model_id, pictures, listed=None):
+    """Compare every picture that an evaluation is about to read with the record of the training, before the first is
+    given to the model. The first one that is not the photo of the training ends it by name (``ChangedPicture``).
+
+    ``pictures``: (file, photo id, name) as the list of the model holds them, an id of None for a list without ids.
+    ``listed``: the digests of that list by file. They are all there is for a model from before the manifests, and a
+    picture without any digest cannot be compared: such a model is evaluated as before."""
+    # An evaluation is refused for its own photos only: the calibration of the pre-labels reads the training photos too.
+    key = str(project["project_dir"]), model_id, digest_bytes(encoded([str(path) for path, *_ in pictures]))
+    if key in _refused:
+        seen, changed = _refused[key]
+        if seen == {file: _stamp(file) for file in seen}:
+            raise training_files.ChangedPicture(*changed)
+        _refused.pop(key, None)
+    known = recorded_photos(project, model_id)
+    photos, region = known or ({}, None)
+    by_file = {(store.photo_folder(photo), photo["file"]): photo for photo in photos.values() if photo.get("label")}
+    listed = listed or {}
+    for path, pid, name in pictures:
+        path = Path(path)
+        written = listed.get(str(path))
+        if known is None:
+            photo = dict(sha256=written, name=name)
+            if written is None:
+                continue
+        else:
+            photo = photos.get(pid) if pid else by_file.get(path.parts[-2:])
+        name = (photo or {}).get("name") or name
+        if photo is None or not path.is_file():
+            _refuse(key, name, "photo", path)
+        # A segmentation input holds every photo upright, a detection input those with a turned original: the list
+        # then names the digest of the turned copy.
+        upright = project["task"] == "segmentation" or (
+            project["task"] == "detection" and written not in (None, photo["sha256"]))
+        try:
+            changed = frozen_difference(project, photo, path, region, upright=upright)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise training_files.UnreadableRecord(UNREADABLE_REGION) from None
+        if changed:
+            _refuse(key, name, changed, path, object_path(project, photo["sha256"]))
+
+
+def _stamp(path):
+    try:
+        found = Path(path).stat()
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns
+
+
+def _refuse(key, name, changed, *files):
+    """Kept until one of the files is another one: a line asks for a missing evaluation with every photo."""
+    if len(_refused) > 1_000:
+        _refused.clear()
+    _refused[key] = {file: _stamp(file) for file in files}, (name, changed)
+    raise training_files.ChangedPicture(name, changed)
+
+
+UNREADABLE_REGION = "학습 입력 기록의 검사 영역을 읽을 수 없어 평가하지 않았습니다. 다시 학습하십시오."
+
+
+def prove_inputs(model_id, task, pictures, listed=None):
+    """``prove`` for an engine that was given files only. The project is the one that holds them; files of no project
+    have no record."""
+    folder = training_files.project_of(pictures[0][0]) if pictures else None
+    if folder:
+        prove(dict(project_dir=str(folder), task=task), model_id, pictures, listed)
+
+
+def prove_originals(project, photos):
+    """For an evaluation that reads the kept originals: each has to be the photo with its digest. One that is not there
+    is left to the evaluation, which counts it as not measured."""
+    for photo in photos:
+        if object_path(project, photo["sha256"]).is_file() and original(project, photo) is None:
+            raise refusal(training_files.ChangedPicture(photo.get("name") or photo["file"], "original"))
+
+
+def refusal(exc):
+    """The answer to a request whose evaluation ended with a ``MissingPicture``."""
+    return ApiV2Error(409, exc.code, str(exc), details=exc.details)
+
+
+@contextmanager
+def refusing():
+    """An evaluation inside a request: one that cannot measure the photos of the training answers with the reason."""
+    try:
+        yield
+    except training_files.MissingPicture as exc:
+        raise refusal(exc) from None
 
 
 def directory(project, digest):
