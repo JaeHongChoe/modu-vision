@@ -419,6 +419,7 @@ class OperationsStatus(BaseModel):
     passesChanged: list[PassesChanged] = Field(default_factory=list)
     # The project cannot be started or read (nothing else is known then but ``passCopyIssues``), or an inspection cannot.
     stopped: unstarted.StoppedProject | None = None
+    omittedInspectionCount: int = 0
     # Inspections that cannot store their results for now and go on by themselves.
     waitingInspections: list[unstarted.WaitingInspections] = Field(default_factory=list)
 
@@ -629,6 +630,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
     if unstarted.unreadable_inspections(project):
         result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
+    result["omittedInspectionCount"] = unstarted.omitted_count(project)
     result["waitingInspections"] = unstarted.waiting(project)
     if hasattr(request.app.state, "team_accounts"):
         from .lifecycle import backup_timer_enabled

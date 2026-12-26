@@ -131,7 +131,7 @@ def by_hand(plant, monkeypatch):  # noqa: F811
     time.sleep(1)   # the round that is under way
 
     def one():
-        real(plant.app, plant.odd.project)
+        real(plant.app.state.core, plant.odd.project)
         live_copies._retry_at.pop(str(key), None)
         live_copies._compare_at.pop(str(key), None)
         retry(plant.odd.project)
@@ -725,3 +725,75 @@ def test_a_fault_in_status_is_an_unknown_summary_and_never_a_restore(plant, monk
         clock += unstarted.SAY_AGAIN_SECONDS
         assert not unstarted.inspection_unreadable(odd.project, name, TypeError("summary arithmetic"))
         assert len([r for r in caplog.records if name in r.getMessage() and r.exc_info]) == count
+
+
+@pytest.mark.parametrize("failure", [sqlite3.OperationalError("database is locked"), TypeError("resume")],
+                         ids=["locked", "calculation"])
+def test_start_retries_a_live_inspection_without_a_restore_notice(plant, by_hand, monkeypatch, failure):
+    odd = plant.odd
+    root = inspection.home(odd.project) / run_id(odd.watch)
+    original, resume = inspection.connection, inspection.resume_inspections
+    attempts = []
+
+    def fail_once(folder, *args, **kwargs):
+        if folder == root:
+            attempts.append(folder)
+            if len(attempts) == 1:
+                raise failure
+        return original(folder, *args, **kwargs)
+
+    def at_start(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(inspection, "connection", fail_once)
+            return resume(*args, **kwargs)
+
+    monkeypatch.setattr(inspection, "resume_inspections", at_start)
+    plant.restarted(lambda: None)
+    assert attempts == [root] and root not in inspection._workers
+    assert not unstarted.unreadable_inspections(odd.project)
+    by_hand.round()
+    assert root in inspection._workers
+    assert stopped_now(plant, odd) is None
+    assert not plant.client.get("/api/v2/home").raise_for_status().json()["stoppedProjects"]
+    plant.sees(odd, "again")
+
+
+@pytest.mark.parametrize("table,column", [("photos", "result"), ("evidence", "details"),
+                                           ("status_counts", "bucket")])
+def test_truncated_photo_stays_unreadable_across_rounds(plant, by_hand, table, column):
+    odd, name = plant.odd, run_id(plant.odd.run)
+    file = inspection.home(odd.project) / name / "run.sqlite"
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("begin immediate")
+        # As damage leaves it, without the indexes and triggers that refuse malformed JSON.
+        for kind, key in db.execute("""select type,name from sqlite_master where tbl_name=?
+                                       and type in ('index','trigger') and sql is not null""", (table,)).fetchall():
+            db.execute(f'drop {kind} "{key}"')
+        assert db.execute(f"update {table} set {column}=substr({column},1,length({column})/2)").rowcount == 1
+    for turn in range(3):
+        if turn:
+            by_hand.round()
+            assert name in unstarted.unreadable_inspections(odd.project)
+        home = plant.client.get("/api/v2/home").raise_for_status().json()
+        assert [s["inspections"] for s in home["stoppedProjects"]] == [[name]]
+        assert next(p for p in home["items"] if p["name"] == "Odd")["latestRun"]["id"] == run_id(odd.watch)
+        rows = plant.client.get(odd.base + "/decisions").raise_for_status().json()["items"]
+        assert next(r for r in rows if r["decisionId"] == name + "-1")["verdict"] != PASS
+    assert plant.folder(odd) == REVIEW
+
+
+def test_the_operation_page_counts_a_run_the_list_could_not_summarize(plant, monkeypatch):
+    odd, real = plant.odd, inspection.status
+    name = run_id(odd.run)
+
+    def broken(root, *args, **kwargs):
+        if root.name == name:
+            raise TypeError("list calculation")
+        return real(root, *args, **kwargs)
+
+    for method, count in [(broken, 1), (broken, 1), (real, 0)]:
+        monkeypatch.setattr(inspection, "status", method)
+        items = plant.client.get(odd.base + "/inspections").raise_for_status().json()["items"]
+        assert (name not in {i["id"] for i in items}) == bool(count)
+        page = plant.client.get(odd.base + "/operations-status").raise_for_status().json()
+        assert page["stopped"] is None and page["omittedInspectionCount"] == count

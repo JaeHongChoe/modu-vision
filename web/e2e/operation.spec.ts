@@ -294,3 +294,14 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   );
   await expect(main.getByText('현장 확인 결과를 다시 세어 자동 합격을 닫았습니다')).toBeVisible();
 });
+
+test('운영 현황에 상태 계산 오류로 빠진 검사 수와 복원하지 말라는 안내가 보인다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&record=omitted-inspections');
+  await expect(
+    page.getByText(
+      '검사 2건의 상태를 계산하지 못해 목록에서 제외했습니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.',
+    ),
+  ).toBeVisible();
+});

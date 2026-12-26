@@ -915,6 +915,11 @@ function OperationalNotices({
         />
       )}
       {current?.stopped && <StoppedNotice stopped={current.stopped} />}
+      {!!current?.omittedInspectionCount && (
+        <p className="warn" role="status">
+          {M.omittedInspections(current.omittedInspectionCount)}
+        </p>
+      )}
       {current?.waitingInspections?.map((waits) => (
         <WaitingNotice key={waits.reason} waits={waits} inspections={waits.inspections} />
       ))}

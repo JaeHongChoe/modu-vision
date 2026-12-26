@@ -3484,6 +3484,7 @@ export type OperationsStatus = {
   displacedRejects?: DisplacedRejects | null;
   passesChanged?: Array<PassesChanged>;
   stopped?: StoppedProject | null;
+  omittedInspectionCount?: number;
   waitingInspections?: Array<WaitingInspections>;
 };
 

@@ -2379,6 +2379,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     },
     async operationsStatus(projectId) {
       return {
+        omittedInspectionCount: scene.has('omitted-inspections') ? 2 : 0,
         activeModelId: training.designations(projectId).activeModelId,
         ...(training.filesChangedAt(projectId)
           ? {

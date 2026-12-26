@@ -8,6 +8,7 @@ import { operatePath } from '../operation/paths';
 import { Pill } from '../../components/Tag';
 import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
 import { operation as M } from '../../messages.operation';
+import { record } from '../../messages.record';
 import { training as T } from '../../messages';
 
 /**
@@ -68,6 +69,12 @@ export function ResultModelLine({ project }: { project: Project }) {
             {items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}
           </span>
         ))}
+      {shown.learningCheckFailed && (
+        <span className="warn-text">
+          <br />
+          {record.learningCheckFailed}
+        </span>
+      )}
       {!!shown.testPhotoUses?.length && (
         <span className="warn-text">
           <br />

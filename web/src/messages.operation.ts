@@ -335,6 +335,8 @@ const evidenceRate = new Intl.NumberFormat('ko-KR', {
 const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
 
 export const overview = {
+  omittedInspections: (count: number) =>
+    `검사 ${num(count)}건의 상태를 계산하지 못해 목록에서 제외했습니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.`,
   title: '운영 현황',
   normalRequired: {
     title: '양품 이름표를 지정하십시오',

@@ -83,6 +83,8 @@ _suspects = {}      # project store -> when its whole ledger is read next, becau
 _checked = {}       # project store -> when that was allowed again after the last time
 _corrected = {}     # project store -> until when its start waits for the corrections of the passes that were told
 _summary_faults = {}
+_resume = {}        # project store -> inspections whose start failed without evidence of damage
+_omitted = {}       # project store -> inspections the list could not summarize
 _failing = {}       # (project store, step of a loop) -> what it raised last (``logged``)
 _roles = {}         # project store -> the settings that say who has which role, as they were read last
 _marks = {}         # project store -> ``StoppedProject.noticeKey``
@@ -233,7 +235,7 @@ def forget(app):
     """A start of the service begins: nothing of an earlier one in this process counts."""
     root = Path(app.state.project_dir).resolve()
     with _guard:
-        for known in (_summary_faults, _starts, _since, _inspections, _waiting, _unwritten, _nameless,
+        for known in (_resume, _omitted, _summary_faults, _starts, _since, _inspections, _waiting, _unwritten, _nameless,
                       _ledgers, _suspects, _checked, _corrected, _roles, _marks):
             for key in [key for key in known if Path(key).resolve().is_relative_to(root)]:
                 known.pop(key)
@@ -458,21 +460,53 @@ def _told(directory):
 
 # ---------------------------------------------------------------- one inspection whose file cannot be read
 
+def retry_resume(project, run):
+    with _guard:
+        _resume.setdefault(_key(project), set()).add(run)
+
+
+def omitted(project, run):
+    with _guard:
+        _omitted.setdefault(_key(project), set()).add(run)
+
+
+def omitted_count(project):
+    with _guard:
+        return len(_omitted.get(_key(project), ()))
+
+
 def summary_read(project, run):
-    if _summary_faults:
+    if _summary_faults or _omitted:
         with _guard:
-            _summary_faults.get(_key(project), {}).pop(run, None)
+            key = _key(project)
+            _summary_faults.get(key, {}).pop(run, None)
+            _omitted.get(key, set()).discard(run)
 
 
-def _broken_spec(project, run):
-    """A failure in the calculation says nothing about the file. Check the stored specification itself."""
+def _readable_rows(db):
+    """The same check before naming damage and before withdrawing the notice.
+    Only read all the rows after a fault. Unprocessed photos have no result."""
+    row = db.execute("select spec from run").fetchone()
+    if not row or not isinstance(json.loads(row[0]), dict):
+        return False
+    for table, column in (("photos", "result"), ("evidence", "details"),
+                          ("status_items", "bucket"), ("status_counts", "bucket")):
+        if column not in {row[1] for row in db.execute(f"pragma table_info({table})")}:
+            continue  # Older inspections do not have every table.
+        query = f"select 1 from {table} where {column} is not null and not json_valid({column}) limit 1"
+        if db.execute(query).fetchone():
+            return False
+    return True
+
+
+def _broken_rows(project, run):
+    """A failure in the calculation says nothing about the file. Check the stored data itself."""
     path = store.v2_dir(project) / "inspections" / run / "run.sqlite"
     try:
         if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
             return False
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-            row = db.execute("select spec from run").fetchone()
-            return row is None or not isinstance(json.loads(row[0]), dict)
+            return not _readable_rows(db)
     except (ValueError, TypeError, RecursionError):
         return True
     except (OSError, sqlite3.Error) as exc:
@@ -482,7 +516,7 @@ def _broken_spec(project, run):
 def inspection_unreadable(project, run, exc):
     """Somebody could not read the file of this inspection. One that is there and does not open (``closed``) is waited for
     one round of the loop (``inspections_again``); a damaged one is unreadable at once."""
-    if not damage(exc) and not _broken_spec(project, run):
+    if not damage(exc) and not _broken_rows(project, run):
         now, reason = time.monotonic(), (type(exc), str(exc))
         with _guard:
             faults = _summary_faults.setdefault(_key(project), {})
@@ -505,11 +539,19 @@ def inspection_unreadable(project, run, exc):
 def _unreadable(project, run, exc, since):
     with _guard:
         _waiting.get(_key(project), {}).pop(run, None)
+        _omitted.get(_key(project), set()).discard(run)
         runs = _inspections.setdefault(_key(project), {})
         new = run not in runs
         runs.setdefault(run, since)
     if new:
+        from . import live_copies
+        live_copies.starting(project)
         logging.getLogger(__name__).error("The file of inspection %s cannot be read: every other one goes on", run, exc_info=exc)
+
+
+def unreadable(project, run):
+    with _guard:
+        return run in _inspections.get(_key(project), {})
 
 
 def unreadable_inspections(project):
@@ -641,7 +683,9 @@ def inspections_again(app, project):
         for run, exc in new.items():
             if run not in deleted:
                 inspection_unreadable(project, run, exc)
-    if known or waiting:
+    with _guard:
+        retry = _resume.get(key, set()) - known - set(waiting) - set(met)
+    if known or waiting or retry:
         with logged(key, "The inspections of the project cannot be resumed yet"):
             loaded = _load_project_unfenced(Path(project["project_dir"]))
             settings(loaded)
@@ -658,21 +702,25 @@ def inspections_again(app, project):
                     late[run] = kept
     for run, (since, _, exc) in late.items():
         _unreadable(project, run, exc, since)
-    if late:
-        live_copies.starting(project)
-    if back:
+    if whole and (back or retry):
         taken = []
         with _guard:
+            _resume.get(key, set()).difference_update(retry, back)
             for run in back:
                 taken += [(known, run, known[key].pop(run)) for known in (_inspections, _waiting) if run in known.get(key, {})]
                 _looked.pop(str(home / run), None)
         try:
             for run in back:
                 carried.ask_again(store.v2_dir(project), run)
-            live_copies.starting(project)
-            inspection.resume_inspections(app, inspection.project_request(app, whole), whole)
+            request = inspection.project_request(app, whole)
+            if back:
+                live_copies.starting(project)
+                inspection.resume_inspections(app, request, whole)
+            else:
+                inspection.resume_inspections(app, request, whole, only=retry)
         except Exception:
             with _guard:   # nobody else would try again: the next round does
+                _resume.setdefault(key, set()).update(retry)
                 for known, run, kept in taken:
                     known.setdefault(key, {}).setdefault(run, kept)
             raise
@@ -691,10 +739,9 @@ def _reads_again(root, *, closed_before):
                 return False
             _looked[str(root)] = now
             with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                json.loads(db.execute("select spec from run").fetchone()[0])
-                return db.execute("pragma quick_check(1)").fetchone()[0] == "ok"
+                return _readable_rows(db) and db.execute("pragma quick_check(1)").fetchone()[0] == "ok"
         return True   # it is gone altogether
-    except (OSError, *UNREADABLE) as exc:
+    except (OSError, RecursionError, *UNREADABLE) as exc:
         if isinstance(exc, sqlite3.Error) and (closed(exc) or passing(exc)):
             _looked.pop(str(root), None)   # nothing was read of it: the next round tries again
         return False

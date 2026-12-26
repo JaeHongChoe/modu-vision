@@ -686,7 +686,7 @@ def resume_after(app, waiting):
     thread.start()
 
 
-def resume_inspections(app, request, project):
+def resume_inspections(app, request, project, *, only=None):
     """At service start, after the project's carried decisions were checked: its watches resume, and so do
     the inspections the last stop left unfinished. One whose file cannot be read stops no other
     (``unstarted.inspection_unreadable``)."""
@@ -697,6 +697,8 @@ def resume_inspections(app, request, project):
             "SELECT id,state FROM jobs WHERE kind='inspection' AND project_key=?", (project["project_dir"],)))
     deleted = deleted_run_ids(unstarted.settings(project))
     for root in home(project).glob("[!.]*"):
+        if only is not None and root.name not in only:
+            continue
         if root.name in deleted or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
             continue
         if root.name not in registered:
@@ -715,7 +717,8 @@ def resume_inspections(app, request, project):
                         or registered[root.name] in ("accepted", "running", "stopping")):
                     launch(request, project, root)
         except Exception as exc:
-            unstarted.inspection_unreadable(project, root.name, exc)
+            if not unstarted.inspection_unreadable(project, root.name, exc):
+                unstarted.retry_resume(project, root.name)
 
 
 STOP_RETRY_SECONDS = 10
@@ -2269,15 +2272,17 @@ def list_inspections(project_id: str, request: Request,
                     held = carried.held_passes(project, state) if held is None else held
                     summary = status(root, project=project, check_state=state, reader=actor(request), held_passes=held,
                                      tell_waiting=getattr(request.state, "tell_waiting", True))
+                    unstarted.summary_read(project, jid)
             except ApiV2Error:
                 if store.run_file(root):
                     raise
                 continue
-            except unstarted.UNREADABLE as exc:
+            except Exception as exc:
                 if store.run_file(root):
                     if unstarted.passing(exc):
                         raise
-                    unstarted.inspection_unreadable(project, jid, exc)   # the others are listed; the operation page names it
+                    if not unstarted.inspection_unreadable(project, jid, exc):
+                        unstarted.omitted(project, jid)
                 continue
             summary = _status_for_reader(summary, zone, state)
             items.append(dict(summary, archivedAt=info.get("at"), deletedAt=info.get("deletedAt"),
