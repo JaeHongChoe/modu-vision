@@ -169,7 +169,7 @@ export function ThresholdPreviewCard({
       {preview}
     </details>
   ) : (
-    <PreviewFold key={data.modelId} preview={data.preview} decided={decided}>
+    <PreviewFold incomplete={partial} key={data.modelId} preview={data.preview} decided={decided}>
       {preview}
     </PreviewFold>
   );
@@ -181,6 +181,7 @@ export function ThresholdPreviewCard({
  * 그때도 저장하던 화면을 다시 만들지 않도록 감싼 요소는 남기고 제목만 뺀다.
  */
 function PreviewFold({
+  incomplete,
   preview: p,
   decided,
   children,
@@ -188,8 +189,9 @@ function PreviewFold({
   preview: ThresholdPreview;
   decided: DecidedMisses;
   children: ReactNode;
+  incomplete: boolean;
 }) {
-  const calm = canFoldPreview(p, decided);
+  const calm = !incomplete && canFoldPreview(p, decided);
   const [started] = useState(calm);
   const [folds, setFolds] = useState(calm);
   const [open, setOpen] = useState(false);
@@ -319,7 +321,6 @@ function PreviewBody({
         : M.photoCount(n);
   // 놓친 불량과 과검출이 ‘최소’이면 비율은 말하지 않고, 합격 처리되는 불량의 장수도 최솟값이라고 적는다.
   const atLeast = shown.limited > 0 || incomplete;
-  const index = sweepIndex(p.sweep, t);
   const truthLabel = (photo: PreviewPhoto) => M.caption.truth(photo.defective, photo.truth);
 
   const show = (title: string, photos: readonly PreviewPhoto[]) => {

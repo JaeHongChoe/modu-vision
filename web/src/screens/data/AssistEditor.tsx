@@ -209,6 +209,10 @@ export function AssistEditor({
       await keep(null);
       return 'done';
     } catch (e) {
+      if (accept && e instanceof ApiError && e.code === 'label_request_open') {
+        setError(said(e));
+        return 'left';
+      }
       // 다른 사람이 먼저 이 사진의 표시를 바꿨거나 이 제안을 처리했다.
       if (!(e instanceof ApiError) || !['revision_conflict', 'not_found'].includes(e.code)) throw e;
       if (accept) withdraw(proposal.id);

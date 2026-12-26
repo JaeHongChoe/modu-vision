@@ -7,7 +7,7 @@ import { markFrames, type MarkRect } from '../../domain/markOutline';
 import { answering as A, removal as M } from '../../messages.secondlabel';
 import { ExpertSlot } from './ExpertSlot';
 import { useClaimedRequest, useMarksHeld } from './useOpenRequest';
-import { READ_FIRST } from './useSeenAtFullSize';
+import { MIN_DWELL_MS } from '../inspection/confirmGate';
 
 /**
  * `불량 없음` 요청을 확정하면 지워지는 표시 수. 요청할 때 세어 둔 수가 없으면(이전 기록) 박스는 종류별 개수를 더하고,
@@ -154,7 +154,7 @@ export function useRemovedMarks(photoId: string | undefined, marks: MarkRect[] |
         return;
       }
       since ??= performance.now();
-      if (performance.now() - since >= READ_FIRST) setSeen((done) => new Set(done).add(at));
+      if (performance.now() - since >= MIN_DWELL_MS) setSeen((done) => new Set(done).add(at));
     }, WATCH);
     return () => clearInterval(timer);
   }, [watched, at, again]);

@@ -159,7 +159,7 @@ for (const size of SIZES) {
         const submit = second.getByRole('button', { name: '내 표시 제출' });
         await submit.click();
         await expect(second.getByRole('button', { name: '100%로 보기' })).toBeVisible();
-        await second.waitForTimeout(800);
+        await second.waitForTimeout(1_100);
         await submit.click();
         await expect(second.getByRole('heading', { level: 1 })).toHaveText('종류별 일치 점수');
         // 두 사람이 같으면 동의를 권한다

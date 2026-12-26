@@ -28,10 +28,10 @@ test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.
 // 서로 640×320 픽셀보다 멀리 떨어진 세 불량: 한 화면에 담으면 보이지 않아 하나씩 연다
 const APART = [{ x: 500, y: 420, w: 12, h: 12 }, { x: 2500, y: 1800, w: 14, h: 10 }, DEFECT];
 const boxes = APART.map((spot) => ({ cls: '긁힘', ...spot }));
-/** 표시 하나를 보았다고 치는 시간(700 ms)보다 넉넉한 틈 */
+/** 표시 하나를 보았다고 치는 시간(400 ms)보다 넉넉한 틈 */
 const LOOK = 1_200;
-/** 화면의 읽는 시간 (useSeenAtFullSize.ts READ_FIRST). 멈춘 시계의 누르는 간격은 모두 이 값에서 나온다 */
-const READ = 700;
+/** 화면의 읽는 시간 (useReducedPhoto.tsx QUESTION_READ_MS). 멈춘 시계의 누르는 간격은 모두 이 값에서 나온다 */
+const READ = 1_000;
 const TOO_SOON =
   '지울 표시를 모두 보았습니다. 이어서 빠르게 누른 것은 확정으로 받지 않습니다. 확정하려면 잠시 뒤 한 번 더 누르십시오.';
 

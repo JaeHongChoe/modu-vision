@@ -60,6 +60,7 @@ for (const size of SIZES) {
 
       // 답 없이 확인할지 묻는다. 기다리기로 하면 사진은 확인 전으로 남는다
       const none = second.getByRole('button', { name: /^불량 없음/ });
+      await second.waitForTimeout(500);
       await none.click();
       await expect(dialog(second)).toContainText('답을 기다리는 사진을 확인하시겠습니까?');
       await expect(dialog(second)).toContainText(QUESTION);
@@ -77,6 +78,7 @@ for (const size of SIZES) {
       await second.reload();
       await expect(notice(second)).toContainText(QUESTION);
       await second.route(questions, (route) => route.abort());
+      await second.waitForTimeout(500);
       await none.click();
       await expect(
         second
@@ -87,6 +89,7 @@ for (const size of SIZES) {
       expect((await stored(page, plate)).reviewed).toBeFalsy();
       await capture(second, 'question-unread');
       await second.unroute(questions);
+      await second.waitForTimeout(500);
       await none.click();
       await expect(dialog(second)).toContainText(QUESTION);
       await dialog(second).getByRole('button', { name: '답을 기다리기' }).click();
@@ -166,6 +169,7 @@ for (const size of SIZES) {
       await expect(second.getByText('이 사진에 관한 답 1건')).toBeVisible();
 
       // 답이 온 사진은 묻지 않고 확인한다
+      await second.waitForTimeout(500);
       await none.click();
       await expect.poll(async () => (await stored(page, plate)).reviewed).toBe(true);
       await expect(dialog(second)).toHaveCount(0);

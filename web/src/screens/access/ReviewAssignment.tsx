@@ -46,14 +46,14 @@ import { changeText, requestsKey } from './LabelRequest';
 import { className } from './DefectBook';
 import { removedMarks } from './removedMarks';
 import { useLabelCheck } from './SecondLabel';
-import { READ_FIRST } from './useSeenAtFullSize';
+import { QUESTION_READ_MS } from '../../components/useReducedPhoto';
 import { firstDecision } from './TodayQueue';
 import { isInspectionCheck } from './SecondInspectionCheck';
 import { ClaimEnded } from './ClaimEnded';
 
 /** 이보다 긴 사진은 화면이 줄인 사진을 먼저 보인다. 원본을 받아야 원본 픽셀을 본 것이다. */
 const PREVIEW = 2048;
-const wholePage = { current: document.body };
+const wholePage = { current: typeof document === 'undefined' ? null : document.body };
 
 type Decision = { action: Action['action']; extraMarks?: 'add' | 'wrong' };
 
@@ -335,7 +335,7 @@ export function ReviewAssignment({
       // 처리한 때가 아니라 누른 때로 잰다. 화면이 멈춘 동안 쌓인 누르기도 이어 누른 것이다.
       const { taken, last } = presses.current;
       const goesOn = Boolean(marks.unseen);
-      const soon = timeStamp - (goesOn ? taken : last) < READ_FIRST;
+      const soon = timeStamp - (goesOn ? taken : last) < QUESTION_READ_MS;
       presses.current = { taken: soon ? taken : timeStamp, last: timeStamp };
       setStopped(goesOn ? 'unseen' : soon ? 'soon' : null);
       if (goesOn && !soon) marks.openNext();

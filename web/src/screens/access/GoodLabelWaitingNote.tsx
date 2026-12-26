@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { GoodLabelWaiting } from '../../api';
 import { Button } from '../../components/Button';
 import { goodLabel as M } from '../../messages.secondlabel';
-import { READ_FIRST } from './useSeenAtFullSize';
+import { QUESTION_READ_MS } from '../../components/useReducedPhoto';
 
 /**
  * 서버가 양품 이름표의 지정을 거절했을 때의 안내. 열린 확인 요청은 먼저 끝내야 하고, 확정하지 않은 놓친 불량은
@@ -34,7 +34,7 @@ export function GoodLabelWaitingNote({
         <Button
           size="sm"
           onClick={() => {
-            if (performance.now() - shownAt.current >= READ_FIRST) onConfirm(unsettledMisses);
+            if (performance.now() - shownAt.current >= QUESTION_READ_MS) onConfirm(unsettledMisses);
           }}
           // Enter를 누르고 있는 동안 이어지는 누르기는 확정이 아니다
           onKeyDown={(e) => e.repeat && e.preventDefault()}

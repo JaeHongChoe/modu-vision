@@ -1400,10 +1400,11 @@ export function ClassificationBoard({
                   label={wantedNormal}
                   onConfirm={(misses) => saveNormal(wantedNormal, setNormal.variables?.revision, misses)}
                 />
+              ) : (
                 refused && !askHere && (
-                <p className="small" role="alert">
-                  {refused}
-                </p>
+                  <p className="small" role="alert">
+                    {refused}
+                  </p>
                 )
               )}
             </div>

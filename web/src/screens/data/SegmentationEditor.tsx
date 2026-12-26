@@ -417,7 +417,7 @@ export function SegmentationEditor({
       const painted = hasAreas(mask);
       toast(
         !painted
-          ? awaits ? Q.savedOpen(cur + 1) : S.emptyMask(cur + 1)
+          ? S.emptyMask(cur + 1)
           : info.reviewed && !mask.reviewed
             ? L.reopened(cur + 1)
             : M.saved,
@@ -466,6 +466,7 @@ export function SegmentationEditor({
   // 확인한 사진에서는 저장하지 않은 획이 있을 때만 한다 (획을 저장하고 다음 사진으로).
   const reviewable = canvasState.painted && (!info.reviewed || dirty);
   const confirmPhoto = () => {
+    if (marksHeld) return toast(OM.decideFirst);
     // 방금 마친 획은 아직 화면 상태(reviewable)에 없을 수 있다. 편집 영역에 직접 묻는다.
     const pending = canvas.current?.strokes().length ?? 0;
     if (showMask && loading) return toast(L.loading);
@@ -474,7 +475,8 @@ export function SegmentationEditor({
     if (act.refused()) return;
     act.spend();
     send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
-      if (!mask.reviewed || !hasAreas(mask)) return toast(S.emptyMask(cur + 1));
+      if (!hasAreas(mask)) return toast(S.emptyMask(cur + 1));
+      if (!mask.reviewed) return toast(awaits ? Q.savedOpen(cur + 1) : S.emptyMask(cur + 1));
       toast(L.confirmedAreas(cur + 1, paintedKinds(mask)));
       const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
       if (next) setPhotoId(next);
@@ -894,7 +896,7 @@ export function SegmentationEditor({
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={!loading && (editBlocked || !reviewable)}
+                      disabled={marksHeld || (!loading && (editBlocked || !reviewable))}
                       aria-disabled={loading || undefined}
                       onClick={confirmPhoto}
                     >
@@ -909,7 +911,7 @@ export function SegmentationEditor({
                     </Button>
                     <Button
                       size="sm"
-                      disabled={!loading && (editBlocked || dirty || canvasState.painted)}
+                      disabled={marksHeld || (!loading && (editBlocked || dirty || canvasState.painted))}
                       aria-disabled={loading || undefined}
                       title={canvasState.painted ? M.noDefect : undefined}
                       onClick={markNoDefect}

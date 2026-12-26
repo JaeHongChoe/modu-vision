@@ -1,10 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 
-/**
- * 보았다고 치는 가장 짧은 시간 (ms). 줄여 본 사진의 안내를 읽을 틈과, 지울 표시 하나를 보이는 시간이 같다.
- * 이보다 빨리 이어 누른 것은 따로 한 누르기로 치지 않는다.
- */
-export const READ_FIRST = 700;
+import { QUESTION_READ_MS } from '../../components/useReducedPhoto';
 
 /**
  * 모니터 픽셀로 센 배율. 브라우저를 줄인 화면의 100%는 곱하면 0.9999…가 될 수 있어(0.9 × 1/0.9) 1로 본다.
@@ -81,7 +77,7 @@ export function useSecondPress(unseen: boolean) {
     press: (send: () => void) => {
       if (!unseen) return send();
       if (warnedAt === null) return setWarnedAt(performance.now());
-      if (performance.now() - warnedAt >= READ_FIRST) send();
+      if (performance.now() - warnedAt >= QUESTION_READ_MS) send();
     },
   };
 }

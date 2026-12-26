@@ -514,7 +514,7 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
         : project({ latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    await expect(api.setNormalLabel('p1', '양품', 2)).rejects.toMatchObject({
+    await expect(api.setNormalLabel('p1', '양품', '"seen"', 2)).rejects.toMatchObject({
       code: 'good_label_waiting',
       openRequests: 0,
       unsettledMisses: 3,

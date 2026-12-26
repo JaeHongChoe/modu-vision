@@ -885,7 +885,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         photo = state["photos"][pid]
         bare = not rows[path]
         listed, confirms = without_marks(path) if bare and task != "classification" else (None, False)
-        confirmed = not review_claims.needs_label(photo)
+        confirmed = not review_claims.needs_label(photo, task)
         # A second person who sent the label back said something too, also when the photo has no mark now.
         marked = (label_pairing.has_marks(photo, task)
                   or label_quality.active_rejection(state, pid, photo) is not None)
@@ -1065,7 +1065,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
             payload[path] = photo_labels(task, size, [], False, options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False), origin=origin)
         if path in replaced and path not in cleared and not label_pairing.has_marks(payload[path], task):
             # The marks of the file are too small to leave a pixel: they take the place of nothing.
-            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]]) else kept).add(path)
+            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]], task) else kept).add(path)
             leave(path)
     # A defect that a model missed is taken away only by two people, whatever is ticked here.
     for path in label_pairing.takes_a_miss_away(project, state, payload, targets):
@@ -1104,7 +1104,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                           newPhotos=len(payload.keys() - targets.keys()), attachedPhotos=len(targets),
                           keptConfirmed=sorted(map(str, kept)), keptUnconfirmed=sorted(map(str, unconfirmed)),
                           replacedPhotos=sorted(str(p) for p in replaced if p in targets),
-                          replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]])
+                          replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]], task)
                                                 for p in replaced if p in targets),
                           clearedPhotos=sorted(str(p) for p in cleared if p in targets),
                           protectedPhotos=protected, repeatedPhotos=sorted(map(str, repeated)),
