@@ -13,13 +13,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  assistant-browser:
-    name: assistant panel specs (real team servers)
+  backend-pick:
+    name: chosen backend tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,9 +30,7 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: |
-            build/ci/requirements-ubuntu-py313-cpu.lock
-            deploy/engine-cpu.txt
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
       - name: Install locked CPU environment
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
@@ -38,41 +38,175 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - name: Packages of the web folder (some backend tests run its unit tests)
+        run: npm ci
         working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      - name: Korean fonts the screens are designed with
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Second interpreter for the training engine
+      - name: Machine settings the tests expect
         run: |
-          python -m venv .team-engine
-          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
-          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
-      - name: Feature engine weights (the optional file the installer fetches on request, checked against the listed hash)
-        run: |
-          mkdir -p "$RUNNER_TEMP/weights"
-          line=$(awk -F'\t' '$2=="resnet18.a1.safetensors"' deploy/optional-weights.tsv)
-          sha=$(printf '%s' "$line" | cut -f3); url=$(printf '%s' "$line" | cut -f4)
-          test -n "$sha" && test -n "$url"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
-          echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
-      - name: Assistant panel specs against real team servers
-        working-directory: web
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          mkdir -p .team-backend/bin
+          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
+          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
+      - name: Chosen tests
         env:
-          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_GETITUNE_PRETRAINED: '0'
-          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-assistant-browser.xml
+          MV_PROCS: '3'
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" npx playwright test -c playwright.assistant.config.ts  --reporter=line,junit
+          cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
+          # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
+          # script does (scripts/rebuild/run_backend_tests.sh): a file is never divided, each process has its own
+          # temporary folder, result file and log, and the job fails when any process fails.
+          import os, shutil, subprocess, sys, time
+          items = sys.argv[1:]
+          if not items:
+              sys.exit("no test files or ids were given: nothing is run (a test run without arguments would take the whole tree)")
+          groups = {}
+          for item in items:
+              groups.setdefault(item.split("::", 1)[0], []).append(item)
+          # Seconds each file took in the last whole run that was measured; the key is the name without "test_" and ".py".
+          TIMES = {"acceleration":10,"acceptance_admission":17,"acceptance_auth":6,"acceptance_backup":23,"acceptance_body_admission":18,"acceptance_clock":1,"acceptance_conflicts":8,"acceptance_disk_faults":2705,"acceptance_gpu_loss":20,"acceptance_input":15,"acceptance_inspection_ids":1,"acceptance_inspection_policy":1,"acceptance_kill_backup":455,"acceptance_kill_exclude":1044,"acceptance_kill_import":454,"acceptance_kill_label":549,"acceptance_kill_operation":86,"acceptance_kill_restore":538,"acceptance_kill_training":175,"acceptance_line_burst":25,"acceptance_line_key_busy":18,"acceptance_load":38,"acceptance_memory":2,"acceptance_model_import":1,"acceptance_object_ids":19,"acceptance_object_scope":13,"acceptance_outbound":28,"acceptance_route_matrix":59,"acceptance_secrets":4,"acceptance_service_sandbox":1,"acceptance_service_unit":1,"acceptance_sso":6,"acceptance_worker_exit":1,"access_review":31,"admin_folder_labels":3,"alert_mail":23,"allowed_folders":27,"annotation_batch_integrity":1,"annotation_format_class_identity":1,"annotation_formats":1,"annotation_load_failure":1,"annotation_load_source_spelling":4,"annotation_merge_class_identity":1,"annotation_mixed_vector_mask":1,"annotation_path_security":1,"annotation_recovery":1,"annotation_save_source_spelling":1,"annotation_save_transactions":1,"annotation_source_encoding":1,"annotation_training_overlay":1,"annotation_truncated_source":4,"anomalib_catalogue":1,"anomaly":2,"anomaly_evaluation_evidence":1,"anomaly_fields_of_view":1,"anomaly_fit_cancellation":1,"anomaly_flagged":2,"anomaly_flat_name_layout":1,"anomaly_folder_case":1,"anomaly_name_prefixes":1,"anomaly_offline_reconstruction":2,"anomaly_owned_evidence_output":7,"anomaly_pixel_handoff":1,"anomaly_session_reuse":1,"api_endpoints":8,"api_v2":58,"api_v2_audit_contract":2,"api_v2_detection":3,"api_v2_home_operations":27,"api_v2_label_drafts":2,"api_v2_label_exchange":4,"api_v2_lifecycle":15,"api_v2_patchcore":1,"api_v2_photo_duplicates":3,"api_v2_prelabel":14,"api_v2_report_cover":2,"api_v2_reports":3,"api_v2_segmentation":1,"api_v2_smartlabel":1,"api_v2_upload_controls":38,"archive_import_worker":2,"archive_labelset_fingerprints":1,"archive_nested_scopes":7,"assistant_access_changes":182,"assistant_approval_delivery":171,"assistant_codex_mcp":1,"assistant_codex_permissions":1,"assistant_codex_tools":1,"assistant_collection_pages":33,"assistant_commit":95,"assistant_comparison_preview":4,"assistant_data_boundary":72,"assistant_decision_preview":95,"assistant_deletions":27,"assistant_destination":173,"assistant_embeddings":24,"assistant_job_preview":40,"assistant_live_replay":1,"assistant_local_provider":142,"assistant_operation_preview":195,"assistant_photo_edits":244,"assistant_prelabel_preview":1,"assistant_product_journeys":194,"assistant_project_changes":142,"assistant_project_removal":96,"assistant_reading_preview":42,"assistant_registered_labels":143,"assistant_replies":1,"assistant_route_metadata":5,"assistant_settings_preview":87,"assistant_subscription":83,"assistant_subscription_launch":1,"assistant_subscription_sandbox":1,"assistant_task_preview":85,"assistant_tool_disclosure":8,"assistant_transcript_preview":33,"assistant_trends":34,"assistant_write_values":70,"audit_class_overrides":1,"audit_data_changes":1,"audit_data_input":1,"audit_decision_threshold":1,"audit_flow_score_parity":1,"audit_inspection_csv":1,"audit_training_setup":3,"auto_selector_origin":1,"automated_trials":2,"automatic_training":32,"automatic_training_restart":1,"automation_catalog":139,"automl_trainer":16,"backend_lifespan_cleanup":6,"backup_lock_wait_2026_12_19":3,"beginner_errors_korean":1,"beginner_metadata_export_errors":2,"binary_export_resources":55,"browser_project_mode":3,"calibration_evidence":1,"camera_preview_upgrade":4,"carried_decisions":12,"check_and_publication_2026_12_23":36,"class_rename":2,"class_semantics":1,"classification":1,"classification_summary_parity":1,"committed_store_attachment":1,"compare_readings":1,"comparison_compute_target":1,"comparison_durable_jobs":6,"comparison_fixture_input_contract":1,"comparison_metric_export":1,"compute_capacity":1,"compute_inventory":1,"compute_job_api":4,"compute_label_review":1,"compute_memory_budget":1,"compute_queue":1,"copy_folders_follow_2026_12_23":1567,"core_cohort_recipes":5,"core_execution_recipes":4,"cross_task_comparison":3,"crosscheck_allowed_folders_2026_12_20":99,"crosscheck_astra_fix_2026_12_20":135,"crosscheck_drift_2026_12_20":114,"crosscheck_existing_linehard_2026_12_22":36,"crosscheck_existing_verdict_2026_12_22":9,"crosscheck_existing_verdictout_2026_12_22":11,"crosscheck_explain_2026_12_20":17,"crosscheck_fixes":2,"crosscheck_followup_2026_12_19":17,"crosscheck_join_2026_12_23":175,"crosscheck_join_recheck_2026_12_23":105,"crosscheck_join_recheck_2_2026_12_23":184,"crosscheck_join_recheck_3_2026_12_23":201,"crosscheck_join_recheck_4_2026_12_24":273,"crosscheck_join_recheck_5_2026_12_24":66,"crosscheck_join_recheck_6_2026_12_24":197,"crosscheck_line_round_2026_12_23":31,"crosscheck_line_server_2026_12_22":20,"crosscheck_linehard_2026_12_22":434,"crosscheck_mutation_2026_12_17":19,"crosscheck_paths":144,"crosscheck_perf_2026_12_20":8,"crosscheck_realdata":1,"crosscheck_resultcounts_2026_12_22":24,"crosscheck_review_guard_2026_12_20":85,"crosscheck_security_2026_12_17":83,"crosscheck_verdict":23,"crosscheck_verdict_round5_2026_12_22":173,"crosscheck_verdict_round6_2026_12_22":307,"crosscheck_verdict_second_2026_12_19":112,"data_workbench_readonly_storage":1,"dataset_fingerprint":1,"dataset_import_contract":1,"dataset_import_source_authority":17,"dataset_index_stat_identity":1,"dataset_loaders":1,"dataset_metadata":1,"dataset_metadata_api":1,"dataset_multiclass_gallery":1,"dataset_reopen_counts":1,"dataset_source_status":1,"dataset_summary":1,"dataset_usage":1,"dataset_versions":1,"day_one_calibration":9,"day_one_routing":5,"decision_store_creation":1,"decision_summary":2,"deleted_reject_2026_12_23":364,"dense_auto":1,"dense_quality_comparison":1,"dense_recall_first_sorting":1,"dense_training_receipts":1,"desktop_api_auth":1,"detection":3,"detection_ap_contract":1,"detection_class_index":1,"detection_geometry_contract":1,"detection_object_rules":1,"detection_operating_threshold":1,"device":1,"dino_anomaly_export":1,"dino_anomaly_runtime_contract":1,"dino_flow_threshold_precision":1,"dino_synthetic_anomaly":1,"dino_synthetic_training_interface":1,"display_zone_2026_12_19":1,"draft_adoption_stats":1,"draft_adoption_undo":1,"drift_hold_paths":30,"drift_watch":74,"e05_conflict_identity_contract":1,"e05_training_binding_contract":8,"e08_backup_recovery":1,"e08_import_recovery":1,"e08_restore_recovery":5,"embedded_label_quality":7,"embedded_oss_packaging":1,"embedded_search_strategy":1,"engine_lazy_imports":2,"error_catalog":1,"errors_request_admission":1,"evaluation_archive_scope":1,"evaluation_calibration_source":1,"evaluation_class_roles":1,"evaluation_integrity":1,"evaluation_labelset_history":1,"evaluation_metadata_callsite_scope":1,"evaluation_object_pixel_character":1,"evaluation_recovery":1,"evaluation_source_handoff":1,"evaluation_source_overlay":1,"evaluation_split_selection":1,"evaluation_training_provenance":1,"execution_recipes":1,"export_calibration_integrity":1,"exported_inference_verdict":1,"extension_dino_finetune":2,"extension_resume_snapshot":1,"extension_resume_state":1,"extension_root_lane_review":1,"extension_search_reuse":1,"extension_training_api":2,"factory_security":16,"factory_webhook":6,"family_warm_start":2,"field_evidence":26,"field_export_layouts":1,"finished_apps_are_freed":1,"fixture_flow_integration":2,"fixture_pose_json_parity":1,"flow_batch_cli":57,"flow_class_evidence":12,"flow_class_save_validation":24,"flow_comparison_integrity":1,"flow_debug_cache":1,"flow_evaluation_folder_split":1,"flow_export_release":267,"flow_export_target_identity":5,"flow_model_handoff":1,"flow_package":58,"flow_package_outcome_diagnostic":1,"flow_package_raster_parity":1,"flow_result_bundle":3,"flow_review_guardrails":1,"flow_runtime_cancellation":32,"flow_runtime_process":58,"flow_truth_from_labels":1,"flow_workspace_upgrade":1,"flowchart_aggregate_nodes":1,"flowchart_drafts":1,"flowchart_editable_graph":1,"flowchart_engine":6,"flowchart_execution_target":1,"flowchart_flow_contract":5,"flowchart_model_verification":2,"flowchart_partial_cancel":3,"flowchart_typed_completion":1,"foundation_labeling":1,"foundation_labeling_api":1,"foundation_real_models":1,"frozen_canonical_main_startup":1,"frozen_openvino_discovery":1,"frozen_package_dispatch":1,"generated_recipe_multiclass_export":1,"geometry_flow_completion":1,"geometry_source_bounds":1,"getitune_cuda":1,"getitune_journey":1,"gpu_pool":1,"grouped_dataset_views":1,"held_out_replay_fallback":2,"heldout_split_formats":1,"history_entries_2026_12_24":697,"history_entries_b_2026_12_24":711,"history_entries_c_2026_12_24":456,"history_entries_d_2026_12_24":716,"history_entries_line_2026_12_24":786,"hold_reasons_across_paths":5,"home_retrain":1,"industrial_adapters":1,"input_preparation":1,"inspection_carry":4,"inspection_device":1,"inspection_execution_choice":2,"inspection_history":13,"inspection_ledger_contention":1,"inspection_region":22,"inspection_runs":14,"inspection_throughput_equivalence":2,"inspection_tiles":1,"installer_first_day":3,"intake_lineage":4,"interrupted_copies_2026_12_23":14,"isolated_worker_imports":1,"iteration_switches":32,"join_fixes_2026_12_23":133,"korean_condition_vlm":1,"label_candidate_api":2,"label_candidate_constraints":1,"label_format_audit_2026_12_19":5,"label_quality":62,"label_quality_immutable_basis":1,"label_suggestions":3,"labeling_ai":1,"labeling_loop_composition":8,"labeling_workflow_features":2,"labelme_detection_preparation":1,"labelset_blank_name_boundary":4,"ledger_follows_2026_12_23":25,"legacy_decision_projection":2,"legacy_model_inputs":39,"line_answers_2026_12_22":91,"line_capture_2026_12_22":87,"line_commissioning":5,"line_first_reject_2026_12_22":260,"line_inference":44,"line_join_2026_12_23":257,"line_key_review":162,"line_pass_not_released_2026_12_22":116,"line_pass_stop_2026_12_22":158,"line_prerequisites_2026_12_22":179,"line_resend_c5_c10_2026_12_22":1,"line_unjudgeable_photo_2026_12_22":168,"local_host_body_limit":1,"local_host_client":10,"local_host_grants":1,"local_host_launcher":1,"local_host_linked_sources":10,"local_host_remote":5,"local_host_remote_assistant":3,"local_host_revocation":1,"local_host_routes":1,"local_host_selection_identity":1,"local_host_snapshot_writer":1,"local_host_staging":1,"local_location_identity":1,"local_location_recovery":11,"local_project_assets":15,"local_trace":1,"local_training_process":13,"local_web_app":1,"local_web_backup_restore":69,"local_web_cli":11,"local_web_projects":11,"local_web_state":1,"m12_e2e_integration":1,"m1_pipeline":1,"mask_exchange":1,"member_allowances":47,"metadata_annotation_integration":1,"migration_guard_writer_ownership":1,"migration_sqlite_lifetime":1,"migration_writer_snapshot_order":1,"missed_count_surfaces":1,"mixed_comparison_truth":35,"model_catalog":1,"model_comparisons":22,"model_deployments":2,"model_lifecycle_evidence":1,"multiclass_label_inference":1,"native_compiler_optional_tool_exclusions":1,"nested_detection_import":1,"new_user_access":82,"normal_label_upgrade":2,"notice_fields_2026_12_23":1,"notice_follow_2026_12_23":886,"numeric_preparation":1,"object_direction":1,"ocr_family":2,"offline_bundle":1,"offline_license_wheels":2,"offline_model_reconstruction":1,"one_project_stops_no_start_2026_12_23":241,"one_verdict_at_every_exit":1251,"openvino_output_axis":1,"openvino_runtime":1,"operating_model":258,"operation_download_capability_scope":1,"operations_criterion":12,"operations_stage2":27,"opinions_2026_12_22":8,"optional_installation":1,"owned_comparison_fixture_snapshot":1,"p04_training_api":1,"packaged_license_texts":4,"parent_selector_summary":1,"patch_classification":1,"patchcore_budget":1,"patchcore_policy":1,"photo_catalogue_creation":4,"photo_input_safety":3,"photo_pixels":3,"photo_tiles":9,"polish_safety":2,"portable_capture_policy_runtime":1,"precision_cohort_contract":1,"pretrained_backbone_adapters":10,"private_qa_fixtures":1,"product_data_api":1,"product_data_workbench":1,"product_delivery":20,"product_training_workflow":1,"progress_estimate":1,"project_activation_race":1,"project_annotation_isolation":1,"project_archive":3,"project_archive_runtime_locks":1,"project_creation_rule":69,"project_decision_access":13,"project_labelsets":1,"project_migration":1,"project_preferences":1,"project_roles":375,"project_settings_reload":26,"project_update_registration":2,"project_workspace":1,"provenance":2,"pyinstaller_command_boundary":3,"python_compatibility":6,"qa_regressions":4,"quality_default_classifier":1,"quality_real_data":1,"quality_review_share":1,"quiet_ledger_2026_12_23":16,"record_recovery_2026_12_23":410,"region_drafts_single":1,"registered_cpu_member_exit":1,"registered_folder_intake":3,"release_backend_acceptance_lifecycle":1,"release_delivery":4,"release_gate":19,"report_flow_contract":1,"repro_review_ops_backup_key_marker":7,"retention_preview_binding":2,"review_astra_walk_2026_12_19":7,"review_claims":56,"review_confirm_binding_2026_12_19":1,"review_firstuser_2026_12_19":1,"review_flow_lifecycle":1,"review_guard_carry_2026_12_22":77,"review_pace_2026_12_20":21,"review_realdata_fixes_2026_12_18":9,"review_security_fixes_2026_12_17":268,"review_security_second_2026_12_19":13,"review_upgrade":1,"review_verdict_fixes_2026_12_18":79,"review_verdict_fourth_2026_12_19":53,"review_verdict_fourth_fixes_2026_12_20":17,"review_verdict_third_2026_12_19":54,"round6_cut_2026_12_23":10,"runtime_budget":1,"runtime_budget_publication":1,"runtime_deadline_admission":3,"runtime_deadline_identity":1,"runtime_deadline_tree":4,"runtime_lifecycle_review":1,"runtime_optimization_api":1,"runtime_precision_approval":1,"runtime_release_evidence":23,"runtime_workspace_retention":2,"sample_project":17,"scale_acceptance":1,"search_workload_rank":1,"second_check_draw_2026_12_22":17,"second_opinion_in_review_2026_12_23":48,"segmentation":1,"segmentation_mask_folder_classes":1,"segmentation_timing_session":1,"select_tests":1,"selected_core_cohort_task":2,"selected_flow_preflight":1,"server_setup":110,"service_browser_origins":1,"service_ci_dependencies":1,"service_e02":7,"service_e03":45,"service_e04":2,"service_e05":2,"service_e07":99,"service_failure_matrix":4,"service_file_identity":1,"service_image_path_alias":1,"service_integrity":24,"service_joint_augmentation":1,"service_legacy_impact":1,"service_release_eligibility":25,"service_s0_06":84,"service_s0_08":11,"service_s1_01":5,"service_s1_02":25,"service_s1_03":16,"service_s1_04":32,"service_s1_05":98,"service_s1_06":6,"service_s1_07":23,"service_s1_08":5,"service_s1_09":34,"service_s1_10":4,"service_s1_10_types":86,"service_s2_01":5,"service_s2_05_no_branch":1,"service_s2_07":3,"service_s2_09":1,"service_s3_01":1,"service_s3_01_annotations":1,"service_s3_01_archive":1,"service_s3_01_corrupt_gallery":2,"service_s3_01_import_api":5,"service_s3_01_import_job":2,"service_s3_01_index":1,"service_s3_01_index_annotations":1,"service_s3_06":1,"service_s3_07":1,"service_s3_08":1,"service_s3_08_extensions":1,"service_s3_10":1,"service_s4_01_legacy":1,"service_s4_01_provenance":1,"service_s4_02_legacy":1,"service_s4_04_legacy":1,"service_s4_04_selection":1,"service_s4_05_calibration":5,"service_s5_07":1,"service_s5_09":1,"service_s6_01":7,"service_s6_05":1,"service_s6_07":12,"service_s6_10":1,"service_s6_11":8,"service_score_contract":1,"service_text_encoding":16,"settled_agreement_2026_12_23":186,"shared_accounts":1,"shared_security_review":2,"shared_web_review":6,"shutdown_private_registry_publication":1,"smartlabel_cold_start":1,"source_annotation_failure_binding":1,"source_ci_model_lanes":24,"source_coco_relative_paths":1,"source_mask_annotations":1,"split_seed_order":1,"split_training_contract":1,"sqlite_schema":5,"sqlite_wal":1,"studio_cli":20,"studio_cli_integration":42,"studio_cli_workflow":1,"synthetic_generator":1,"task_gallery":1,"team_account_security":56,"team_account_storage":86,"team_assistant":280,"team_data":1,"team_data_api":3,"team_model_workflow":1,"team_operational_storage":39,"team_relocation":95,"team_restore_decisions":11,"team_restore_photos":126,"team_restore_receipts":8,"team_server":43,"team_smoke_catalogue":1,"team_sso":267,"team_sso_attacks":141,"template_checkpoint_classes":1,"test_store_isolation":1,"trainer_native_anomaly_payload":1,"training_cancel_before_launch":8,"training_center_recovery":3,"training_completion_publication":1,"training_engine":55,"training_failure_wording":1,"training_inventory_parity":1,"training_preparation_cancellation":1,"training_progress_history":1,"training_receipt_recovery":12,"training_recipes_isolated":1,"training_review_regressions":2,"training_runtime_budget":2,"training_status_observation":1,"undo_recorded_as_disagreement":21,"unmatched_records_2026_12_23":887,"unproven_side_values_2026_12_22":191,"unread_notices_2026_12_23":153,"unreadable_evidence_2026_12_23":362,"unreadable_files_2026_12_24":443,"unsupported_good_2026_12_24":67,"upgrade_authorization":1,"v2_data_readiness":1,"v2_drift":1,"v2_enhancement":13,"v2_evaluation_charts":5,"v2_explanations":16,"v2_field_learning":3,"v2_hardening_contract":85,"v2_label_import_duplicates":3,"v2_label_import_matching":1,"v2_label_queue":1,"v2_model_kinds":8,"v2_model_manifests":77,"v2_model_timing":24,"v2_operation_trends":5,"v2_oriented":1,"v2_photo_organize":4,"v2_photo_work":10,"v2_queue_reservations":299,"v2_synthetic_defects":2,"v2_training_curves":10,"v2_training_failures":3,"v2_training_options":2,"verdict_enumeration":2433,"verdict_legacy_upgrade":1,"verdict_merge_2026_12_22":64,"verdict_round5_fixes_2026_12_22":23,"verdict_settlement_2026_12_20":54,"version_metadata_registration":2,"visa_benchmark_inputs":1,"waiting_pass_outputs_2026_12_22":126,"warm_start":1,"watch_intake":52,"web_api_generator":1,"websocket_telemetry":1,"whole_flow_approval":1,"whole_flow_evaluation":3,"whole_flow_runtime_review":1,"workflow_impact":1,"workflow_impact_connection_lifetime":1,"workflow_lifecycle":1,"yolox_scratch_start":1,"zero_escape_exporter":49,"zero_escape_label_semantics":1}
+          def weight(path):
+              name = os.path.basename(path)
+              known = TIMES.get(name[5:-3] if name.startswith("test_") and name.endswith(".py") else name)
+              if known:
+                  return known
+              try:
+                  return max(os.path.getsize(path) // 364, 3)   # a file the table does not hold: by its size
+              except OSError:
+                  return 3
+          def spread(paths, count):
+              # The heaviest file first, each to the part that holds least so far: the same answer on every machine.
+              parts = [[0, []] for _ in range(count)]
+              for path in sorted(paths, key=lambda one: (-weight(one), one)):
+                  least = min(parts, key=lambda entry: entry[0])
+                  least[0] += weight(path)
+                  least[1].append(path)
+              return parts
+          def minutes(parts):
+              return ", ".join("%.0f" % (entry[0] / 60) for entry in parts)
+          part = os.environ.get("MV_SHARD") or ""
+          if part:
+              # One machine of several: it is given ALL the files and takes its part of them, by measured time.
+              index, of = (int(number) for number in part.split("/"))
+              parts = spread(groups, of)
+              print("%d of %d files" % (len(parts[index][1]), len(groups)))
+              print("test minutes expected for the %d parts: %s (this is part %d)" % (of, minutes(parts), index))
+              groups = {path: groups[path] for path in parts[index][1]}
+              print("::group::files of this part")
+              for path in sorted(groups):
+                  print(path)
+              print("::endgroup::", flush=True)
+              if not groups:
+                  sys.exit(0)
+          count = max(1, min(int(os.environ.get("MV_PROCS") or 1), len(groups)))
+          bins = [[seconds, [item for path in paths for item in groups[path]]] for seconds, paths in spread(groups, count)]
+          print("test minutes expected for the %d processes: %s" % (count, minutes(bins)), flush=True)
+          if os.environ.get("MV_PICK_PLAN"):
+              sys.exit(0)   # the division only, for a look at it: nothing is run
+          env = dict(os.environ)
+          if count > 1:
+              env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+          os.makedirs("junit-pick", exist_ok=True)
+          base = os.environ.get("TMPDIR") or "/tmp"
+          # A finished test's application is freed: three tables of FastAPI keep about a hundred of them alive, and a head
+          # whose backend/conftest.py does not empty them grows to several GB a process until the machine is lost.
+          # The same hook twice (here and in the conftest) changes nothing.
+          extra = []
+          try:
+              import sysconfig
+              with open(os.path.join(sysconfig.get_paths()["purelib"], "mv_free_apps.py"), "w", encoding="utf-8") as handle:
+                  handle.write(chr(10).join((
+                      "import sys",
+                      "def pytest_runtest_logfinish():",
+                      "    models = sys.modules.get('fastapi.dependencies.models')",
+                      "    for name in ('_is_gen_callable_cached', '_is_async_gen_callable_cached', '_is_coroutine_callable_cached'):",
+                      "        clear = getattr(getattr(models, name, None), 'cache_clear', None)",
+                      "        if clear is not None:",
+                      "            clear()",
+                      "")))
+              extra = ["-p", "mv_free_apps"]
+          except OSError as exc:
+              print("the plugin that frees finished applications is not installed: %s" % exc, flush=True)
+          running = []
+          for n, (_, tests) in enumerate(bins):
+              log = open("junit-pick/process-%d.log" % n, "w")
+              command = [sys.executable, "-m", "pytest", *tests, "-q", "--tb=short", "--durations=25", "-p", "no:cacheprovider", *extra,
+                         "-o", "faulthandler_timeout=3000", "--basetemp=%s/pytest-%d" % (base, n),
+                         "--junitxml=junit-pick/junit-backend-pick-%d.xml" % n]
+              running.append((n, subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env), log))
+          print("%d test files or ids in %d processes on this machine" % (sum(len(tests) for _, tests in bins), count), flush=True)
+          def progress(path):
+              # How far the process's own log says it is: the last "[ 45%]" that pytest printed.
+              try:
+                  with open(path, "rb") as handle:
+                      handle.seek(0, 2)
+                      handle.seek(max(0, handle.tell() - 4000))
+                      tail = handle.read().decode("utf-8", "replace")
+              except OSError:
+                  return ""
+              at = tail.rfind("%]")
+              digits = tail[max(0, at - 3):at].strip(" [") if at >= 0 else ""
+              return " %s%%" % digits if digits.isdigit() else ""
+          def machine():
+              # What is left of the machine, so that the log of a machine that was lost shows what ran out.
+              notes, lowest = [], 99.0
+              try:
+                  with open("/proc/meminfo") as handle:
+                      for row in handle:
+                          if row.startswith("MemAvailable:"):
+                              free = int(row.split()[1]) / 1048576
+                              notes.append("memory available %.1f GB" % free)
+                              lowest = min(lowest, free)
+              except (OSError, ValueError, IndexError):
+                  pass
+              try:
+                  free = shutil.disk_usage(base).free / 1073741824
+                  notes.append("disk free %.1f GB" % free)
+                  lowest = min(lowest, free)
+              except OSError:
+                  pass
+              try:
+                  notes.append("load %.1f" % os.getloadavg()[0])
+              except OSError:
+                  pass
+              return ", ".join(notes), lowest
+          started, said, warned = time.time(), 0, 0.0
+          print("  start: %s" % machine()[0], flush=True)
+          while any(job.poll() is None for _, job, _ in running):
+              time.sleep(5)
+              now = time.time()
+              left, lowest = machine()
+              if lowest < 1.5 and now - warned >= 30:
+                  warned = now
+                  print("  LOW after %d min %d s: %s" % ((now - started) // 60, (now - started) % 60, left), flush=True)
+              if now - started >= said + 300:
+                  said += 300
+                  print("  %d min: %s; %s" % (said // 60, ", ".join(
+                      "process %d %s" % (n, "running" + progress(log.name) if job.poll() is None else "ended %d" % job.returncode)
+                      for n, job, log in running), left), flush=True)
+          code = 0
+          for n, job, log in running:
+              log.close()
+              code = code or job.returncode
+              print("::group::process %d (exit %d)" % (n, job.returncode))
+              with open(log.name, encoding="utf-8", errors="replace") as handle:
+                  sys.stdout.write(handle.read())
+              print("::endgroup::", flush=True)
+          for n, job, log in running:
+              with open(log.name, encoding="utf-8", errors="replace") as handle:
+                  rows = [row for row in handle.read().splitlines() if row.strip()]
+              print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
+          sys.exit(code)
+          PICKPY
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_stored_values_2026_12_26.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_decision_summary.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_line_answers_2026_12_22.py'
+      - name: What the user service manager logged (only after a failure)
+        if: failure()
+        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-assistant-browser
-          path: web/junit-assistant-browser.xml
+          name: junit-backend-pick
+          path: junit-pick
           retention-days: 7
           if-no-files-found: ignore
 
