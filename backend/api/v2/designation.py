@@ -287,15 +287,30 @@ def _upgrade_normal_label(project, meta, counts):
         # Same operational role. Do not change the revision or cancel an existing approval here.
         reason = f"갱신 시 기존 판정에 쓰던 양품 이름표를 기록했습니다(‘{label}’)."
     else:
-        meta["normalLabelRequired"] = True
-        meta["normalRevision"] = meta.get("normalRevision", 0) + 1
-        reason = "갱신 시 양품 이름표를 하나로 정할 수 없어 자동 합격과 라인 검사를 중지했습니다."
-        store.invalidate_pass_exceptions(meta, "server", "양품 이름표를 확인할 수 없어 자동 합격 예외를 해제했습니다.",
-                                         origin="upgrade")
+        store.ask_for_good_label(meta, "갱신 시 양품 이름표를 하나로 정할 수 없어 자동 합격과 라인 검사를 중지했습니다.", origin="upgrade")
+        return True
     meta.setdefault("passCriterionHistory", []).append(dict(
         at=datetime.now(timezone.utc).isoformat(), actor="server", modelId=model,
         origin="upgrade", reason=reason, normalLabel=label))
     return True
+
+
+def _end_missing_role(project, meta, db):
+    """An earlier version deleted the good label and left its role behind. Without a training nobody can tell: the good label
+    of a new project is chosen before any label is there."""
+    good = meta.get("normal_label")
+    if (project["task"] != "classification" or not good
+            or good.casefold() in {label.casefold() for label in _labels_of_today(meta, db)}
+            or not db.execute("SELECT 1 FROM jobs WHERE json_extract(body,'$.kind')='training' LIMIT 1").fetchone()):
+        return False
+    store.ask_for_good_label(
+        meta, f"양품 이름표(‘{good}’)가 사진과 이름표 목록에 없어 양품 지정을 해제하고 자동 합격과 라인 검사를 중지했습니다.", origin="upgrade")
+    return True
+
+
+def _labels_of_today(meta, db):
+    on_photos = [label for label, in db.execute("SELECT DISTINCT label FROM photos WHERE label IS NOT NULL")]
+    return dict.fromkeys([*meta.get("labels", []), *on_photos])
 
 
 def _end_taken_names(project, meta, db):
@@ -303,8 +318,7 @@ def _end_taken_names(project, meta, db):
     if project["task"] != "classification" or not meta.get("normal_aliases"):
         return False
     before = meta["normal_aliases"]
-    on_photos = [label for label, in db.execute("SELECT DISTINCT label FROM photos WHERE label IS NOT NULL")]
-    labels = dict.fromkeys([*meta.get("labels", []), *on_photos])
+    labels = _labels_of_today(meta, db)
     good = store.normal_label(dict(meta, photos={}, labels=list(labels)))
     for label in labels:
         if label != good:
@@ -316,6 +330,28 @@ def _end_taken_names(project, meta, db):
             origin="upgrade", normalLabel=good,
             reason=f"양품 이름표의 이전 이름(‘{'’, ‘'.join(ended)}’)을 다른 이름표가 사용하고 있어 더 이상 양품으로 판정하지 않습니다."))
     return bool(ended)
+
+
+_repaired = {}   # by its path, the catalogue of a project that this process has repaired
+
+
+def _catalogue(project):
+    """The file is another one after somebody put another copy of the project in its place."""
+    path = store.v2_dir(project) / "catalog.sqlite"
+    return path, path.stat().st_ino if path.is_file() else None
+
+
+def repair_once(project) -> bool:
+    """For ``access.enforce``: a project that came onto the disk after the start is repaired before its first request reads it."""
+    path, file = _catalogue(project)
+    if file and _repaired.get(path) == file:
+        return False
+    from .approval_revision import previewing
+    reading = previewing.set(False)   # a preview of the assistant reads only; the repair is no part of what it shows
+    try:
+        return migrate(project)
+    finally:
+        previewing.reset(reading)
 
 
 def migrate(project) -> bool:
@@ -337,15 +373,17 @@ def migrate(project) -> bool:
             changed = True
         if _end_taken_names(project, meta, db):
             changed = True
+        if _end_missing_role(project, meta, db):
+            changed = True
         model = meta.get("activeModelId")
         if model and db.execute("""SELECT 1 FROM jobs INDEXED BY model_input_issues
                                    WHERE json_extract(body,'$.inputFormatBlocked')=1 AND id=?""", (model,)).fetchone():
             _retire_designation(project, meta, model, INPUT_REMOVAL)
             changed = True
-        if not changed:
-            return False
-        db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(meta),))
-    return True
+        if changed:
+            db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(meta),))
+    _repaired.update([_catalogue(project)])
+    return changed
 
 
 def migrate_all(app) -> None:

@@ -834,6 +834,19 @@ def _model_good_classes(runtime, evaluation, state):
     return verdict.project_normal_classes(classes, state, roles)
 
 
+def _good_role(project, runtime, evaluation, state, comparison):
+    """The classes that count as good, whether the model has one good class, and whether it is the one of its own record: what
+    the doors ask before a pass. A comparison reads the labels of the training, for which the model has its class."""
+    from . import verdict
+    normal = _model_good_classes(runtime, evaluation, state) if project["task"] == "classification" else set()
+    if comparison or project["task"] != "classification":
+        return normal, True, True
+    record = getattr(runtime, "metadata", None) or getattr(runtime, "meta", None) or {}
+    if record.get("normalClasses"):   # a patch model names its good class so, and has no pass line
+        record = dict(passGate=dict(normalClass=record["normalClasses"][0]))
+    return normal, verdict.one_good_class(state, normal), verdict.own_good_class(state, normal, record)
+
+
 def _classification_comparison_facts(project, model, state, cohort, normal, recorded):
     """Annotate complete saved calls, including old comparisons, without rescoring or modifying the cache."""
     if not normal or not cohort or len(recorded.get("models", [])) != 1:
@@ -921,8 +934,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():
                 runtime = classifier(model, root.parent)
-                policy_normal = _model_good_classes(runtime, evaluation, state)
-                policy = routes._validation_policy(runtime,state) or {}
+                policy_normal, one, own = _good_role(project, runtime, evaluation, state, comparison)
+                policy = routes._validation_policy(runtime, state, own=True if comparison else None) or {}
                 threshold = store.review_threshold(state)
                 missed = rejected = review = wrong = flagged_good = 0
                 calls = []
@@ -931,20 +944,23 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                     pred = predictions[pid]["prediction"]
                     cutoff = policy.get("effectiveThreshold" if pred in policy_normal else "effectiveDefectThreshold",threshold)
                     decision = raw = verdict.verdict(pred,predictions[pid]["confidence"],policy_normal,cutoff)
-                    if decision == "OK" and (policy.get("reviewAllNormal") or inspection_region.hidden(state)):
+                    if not one:
+                        decision = raw = "REVIEW"
+                    elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)):
                         decision = "REVIEW"
                     # Ranking and safety checks still count every defect classified as good.
                     miss = truth not in normal and (raw == "OK" if comparison and not ranking_candidates
                                                     else pred in policy_normal)
                     calls.append(photo_call(pid, dict(prediction=pred, confidence=predictions[pid]["confidence"],
-                                                      verdict=decision), raw, missed=miss if normal else None))
+                                                      verdict=decision), raw, missed=miss if normal and one else None))
                     missed += miss
                     flagged_good += truth in normal and decision != "OK"
                     rejected += truth in normal and decision == "NG"
                     review += decision == "REVIEW"
                     wrong += misclassified(truth, pred)
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
-                                    missed=missed if normal else None,falseRejects=rejected if normal else None,
+                                    missed=missed if normal and one else None,falseRejects=rejected if normal else None,
+                                    **({} if own else {"foreignGood": True}),
                                     flaggedGood=flagged_good,review=review,wrong=wrong,msPerPhoto=None,
                                     sizeBytes=sum(p.stat().st_size for p in root.glob("*.onnx"))))
                 continue
@@ -956,7 +972,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         patch = (root / "patch.onnx").is_file()
         if runtime is None and task == "classification":
             runtime = classifier(model, root.parent)
-        policy_normal = _model_good_classes(runtime, evaluation, state) if task == "classification" else set()
+        policy_normal, one, own = _good_role(project, runtime, evaluation, state, comparison)
         if runtime is None and task == "detection":
             runtime = Detector(project, model)
         if runtime is None and task == "segmentation":
@@ -1020,7 +1036,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             miss = defect and (raw == "OK" if task == "classification" and comparison and not ranking_candidates
                                else pass_candidate(result, task, policy_normal))
             calls.append(photo_call(pid, result, raw, anomaly=task == "anomaly", patch=patch,
-                                    missed=miss if task != "classification" or normal else None))
+                                    missed=miss if task != "classification" or normal and one else None))
             missed += miss
             flagged_good += not defect and decision != "OK"
             rejected += not defect and decision == "NG"
@@ -1043,6 +1059,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             extra["orientedMetrics"] = summarize(oriented_rows,runtime.meta["classes"])
             extra["orientedMetrics"]["candidateFloor"] = "inspection_policy"
         inspection = task != "classification" or bool(normal)
+        if not own:
+            extra["foreignGood"] = True
         has_good = task != "detection" or any(not p.get("boxes") for p in photos)
         # The first photo also opens the runtime; it is timed but not counted when there are others.
         warm = 1 if len(durations) > 1 else 0
@@ -1052,7 +1070,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 **extra,flaggedGood=flagged_good if not failed else None,modelId=model,
                 total=len(photos),photos=calls,
                 photoIdsHash=photo_digest,
-                missed=missed if inspection and not failed else None,
+                missed=missed if inspection and one and not failed else None,
                 falseRejects=rejected if inspection and not failed and has_good else None,
                 review=review,
                 wrong=wrong if task == "classification" and not failed else None,

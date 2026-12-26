@@ -52,7 +52,7 @@ from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
 from . import folder_facts
-from .verdict import one_good_class, project_normal_classes
+from .verdict import one_good_class, own_good_class, project_normal_classes
 from . import display_names
 from . import inspection_region, leaving, line_stops
 from .decision_reasons import reason_message
@@ -320,14 +320,24 @@ def crossed_normal_role(state, recipe):
             (recipe.get("policyState") or {}).get("normalRevision", 0) != state.get("normalRevision", 0))
 
 
+def crossed_good_classes(state, recipe):
+    """A rename changes no number: does another class of the model count as good now than when the policy was frozen? Not
+    asked of a pass that was given (``pass_stops``): the model gave it by the class that it learned as good."""
+    frozen = recipe.get("policyState") or {}
+    if recipe.get("task") != "classification" or not frozen.get("normal_label") or not state.get("normal_label"):
+        return False   # a role that was set or ended has a number of its own
+    then, now = (project_normal_classes(recipe.get("classes") or (), dict(of, photos={})) for of in (frozen, state))
+    return then != now
+
+
 def crossed_pass_rule(state, recipe):
     return (recipe.get("mode") != "sorting" and
             (recipe.get("policyState") or {}).get("passRuleRevision", 0) != state.get("passRuleRevision", 0))
 
 
 def watch_policy_changed(state, recipe):
-    return (crossed_designation(state, recipe) or crossed_normal_role(state, recipe) or crossed_pass_rule(state, recipe)
-            or inspection_region.moved(recipe, state))
+    return (crossed_designation(state, recipe) or crossed_normal_role(state, recipe)
+            or crossed_good_classes(state, recipe) or crossed_pass_rule(state, recipe) or inspection_region.moved(recipe, state))
 
 
 def open_runtime(project, model):
@@ -898,9 +908,10 @@ def work(request, project, root):
                     # A folder inspection goes on: its photos say why they were not judged.
                     runtime, refused, complete = None, exc, False
                 field_config = None if spec.get("trial") else (spec.get("policy") or {}).get("fieldConfig")
-                if field_config and runtime is not None and lacks_one_good_class(
-                        project, spec["policyState"], model_id=model_id, meta=getattr(runtime, "metadata", None)):
-                    field_config = None   # nobody can tell what such a model called good: no evidence for it
+                learned = getattr(runtime, "metadata", None)
+                if field_config and learned and project["task"] == "classification" and not own_good_class(
+                        spec["policyState"], _classification_roles(project, model_id, spec["policyState"], meta=learned)[1], learned):
+                    field_config = None   # nothing opens the passes of such a model: no evidence for it
                 if field_config:
                     hashes, groups, known = field_evidence.excluded_inputs(project, model_id)
                 scoring_state = spec["policyState"]
@@ -1057,7 +1068,7 @@ def work(request, project, root):
                     drift_held = drift_watch.overlaps(current_state, recipe["modelId"], received_at)
                     reentry = designation.reentry_at(current_state, recipe["modelId"])
                     crossed = not recipe.get("trial") and crossed_designation(current_state, recipe)
-                    role_changed = crossed_normal_role(current_state, recipe)
+                    role_changed = crossed_normal_role(current_state, recipe) or crossed_good_classes(current_state, recipe)
                     missing_label = current_state.get("normalLabelRequired") or recipe["policyState"].get("normalLabelRequired")
                     rule_changed = crossed_pass_rule(current_state, recipe)
                     # A target change still needs the current target on a held candidate's
@@ -1256,9 +1267,10 @@ def _classification_roles(project, model_id, state, *, meta=None, labels=()):
 
 def lacks_one_good_class(project, state, *, meta=None, model_id=None):
     """The project has a good label, and the model knows neither it nor a standing earlier name of it, or more than one of
-    them. Such a model is no sorter and no judge: at every door its photos go to a person (``normal_label_changed``)."""
+    them. Such a model is no sorter and no judge: at every door its photos go to a person (``normal_label_changed``). A model of
+    an earlier format has no record of its classes: the labels of the project stand for them, as for its mode."""
     return project["task"] == "classification" and not one_good_class(
-        state, _classification_roles(project, model_id, state, meta=meta)[1])
+        state, _classification_roles(project, model_id, state, meta=meta, labels=state.get("labels", []))[1])
 
 
 def _classification_plan(project, model_id, state, *, meta=None, labels=()):
@@ -1944,7 +1956,7 @@ def watch_changes(db, latest_policy):
     ):
         previous = json.loads(old)
         earlier = previous.get("policyState") or {}
-        changed = crossed_normal_role(current, previous)
+        changed = crossed_normal_role(current, previous) or crossed_good_classes(current, previous)
         item = dict(at=at, previousModelId=previous["modelId"], modelId=model, lastPhotoNumber=last,
                     regionChanged=inspection_region.moved(previous, current), normalChanged=changed)
         if changed:

@@ -179,7 +179,8 @@ def test_warm_line_model_sees_atomic_replacement(model, monkeypatch):
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     monkeypatch.setattr(line.store, "metadata", lambda *_: ({},))
     monkeypatch.setattr(line.store, "job_entry", lambda *_: {"created_at": 1})
-    monkeypatch.setattr(line.inspection, "freeze_policy", lambda *_: dict(mode="classification", policy={}))
+    monkeypatch.setattr(line.inspection, "freeze_policy", lambda *_: dict(
+        mode="classification", policy={}, policyState=dict(normal_label="OK", photos={})))
     monkeypatch.setattr(line.inspection, "classifier", lambda *_: Classifier(model.parent))
     monkeypatch.setattr(patch_runtime, "load", lambda *_: None)
     project = dict(models_dir=model.parent.parent, task="classification")

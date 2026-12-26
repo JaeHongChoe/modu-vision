@@ -85,7 +85,7 @@ def red_mark_classifier(root):
     onnx.save(helper.make_model(body, opset_imports=[helper.make_opsetid("", 17)], ir_version=8), root / "classifier.onnx")
     (root / "model_meta.json").write_text(json.dumps(dict(
         engine="frozen_classifier", task="classification", classes=["OK", "NG"], input_size=[32, 32],
-        mean=[0] * 3, std=[1] * 3)), encoding="utf-8")
+        mean=[0] * 3, std=[1] * 3, passGate=dict(cutoff=.8, normalClass="OK"))), encoding="utf-8")
 
 
 def drift_reference_of_disc(root):

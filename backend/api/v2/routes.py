@@ -1730,7 +1730,8 @@ def delete_label(project_id: str, label: str, request: Request):
         if count:
             raise ApiV2Error(409, "label_not_empty", f"사진이 {count}장 있는 이름표는 지울 수 없습니다. 사진을 먼저 옮기거나 빼십시오.")
         _refuse_while_busy(request, project, "이름표를 지울")
-        was_normal = store.normal_label(state) == name   # in the spelling of the label, as long as it is there
+        # In the spelling of the label, as long as it is there; a label that only looks like it ends the role as well.
+        was_normal = store.normal_label(state) == name or store.leaves_good_role_behind(state, name)
         state["labels"] = [n for n in state.get("labels", []) if n != name]
         if was_normal:
             from .access import require_action, role
@@ -2717,7 +2718,8 @@ def _field_policy(project, model_id, model, state):
     return facts
 
 
-def _validation_policy(model, state, *, scores=None):
+def _validation_policy(model, state, *, scores=None, own=None):
+    """``own``: a comparison says that the model has the good class of its labels (``training_options._good_role``)."""
     from backend.api.v2 import verdict as rule
     if model is None:
         return None
@@ -2735,7 +2737,8 @@ def _validation_policy(model, state, *, scores=None):
             groups = [None] * len(rows)
         facts = policy(rows, normal, model.metadata, groups, state, model.root.name)
     elif rows is not None:
-        facts = rule.validation_policy(rows, normal, state.get("review_threshold"), model.metadata.get("targetReviewShare"))
+        facts = rule.validation_policy(rows, normal, state.get("review_threshold"), model.metadata.get("targetReviewShare"),
+                                       own=rule.own_good_class(state, normal, model.metadata) if own is None else own)
     else:
         return None
     # Preserve the underlying approval/hold decision. Count pass candidates at
@@ -3269,7 +3272,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     if held:
         decision = "REVIEW"
     return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
-            "verdict": decision, "heldModelGood": held}
+            "verdict": decision, "heldModelGood": held,
+            **({"reason": "normal_label_changed"} if held and not rule.own_good_class(state, normal, metadata) else {})}
 
 
 @router.put("/projects/{project_id}/photos/{photo_id}/annotation", responses=output.json_response(output.PhotoChanged), openapi_extra=policy('write', detection.Annotation))
@@ -3839,6 +3843,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   and not inspection_region.evaluation_answers(project["task"], state).defective)
     if no_defects:
         scores["missed"] = None
+    foreign = bool(scores and scores.pop("foreignGood", False))   # the passes of such a model are held at every door
     share = evaluated / len(cohort)
     report = dict(id=uuid.uuid4().hex, modelId=model_id, manifestDigest=digest, trainingManifestDigest=job["manifestDigest"],
                   label="현재 이름표로 다시 평가", evaluatedAt=time.time(),
@@ -3846,7 +3851,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
                   originalTotal=len(cohort), evaluated=evaluated, excluded=len(excluded), exclusions=excluded,
                   excludedPhotos=[dict(id=pid, name=cohort[pid]["file"]) for pid in sorted(excluded)],
                   coverage=share, partial=share < 0.9 or bool(failed),
-                  rankingAllowed=share >= 0.9 and not failed and not no_defects, metrics=scores)
+                  rankingAllowed=share >= 0.9 and not failed and not no_defects and not foreign, metrics=scores)
     with store.edit_job(project,model_id) as entry:
         if entry.get("deletedAt"):
             raise ApiV2Error(410,"model_deleted","삭제된 모델입니다.")
