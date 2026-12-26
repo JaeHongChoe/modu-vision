@@ -518,6 +518,7 @@ def main_plain(scenario, workdir, points, seed, mode="kill"):
     ``kill`` (SIGKILL at write boundaries and random times), ``full`` (the work folder on a tmpfs that fills after a
     random number of bytes) or ``fsize`` (RLIMIT_FSIZE, so a write past a random file size fails).
     """
+    import select
     import tempfile
 
     for name in getattr(scenario, "imports", ()):
@@ -535,7 +536,9 @@ def main_plain(scenario, workdir, points, seed, mode="kill"):
         return
     shutil.copytree(work, template, symlinks=True)
 
-    def operate(write, kill_at=None, limit=None):
+    guard_timers = mode == "kill" and getattr(scenario, "guard_timers", False)
+
+    def operate(write, kill_at=None, limit=None, stop_at=None):
         full = bool(limit and limit[0] == "full")
         if full:
             tmpfs_jail(work, ROOMY)
@@ -551,12 +554,27 @@ def main_plain(scenario, workdir, points, seed, mode="kill"):
                 import resource
                 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
                 resource.setrlimit(resource.RLIMIT_FSIZE, (limit[1], resource.RLIM_INFINITY))
-            write({"ready": time.monotonic(), "used": used if full else None})
+            if not guard_timers:
+                write({"ready": time.monotonic(), "used": used if full else None})
             if kill_at is not None:
                 arm_boundaries(kill_at)
+            accesses = 0
+            if guard_timers and kill_at == 0:  # calibration and timed cuts use the same instrumentation
+                def progress(event, args):
+                    nonlocal accesses
+                    # Reads and directory walks also mark progress between writes to a buffered archive.
+                    if event in ("open", "os.scandir"):
+                        accesses += 1
+                        if accesses == stop_at:
+                            os.killpg(0, signal.SIGKILL)
+
+                sys.addaudithook(progress)
+            if guard_timers:
+                # Start the clock after installing the hooks, just as the operation begins.
+                write({"ready": time.monotonic()})
             try:
                 scenario.run(work, ctx)
-                write({"done": time.monotonic(), "boundaries": BOUNDARIES["count"],
+                write({"done": time.monotonic(), "boundaries": BOUNDARIES["count"], "accesses": accesses,
                        "used": used_bytes(work) if full else None})
             except BaseException as exc:
                 if not limit:
@@ -598,8 +616,13 @@ def main_plain(scenario, workdir, points, seed, mode="kill"):
     rng = random.Random(seed)
     if mode == "kill":
         at_boundaries, timed = boundary_points(total, points, seed, getattr(scenario, "every_boundary", EVERY_BOUNDARY))
-        plan = [("boundary", k) for k in at_boundaries] + [("time", rng.uniform(0, duration * 1.1))
-                                                           for _ in range(timed)]
+        plan = [("boundary", k) for k in at_boundaries]
+        for _ in range(timed):
+            # Race the asynchronous timer (which can interrupt a write) against the same fraction
+            # of file accesses in the child. A late parent then still cuts across the whole backup.
+            fraction = rng.random()
+            stop = 1 + int(fraction * done["accesses"]) if guard_timers else None
+            plan.append(("time", (fraction * (duration * 1.1), stop)))
     elif mode == "full":
         restore(template, work)
         shutil.rmtree(post, ignore_errors=True)
@@ -626,21 +649,30 @@ def main_plain(scenario, workdir, points, seed, mode="kill"):
         restore(template, work)
         shutil.rmtree(post, ignore_errors=True)  # a round that hands over nothing must not be checked on old data
         if kind == "boundary":
-            lines, _ = run_child(lambda write: operate(write, point), tag, timeout)
+            lines, status = run_child(lambda write: operate(write, point), tag, timeout)
         elif kind == "time":
-            pid, read = _fork(operate, tag)
+            point, stop_at = point
+            if guard_timers:
+                pid, read = _fork(lambda write: operate(write, 0, stop_at=stop_at), tag)
+            else:
+                pid, read = _fork(operate, tag)
             buffer = b""
             while b'"ready"' not in buffer:
                 chunk = os.read(read, 4096)
                 if not chunk:
                     break
                 buffer += chunk
-            time.sleep(point)
-            _reap(pid, tag)
+            if guard_timers:
+                select.select([read], [], [], point)  # wake early on the child's cut (EOF)
+            else:
+                time.sleep(point)
+            status = _reap(pid, tag)
             lines = _read_lines(read, buffer)
         else:
             lines, _ = run_child(lambda write: operate(write, limit=(kind, point)), tag, timeout)
         finished = any("done" in line for line in lines)
+        if guard_timers and not finished and (status == -1 or os.waitstatus_to_exitcode(status) != -signal.SIGKILL):
+            lines.append({"error": f"expected SIGKILL, got wait status {status}"})
         finished_rounds += finished
         refused = next((line["refused"] for line in lines if "refused" in line), None)
         if refused:
@@ -656,12 +688,16 @@ def main_plain(scenario, workdir, points, seed, mode="kill"):
         if found:
             violations.append({"round": index, "point": round(point, 4), "found": found[:4]})
         with open(workdir / "progress.log", "a", encoding="utf-8") as stream:
-            stream.write(json.dumps([index, round(point, 4), finished, found[:2]], ensure_ascii=False) + "\n")
+            entry = [index, round(point, 4), finished, found[:2]]
+            if guard_timers and kind == "time":
+                entry.append(stop_at)
+            stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
         if found and os.environ.get("MV_FAULT_STOP_FIRST"):  # a check run only needs to see one
             break
     print(json.dumps({
         "mode": mode, "seed": seed, "points": len(plan), "duration": round(duration, 3), "boundaries": total,
         **({"boundary_points": len(at_boundaries), "time_points": timed} if mode == "kill" else {}),
+        **({"accesses": done["accesses"]} if guard_timers else {}),
         **({"span": span, "base": base} if mode == "full" else {}),
         "killed": len(plan) - finished_rounds, "completed": finished_rounds, "calibration": clean,
         "violations": violations[:20], "violation_rounds": len(violations), "kinds": kinds, "outcomes": outcomes,

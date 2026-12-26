@@ -230,9 +230,10 @@ export function fakeLabelDrafts(
           licence: 'Apache-2.0 (OpenCV) · 모델 파일 없음',
         },
         outline: {
-          engine: 'grabcut',
-          name: 'GrabCut (OpenCV)',
-          licence: 'Apache-2.0 (OpenCV) · 모델 파일 없음',
+          // 가짜 서버의 보조 도구(smart)는 언제나 제안을 만든다.
+          engine: 'sam',
+          name: 'SAM 2.1 Hiera Tiny',
+          licence: 'Apache-2.0 (Meta) · 관리자 설치',
         },
       };
     },

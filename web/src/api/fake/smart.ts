@@ -51,6 +51,7 @@ export function fakeSmart(
         polygons: [corners],
         rotatedBox: corners,
         tightBox: [x, y, right - x, bottom - y],
+        replaces: [],
         maskPng: pngDataUrl(encodePng(width, height, 1, pixels)).split(',')[1]!,
       };
       pending.set(key, proposal);

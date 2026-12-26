@@ -12,6 +12,9 @@
 .has-board .drop.compact {
   padding: var(--s-2) var(--s-4);
 }
+.has-board .title-row .eyebrow {
+  margin-bottom: 0;
+}
 .board-summary {
   display: flex;
   flex-wrap: wrap;
@@ -609,6 +612,21 @@
 .footdock > .selbar > * {
   flex: none;
 }
+.footdock > .selbar.undobar {
+  white-space: normal;
+}
+.footdock > .selbar.undobar > b {
+  flex: 0 1 auto;
+}
+/* 크게 보기: 이름표를 붙인 뒤 머문 사진의 줄. 저장 알림보다 약하게 보이지 않게 한다 */
+.lb-feedback .lb-stayed {
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+/* 알림이 있는 동안 학습 안내는 자동 점검 아래에 보인다 */
+.footdock > .selbar.undobar + .footbar .why {
+  display: none;
+}
 .selection-sheet .btn.to {
   justify-content: flex-start;
   white-space: normal;
@@ -825,4 +843,59 @@
 .drop-row span.allowance-line {
   display: block;
   margin: var(--s-1) 0 0;
+}
+
+/* 이름표 가져오기: 진행 문장은 서랍을 어디까지 내렸든 서랍 아래쪽에 보인다 */
+.exchange .exchange-progress {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin: var(--s-3) 0 0;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.exchange-progress p,
+.exchange-paired p,
+.exchange-without p,
+.exchange-fewmatch p {
+  margin: 0;
+}
+.exchange-paired,
+.exchange-without {
+  display: grid;
+  gap: var(--s-1);
+}
+.exchange-faulty-lines {
+  margin: 0;
+  padding-left: var(--s-5);
+  max-height: 14rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.exchange-map th:nth-child(2),
+.exchange-map td:nth-child(2) {
+  white-space: nowrap;
+}
+/* 이름은 낱말 안에서 끊지 않는다. 칸보다 긴 이름만 줄을 나눈다 */
+.exchange-map th:first-child {
+  min-width: 6rem;
+  max-width: 15rem;
+  overflow-wrap: break-word;
+  word-break: keep-all;
+}
+.exchange-map input[hidden] {
+  display: none;
+}
+.exchange-map .select {
+  width: 100%;
+}
+.exchange-map .select + input {
+  margin-top: var(--s-1);
 }

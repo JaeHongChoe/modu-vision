@@ -1,6 +1,6 @@
 /**
  * 현장에서 배운 것 · 변화 감지 화면의 문구. 어조와 용어는 messages.ts 머리의 용어집을 따른다.
- * 날짜는 domain/drift.ts의 dayLabel로 이 컴퓨터 시간대의 월·일로 쓴다. 시간대 이름은 쓰지 않는다.
+ * 날짜는 설치 서버의 시간대를 따른다.
  */
 import type { Metric, MetricState } from './domain/drift';
 import { operation } from './messages.operation';
@@ -29,8 +29,8 @@ export const drift = {
 
   volume: {
     title: '검사량과 현재 판정',
-    start: (stamp: string) =>
-      `이 컴퓨터 시각 ${stamp}부터 24시간씩 집계합니다. 마지막 날은 현재까지입니다.`,
+    start: (day: string, zone: string) =>
+      `서버 시간대 ${zone} · ${day}부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다.`,
     total: (count: number) => `${n(count)}장 검사`,
     perDay: (avg: number) => {
       if (avg > 0 && avg < 0.1) return '하루 평균 0.1장 미만';
@@ -199,7 +199,7 @@ export const field = {
     title: '이름표 후보로 보낸 사진',
     trial: operation.trial.tag,
     trialScope: (count: number) =>
-      `시험 검사 후보 ${n(count)}장 · 현장 후보와 재학습 권장 기준에서 제외했습니다.`,
+      `비운영 검사 후보 ${n(count)}장 · 현장 후보와 재학습 권장 기준에서 제외했습니다.`,
     trialConfirmed: '이름표를 확인한 시험 사진',
     originUnknown: '검사 출처 확인 불가',
     unverified: (count: number) =>
@@ -247,7 +247,7 @@ export const field = {
     choice: (verdict: string, trial: boolean, number: string, name: string) =>
       `${trial ? operation.trial.tag + ' · ' : ''}${verdict} · ${number} · ${name}`,
     selection: (run: string, photo: string) => `검사 번호 ${run} · No. ${photo}`,
-    trialHold: '시험 검사에서 고른 사진이 있습니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
+    trialHold: '비운영 검사에서 고른 사진이 있습니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
     sorting: '종류만 분류한 사진은 합격·불합격 비교에 쓸 수 없습니다.',
     first: '처음 목록',
     more: '다음 목록',
@@ -324,11 +324,24 @@ export const field = {
     running: '비교 중…',
     frozen: (count: number) => `고정한 평가 사진 ${n(count)}장`,
     fixedAt: (when: string) => `${when}에 고정`,
+    /** 합격으로 고정한 뒤 사람이 불합격으로 판정한 사진. 위의 합격·불합격 수가 고정할 때와 다른 이유다. */
+    changed: (count: number) =>
+      `고정한 뒤 불합격으로 바뀐 사진 ${n(count)}장은 불합격으로 비교합니다.`,
     notFrozen:
       '위의 ‘판정한 사진 보내기’에서 평가 사진을 먼저 고정하십시오. 그 뒤에 학습한 모델을 비교할 수 있습니다.',
     noActive: '비교할 기준이 되는 운영 모델이 없습니다. 모델 목록에서 먼저 지정하십시오.',
     noRecord:
-      '고정한 사진의 판정이나 출처를 확인할 수 없어 비교할 수 없습니다. 원래 검사 기록을 확인하십시오.',
+      '고정한 사진 가운데 출처나 종류를 확인할 수 없는 사진이 있어 비교할 수 없습니다. 원래 검사 기록을 확인하십시오.',
+    waiting: {
+      title: (count: number) => `재검이거나 확인을 기다리는 평가 사진 ${n(count)}장`,
+      body: '아래 사진을 모두 합격 또는 불합격으로 확정할 때까지 모델을 비교할 수 없습니다.',
+      line: '라인 판정',
+      noName: '이름 없는 사진',
+      number: (decision: string) => `판정 번호 ${decision}`,
+      open: (name: string) => `${name} 확인`,
+      more: (count: number) =>
+        `그 밖에 ${n(count)}장이 더 있습니다. 위의 사진을 확정하면 이어서 표시합니다.`,
+    },
     unavailable: (count: number) =>
       `고정한 원본 ${n(count)}장을 확인할 수 없어 비교를 중단했습니다. 관리자에게 원본을 복구해 달라고 요청한 뒤 다시 확인하십시오.`,
     checkAgain: '고정한 원본 다시 확인',
