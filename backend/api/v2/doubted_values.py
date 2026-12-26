@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+NAME = "doubted_values"
 TABLE = """create table if not exists main.doubted_values(
     kind text not null, pid integer not null, place text not null, here, record, at text not null,
     primary key(kind, pid, place))"""
@@ -31,7 +32,7 @@ def mark(db, kind, pid, place, here, record):
 
 def marked(db, kind, pids=None):
     """``{(photo, place)}`` of this kind, of these photos or of the whole inspection."""
-    if not db.execute("select 1 from main.sqlite_master where name='doubted_values' and type='table'").fetchone():
+    if not db.execute("select 1 from main.sqlite_master where name=? and type='table'", (NAME,)).fetchone():
         return frozenset()
     sql, given = "select pid,place from main.doubted_values where kind=?", [kind]
     if pids is not None:

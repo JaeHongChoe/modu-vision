@@ -58,7 +58,8 @@ def test_no_true_form_in_the_place_of_another_makes_a_pass(reviewers, monkeypatc
         places.append(in_every_place(case))
     exits.compared_again(case)
     places.append(in_every_place(case))
-    assert all(len(found) == 14 and set(found.values()) == {REVIEW} for found in places), places
+    # An undo that nobody can read takes nothing back: a reject before it stands again.
+    assert all(len(found) == 14 and set(found.values()) <= {REVIEW, exits.REJECT} for found in places), places
 
 
 UNDONE = "A:OK A:undo A:OK"   # and the undo of it that says a return: the pass above it stands on what nobody can show
@@ -125,7 +126,7 @@ def test_nothing_but_a_reject_is_stored_on_a_doubted_photo(reviewers, monkeypatc
     for step in ("A:OK", "B:undo", "M:undo"):
         answer = act(step)
         assert (answer.status_code, answer.json()["code"]) == (409, AWAY), answer.text
-    assert kept_actions(case.project, case.run, 1) == before
+    assert kept_actions(case.project, case.run, 1) == before and len(marks(case)) == 1   # by the comparison after the first
     act("B:NG").raise_for_status()
     assert len(marks(case)) == 1 and set(in_every_place(case).values()) == {exits.REJECT}
     exits.compared_again(case)
@@ -133,11 +134,14 @@ def test_nothing_but_a_reject_is_stored_on_a_doubted_photo(reviewers, monkeypatc
     assert act("A:OK").status_code == act("B:undo").status_code == 409
 
 
-def test_an_agreement_and_an_answer_to_a_region_ask_the_record_too(reviewers, monkeypatch):
+def test_an_agreement_asks_the_record(reviewers, monkeypatch):
     case, act, _ = undone(reviewers, monkeypatch)
-    answer = second_check(case)("agree", 3)
+    second = second_check(case)
+    second("claim", 3).raise_for_status()
+    answer = second("agree", 3, visibleMs=600)
     assert (answer.status_code, answer.json()["code"]) == (409, AWAY), answer.text
-    # What is refused is compared next, and marked there.
+    # What is refused leaves no mark. The next request compares this inspection, although its change mark did not move.
+    assert marks(case) == []
     assert set(in_every_place(case).values()) == {REVIEW} and len(marks(case)) == 1
 
 
@@ -147,8 +151,8 @@ def test_a_region_answer_asks_the_record(reviewers, monkeypatch):
     row = max(kept_actions(case.project, case.run, 1))
     set_action(case.project, case.run, 1, row, json.dumps(dict(RETURNED, seq=json.loads(
         kept_actions(case.project, case.run, 1)[row])["seq"])))
-    answer = exits.answer_region(case, case.other, "confirm")
-    assert (answer.status_code, answer.json()["code"]) == (409, AWAY), answer.text
+    with pytest.raises(AssertionError, match=AWAY):
+        exits.answer_region(case, case.other, "confirm")
 
 
 def test_the_record_is_not_written_over_a_difference(reviewers, monkeypatch):

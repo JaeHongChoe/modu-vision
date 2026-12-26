@@ -115,6 +115,7 @@ _checking = {}   # project stores whose inspections are being read again right n
 _comparing = {}  # the one thread a store is compared on because a request needed it: (thread, when its wait ends)
 _without_settings = set()  # stores that were compared while their settings were damaged (``_catalogue``)
 _behind = {}     # stores to compare again, because the ledger does not follow an inspection: {the differences that asked}
+_read_again = {}   # {store: the inspections that comparison reads whatever their mark says} (``doubted_values``)
 _failed = {}     # stores whose last such comparison failed: (when it may be tried again, the exception)
 _failures = {}   # ... and how many in a row
 FAILURES = 2     # so many, and the project counts as one that did not start (``_compare``)
@@ -2054,12 +2055,15 @@ def ledger_exchanged(directory):
     ask_again(directory, "ledger")
 
 
-def ask_again(directory, what):
-    """The comparison of a start is owed again: the next request makes it, or the follow-up loop when none comes."""
+def ask_again(directory, what, *, read=False):
+    """The comparison of a start is owed again: the next request makes it, or the follow-up loop when none comes.
+    ``read``: ``what`` is an inspection, which it reads again although its mark did not move."""
     key = str(directory)
     with _guard:
         _built.discard(key)
         _behind.setdefault(key, set()).add((what, None))
+        if read:
+            _read_again.setdefault(key, set()).add(what)
 
 
 def compare_again(root):
@@ -2237,7 +2241,7 @@ def ensure(project, *, stop=None, announce=False):
                 if (store.v2_dir(project) / decision_records.FILE).is_file():
                     with decision_records.connection(store.v2_dir(project)) as db:
                         gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
-                rebuild(project, full=full, progress=progress, gaps=gaps)
+                rebuild(project, full=full, progress=progress, gaps=set(gaps) | _read_again.get(key, set()))
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
                     db.execute("begin immediate")
@@ -2254,6 +2258,7 @@ def ensure(project, *, stop=None, announce=False):
                 _checking.pop(key, None)
         with _guard:
             _built.add(key)
+            _read_again.pop(key, None)
     flush(project, force=True, timeout=None)  # also a stop between a decision and its repeats' return
     # The same for a copy still waiting for its folder, or one whose folder could not be reached. In the mover's thread,
     # which nobody waits for longer than this: a copy whose publication was interrupted is compared with what is there

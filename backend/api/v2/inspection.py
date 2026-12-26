@@ -3111,7 +3111,7 @@ def require_readable(db, root, pid):
     """Before anything but a reject is stored on a photo (``photo_history.unreadable``, ``doubted_values``)."""
     if doubted_values.against_record(db, root.name, pid):
         # What is refused leaves no mark in the inspection: the comparison that is owed now writes it.
-        carried.ask_again(root.parent.parent, root.name)
+        carried.ask_again(root.parent.parent, root.name, read=True)
     elif not photo_history.unreadable(db, [pid]):
         return
     raise ApiV2Error(409, "record_unmatched", "이 사진의 판정 기록에 해석할 수 없는 항목이 있어 합격 판정과 되돌리기, 이견 정리를 "

@@ -210,14 +210,17 @@ def action(body, revision, row=None, base=None, followed=False, entered=None, so
 def read_actions(db, pids=None):
     """``(photo, revision, action or None)`` of these photos, or of the whole inspection. The one reader of the table.
     An action that the decision record contradicts (``doubted_values``) is one that nobody can read."""
-    rows = db.execute("select 1 from main.sqlite_master where name='decisions' and type='table'").fetchone()
+    found = {name for name, in db.execute("select name from main.sqlite_master where type='table' and name in ('decisions',?)",
+                                          (doubted_values.NAME,))}
+    rows = "decisions" in found
+    doubted = doubted_values.marked(db, doubted_values.ACTION, pids) if doubted_values.NAME in found else ()
     sql = f"""select a.pid,a.revision,case when typeof(a.body)='text' then cast(a.body as blob) end,
                      {"d.pid is not null,d.event,d.previous,d.decision" if rows else "0,null,null,null"}
               from main.decision_actions a {"left join main.decisions d on d.pid=a.pid and d.revision=a.revision" if rows else ""}"""
     if pids is not None:
         sql += " where a.pid in (select value from json_each(?))"
     rows = db.execute(sql + " order by a.pid,a.revision", () if pids is None else (json.dumps(list(pids)),))
-    base, sorts, doubted = None, cache(lambda: _sorts(db)), doubted_values.marked(db, doubted_values.ACTION, pids)
+    base, sorts = None, cache(lambda: _sorts(db))
     for (pid, revision, body, there, *row), after in pairwise(chain(rows, [(None,)])):
         found = None if (pid, str(revision)) in doubted else action(
             body, revision, row if there else None, base, after[0] == pid, _entered(db, pid, revision), sorts)

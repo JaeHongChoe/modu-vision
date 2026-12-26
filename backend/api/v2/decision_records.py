@@ -460,13 +460,12 @@ def derive(db, root, project_id, spec, pid, data=None):
         if history and db.execute("select 1 from sqlite_master where name='decision_actions'").fetchone():
             from .photo_history import read_actions
             acts = {revision: said for _, revision, said in read_actions(db, [pid])}
-        doubted = doubted_values.marked(db, doubted_values.ACTION, [pid])
         for event in history:
             meta = acts.get(event["revision"])
             if meta is None:
                 if event["revision"] in acts:   # nobody can read it: ``history_entries.accepted`` takes no such entry
                     event["act"] = None
-                    if (pid, str(event["revision"])) in doubted:
+                    if (pid, str(event["revision"])) in doubted_values.marked(db, doubted_values.ACTION, [pid]):
                         event[doubted_values.DOUBTED] = True   # an older copy of the inspection has no mark of it
                 continue
             # What the person did and meant, as a line record says it (``act``): the opinions are read from it
