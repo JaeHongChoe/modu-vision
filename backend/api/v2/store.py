@@ -381,6 +381,11 @@ def review_threshold(state: dict) -> float:
     return DEFAULT_REVIEW_THRESHOLD if value is None else float(value)
 
 
+def renamed_aliases(state: dict, old: str, new: str) -> list[str]:
+    """The earlier names of the renamed good label, both for the preview and for the commit."""
+    return list(dict.fromkeys(a for a in [old, *state.get("normal_aliases", [])] if role_key(a) != role_key(new)))
+
+
 def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     """Update the label and move existing files through the catalogue's recovery journal."""
     from .moves import apply
@@ -392,8 +397,7 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
     if was_normal:
         criterion_event(state, "normal_label", "server")
-        aliases = [a for a in [old, *state.get("normal_aliases", [])] if role_key(a) != role_key(new)]
-        state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
+        state["normal_label"], state["normal_aliases"] = new, renamed_aliases(state, old, new)
     apply(project, state, selected, new, keep_old_labels=False)
 
 

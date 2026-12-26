@@ -141,10 +141,10 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
 
     def build(task, *, weights=True):
         client, base, project = two(task)
-        if weights and task in ("anomaly", "segmentation"):
+        if not weights and task in ("anomaly", "segmentation"):
             # A bound engine must have an identity, even when the network response is a stand-in.
             name = "patchcore.onnx" if task == "anomaly" else "segmenter.onnx"
-            (Path(project["models_dir"]) / WHOLE / name).touch()
+            (Path(project["models_dir"]) / WHOLE / name).unlink()
         change(project, dict(fieldAuditPercent=0, secondCheckPercent=0))
         if task == "anomaly":
             assessed = anomaly.assessment

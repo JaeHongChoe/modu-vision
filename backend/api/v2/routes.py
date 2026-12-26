@@ -1761,10 +1761,13 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
             label_requests.refuse_good_class(project, state, old)
         waiting = label_requests.standing(state)
         if store.normal_label(state) == old:  # Its earlier names stay good, so the good label has one name more.
-            missed_evidence.require_read(project, dict(
-                state, normal_label=new, normal_aliases=[old, *state.get("normal_aliases", [])],
-                labels=[new if label == old else label for label in state.get("labels", [])],
-                labelRenames=[*(state.get("labelRenames") or []), [old, new]]))
+            # Preview all labels after the move. A photo still at its old path must not make the old name
+            # look occupied and force a second reading of all results inside the commit.
+            after = store.without_photos(state, {"labels": store.all_labels(state)})
+            after["labels"] = [new if label == old else label for label in after["labels"]]
+            after.update(normal_label=new, normal_aliases=store.renamed_aliases(state, old, new),
+                         labelRenames=[*(state.get("labelRenames") or []), [old, new]])
+            missed_evidence.require_read(project, after)
         if new != old:
             state.setdefault("labelRenames", []).append([old, new])
             if project["task"] == "segmentation":
@@ -3371,14 +3374,14 @@ def _predict_photo(request, project, model_id, data, name, *, policy_state, runt
     from backend.engine.enhancement_runtime import LEARNED
     require_original_bytes(data)
     entry = require_model_kind(project, model_id)
-    if policy_state is None:
-        policy_state = _photo_state(project, model_id, entry)
     spec = entry.get("enhancement")
     if spec:
         sidecar = model_files.stored(Path(project["models_dir"]) / model_id / "model_meta.json")
         if sidecar is None or json.loads(sidecar).get("enhancement") != spec:
             raise ApiV2Error(409, "enhancement_mismatch", "학습에 기록된 화질 개선 레시피를 확인하십시오.")
     try:
+        if policy_state is None:
+            policy_state = _photo_state(project, model_id, entry)
         model_input, region = inspection_region.prepare(project, data, policy_state)
     except inspection_region.READ_ERRORS:
         logging.getLogger(__name__).exception("Inspection region unavailable")

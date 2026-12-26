@@ -176,6 +176,7 @@ for (const viewport of SIZES)
       }
       const message = '‘양품’은 다른 이름표가 쓰던 이름이므로 다른 이름을 입력하십시오.';
       await expect(page.getByText(message, { exact: false }).first()).toBeInViewport();
+      await expect(page.locator('#normal-label')).toHaveValue('정상');
       await shot(page, 'refused-move');
       expect(Object.values(await labels(id))).toEqual([null, null, null]);
     });

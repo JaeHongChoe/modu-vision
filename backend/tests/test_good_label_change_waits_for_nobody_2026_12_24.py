@@ -86,9 +86,13 @@ def test_a_save_beside_a_change_does_not_wait_for_the_reading(slowed):
     assert one(s.client, s.base, s.good)["label"] == "NG" and recorded(s.project) == [s.defect]
 
 
-@pytest.mark.parametrize("act", ["choice", "change", "rename", "with a name"])
+@pytest.mark.parametrize("act", ["choice", "change", "rename", "rename photos only", "with a name"])
 def test_the_reading_holds_neither_the_project_nor_the_catalogue(slowed, act):
     s = slowed
+    if act == "rename photos only":
+        with store.transaction(s.project) as state:
+            state["labels"] = [label for label in state["labels"] if label != "OK"]
+        act = "rename"
     if act in ("change", "rename"):
         make_good(s.client, s.base, "OK").raise_for_status()
     s.slow()

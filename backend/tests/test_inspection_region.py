@@ -282,8 +282,12 @@ def test_inspection_masks_the_model_input_and_sends_outside_findings_to_review(s
 
 
 def test_run_holds_passes_when_the_model_was_not_evaluated_with_the_region(server, monkeypatch):
-    _, api = server
+    from backend.tests.test_operating_model import _project
+    app, api = server
     pid = create(api, "영역 보류")
+    root = Path(_project(app, pid)["models_dir"]) / "test"
+    root.mkdir(parents=True)
+    (root / "classifier.onnx").touch()
     base = f"/api/v2/projects/{pid}"
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(routes, "require_model_kind", lambda *args, **kwargs: {})
@@ -542,6 +546,14 @@ def test_field_confirmation_and_approval_belong_to_the_scored_area():
     assert designation.pass_criterion(legacy, "active", None)["rule"] == "held"
 
 
+def _reassessment(model, source, digest, total, evaluated, metrics):
+    """A saved evaluation as the result reader and the region approval both read it."""
+    return dict(id="region-evaluation", modelId=model, manifestDigest=digest, trainingManifestDigest=source,
+                label="영역 평가", evaluatedAt=1., evaluatedBy="server", originalTotal=total, evaluated=evaluated,
+                excluded=total - evaluated, exclusions={}, coverage=evaluated / total, partial=evaluated != total,
+                rankingAllowed=evaluated == total, metrics=dict(metrics, modelId=model) if metrics else None)
+
+
 @pytest.mark.usefixtures("defect_evidence")
 def test_changed_rule_blocks_a_relaxation_until_the_new_area_is_assessed_and_a_missed_defect_blocks_it(server, monkeypatch):
     from backend.tests.test_operating_model import _project, mark_designated
@@ -589,8 +601,7 @@ def test_changed_rule_blocks_a_relaxation_until_the_new_area_is_assessed_and_a_m
     def reassess(evaluated, missed, reason):
         metrics = dict(missed=missed, falseRejects=2, review=1) if evaluated else None
         with store.edit_job(project, model) as entry:
-            entry.setdefault("evaluations", []).append(dict(manifestDigest="test", originalTotal=10,
-                                                            evaluated=evaluated, metrics=metrics))
+            entry.setdefault("evaluations", []).append(_reassessment(model, "original", "test", 10, evaluated, metrics))
         active = api.get(base + "/inspection-region").json()["activeModel"]
         assert active["approvalBlockedBy"] == reason
         exported = inspection_region.package_record(project, model)
@@ -719,8 +730,7 @@ def test_region_zero_for_another_normal_label_cannot_clear_approval(tmp_path, mo
     answers = inspection_region.evaluation_answers("classification", dict(state, photos=photos),
                                                    entry["manifestDigest"])
     photo = dict(photoId="p", modelVerdict="NG", prediction="구리색", score=.96, missed=False)
-    test = dict(manifestDigest="b" * 64, originalTotal=1, evaluated=1,
-                metrics=dict(total=1, missed=0, review=0, photos=[photo]))
+    test = _reassessment("m", entry["manifestDigest"], "b" * 64, 1, 1, dict(total=1, missed=0, review=0, photos=[photo]))
     entry["evaluations"] = [test]
     monkeypatch.setattr(store, "job_entry", lambda *_: entry)
     monkeypatch.setattr(store, "metadata", lambda *_: (state, {}))
@@ -767,8 +777,7 @@ def test_same_region_reevaluation_miss_keeps_approval_and_export_on_hold(tmp_pat
     answers = inspection_region.evaluation_answers("classification", dict(state, photos=photos),
                                                    entry["manifestDigest"])
     call = dict(photoId="p", modelVerdict="OK", verdict="REVIEW", prediction="양품", score=.94, missed=True)
-    item = dict(manifestDigest="b" * 64, originalTotal=1, evaluated=1,
-                metrics=dict(total=1, missed=1, review=1, photos=[call]))
+    item = _reassessment("m", entry["manifestDigest"], "b" * 64, 1, 1, dict(total=1, missed=1, review=1, photos=[call]))
     entry["evaluations"] = [item]
     monkeypatch.setattr(store, "job_entry", lambda *_: entry)
     monkeypatch.setattr(store, "metadata", lambda *_: (state, {}))

@@ -498,6 +498,10 @@ export function useMovePhotos(projectId: string) {
     onError: async (error) => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+        // 다른 사람이 양품 이름을 바꾼 사이에 보낸 이동은 칸과 양품 지정이 함께 바뀐다.
+        ...(error instanceof ApiError && error.code === 'label_name_used'
+          ? [qc.invalidateQueries({ queryKey: keys.project(projectId) })]
+          : []),
         ...(isRevisionConflict(error)
           ? [qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) })]
           : []),

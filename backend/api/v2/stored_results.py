@@ -430,12 +430,17 @@ def _mark(path):
                         for info in ((own, path.stat()) if stat.S_ISLNK(own.st_mode) else (own,)))
 
 
-def _marks(project, model_id):
+def _marks(project, model_id, *, compare_held=False):
     """The identity of what the results are read from: the catalogue, whose counter moves with each commit, and the files."""
     marks = [store.catalogue_mark(project)]
     for path in _files(Path(project["models_dir"]) / model_id) if project.get("models_dir") else ():
         try:
-            marks.append(_mark(path))
+            if compare_held and path.name in model_files.SETTINGS:
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    return None
+                marks.append((path.name, model_files.file_digest(path)))
+            else:
+                marks.append(_mark(path))
         except OSError:
             return None
     return tuple(marks) if marks[0] else None
@@ -449,10 +454,20 @@ def _key(project, model_id):
 
 def _known(project, model_id):
     """The kept answer ``(damaged, same)``, if it is not old and everything it was read from is the same still."""
+    if not project.get("project_dir"):
+        return None
+    key = _key(project, model_id)
     with _guard:
-        kept = _kept.get(_key(project, model_id)) if project.get("project_dir") else None
-    fresh = kept and time.monotonic() - kept[2] < SECONDS
-    return kept[1] if fresh and kept[0] == _marks(project, model_id) else None
+        kept = _kept.get(key)
+        held = None if key[-1] else _kept.get((*key[:-1], True))
+    if kept and time.monotonic() - kept[2] < SECONDS and kept[0] == _marks(project, model_id):
+        return kept[1]
+    # Inference used held bytes. The last check before a line pass asks about the folder of today.
+    # Only reuse that reading when the catalogue, the file list and the contents still match.
+    # Never lend a reading of the mutable folder to a held model.
+    if held and time.monotonic() - held[2] < SECONDS and held[0] == _marks(project, model_id, compare_held=True):
+        return held[1]
+    return None
 
 
 def _asked(project, model_id, entry):

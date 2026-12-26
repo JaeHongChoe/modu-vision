@@ -537,7 +537,7 @@ def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch,
         monkeypatch.setattr(getitune_runtime, "classifier", lambda *_: object())
         if source == "classification_rows":
             state["jobs"]["m"]["evaluation"] = dict(split="val", predictionRows=[
-                dict(answer, photoId=pid) for pid in photos])
+                dict(answer, photoId=pid, truth=photos[pid]["label"]) for pid in photos])
             monkeypatch.setattr(routes, "_validation_policy", lambda *_: {})
         else:
             paths = {p["sha256"]: tmp_path / p["name"] for p in photos.values()}

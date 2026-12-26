@@ -111,6 +111,7 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
             predictionRows=listed, evaluatedAt="2026-12-12T00:00:00+00:00",
             confusion=dict(labels=["NG", "OK"], cells=[[DEFECTS - missed, missed], [0, GOOD]]))
     elif task == "anomaly":
+        (root / "patchcore.onnx").touch()
         write("patchcore-input.json", dict(anomalyPolicyVersion=3, targetReviewShare=.1))
         # The cut-off is the lowest score of a defect it was set with: only a defect kept for the test can be passed.
         entry["splitCounts"] = dict(train=0, val=len(rows) - missed, test=missed)
@@ -135,6 +136,7 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
                 photosWithMatchedDefect=DEFECTS - missed, totalPhotos=len(rows), inclusiveCutoff=True, confidenceThreshold=.5,
                 defaultThreshold=.5, iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00"))
         else:
+            (root / "segmenter.onnx").touch()
             write("model_meta.json", dict(meta, classes=["background", "scratch"]))
             region = dict(BOX, cls="scratch", area=121)
             write(FILES[task], [dict(

@@ -20,7 +20,9 @@ def judged(missed, evaluate):  # noqa: F811
     """An operating model without a stored result. ``write`` gives it one, which no record has read before."""
     _, client, pid, base, project, _ = missed
     bad = [photo["id"] for photo in photos(client, pid)["items"] if photo["label"] == "NG"]
-    (Path(project["models_dir"]) / MODEL).mkdir()
+    root = Path(project["models_dir"]) / MODEL
+    root.mkdir()
+    (root / "classifier.onnx").touch()
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
         state["activeModelId"] = MODEL

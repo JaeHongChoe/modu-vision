@@ -144,3 +144,13 @@ def test_the_log_is_read_once_per_question_and_again_after_a_change(monkeypatch)
     with label_names.one_reading():
         assert store.normal_names(state) == ["B"]
         assert len(calls) == 3
+
+
+def test_a_former_defect_spelling_is_not_the_good_class_in_a_live_or_frozen_policy():
+    from backend.api.v2 import label_names, verdict
+
+    live = dict(normal_label="Fine", labels=["Fine", "균열"], photos={}, labelRenames=[["FINE", "균열"]])
+    frozen = dict(normal_label="Fine", labels=["Fine", "균열"], photos={}, namesOfOthers=["FINE"])
+    assert label_names.of_others(live) == {"FINE"}
+    for state in (live, frozen):
+        assert verdict.project_normal_classes(["Fine", "FINE"], state) == {"Fine"}

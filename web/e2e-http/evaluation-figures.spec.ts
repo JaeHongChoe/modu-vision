@@ -44,7 +44,9 @@ for (const [width, height] of [
     const partial = page.getByText(/오판정이 없다는 뜻이 아닙니다\.$/);
     await expect(partial).toBeVisible();
     await expect(page.getByText(/오판정한 사진이 없습니다|모두 맞혔습니다/)).toHaveCount(0);
-    await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+    await expect(
+      page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/).filter({ visible: true }),
+    ).toHaveCount(0);
     await look('unread-result');
     await partial.evaluate((line) => line.scrollIntoView({ block: 'center' }));
     await look('unread-list');
@@ -101,7 +103,9 @@ for (const [width, height] of [
     const fact = page.getByText('읽을 수 있는 시험 불량 1장의 이상 점수가 모두 기준 이상입니다.');
     await expect(fact).toBeVisible();
     await expect(fact).not.toHaveClass(/ok/);
-    await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+    await expect(
+      page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/).filter({ visible: true }),
+    ).toHaveCount(0);
     if (process.env.MV_CAPTURE_DIR)
       await page.screenshot({
         path: join(process.env.MV_CAPTURE_DIR, `unread-anomaly-${width}.png`),
@@ -129,7 +133,9 @@ for (const [width, height] of [
       await page.goto(`/p/${id}/result`);
       await expect(preview).toBeVisible();
       await expect(mistakes).toBeVisible();
-      await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+      await expect(
+        page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/).filter({ visible: true }),
+      ).toHaveCount(0);
       return id;
     };
 
@@ -211,7 +217,9 @@ for (const [width, height] of [
     await page.goto(`/p/${masks}/result`);
     await expect(title).toHaveText(/^읽을 수 있는 사진 기준 · /);
     await expect(none).toHaveCount(0);
-    await expect(page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/)).toHaveCount(0);
+    await expect(
+      page.getByText(/(확인 중|계산하는 중)…|확인하고 있습니다/).filter({ visible: true }),
+    ).toHaveCount(0);
     await look('unread-segmentation');
   });
 

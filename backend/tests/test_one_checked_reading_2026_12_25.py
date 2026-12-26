@@ -283,7 +283,7 @@ def test_the_card_of_the_report_says_what_its_table_says(asked, monkeypatch, tas
 
 
 @pytest.mark.parametrize("task", ["classification", "detection"])
-def test_a_line_request_asks_once_and_the_next_one_does_not_ask(team, answering, monkeypatch, tmp_path, task):  # noqa: F811
+def test_a_line_request_asks_once_and_the_next_one_does_not_ask(team, answering, monkeypatch, tmp_path, task, line_passes):  # noqa: F811
     app, client = team
     counted = field_evidence.read  # Enough confirmed defects of the field, so a whole classification passes a good part.
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))
@@ -295,6 +295,10 @@ def test_a_line_request_asks_once_and_the_next_one_does_not_ask(team, answering,
     monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None: original(
         request, project, model_id, kind=kind) if model_id != HARMED else routes.require_model_kind(project, model_id, kind=kind))
     finish(project, task, HARMED, pictures(project, task), 0, tmp_path / "weights", monkeypatch)
+    if task == "classification":
+        path = Path(project["models_dir"]) / HARMED / "model_meta.json"
+        meta = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(meta, passGate=dict(cutoff=.9, normalClass="OK"))))
     client.get(f"{base}/models/{HARMED}/results").raise_for_status()
     operate(project, HARMED)
     with store.transaction(project) as state:
@@ -372,7 +376,7 @@ def test_a_changed_file_holds_the_pass_at_the_single_photo(asked, answering, mon
 
     held = ask()
 
-    assert (held["verdict"], held["reason"]) == ("REVIEW", "pass_candidate_held")
+    assert (held["verdict"], held["reason"]) == ("REVIEW", "model_files_changed")
 
 
 def test_a_kept_answer_is_not_older_than_a_minute(asked, monkeypatch):
@@ -400,7 +404,7 @@ def test_a_kept_answer_is_not_older_than_a_minute(asked, monkeypatch):
 @pytest.mark.parametrize("task", TASKS)
 def test_a_result_file_that_is_a_link(asked, server, answering, task):  # noqa: F811
     """Results are moved to another disk, and a link is left (R354). It is read, and one that leads elsewhere is read again.
-    The engine of a detector refuses such a file of its own, as it always did: these pages have an answer with a code."""
+    Detector pages refuse such a file. Single inference also binds the model files and refuses links for every task."""
     client, base, project = asked(task)
     operate(project, WHOLE)
     path = Path(project["models_dir"]) / WHOLE / own_file(task)
@@ -414,7 +418,8 @@ def test_a_result_file_that_is_a_link(asked, server, answering, task):  # noqa: 
 
     changed = {url.removeprefix(f"{base}/models/{WHOLE}"): code for url, code in after.items() if code != before[url]}
     assert changed == (dict.fromkeys(("/results", "/evaluation-charts", "/routing-forecast"), 502) if task == "detection" else {})
-    assert one.status_code == (502 if task == "detection" else 200), one.text
+    assert (one.status_code, one.json()["code"]) == (502, "engine_error"), one.text
+    assert "바로 가기" in one.json()["message"]
     assert stored_results.unread(project, WHOLE) == ()
     broken = path.with_name("broken.json")
     broken.write_text("[5]")
