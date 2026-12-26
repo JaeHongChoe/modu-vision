@@ -1,6 +1,8 @@
 """Durable sequential model searches in the project's v2 job catalogue."""
 
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
+import json
 import logging
 import re
 from pathlib import Path
@@ -14,6 +16,7 @@ from . import photo_pages, store
 from .errors import ApiV2Error
 
 TERMINAL = {"done", "failed", "stopped"}
+END_CHECKS = 10  # about one per second; an unreadable ledger must not hold the search
 LOG = logging.getLogger(__name__)
 
 
@@ -25,8 +28,79 @@ def save(project, jid, entry):
         if row["state"] in ("done", "failed", "cancelled") and row.get("startedAt") and not row.get("finishedAt"):
             row["finishedAt"] = now
     with photo_pages.connection(project) as db:
-        db.execute("DELETE FROM jobs WHERE id=?", (jid,))
-        photo_pages.insert_jobs(db, {jid: entry})
+        jobs = {jid: entry}
+        for row in entry["candidates"]:
+            if row.get("jobId") and row["state"] != "training":
+                jobs.update(_answered(db, row))
+        for job, body in jobs.items():
+            db.execute("DELETE FROM jobs WHERE id=?", (job,))
+            photo_pages.insert_jobs(db, {job: body})
+
+
+# A candidate of a comparison is no model until the comparison has answered for it (R322). Its training carries
+# ``comparison``: "waiting" from its start, nothing once the search has scored it, "unanswered" when the search ended
+# without a score. ``routes._job_state_view`` reads it through ``hold``, and every door and list asks that view or the
+# ``last_state`` it keeps. Trainings from before this rule carry no such field.
+UNANSWERED = "후보 시험이 이 후보를 비교하기 전에 끝나 모델로 사용할 수 없습니다. 후보 시험을 다시 시작하십시오."
+
+
+def _answered(db, row):
+    """The training of a candidate whose row was settled, to be written with the search in one step; {} when the
+    training needs no change."""
+    from backend.api.routes_training import job_ledger
+    from backend.engine.job_store import UnknownJob
+
+    stored = db.execute("SELECT body FROM jobs WHERE id=?", (row["jobId"],)).fetchone()
+    child = json.loads(stored[0]) if stored else {}
+    if child.get("comparison") != "waiting":
+        return {}
+    if row["state"] == "done":
+        del child["comparison"]
+        child["last_state"] = "done"
+        return {row["jobId"]: child}
+    child["comparison"] = "unanswered"
+    if child.get("last_state") not in TERMINAL:
+        child["error"] = row.get("error") or UNANSWERED
+        try:
+            if job_ledger().record(row["jobId"])["state"] == "completed":
+                child["last_state"] = "failed"  # nobody has to open it first; one that still runs ends by itself
+        except UnknownJob:
+            pass
+    return {row["jobId"]: child}
+
+
+# The search alone sees that the training of its candidate has ended: it has to score it before it is a model. The
+# scoring asks the same doors as everybody else, so the search names the candidate for its own thread.
+_own = ContextVar("candidate the search works on", default=None)
+
+
+@contextmanager
+def working_on(job):
+    token = _own.set(job)
+    try:
+        yield
+    finally:
+        _own.reset(token)
+
+
+def works_on(job):
+    return _own.get() == job
+
+
+def hold(project, entry, view):
+    """What everybody but the search is shown of a finished training: no model while its comparison has not answered."""
+    if view["state"] != "done" or not entry.get("comparison"):
+        return view
+    view = {k: v for k, v in view.items() if k != "modelId"}
+    if entry["comparison"] == "waiting":
+        try:
+            search = store.job_entry(project, entry["searchId"])
+        except ApiV2Error:
+            search = {}
+        if search.get("last_state", "failed") not in TERMINAL:
+            return dict(view, state="running", stage="finishing")
+    # Also a search that a restored backup or a lost record ended without settling its candidates.
+    return dict(view, state="failed", stage="failed", error=entry.get("error") or UNANSWERED)
 
 
 def _candidate_view(row, project=None):
@@ -68,6 +142,7 @@ def view(project, jid, entry, history_seconds=None):
         split="val",
         usedForSelection=len(entry["candidates"]) > 1,
         automatic=entry.get("automatic", False),
+        singleReason=entry.get("singleReason"),
         splitDigest=entry.get("splitDigest"),
         models=[c["validation"] for c in shown if "validation" in c],
         elapsedSeconds=estimate["elapsedSeconds"],
@@ -75,7 +150,7 @@ def view(project, jid, entry, history_seconds=None):
     )
 
 
-def submit(request, project, candidates, budget, *, automatic=False):
+def submit(request, project, candidates, budget, *, automatic=False, confirmations=None):
     from . import routes
 
     jid = "search_" + uuid4().hex
@@ -127,14 +202,20 @@ def submit(request, project, candidates, budget, *, automatic=False):
                 for candidate in candidates or [None]:
                     segmentation.require_training_classes(names, candidate)
             if candidates:
-                from .training_options import require_class_weights, require_synthesis_catalogue
+                from .training_options import require_class_weights, require_synthesis_catalogue, require_weights
                 for candidate in candidates:
+                    require_weights(project["task"], candidate)
                     require_class_weights(project["task"], counts, candidate)
                     require_synthesis_catalogue(db, candidate)
+        from .task_availability import require_engine
+        require_engine(project)
+        if confirmations is not None:
+            # A manual search asks what a single training asks, after the options are known to be valid.
+            routes.search_gate(project, candidates, confirmations)
         if automatic:
-            from . import automatic_training, training_options
+            from . import automatic_training
             routes._finalize_imports(request, project)
-            candidates = automatic_training.candidates(request, project, budget) or [training_options.Advanced()]
+            candidates, single = automatic_training.plan(request, project, budget)
         routes._refuse_while_busy(request, project, "후보 탐색")
         from backend.member_allowances import thread_slot
         with thread_slot() as wrap:
@@ -154,11 +235,13 @@ def submit(request, project, candidates, budget, *, automatic=False):
                     for c in candidates
                 ],
             )
+            if automatic and single:
+                entry["singleReason"] = single
             with photo_pages.connection(project) as db:
                 meta, _ = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
-                for k in ("normal_label", "review_threshold", "autoOkOverride")
+                for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
             }
             entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
             save(project, jid, entry)
@@ -200,7 +283,8 @@ def child_view(request,project,jid,entry=None):
     entry = entry or store.job_entry(project,jid)
     if entry.get("preparing"):
         return training_preparation.status(project,jid,entry)
-    return routes._job_state_view(request,project,jid,entry)
+    with working_on(jid):
+        return routes._job_state_view(request,project,jid,entry)
 
 
 def status(request, project, jid):
@@ -256,14 +340,61 @@ def rank(candidate):
     return metrics["missed"], metrics["review"] + rejects, 0
 
 
-def select(entry):
+def learned_nothing(metrics):
+    """True when the candidate missed every defect or gave every good photo the answer of the defects.
+
+    None of its counts can say so for a classification without a good label or for scores of an earlier version."""
+    from backend.engine.training_rounds import tells_nothing
+
+    counts = {k: metrics.get(k) for k in ("defects", "goods", "missed", "rejectedGoods")}
+    if any(v is None for v in counts.values()):
+        return False
+    return tells_nothing(dict(counts, rejected=counts["rejectedGoods"], placed=bool(metrics.get("locationHits"))))
+
+
+def _learned_nothing_text(project, row):
+    from backend.engine.training_rounds import nothing_learned_text
+
+    recipe = {"pretrained": True}
+    try:
+        recipe = json.loads((Path(project["models_dir"]) / row["jobId"] / "getitune-input.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # an anomaly model has no such file and always starts from learned weights
+    return nothing_learned_text(recipe)
+
+
+def drop_unlearned(project, row):
+    """A compared candidate that told nothing apart fails, and so does its own training: the model list, a judgement
+    and the designation ask the training and not the search. Both are settled again after a restart in between."""
+    text = _learned_nothing_text(project, row)
+    row.update(state="failed", error=text)
+    with store.edit_job(project, row["jobId"]) as child:
+        child.pop("comparison", None)
+        child.update(learnedNothing=True, last_state="failed", error=text)
+
+
+def select(entry, project=None):
+    """Choose among the candidates that told good photos and defects apart. One that did not is no choice, however few
+    defects it missed: a model that rejects every photo misses none."""
     from . import automatic_training
 
-    rows = [c for c in entry["candidates"] if c.get("validation") and not c["validation"].get("failed")]
+    useless = None
+    for row in entry["candidates"]:
+        if row.get("validation") and learned_nothing(row["validation"]):
+            if row["state"] == "done":
+                drop_unlearned(project, row)
+            useless = useless or row.get("error")
+    rows = [c for c in entry["candidates"]
+            if c["state"] == "done" and c.get("validation") and not c["validation"].get("failed")]
     if not rows:
-        finish(entry, "failed", "검증 사진을 모두 판정한 후보가 없습니다. 각 후보의 검증 기록을 확인하십시오.")
+        first = next((c["error"] for c in entry["candidates"] if c.get("error")), None)
+        finish(entry, "failed", useless or first or
+               "검증 사진을 모두 판정한 후보가 없습니다. 각 후보의 검증 기록을 확인하십시오.")
         return
-    best = automatic_training.winner(rows) if entry.get("automatic") else min(rows, key=rank)
+    if entry.get("automatic"):
+        best = automatic_training.winner(rows, baseline=rows[0] is entry["candidates"][0])
+    else:
+        best = min(rows, key=rank)
     entry["selectedModelId"] = best["jobId"]
     finish(entry, "done")
 
@@ -272,6 +403,7 @@ def run(request, project, jid, index=0):
     """Train the candidates in order from ``index``; a resumed search starts at its first unfinished candidate."""
     from . import routes, training_options as options
 
+    unended = {}  # child -> how often it was seen complete without the time it ended
     try:
         while not getattr(request.app.state, "search_shutdown", False):
             evaluate = False
@@ -293,17 +425,19 @@ def run(request, project, jid, index=0):
                     save(project, jid, entry)
                     from . import training_preparation
                     candidate = options.Advanced(**row["options"])
-                    automatic = entry.get("automatic", False)
-                    selection = len(entry["candidates"]) > 1
-                    speed = "precise" if automatic and entry["maxRuns"] == 4 else "fast"
-                    if automatic and index == 0:
-                        candidate = None
+                    if entry.get("automatic"):
+                        from . import automatic_training
+                        speed, candidate, selection = automatic_training.run_settings(
+                            entry["maxRuns"], len(entry["candidates"]), index, candidate)
+                    else:
+                        speed, selection = "fast", len(entry["candidates"]) > 1
                     def prepare(child_id, state, candidate=candidate):
                         routes._start_training(request,project,speed,candidate,validation_only=selection,
                                                search_id=jid,child_id=child_id,recorded_state=state)
                     with photo_pages.connection(project) as db:
                         job = training_preparation.dispatch(request,project,db,child,prepare,
-                                                           speed=speed,searchId=jid,validationOnly=selection)
+                                                           speed=speed,searchId=jid,validationOnly=selection,
+                                                           **({"comparison": "waiting"} if selection else {}))
                     entry.setdefault("inputReference",job["inputReference"])
                     save(project,jid,entry)
                 child = row["jobId"]
@@ -312,24 +446,30 @@ def run(request, project, jid, index=0):
                     entry.update(manifestDigest=trained["manifestDigest"],splitDigest=trained["splitDigest"])
                     save(project,jid,entry)
                 progress = child_view(request,project,child,trained)
-                if progress["state"] in TERMINAL:
+                checks = unended.get(child, 0)
+                if progress["state"] == "done" and not progress.get("finishedAt") and checks < END_CHECKS:
+                    # The model can be complete just before the ledger commits its end. Only a view that knows the end
+                    # records how long the candidate took, and nobody may open this candidate again.
+                    unended[child] = checks + 1
+                elif progress["state"] in TERMINAL:
                     row["progress"] = progress
                     if (
                         entry["last_state"] == "stopping"
                         or progress["state"] == "stopped"
                     ):
-                        row["state"] = (
-                            "cancelled"
-                            if progress["state"] == "stopped"
-                            else progress["state"]
-                        )
+                        # One that finished has no answer of the comparison, and there will be none.
+                        row["state"] = "failed" if progress["state"] == "failed" else "cancelled"
                         finish(entry, "stopped")
                     elif progress["state"] == "failed":
                         row.update(state="failed", error=progress.get("error"))
-                        if entry.get("automatic") and index > 0:
+                        from .training_history import explain
+                        # An automatic search tries every candidate, also after a first one that failed. A manual one
+                        # stops at a failure, but a candidate that learned nothing is a result like any other, and one
+                        # whose pretrained file went away says nothing about the others.
+                        if entry.get("automatic") or explain(row["error"])["code"] in ("nothing_learned", "pretrained_missing"):
                             index += 1
                             if index == len(entry["candidates"]):
-                                select(entry)
+                                select(entry, project)
                             else:
                                 save(project, jid, entry)
                                 continue
@@ -347,10 +487,11 @@ def run(request, project, jid, index=0):
             if evaluate:
                 # Validation may take minutes. Keep polling and cancellation responsive.
                 try:
-                    metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
+                    with working_on(child):
+                        metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
                     evaluation_error = None
                 except Exception as exc:
-                    if not entry.get("automatic") or index == 0:
+                    if not entry.get("automatic"):
                         raise
                     LOG.exception("Automatic candidate %s could not be scored", child)
                     evaluation_error = str(exc)
@@ -360,13 +501,15 @@ def run(request, project, jid, index=0):
                     row = entry["candidates"][index]
                     if evaluation_error is None:
                         row.update(state="done", validation=metrics, progress=progress)
+                        if learned_nothing(metrics):  # at once: the search may be stopped before it chooses
+                            drop_unlearned(project, row)
                     else:
                         row.update(state="failed", error=evaluation_error, progress=progress)
                     index += 1
                     if entry["last_state"] == "stopping":
                         finish(entry, "stopped")
                     elif index == len(entry["candidates"]):
-                        select(entry)
+                        select(entry, project)
                     save(project, jid, entry)
                     if entry["last_state"] in TERMINAL:
                         return
@@ -413,7 +556,7 @@ def recover(app):
             continue
         try:
             resumable = recover_project(directory, resume=True)
-        except (OSError, sqlite3.Error, ValueError, KeyError):
+        except Exception:   # whatever one project holds, the others start
             LOG.exception("Could not recover searches in %s", directory)
             continue
         if not resumable:
@@ -498,16 +641,12 @@ def recover_project(directory, *, resume=False):
             if resume:
                 index = next((i for i, row in enumerate(entry["candidates"])
                               if row["state"] in ("queued", "training")), None)
-                first = entry["candidates"][0]
-                if first["state"] == "failed" and (entry.get("automatic") or index is None):
-                    # Without the baseline there is nothing to compare with: the search ends with its reason.
-                    finish(entry, "failed", first.get("error") or RESTARTED)
-                elif index is None:
+                if index is None:
                     if stopping:
                         finish(entry, "stopped")
                     else:
                         try:
-                            select(entry)
+                            select(entry, dict(project, models_dir=str(directory / "models")))
                         except (KeyError, ValueError):
                             finish(entry, "failed", RESTARTED)
                 elif stopping and entry["candidates"][index]["state"] == "queued":

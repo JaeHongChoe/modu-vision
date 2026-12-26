@@ -4,7 +4,8 @@ from collections import defaultdict
 
 from scipy.stats import beta
 
-from .verdict import validation_counts, verdict
+from . import store
+from .verdict import NO_CUTOFF_FAMILY, validation_counts, verdict
 
 
 def upper95(misses, defects):
@@ -55,9 +56,30 @@ def stricter_cutoff(training, saved):
     return training, "training"
 
 
+def missing_cutoff_reason(meta):
+    """Why this model has no pass cutoff. With ``cutoff_remedy`` the one answer for the result page, the designation
+    dialog, the report, the reason of an inspected photo and every advice.
+
+    Too few photos are the reason only for a model that derives its cutoff from the training photos."""
+    if len(meta.get("classes") or []) > 2:
+        return "more_than_two_labels"  # a cutoff lies between one good label and one defect label, whatever the model
+    if meta.get("engine") != "getitune":
+        return "no_training_pass_cutoff"
+    earlier = (meta.get("trainingOptions") or {}).get("warmStart")
+    return "model_without_pass_cutoff" if meta.get("pretrained") or earlier else "trained_from_nothing"
+
+
+def cutoff_remedy(reason, state):
+    """What would open the pass of a model that never derives a cutoff: only the fast classifier derives one, and only
+    between two labels. None where no other training of this project would open it, and for every other reason."""
+    if reason in NO_CUTOFF_FAMILY and len(store.all_labels({"photos": {}, **state})) == 2:
+        return "fast_classifier"
+    return None
+
+
 def policy(rows, normal, meta, groups, state, model_id):
     gate = meta["passGate"]
-    target = state.get("missRateTarget", .05)
+    target = store.miss_rate_target(state)
     same_role = gate.get("normalClass") in normal and len(normal) == 1
     valid = same_role and gate.get("cutoff") is not None
     training = gate.get("cutoff") if valid else 1.
@@ -89,18 +111,18 @@ def policy(rows, normal, meta, groups, state, model_id):
         defects.pop(group, None)
     n, misses = len(defects), sum(defects.values())
     bound = upper95(misses, n)
-    if not same_role:
+    missing = missing_cutoff_reason(meta) if gate.get("cutoff") is None else None
+    if missing == "more_than_two_labels":
+        reason = missing  # whichever label is the good one now
+    elif not same_role:
         reason = "normal_label_changed"
-    elif not valid:
-        reason = "no_training_pass_cutoff"
+    elif missing:
+        reason = missing
     else:
         reason = "miss_bound_exceeded" if bound is None or bound > target else None
-    from . import inspection_region
-    record = inspection_region.approval(state, "autoOkOverride") or {}
-    signature = dict(modelId=model_id, threshold=effective, reason=reason, missRateTarget=target,
-                     independentDefects=n, independentMisses=misses)
-    override = bool(valid and reason and record.get("enabled") and all(record.get(k)==v for k,v in signature.items()))
-    withheld = bool(reason and not override)
+    # No manager exception or release clears a held reason (miss_bound_exceeded included); a new evaluation does.
+    record, override = {}, False
+    withheld = bool(reason)
     capture = ranked_capture(ranking)
     review_rows = []
     for (truth, prediction, confidence), group in zip(rows, groups, strict=True):
@@ -114,7 +136,8 @@ def policy(rows, normal, meta, groups, state, model_id):
     selected = validation_counts(rows, normal, training, .60, withheld)
     training_evidence = {key: gate[key] for key in ("cutoffMethod", "trainingDefectGroups", "allowedTrainingMisses",
                                                    "trainingMissBudget", "trainingMissTarget") if key in gate}
-    return dict(split="val", source="training_crossfit", reason=reason, reviewAllNormal=withheld,
+    return dict(split="val", source="training_crossfit", reason=reason, remedy=cutoff_remedy(reason, state),
+                normalLabelChanged=not same_role, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,

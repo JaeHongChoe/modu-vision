@@ -30,12 +30,14 @@ export const result2 = {
       improve: '불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다.',
     },
     /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델의 이유 (불량을 찾는 비율과 무관) */
-    trialOnly: '시험 검사만 가능합니다',
+    trialOnly: '비운영 검사만 가능합니다',
     trialScope: '운영 → 검사에서 시험할 수 있습니다. 결과로 출하 여부를 결정하지 마십시오.',
     afterSettings: '서버에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습합니다.',
     settingsTitle: '운영 검사 준비',
     verdictWhyBoxLimit: '박스 수가 한도를 넘은 사진이 있어 불량을 찾는 비율을 확인하지 못했습니다.',
     verdictWhyPretrained: '승인된 사전 학습 파일 없이 학습한 모델이라 운영 검사에 쓸 수 없습니다.',
+    /** 합격 기준을 정하지 못하는 모델 */
+    verdictWhyNeverOpens: '이 모델은 사진을 늘려도 자동 합격이 열리지 않습니다.',
     /** 평가 사진에 불량이 없어 조건부일 때의 이유 */
     verdictWhyNoDefects:
       '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다. 지정하려면 사유를 남겨야 합니다.',
@@ -138,8 +140,8 @@ export const result2 = {
     verdictHeld: '자동 합격 보류 중입니다. 합격 후보도 사람이 확인합니다.',
     verdictMissed: (missed: number, needsReason: boolean) =>
       needsReason
-        ? `불량 ${n(missed)}장을 양품으로 판정했습니다. 지정하려면 사유를 적으십시오.`
-        : `불량 ${n(missed)}장을 양품으로 판정했습니다.`,
+        ? `불량 ${n(missed)}장이 합격 후보입니다. 지정하려면 사유를 적으십시오.`
+        : `불량 ${n(missed)}장이 합격 후보입니다.`,
     /** 놓친 불량은 없고 위치만 놓친 검출·분할 모델 (경고 전문은 자세히 안에 있다) */
     verdictLocations: (photos: number) =>
       `놓친 불량은 없지만 불량 사진 ${n(photos)}장에서 표시한 불량 자리를 찾지 못했습니다.`,
@@ -154,7 +156,8 @@ export const result2 = {
     figurePretrained: '사전 학습 파일',
     figurePretrainedValue: '운영 시 승인된 파일 필요',
     figurePhotos: '불량 종류마다',
-    figurePhotosValue: (perKind: number) => `사진 ${n(perKind)}장 이상 권장`,
+    /** 쉬운 공개 자료의 숫자라 시작점으로만 말한다. 충분한 수가 아니다 */
+    figurePhotosValue: (perKind: number) => `사진 ${n(perKind)}장이 시작점`,
     figurePhotosShort: (kinds: number) => `모자란 종류 ${n(kinds)}개`,
     figureGuard: '찾는 비율이 낮으면',
     figureGuardValue: '시험·운영 검사 시작 불가',

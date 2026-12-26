@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../types';
 import { createFakeApi } from '../fake';
+import { isHeld } from '../../screens/result/PassEvidence';
 import { createHttpApi } from './index';
 import type { ServerJob, ServerPhotoPage, ServerProject } from './serverTypes';
 
@@ -432,9 +433,27 @@ describe('HTTP 어댑터', () => {
       });
     }
   });
+
+  it('후보를 직접 고르는 후보 시험도 화면이 받은 확인을 서버에 그대로 전달한다', async () => {
+    const s = fakeServer((k) =>
+      k.startsWith('POST')
+        ? { id: 'j9', projectId: 'p1', kind: 'search', state: 'queued', stage: 'queued' }
+        : emptyPage,
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    const candidates = [{ epochs: 5 }];
+    await api.startSearch(
+      'p1',
+      { maxRuns: 1, candidates, confirmations: ['pretrained_required'] },
+      'manual-1',
+    );
+    const sent = s.calls.at(-1);
+    expect(sent?.url).toContain('/projects/p1/training/search');
+    expect(sent?.body).toMatchObject({ confirmations: ['pretrained_required'] });
+  });
 });
 
-describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
+describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
   it('이름 바꾸기는 PATCH, 삭제는 DELETE이며 서버가 지운 양을 돌려준다', async () => {
     const s = fakeServer((k) =>
       k.startsWith('DELETE')
@@ -469,13 +488,13 @@ describe('HTTP 어댑터: 프로젝트 관리와 정상 이름표', () => {
       message: expect.stringContaining('끝난 뒤에 할 수 있습니다') as string,
     });
   });
-  it('정상 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
+  it('양품 이름표는 PATCH normalLabel로 보내고 null이면 지운다', async () => {
     const s = fakeServer((k) =>
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null);
+    expect((await api.setNormalLabel('p1', '양품', '"seen"')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null, '"seen"');
     expect(s.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { normalLabel: '양품' },
       { normalLabel: null },
@@ -820,6 +839,7 @@ describe('사이트 기능', () => {
       'acceleration',
       'trainingInsight',
       'labelQuality',
+      'labelRequests',
       'projectAccess',
       'drafts',
     ] as const;
@@ -831,6 +851,16 @@ describe('사이트 기능', () => {
       for (const part of parts) expect(api[part], `${adapter}.${part}`).toBeTruthy();
   });
 });
+
+it.each(['unknown', 'held'] as const)(
+  '평가가 없는 운영 모델의 자동 합격 상태(%s)를 근거와 따로 읽는다',
+  async (automaticPassState) => {
+    const s = fakeServer(() => project({ latestModelId: 'j1', automaticPassState }));
+    const read = await createHttpApi({ fetch: s.fetchImpl }).getProject('p1');
+    expect(read.passState).toBe(automaticPassState);
+    expect(isHeld(read)).toBe(automaticPassState === 'held');
+  },
+);
 
 it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확인한 근거만 보낸다', async () => {
   const shown = '"release-first"';

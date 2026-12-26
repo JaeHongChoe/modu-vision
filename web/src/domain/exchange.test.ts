@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest';
 import {
+  chooseKind,
+  folderOptions,
   invalidTarget,
+  kindChoice,
   labelFormatHint,
   labelUploadLimits,
   mappingOf,
@@ -8,7 +11,81 @@ import {
   reservedMaskName,
   rowsFromPreview,
   sameOptions,
+  visibleSpelling,
 } from './exchange';
+
+it('같게 보이는 철자는 빈 칸에서 시작하고, 정한 이름은 그대로여도 보낸다', () => {
+  const rows = rowsFromPreview({
+    labelsPerClass: {},
+    sourceLabelsPerClass: { 긁힘: 1, '긁힘 ': 1, Scratch: 1, 찍힘: 2 },
+    classCollisions: { 긁힘: '긁힘 ', '긁힘 ': '긁힘', Scratch: 'Scratch' },
+  });
+  expect(rows['긁힘']).toEqual({ skip: false, target: '', lookalike: true });
+  expect(rows['긁힘 ']).toEqual({ skip: false, target: '', lookalike: true });
+  expect(rows['Scratch']).toEqual({ skip: false, target: 'Scratch' });
+  // 정하기 전에는 보내지 않고, 오류로도 보지 않는다 (가져오기 단추만 막힌다)
+  expect(mappingOf(rows)).toEqual({});
+  expect(invalidTarget(rows['긁힘']!)).toBe(false);
+  rows['긁힘'] = { ...rows['긁힘']!, target: '긁힘' };
+  rows['긁힘 '] = { ...rows['긁힘 ']!, target: '긁힘' };
+  expect({ ...mappingOf(rows) }).toEqual({ 긁힘: '긁힘', '긁힘 ': '긁힘' });
+  // 앞뒤 공백만 다른 기본값은 매핑으로 보내지 않는다 (서버가 같은 이름으로 정리한다)
+  expect({ ...mappingOf({ '흠 ': { skip: false, target: '흠 ' } }) }).toEqual({});
+  expect({ ...mappingOf({ '흠 ': { skip: false, target: '얼룩' } }) }).toEqual({ '흠 ': '얼룩' });
+});
+
+it('프로젝트에 없는 이름은 사람이 정하기 전에는 보내지 않고, 새 종류로 정하면 같은 이름이어도 보낸다', () => {
+  const rows = rowsFromPreview({
+    labelsPerClass: {},
+    sourceLabelsPerClass: { 긁힘: 1, scratch: 2, '이물 검정': 3 },
+    newLabels: ['scratch', '이물 검정'],
+  });
+  const kinds = ['긁힘', '찍힘'];
+  expect(rows['긁힘']).toEqual({ skip: false, target: '긁힘' });
+  expect(Object.values(rows).map((row) => kindChoice(row, kinds))).toEqual(['same:긁힘', '', '']);
+  expect(mappingOf(rows)).toEqual({});
+  expect(mergedGroups(rows)).toEqual({});
+  expect(Object.values(rows).some(invalidTarget)).toBe(false);
+  rows['scratch'] = chooseKind(rows['scratch']!, 'scratch', 'same:긁힘');
+  rows['이물 검정'] = chooseKind(rows['이물 검정']!, '이물 검정', 'new');
+  expect({ ...mappingOf(rows) }).toEqual({ scratch: '긁힘', '이물 검정': '이물 검정' });
+  expect(kindChoice(rows['이물 검정']!, kinds)).toBe('new');
+  // 새 종류의 이름은 비워 둘 수 없고, 선택을 되돌리면 다시 정하지 않은 상태다
+  expect(invalidTarget({ ...rows['이물 검정']!, target: ' ' })).toBe(true);
+  rows['scratch'] = chooseKind(rows['scratch']!, 'scratch', '');
+  expect({ ...mappingOf(rows) }).toEqual({ '이물 검정': '이물 검정' });
+});
+
+it('기존 이름표를 바꾸는 선택과 읽을 수 없는 파일을 빼는 선택을 바꾸면 다시 미리보기를 한다', () => {
+  const before = { format: 'yolo' as const, reviewed: true, mapping: {} };
+  for (const key of ['replaceExisting', 'replaceConfirmed', 'leaveOutFaulty']) {
+    expect(sameOptions(before, { ...before, [key]: false })).toBe(true);
+    expect(sameOptions(before, { ...before, [key]: true })).toBe(false);
+  }
+});
+
+it('분류의 등록 폴더는 하위 폴더가 있는 폴더가 먼저 오고, 없는 폴더는 표시해 뒤에 둔다', () => {
+  const names = ['가 사진만', '나 종류별', '다 못 읽음', '라 새 폴더'];
+  const known = [
+    { name: '가 사진만', subfolders: 0, photos: true },
+    { name: '나 종류별', subfolders: 3 },
+    { name: '다 못 읽음', subfolders: null },
+  ];
+  expect(folderOptions(names, known)).toEqual([
+    { name: '나 종류별', text: '나 종류별 (하위 폴더 3개)' },
+    { name: '라 새 폴더', text: '라 새 폴더' },
+    { name: '가 사진만', text: '가 사진만 (하위 폴더 없음)' },
+    { name: '다 못 읽음', text: '다 못 읽음 (지금 읽을 수 없음)' },
+  ]);
+  // 분류가 아니거나 서버가 알려 주지 않으면 이름과 차례를 그대로 둔다
+  expect(folderOptions(names, undefined).map((f) => f.text)).toEqual(names);
+});
+
+it('이름표의 빈칸은 가운데점으로 보인다', () => {
+  expect(visibleSpelling('긁힘 ')).toBe('긁힘·');
+  expect(visibleSpelling('\u3000긁힘')).toBe('·긁힘');
+  expect(visibleSpelling('긁힘')).toBe('긁힘');
+});
 
 it('영역 분할에서 엔진의 배경 이름만 비워 둔다', () => {
   expect(reservedMaskName('segmentation', ' background ')).toBe(true);

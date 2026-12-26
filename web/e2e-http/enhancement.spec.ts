@@ -1,8 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { EnhancementAuditResponse, PhotoResponse } from '../src/api/generated';
-import { partImage } from './images';
+import type {
+  EnhancementAuditResponse,
+  EvaluationCharts,
+  PhotoResponse,
+} from '../src/api/generated';
+import { colourImage, partImage } from './images';
 import {
   api,
+  confirmScratchStart,
+  resultWhileMoving,
   seedDetection,
   shot,
   trainFast,
@@ -44,6 +50,7 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   for (const epochs of [1, 2]) {
     const job = await api<{ id: string }>(base + '/training', {
       speed: 'fast',
+      confirmations: ['pretrained_required'],
       advanced: { epochs, splitRatios: [0.5, 0.25, 0.25] },
     });
     const training = await untilWhileMoving(
@@ -125,9 +132,9 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
 test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 쓰지 않고 실행한 뒤에만 기록한다', async ({
   page,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(2_700_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '보정 방법 대조',
+    name: '보정 방법 대조 (여러 후보)',
     task: 'classification',
     variant: 'goodbad',
   });
@@ -136,14 +143,16 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     Array.from({ length: 64 }, (_, i) => ({
       name: `${i}.png`,
       path: (i < 32 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(400 + i, i >= 32),
+      buffer: colourImage(400 + i, i >= 32),
     })),
   );
   const base = '/projects/' + id;
   await api(base, { normalLabel: '양품' }, 'PATCH');
   await page.goto(`/p/${id}/train`);
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 600_000 });
+  await resultWhileMoving(page, 600_000);
+  await expect(page).toHaveURL(/\/result$/);
   await expect(page.getByTestId('decision-strip')).toBeVisible({ timeout: 120_000 });
   type Item = {
     id: string;
@@ -189,7 +198,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   await warning.getByRole('button', { name: '시험 사진을 사용해 비교' }).click();
   await expect(page.locator('.enh-impact')).toBeVisible({ timeout: 240_000 });
   await expect(page.locator('.enh-impact')).toContainText(
-    '재검한 사진도 모델이 불량을 양품으로 분류했거나 합격 후보로 판단했으면 놓친 불량에 함께 셉니다.',
+    '양품으로 본 불량에는 판정 기준을 적용하면 합격 후보가 되는 불량과 양품으로 오분류해 재검으로 보낸 불량을 모두 포함합니다.',
   );
   await expect(page.locator('.enh-impact')).toContainText('보정 전후 각각 준비 판정 1장 제외');
   const firstTable = page.locator('.enh-impact table').first();
@@ -198,9 +207,22 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   for (const i of [0, 1]) await expect(times.nth(i)).toHaveText(/^[\d,]+\.\d ms( 미만)?$/);
   await expect(times.last()).toHaveText('추천 기준에서 제외');
   expect(candidate.metrics.val.total).toBeGreaterThan(0);
-  await expect(firstTable.locator('tbody tr').first().getByRole('cell').first()).toHaveText(
-    String(candidate.metrics.val.missed),
+  const { latestSearchId } = await api<{ latestSearchId: string }>(base);
+  const search = await api<{ candidates: { jobId: string; validation: { missed: number } }[] }>(
+    `${base}/jobs/${latestSearchId}`,
   );
+  const misclassified = search.candidates.find((c) => c.jobId === candidateId)!.validation.missed;
+  // 결과 화면을 새로 열어 시험 사진을 평가하지 않고 기존 검증 사진의 판정 기준을 대조한다.
+  const { preview } = await api<EvaluationCharts>(
+    `${base}/models/${candidateId}/evaluation-charts`,
+  );
+  const criterion = preview!.sweep.find((step) => step.threshold === preview!.currentThreshold)!;
+  expect(candidate.metrics.val.missed).toBe(criterion.opened.missed);
+  expect(misclassified).toBeGreaterThanOrEqual(candidate.metrics.val.missed);
+  const firstRow = firstTable.locator('tbody tr').first();
+  await expect(firstRow).toContainText('양품으로 본 불량');
+  await expect(firstRow).not.toContainText('놓친 불량');
+  await expect(firstRow.getByRole('cell').first()).toHaveText(String(misclassified));
   expect(requests).toEqual(['audit']);
   expect((await record()).metrics.test).toBeNull();
   expect((await record()).testPhotoUses).toEqual(['enhancement']);
@@ -471,7 +493,7 @@ test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사
     else await expect(verdict).toContainText('이 보정을 추천하지 않습니다');
     if (increased)
       await expect(verdict).toContainText(
-        '놓친 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
+        '양품으로 본 불량이 늘었습니다. 한 장이라도 늘면 추천하지 않습니다.',
       );
     await expect(verdict).toHaveAttribute('title', `사유 코드 ${server.reason}`);
 
@@ -483,7 +505,9 @@ test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사
         await expect(cells.nth(1)).toHaveText(String(split.after[key]));
       }
       await expect(report.locator('.enh-new')).toContainText(
-        split.newMisses > 0 ? `새로 놓친 불량 ${split.newMisses}장` : '새로 놓친 불량은 없습니다',
+        split.newMisses > 0
+          ? `미검 위험이 커진 불량 ${split.newMisses}장`
+          : '미검 위험이 커진 불량은 없습니다',
       );
     }
     const newBeforeTable = await report.evaluate((el) =>
@@ -500,7 +524,7 @@ test('검사 프로젝트: 미리보기, 검사 전처리 설정·끄기, 검사
       const picker = report.getByRole('combobox', { name: '판정이 바뀐 사진' });
       await expect(picker.getByRole('option')).toHaveCount(changes);
       if (server.validation.newMisses + server.test.newMisses > 0)
-        await expect(picker.getByRole('option').first()).toContainText('새로 놓친 불량');
+        await expect(picker.getByRole('option').first()).toContainText('미검 위험이 커진 불량');
       await report.getByRole('button', { name: '보정 전후 보기' }).click();
       await expect(report.getByRole('img', { name: /보정한 사진 \(파생\)/ })).toBeVisible();
     } else {
@@ -698,7 +722,7 @@ test('사진 복원 프로젝트: 시작에서 만들고 기준 사진과 합성
     if (checkModels) {
       release();
       await expect(section).toContainText('학습을 마쳤습니다');
-      await page.unroute('**/jobs/*');
+      await page.unrouteAll({ behavior: 'wait' });
       expect(requests).toBe(1);
     }
     const retry = page.getByRole('button', { name: '다시 시도' });

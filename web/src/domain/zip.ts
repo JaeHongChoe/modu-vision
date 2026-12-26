@@ -79,6 +79,7 @@ function regionEvidence(region: Record<string, unknown>) {
     'latestEvaluation' | 'approvalBlockedBy'
   > = {};
   if (
+    held === 'inspection_region_hidden' ||
     held === 'inspection_region_changed' ||
     held === 'inspection_region_incomplete' ||
     held === 'inspection_region_normal_changed' ||

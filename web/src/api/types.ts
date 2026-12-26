@@ -1,5 +1,6 @@
 import type { DuplicateChoice, DuplicateReview } from '../domain/dataset';
 import type { CalibrationApi } from './calibration';
+import type { EvaluationSheetsApi } from './evaluationSheets';
 import type { DenseReading } from '../domain/denseReading';
 import type { fieldService } from './field';
 import type { SmartTools } from './smart';
@@ -7,12 +8,14 @@ import type { LabelDraftsApi } from './labelDrafts';
 import type { EvaluationCharts, InputIssues, InputIssueSample, LabelQueue } from './generated';
 import type { ProjectAccessApi } from './projectAccess';
 import type { LabelQualityApi } from './labelQuality';
+import type { LabelChanges, LabelRequestsApi, RecordedMisses } from './labelRequests';
+import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
-import type { EffectiveAccess, OperationsStatus, ValidationFacts } from './generated';
+import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
 import type { RoutingForecast } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
-import type { ReviewedCriterionChange } from './generated';
+import type { PassCopyAcknowledgement, PassCopyIssues, ReviewedCriterionChange } from './generated';
 import type { MemberAllowances, FieldSettings, FieldSettingsChange } from './generated';
 import type {
   LastTraining,
@@ -41,6 +44,7 @@ import type {
   InspectionMode,
   InspectionRow,
   InspectionRowPage,
+  UnjudgedPhotos,
   InspectionRowQuery,
   InspectionRun,
   InspectionSource,
@@ -54,11 +58,14 @@ import type { SynthesisCounts, SynthesisSettings } from '../domain/synthesis';
 import type { AlignedCrop, OrientedJudgment, OrientedMetrics } from './oriented';
 import type { PrelabelApi } from './prelabel';
 import type { TrendsApi } from './trends';
+import type { LineResponseApi } from './lineResponse';
+import type { LineOriginalsApi } from './lineOriginals';
 import type { OrganizeApi } from './organize';
 import type { SiteApi } from './site';
 import type { TrainingInsightApi } from './trainingInsight';
 import type {
   AdvancedOptions,
+  AutomaticEstimate,
   CandidateEstimate,
   ModelComparison,
   ModelDescription,
@@ -99,6 +106,8 @@ export interface Photo {
   preview?: string;
   groupKey?: string;
   revision?: number;
+  /** 이름표와 함께 가져왔지만 아직 아무도 확인하지 않은 이름표 (분류) */
+  importedLabel?: string;
 }
 
 /** 사진 위에 덧그리는 표시. 좌표는 사진 크기에 대한 0~100 퍼센트. */
@@ -146,7 +155,7 @@ export interface Project {
   normalLabel: string | null;
   /** 다른 담당자가 지정 안 함을 선택한 경우도 포함한다. 이전 서버에서는 생략된다. */
   normalLabelCleared?: boolean;
-  /** 갱신 때 정상 이름표가 하나로 정해지지 않아 담당자의 선택이 필요하다. */
+  /** 갱신 때 양품 이름표가 하나로 정해지지 않아 담당자의 선택이 필요하다. */
   normalLabelRequired?: boolean;
   /** 이전 프로젝트에서 이름으로 구분하는 양품. 빈 배열도 이름 기준이 적용되는 상태다. */
   legacyNormalLabels?: string[] | null;
@@ -155,6 +164,8 @@ export interface Project {
   jobId?: string;
   /** 결과·검사·패키지가 쓰는 모델. 지정하지 않았으면 null이고 가장 최근 학습 결과를 쓴다. */
   activeModelId?: string | null;
+  /** 지정한 뒤에 운영 모델의 파일이 바뀐 것을 처음 확인한 때. 다시 지정할 때까지 판정하지 않는다. */
+  modelFilesChangedAt?: string | null;
   /** 학습 당시 사진의 밝기 또는 장수가 보존되지 않아 사용을 중지한 모델. */
   blockedModelIds?: string[] | null;
   /** 가장 최근 학습 결과의 모델 */
@@ -187,6 +198,8 @@ export interface Project {
    * 서버가 위험 상한을 계산하지 않는 이전 모델이면 null.
    */
   passEvidence?: PassEvidence | null;
+  /** 근거(passEvidence)가 없을 때만: unknown 평가 중이라 아직 모른다 · held 평가하지 못해 자동 합격을 보류한다 */
+  passState?: 'unknown' | 'held';
   /** 목표 미검률 (0~1, 기본 0.05). 담당자가 바꾼다. */
   missRateTarget?: number;
   /** 이 프로젝트 상세와 함께 읽은 판정 기준 버전. HTTP 응답에 없으면 null. */
@@ -220,6 +233,7 @@ export interface InputChange {
 }
 
 export interface ProjectSummary {
+  normalLabelRequired?: boolean;
   unlinkedInspections?: number;
   createdBy?: string;
   latestTrainingBy?: string;
@@ -233,12 +247,19 @@ export interface ProjectSummary {
   /** 마지막 학습 실패와 별개로 이전 모델의 보존과 운영 지정을 구분한다. */
   latestModelId?: string | null;
   activeModelId?: string | null;
+  modelFilesChangedAt?: string | null;
   /** 대표 사진. 아직 사진이 없는 프로젝트는 null */
   cover: Photo | null;
   /** 서버가 기록한 샘플 프로젝트 표지 */
   sample?: boolean;
   /** 사람이 시작한 가장 최근 학습. 실패·중지했으면 오늘 화면이 알린다 */
   lastTraining?: TrainingRun | null;
+}
+
+/** 서버에서 받은 파일과 서버가 정한 이름 */
+export interface DownloadedFile {
+  blob: Blob;
+  filename: string;
 }
 
 export interface SampleInfo {
@@ -273,11 +294,15 @@ export interface ClassificationDataset {
   anomaly?: AnomalyReadiness;
   photos: Record<string, Photo>;
   labels: Label[];
+  /** 서버가 센 가져온 이름표(미확인)의 이름마다의 사진 수 (분류) */
+  importedLabels?: Record<string, number>;
   unlabeled: string[];
   /** 서버가 센 이름표 없는 사진 수. 없으면 unlabeled가 전부다. */
   unlabeledCount?: number;
   /** 서버가 센 중복 사진 수. 없으면 사진의 duplicateOf로 센다. */
   duplicateCount?: number;
+  /** 이름표와 사진 수를 센 때의 설정 번호. 양품 이름표를 정할 때 함께 보낸다. 모르면 null이고, 그때는 저장할 수 없다. */
+  settingsRevision: string | null;
 }
 
 /**
@@ -406,6 +431,8 @@ export interface ImportResult {
   skipped?: number;
   /** 건너뛴 파일과 이유 (화면에 보이는 문장) */
   skippedLines?: string[];
+  /** 모델이 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
+  recordedDefects?: number;
   /** 하위 폴더 없는 폴더 하나를 가져왔다 (ImportInput.loneFolderLabels를 준 경우) */
   loneFolder?: { name: string; asLabel: boolean };
   /** 보내지 못한 파일 (연결 오류 등). 다시 보낼 수 있다. */
@@ -427,13 +454,62 @@ export type Speed = '빠르게' | '보통' | '꼼꼼하게';
 
 export interface TrainingOptions {
   speed: Speed;
+  /** 시작 전 점검이 알린 내용 중 사람이 확인한 것 (designationBlocker.code) */
+  confirmations?: 'pretrained_required'[];
   /** 고급을 열고 정한 설정. 없으면 기본 버튼과 같다. */
   advanced?: AdvancedOptions;
   imageSize: string;
   device: string;
 }
 
+/** 학습 시작 전 점검이 알리는 것 (서버 TrainingEstimateResponse) */
+export interface DesignationBlocker {
+  code: 'pretrained_required';
+  message: string;
+  howToRegister: string;
+}
+export interface LargePhotoEstimate {
+  photos: number;
+  medianWidth: number;
+  medianHeight: number;
+  tilesPerPhoto: number;
+  trainingSecondsLow: number;
+  trainingSecondsHigh: number;
+  inspectionSecondsPerPhotoLow: number;
+  inspectionSecondsPerPhotoHigh: number;
+  warning?: string | null;
+}
+export interface DuplicateConflicts {
+  count: number;
+  groups: { photos: string[]; labels: string[] }[];
+  reviewPath: string;
+}
+
+/** from_nothing: 처음부터 시작하는 학습은 설정이 하나다. others_from_nothing: 다른 후보만 처음부터 시작하게 되어 뺀다. */
+export type SingleReason = 'from_nothing' | 'others_from_nothing';
+
+export interface TrainingFromNothing {
+  reason: 'file_missing' | 'environment_missing' | 'disabled' | 'server_disabled';
+  /** 파일이 있으면 학습이 달라지는 모델 */
+  model: string;
+  photos: number;
+  batchSize: number;
+  rounds: number;
+  steps: number;
+  minimumSteps: number;
+}
+
 export interface TrainingPlan {
+  /** 같은 사진이 서로 다른 이름표로 들어 있으면 학습을 시작할 수 없다 */
+  conflictingDuplicates?: DuplicateConflicts;
+  /** 운영에 지정할 수 없는 모델이 되는 시작 방식: 담당자가 확인한 뒤에만 시작한다 */
+  designationBlocker?: DesignationBlocker;
+  /** 분류 학습이 사전 학습 파일 없이 처음부터 시작할 때만: 까닭과 서버가 정한 길이 */
+  fromNothing?: TrainingFromNothing;
+  /** 자동 학습이 어느 강도에서도 모델 하나만 학습하는 까닭 (분류) */
+  singleReason?: SingleReason;
+  /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
+  largePhotos?: LargePhotoEstimate;
   labelChecks?: TrainingLabelChecks;
   initializationWarning?: string;
   /** 검출·영역 분할이 사전 학습 파일 없이 처음부터 학습하는 까닭 */
@@ -455,11 +531,12 @@ export interface TrainingPlan {
 /**
  * 서버가 잰 남은 시간 (backend/api/v2/progress_estimate.py). 화면은 이 값을 그대로 보이고 스스로 어림하지 않는다.
  * pace: 이 학습의 진행 속도, history: 이 서버에서 같은 조건으로 끝난 학습의 중앙값,
- * estimating: 아직 근거가 없음, finishing: 모델 저장·마무리, stopping·done: 남은 시간 없음.
+ * estimating: 아직 근거가 없음, unmeasured: 이 학습은 남은 시간을 추정하지 않음(지난 시간만 보임),
+ * finishing: 모델 저장·마무리, stopping·done: 남은 시간 없음.
  */
 export interface TimeLeft {
   seconds: number | null;
-  basis: 'pace' | 'history' | 'estimating' | 'finishing' | 'stopping' | 'done';
+  basis: 'pace' | 'history' | 'estimating' | 'unmeasured' | 'finishing' | 'stopping' | 'done';
 }
 
 /** stopping: 멈춰 달라고 했지만 서버가 아직 멈춘 것을 확인하지 못함. cancelled는 확인된 뒤에만. */
@@ -536,6 +613,10 @@ export interface WrongPhoto {
   /** 0이면 확신도를 보여 주지 않는다 */
   confidence: number;
   reason: string;
+  /** 서버가 평가할 때의 양품 이름표로 정한 종류. 없으면 지금 양품 이름표와 비교한다 (domain/wrong.ts) */
+  kind?: 'missed' | 'falseAlarm' | 'other';
+  /** 모델이 답한 이름표가 지금 프로젝트에 없다 (이름을 바꾸거나 지웠다) */
+  predictionGone?: boolean;
   suspectLabel?: boolean;
   actions: { action: WrongAction; label: string }[];
   /** 학습 당시 정답과 따로 확인한 현재 자료. 이 화면에서 읽은 판만 저장한다. */
@@ -543,6 +624,27 @@ export interface WrongPhoto {
   correction?: { label: string; revision: number };
   /** 이미 처리했다면 그 안내 문장 */
   resolution?: string;
+  /** 모델이 본 곳을 묻는 주소 (분류 모델이 지도를 만들 수 있을 때만) */
+  explanationUrl?: string;
+}
+
+/** 모델이 본 곳 (분류). 판정을 돕는 표시일 뿐 판정·점수·재검 순서를 바꾸지 않는다. */
+export interface Explanation {
+  available: boolean;
+  /** 사진 위에 겹칠 투명 PNG */
+  mapUrl?: string | null;
+  reasonCode?:
+    | 'unsupported_model'
+    | 'model_missing'
+    | 'no_prediction'
+    | 'unreadable'
+    | 'no_evidence'
+    | 'time_limit'
+    | 'busy'
+    | 'failed'
+    | null;
+  /** 서버의 설명 (화면은 reasonCode의 문구를 먼저 쓴다) */
+  reason?: string | null;
 }
 
 /** 실험용 패치 모델이 판정한 사진 한 장 (결과 화면). 저장된 위치 후보와 점수 분포는 당시의 사진 위에만 표시한다. */
@@ -600,10 +702,25 @@ export interface DeletedModelSummary {
   split?: string | null;
 }
 
+/** 평가한 불량·양품 사진에서 모델이 틀린 장수. 세지 않은 값은 null이다. */
+export interface ResultOutcome {
+  defects: number;
+  /** 합격으로 볼 불량 사진 */
+  missed: number;
+  /** 양품으로 오분류한 불량 사진. 재검으로 보낸 사진도 센다 */
+  errors: number | null;
+  goods: number;
+  overcalls: number | null;
+}
+
 export interface Results {
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
   inputFormatBlocked?: boolean;
+  /** true: 후보를 비교하는 학습에서 검사 영역의 가림이 이 모델에 적용되지 않았다 */
+  regionLostInTraining?: boolean;
+  /** true: 현장 사진으로 학습한 운영 모델을 고정한 평가 사진 비교 없이 지정했다 */
+  designatedUncompared?: boolean;
   modelDisplayName?: string | null;
   evaluationFacts?: ValidationFacts | null;
   /** 분류: 결과 응답의 validationPolicy에서 읽은 자동 합격의 근거 (지금 목표 기준) */
@@ -634,10 +751,14 @@ export interface Results {
     oriented?: OrientedMetrics;
   };
   /**
-   * 100점 만점 점수. 확인용 사진이 모델을 고르는 데도 쓰였다면 시험 점수처럼 보이면 안 되므로 null이다.
-   * null이면 화면은 점수 대신 `tally`(맞힌 수 / 전체)를 보여 준다.
+   * 정답 비율의 글(‘95%’). 보조 수치이며 큰 숫자로 쓰지 않는다. 모델을 고르는 데 쓴 사진이거나 평가 사진이 적으면
+   * null이고, 이때는 `metrics`에도 비율이 없다 (domain/resultOutcome.ts).
    */
-  score: number | null;
+  score: string | null;
+  /** 결과의 큰 숫자: 놓친 불량과 과검출. 양품과 불량을 가르지 않는 모델에는 없다. */
+  outcome?: ResultOutcome;
+  /** 서버가 알려 준 평가 사진 묶음 */
+  cohort?: 'val' | 'test';
   tally?: { correct: number; total: number };
   headline: Headline;
   facts: { tone: 'ok' | 'bad'; text: string }[];
@@ -705,6 +826,50 @@ export class ApiError extends Error {
   }
 }
 
+/** 허용 경로를 쓰는 곳이 있어 해제를 거절했다: 그 경로 안의 등록 폴더와 실행 중인 검사 */
+export class AllowedFolderInUse extends ApiError {
+  constructor(
+    message: string,
+    readonly folders: string[],
+    readonly inspections: {
+      project: string;
+      watch: boolean;
+      importing?: boolean;
+      copying?: boolean;
+      folders: string[];
+    }[],
+  ) {
+    super('allowed_folder_in_use', message);
+  }
+}
+
+/** 합격 폴더에 남아 있을 수 있는, 합격을 거둔 사진의 사본 한 장 */
+export type WithdrawnCopy = {
+  project: string;
+  projectId: string;
+  run: string;
+  photoId: number;
+  file: string;
+  name: string | null;
+  folder: string;
+  at: string;
+};
+
+/**
+ * 합격을 거둔 사진의 사본이 합격 폴더에 남아 있을 수 있어 등록 해제를 거절했다.
+ * copies는 이 목록을 가리키는 값이다. 처리 내용을 적어 해제할 때 그대로 돌려보낸다.
+ */
+export class WithdrawnCopiesRemain extends ApiError {
+  constructor(
+    code: string,
+    message: string,
+    readonly items: WithdrawnCopy[],
+    readonly copies: string,
+  ) {
+    super(code, message);
+  }
+}
+
 /* ---------- 학습 자료 기록과 다시 평가 ---------- */
 /** 서버가 비교·다시 평가를 작업으로 넘겼을 때의 단계: 대기열에서 기다림 / 평가 중 */
 export type EvaluationStage = 'waiting' | 'evaluating';
@@ -728,6 +893,10 @@ export interface Reevaluation {
   /** 0~1. 0.9 미만이면 일부 사진으로만 평가했고 순위에 쓰지 않는다 */
   coverage: number;
   partial: boolean;
+  /** 앞선 결과와 달라진 이름표. 이 기록이 없는 이전 결과는 null (0장과 구분한다) */
+  labelChanges?: LabelChanges | null;
+  /** 놓친 불량으로 기록되어 지금 이름표와 관계없이 불량으로 채점한 사진 */
+  recordedMisses?: RecordedMisses | null;
   /** 평가할 사진이 남지 않았으면 null */
   metrics: {
     total: number | null;
@@ -800,7 +969,7 @@ export interface Capabilities {
   projectManagement: boolean;
   teamSettings?: boolean;
   simulatedAdministrator?: boolean;
-  /** 정상 이름표 지정 */
+  /** 양품 이름표 지정 */
   normalLabel: boolean;
 }
 
@@ -808,19 +977,31 @@ export interface Api {
   readonly field?: ReturnType<typeof fieldService>;
   /** 운영 추이와 결정 기록 검색. 서버가 제공할 때만 있다. */
   readonly trends?: TrendsApi;
+  /** 라인 응답 시간과 과부하. 서버가 제공할 때만 있다. */
+  readonly lineResponse?: LineResponseApi;
+  /** 사람이 다시 봐야 하는 라인 사진의 원본 보관. 서버가 제공할 때만 있다. */
+  readonly lineOriginals?: LineOriginalsApi;
   smart?: SmartTools;
   /** 라벨 초안 (비슷한 곳, 박스→영역, 확인한 사진으로 만든 초안, 한꺼번에 채택). 서버가 제공할 때만 있다. */
   drafts?: LabelDraftsApi;
   labelQueue?(projectId: string, modelId: string): Promise<LabelQueue>;
   /** 결과 화면 모델의 점수 분포·기준값 미리 보기·혼동 행렬 사진 (api/evaluationCharts.ts) */
   evaluationCharts?(projectId: string, modelId?: string): Promise<EvaluationCharts>;
+  /** 모델이 본 곳 (분류). 주소는 결과 사진의 explanationUrl 또는 검사 사진의 explanationUrl. 서버가 제공할 때만 있다. */
+  explanation?(url: string): Promise<Explanation>;
   /** 지금 설정이 사람에게 보내는 양과 자동 합격에 남은 근거 (api/routingForecast.ts) */
   routingForecast?(projectId: string, modelId: string): Promise<RoutingForecast>;
   /** 첫날 기준 맞춤과 자동 불합격 중지 (api/calibration.ts). 서버가 제공할 때만 있다. */
   readonly calibration?: CalibrationApi;
+  /** 품목 평가표와 교대당 재검 한도 (api/evaluationSheets.ts). 서버가 제공할 때만 있다. */
+  readonly evaluationSheets?: EvaluationSheetsApi;
   projectAccess?: ProjectAccessApi;
   /** 두 사람 확인의 독립 표시·일치 점수, 사람별 작업량, 불량 정의서. 서버가 제공할 때만 있다. */
   labelQuality?: LabelQualityApi;
+  /** 오판정 사진의 이름표를 다른 사람에게 확인받는 일. 서버가 제공할 때만 있다. */
+  labelRequests?: LabelRequestsApi;
+  /** 방금 붙인 이름표를 되돌리는 일. 서버가 제공할 때만 있다. */
+  labelUndo?: LabelUndoApi;
   readonly capabilities: Capabilities;
   /** 사전 박스. 서버가 제공할 때만 있다. */
   readonly prelabel?: PrelabelApi;
@@ -832,17 +1013,27 @@ export interface Api {
   readonly acceleration?: AccelerationApi;
   /** 학습 곡선과 모델의 한 장 처리 시간. 서버가 제공할 때만 있다. */
   readonly trainingInsight?: TrainingInsightApi;
-  listProjects(): Promise<ProjectSummary[]>;
+  /** 오늘 화면에서만 열람 가능한 첫 쪽을 먼저 표시한다. 반환값은 모든 쪽을 확인한 목록이다. */
+  listProjects(preview?: {
+    signal: AbortSignal;
+    first: (projects: ProjectSummary[]) => void;
+  }): Promise<ProjectSummary[]>;
   getSampleInfo(): Promise<SampleInfo>;
   createProject(input: CreateProjectInput): Promise<Project>;
   createSampleProject(): Promise<Project>;
   getProject(id: string): Promise<Project>;
+  /** 서버가 이 프로젝트를 찾는가. 파일을 잠시 읽지 못하는 프로젝트도 false일 수 있어, 한 번의 false로 지워졌다고 보지 않는다. */
+  projectFound?(id: string): Promise<boolean>;
   markStep(id: string, step: Step): Promise<Project>;
   renameProject(id: string, name: string): Promise<Project>;
   /** 사진과 모델을 서버에서 영구히 지운다. 학습·가져오기 중이면 ApiError. */
   deleteProject(id: string): Promise<DeleteProjectResult>;
-  /** 정상 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다. */
-  setNormalLabel(id: string, label: string | null): Promise<Project>;
+  /**
+   * 양품 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다.
+   * revision은 사람이 본 이름표와 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
+   * 번호를 모르거나(null) 그 뒤에 이름표나 설정이 바뀌었으면 서버가 거절한다.
+   */
+  setNormalLabel(id: string, label: string | null, revision: string | null): Promise<Project>;
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 
@@ -915,6 +1106,8 @@ export interface Api {
   ): Promise<TrainingPreflight>;
   /** 후보 하나(설정 그대로, 검증 전용)의 학습 시간 어림. 같은 조건의 실측이 없으면 null 값 */
   estimateCandidate(projectId: string, advanced: AdvancedOptions): Promise<CandidateEstimate>;
+  /** 지금 시작할 자동 학습 전체(후보 runs개까지)의 시간 어림 */
+  estimateAutomatic(projectId: string, runs: number): Promise<AutomaticEstimate>;
   /** 편집한 칸의 새 값과 편집 직전 값을 보낸다. 빈 칸은 null, 바꾸지 않은 칸은 생략한다. */
   describeModel(
     projectId: string,
@@ -935,6 +1128,12 @@ export interface Api {
   ): Promise<void>;
   operationsStatus(projectId: string): Promise<OperationsStatus>;
   retryOperationalAlert(projectId: string, deliveryId: number): Promise<void>;
+  /** 합격 폴더에 없던 사본을 담당자가 확인했다는 기록을 남긴다. 기록하면 운영 현황의 알림에서 빠진다. */
+  acknowledgePassCopies(projectId: string, input: PassCopyAcknowledgement): Promise<void>;
+  /** 운영 현황의 사본 목록에서 offset부터 다음 쪽 */
+  listPassCopies(projectId: string, offset: number): Promise<PassCopyIssues | null>;
+  /** 업데이트가 끄거나 되돌린 자동 합격 설정의 알림을 담당자가 읽었다고 기록한다. 기록하면 운영 현황에서 빠진다. */
+  acknowledgeUpgradeNotices(projectId: string, items: ShownNotice[]): Promise<void>;
   /** 운영 모델 지정 이력 (최근 것부터) */
   listDesignations(projectId: string): Promise<DesignationHistory>;
   /** 같은 요청을 다시 보낼 때는 같은 key를 쓴다. */
@@ -955,7 +1154,8 @@ export interface Api {
   /** 학습 자료와 지금 사진·이름표의 차이. 서버가 제공할 때만 있다. */
   getInputChanges?(projectId: string): Promise<InputChange[]>;
 
-  getResults(projectId: string): Promise<Results>;
+  /** 처음 여는 큰 모델은 서버가 사진을 확인하고 평가하는 동안 onWait로 알린다. */
+  getResults(projectId: string, onWait?: (stage: EvaluationStage) => void): Promise<Results>;
   getDeletedModelSummary?(projectId: string, modelId: string): Promise<DeletedModelSummary>;
   resolveWrongPhoto(
     projectId: string,
@@ -1034,6 +1234,8 @@ export interface Api {
     runId: string,
     query?: InspectionRowQuery,
   ): Promise<InspectionRowPage>;
+  /** 접수했으나 판정하지 않은 사진의 번호와 이름. 전체 수는 첫 쪽에만 있다. */
+  listUnjudgedPhotos(projectId: string, runId: string, after?: number): Promise<UnjudgedPhotos>;
   /**
    * 재검 대기 사진을 확정한다. 이미 확정했으면 ApiError('already_decided'), 행·검사 기준이 오래되면
    * ApiError('revision_conflict' | 'policy_changed'). 확정은 서버에 감사 기록으로 남는다.
@@ -1043,6 +1245,25 @@ export interface Api {
     runId: string,
     rowId: number,
     decision: Exclude<InspectionVerdict, 'REVIEW'> | string,
+    guard: DecisionGuard,
+  ): Promise<InspectionRow>;
+  /** 사진 없이 남은 기록을 부품 처리 내용과 함께 닫는다. 판정이 아니며 되돌릴 확정도 생기지 않는다. */
+  closeInspectionRecord(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    note: string,
+  ): Promise<InspectionRow>;
+  /**
+   * 담당자의 이견 정리: 이견이 있는 사진에 남길 판정과 그 사유를 기록한다. 판정과 사유는 판정 이력에 남는다.
+   * 정리할 이견이 없으면 ApiError('nothing_to_settle').
+   */
+  settleInspection(
+    projectId: string,
+    runId: string,
+    rowId: number,
+    decision: string,
+    reason: string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
   /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
@@ -1084,6 +1305,8 @@ export interface Api {
   ): string;
   /** 결과 CSV 주소 (Excel용 UTF-8) */
   inspectionCsvUrl(projectId: string, runId: string): string;
+  /** 결과 CSV의 내용. 서버가 거절하면 이유를 담은 ApiError */
+  downloadInspectionCsv(projectId: string, runId: string): Promise<DownloadedFile>;
   /** 완료·중지된 검사를 판정별 폴더로 복사한다. */
   copyInspection(projectId: string, runId: string, folder: string): Promise<InspectionCopy>;
 

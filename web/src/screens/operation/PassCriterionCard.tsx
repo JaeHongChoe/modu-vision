@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom';
 import { region } from '../../messages.region';
-import { routing } from '../../messages.routing';
+import { classReview, routing } from '../../messages.routing';
 import { evidence as E } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
 import { ReentryDetails } from '../result/PassEvidence';
 import { fieldSample } from './evidenceSample';
 import { useApi, type Project } from '../../api';
+import type { OperatingModel } from '../../messages.designated';
 import type { OverviewPassCriterion as PassCriterion } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -13,7 +14,7 @@ import { missCounts } from '../../messages';
 import { overview as M } from '../../messages.operation';
 import { useSettingsAnchor } from '../admin/useSettingsAnchor';
 import { cardHelpProps, CardHelpLink } from '../help/CardHelp';
-import { hasException, readableCriterion, readableReason, shownMinimum } from './criterion';
+import { readableCriterion, shownMinimum } from './criterion';
 import { CriterionEditor, OriginalMinimum } from './CriterionEditor';
 import { useAccount } from '../TeamSession';
 
@@ -40,10 +41,15 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
   ) : (
     <>
       <p className="small">
-        {different && (
+        {(different || regionHold === 'inspection_region_hidden') && (
           <>
-            {copy.differentArea} {region.status.originalMiss} ·{' '}
+            {different && copy.differentArea} {region.status.originalMiss} ·{' '}
           </>
+        )}
+        {facts.misclassifiedDefects != null && (
+          <strong className={facts.misclassifiedDefects ? 'warn-text' : undefined}>
+            {classReview.count(facts.misclassifiedDefects)} ·{' '}
+          </strong>
         )}
         {copy.measured(facts.defects, facts.missed)} ·{' '}
         {facts.split === 'test'
@@ -51,6 +57,13 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
           : facts.split === 'val'
             ? copy.validation
             : copy.unknownSplit}
+        {!!facts.misclassifiedDefects && (
+          <>
+            {' · '}
+            {facts.missed === 0 && <>{classReview.reviewed} </>}
+            {routing.classBlocked}
+          </>
+        )}
         {facts.missedLocations != null && (
           <> · {missCounts.locationsPhotos(facts.missedLocations)}</>
         )}
@@ -82,20 +95,13 @@ export function SavedCriterion({
         {copy.invalid}
       </p>
     );
-  const { rule, exceptionReason, reason } = criterion;
-  const exception = exceptionReason || reason;
+  const { rule } = criterion;
   return (
     <>
       <p>
-        {rule !== 'held' && !stopped && !criterion.regionHold && (
+        {rule === 'stored_evaluation' && !stopped && !criterion.regionHold && (
           <>
-            <strong>
-              {rule !== 'stored_evaluation' && <>{copy.savedAllowance} · </>}
-              {rule === 'manager_exception' && (task === 'segmentation' || task === 'location')
-                ? copy.storedException
-                : copy[rule]}
-            </strong>{' '}
-            ·{' '}
+            <strong>{copy.stored_evaluation}</strong> ·{' '}
           </>
         )}
         {task === 'enhancement'
@@ -116,23 +122,6 @@ export function SavedCriterion({
       ) : (
         <ComparedPhotos criterion={criterion} task={task} />
       )}
-      {(criterion.exceptionEnabled || exception || rule === 'legacy_allowance') && (
-        <p className="small warn">
-          {stopped || criterion.regionHold
-            ? exception
-              ? copy.savedException
-              : copy.savedAllowance
-            : task === 'segmentation' || task === 'location'
-              ? copy.storedAllow
-              : copy.allow}
-          {exception && (
-            <>
-              {' '}
-              · <bdi>{readableReason(exception) ? exception : copy.unreadableReason}</bdi>
-            </>
-          )}
-        </p>
-      )}
     </>
   );
 }
@@ -150,9 +139,12 @@ export function PassCriterionCard({
   conflict,
   modelPending,
   onCheck,
+  operating,
 }: {
   project: Project;
   modelId: string | null;
+  /** 현장 확인 수가 어느 모델의 수인지 (지정 이력) */
+  operating?: OperatingModel | null;
   criterion: PassCriterion;
   revision?: string | null;
   stale: boolean;
@@ -168,7 +160,6 @@ export function PassCriterionCard({
   const authority: unknown = project.access?.canDesignate;
   const canChange = authority === true || authority === 1 || (!account && !project.access);
   const Heading = modelId ? 'h3' : 'h2';
-  const spatial = project.task === 'segmentation' || project.task === 'location';
   const evidence = project.passEvidence;
   const field = modelId && evidence?.modelId === modelId && evidence.field ? evidence : null;
   const sample = field ? fieldSample(field) : null;
@@ -179,7 +170,6 @@ export function PassCriterionCard({
   const stopped =
     !!project.normalLabelRequired ||
     (!!modelId && (roleChanged || (evidence?.modelId === modelId && isModelStop(evidence.reason))));
-  const exception = hasException(criterion);
   const syncing = stale || conflict || modelPending || invalid;
   return (
     <Card pad className="stack op-criterion" {...cardHelpProps('criterion')}>
@@ -227,18 +217,15 @@ export function PassCriterionCard({
                 : field?.field?.deletedReview && evidence?.reason === 'overdue_audit'
                   ? E.field.deletedOverdue
                   : E.reason[evidence!.reason!]}{' '}
-              {criterion.exceptionEnabled && copy.paused}
             </p>
           )}
           {field && !syncing && (
             <p className="small">
               {stopped && <strong>{copy.currentEvidence} · </strong>}
-              {!stopped && evidenceState(field) === 'held' && (
-                <strong>{spatial && exception ? copy.fieldRequired : copy.fieldLabel} </strong>
-              )}
+              {!stopped && evidenceState(field) === 'held' && <strong>{copy.fieldLabel} </strong>}
               {sample
                 ? (!field.field?.waitingForReview || sample.defects > 0) &&
-                  copy.field(sample.defects, sample.missed)
+                  copy.field(sample.defects, sample.missed, operating)
                 : copy.unknownField}
               {field.field?.deletedReview && <> {E.field.deletedCount}</>}
               {!field.field?.deletedReview && field.field?.waitingForReview && (
@@ -286,7 +273,9 @@ export function PassCriterionCard({
               <ComparedPhotos criterion={criterion} task={project.task} />
               {project.task !== 'enhancement' && (
                 <p className="small">
-                  {sample ? copy.field(sample.defects, sample.missed) : copy.unknownField}
+                  {sample
+                    ? copy.field(sample.defects, sample.missed, operating)
+                    : copy.unknownField}
                 </p>
               )}
             </>

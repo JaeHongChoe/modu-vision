@@ -6,6 +6,8 @@ import type { useOverviewTrends } from '../../api/trendsHooks';
 import { Card } from '../../components/Card';
 import { ReadFailure } from '../StorageReadNotice';
 import { countText, holdState, pendingShare, rateText } from '../../domain/trends';
+import { deletedInspection } from '../../messages.deleted';
+import { designatedModel } from '../../messages.designated';
 import { trends as T } from '../../messages.trends';
 import { operatePath } from './paths';
 
@@ -65,6 +67,7 @@ export function TrendsSummary({
             <>
               <p className="small muted">
                 {data.start} ~ {data.end} · {T.zone(data.timeZone)}
+                {!!data.deletedPhotos && ` · ${deletedInspection.included(data.deletedPhotos)}`}
               </p>
               <div className="stat-row op-stats op-trend-stats">
                 <div>
@@ -102,6 +105,15 @@ export function TrendsSummary({
                         ? T.partial.agreed(hold.confirmedPass)
                         : O.hold.agreed(hold.confirmedPass)
                       : O.hold.open(hold.open)}
+                </p>
+              )}
+              {hold?.earlier && (
+                <p
+                  className={
+                    hold.earlier.confirmedFail > 0 ? 'small hold-line miss' : 'small hold-line'
+                  }
+                >
+                  {designatedModel.earlier(hold.earlier)}
                 </p>
               )}
             </>

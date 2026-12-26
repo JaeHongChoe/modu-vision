@@ -3,7 +3,7 @@ import io
 from PIL import Image
 
 from backend.tests.test_api_v2 import create, server, wait
-from backend.tests.test_getitune_journey import daemon
+from backend.tests.test_getitune_journey import daemon, unlearned_is_kept
 
 
 def test_detection_edits(server):
@@ -43,7 +43,7 @@ def test_detection_edits(server):
     api.delete(path + "/labels/mark").raise_for_status()
 
 
-def test_cpu_journey(daemon, tmp_path):
+def test_cpu_journey(unlearned_is_kept, daemon, tmp_path):
     import os
     from pathlib import Path
     import pytest
@@ -72,7 +72,9 @@ def test_cpu_journey(daemon, tmp_path):
         api.put(
             base + "/photos/" + p["id"] + "/annotation", json=body
         ).raise_for_status()
-    started = api.post(base + "/training", json={"speed": "fast"})
+    refused = api.post(base + "/training", json={"speed": "fast"})
+    assert refused.status_code == 409 and refused.json()["code"] == "confirmation_required", refused.text
+    started = api.post(base + "/training", json={"speed": "fast", "confirmations": ["pretrained_required"]})
     assert started.status_code == 202, started.text
     job_id = started.json()["id"]
     active = wait(api, pid, job_id, condition=lambda job: job["stage"] in ("training", "finishing"))
@@ -99,10 +101,15 @@ def test_cpu_journey(daemon, tmp_path):
     assert objects["hit"] == counts["found"]
     assert objects["total"] == counts["found"] + counts["missed"]
     judged = api.post(model + "/predict", files={"file": files[0][1]}).json()
-    assert judged["verdict"] in ("OK", "NG", "REVIEW") and "boxes" in judged, judged
+    # A detector trained a moment ago has no field evidence and unverified localization: finding nothing is not
+    # a pass, and a found box is a reject or goes to a person.
+    if judged["boxes"]:
+        assert judged["verdict"] in ("NG", "REVIEW"), judged
+    else:
+        assert (judged["verdict"], judged["reason"]) == ("REVIEW", "unverified_empty_detection"), judged
     from backend.tests.inspection_checks import verify_inspection_package
     verify_inspection_package(api,base,job["modelId"], tmp_path, judged,files[0][1][1])
-    job = api.post(base + "/training", json={"speed": "precise"}).json()
+    job = api.post(base + "/training", json={"speed": "precise", "confirmations": ["pretrained_required"]}).json()
     api.post(base + "/jobs/" + job["id"] + "/cancel").raise_for_status()
     assert wait(api, pid, job["id"])["state"] == "stopped"
 

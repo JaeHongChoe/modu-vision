@@ -1,12 +1,10 @@
-"""Portable inference on CPU, the administrator's training-excluded inspection GPU, or an accelerated runtime.
+"""Portable inference on CPU or the administrator's training-excluded inspection GPU.
 
 The reference runtime is what the product always used: ONNX Runtime on the CPU, or the CUDA execution provider of
-the inspection GPU named by MODU_PATCH_ORT_DEVICE. An accelerated runtime (TensorRT or OpenVINO) is used for a model
-only while an applied record (``acceleration.json`` next to the graph) still matches the graph files, the runtime
-versions, the device and the verdict criterion that the equivalence check compared. Any mismatch, an initialisation
-failure or an error during a run sends the photo through the reference runtime instead. The record is written by
-``backend/api/v2/acceleration.py`` only after the model's own evaluation photos showed that no verdict became more
-lenient on the accelerated runtime.
+the inspection GPU named by MODU_PATCH_ORT_DEVICE. It gives every verdict. An accelerated runtime (TensorRT or
+OpenVINO) runs only inside ``forced``, which the measurement in ``backend/api/v2/acceleration.py`` uses. No setting
+and no file selects one for an inspection: an approval of an earlier version (``acceleration.json`` next to the
+graph) is not looked at when a photo is judged.
 """
 from collections import Counter, defaultdict
 import contextlib
@@ -17,7 +15,7 @@ import json
 import locale
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import threading
 import time
@@ -31,11 +29,10 @@ DISTRIBUTIONS = ("onnxruntime", "onnxruntime-gpu", "onnxruntime-openvino", "open
                  "tensorrt-cu13", "tensorrt-cu12-libs", "tensorrt-cu13-libs")
 _forced = contextvars.ContextVar("modu_forced_runtime", default=None)
 _ledger = contextvars.ContextVar("modu_runtime_ledger", default=None)
-# Callables (root, record) -> reason or None, registered by the API layer (verdict criterion).
+# Callables (root, record) -> reason or None, registered by the API layer (verdict criterion). See record_problem.
 validators = []
 _live = weakref.WeakSet()
 _usage = defaultdict(Counter)
-_fallbacks = {}
 _hashes = {}
 _guard = threading.Lock()
 log = logging.getLogger(__name__)
@@ -50,19 +47,37 @@ class Unavailable(Exception):
 
 
 def session(path, options=None):
-    return Session(Path(path), options)
+    """``path`` may be a ``model_files.Held``: its bytes are loaded then, and the file is not opened again."""
+    return Session(path if isinstance(path, Path) else Path(path), options)
+
+
+def _source(path, options):
+    """What ONNX Runtime loads: the bytes that were hashed where the caller holds them, else the file."""
+    data = getattr(path, "data", None)
+    if data is None:
+        return str(path), options
+    if path.external:
+        if path.options is None:
+            import onnxruntime as ort
+            path.options = options or ort.SessionOptions()
+            names, tensors = zip(*path.external)
+            path.options.add_external_initializers_from_files_in_memory(
+                list(names), list(tensors), [len(raw) for raw in tensors])
+        options = path.options
+    return data, options
 
 
 def _reference(path, options):
     import onnxruntime as ort
     device = os.getenv("MODU_PATCH_ORT_DEVICE", "cpu")
+    source, options = _source(path, options)
     if device == "cpu":
-        return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        return ort.InferenceSession(source, options, providers=["CPUExecutionProvider"])
     kind, _, index = device.partition(":")
     if kind != "cuda" or not index.isdecimal() or "CUDAExecutionProvider" not in ort.get_available_providers():
         raise ValueError("설정한 검사 전용 GPU를 사용할 수 없습니다.")
     _preload_cuda()
-    engine = ort.InferenceSession(str(path), options, providers=[
+    engine = ort.InferenceSession(source, options, providers=[
         ("CUDAExecutionProvider", {"device_id":int(index), "gpu_mem_limit":2 * 1024**3}),
         "CPUExecutionProvider"])
     if "CUDAExecutionProvider" not in engine.get_providers():
@@ -200,7 +215,8 @@ def open_accelerated(path, options, runtime):
     if runtime == "tensorrt":
         _preload_cuda()
     try:
-        engine = ort.InferenceSession(str(path), options, providers=_providers(runtime, Path(path).parent))
+        source, options = _source(path, options)
+        engine = ort.InferenceSession(source, options, providers=_providers(runtime, Path(path).parent))
     except Exception as exc:  # ONNX Runtime raises several unrelated types for provider failures.
         raise Unavailable("initialisation_failed", str(exc)[:300]) from exc
     if engine.get_providers()[0] != RUNTIMES[runtime]:
@@ -213,7 +229,8 @@ def open_accelerated(path, options, runtime):
 def sha256(path):
     path = Path(path)
     stat = path.stat()
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    # The change time moves on every write and cannot be set back, unlike the modification time.
+    key = (str(path), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
     with _guard:
         if key in _hashes:
             return _hashes[key]
@@ -235,8 +252,34 @@ def read_record(root):
     return record if isinstance(record, dict) else {"invalid": True}
 
 
+def _member(root, name):
+    """A file of the model folder named by a record; never a link and never outside the folder."""
+    parts = PurePosixPath(name).parts
+    if not parts or PurePosixPath(name).is_absolute() or ".." in parts:
+        return None
+    path = Path(root)
+    for part in parts:
+        path = path / part
+        if path.is_symlink():
+            return None
+    return path
+
+
+# The recipe of the training run: an approval names it, but no session and no verdict reads it.
+RECIPE = "getitune-input.json"
+
+
+def loaded_names(root):
+    from .model_files import paths
+    return [path.relative_to(root).as_posix() for path in paths(root)
+            if path.is_symlink() or path.is_file()]
+
+
 def record_problem(root, record, graph=None):
-    """Why an applied record does not hold now (a reason code), or None when photos may use it."""
+    """Why an approval of an accelerated runtime does not hold now (a reason code), or None.
+
+    No verdict asks this in this version, because no approval is applied. The rule and its tests are kept for the
+    release that applies a runtime again."""
     if not record or record.get("invalid"):
         return "record_unreadable"
     runtime = record.get("runtime")
@@ -245,9 +288,20 @@ def record_problem(root, record, graph=None):
     files = record.get("files") or {}
     if graph is not None and graph.name not in files:
         return "graph_not_checked"
-    for name, digest in files.items():
-        path = Path(root) / name
-        if Path(name).name != name or path.is_symlink() or not path.is_file() or sha256(path) != digest:
+    # An approval names every file the graph and the verdict read. One recorded without the complete list (an earlier
+    # version) is not valid: it has to be given again.
+    named = set(files) - {RECIPE}
+    held = getattr(graph, "digests", None)
+    if held is not None:
+        # The session runs these bytes. What the folder holds by now does not matter to the route.
+        if named != set(held) or any(held[name] != files[name] for name in named):
+            return "model_files_changed"
+    else:
+        for name, digest in files.items():
+            path = _member(root, name)
+            if path is None or not path.is_file() or sha256(path) != digest:
+                return "model_files_changed"
+        if named != set(loaded_names(root)):
             return "model_files_changed"
     if record.get("versions") != versions():
         return "runtime_version_changed"
@@ -271,7 +325,7 @@ def _criterion_problem(root, record):
 def forced(runtime):
     """Run every session in this context on ``runtime`` (``reference`` or a key of RUNTIMES) and count the runs.
 
-    The equivalence check uses it; a session that cannot open the runtime raises Unavailable instead of falling
+    Only the measurement uses it; a session that cannot open the runtime raises Unavailable instead of falling
     back, and the returned Counter lets the caller prove every run of the pass used the forced runtime."""
     ledger = Counter()
     token, mark = _forced.set(runtime), _ledger.set(ledger)
@@ -283,21 +337,22 @@ def forced(runtime):
 
 
 def usage(root):
-    """Runs per runtime and the last fallback of one model folder since this process started."""
+    """Runs outside a measurement of one model folder since this process started, per runtime, and None: there is no
+    fallback, because these runs never leave the reference runtime."""
     root = str(Path(root).resolve())
     with _guard:
-        return dict(_usage.get(root, {})), _fallbacks.get(root)
+        return dict(_usage.get(root, {})), None
 
 
-def release(root=None, keep=None):
-    """Close accelerated sessions the check opened, keeping ``keep`` (the applied runtime) for ``root``."""
+def release(root=None):
+    """Close the accelerated sessions a measurement opened."""
     for live in list(_live):
         if root is None or live.root == Path(root).resolve():
-            live.close(keep)
+            live.close()
 
 
 class Session:
-    """An ONNX Runtime session that chooses its runtime at every run (see the module docstring)."""
+    """The reference runtime of one graph. Another runtime runs only for a measurement (``forced``)."""
 
     def __init__(self, path, options):
         self.path = path
@@ -305,32 +360,11 @@ class Session:
         self.options = options
         self._sessions = {"reference": _reference(path, options)}
         self._lock = threading.Lock()
-        self._checked = None
         _live.add(self)
 
     def __getattr__(self, name):
         # get_inputs, get_outputs and other metadata are identical on every runtime.
         return getattr(self._sessions["reference"], name)
-
-    def _applied(self):
-        record = read_record(self.root)
-        if record is None:
-            return None, None
-        try:
-            stat = (self.root / RECORD).stat()
-        except OSError:
-            return None, "record_unreadable"
-        key = (stat.st_ino, stat.st_mtime_ns, stat.st_size, int(time.monotonic()))
-        if self._checked and self._checked[0] == key:
-            # An operator can change a cutoff between two photos within the graph cache interval.
-            selected, problem = self._checked[1]
-            if selected:
-                problem = _criterion_problem(self.root, record)
-            return (None, problem) if problem else (selected, None)
-        problem = record_problem(self.root, record, self.path)
-        result = (None, problem) if problem else (record["runtime"], None)
-        self._checked = (key, result)
-        return result
 
     def _open(self, runtime):
         with self._lock:
@@ -338,48 +372,28 @@ class Session:
                 self._sessions[runtime] = open_accelerated(self.path, self.options, runtime)
             return self._sessions[runtime]
 
-    def _fallback(self, reason):
-        with _guard:
-            _fallbacks[str(self.root)] = {"reason": reason, "at": time.time()}
-
     def run(self, *args, **kwargs):
-        forced_runtime = _forced.get()
-        if forced_runtime:
-            ledger = _ledger.get()
-            try:
-                engine = self._sessions["reference"] if forced_runtime == "reference" else self._open(forced_runtime)
-            except Unavailable as exc:
-                if ledger is not None:
-                    ledger[("unavailable", exc.code)] += 1
-                raise
-            started = time.perf_counter()
-            output = engine.run(*args, **kwargs)
-            if ledger is not None:
-                ledger[("run", self.path.name, forced_runtime)] += 1
-                ledger[("ms", forced_runtime)] += (time.perf_counter() - started) * 1000
+        measured = _forced.get()
+        if not measured:
+            output = self._sessions["reference"].run(*args, **kwargs)
+            with _guard:
+                _usage[str(self.root)]["reference"] += 1
             return output
-        runtime, problem = self._applied()
-        if problem:
-            self._fallback(problem)
-        if runtime:
-            try:
-                output = self._open(runtime).run(*args, **kwargs)
-            except Unavailable as exc:
-                log.warning("Accelerated runtime %s unavailable for %s: %s", runtime, self.path, exc)
-                self._fallback(exc.code)
-            except Exception:
-                log.exception("Accelerated runtime %s failed for %s; using the reference runtime", runtime, self.path)
-                self._fallback("run_failed")
-            else:
-                with _guard:
-                    _usage[str(self.root)][runtime] += 1
-                return output
-        output = self._sessions["reference"].run(*args, **kwargs)
-        with _guard:
-            _usage[str(self.root)]["reference"] += 1
+        ledger = _ledger.get()
+        try:
+            engine = self._sessions["reference"] if measured == "reference" else self._open(measured)
+        except Unavailable as exc:
+            if ledger is not None:
+                ledger[("unavailable", exc.code)] += 1
+            raise
+        started = time.perf_counter()
+        output = engine.run(*args, **kwargs)
+        if ledger is not None:
+            ledger[("run", self.path.name, measured)] += 1
+            ledger[("ms", measured)] += (time.perf_counter() - started) * 1000
         return output
 
-    def close(self, keep=None):
+    def close(self):
         with self._lock:
-            for name in [n for n in self._sessions if n not in ("reference", keep)]:
+            for name in [n for n in self._sessions if n != "reference"]:
                 del self._sessions[name]

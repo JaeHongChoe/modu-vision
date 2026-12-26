@@ -5,6 +5,7 @@ import { evalCharts } from '../messages.evalcharts';
 import type { ThresholdPreview } from '../api/evaluationCharts';
 import {
   binOf,
+  canFoldPreview,
   canReset,
   countOutcomes,
   formatThreshold,
@@ -18,13 +19,14 @@ import {
 } from './thresholdPreview';
 
 it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건을 구분한다', () => {
-  const save = evalCharts.confirmBody('0.59', '0.58', ['0장', '0장'], ['1장', '1장'], [2, 3]);
-  const reset = evalCharts.confirmReset('0.60', '0.60');
+  const save = evalCharts.confirmBody('59%', '58%', ['0장', '0장'], ['1장', '1장'], [2, 3]);
+  const reset = evalCharts.confirmReset('60%', '60%');
   expect(save).toContain('자동 합격을 가정한 검증 결과');
   expect(reset).toContain('지금보다 합격이 쉬워지지 않습니다.');
   expect(reset).not.toContain('더 엄격');
   for (const message of [save, reset]) {
     expect(message).toContain('다음 접수부터');
+    expect(message).toContain('새 판정 기준의 현장 근거는 처음부터 다시 모읍니다.');
     expect(message).toContain('이미 접수');
     expect(message).toContain('자동 합격이 보류되고');
     expect(message).toContain('재검');
@@ -39,6 +41,132 @@ it('놓친 불량 사진에서 기준 근처의 점수를 0%나 100%로 반올�
   expect(score('detection', 0.999999)).toBe('최고 박스 확신도 99.99% 초과');
   expect(score('classification', 0.000001)).toBe('확신도 0.01% 미만');
   expect(score('detection', null)).toBe('박스 없음');
+});
+
+it('시험에서 놓칠 불량과 재검, 미측정을 구분하고 검증의 수로 대체하지 않는다', () => {
+  const test = {
+    total: 12,
+    defects: 6,
+    missed: 1,
+    good: 6,
+    rejected: 2,
+    review: 5,
+    reviewGood: 2,
+    reviewDefect: 3,
+  };
+  expect(evalCharts.testImpact(test)).toContain(
+    '시험 사진 12장 · 불량 6장 중 1장이 합격 후보입니다.',
+  );
+  expect(evalCharts.testImpact(test)).toContain('재검 5장 · 과검출 2장');
+  expect(evalCharts.testImpact(test)).toContain('불량이 통과할 수 있습니다.');
+  expect(evalCharts.testImpact({ ...test, missed: 0 }, test)).toContain(
+    '저장된 판정 기준에서는 1장',
+  );
+  for (const sample of [null, undefined, { ...test, defects: 0 }]) {
+    expect(evalCharts.testImpact(sample)).toContain('미측정');
+    expect(evalCharts.testImpact(sample)).not.toContain('0장이 합격');
+  }
+});
+
+/** 놓친 불량이 없고 기준이 처음 정한 값 그대로인 검증 */
+const calm = (): ThresholdPreview => {
+  const base = fixture.classificationTraining;
+  const normal = base.normalLabels[0]!;
+  const rows = base.photos.map((photo) => ({
+    ...photo,
+    predicted: photo.defective ? '불량' : normal,
+    score: 0.99,
+  }));
+  const counts = countOutcomes({ ...base, photos: rows }, base.currentThreshold, false);
+  return {
+    ...base,
+    photos: rows,
+    automaticPassHeld: false,
+    sweep: [{ threshold: base.currentThreshold, opened: counts, held: counts, test: counts }],
+    source: 'training',
+    selectedThreshold: base.currentThreshold,
+    fixedReason: null,
+    automaticRejectHeld: false,
+  };
+};
+
+describe('판정 기준 카드 접기', () => {
+  const none = { missed: 0, misclassifiedDefects: 0 };
+  it('검증과 시험에서 놓친 불량이 0장이고 기준이 그대로일 때만 접는다', () => {
+    expect(canFoldPreview(calm(), none)).toBe(true);
+    expect(canFoldPreview({ ...calm(), source: 'server' }, none)).toBe(true);
+  });
+
+  it('검증에서 놓치거나 양품으로 오분류한 불량이 있으면 펼친다', () => {
+    const p = calm();
+    const i = p.photos.findIndex((photo) => photo.defective);
+    const as = (score: number) => ({
+      ...p,
+      sweep: [],
+      photos: p.photos.map((photo, k) =>
+        k === i ? { ...photo, predicted: p.normalLabels[0]!, score } : photo,
+      ),
+    });
+    expect(canFoldPreview(as(1), none)).toBe(false);
+    // 확신도가 낮아 재검으로 가도 모델은 틀렸다
+    expect(canFoldPreview(as(0), none)).toBe(false);
+  });
+
+  it('판단 요약의 수가 0장이 아니거나 미측정이면 펼친다', () => {
+    for (const missed of [1, null, undefined])
+      expect(canFoldPreview(calm(), { missed })).toBe(false);
+    expect(canFoldPreview(calm(), { missed: 0, misclassifiedDefects: 1 })).toBe(false);
+    expect(canFoldPreview(calm(), { missed: 0, missedLocations: 1 })).toBe(false);
+  });
+
+  it('시험 사진에서 놓친 불량이 있거나 시험을 재지 못했으면 펼친다', () => {
+    const p = calm();
+    const counts = countOutcomes(p, p.currentThreshold, false);
+    const point = { threshold: p.currentThreshold, opened: counts, held: counts };
+    const missed = { ...counts, missed: 1 };
+    expect(canFoldPreview({ ...p, sweep: [{ ...point, test: counts }] }, none)).toBe(true);
+    const undetermined = { ...counts, defects: 0, missed: 0 };
+    for (const test of [missed, undetermined, null])
+      expect(canFoldPreview({ ...p, sweep: [{ ...point, test }] }, none)).toBe(false);
+    expect(canFoldPreview({ ...p, sweep: [] }, none)).toBe(false);
+  });
+
+  it('불량 사진이나 점수가 없거나 박스 한도를 넘어 재지 못했으면 펼친다', () => {
+    const p = calm();
+    const good = p.photos.filter((photo) => !photo.defective);
+    expect(canFoldPreview({ ...p, photos: good }, none)).toBe(false);
+    for (const i of [0, p.photos.length - 1]) {
+      const unscored = p.photos.map((photo, k) => (k === i ? { ...photo, score: null } : photo));
+      expect(canFoldPreview({ ...p, photos: unscored }, none)).toBe(false);
+    }
+    const row = fixture.detection.photos[0]!;
+    const found = { ...row, defective: true, score: 0.99, overflow: null };
+    const detection = {
+      ...fixture.detection,
+      photos: [found],
+      sweep: [{ ...p.sweep[0]!, threshold: fixture.detection.currentThreshold }],
+      automaticPassHeld: false,
+      source: 'server' as const,
+      selectedThreshold: fixture.detection.currentThreshold,
+      fixedReason: null,
+    };
+    expect(canFoldPreview(detection, none)).toBe(true);
+    const limited = { ...detection, photos: [found, { ...found, overflow: 0.99 }] };
+    expect(canFoldPreview(limited, none)).toBe(false);
+  });
+
+  it('기준을 바꿨거나 기준 없이 고정되었거나 자동 불합격을 멈췄으면 펼친다', () => {
+    const p = calm();
+    for (const changed of [
+      { source: 'project' as const },
+      { source: 'calibration' as const },
+      { selectedThreshold: p.currentThreshold - 0.1 },
+      { fixedReason: 'training_cutoff' as const },
+      { automaticRejectHeld: true },
+      { automaticPassHeld: true },
+    ])
+      expect(canFoldPreview({ ...p, ...changed }, none)).toBe(false);
+  });
 });
 
 /** 서버가 만든 미리 보기 (backend/tests/test_v2_evaluation_charts.py가 서버 응답과 같은지 확인한다) */
