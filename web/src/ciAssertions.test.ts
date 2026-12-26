@@ -52,7 +52,7 @@ function exposed(text: string) {
   function visit(node: ts.Node) {
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
       const init = node.initializer;
-      if (field.test(init.getText()) && /getByLabel|locator/.test(init.getText()))
+      if (field.test(init.getText()) && /getByLabel|getByRole|locator/.test(init.getText()))
         fields.add(node.name.text);
       if (sensitive(init)) values.add(node.name.text);
     }
@@ -104,7 +104,7 @@ it('공개 브라우저 시험에서 쿠키와 로그인 비밀을 단언 결과
   const found: string[] = [];
   for (const folder of ['e2e', 'e2e-http', 'e2e-team', 'e2e-assistant', 'e2e-windows']) {
     const root = resolve(import.meta.dirname, '..', folder);
-    for (const file of readdirSync(root, { recursive: true })) {
+    for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
       if (!file.endsWith('.ts')) continue;
       for (const line of exposed(readFileSync(join(root, file), 'utf8')))
         found.push(folder + '/' + file + ':' + line);

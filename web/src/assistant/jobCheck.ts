@@ -21,7 +21,8 @@ export async function readJobState(job: ReviewedJob, signal: AbortSignal) {
   const invalid = () => new ApiError('assistant_job_unknown', L.jobApproval.unverified);
   if (![job.project, job.id].every((value) => /^[A-Za-z0-9_-]{1,100}$/.test(value)))
     throw invalid();
-  const row = await new Http({ fetch: ownFetch }).json<JobResponse>('/projects/' + job.project + '/jobs/' + job.id, {
+  const http = new Http({ fetch: ownFetch });
+  const row = await http.json<JobResponse>('/projects/' + job.project + '/jobs/' + job.id, {
     method: 'GET',
     signal,
     cache: 'no-store',
