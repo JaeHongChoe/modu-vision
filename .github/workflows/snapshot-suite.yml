@@ -198,7 +198,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_crosscheck_join_recheck_5_2026_12_24.py::test_a_later_record_missing_from_the_ledger' 'backend/tests/test_crosscheck_join_recheck_5_2026_12_24.py::test_same_name_after_an_earlier_good_is_held' 'backend/tests/test_crosscheck_join_recheck_5_2026_12_24.py::test_a_full_record_with_a_summary_flag' 'backend/tests/test_unread_notices_2026_12_23.py::test_only_the_notices_on_the_page_are_confirmed' 'backend/tests/test_start_folders_2026_12_24.py::test_an_import_stays_finished_when_its_job_cannot_be_read_for_the_record' 'backend/tests/test_line_capture_evidence.py::test_a_frozen_defect_without_capture_proof_holds_the_comparison' 'backend/tests/test_line_capture_evidence.py::test_the_list_names_why_an_unproven_photo_cannot_be_sent' 'backend/tests/test_withdrawn_history.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_late_timing.py' 'backend/tests/test_backup_retry_message.py' 'backend/tests/test_sf_train_measured.py::test_the_project_limit_counts_only_other_projects_of_the_same_task' 'backend/tests/test_sf_train_waiting.py::test_no_zero_time_for_a_training_still_ahead' 'backend/tests/test_sf_train_waiting.py::test_an_unreadable_device_is_unknown' 'backend/tests/test_kept_line_photos.py::test_a_slow_disk_cannot_block_an_old_record_or_silently_lose_its_picture' 'backend/tests/test_late_reason_probe.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
