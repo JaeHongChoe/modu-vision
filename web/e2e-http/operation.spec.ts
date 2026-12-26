@@ -4,6 +4,7 @@ import {
   api,
   call,
   confirmScratchStart,
+  expectLedgerName,
   resultWhileMoving,
   trainFast,
   until,
@@ -60,8 +61,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
   await expect(page.getByText('운영 모델을 지정하면 운영을 시작합니다')).toBeVisible();
   await expect(page.getByRole('button', { name: '결과 확인으로' })).toBeVisible();
-  // ‘상태’ 영역만 검사한다. 다른 제목에 들어 있는 상태 설명은 이 영역이 아니다.
-  await expect(page.getByRole('region', { name: '상태', exact: true })).toHaveText([]);
+  await expect(page.getByRole('region', { name: '상태', exact: true })).toHaveCount(0);
 
   // 화면: 실시간 검사 시작 화면이 이유와 할 일을 말하고 시작 단추를 막는다
   await page.goto(`/p/${id}/operate/inspect`);
@@ -636,13 +636,16 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
+  const ledger = await downloaded;
+  const filename = ledger.suggestedFilename();
+  expectLedgerName(filename, projectName, 'csv', true);
   const chunks: Buffer[] = [];
-  for await (const part of await (await downloaded).createReadStream()) chunks.push(part);
+  for await (const part of await ledger.createReadStream()) chunks.push(part);
   const content = Buffer.concat(chunks).toString();
   expect(content).toContain('부품 번호');
   expect(content).toContain('넓은.png');
   expect(content).not.toContain('손상.png');
-  await expect(page.getByText('내려받기를 시작했습니다. decisions.csv (1건)')).toBeVisible();
+  await expect(page.getByText(`내려받기를 시작했습니다. ${filename} (1건)`)).toBeVisible();
   // 종류 확정 한 장, 불합격 마감 한 장, 다른 세 장을 빠짐없이 세되 종류 확정을 합격으로 세지 않는다.
   await page.goto(`/p/${id}/operate/drift`);
   await expect(

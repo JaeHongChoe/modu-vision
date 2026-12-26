@@ -432,10 +432,16 @@ export function barImage(i: number) {
   };
 }
 
-/** 필터 없이 받은 결정 기록에 요청한 프로젝트와 전체 기간, 저장 시각, 파일 형식이 모두 있어야 한다. */
-export function expectLedgerName(filename: string, project: string, ext: string) {
-  expect(filename.slice(0, project.length)).toBe(project);
-  const title = filename.slice(project.length);
-  expect(title).toMatch(/^_결정 기록 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.(csv|jsonl)$/);
+/** 전체 기간의 결정 기록에 프로젝트, 검색 여부, 저장 시각과 파일 형식이 모두 있어야 한다. */
+export function expectLedgerName(
+  filename: string,
+  project: string,
+  ext: string,
+  search = false,
+) {
+  const prefix = project + (search ? '_결정 기록 검색' : '_결정 기록');
+  expect(filename.slice(0, prefix.length)).toBe(prefix);
+  const title = filename.slice(prefix.length);
+  expect(title).toMatch(/^ 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.(csv|jsonl)$/);
   expect(title.endsWith(`.${ext}`)).toBe(true);
 }
