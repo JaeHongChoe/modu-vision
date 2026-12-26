@@ -217,7 +217,7 @@ for (const viewport of [
       const decided = () => page.evaluate(() => document.body.dataset.decided ?? '');
       /**
        * 안내의 역할이 바뀌어 그려진 바로 그때, 멈춰 있는 포인터의 자리를 누른다. 손이 떨려 2픽셀 움직인 것으로 한다.
-       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 한 번, 0.5초 뒤에 한 번 누른다. 처음 자리에 있던 단추의
+       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 한 번, 0.8초 뒤에 한 번 누른다. 처음 자리에 있던 단추의
        * 이름을 돌려준다.
        */
       const pressWhen = (
@@ -240,10 +240,12 @@ for (const viewport of [
                 press(at, left + 2, top);
                 const other = document.querySelector(`.decide-btn[aria-label="${next}"]`);
                 if (other) {
-                  const box = other.getBoundingClientRect();
-                  const aim = () => press(other, box.x + box.width / 2, box.y + box.height / 2);
+                  const aim = () => {
+                    const box = other.getBoundingClientRect();
+                    press(other, box.x + box.width / 2, box.y + box.height / 2);
+                  };
                   aim();
-                  setTimeout(aim, 500);
+                  setTimeout(aim, 800);
                 }
                 resolve(at.closest('button')?.getAttribute('aria-label') ?? '');
               };
@@ -263,7 +265,8 @@ for (const viewport of [
       await page.evaluate((refused) => {
         window.runFaults.refuse = { getInspection: refused };
       }, UNREACHABLE);
-      // 그 누름은 버린다. 고른 종류로 옮겨 곧바로 누른 것도 버리고, 0.5초 뒤의 누름은 받는다.
+      // 그 누름은 버린다. 고른 종류로 옮겨 곧바로 누른 것도 버리고, 0.8초 뒤의 누름은 받는다. 칸이 창에 맞춰 다시
+      // 줄어드는 한 프레임 동안 사진이 창을 벗어날 수 있어, 사진이 보인 시간은 그때부터 다시 잰다.
       expect(await pressWhen('alert', target, labels[2])).toBe(labels[0]);
       await expect.poll(decided).toBe('[종류 3]');
       await expect(heading(page)).not.toHaveText(photo);
@@ -374,7 +377,7 @@ for (const viewport of WINDOWS)
       const box = (await page.locator(selector).nth(nth).boundingBox())!;
       return [box.x + box.width / 2, box.y + box.height / 2];
     };
-    // 안내가 나타나면 종류 3이 있던 자리에 종류 1이 온다.
+    // 안내가 나타나면 종류 3이 있던 자리에 종류 1이 왔다가, 칸이 창에 맞춰 다시 줄어들면 종류 3이 돌아온다.
     const kind = await middle('.decide-btn.kind', 2);
     const photo = await middle('.review-image');
     const labels = await page
@@ -411,7 +414,7 @@ for (const viewport of WINDOWS)
           const { at, on: pressed } = await page.evaluate(() => ({ ...document.body.dataset }));
           const inTime = Number(at) < IN_TIME;
           if (late || inTime) {
-            expect(pressed, name).toBe(on);
+            expect(on === labels[0] ? [on, labels[2]] : [on], name).toContain(pressed);
             if (records) await expect.poll(decided, name).toBe(records);
             else await page.waitForTimeout(300);
             expect.soft(await decided(), name).toBe(records);
@@ -463,25 +466,25 @@ for (const viewport of WINDOWS)
       on: labels[2]!,
     });
 
-    // 0.5초가 지난 누름과 자리와 관계없는 누름은 받는다.
+    // 0.8초가 지난 누름과 자리와 관계없는 누름은 받는다.
     await attempt(
-      '종류로 가던 포인터, 0.5초',
+      '종류로 가던 포인터, 0.8초',
       photo,
       async () => {
         await mouse.move(...kind);
-        await afterNotice(page, 500);
+        await afterNotice(page, 800);
         await click();
       },
-      { late: true, records: '[종류 1]' },
+      { late: true, records: '[종류 3]', on: labels[2]! },
     );
     await attempt(
-      '손가락, 0.55초',
+      '손가락, 0.8초',
       photo,
       async () => {
-        await afterNotice(page, 550);
+        await afterNotice(page, 800);
         await tap();
       },
-      { late: true, records: '[종류 1]' },
+      { late: true, records: '[종류 3]', on: labels[2]! },
     );
     await attempt('숫자 키', photo, () => keyboard.press('3'), { records: '[종류 3]', on: '' });
     await attempt('초점이 있는 단추의 Enter', photo, () => keyboard.press('Enter'), {
@@ -681,7 +684,9 @@ for (const viewport of WINDOWS)
       expect(names(first, false)).toEqual(expect.arrayContaining([ABOVE, '도우미 접기']));
       const wrong = (all: Control[]) => all.filter((c) => c.moved === c.taken);
       expect.soft(wrong(first)).toEqual([]);
-      if (at < IN_TIME) expect.soft(wrong(second)).toEqual([]);
+      // 칸이 창에 맞춰 다시 줄어들어 단추가 제자리로 돌아와도 0.4초 동안은 받지 않는다.
+      const later = second.map((c, i) => ({ ...c, moved: c.moved || first[i]!.moved }));
+      if (at < IN_TIME) expect.soft(wrong(later)).toEqual([]);
       const still = names(first, false);
       const description =
         `움직인 것 ${moved.length}: ${moved.join(', ')} / 제자리 ${still.length}: ${still.join(', ')}` +
@@ -867,7 +872,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
   const first = await heading(page).innerText();
   await delayRejects(page);
   for (const left of [3, 2, 1]) {
-    await expect(remaining).toHaveText(`남은 재검 ${left}장`);
+    await expect(remaining).toHaveText(`확인 대기 ${left}장`);
     await expect(reject).toBeEnabled();
     if (left > 1) await reject.click();
   }
@@ -881,7 +886,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
   await expect(heading(page)).toHaveText(last);
   // 마지막 확정을 되돌릴 수 있다.
   await page.keyboard.press('z');
-  await expect(remaining).toHaveText('남은 재검 1장');
+  await expect(remaining).toHaveText('확인 대기 1장');
   await expect(done).toHaveCount(0);
   await expect(heading(page)).toHaveText(last);
   await expect(reject).toBeEnabled();
@@ -890,7 +895,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
 test('다른 사람이 불합격으로 확정해도 보기 전용의 사진은 닫히지 않는다', async ({ page }) => {
   const id = await openWithLateRejects(page, 'viewer', 1);
   await page
-    .locator('.inspector-results tbody tr', { hasText: '확정 대기' })
+    .locator('.inspector-results tbody tr', { hasText: '확인 대기' })
     .getByRole('button')
     .click();
   const photo = page.locator('.review');
@@ -916,7 +921,7 @@ test('다른 사람이 확정한 사진이 읽은 불합격 목록에 없으면 
 }) => {
   const id = await openWithLateRejects(page, 'viewer', 1);
   await page
-    .locator('.inspector-results tbody tr', { hasText: '확정 대기' })
+    .locator('.inspector-results tbody tr', { hasText: '확인 대기' })
     .getByRole('button')
     .click();
   await expect(page.locator('.review-verdict')).toContainText('재검');

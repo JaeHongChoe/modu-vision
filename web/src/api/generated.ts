@@ -2851,6 +2851,12 @@ export type LabelRequestsCreated = {
   items: Array<LabelRequestView>;
 };
 
+export type LabelledDefect = {
+  pixels: number;
+  photoId: string;
+  photoName: string;
+};
+
 export type LabellerStat = {
   person: string;
   confirmed: number;
@@ -5322,6 +5328,7 @@ export type ScoreSummary = {
 
 export type ScratchChoice = {
   photos: number;
+  labels: number;
   rounds: number;
   batchSize: number;
   minimumSteps: number;
@@ -5581,6 +5588,14 @@ export type SinglePersonLinePasses = {
   items: Array<SinglePersonLinePass>;
 };
 
+export type SmallestDefect = {
+  pixels: number | null;
+  labelled: LabelledDefect | null;
+  stated: number | null;
+  complete: boolean;
+  canEdit: boolean;
+};
+
 export type SmartDecisionResult = {
   revision: number;
 };
@@ -5663,6 +5678,10 @@ export type StartCheck = {
   running: boolean;
   done?: number | null;
   total?: number | null;
+};
+
+export type StatedDefect = {
+  pixels: number | null;
 };
 
 export type Statement = {
@@ -9396,6 +9415,25 @@ export interface Operations {
     };
     responses: {
       "200": RaisePreview;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/smallest-defect": {
+    path: {
+      project_id: string;
+    };
+    responses: {
+      "200": SmallestDefect;
+      "422": HTTPValidationError;
+    };
+  };
+  "PUT /api/v2/projects/{project_id}/smallest-defect": {
+    path: {
+      project_id: string;
+    };
+    body: StatedDefect;
+    responses: {
+      "200": SmallestDefect;
       "422": HTTPValidationError;
     };
   };

@@ -27,9 +27,10 @@ def put_back(place):
     """The folder goes and comes back as another copy, as from an archive."""
     until(lambda: not inspection._workers, 60)
     folder = Path(place.project["project_dir"])
-    archive = folder.parent.parent / "archive"
+    archive, copy = (folder.parent.parent / name for name in ("archive", "copy"))
     folder.rename(archive)   # in one step: a thread of the server can still write a file there
-    shutil.copytree(archive, folder, symlinks=True)
+    shutil.copytree(archive, copy, symlinks=True)
+    copy.rename(folder)      # in one step too: a thread that opens the store of half a project makes a new one in it
     shutil.rmtree(archive, ignore_errors=True)
 
 

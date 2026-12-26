@@ -40,7 +40,7 @@ import {
 } from './training';
 
 describe('사전 학습 없이 시작하면서 직접 넣은 회차', () => {
-  const scratch = { photos: 32, rounds: 50, batchSize: 16, minimumSteps: 100 };
+  const scratch = { photos: 32, labels: 2, rounds: 50, batchSize: 16, minimumSteps: 100 };
   it('서버의 최소 단계보다 짧을 때만 필요한 회차를 말한다', () => {
     expect(shortScratch({ epochs: 12 }, scratch)).toEqual({ epochs: 12, needed: 50 });
     expect(shortScratch({ epochs: 50 }, scratch)).toBeNull();
@@ -48,6 +48,15 @@ describe('사전 학습 없이 시작하면서 직접 넣은 회차', () => {
     // 배치를 줄이면 한 회차의 단계가 늘어난다.
     expect(shortScratch({ epochs: 12, batchSize: 4 }, scratch)).toEqual({ epochs: 12, needed: 13 });
     expect(shortScratch({ epochs: 13, batchSize: 4 }, scratch)).toBeNull();
+  });
+  it('이름표마다 같은 수를 뽑고 남는 사진은 세지 않는다', () => {
+    const odd = { ...scratch, photos: 25, batchSize: 8 };
+    expect(shortScratch({ epochs: 25 }, odd)).toEqual({ epochs: 25, needed: 34 });
+    expect(shortScratch({ epochs: 34 }, odd)).toBeNull();
+    expect(shortScratch({ epochs: 25 }, { ...odd, photos: 26, labels: 3 })).toEqual({
+      epochs: 25,
+      needed: 34,
+    });
   });
   it('직접 정한 분할 비율이면 이름표가 있는 사진 수로 다시 센다', () => {
     const labels = [

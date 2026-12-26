@@ -152,8 +152,10 @@ def test_another_criterion_on_a_damaged_model_leaves_automatic_pass_held(two, ta
 
     saved = client.patch(base, json=dict(reviewThreshold=looser))
 
-    # A detector is evaluated under the new cut-off first, and there is no engine here: refused, nothing saved.
-    assert saved.status_code == (502 if task == "detection" else 200), saved.text
+    # A detector is evaluated under the new cut-off first, and the files of its photos are not here: the answer names the
+    # photo, and nothing is saved.
+    assert saved.status_code == (409 if task == "detection" else 200), saved.text
+    assert task != "detection" or saved.json()["code"] == "evaluation_input_missing" and "photo-0.png" in saved.text
     assert client.get(base).status_code == client.get("/api/v2/projects").status_code == 200
     assert designation.operating_criterion(project, store.read_state(project), HARMED)["rule"] == "held"
 

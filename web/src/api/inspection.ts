@@ -10,6 +10,7 @@ import type {
   ReplacedPhotos,
   SettlementState,
 } from './generated';
+import type { SeenRecord } from '../domain/seenRecord';
 import type { Reading } from './reading';
 
 export type { RegionReview, SettlementState };
@@ -403,6 +404,8 @@ export interface DecisionGuard {
    * 남긴다. 없으면 잰 값이 없는 확정으로 센다 (API·도우미·이전 화면).
    */
   visibleMs?: number;
+  /** 누른 순간 화면에 있던 것 (domain/seenRecord.ts) */
+  seen?: SeenRecord;
 }
 
 /** 접수했으나 판정하지 않은 사진. 번호는 접수한 순서다. */

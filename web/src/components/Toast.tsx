@@ -45,9 +45,9 @@ export function toastBottom(height = 0): number {
 
 /** 사진이 놓이는 상자. 알림은 이 위에 뜨지 않는다. */
 const PHOTOS = '.zs-viewport, [data-photo-box]';
-/** 사진을 피해 옮길 때 함께 비켜 가는 것: 확정 단추와 그 안내 */
+/** 사진을 피해 옮길 때 함께 비켜 가는 것: 확정 단추와 그 안내, 방금 확정한 줄. 늘 있는 키 안내는 잠시 가려도 된다. */
 const KEEP_CLEAR =
-  '.review-opinion, .review-decide, .review-last, .review-side form, .decide-armed, .decide-buttons, .decide-status, [data-keep-clear]';
+  '.review-opinion, .review-decide, .review-last:not(.review-key-help), .review-side form, .decide-armed, .decide-buttons, .decide-status, [data-keep-clear]';
 /** 사진 옆 칸이 이보다 좁으면 알림을 두지 않는다 */
 const MIN_STRIP = 240;
 
@@ -108,9 +108,9 @@ export function noticeSpot(
   ]) {
     if (win.width - side.left - side.right < MIN_STRIP) continue;
     tries.push(place(side, base));
-    // 그 칸의 아래쪽에 확정 단추가 있으면 단추 바로 위
-    const above = Math.min(...clear.map((c) => c.top));
-    if (Number.isFinite(above)) tries.push(place(side, () => win.height - above + BAR_GAP));
+    // 그 칸의 아래쪽에 확정 단추가 있으면 단추 바로 위. 거기에도 비켜 갈 것이 있으면 그 위로 하나씩 올라간다.
+    for (const top of clear.map((c) => c.top).sort((a, b) => b - a))
+      tries.push(place(side, () => win.height - top + BAR_GAP));
   }
   tries.push(place(usual, () => win.height - photo.top + BAR_GAP));
   tries.push(place(usual, (height) => win.height - photo.bottom - BAR_GAP - height));

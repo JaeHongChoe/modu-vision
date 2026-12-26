@@ -780,6 +780,9 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
         _require_second_person(d, photo, state)
         if project["task"] == "classification":  # The label of now, not the class name of the model or of that day.
             proposed = label_names.present(state, proposed)
+            # A reject names no class. A good label that was called "NG" once does not make the photo a good one.
+            if seen.get("verdict") == "NG" and proposed == store.normal_label(state):
+                proposed = None
         digest=d["photoHash"]
         if digest in state.get("fieldHoldout",{}):
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")

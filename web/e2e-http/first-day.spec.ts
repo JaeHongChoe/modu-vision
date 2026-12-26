@@ -1,10 +1,10 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { InspectionPage } from '../src/api/generated';
 import type { InspectionRun } from '../src/api/inspection';
 import { thresholdPercent } from '../src/domain/thresholdText';
-import { partImage, writeInspectionPhotos } from './images';
+import { emptyInspectionFolder, partImage, writeInspectionPhotos } from './images';
 import { api, call, fixture, trainFast, until, upload } from './site-helpers';
 
 // 첫날의 길을 실제 서버로 확인한다 (docs/rebuild/first-day-simplicity-2026-12-22.md).
@@ -119,8 +119,7 @@ test('첫 모델의 결과에서 바로 시작한 폴더 검사는 비운영 검
   await page.locator('#main').getByRole('button', { name: '폴더 검사 시작' }).click();
   await expect(page).toHaveURL(/\/operate\/inspect$/);
   const folder = process.env.MV_E2E_INSPECT_IN as string;
-  rmSync(folder, { recursive: true, force: true });
-  mkdirSync(folder, { recursive: true });
+  emptyInspectionFolder(folder);
   writeInspectionPhotos(folder, 8, false);
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');

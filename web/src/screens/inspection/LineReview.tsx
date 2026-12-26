@@ -1,20 +1,20 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { photoToCheck, useApi, usePhotoAsk, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
-import type { LineConfirmation } from '../../api/generated';
 import { useOperationDay } from '../../api/operationDay';
-import { expectedClaim, type QueueItem } from '../../api/projectAccess';
+import { expectedClaim, type LineAnswer, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
 import { useShortcuts } from '../../components/ShortcutSheet';
 import { LoadingBlock } from '../../components/StateMessage';
-import { ZoomStage } from '../../components/ZoomStage';
+import { ZoomStage, type StageHandle } from '../../components/ZoomStage';
 import { common, inspection as I } from '../../messages';
 import { queue as Q } from '../../messages.access';
 import { carryNotice } from '../../messages.inspect';
+import { lowWindow as LW } from '../../messages.lowwindow';
 import { lineReview as M, reviewFlow as R } from '../../messages.review';
 import { lineOriginals } from '../../messages.lineOriginals';
 import { shortcuts } from '../../messages.workscreen';
@@ -27,10 +27,13 @@ import { LastSettlement, SettlePanel } from './SettlePanel';
 import { useLineQueue } from './useLineQueue';
 import { shownFor } from '../../api/inspection';
 import type { ConfirmToken } from './confirmGate';
-import { confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConfirmGate';
+import { PlaceNote } from './PlaceNote';
+import { acted, confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConfirmGate';
+import { useSeenPass } from './useSeenPass';
+import { useReviewSight } from './ReviewSight';
 
-type Verdict = LineConfirmation['verdict'];
-type Change = { item: QueueItem; body: LineConfirmation };
+type Verdict = LineAnswer['verdict'];
+type Change = { item: QueueItem; body: LineAnswer };
 /** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다.
  *  저장한 양품 의견으로 판정이 바뀌지 않는 기록은 의견(또는 부품 확인)만 남는다. */
 type Outcome = 'pending' | 'disagreed' | 'open' | 'opinion' | 'checked' | null;
@@ -52,7 +55,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const [image, setImage] = useState<'loading' | 'failed' | 'ready'>('loading');
   const ask = usePhotoAsk();
   const [armed, setArmed] = useState<number | null>(null);
-  const passReady = usePendingPass(armed);
+  const pendingPass = usePendingPass(armed);
   const [saved, setSaved] = useState<(Change & { outcome: Outcome }) | null>(null);
   // 사진을 보관하지 않은 기록의 합격: 부품을 직접 확인했다는 표시와 확인한 내용
   const [partChecked, setPartChecked] = useState(false);
@@ -164,10 +167,24 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   // 키를 뗀 뒤의 누름만 이 결정 번호에 적용한다.
   const shownKey =
     ready && shown && typeof revision === 'number' ? `${decisionId}@${revision}` : null;
-  const gate = useConfirmGate(shownKey);
+  const gate = useConfirmGate(shownKey, undefined, 'f');
   useEffect(() => {
-    if (!gate.open) setArmed(null);
-  }, [gate.open]);
+    if (!gate.open || gate.refused) setArmed(null);
+  }, [gate.open, gate.refused]);
+  const stage = useRef<StageHandle>(null);
+  const sight = useReviewSight({
+    projectId: id,
+    photo: noPhoto ? null : decisionId,
+    stage,
+    continues: `line/${id}`,
+  });
+  const seenFrom = useMemo(
+    () => (noPhoto ? null : { stage, smallest: sight.smallest, overlay: false }),
+    [noPhoto, sight.smallest],
+  );
+  const disarm = useCallback(() => setArmed(null), []);
+  const seenPass = useSeenPass(seenFrom, confirm, disarm);
+  const passReady = pendingPass && seenPass.ready;
   const guard = { ...gate, photo: shownKey };
   // 의견이 갈린 사진에는 되돌릴 확정이 남아 있지 않다.
   const canUndo =
@@ -180,7 +197,9 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const decide = (verdict: Verdict, token?: ConfirmToken | null) => {
     if (!item) return;
     if (verdict === null) {
-      if (canUndo && saved) save.mutate({ item, body: { verdict, revision: saved.body.revision } });
+      if (!canUndo || !saved) return;
+      acted('undo');
+      save.mutate({ item, body: { verdict, revision: saved.body.revision } });
       return;
     }
     if (!canDecide || (verdict === 'OK' && !passReady)) return;
@@ -191,18 +210,20 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       setArmed(null);
       return;
     }
-    if (verdict === 'OK' && !confirm) {
+    const pressed = seenPass.press(verdict === 'OK', true);
+    if (pressed.ask) {
       setArmed(revision);
       return;
     }
     setArmed(null);
-    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 서버는 0.4초 미만의 합격을 거절한다.
+    acted(verdict);
+    // 사진(또는 확인 양식)이 보인 시간을 같은 기록에 남긴다. 합격은 서버가 사진을 보낸 기록으로 받는다.
     const visibleMs = shownFor(token?.visibleMs);
     save.mutate({
       item,
       body: statement
         ? { revision, verdict, partChecked: true, note: note.trim(), visibleMs }
-        : { revision, verdict, visibleMs },
+        : { revision, verdict, visibleMs, seen: pressed.seen },
     });
   };
   useShortcuts(Q.kinds.line, shortcuts.lineReview, ready && shown ? 'view' : null);
@@ -280,6 +301,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     <section className="screen inspection">
       <div className="review">
         {header}
+        {ready && !noPhoto && sight.note}
         {pendingList && valid && (
           <LinePending
             id={id}
@@ -356,6 +378,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
               ) : (
                 <ZoomStage
                   fill
+                  {...sight.stageProps}
                   image={null}
                   losslessSource
                   src={photoToCheck(api!.linePhotoUrl!(id, decisionId), ask)}
@@ -387,6 +410,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                 {item.at && zone && <p className="muted">{inputZone(clock)}</p>}
                 {item.partId && <p className="line-part">{M.part(item.partId)}</p>}
               </div>
+              {!noPhoto && sight.sideNote}
               {noPhoto ? (
                 <div className="stack-sm">
                   <p className="small">{M.noPhoto.rule}</p>
@@ -452,11 +476,14 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                         className={
                           'btn decide-btn ' + (pass ? (confirm ? 'pass armed' : 'pass') : 'fail')
                         }
-                        disabled={!canDecide || !gate.open || (pass && !passReady)}
+                        disabled={!canDecide || !(pass ? gate.open && passReady : gate.rejectOpen)}
                         aria-label={label}
                         aria-keyshortcuts={key}
                         aria-describedby={pass && confirm ? 'line-pass-note' : undefined}
-                        {...confirmButtonHandlers(guard, shownKey, (token) => decide(v, token))}
+                        {...confirmButtonHandlers(guard, shownKey, (token) => decide(v, token), {
+                          reject: !pass,
+                          act: v,
+                        })}
                       >
                         <span>{label}</span>
                         <kbd aria-hidden="true">{key}</kbd>
@@ -464,7 +491,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     );
                   })}
                 </div>
-                <div className="decide-status small" role="status">
+                <div className="decide-status small" role="status" data-place={LW.samePlace}>
+                  <PlaceNote by={gate.refused} />
                   {save.isPending ? (
                     save.variables.body.verdict ? (
                       M.waiting
@@ -473,9 +501,12 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     )
                   ) : confirm ? (
                     <span className="decide-armed" id="line-pass-note">
-                      {noPhoto
-                        ? R.passArmedPart(R.keyHint.pass)
-                        : R.passArmedIndependent(R.keyHint.pass)}
+                      {seenPass.notice(
+                        noPhoto
+                          ? R.passArmedPart(R.keyHint.pass)
+                          : R.passArmedIndependent(R.keyHint.pass),
+                        R.passButton,
+                      )}
                     </span>
                   ) : saved && !failed ? (
                     <strong>
@@ -492,7 +523,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                                 : M.saved(saved.body.verdict === 'OK')}
                     </strong>
                   ) : gate.covered && !noPhoto && canDecide ? (
-                    R.notInView
+                    LW.notInView
                   ) : null}
                 </div>
               </div>
@@ -506,7 +537,10 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                     opinion={item.disagreement.opinion}
                     busy={settle.isPending}
                     error={settle.error}
-                    asks={{ guard, state: item.disagreement.settlement }}
+                    asks={{
+                      guard: { ...guard, seen: seenFrom },
+                      state: item.disagreement.settlement,
+                    }}
                     onSettle={(verdict, reason) => settle.mutate({ revision, verdict, reason })}
                   />
                 )}
@@ -526,7 +560,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                         {M.next}
                       </Button>
                     )}
-                    <Button disabled={!canUndo} aria-keyshortcuts="Z" onClick={() => decide(null)}>
+                    <Button
+                      disabled={!canUndo}
+                      aria-keyshortcuts="Z"
+                      onClick={() => gate.takes('undo') && decide(null)}
+                    >
                       {I.undo} <kbd>Z</kbd>
                     </Button>
                   </div>

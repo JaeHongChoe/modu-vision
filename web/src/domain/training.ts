@@ -19,8 +19,9 @@ import { classReview } from '../messages.routing';
 import { modelName, optionValueLabel } from './modelNames';
 
 /**
- * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나다
- * (서버 scratch_recipe.steps_per_round와 같은 셈). 회차를 비우면 서버가 충분한 길이를 정한다.
+ * 사전 학습 없이 시작하면서 직접 넣은 회차가 서버가 요구하는 최소 단계보다 짧은가. 한 단계는 배치 하나이고, 한 회차는
+ * 이름표마다 같은 수의 사진이라 나누고 남는 사진은 들어가지 않는다 (서버 scratch_recipe.steps_per_round와 같은 셈).
+ * 회차를 비우면 서버가 충분한 길이를 정한다.
  */
 export function shortScratch(
   options: AdvancedOptions,
@@ -35,7 +36,9 @@ export function shortScratch(
   const photos =
     splitRatios && labelled ? Math.round(labelled * (splitRatios[0] ?? 1)) : scratch.photos;
   if (epochs == null || photos < 1) return null;
-  const perRound = Math.ceil(photos / Math.min(photos, options.batchSize ?? scratch.batchSize));
+  const labels = Math.max(scratch.labels, 1);
+  const drawn = Math.max(Math.floor(photos / labels), 1) * labels;
+  const perRound = Math.ceil(drawn / Math.min(photos, options.batchSize ?? scratch.batchSize));
   const needed = Math.ceil(scratch.minimumSteps / perRound);
   return epochs < needed ? { epochs, needed } : null;
 }

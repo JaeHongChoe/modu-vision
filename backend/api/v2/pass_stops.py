@@ -536,10 +536,10 @@ def _answered(stops, photo):
 
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*photo),)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
+    if record and decision_records.unmatched(record, stops.state):
+        return record, record_recovery.UNMATCHED   # asked first: a value of its history that nobody can read is this too
     if record and stored_values.marks(stored_values.record(record)):
         return record, stored_values.UNREADABLE
-    if record and decision_records.unmatched(record, stops.state):
-        return record, record_recovery.UNMATCHED
     return record, decision_records.held_by_answer(record, stops.state) if record else None
 
 

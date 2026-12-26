@@ -23,6 +23,7 @@ import { accelerationService } from '../acceleration';
 import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
 import { projectAccessHttp } from '../projectAccess';
+import { smallestDefectHttp } from '../smallestDefect';
 import { labelQualityHttp } from '../labelQuality';
 import { labelRequestsHttp } from '../labelRequests';
 import { labelUndoHttp } from '../labelUndo';
@@ -585,6 +586,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
   const api: Api = {
     projectAccess: projectAccessHttp(http),
+    smallestDefect: smallestDefectHttp(http),
     labelQuality: labelQualityHttp(http),
     labelRequests: labelRequestsHttp(http),
     labelUndo: labelUndoHttp(http),
@@ -1854,6 +1856,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           closureReason: guard.closureReason,
           override: guard.override,
           visibleMs: shownFor(guard.visibleMs),
+          seen: guard.seen,
         },
       );
     },
@@ -1872,6 +1875,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           revision: guard.revision,
           policyRevision: guard.policyRevision,
           visibleMs: shownFor(guard.visibleMs),
+          seen: guard.seen,
         },
       );
     },

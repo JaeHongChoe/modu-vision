@@ -15,6 +15,7 @@ import {
   isPending,
   rowVerdict,
 } from '../../domain/inspection';
+import type { SeenRecord } from '../../domain/seenRecord';
 import { inspection as M } from '../../messages';
 
 export interface LastDecision {
@@ -268,6 +269,7 @@ export function useDecisions(
       choice: { decision: string; label: string; closureReason?: string },
       /** 확정을 누른 순간까지 사진이 화면에 보인 시간 (ms) */
       visibleMs?: number,
+      seen?: SeenRecord,
     ) => {
       if (sent.current.has(row.id)) return;
       sent.current.add(row.id);
@@ -287,6 +289,7 @@ export function useDecisions(
             closureReason: choice.closureReason,
             override: canOverride(row) && !isPending(row) && !isCarried(row) ? true : undefined,
             visibleMs,
+            seen,
           },
         })
         .then(

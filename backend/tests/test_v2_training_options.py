@@ -207,6 +207,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
             and ranked["split"] == "val"
         )
         models = [r["modelId"] for r in ranked["models"]]
+        assert len(models) == 2, ranked["candidates"]
         response = api.patch(base + "/models/" + models[0], json={"name": "후보 A", "note": "기록"})
         assert response.json() == {"id": models[0], "name": "후보 A", "note": "기록"}
         entries = {row["id"]: row for row in api.get(base + "/models").json()["items"]}

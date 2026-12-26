@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import designation, durations, store
-from backend.tests.test_api_v2 import create, imported, server, wait
+from backend.tests.test_api_v2 import create, folder_drop, imported, server, wait
 
 
 class Violation(AssertionError):
@@ -154,7 +154,10 @@ def test_rename_and_reuse_after_answer(server):
     headers = {"If-Match": api.get(path).headers["etag"]}
     assert api.patch(path, headers=headers, json=dict(normalLabel="원형")).status_code == 200
     assert api.patch(path + "/labels/원형", json={"name": "원형 부품"}).status_code == 200
-    imported(api, path.split("/")[-1], labels=("원형",), per_label=5, offset=100)
+    # Nobody can tell which label a folder with the earlier name means: it is refused, and the good label stays.
+    files, data = folder_drop(labels=("원형",), per_label=5, offset=100)
+    refused = api.post(path + "/imports", files=files, data=data)
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_source_name_used")
     assert api.get(path).json()["normalLabel"] == "원형 부품"
 
 
@@ -175,7 +178,7 @@ def test_changing_anomaly_availability_keeps_sample_and_other_tasks(server, tmp_
 def test_new_role_cannot_reuse_cutoff_or_revive_exception():
     from backend.api.v2.classification_gate import policy
 
-    state = dict(normal_label="원형", explicit_roles=True, activeModelId="m",
+    state = dict(normal_label="원형", explicit_roles=True, activeModelId="m", photos={}, labels=["원형", "찍힘"],
                  review_threshold=.81, autoPassException={"enabled": True})
     rows = [("원형", "원형", .99), ("찍힘", "찍힘", .99)]
     meta = {"classes": ["원형", "찍힘"], "passGate": {"normalClass": "원형", "cutoff": .65}}

@@ -1,6 +1,7 @@
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
 import { RegionCard } from '../data/RegionCard';
+import { SmallestDefectCard } from './SmallestDefectCard';
 import { fieldNeeded } from '../../domain/sequentialGate';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -205,6 +206,7 @@ export function ProjectSettings() {
         )}
       <LabelQualityEntry projectId={id} />
       <RegionCard projectId={id} />
+      <SmallestDefectCard projectId={id} painted={project.data?.task === 'segmentation'} />
       {enabled &&
         api &&
         (members.error ? (

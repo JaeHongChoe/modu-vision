@@ -195,12 +195,13 @@ def _named(value, found):
                 _named(item, found)
 
 
-def known(project, state, db=None):
-    """Every name that a stored evaluation, a model, a kept record or a proposal of the project uses for a class."""
+def known(project, state, db=None, had=None):
+    """Every name that a stored evaluation, a model, a kept record or a proposal of the project uses for a class.
+    ``had``: see ``proposed``."""
     from . import photo_pages
     if db is None:
         with photo_pages.connection(project) as opened:
-            return known(project, state, opened)
+            return known(project, state, opened, had)
     found = set()
     for model, job in (state["jobs"] or photo_pages.records(db, "jobs")).items():
         _named([job.get(key) for key in RESULTS], found)
@@ -219,17 +220,20 @@ def known(project, state, db=None):
             except (TypeError, ValueError):
                 pass  # Its own reader names a record that cannot be interpreted.
     found.update((state.get("defectBook") or {}).get("classes") or ())
-    return found | proposed(project, state, db)
+    return found | proposed(project, state, db, had)
 
 
-def proposed(project, state, db):
+def proposed(project, state, db, had=None):
     """The labels that photos wait to be confirmed with. The pass or reject of an inspection is no label, unless its
-    record says that the inspection sorted into labels."""
+    record says that the inspection sorted into labels. ``had``: for a new label, the names (``store.label_key``) that
+    the log knows for another one. Photos that came with any other name wait for the very label that is being made."""
     from . import field_learning
     rows = db.execute("SELECT id, digest, json_extract(body,'$.labelSource'), json_extract(body,'$.pendingLabel') "
                       "FROM photos WHERE json_extract(body,'$.pendingLabel') IS NOT NULL").fetchall()
-    found = {name for _, _, source, name in rows if source != "field" or name not in VERDICTS}
-    verdicts = [dict(id=pid, labelSource=source, pendingLabel=name) for pid, _, source, name in rows if name not in found]
+    found = {name for _, _, source, name in rows
+             if (name not in VERDICTS if source == "field" else had is None or store.label_key(name) in had)}
+    verdicts = [dict(id=pid, labelSource=source, pendingLabel=name) for pid, _, source, name in rows
+                if source == "field" and name not in found]
     field_learning.annotate_pending(project, state, verdicts, {pid: dict(sha256=digest) for pid, digest, _, _ in rows})
     return found | {item["pendingLabel"] for item in verdicts if item.get("pendingSorting")}
 
@@ -283,7 +287,9 @@ def others(project, state, names, label=None, db=None, *, restoring=False):
             open_.append(name)
     # An excluded photo and the results that describe it are records of the very label we are restoring.
     # Without a rename log they do not show that anybody else owned its name.
-    taken = keys([*(state.get("normal_aliases") or []), *(elsewhere if restoring else known(project, state, db))]) if open_ else ()
+    recorded = () if not open_ else elsewhere if restoring else known(
+        project, state, db, keys(elsewhere) if label is None else None)
+    taken = keys([*(state.get("normal_aliases") or []), *recorded]) if open_ else ()
     return [name for name in names if name in found or name in open_ and store.label_key(name) in taken]
 
 

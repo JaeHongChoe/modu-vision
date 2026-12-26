@@ -509,6 +509,23 @@ def test_the_project_page_opens_beside_an_evaluation_that_is_refused(trainings, 
     assert policy is None if kind == "anomaly" else policy["reviewAllNormal"]
 
 
+def test_an_inspection_goes_on_beside_an_evaluation_that_is_refused(trainings, monkeypatch):
+    """Nothing shows how much the model misses, so a photo without a finding waits for a person; it is inspected."""
+    reader = EVALUATIONS["detection"]
+    project, model = trainings(reader.task, "no region")
+    root = Path(project["models_dir"]) / model
+    file, *_ = evaluated(project, model, reader, on_its_side=False)
+    monkeypatch.setattr(Detector, "__init__", lambda self, project, _: self.__dict__.update(
+        root=root, project=project, files=None, meta=dict(classes=["pit"], confidence=.5)))
+    monkeypatch.setattr(Detector, "predict", lambda self, image, minimum_score: [])
+    monkeypatch.setattr(Detector, "overflow_score", None)
+    monkeypatch.setattr(routes, "_model", lambda *_, **__: {})
+    with left_as_it_was(file), as_if_trained(project, model):
+        replaced(file, png(shade=9))
+        answer = routes._predict_model(None, project, model, png(), "part.png", runtime=Detector(project, model))
+    assert (answer["verdict"], answer["reason"]) == ("REVIEW", "unverified_empty_detection")
+
+
 @pytest.mark.parametrize("kind", ["detection", "segmentation", "anomaly", "classification"])
 def test_a_model_from_before_the_manifests(trainings, monkeypatch, kind):
     """Its list may name digests: they are compared. Without any it is evaluated as before."""

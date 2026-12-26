@@ -65,6 +65,20 @@ describe('알림의 자리', () => {
     expect(top.bottom).toBe(278);
   });
 
+  it('단추와 모델 판단 사이에 자리가 있으면 그 위의 판정 표시까지 올라가지 않습니다', () => {
+    const win = { width: 1280, height: 720 };
+    const photo = { left: 25, top: 272, right: 891, bottom: 703 };
+    const opinion = { left: 933, top: 358, right: 1239, bottom: 440 };
+    const placed = (top: number) => {
+      const clear = [opinion, { left: 933, top, right: 1239, bottom: 687 }];
+      return boxOf(win, noticeSpot(win, text(500), [photo], clear, base), text(500));
+    };
+    expect(placed(625).bottom).toBe(617);
+    expect(placed(625).top).toBeGreaterThan(opinion.bottom);
+    // 사이가 좁으면 둘 다 비켜 그 위에 놓는다
+    expect(placed(480).bottom).toBe(350);
+  });
+
   it('피할 곳이 없으면 사진을 가장 적게 가립니다', () => {
     const win = { width: 400, height: 300 };
     const photo = { left: 0, top: 20, right: 400, bottom: 300 };

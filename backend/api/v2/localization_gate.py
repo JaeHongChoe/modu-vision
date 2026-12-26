@@ -80,14 +80,13 @@ def validation_recall(task, result, counts):
     return dict(photo=photos, object=rate(found, found + missed))
 
 
-def measured_counts(detector, threshold):
+def measured_counts(project, model_id, threshold, detector=None):
     """The found and missed locations of the detector's evaluation. One that cannot measure the photos of its training
     found nothing: it opens no pass, and everything else goes on. The results page says which photo it is."""
-    from backend.engine.training_files import MissingPicture
     from .errors import NotKnownYet
     try:
-        return detection_counts(detector.saved_evaluation(threshold))
-    except MissingPicture:
+        return detection_counts(stored_results.detector(project, model_id, threshold, detector))
+    except stored_results.NotMeasured:
         return {}
     except NotKnownYet as pending:
         if not pending.failed:
@@ -137,7 +136,7 @@ def stored_counts(project, model_id, state):
         path = Path(project["models_dir"]) / model_id / "detection_evaluation.json"
         if not path.is_file() or path.is_symlink():
             return {}
-        return detection_counts(stored_results.detector(project, model_id, state.get("review_threshold")))
+        return measured_counts(project, model_id, state.get("review_threshold"))
     return segmentation_counts(stored_results.file(project, model_id, "segmentation-results.json") or [])
 
 

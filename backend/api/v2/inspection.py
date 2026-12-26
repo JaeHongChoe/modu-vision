@@ -55,10 +55,11 @@ from backend.api.routes_evaluation import _evaluation_class_semantics
 from . import folder_facts
 from .verdict import one_good_class, own_good_class, project_normal_classes
 from . import display_names
-from . import inspection_region, leaving, line_stops, stored_values
+from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
 from .decision_reasons import never_opens, reason_message
 
 router = APIRouter(prefix="/projects/{project_id}")
+router.include_router(smallest_defect.router)
 _guard = threading.RLock()
 _workers = set()
 _later = set()  # inspections whose worker is started again after a while (launch_later)
@@ -2794,7 +2795,7 @@ def current_verdicts(db, project, jid, items, *, ledger=None, asked_for=False, r
             pass_stops.put(item, stop, SAID).update(
                 {pass_stops.FIELD: stop}, reasonCode=stop["code"], reasonMessage=stop["message"],
                 **({"settledPassAsks": True} if item.get("decision") and (
-                    stop["code"] == pass_stops.UNMATCHED or item["id"] in answered) else {}))
+                    stop["code"] in (pass_stops.UNMATCHED, stored_values.UNREADABLE) or item["id"] in answered) else {}))
     if any(stop["code"] == verdicts.DELETED_REJECT for stop in found.values()):
         # Only the author of the reject ends it: they are asked again, and everybody else is told so (``handoutStop``).
         held = carried.held_passes(project, store.metadata(project)[0], jid, ledger=ledger).get(jid, {})
@@ -3190,6 +3191,7 @@ class Review(BaseModel):
     # How long the photo had been fully drawn on the reviewer's screen when the decision was made (ms).
     # Recorded with the action; a pass reported under MIN_VISIBLE_MS is refused. Absent means unmeasured.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+    seen: seen_values.Hidden = None   # what was on the screen; stored with the action, decides nothing
 
 
 # A confirmation counts only after the photo has been visible this long (the screens' own guard).
@@ -3398,12 +3400,14 @@ def shown_photo(db, project, request, root, project_id, pid):
 
 def unmatched_pass(db, project, jid, spec, pid):
     """Is the person's pass on this photo a re-check because its record cannot be matched (``decision_records.unmatched``) or
-    a second person's answer holds it (``held_by_answer``)? ``db``: the run with the ledger attached."""
+    read (``stored_values``), or because a second person's answer holds it (``held_by_answer``)? ``db``: the run with the
+    ledger attached."""
     row = db.execute("select body from mes.decisions where id=?", (f"{jid}-{pid}",)).fetchone()
     record = decision_records.record_recovery.readable(row[0]) if row and spec.get("mode") != "sorting" else None
     state = store.metadata(project)[0]
     return record is not None and bool(
-        decision_records.unmatched(record, state) or decision_records.held_by_answer(record, state))
+        decision_records.unmatched(record, state) or stored_values.marks(stored_values.record(record))
+        or decision_records.held_by_answer(record, state))
 
 
 def require_readable(db, root, pid):
@@ -3419,7 +3423,8 @@ def require_readable(db, root, pid):
 
 @line_stops.announces(lambda given: given["decision"] != "OK")
 def change_decision(request, project_id, jid, pid, decision, revision, expected_policy, override=False, *,
-                    closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None, records=None):
+                    closure_reason=None, disagreement=False, settlement=None, opinion=None, visible_ms=None, records=None,
+                    seen=None):
     root = context(request, jid)
     project = routes._project(request)
     user = actor(request)
@@ -3519,6 +3524,8 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             meta["visibleMs"] = visible_ms   # appended with the action, never changed afterwards
         if name != "undo" and decision_records.unusable(row):
             meta["sampleUnreadable"] = True   # decided knowing of it: the photo no longer waits for that (``derive``)
+        if seen is not None and (decision is not None or disagreement):
+            meta["seen"] = seen.model_dump()
         history.append(current + 1, name, stood, out["decision"], user, at, meta)
         deleted = lambda: deleted_run_ids(store.metadata(project)[0])  # noqa: E731 (read only when needed)
         out = return_unsupported(db, project, jid, pid, history, out, details, trial, current + 2, at)
@@ -3636,7 +3643,7 @@ def review_inspection(project_id: str, jid: str, pid: int, request: Request, bod
             return stored_photo(request, project_id, jid, pid)
     return _claim_ends(request, jid, pid, change_decision(
         request, project_id, jid, pid, body.decision, body.revision, body.policyRevision,
-        body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs))
+        body.override, closure_reason=body.closureReason, visible_ms=body.visibleMs, seen=body.seen))
 
 
 def stored_photo(request, project_id, jid, pid):
@@ -3713,6 +3720,7 @@ class Settlement(BaseModel):
     policyRevision: str = Field(min_length=64, max_length=64)
     # How long the photo had been on the manager's screen (ms), as for a decision (``Review``). It decides nothing.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+    seen: seen_values.Hidden = None
     partChecked: SkipJsonSchema[bool] = False   # read only to refuse it (``shown.refuse_part``)
 
 
@@ -3729,7 +3737,7 @@ def settle_inspection(project_id: str, jid: str, pid: int, request: Request, bod
         raise ApiV2Error(409, "claimed", "다른 사람이 확인하고 있는 사진은 정리할 수 없습니다.")
     return _claim_ends(request, jid, pid, change_decision(
         request, project_id, jid, pid, body.decision, body.revision, body.policyRevision, True, settlement=body.reason,
-        visible_ms=body.visibleMs))
+        visible_ms=body.visibleMs, seen=body.seen))
 
 
 @router.get("/inspections/{jid}/results.csv", response_class=Response,

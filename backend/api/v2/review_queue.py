@@ -19,7 +19,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import live_copies, second_check_raise, stored_values, unstarted
+from . import live_copies, second_check_raise, seen_values, stored_values, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -198,6 +198,7 @@ class Action(BaseModel):
     verdict: str | None = Field(default=None, min_length=1, max_length=256)
     # How long the photo was on the second person's screen before the decision (ms); absent: unmeasured.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+    seen: seen_values.Hidden = None   # what was on their screen; stored with the answer, decides nothing
     # For an inspected photo read only to refuse it (``shown.refuse_part``). Never stored.
     partChecked: SkipJsonSchema[bool] = Field(default=False, exclude=True)
     # A label request that makes a defect good, confirmed without the photo at full size: the scale of the press in
@@ -507,7 +508,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
                 fields = dict(run=run, runDisplayName=run_names[run], photoId=pid, photoName=_text(d.get("name")),
                               defectScore=score)
-                if damaged:
+                # A row that SQLite reads and nobody else does is no whole record: the next comparison sets it aside.
+                record = decision_records.record_recovery.readable(whole)
+                if damaged and not (record and decision_records.unmatched(record, state)):   # as ``pass_stops`` names it
                     yield row("inspection", did, **fields, reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
                     continue
                 if d.get("trial") or spec.get("trial"):
@@ -516,8 +519,6 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     decision_records.sorting_result(d)
                 if did in own_rejects:
                     mine[run, pid] = did, fields
-                # A row that SQLite reads and nobody else does is no whole record: the next comparison sets it aside.
-                record = decision_records.record_recovery.readable(whole)
                 if record is None:
                     whole = None
                     record = dict(d, runId=run, rowId=int(pid), **{decision_records.history_entries.LAST_ONLY: True})
@@ -1058,8 +1059,8 @@ def second_in_review(request, project_id, jid, pid, body):
             if check := decision_records.check_before_save.get():
                 # An agreement writes no record of the photo: what a caller binds its decision to is asked here.
                 check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))
-        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs),
-             take=True)
+        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs,
+                                          seen=body.seen), take=True)
         request.state.inspection_check_state = store.metadata(project)[0]
     return True
 
@@ -1219,7 +1220,7 @@ def _act(project_id, request, body, *, take=False):
                     # sample statistics depend on the assignment (change_decision reads it from the row).
                     inspection.change_decision(request, project_id, row["run"], int(row["photoId"]), None,
                                                int(body.item.rsplit("/", 1)[1]), None, override=True, disagreement=True,
-                                               opinion=body.verdict, visible_ms=body.visibleMs)
+                                               opinion=body.verdict, visible_ms=body.visibleMs, seen=body.seen)
                 if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
                         and row.get("decision") == "OK" and not row.get("sorting")):
                     # The pass stands from the commit below on. Its notice is queued first and rendered under

@@ -79,6 +79,8 @@ async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
   await expect(card.locator('[data-approval-values] summary')).toContainText('실행할 값');
+  // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
+  await panel.page().mouse.move(0, 0);
   await card.getByRole('button', { name: '승인하고 실행' }).click();
 }
 
@@ -91,6 +93,8 @@ async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하�
   const value = values.locator('dl > div').filter({ hasText: '학습 방식' }).locator('bdi');
   await expect(value).toBeVisible();
   await expect(value).toHaveText(speed);
+  // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
+  await panel.page().mouse.move(0, 0);
   await card.getByRole('button', { name: '승인하고 실행' }).click({ timeout: 30000 });
 }
 

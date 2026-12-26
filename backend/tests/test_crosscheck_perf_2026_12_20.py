@@ -49,7 +49,8 @@ def model(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "_field_policy", lambda *_: dict(
         effectiveThreshold=.8, effectiveDefectThreshold=.8, reviewAllNormal=False))
     (tmp_path / "model_meta.json").write_text(json.dumps(dict(
-        classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3)))
+        classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3,
+        passGate=dict(cutoff=.8, normalClass="OK"))))   # the class it learned as the good one
     path = tmp_path / "classifier.onnx"
     path.write_bytes(graph([0, 9]).SerializeToString())
     return path

@@ -489,6 +489,8 @@ def derive(db, root, project_id, spec, pid, data=None):
             if isinstance(meta.get("visibleMs"), int):
                 # How long the photo was on the reviewer's screen, as recorded with the action (absent: unmeasured).
                 event["visibleMs"] = meta["visibleMs"]
+            if isinstance(meta.get("seen"), dict):
+                event["seen"] = meta["seen"]   # what was on the reviewer's screen (``seen_values``)
             if meta.get("partChecked") is True and isinstance(meta.get("note"), str):
                 event.update(partChecked=True, note=meta["note"])   # a pass given on the part itself
         if history and history[-1]["event"] in RESTORING and item.get("decision") is not None:
@@ -627,7 +629,7 @@ _LINE_TOLD = frozenset((
     "capture", "modelId", "modelVersion", "modelDisplayName", "policyVersion", "policy", "fieldAssignment", "verdict", "reasons",
     "reasonDetails", "regions", "alignment", "upright", "decisionSourceRun", "changedAfterFirstReply"))
 # Inside those, wherever it stands: who, when, how long, and what they wrote.
-_ABOUT_PEOPLE = frozenset(("actor", "reviewer", "firstReviewer", "reviewedAt", "by", "note", "visibleMs", "changedAt",
+_ABOUT_PEOPLE = frozenset(("actor", "reviewer", "firstReviewer", "reviewedAt", "by", "note", "visibleMs", "seen", "changedAt",
                            "exceptionReason"))
 
 
@@ -1332,8 +1334,9 @@ def show_verdict(row, state):
     ``state`` is the project's catalogue state, or a function that reads it when a record needs it."""
     from . import verdicts
 
+    stored = row.get("verdict")
     row.update(stored_values.record(row))
-    _stands_now(row, state)
+    _stands_now(row, state, stored)
     if verdicts.capture_unproven(row):
         _good_is_an_opinion(row)
     return row
@@ -1350,11 +1353,12 @@ def _good_is_an_opinion(row):
         row["lineSecondCheck"] = _opinions(row["lineSecondCheck"])
 
 
-def _stands_now(row, state):
+def _stands_now(row, state, stored):
+    """``stored``: the verdict in the record. ``stored_values.record`` already says reject for a first answer of reject."""
     from . import pass_stops, verdicts
 
     row.pop("secondCheck", None)
-    if verdicts.rejected_first(row) and row.get("verdict") != "불합격":
+    if verdicts.rejected_first(row) and stored != "불합격" and stored_values.UNREADABLE not in row["reasons"]:
         # A first answer of reject stays one (``verdicts`` rule 9), also on a record an earlier version changed
         # and that was not derived again yet.
         out = verdicts.line(row)
@@ -1659,6 +1663,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
             for event in row.get("overrideHistory") or []:
                 if isinstance(event, dict):
                     event.pop("visibleMs", None)
+                    event.pop("seen", None)
         if blind and hidden_review(row, review_state, blind):
             # The verdict is the one every reader gets. What the first person said is left out, and so is the sign that
             # they said something (only a pass waits): the reason is the one from before, and the history is empty as on

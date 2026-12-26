@@ -2989,6 +2989,12 @@ export type LabelSuggestionThresholdAdvice = {
   candidates_above?: number | null;
 };
 
+export type LabelledDefect = {
+  pixels: number;
+  photoId: string;
+  photoName: string;
+};
+
 export type LabellerStat = {
   person: string;
   confirmed: number;
@@ -5006,6 +5012,7 @@ export type ScoreSummary = {
 
 export type ScratchChoice = {
   photos: number;
+  labels: number;
   rounds: number;
   batchSize: number;
   minimumSteps: number;
@@ -5301,6 +5308,14 @@ export type SinglePersonLinePasses = {
   items: Array<SinglePersonLinePass>;
 };
 
+export type SmallestDefect = {
+  pixels: number | null;
+  labelled: LabelledDefect | null;
+  stated: number | null;
+  complete: boolean;
+  canEdit: boolean;
+};
+
 export type SmartDecisionResult = {
   revision: number;
 };
@@ -5409,6 +5424,10 @@ export type StartRequest = {
   parent_job_id?: string | null;
   dataset_version_id?: string | null;
   background?: boolean;
+};
+
+export type StatedDefect = {
+  pixels: number | null;
 };
 
 export type Statement = {
@@ -6317,6 +6336,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreementInput;
   "POST /api/v2/projects/{project_id}/review/questions/read": AnswerRead;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
+  "PUT /api/v2/projects/{project_id}/smallest-defect": StatedDefect;
   "POST /api/v2/projects/{project_id}/smart-propagation": SmartTransfer;
   "POST /api/v2/projects/{project_id}/snapshots": DataSnapshotBody;
   "POST /api/v2/projects/{project_id}/synthetic": {
@@ -6689,6 +6709,8 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/review/settings": ReviewSettingsView;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
   "GET /api/v2/projects/{project_id}/review/settings/raise": RaisePreview;
+  "GET /api/v2/projects/{project_id}/smallest-defect": SmallestDefect;
+  "PUT /api/v2/projects/{project_id}/smallest-defect": SmallestDefect;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs": SmartEmbeddingJob;
   "GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}": SmartEmbeddingJob;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel": SmartEmbeddingJob;

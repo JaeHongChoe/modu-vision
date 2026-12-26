@@ -46,6 +46,7 @@ CALLERS = {
         api/v2/routes.py:_validation_policy""",
     "reads or keeps the name of the good label, no photo": """
         api/v2/designation.py:_end_taken_names
+        api/v2/field_learning.py:send_candidate
         api/v2/inspection_region.py:_normal_changed
         api/v2/label_names.py:keep_aliases
         api/v2/label_names.py:names_of

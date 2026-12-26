@@ -727,6 +727,7 @@ class LicenceResponse(BaseModel):
 class ScratchChoice(BaseModel):
     """The length a classification training gets when it starts from nothing, and what a shorter one is measured by."""
     photos: int
+    labels: int
     rounds: int
     batchSize: int
     minimumSteps: int

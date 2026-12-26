@@ -7,6 +7,7 @@ import { fakeLabelDrafts } from './labelDrafts';
 import { simulatedAccess, fakeProjectAccess } from './access';
 import type { QueueItem } from '../projectAccess';
 import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
+import { fakeSmallestDefect } from '../smallestDefect';
 import { fakeLabelQuality } from './labelQuality';
 import { fakeLabelRequests } from './labelRequests';
 import { createFakeField } from './field';
@@ -138,6 +139,7 @@ import { firstPages, manyPhotos, pageAt, withReadiness } from './many';
  *   no-pretrained 검출·영역 분할의 사전 학습 파일이 서버에 없다
  */
 export interface FakeOptions {
+  /** 재검 장면: second-inspection… 두 사람 확인 · kinds-4 종류 넷을 고르는 검사 (수는 마음대로) */
   reviewScene?: string;
   /** 현장 학습·변화 감지 장면 (fake/field.ts) */
   fieldScene?: string;
@@ -803,6 +805,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       },
     },
   );
+  const kindCount = /^kinds-(\d+)$/.exec(opts.reviewScene ?? '')?.[1];
+  if (kindCount)
+    inspections.kinds = Array.from({ length: Number(kindCount) }, (_, i) => `불량 종류 ${i + 1}`);
   /** 프로젝트 id → 가장 최근 사전 박스 작업 */
   const prelabelLatest = new Map<string, string>();
   /** 문자 읽기 프로젝트의 운영 리더 */
@@ -1541,6 +1546,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         }
       },
     }),
+    smallestDefect: fakeSmallestDefect((opts.role ?? 'admin') === 'admin'),
     projectAccess: fakeProjectAccess(
       access,
       (id) => rec(id).dataset,

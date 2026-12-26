@@ -588,6 +588,8 @@ def _meaning(entry, moved, model):
             meta["reason"] = reason
         if isinstance(entry.get("visibleMs"), int):
             meta["visibleMs"] = entry["visibleMs"]
+        if isinstance(entry.get("seen"), dict):
+            meta["seen"] = entry["seen"]
         if meta["kind"] != verdicts.LEGACY:
             return meta
     # An entry of an earlier version, read as ``photo_history.History`` reads its row.

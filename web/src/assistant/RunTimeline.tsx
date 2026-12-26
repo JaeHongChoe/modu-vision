@@ -1,6 +1,7 @@
-import { confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
+import { PlaceNote } from '../screens/inspection/PlaceNote';
+import { acted, confirmButtonHandlers, useConfirmGate } from '../screens/inspection/useConfirmGate';
 import { shownFor } from '../api/inspection';
-import { reviewFlow as RF } from '../messages.review';
+import { lowWindow as LW } from '../messages.lowwindow';
 import { usePersonName } from '../screens/TeamSession';
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FilesRequest } from './FilesRequest';
@@ -667,6 +668,44 @@ function WriteValues({
   );
 }
 
+/** 사진 한 장의 판정을 기록하거나 되돌리는 작업 */
+const RECORDS = ['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'];
+/** 그 작업에서 어느 사진의 몇 번째 기록인지만 말하는 값. 무엇을 기록하는지는 바꾸지 않는다. */
+const WHICH_RECORD = [
+  'jid',
+  'pid',
+  'index',
+  'decision_id',
+  'recordDigest',
+  'evidenceHash',
+  'revision',
+  'policyRevision',
+];
+
+/** 열쇠의 순서와 상관없이 같은 값이면 같은 글 */
+const stable = (value: unknown) =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
+
+/**
+ * 승인 카드의 단추가 하는 일: 작업과, 그 작업이 하는 일을 정하는 대상의 값 전체. 값을 골라 적지 않으므로 새 작업이나
+ * 새 값도 빠지지 않는다. 판정의 기록에서만 어느 사진인지를 뺀다: 같은 판정은 다음 사진에서도 같은 일이다.
+ */
+export function approvalAct(
+  { tool, target, writeValues }: Pick<ApprovalItem, 'tool' | 'target' | 'writeValues'>,
+  approve: boolean,
+) {
+  if (!approve) return 'decline';
+  if (!RECORDS.includes(tool)) return `approve:${tool}:${stable([target, writeValues])}`;
+  const { review, ...what } = target;
+  const kept = Object.entries(what).filter(([key]) => !WHICH_RECORD.includes(key));
+  // 되돌리기와 합격이 다른 의견으로 기록되면 다른 일이다
+  return `approve:${tool}:${stable([Object.fromEntries(kept), review?.recordedAs])}`;
+}
+
 function Approval({
   item,
   props,
@@ -696,6 +735,7 @@ function Approval({
     !props.unavailable && !warning && (!verification || checked) && (!picture || guard.open);
   const decide = async (approve: boolean, visibleMs?: number) => {
     if (!pending || busy || checking || (approve && !canApprove)) return;
+    acted(approvalAct(item, approve));
     setBusy(true);
     setFailed(await props.onDecide(item.requestId, approve, visibleMs));
     setBusy(false);
@@ -791,9 +831,13 @@ function Approval({
             !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
               <p className="tl-note">{M.approval.lead}</p>
             )}
-          {picture && guard.covered && <p className="tl-note">{RF.notInView}</p>}
+          {picture && guard.covered && <p className="tl-note">{LW.approvalNotInView}</p>}
           <div className="tl-acts">
-            <Button size="sm" disabled={busy || checking} onClick={() => void decide(false)}>
+            <Button
+              size="sm"
+              disabled={busy || checking}
+              onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
+            >
               {M.approval.reject}
             </Button>
             <Button
@@ -805,12 +849,20 @@ function Approval({
                     { ...guard, photo: picture },
                     picture,
                     (token) => void decide(true, shownFor(token.visibleMs)),
+                    { act: approvalAct(item, true) },
                   )
-                : { onClick: () => void decide(true) })}
+                : {
+                    onClick: () => guard.takes(approvalAct(item, true)) && void decide(true),
+                  })}
             >
               {M.approval.approve}
             </Button>
           </div>
+          {guard.refused && (
+            <p className="tl-note" role="status">
+              <PlaceNote by={guard.refused} approval />
+            </p>
+          )}
           {failed && (
             <p className="tl-note" role="alert">
               <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />

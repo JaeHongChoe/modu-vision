@@ -3083,8 +3083,6 @@ export const inspection = {
   overlayOn: '찾은 영역 표시',
   overlayOff: '표시를 끄면 원본 사진 그대로 보입니다. 원본은 언제든 같은 크기로 볼 수 있습니다.',
   openPreview: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
-  inspectPixels: (width: number, height: number) =>
-    `원본은 ${num(width)} × ${num(height)}픽셀입니다. 세부 사항은 이 화면에서 100%로 확대해 확인하십시오.`,
   checkSource: '원본 파일을 확인하십시오. 손상된 사진은 다시 촬영하여 새 검사에서 확인하십시오.',
   candidateTitle: '검사할 위치 후보',
   candidateLine: (n: number, x: number, y: number, w: number, h: number, peak: string) =>

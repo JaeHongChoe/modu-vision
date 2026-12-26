@@ -56,6 +56,13 @@ class NotMade(ApiV2Error):
         super().__init__(502, "engine_error", str(exc))
 
 
+class NotMeasured(ApiV2Error):
+    """The photos of its training cannot be measured any more. The answer says which photo it is."""
+
+    def __init__(self, exc):
+        super().__init__(409, exc.code, str(exc), details=exc.details)
+
+
 # ---------------------------------------------------------------- what a form is
 
 class Value:
@@ -554,6 +561,7 @@ def detector(project, model_id, override, model=None):
     """The evaluation of a detector at this cut-off, by ``model`` if it is loaded already. The engine makes it if the stored
     one is for another. A damaged one is not replaced."""
     from backend.engine.getitune_detection import Detector
+    from backend.engine.training_files import MissingPicture
     try:
         model = model or Detector(project, model_id)
         for name in DETECTION_FILES:
@@ -563,6 +571,8 @@ def detector(project, model_id, override, model=None):
                 if model.evaluation_file(override).name == name:
                     raise
         return model.saved_evaluation(override)
+    except MissingPicture as exc:
+        raise NotMeasured(exc) from None
     except (OSError, ValueError, RuntimeError) as exc:
         raise NotMade(exc) from None
 

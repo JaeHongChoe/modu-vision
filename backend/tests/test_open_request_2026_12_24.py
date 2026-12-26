@@ -3,7 +3,7 @@ import pytest
 
 from backend.api.v2 import label_drafts, model_manifests, store
 from backend.assistant.photo_edits import class_change_preview
-from backend.tests.test_api_v2 import photos, server, wait  # noqa: F401
+from backend.tests.test_api_v2 import anomaly_engine_installed, photos, server, wait  # noqa: F401
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit  # noqa: F401
 from backend.tests.test_label_quality import photo_bytes
 from backend.tests.test_label_requests import (  # noqa: F401
@@ -81,7 +81,8 @@ def test_the_person_who_claimed_it_answers_and_does_not_edit(ordinary):
 def test_the_normal_reference_check_holds_the_photo_too(team):  # noqa: F811
     _, client = team
     as_user(client, "admin")
-    pid = client.post("/api/v2/projects", json={"name": "정상 참조", "task": "anomaly"}).json()["id"]
+    with anomaly_engine_installed():
+        pid = client.post("/api/v2/projects", json={"name": "정상 참조", "task": "anomaly"}).json()["id"]
     base = f"/api/v2/projects/{pid}"
     job = client.post(base + "/imports", files={"files": ("part.png", photo_bytes(80, 60))}).json()["id"]
     assert wait(client, pid, job)["state"] == "done"

@@ -1963,8 +1963,8 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
                 and scratch_recipe.from_nothing(overrides["pretrained"], advanced)):
             state = input_state if input_state is not None else store.read_state(project)
             speed = "precise"  # one setting, whatever strength arrives
-            overrides["epochs"] = scratch_recipe.rounds(
-                scratch_recipe.training_photos(state), (advanced and advanced.batchSize) or batch)
+            photos, labels = scratch_recipe.training_set(state)
+            overrides["epochs"] = scratch_recipe.rounds(photos, (advanced and advanced.batchSize) or batch, labels)
     if product_engine and project.get("task") == "classification":
         from backend.api.v2.verdict import project_normal_classes
         state = input_state if input_state is not None else store.read_state(project)
@@ -3474,10 +3474,10 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
             verdict = "REVIEW" if truncated else detection_verdict(boxes, threshold)
             reason = "box_limit" if truncated else None
             if verdict == "OK":
-                from .localization_gate import detection_counts, policy
+                from .localization_gate import measured_counts, policy
                 with inspection_writes.prediction_write():  # a changed threshold can require a new evaluation
-                    gate = missed_evidence.or_unknown(project, model_id, lambda: policy(project, model_id, state, detection_counts(
-                        stored_results.detector(project, model_id, state.get("review_threshold"), detector))))
+                    gate = missed_evidence.or_unknown(project, model_id, lambda: policy(
+                        project, model_id, state, measured_counts(project, model_id, state.get("review_threshold"), detector)))
                 if not gate or gate["reviewAllNormal"]:
                     verdict, reason = "REVIEW", "unverified_empty_detection"
             extra = {}

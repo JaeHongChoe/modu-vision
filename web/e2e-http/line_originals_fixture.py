@@ -20,7 +20,7 @@ def send(project, name, number, **fields):
     data = png(40 + number * 30, number)
     item = dict(decisionId=uuid4().hex, source="api", project=project["id"], time=datetime.now(timezone.utc).isoformat(),
                 modelId="line-model", modelVersion=None, policyVersion=None, name=name,
-                photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[],
+                photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy=dict(automaticPassSuspended=False), regions=[],
                 reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW")
     item.update(fields)
     record(project, item, data)

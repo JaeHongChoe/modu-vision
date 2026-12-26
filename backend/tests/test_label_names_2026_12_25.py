@@ -360,6 +360,19 @@ def test_an_imported_label_waiting_for_a_person_keeps_its_name(bare):
     refused(rename(client, base, "양품", "오염"), "오염")
 
 
+def test_the_name_that_photos_came_with_is_free_for_a_new_label_unless_another_had_it(bare):
+    """The board names the imported labels that are not there yet and asks to add them."""
+    _, client, _, base, project = bare
+    with store.transaction(project) as state:
+        came = iter(state["photos"].values())
+        next(came).update(pendingLabel="기포", labelSource="import", reviewed=False)
+        next(came).update(pendingLabel="오염", labelSource="import", reviewed=False)
+    refused(rename(client, base, "양품", "기포"), "기포")   # a label with photos of its own does not take it
+    create(client, base, "기포").raise_for_status()
+    rename(client, base, "오염", "얼룩").raise_for_status()
+    refused(create(client, base, "오염"), "오염")   # those photos wait for the label that is called 얼룩 now
+
+
 @pytest.mark.parametrize("logged", [True, False], ids=["logged", "before the log"])
 def test_a_deletion_before_the_log_loses_no_excluded_photos(bare, logged):
     from backend.api.v2 import verdict

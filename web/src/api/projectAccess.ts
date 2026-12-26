@@ -22,6 +22,10 @@ import { permission, settings } from '../messages.access';
 import { ApiError } from './types';
 import type { Http } from './http/client';
 import type { SettlementState } from './inspection';
+import type { SeenRecord } from '../domain/seenRecord';
+
+/** 라인 사진의 확정. seen은 화면만 말할 수 있는 값이라 서버의 명세(생성된 형식)에는 없다. */
+export type LineAnswer = LineConfirmation & { seen?: SeenRecord };
 
 export type Member = {
   userId: string;
@@ -207,7 +211,7 @@ export interface ProjectAccessApi {
   startCheck?(
     id: string,
   ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
-  confirmLine?(id: string, decisionId: string, body: LineConfirmation): Promise<LineConfirmed>;
+  confirmLine?(id: string, decisionId: string, body: LineAnswer): Promise<LineConfirmed>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
   settleLine?(
     id: string,

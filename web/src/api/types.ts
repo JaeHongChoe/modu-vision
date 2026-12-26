@@ -7,6 +7,7 @@ import type { SmartTools } from './smart';
 import type { LabelDraftsApi } from './labelDrafts';
 import type { EvaluationCharts, InputIssues, InputIssueSample, LabelQueue } from './generated';
 import type { ProjectAccessApi } from './projectAccess';
+import type { SmallestDefectApi } from './smallestDefect';
 import type { LabelQualityApi } from './labelQuality';
 import type { LabelChanges, LabelRequestsApi, RecordedMisses } from './labelRequests';
 import type { LabelUndoApi } from './labelUndo';
@@ -1009,6 +1010,7 @@ export interface Api {
   /** 품목 평가표와 교대당 재검 한도 (api/evaluationSheets.ts). 서버가 제공할 때만 있다. */
   readonly evaluationSheets?: EvaluationSheetsApi;
   projectAccess?: ProjectAccessApi;
+  smallestDefect?: SmallestDefectApi;
   /** 두 사람 확인의 독립 표시·일치 점수, 사람별 작업량, 불량 정의서. 서버가 제공할 때만 있다. */
   labelQuality?: LabelQualityApi;
   /** 오판정 사진의 이름표를 다른 사람에게 확인받는 일. 서버가 제공할 때만 있다. */

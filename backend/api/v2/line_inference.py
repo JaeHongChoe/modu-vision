@@ -23,7 +23,7 @@ from backend import line_timing
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
 from . import calibration, decision_records, designation, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, stored_values, verdicts
-from . import carried as repeats
+from . import carried as repeats, seen_values
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
 from .decision_records import CarriedDecision, SourceDecisionChanged
@@ -1446,6 +1446,8 @@ class LineConfirmation(BaseModel):
     # How long the photo (or the part-check form of a record without one) was on screen before the decision (ms).
     # A pass reported under ``inspection.MIN_VISIBLE_MS`` is refused. Absent means unmeasured and is not refused.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+    # What was on the screen at the press. It decides nothing (``seen_values``).
+    seen: seen_values.Hidden = None
 
 
 def confirmation_basis(item):
@@ -1681,6 +1683,8 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         was_pass = item.get("verdict") == "합격"
         if body.visibleMs is not None and body.verdict is not None:
             event["visibleMs"] = body.visibleMs   # appended with the action, never changed afterwards
+        if body.seen is not None and body.verdict is not None:
+            event["seen"] = body.seen.model_dump()
         history.append(event)
         out, returned = repeats.derive_line(db, item, deleted=lambda: inspection.deleted_run_ids(state),
                                             task=project.get("task"))
@@ -1694,6 +1698,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             for change in history:
                 if isinstance(change, dict):
                     change.pop("visibleMs", None)
+                    change.pop("seen", None)
         answer = dict(_told_a_person(request, project, state, db, item), revision=len(history),
                       notStored=sent if body.verdict == "NG" else [])
     if event.get("event") != "undo":   # after one's own undo the record is undecided again: a claim taken for it stays

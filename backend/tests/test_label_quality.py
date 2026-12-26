@@ -7,7 +7,7 @@ from PIL import Image
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import label_quality as lq
 from backend.api.v2 import store
-from backend.tests.test_api_v2 import png, wait
+from backend.tests.test_api_v2 import anomaly_engine_installed, png, wait
 from backend.tests.test_team_server import login, team
 
 
@@ -19,7 +19,8 @@ def photo_bytes(width, height):
 
 def setup(app, client, task, labels=(), size=(200, 100)):
     admin = login(client, "admin")
-    project = client.post("/api/v2/projects", headers=admin, json={"name": "라벨 품질", "task": task}).json()
+    with anomaly_engine_installed():   # a new anomaly project asks for its engine, which these tests never start
+        project = client.post("/api/v2/projects", headers=admin, json={"name": "라벨 품질", "task": task}).json()
     path = "/api/v2/projects/" + project["id"]
     uid = next(u["id"] for u in app.state.accounts.users() if u["username"] == "member")
     client.put(path + "/access/assignment", headers=admin, json={"userId": uid, "role": "labeller"}).raise_for_status()

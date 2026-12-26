@@ -25,7 +25,7 @@ VALUES = {ABSENT: ABSENT, "null": None, "nothing": "", "a blank": " ", "0": 0, "
           "{}": {}, "2^80": 2 ** 80, "a text": "no time", "false": False, "no offset": "2026-12-24T09:00:00"}
 TEXTS = ("'1'", "a text", "no offset")   # each could be a name, or what a person wrote
 ENTRY = ("pid", "revision", "event", "previous", "decision", "actor", "at", "act", "closureReason", "visibleMs", "stands", "reason",
-         "partChecked", "note")
+         "partChecked", "note", "seen")
 ACT = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverified", "repeatEnded", "sampleUnreadable", "reason")
 KEYS = (*ENTRY, *(f"act.{name}" for name in ACT))
 
@@ -44,6 +44,7 @@ TAKEN = {
     "closureReason": {ABSENT: ABSENT_BEFORE},
     "visibleMs": {ABSENT: ABSENT_BEFORE, "0": "how long the photo was shown: only a report of hasty decisions reads it",
                   "2^80": "the same: any length of time from 0 on"},
+    "seen": {ABSENT: ABSENT_BEFORE, "{}": "what a browser measured: no verdict rests on its keys"},
     "stands": {ABSENT: ABSENT_BEFORE},
     "reason": {ABSENT: ABSENT_BEFORE, "null": "an entry without a settlement has null there",
                **dict.fromkeys(TEXTS, "a person's own words")},
@@ -533,7 +534,10 @@ def test_no_path_that_writes_a_history_leaves_a_gap_in_its_numbers(plant):  # no
     run = inspected(plant, ("first", "OK"))
     assert numbered(project, key(run), written=written) == [("decision", "decide")]
     undone(plant.first, run)
-    says(plant.second, run, "NG").raise_for_status()
+    record = photo(plant.second, run)   # (``says`` keeps ``seen`` to itself)
+    plant.second.post(run + "/photos/1/decision", json=dict(
+        decision="NG", revision=record["decisionRevision"], visibleMs=700, seen=dict(scale=.5),
+        policyRevision=plant.second.get(run).json()["policyRevision"])).raise_for_status()
     says(plant.first, run, "OK", override=True).raise_for_status()
     settle(api, run, api.get(run).json(), "OK", photo(api, run)["decisionRevision"]).raise_for_status()
     undone(plant.second, run)

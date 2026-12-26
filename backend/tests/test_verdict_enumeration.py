@@ -613,7 +613,7 @@ def _line_item(kind, names=None):
 
 def _line_kind(kind):
     item = dict(decisionId="L", source="api", project="p", time="t0", modelId="model", name="part.png",
-                overrideHistory=[], regions=[], policy={})
+                overrideHistory=[], regions=[], policy=dict(automaticPassSuspended=False))
     if kind == "model_pass":
         return dict(item, verdict="합격", reasons=["OK"])
     if kind == "repeat_pass":
