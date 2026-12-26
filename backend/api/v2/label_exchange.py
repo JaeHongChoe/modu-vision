@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import yaml
 
 from backend.assistant.catalogue import policy
-from . import inspection_folders, labelme, receiving, routes, segmentation, store
+from . import inspection_folders, label_names, labelme, receiving, routes, segmentation, store
 from backend.engine.oriented_geometry import RotatedBox, minimum_box, mask_box
 from .errors import ApiV2Error
 from .original_input import require_original
@@ -775,6 +775,10 @@ def attach_labels(request, project, jid, payload, targets, *, imported):
     else:
         state["jobs"][jid].update(attached=len(targets), skipped=imported["import"]["skipped"])
         state["jobs"][jid].pop("error", None)
+    label_names.add(project, state, sorted({
+        cls for annotation in payload.values()
+        for cls in [*(box["cls"] for box in annotation.get("boxes", [])), *annotation.get("maskClasses", [])]
+        if cls not in state.get("labels", [])}), source="file")
     label_pairing.attach(request, project, state, payload, targets)
     return {**(imported or {**routes._job_view(request, project, jid, state["jobs"][jid]), "idempotentReplay": False}),
             "inputChanges": routes._input_changes(project, state)}
@@ -881,7 +885,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
         photo = state["photos"][pid]
         bare = not rows[path]
         listed, confirms = without_marks(path) if bare and task != "classification" else (None, False)
-        confirmed = not review_claims.needs_label(photo)
+        confirmed = not review_claims.needs_label(photo, task)
         # A second person who sent the label back said something too, also when the photo has no mark now.
         marked = (label_pairing.has_marks(photo, task)
                   or label_quality.active_rejection(state, pid, photo) is not None)
@@ -1061,7 +1065,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
             payload[path] = photo_labels(task, size, [], False, options.format, actor, options.firstCornerAtHead and state.get("directionEnabled", False), origin=origin)
         if path in replaced and path not in cleared and not label_pairing.has_marks(payload[path], task):
             # The marks of the file are too small to leave a pixel: they take the place of nothing.
-            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]]) else kept).add(path)
+            (unconfirmed if review_claims.needs_label(state["photos"][targets[path]], task) else kept).add(path)
             leave(path)
     # A defect that a model missed is taken away only by two people, whatever is ticked here.
     for path in label_pairing.takes_a_miss_away(project, state, payload, targets):
@@ -1100,7 +1104,7 @@ def plan(entries, state, project, options, request, checkpoint, *, folder_revisi
                           newPhotos=len(payload.keys() - targets.keys()), attachedPhotos=len(targets),
                           keptConfirmed=sorted(map(str, kept)), keptUnconfirmed=sorted(map(str, unconfirmed)),
                           replacedPhotos=sorted(str(p) for p in replaced if p in targets),
-                          replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]])
+                          replacedConfirmed=sum(not review_claims.needs_label(state["photos"][targets[p]], task)
                                                 for p in replaced if p in targets),
                           clearedPhotos=sorted(str(p) for p in cleared if p in targets),
                           protectedPhotos=protected, repeatedPhotos=sorted(map(str, repeated)),
@@ -1214,6 +1218,8 @@ def run(request, project, options, entries, jid, *, stage=False, folder_revision
             # Allow preview so the operator can map a reserved source name to a usable one.
             segmentation.require_classes(report.labelsPerClass)
         if targets:
+            # Check the attached labels before committing any new photos in the same import.
+            label_names.refuse_source(project, state, sorted(report.labelsPerClass.keys() - store.all_labels(state)), "file")
             routes._refuse_while_busy(request, project, "이름표를 저장", allow_uploads=True, photo_edit=True)
             if report.labelsPerClass.keys() - store.all_labels(state):
                 routes._refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)

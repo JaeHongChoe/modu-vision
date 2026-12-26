@@ -200,7 +200,7 @@ def test_a_pass_the_line_was_refused_later_is_in_somebodys_work_list(sender):  #
 
 
 def test_webhook_retry_after_reject(tmp_path, monkeypatch):
-    from backend.tests.test_waiting_pass_outputs_2026_12_22 import around
+    from backend.tests.test_waiting_pass_outputs_2026_12_22 import around, inspected_photo
 
     tmp_path = around(tmp_path)   # no pass is sent for a ledger without its project
     sent = []
@@ -213,10 +213,7 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
     said = dict(pid=1, revision=1, event="decision", previous=None, decision="OK", actor="first", at="2026-01-01T00:00:00+00:00")
     item = dict(decisionId="one-1", runId="one", rowId=1, source="run", time="2026-01-01T00:00:00+00:00", verdict="합격",
                 humanVerdict="OK", pixels="p", overrideHistory=[said])   # a person's pass is only sent with who gave it
-    (tmp_path / "inspections" / "one").mkdir(parents=True)
-    receipt = sqlite3.connect(tmp_path / "inspections" / "one" / "run.sqlite")   # a pass is only sent while it can be read
-    receipt.execute("create table photos(name text, decision text)")
-    receipt.close()
+    inspected_photo(tmp_path, "one")   # a pass is only sent while its photo can be read
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'https://localhost','fixture')")
         decision_records.save(db, item)

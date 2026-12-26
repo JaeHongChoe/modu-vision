@@ -15,6 +15,7 @@ reproduction does not need a trained network. Everything after it is product cod
 import pytest
 
 from backend.api.v2 import classification_assessment, designation, training_options, verdict
+from backend.tests.stored_answers import wrong_rows
 
 CLASSES = ["NG", "OK"]
 STATE = dict(normal_label="OK", explicit_roles=True, photos={}, jobs={})
@@ -32,7 +33,7 @@ def _entry():
             + [dict(photoId=None, name="ng-3.png", truth="NG", prediction="OK", confidence=.95)]
             + [dict(photoId=None, name=f"ok-{i}.png", truth="OK", prediction="OK", confidence=.99) for i in range(4)])
     evaluation = dict(split="test", usedForSelection=False, total=8, correct=7, predictionRows=rows,
-                      mistakes=[], confusion=dict(labels=CLASSES, cells=[[3, 1], [0, 4]]))
+                      mistakes=wrong_rows(CLASSES, [[3, 1], [0, 4]]), confusion=dict(labels=CLASSES, cells=[[3, 1], [0, 4]]))
     return dict(kind="training", last_state="done", evaluation=evaluation, manifestDigest="d" * 64)
 
 

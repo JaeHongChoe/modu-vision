@@ -106,9 +106,13 @@ def test_the_first_request_finds_the_project_repaired(place, first, answer):
 
 def test_the_page_of_the_assistant_shows_the_repaired_project(place):
     """Its reading writes nothing; the repair comes before it, and the revision that it shows still holds afterwards."""
-    ask = lambda: place.api.get(place.base, headers={"x-mv-approval-preview": "1"}).raise_for_status().headers["etag"]  # noqa: E731
-    with approval_revision.scope("start_inspection", {}, preview=True):
-        shown = ask()
+    def ask():
+        # Both times as the assistant asks: outside its scope the revision also counts the history of the settings.
+        with approval_revision.scope("start_inspection", {}, preview=True):
+            answer = place.api.get(place.base, headers={"x-mv-approval-preview": "1"})
+        return answer.raise_for_status().headers["etag"]
+
+    shown = ask()
     assert place.state()["normal_aliases"] == []
     place.api.get(place.base).raise_for_status()
     assert ask() == shown

@@ -36,13 +36,15 @@ export interface ValidationFacts {
  * no_defect_comparison: 비교할 검증 불량이 없거나 알 수 없음.
  * held_out_not_recomputed: 시험 사진 기록을 다시 계산하지 못해 저장된 결과로 판단함
  * model_files_changed: 지정한 뒤에 모델 파일이 바뀜. 평가가 바뀌기 전 파일의 결과인지는 evaluationBeforeChange가 말한다
+ * results_unreadable: 저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량을 셀 수 없음
  */
 export type DesignationWarning =
   | 'missed_defects'
   | 'missed_locations'
   | 'no_defect_comparison'
   | 'held_out_not_recomputed'
-  | 'model_files_changed';
+  | 'model_files_changed'
+  | 'results_unreadable';
 
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 
@@ -88,6 +90,8 @@ export interface DesignationPreview extends Pick<
   | 'currentTraining'
   | 'candidateHeldOut'
   | 'evaluationBeforeChange'
+  | 'candidateUnread'
+  | 'currentUnread'
 > {
   classificationMode?: InspectionMode | null;
   passCriterion?: PassCriterion | null;

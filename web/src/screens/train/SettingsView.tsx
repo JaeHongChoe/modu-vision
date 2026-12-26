@@ -43,6 +43,7 @@ import {
   defaultTiles,
   resizeTiles,
   tileOverlapRange,
+  shortScratch,
   type FormValues,
   type TileDraft,
 } from '../../domain/training';
@@ -59,8 +60,10 @@ import {
 } from './SynthesisTraining';
 import { timing as TM } from '../../messages.timing';
 import { sfTrain as SF } from '../../messages.sfTrain';
+import { rounds as RO } from '../../messages.rounds';
 import '../../styles/curves.css';
 import { RetrySettings } from './RetrySettings';
+import { ShortScratchNote } from './StartChecks';
 
 /** 설정해서 학습 화면의 입력 (다른 구역에 갔다 와도 남도록 화면 위에서 쥔다) */
 export interface SettingsDraft {
@@ -152,10 +155,22 @@ export function SettingsView({
   }, [draft.values, splitFixed]);
 
   const entries = catalogue.data?.models ?? [];
-  const current: CatalogueModel | undefined =
+  const chosen: CatalogueModel | undefined =
     entries.find((m) => m.model === draft.model) ??
     entries.find((m) => m.model === catalogue.data?.default) ??
     entries[0];
+  // 분류 모델을 사전 학습 없이 처음부터 학습하는 설정이면 서버가 정하는 회차도 달라진다.
+  const scratch =
+    chosen && !(chosen.warmStart && draft.warm) && !(pretrained ?? chosen.defaults?.pretrained)
+      ? chosen.fromNothing
+      : null;
+  const current = useMemo(
+    () =>
+      chosen && scratch
+        ? { ...chosen, defaults: { ...chosen.defaults, epochs: scratch.rounds } }
+        : chosen,
+    [chosen, scratch],
+  );
   const focusSplit = useLocation().state?.focusSplit === true && !splitFixed;
   const focused = useRef(false);
   useEffect(() => {
@@ -201,6 +216,7 @@ export function SettingsView({
   if (current?.pretrainedChoices.includes(true) && pretrained !== undefined && !warm)
     options.pretrained = pretrained;
   if (warm) options.warmStart = warm;
+  const short = scratch ? shortScratch(options, scratch, dataset.data) : null;
   // 작은 결함용 타일: 서버가 이 모델에 타일 범위를 알려 줄 때만 (회전 모델·패치 모델은 없다)
   const tileable =
     Boolean(current?.ranges.tileSize) &&
@@ -431,6 +447,7 @@ export function SettingsView({
                 </Button>
               </WarningBox>
             )}
+            {short && <ShortScratchNote {...short} />}
             {blocked &&
               (onlyGood && candidate ? (
                 <p role="status">{SY.prepareFirst}</p>
@@ -608,6 +625,13 @@ function ModelChoice({
           {isExperimentalModel(m.model) && <Pill tone="warn">{M.experimentalTag}</Pill>}
         </span>
         <span className="small">{M.modelUse(m.typicalUse)}</span>
+        <span className="small" data-testid="pretrained-file">
+          {m.weightLicence.status === 'unused'
+            ? RO.installed.file.unused
+            : m.pretrainedAvailable
+              ? RO.installed.file.yes
+              : RO.installed.file.no}
+        </span>
         {!m.trainable && (
           <span className="small warn-text">
             {m.engineAvailable

@@ -1,10 +1,9 @@
 """Operating permission for spatial models. Checkpoint photos never add field evidence."""
-import json
 from pathlib import Path
 
 from backend.engine import model_files
 from backend.engine.training_recipes import PINNED_WEIGHTS
-from . import field_evidence, store
+from . import field_evidence, missed_evidence, store, stored_results
 
 
 def limited_photos(evaluation):
@@ -40,8 +39,7 @@ def policy(project, model_id, state, counts):
     reason = "miss_bound_exceeded" if sufficient_localization(counts) else "insufficient_localization"
     meta = {}
     if project.get("models_dir"):
-        text = model_files.stored(Path(project["models_dir"]) / model_id / "model_meta.json")
-        meta = {} if text is None else json.loads(text)
+        meta = stored_results.described(project, model_id, "model_meta.json")
     # YOLOX-S counts once its pinned file is approved; the automatic setting uses it then (dense_auto).
     approved = PINNED_WEIGHTS.get(meta.get("recipe"))
     initialized = bool(approved and meta.get("pretrained") and meta.get("initialWeightsSha256") == approved[1])
@@ -119,19 +117,28 @@ def make_for_a_page(project, model_id, root):
 
 
 def current(project, model_id, state):
+    """The permission by the evaluation stored with the model. One that is damaged, or that the engine cannot make again for
+    the cut-off in force, shows nothing: automatic pass stays held, and the project, its list and an inspection go on
+    without its numbers."""
+    try:
+        counts = missed_evidence.or_unknown(project, model_id, lambda: stored_counts(project, model_id, state))
+    except stored_results.NotMade:
+        counts = None
+    facts = policy(project, model_id, state, counts or {})
+    return dict(facts, reason="model_evidence_unavailable", reviewAllNormal=True) if counts is None else facts
+
+
+def stored_counts(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
     name = "detection_evaluation.json" if project["task"] == "detection" else "segmentation-results.json"
     if model_files.stored(root / name) is None:
         make_for_a_page(project, model_id, root)
     if project["task"] == "detection":
-        counts = {}
-        if model_files.stored(root / "detection_evaluation.json") is not None:
-            from backend.engine.getitune_detection import Detector
-            counts = measured_counts(Detector(project, model_id), state.get("review_threshold"))
-    else:
-        text = model_files.stored(root / "segmentation-results.json")
-        counts = {} if text is None else segmentation_counts(json.loads(text))
-    return policy(project, model_id, state, counts)
+        path = Path(project["models_dir"]) / model_id / "detection_evaluation.json"
+        if not path.is_file() or path.is_symlink():
+            return {}
+        return detection_counts(stored_results.detector(project, model_id, state.get("review_threshold")))
+    return segmentation_counts(stored_results.file(project, model_id, "segmentation-results.json") or [])
 
 
 def recall_first_sorting(scores):

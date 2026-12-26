@@ -1,4 +1,6 @@
 import type { RoutingForecast } from './api/generated';
+import type { CutoffRemedy } from './api/passEvidence';
+import { neverOpens } from './domain/nextStep';
 import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
@@ -50,6 +52,12 @@ export const evidence = {
         '운영 모델을 다시 지정한 뒤 받은 사진을 확인하고 있습니다. 합격 후보도 사람이 확인합니다.',
       normal_label_changed:
         '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
+      trained_from_nothing:
+        '사전 학습 파일 없이 만든 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+      model_without_pass_cutoff:
+        '합격 기준을 정하지 않는 종류의 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+      more_than_two_labels:
+        '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않아 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       no_training_pass_cutoff:
         '판정 기준을 정할 불량 사진이 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
@@ -60,6 +68,8 @@ export const evidence = {
         '확인 기한을 넘긴 무작위 표본이 있어 자동 합격을 보류합니다. 대기 중인 표본을 확인하십시오.',
       unverifiable_inputs:
         '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.',
+      model_evidence_unavailable:
+        '이 모델의 저장된 평가를 읽을 수 없어 자동 합격을 보류합니다. 모델이 양품으로 본 사진도 사람이 확인합니다.',
       drift_hold:
         '최근 사진이 운영 모델의 평가 사진과 달라져 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 해제하십시오.',
       other: '근거가 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
@@ -93,7 +103,7 @@ export const evidence = {
   storedFirst: (s: NonNullable<RoutingForecast['stored']>) => {
     const split = s.split === 'val' ? '검증' : s.split === 'test' ? '시험' : '평가';
     const count = s.defects
-      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${ko(s.missed)}장`
+      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
       : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
     const errors =
       s.defects && s.misclassifiedDefects != null
@@ -148,8 +158,16 @@ export const evidence = {
       '확인 기한을 넘긴 무작위 표본이 남아 있습니다. 대기 중인 표본을 확인하면 보류 조건을 다시 평가합니다.',
     unverifiable_inputs:
       '학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없어 자동 합격을 열 수 없습니다.',
+    model_evidence_unavailable:
+      '저장된 평가에 읽을 수 없는 부분이 있습니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.',
     other: '근거가 부족합니다.',
   } as Record<string, string>,
+  /** 합격 기준을 정하지 못하는 모델: 자동 합격을 여는 길. 길이 있을 때만 다시 학습을 권한다 (S478). */
+  opens: {
+    fast_classifier:
+      '고급 학습에서 ‘빠른 분류’ 모델로 다시 학습하십시오. 합격 기준은 이 모델만 학습하면서 정합니다. 서버에 이 모델의 사전 학습 파일이 없으면 관리자가 먼저 설치해야 합니다.',
+    none: '합격 기준은 양품과 불량, 이름표가 2개인 분류에서만 정합니다. 불량 사진이 모자라서 보류한 것이 아닙니다.',
+  },
   fact: {
     checked: '따로 확인한 불량',
     checkedAll: '근거로 센 현장 불량',
@@ -454,7 +472,7 @@ export const evidence = {
     passesBeforeTightening: (n: number) =>
       `목표를 강화하기 전에 자동 합격으로 기록된 판정이 ${ko(n)}건 있습니다. 이미 내린 판정은 유지됩니다.`,
     passesBeforeTighteningList: '판정 번호 보기',
-    auditSecond: (n: number) => `두 사람 확인 비율(${n}%)이 더 크면 그 비율로 뽑습니다.`,
+    auditSecond: (n: number) => `두 사람 확인이 켜져 있어 지금은 이 비율 대신 ${n}%를 뽑습니다.`,
     modeLabel: '양품만으로 학습한 모델의 시작',
     /** 성공 문장에 넣는 항목 이름 */
     fieldName: {
@@ -481,7 +499,7 @@ export const evidence = {
   },
   /** 재검 목록의 순서와 사진마다의 불량 가능성 (서버의 defectScore와 같은 정의) */
   order: {
-    label: '재검 대기 순서',
+    label: '확인 대기 순서',
     ranked: '표본과 점수 없는 사진부터, 나머지는 불량 가능성이 높은 순서',
     anomalyRanked: '표본과 점수 없는 사진부터, 나머지는 이상 점수가 높은 순서',
     anomalyColumn: '이상 점수',
@@ -505,6 +523,14 @@ export function routingHold(reason: RoutingForecast['holdReason']) {
     ? '이전에 운영한 모델입니다. 다시 지정한 뒤 새 부품의 양품·불량 판정을 확인하고, 불량을 놓치지 않으면서 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.'
     : (evidence.summary.held[reason] ?? evidence.summary.held.other);
 }
+
+/** 보류를 푸는 길 한 문장. 결과 확인, 운영 모델 지정, 프로젝트 설정이 같은 답을 쓴다. */
+export const holdAdvice = (reason: string, remedy?: CutoffRemedy): string =>
+  neverOpens(reason)
+    ? evidence.opens[remedy ?? 'none']
+    : Object.hasOwn(evidence.reason, reason)
+      ? evidence.reason[reason]!
+      : evidence.reason.other!;
 
 /** 웹 표시용 시각 (초 단위 기록) */
 export const evidenceTime = (at: number): string =>

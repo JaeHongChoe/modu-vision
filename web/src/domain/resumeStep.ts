@@ -28,7 +28,7 @@ export function orderTrainingAlerts<T extends Pick<ProjectSummary, 'lastTraining
 
 /** 프로젝트가 어디까지 왔는지에 따른 다음 할 일과 여는 곳. 서버 요약이 있으면 그것을 따른다. */
 export function nextStep(
-  p: Pick<ProjectSummary, 'id' | 'task' | 'access' | 'badge' | 'resumeAt'>,
+  p: Pick<ProjectSummary, 'id' | 'task' | 'access' | 'badge' | 'resumeAt' | 'normalLabelRequired'>,
   next: HomeState['next'],
 ): { text: string; path: string } {
   const base = `/p/${p.id}`;
@@ -41,6 +41,10 @@ export function nextStep(
   const photos = { text: H.resume.next.view, path: `${base}/data` };
   if (p.badge.text === server.status.trainingBadge && operate)
     return { text: H.resume.next.training, path: `${base}/train` };
+  if (entry?.action === 'start_inspection' && p.normalLabelRequired)
+    return operate && (!p.access || p.access.actions.includes('manage'))
+      ? { text: H.resume.next.normal, path: `${base}/data#normal-label` }
+      : { text: H.resume.next.result, path: `${base}/result` };
   switch (entry?.action) {
     case 'add_photos':
     case 'label_photos':

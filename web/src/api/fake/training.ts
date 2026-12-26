@@ -521,6 +521,7 @@ export class FakeTraining {
           searchId: i.searchId,
           // 후보 시험이 만든 모델은 검증 사진으로만 평가한 기록이다.
           validationOnly: i.searchId !== null || !!saved,
+          learningCheckFailed: this.scene.has('unchecked') && i.id === r.items[0]?.id,
           // 학습할 때 고정한 자료의 기록. 시작 화면 예시 모델은 legacy 장면에서 기록 없는 이전 모델이다.
           ...(this.legacy && this.seeded.has(i.id)
             ? { legacyModel: true, manifestDigest: null }

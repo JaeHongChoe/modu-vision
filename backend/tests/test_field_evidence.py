@@ -55,6 +55,8 @@ def say(item, verdict, at, revision=None):
     if item.get("source") == "api":   # an entry of a line record names no photo, and a decision has no ``event``
         history[:] = [{key: value for key, value in entry.items() if key != "pid" and value != "decision"} for entry in history]
     item["humanVerdict"] = verdict
+    if item.get("source"):   # a record of an inspection or of the line always holds its verdict
+        item.setdefault("verdict", {"OK": "합격", "NG": "불합격"}[verdict])
     return item
 
 
@@ -127,6 +129,30 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
     assert not read()["fieldEvidence"].get("deletedReview")
 
 
+def test_a_deleted_run_whose_passes_wait_for_a_second_person_names_that_cause(tmp_path, field_dir, monkeypatch):
+    """S334. The unconfirmed photos of the deleted inspection are passes that wait since the two-person check is on."""
+    monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
+    project = {"project_dir": str(tmp_path)}
+    facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
+                 reason="miss_bound_exceeded")
+    state = {"archivedInspections": {"run": {"at": "old", "deletedAt": "deleted"}}}
+    with ledger.connection(field_dir) as db:
+        cfg = config()
+        for ident, person in (("run-1", "one"), ("run-2", None), ("other-1", "one")):
+            item = dict(inspect(db, cfg, ident, score=.9), source="run", runId=ident.partition("-")[0], rowId=int(ident[-1]),
+                        verdict="재검")
+            if person:
+                item.update(verdict="합격", humanVerdict="OK", overrideHistory=[
+                    dict(at="2026-01-01T00:00:00Z", event="decision", previous=None, decision="OK", actor=person, revision=1,
+                         pid=int(ident[-1]))])
+            ledger.save(db, item)
+    monkeypatch.setattr(evidence, "_deleted_review", lambda *_: True)
+    read = lambda: evidence.apply(project, "m", state, facts)["fieldEvidence"]  # noqa: E731
+    assert "deletedSecondChecks" not in read()
+    state["secondCheckPercent"] = 100
+    assert read()["deletedSecondChecks"] == 1
+
+
 def test_deleted_audit_obeys_original_deadline_even_after_a_threshold_change(tmp_path, field_dir, monkeypatch):
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"project_dir": str(tmp_path)}
@@ -163,7 +189,7 @@ def test_blocked_catch_points_to_earlier_pending_review(tmp_path):
 
 
 def _second_verdict(db, item, state, truth="NG", revision=1):
-    item.update(source="watch", rowId=1, humanVerdict=truth,
+    item.update(source="watch", rowId=1, time="2026-01-01T00:00:00Z", humanVerdict=truth,
                 verdict="불합격" if truth == "NG" else "합격")
     history = item["overrideHistory"]
     said = dict(pid=1, event="decision", actor="first", revision=revision, previous=None, decision=truth, at="2026-01-01T00:00:00Z")
@@ -186,7 +212,8 @@ def _second_state(**changes):
 def _line_catches(db, cfg, count):
     for i in range(count):
         row = inspect(db, cfg, f"!{i:03}", group=f"part-{i}", score=.9)
-        row["source"] = "api"
+        # As the line writes it: sent to a person first, and received before the photo under test.
+        row.update(source="api", initialVerdict="재검", time=f"2025-12-31T00:{i // 60:02}:{i % 60:02}Z")
         confirm(db, row, "NG")
 
 
@@ -322,7 +349,7 @@ def test_pending_second_check_blocks_a_later_catch_without_replaying_a_receipt(t
         decision = inspect(db, cfg, "run-1")
         _second_verdict(db, decision, dict(secondCheckPercent=100))
         following = inspect(db, cfg, "run-2")
-        following.update(source="api")
+        following.update(source="api", initialVerdict="재검", time="2026-01-01T00:00:01Z")
         confirm(db, following, "NG")
         field = evidence.read(db, cfg["key"])
         assert field["caught"] == 95 and field["secondChecksPending"] == 1

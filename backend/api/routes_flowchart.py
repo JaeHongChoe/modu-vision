@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from backend.contracts.josa import particle
 
+from contextlib import suppress
 import json
 import hashlib
 import logging
@@ -74,7 +75,8 @@ NO_DRAFT_DETAIL = 'No draft for this project, source and labelset'
 SUPERSEDED_DRAFT_DETAIL = 'A newer saved flow supersedes this draft'
 
 FLOWCHARTS_DIR = Path("./projects/flowcharts")
-FLOWCHARTS_DIR.mkdir(parents=True, exist_ok=True)
+with suppress(OSError):  # read-only for the team service; saving creates it where it is used
+    FLOWCHARTS_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_PIPELINE_FILE = FLOWCHARTS_DIR / "pipeline.json"
 
 # Persistent cached engine instance for rapid warm execution

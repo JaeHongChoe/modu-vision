@@ -27,7 +27,7 @@ import anyio
 from fastapi.concurrency import run_in_threadpool
 
 from backend import line_timing
-from . import carried, decision_records, field_evidence, store, verdicts
+from . import carried, decision_records, field_evidence, store, stored_values, verdicts
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
@@ -287,7 +287,7 @@ def first_answer(copy):
         verdict, reasons = copy["initialVerdict"], copy.get("initialReasons")
     elif copy.get("overrideHistory"):
         return None
-    return (verdict, list(reasons or [])) if verdict in _STRICTER else None
+    return (verdict, stored_values.reason_codes(reasons)) if isinstance(verdict, str) and verdict in _STRICTER else None
 
 
 def keep_first(item, told):
@@ -442,7 +442,7 @@ def take_request(project, key, fingerprint, line_key, *, owner, decision_id, unp
 def _completes(row, fingerprint):
     """Is this the photo of a request whose first transfer was cut off? The server never had that photo's name and
     bytes, so they are not compared; the model, the part and the other conditions are."""
-    if row[1] is None or json.loads(row[1]).get("reasons") != ["photo_incomplete"]:
+    if row[1] is None or stored_values.reason_codes(json.loads(row[1]).get("reasons")) != ["photo_incomplete"]:
         return False
     first, again = json.loads(row[0]), json.loads(fingerprint)
     return (first[:1], first[3:]) == (again[:1], again[3:])

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { PassEvidence } from '../api/passEvidence';
+import { passEvidenceFromOperating, type PassEvidence } from '../api/passEvidence';
 import type { RoutingForecast } from '../api/routingForecast';
 import type { NextStep } from './denseReading';
 import {
   changedCriteria,
   gateForbids,
   holdAction,
+  improveFirst,
+  offersFirstInspection,
   storedFirst,
   inspectionBlock,
   pretrainedForbids,
@@ -15,7 +17,7 @@ import {
 } from './nextStep';
 import { passHold } from '../api/homeHooks';
 import { anomaly, inspection } from '../messages';
-import { evidence as E } from '../messages.evidence';
+import { evidence as E, holdAdvice } from '../messages.evidence';
 import { applyBar } from '../messages.review';
 import { weak } from '../messages.weak';
 
@@ -97,6 +99,10 @@ describe('보류의 주 행동은 원인을 따른다', () => {
 
   it('원인을 사진이나 학습으로 풀 수 없으면 주 단추를 두지 않는다', () => {
     expect(holdAction('unverifiable_inputs')).toBe('none');
+    // 합격 기준을 정하지 못하는 모델은 불량 사진을 더해도 같다 (R161).
+    expect(holdAction('trained_from_nothing')).toBe('none');
+    expect(holdAction('model_without_pass_cutoff')).toBe('none');
+    expect(holdAction('more_than_two_labels')).toBe('none');
     expect(holdAction('something_new')).toBe('none');
     expect(holdAction(null)).toBe('none');
   });
@@ -113,6 +119,29 @@ describe('보류의 주 행동은 원인을 따른다', () => {
       expect(inspection.reasons[r]).toBeTruthy();
     }
   });
+});
+
+it('합격 기준을 정하지 못하는 모델의 답은 하나이고, 파일은 자동 합격을 열 수 있을 때만 권한다 (S478)', () => {
+  for (const r of ['trained_from_nothing', 'model_without_pass_cutoff', 'more_than_two_labels']) {
+    expect(E.reason[r]).toBeUndefined();
+    expect(E.summary.held[r]).toBeTruthy();
+    expect(inspection.reasons[r]).toBeTruthy();
+    expect(holdAdvice(r, 'fast_classifier')).toContain('사전 학습 파일');
+    expect(holdAdvice(r)).toBe(E.opens.none);
+    expect(holdAdvice(r, null)).not.toContain('파일');
+  }
+  expect(holdAdvice('miss_bound_exceeded')).toBe(E.reason.miss_bound_exceeded);
+  expect(holdAdvice('something_new')).toBe(E.reason.other);
+  const operating = {
+    modelId: 'm',
+    status: 'held',
+    reason: 'trained_from_nothing',
+    missRateUpper95: null,
+  };
+  expect(passEvidenceFromOperating({ ...operating, remedy: 'fast_classifier' })?.remedy).toBe(
+    'fast_classifier',
+  );
+  expect(passEvidenceFromOperating({ ...operating, remedy: null })?.remedy).toBeUndefined();
 });
 
 describe('불량 검증 없음은 한 낱말이다', () => {
@@ -294,5 +323,47 @@ describe('저장 평가와 현장 확인이 동시에 부족할 때', () => {
     ]) {
       expect(storedFirst({ ...held, reason }, forecast)).toBeNull();
     }
+  });
+});
+
+describe('결과에서 첫 검사로 가는 단추', () => {
+  const base = {
+    designated: false,
+    forbidden: false,
+    quiet: true,
+    missed: false,
+    recordedMissed: false,
+    checking: false,
+  };
+  it('지정 전에 놓친 불량이 있으면 보류 중이어도 모델 개선이 먼저다', () => {
+    expect(improveFirst(base)).toBe(false);
+    expect(improveFirst({ ...base, missed: true, recordedMissed: true })).toBe(true);
+    // 영역 상태를 읽는 동안에도 저장된 평가의 놓친 불량을 숨기지 않는다
+    expect(improveFirst({ ...base, checking: true, recordedMissed: true })).toBe(true);
+    // 바뀐 영역으로 다시 재어 놓친 불량이 없으면 지금 값을 따른다
+    expect(improveFirst({ ...base, recordedMissed: true })).toBe(false);
+  });
+  it('검사 금지이면 검사도 이 단추도 권하지 않고, 지정한 뒤에는 보류 블록의 단추를 되풀이하지 않는다', () => {
+    expect(improveFirst({ ...base, forbidden: true, missed: true })).toBe(false);
+    expect(improveFirst({ ...base, designated: true, missed: true })).toBe(false);
+    expect(improveFirst({ ...base, designated: true, missed: true, quiet: false })).toBe(true);
+  });
+
+  const ready = { blocked: false, hasModel: true, pending: false, failed: false, gate: null };
+  const may = { operate: true, pretrainingBlocked: false };
+  it('현황은 검사할 수 있다고 확인했을 때만 폴더 검사를 권한다', () => {
+    expect(offersFirstInspection(ready, may)).toBe(true);
+    expect(offersFirstInspection({ ...ready, gate: 'held' }, may)).toBe(true);
+    for (const state of [
+      { ...ready, pending: true },
+      { ...ready, failed: true },
+      { ...ready, blocked: true },
+      { ...ready, hasModel: false },
+      { ...ready, gate: 'recall' as const },
+      { ...ready, gate: 'pretrainedFile' as const },
+    ])
+      expect(offersFirstInspection(state, may)).toBe(false);
+    expect(offersFirstInspection(ready, { ...may, operate: false })).toBe(false);
+    expect(offersFirstInspection(ready, { ...may, pretrainingBlocked: true })).toBe(false);
   });
 });

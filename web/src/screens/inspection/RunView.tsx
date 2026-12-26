@@ -55,6 +55,7 @@ import { HeldNote, isHeld } from '../result/PassEvidence';
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
+  heldPassCount,
   openReviewCount,
   sortingCounts,
   policyLines,
@@ -242,15 +243,17 @@ function Run({
             : SR.attentionAllProcessed(open, run.reviewCount)
           : headline === 'heldReject'
             ? M.heldReject(run.othersRejectCount ?? 0)
-            : headline === 'aborted' && unprocessed === 0
-              ? run.processed === 0
-                ? SR.noneProcessed
-                : SR.allProcessed
-              : headline === 'needsReview'
-                ? runReviewLead(run, list.rows)
-                : headline === 'accepted'
-                  ? M.runLead.running
-                  : M.runLead[headline];
+            : headline === 'heldPass'
+              ? M.heldPass(run.reviewCount)
+              : headline === 'aborted' && unprocessed === 0
+                ? run.processed === 0
+                  ? SR.noneProcessed
+                  : SR.allProcessed
+                : headline === 'needsReview'
+                  ? runReviewLead(run, list.rows)
+                  : headline === 'accepted'
+                    ? M.runLead.running
+                    : M.runLead[headline];
 
   // 한 장씩 확인 중에는 확정 단추가 첫 화면에 보이도록 다른 블록을 두지 않는다.
   if (review !== null) {
@@ -389,6 +392,9 @@ function Run({
           <Summary run={run} unprocessed={unprocessed} />
           {headline !== 'heldReject' && !!run.othersRejectCount && (
             <p className="small">{M.heldReject(run.othersRejectCount)}</p>
+          )}
+          {headline !== 'heldPass' && heldPassCount(run) > 0 && (
+            <p className="small">{M.heldPass(heldPassCount(run))}</p>
           )}
           {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
           {pendingStart && (

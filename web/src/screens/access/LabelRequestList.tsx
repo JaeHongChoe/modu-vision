@@ -95,6 +95,11 @@ export function LabelRequestList({ projectId }: { projectId: string }) {
                           <span className="small muted note-line">
                             {formatDateTime(row.decidedAt)}
                           </span>
+                          {typeof row.reducedScale === 'number' && (
+                            <span className="small lq-miss note-line">
+                              {S.reduced(row.reducedScale)}
+                            </span>
+                          )}
                         </>
                       )}
                     </td>

@@ -425,7 +425,7 @@ def test_designation_builds_a_reference_and_clears_a_hold(server):  # noqa: F811
     assert watch.HOLD not in state and state[watch.REFERENCE]["modelId"] == second
 
 
-def test_the_hold_survives_restart_backup_and_restore(tmp_path):
+def test_the_hold_survives_restart_backup_and_restore(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from backend.team_restore import backup, restore
     from backend.team_server import make_app
@@ -449,6 +449,7 @@ def test_the_hold_survives_restart_backup_and_restore(tmp_path):
     app = make_app(data, dist, origin)
     app.state.accounts.bootstrap("admin", password)
     app, api = client(data)
+    monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
     pid = api.post("/api/v2/projects", json={"name": "보류 유지", "task": "anomaly"}).json()["id"]
     project = _project(SimpleNamespace(state=SimpleNamespace(project_dir=data / "projects")), pid)
     model = Path(project["project_dir"]) / "models" / "active"

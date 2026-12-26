@@ -217,11 +217,11 @@ test('파일 수신 후 버리기가 끊기면 오류와 파일 이름을 보이
   await page.goto('/admin/pretrained');
   const upload = card(page, item).locator('.upload-block');
   await upload.getByLabel(`${purpose(item.task)} 사전 학습 파일 선택`).setInputFiles({
-    name: 'different-file.pth',
+    name: item.fileName,
     mimeType: 'application/octet-stream',
-    buffer: randomBytes(1000),
+    buffer: randomBytes(1024),
   });
-  await expect(upload.getByText('고른 파일 · different-file.pth')).toBeVisible();
+  await expect(upload.getByText(`고른 파일 · ${item.fileName}`)).toBeVisible();
   const discard = upload.getByRole('button', { name: '받은 파일 버리기' });
   await expect(discard).toBeVisible();
   await page.route('**/pretrained/uploads/*', (route) => route.abort('connectionreset'), {
@@ -233,9 +233,9 @@ test('파일 수신 후 버리기가 끊기면 오류와 파일 이름을 보이
   );
   await expect(upload.getByRole('alert')).toContainText('현재 상태');
   await expect(discard).toBeEnabled();
-  await expect(upload.getByText('고른 파일 · different-file.pth')).toBeVisible();
+  await expect(upload.getByText(`고른 파일 · ${item.fileName}`)).toBeVisible();
   await page.reload();
-  await expect(upload.getByTestId('pretrained-received')).toContainText('different-file.pth');
+  await expect(upload.getByTestId('pretrained-received')).toContainText(item.fileName);
   await discard.click();
   await expect(discard).toHaveCount(0);
   await expect(upload.getByRole('alert')).toHaveCount(0);
@@ -260,7 +260,25 @@ test('작은 파일도 받은 양과 실제 설치 크기를 0으로 표시하�
     await upload
       .locator('input[type=file]')
       .setInputFiles({ name: item!.fileName, mimeType: 'application/octet-stream', buffer: tiny });
-    await expect(upload).toContainText('20바이트 / 20바이트 받음 (100%)');
+    await expect(upload.getByRole('alert')).toContainText('1 KiB');
+    expect((await files()).items.find((i) => i.recipe === item!.recipe)?.pendingUpload).toBeNull();
+    // 이전에 이미 올라간 작은 파일도 받은 양과 버리기 동작을 유지한다.
+    const { uploadId } = await api<{ uploadId: string }>(
+      `/server/pretrained/${item!.recipe}/uploads`,
+      {
+        fileName: item!.fileName,
+        sizeBytes: tiny.length,
+      },
+    );
+    expect(
+      (
+        await call(`/server/pretrained/uploads/${uploadId}?offset=0`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: tiny,
+        })
+      ).status,
+    ).toBe(200);
     await page.reload();
     await expect(upload).toContainText('20바이트');
     await upload.getByRole('button', { name: '받은 파일 버리기', exact: true }).click();
@@ -297,7 +315,7 @@ test('게시자의 원본 파일을 올리면 전체 해시를 확인해 설치�
   const { installDir, items } = await files();
   const item = items.find((i) => i.fileName === basename(source!));
   test.skip(!item || item.state === 'approved', '원본 파일의 레시피가 없거나 이미 승인되어 있다');
-  const path = join(scratch, `copy-${item!.fileName}`);
+  const path = join(scratch, item!.fileName);
   copyFileSync(source!, path);
   installed.push(item!.fileName, `${item!.sha256}.approval.json`);
   await page.goto('/admin/pretrained');
@@ -335,7 +353,7 @@ async function registration(page: Page) {
   const file = {
     name: item.fileName,
     mimeType: 'application/octet-stream',
-    buffer: randomBytes(20),
+    buffer: randomBytes(1024),
   };
   const close = async () => {
     await problem.getByRole('button', { name: '안내 닫기' }).click();

@@ -57,7 +57,6 @@ import { Readings } from '../reading/Readings';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
-  asksDecision,
   canDecide,
   canUndo,
   decisionWord,
@@ -68,10 +67,8 @@ import {
   inspectionOutlines,
   isCarried,
   isPending,
-  openReviewCount,
   previousDecisionLine,
   recheckReason,
-  runHeadline,
   reviewPrefetchCount,
   reviewRunStatus,
   reviewReason,
@@ -88,13 +85,10 @@ import { scorePercentText } from '../../domain/thresholdText';
 import { formatStampSeconds, formatTimeOfDay } from '../../domain/format';
 import { reviewFlow as RF } from '../../messages.review';
 import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
-import {
-  currentLast,
-  latestRow,
-  remainingReview,
-  settlementSides,
-  useDecisions,
-} from './useDecisions';
+import { currentLast, latestRow, settlementSides, useDecisions } from './useDecisions';
+import { reviewClosing, reviewTally } from './reviewTally';
+import { ReviewWaits } from './ReviewWaits';
+import { reviewLeft as RL } from '../../messages.reviewleft';
 import { photoKey, type ConfirmToken } from './confirmGate';
 import {
   ConfirmGuardContext,
@@ -111,6 +105,9 @@ import {
   passConfirmation,
   type PassButton,
 } from '../../domain/reviewOpinion';
+import { intoView, onePress, useReviewSteps } from './useReviewSteps';
+import { afterUndo, nextStep, previousStep, type Step } from '../../domain/reviewSteps';
+import { reviewSteps as ST } from '../../messages.steps';
 
 /**
  * 한 장씩 확인. 번호는 서버가 매긴 사진 번호라 바뀌지 않고, 순서는 재검 → 불합격 → 확정한 재검 → 합격이다.
@@ -125,9 +122,9 @@ import {
 export function ReviewMode({
   project,
   run,
-  rows,
+  rows: loaded,
   startId,
-  prepended = false,
+  prepended: startsApart = false,
   ranked = false,
   rank,
   more,
@@ -172,12 +169,13 @@ export function ReviewMode({
   const person = usePersonName();
   const team = useCapabilities().teamSettings;
   const runStatus = reviewRunStatus(run);
-  const headline = runHeadline(run);
   const notify = useDismissibleToast();
   const {
-    last: recorded,
+    last: latest,
     clear,
     claimed,
+    visited,
+    leaving,
     saved,
     record,
     close,
@@ -185,10 +183,24 @@ export function ReviewMode({
     busy,
     undoing,
     inFlight,
+    sending,
     events,
-  } = useDecisions(project.id, run, rows, notify);
+  } = useDecisions(project.id, run, loaded, notify);
+  const { opened, show, rows, prepended, decided, recorded } = useReviewSteps({
+    projectId: project.id,
+    runId: run.id,
+    sorting: run.mode === 'sorting',
+    startId,
+    loaded,
+    prepended: startsApart,
+    rank,
+    claimed,
+    visited,
+    saved,
+    latest,
+  });
   const last = currentLast(recorded, rows);
-  /** 검사 요약을 받은 시각: 그 뒤에 기록한 확정은 요약의 재검 수에 아직 들어 있지 않다 */
+  /** 검사 요약을 받은 시각: 그 뒤에 보낸 확정은 요약의 재검 수에 아직 들어 있지 않다 */
   const summaryAt = useInspection(project.id, run.id).dataUpdatedAt;
   const lastNormal = run.policy?.normalLabel ?? project.normalLabel;
   const periodFor = useMemo(() => watchPeriods(run, lastNormal), [run, lastNormal]);
@@ -199,18 +211,14 @@ export function ReviewMode({
    * 다른 의견으로 기록되므로, 사람이 그 사실을 읽은 뒤 한 번 더 눌러야 보낸다.
    */
   const [disputeArmed, setDisputeArmed] = useState<number | null>(null);
-  const undoOrDispute = useCallback(
-    (target: InspectionRow) => {
-      if (!canUndo(target)) return false;
-      if (target.undoRecords === 'disagreement' && disputeArmed !== target.id) {
-        setDisputeArmed(target.id);
-        return true;
-      }
-      setDisputeArmed(null);
-      return undo(target);
-    },
-    [undo, disputeArmed],
-  );
+  /** 이견을 묻는 첫 누름이 그 사진을 연다: 사진이 바뀌어도 이 번호의 물음은 지우지 않는다. */
+  const askedOn = useRef<number | null>(null);
+  /** 되돌린 뒤에는 열린 사진이 0.4초 보일 때까지 다음 되돌리기를 받지 않는다: 한 동작이 두 장을 되돌리지 않는다. */
+  const undoHeld = useRef(false);
+  /** 지금 열린 사진이 0.4초 보였는가 (다른 사진을 여는 순간부터 아니다) */
+  const photoSeen = useRef<() => boolean>(() => false);
+  /** 누른 확정 가운데 서버의 답을 아직 받지 못한 것이 있다 */
+  const storing = claimed.size > 0;
   /** 담당자는 이견이 있는 사진에서 남길 판정과 사유를 기록한다 (이견 정리). */
   const manager = !project.access || project.access.actions.includes('manage');
   const settling = useSettleInspection(project.id, run.id);
@@ -256,7 +264,7 @@ export function ReviewMode({
   }, []);
 
   // 목록이 다시 읽혀도 보던 번호에 머문다.
-  const [currentId, setCurrentId] = useState(startId);
+  const currentId = opened.open;
   const found = rows.findIndex((r) => r.id === currentId);
   const at = found >= 0 ? found : Math.min(index, Math.max(0, rows.length - 1));
   const listed = rows[at];
@@ -282,29 +290,22 @@ export function ReviewMode({
   const otherClaim = !!row && otherClaims.has(row.id);
   const locked = otherClaim || !!more?.syncError;
   const lastLocked = !!last && (otherClaims.has(last.rowId) || !!more?.syncError);
-  // 목록이 재검으로 보이는 사진을 센다. 방금 확정한 사진은 목록을 다시 읽기 전이라도 서버가 돌려준 행으로 본다.
-  const current = rows.map((r) => latestRow(r, saved));
-  const loadedRemaining = current.filter((r) => asksDecision(r) && !claimed.has(r.id)).length;
   const hasMore = more?.hasMore ?? false;
   const position = reviewPosition(at, rows.length, hasMore, more?.total, prepended);
-  // 아직 읽지 않은 쪽이 있으면 읽은 줄만 세면 적게 보이므로 서버가 센 재검 수를 쓴다
-  // (요약을 다시 읽기 전에 기록한 확정은 빼서, 빠르게 확정하는 동안에도 수가 멈추지 않는다).
-  const remaining = remainingReview({
-    loaded: loadedRemaining,
+  // 지금 재검인 사진은 누가 무엇을 눌렀든 센다 (reviewTally). 아직 읽지 않은 쪽이 있으면 서버가 센 수를 쓴다.
+  const tally = reviewTally({
+    rows: rows.map((r) => latestRow(r, saved)),
+    sorting: run.mode === 'sorting',
+    answered: saved,
+    leaving,
+    otherClaims,
     hasMore: hasMore || more?.includesPending === false,
-    serverCount: openReviewCount(run),
+    run,
     summaryAt,
-    inFlight,
+    sending,
     events,
   });
-  const rechecks =
-    hasMore || more?.includesPending === false
-      ? run.reviewCount
-      : current.filter(
-          (r) =>
-            (!claimed.has(r.id) || saved.has(r.id)) &&
-            rowVerdict(r, run.mode === 'sorting').tone === 'recheck',
-        ).length;
+  const remaining = tally.total;
   const loadMore = more?.loadMore;
   // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)
   // 바로 읽는다. 빠르게 확정하면 기록 요청이 서버에 줄을 서므로, 끝에 가까워서야 읽으면 그 요청이 줄 뒤에서
@@ -320,21 +321,63 @@ export function ReviewMode({
   /** 확정했는데 읽은 쪽에 다음 재검 대기 사진이 없어 다음 쪽을 기다리는 중 */
   const [advancing, setAdvancing] = useState(false);
 
-  const go = useCallback(
-    (to: number) => {
-      const next = rows[step(at, to - at, rows.length)];
-      if (!next) return;
-      setIndex(rows.indexOf(next));
-      setCurrentId(next.id);
-      if (next.id !== rows[at]?.id) setImageResult(null);
+  /** 다른 사진을 여는 순간 확정을 닫는다: 화면을 다시 그리기 전에 온 키가 떠나는 사진에 기록되지 않는다. */
+  const closeGate = useRef<() => void>(() => undefined);
+  const openPhoto = useCallback(
+    (to: Step | null) => {
+      if (!to) return;
+      const place = rows.findIndex((r) => r.id === to.open);
+      if (place >= 0) setIndex(place);
+      show(to);
+      if (to.open !== rows[at]?.id) {
+        closeGate.current();
+        setImageResult(null);
+      }
       setClosureReason('');
       setHighlight(null);
       setArmed(null);
       setDisputeArmed(null);
       setAdvancing(false);
     },
-    [rows, at],
+    [rows, at, show],
   );
+  const go = useCallback(
+    (to: number) => {
+      const next = rows[step(at, to - at, rows.length)];
+      if (next) openPhoto({ open: next.id, from: null });
+    },
+    [rows, at, openPhoto],
+  );
+  /** 되돌리면 되돌린 사진을 연다: 다음에 누르는 키는 그 사진에 대한 것이다 (서버가 거절해도 알림이 말하는 사진이다). */
+  const undoOrDispute = useCallback(
+    (target: InspectionRow) => {
+      if (!canUndo(target)) return false;
+      if (undoHeld.current && !photoSeen.current()) return true;
+      undoHeld.current = false;
+      if (target.undoRecords === 'disagreement' && disputeArmed !== target.id) {
+        if (target.id !== rows[at]?.id) {
+          askedOn.current = target.id;
+          openPhoto(afterUndo(target.id));
+        }
+        setDisputeArmed(target.id);
+        return true;
+      }
+      if (target.undoRecords === 'disagreement' && !photoSeen.current()) return true;
+      setDisputeArmed(null);
+      if (!undo(target)) return false;
+      undoHeld.current = true;
+      openPhoto(afterUndo(target.id));
+      closeGate.current();
+      return true;
+    },
+    [undo, disputeArmed, rows, at, openPhoto],
+  );
+  const walk = useMemo(
+    () => ({ ...opened, open: rows[at]?.id ?? opened.open, list: rows.map((r) => r.id), decided }),
+    [opened, rows, at, decided],
+  );
+  const previous = previousStep(walk);
+  const following = nextStep(walk);
   /** 확정 뒤 다음 재검 대기 사진으로 간다. 읽은 쪽에 없고 더 읽을 쪽이 있으면 읽은 뒤 간다. */
   // 목록을 아직 다 읽지 않았으면 앞쪽(이미 지나온 사진)으로 돌아가지 않고 다음 쪽을 기다린다.
   // 지나온 대기 사진(예: 처리하지 못해 사유를 적어야 하는 사진)으로 돌아가면 빠르게 누르던 F가 멈춘다.
@@ -351,18 +394,18 @@ export function ReviewMode({
   );
   const advance = useCallback(
     (decided: number) => {
-      const next = ahead(new Set(claimed).add(decided));
+      const next = ahead(new Set(visited).add(decided));
       if (next >= 0) go(next);
       else if (hasMore) setAdvancing(true);
     },
-    [ahead, claimed, go, hasMore],
+    [ahead, visited, go, hasMore],
   );
   useEffect(() => {
     if (!advancing) return;
-    const next = ahead(claimed);
+    const next = ahead(visited);
     if (next >= 0) go(next);
     else if (!hasMore) setAdvancing(false);
-  }, [advancing, ahead, claimed, go, hasMore]);
+  }, [advancing, ahead, visited, go, hasMore]);
 
   // 사진 보기: 서버가 원본 크기와 원본 해상도 조각을 주면 확대할 때 보이는 자리만 원본으로 받는다.
   const unsupported = row && unsupportedPhoto(row);
@@ -461,9 +504,14 @@ export function ReviewMode({
   );
   const processFailed = !!row && isProcessingFailed(row);
   const unavailable = processFailed || imageFailed;
-  const rowPending = row !== undefined && canDecide(row) && !claimed.has(row.id) && !locked;
-  /** 확정이 적용될 사진의 식별 (같은 번호라도 판정 기록이 바뀌면 다른 사진) */
-  const rowKey = row ? photoKey(row.id, row.decisionRevision) : null;
+  const lookedAt = row !== undefined && opened.from !== null && visited.has(row.id);
+  const rowPending =
+    row !== undefined && canDecide(row) && !claimed.has(row.id) && !lookedAt && !locked;
+  /**
+   * 확정이 적용될 사진의 식별 (같은 번호라도 판정 기록이 바뀌면 다른 사진). 되돌리는 동안은 없다: 답이 온 뒤 새로 연
+   * 사진처럼 처음부터 잰다. 두 번째 의견의 되돌리기는 기록 번호를 바꾸지 않으므로 번호만으로는 다시 재지 않는다.
+   */
+  const rowKey = row && !undoing ? photoKey(row.id, row.decisionRevision) : null;
   /**
    * 확정 보호가 기다리는 화면: 사진이 다 그려졌을 때. 처리하지 못한 사진을 열 수도 없으면 화면에 보이는 것은
    * 그 안내이고 할 수 있는 확정은 사유를 적은 불합격 마감뿐(서버가 합격을 거절한다)이므로, 안내가 보인 때부터 같은 0.4초를 잰다.
@@ -477,10 +525,24 @@ export function ReviewMode({
     () => ({ ...confirmGate, photo: gateShown ? rowKey : null }),
     [confirmGate, gateShown, rowKey],
   );
+  closeGate.current = () => confirmGate.gate.hide();
+  photoSeen.current = () => confirmGate.open && confirmGate.gate.current !== null;
+  /** 받지 않는 동안에는 되돌리기 단추도 꺼 둔다 */
+  const undoWaits = !confirmGate.open && (undoHeld.current || disputeArmed === row?.id);
+  useEffect(() => {
+    if (confirmGate.open) undoHeld.current = false;
+  }, [confirmGate.open]);
+  // '이전'으로 연 사진의 되돌리기 단추가 옆 칸의 아래로 밀려 있으면 보이는 곳까지 올린다.
+  const takeBack = useRef<HTMLDivElement>(null);
+  const lookedBack = opened.from !== null && last?.rowId === opened.open;
+  useEffect(() => {
+    if (lookedBack) intoView(takeBack.current);
+  }, [lookedBack, opened.open]);
   useLayoutEffect(() => {
     // 근거로 삼은 판정이 바뀌면 이전의 합격 대기와 마감 사유를 재사용하지 않는다.
     setArmed(null);
-    setDisputeArmed(null);
+    if (askedOn.current !== row?.id) setDisputeArmed(null);
+    askedOn.current = null;
     setClosureReason('');
   }, [locked, row?.id, row?.decisionRevision, run.policyRevision]);
   const hasOverlay =
@@ -615,10 +677,10 @@ export function ReviewMode({
       // 이전·다음은 모든 작업 화면과 같은 [ ]도 받는다
       if (e.key === 'ArrowRight' || key === 'j' || e.key === ']') {
         e.preventDefault();
-        go(at + 1);
+        openPhoto(following);
       } else if (e.key === 'ArrowLeft' || key === 'k' || e.key === '[') {
         e.preventDefault();
-        go(at - 1);
+        openPhoto(previous);
       } else if (e.key === 'Escape') {
         // 단축키 목록 같은 창을 닫은 Esc는 그 창이 이미 처리했다: 한 장씩 확인까지 닫지 않는다.
         if (e.defaultPrevented) return;
@@ -627,6 +689,10 @@ export function ReviewMode({
       } else if (key === 'o' && hasOverlay) toggleOverlay();
       else if (key === 'z') {
         if (last && !lastLocked && undoOrDispute(last.row)) e.preventDefault();
+        else if (!last && storing) {
+          e.preventDefault();
+          notify(ST.storing);
+        }
       } else {
         const choice =
           !sorting && key === 'p' && !rejectOnly
@@ -646,8 +712,11 @@ export function ReviewMode({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    go,
-    at,
+    openPhoto,
+    previous,
+    following,
+    storing,
+    notify,
     onClose,
     undoOrDispute,
     decide,
@@ -694,6 +763,8 @@ export function ReviewMode({
     regionMode === 'visible' && highlight?.rowId === row.id ? highlight.index : null;
   const patch = row.candidates !== undefined;
   const confirmed = row.decision !== null && !row.decisionSourceRun && !row.needsReview;
+  /** '이전'으로 되짚어 연, 이 창에서 판정한 사진 */
+  const mine = opened.from !== null && last?.rowId === row.id;
   const keyHelp = !check && !locked && (
     <p className="small muted">
       {unavailable
@@ -750,11 +821,10 @@ export function ReviewMode({
         </div>
         <div className="row">
           {!check && !more?.syncError && (remaining > 0 || (!sorting && !inFlight && !undoing)) && (
-            <span className="review-remaining">
-              {remaining === 0 && rechecks > 0
-                ? RF.decidedRechecks(rechecks)
-                : RF.remaining(remaining)}
-            </span>
+            <span className="review-remaining">{RF.remaining(remaining)}</span>
+          )}
+          {!check && !more?.syncError && tally.second > 0 && (
+            <span className="small muted">{RL.waiting(tally.second, remaining)}</span>
           )}
           {!check && inFlight > 0 && (
             <span className="small muted" role="status">
@@ -774,18 +844,18 @@ export function ReviewMode({
           {/* 이전·다음은 사진 바로 위에 둔다: 옆 막대가 길어도 화면 아래로 밀리지 않는다 */}
           {!check && (
             <div className="review-nav" role="group" aria-label={SN.group}>
-              <Button size="sm" disabled={at === 0} onClick={() => go(at - 1)}>
+              <Button size="sm" disabled={!previous} onClick={() => openPhoto(previous)}>
                 {M.reviewPrev} <kbd aria-hidden="true">[</kbd>
               </Button>
               {position !== null && (
-                <span className="small muted" title={M.reviewListHelp}>
+                <span className="small muted" title={`${ST.position} ${M.reviewListHelp}`}>
                   {listLabel} <span>{M.reviewListPosition}</span>
                 </span>
               )}
               <span className="muted" aria-live="polite">
                 {position ?? M.reviewDirect}
               </span>
-              <Button size="sm" disabled={at >= rows.length - 1} onClick={() => go(at + 1)}>
+              <Button size="sm" disabled={!following} onClick={() => openPhoto(following)}>
                 {M.reviewNext} <kbd aria-hidden="true">]</kbd>
               </Button>
             </div>
@@ -862,17 +932,13 @@ export function ReviewMode({
         )}
       </div>
 
-      {/* 처리 중이거나 자동 판정만 다시 확인한 경우에는 전체 재검 완료로 안내하지 않는다. */}
-      {!check &&
-        !more?.syncError &&
-        remaining === 0 &&
-        inFlight === 0 &&
-        !undoing &&
-        events.some((e) => e.delta < 0) &&
-        (headline === 'done' || headline === 'secondCheck') && (
-          <div className="review-done" role="status">
-            <div>
-              <b>{RF.doneTitle}</b>
+      {!check && !more?.syncError && !undoing && reviewClosing(run, tally, inFlight, events) && (
+        <div className={remaining ? 'review-done waiting' : 'review-done'} role="status">
+          <div>
+            <b>{remaining ? RL.closeTitle : RF.doneTitle}</b>
+            {remaining > 0 ? (
+              <ReviewWaits tally={tally} manager={manager} />
+            ) : (
               <p className="small">
                 {returnToToday
                   ? RF.doneToday
@@ -881,12 +947,13 @@ export function ReviewMode({
                     : RF.doneNext}
                 {team && ' ' + RF.doneTeam}
               </p>
-            </div>
-            <Button variant="primary" onClick={onClose}>
-              {returnToToday ? M.reviewToday : RF.doneBack}
-            </Button>
+            )}
           </div>
-        )}
+          <Button variant="primary" onClick={onClose}>
+            {returnToToday ? M.reviewToday : RF.doneBack}
+          </Button>
+        </div>
+      )}
       <div className="review-grid" ref={fit}>
         <div
           ref={confirmGate.viewport}
@@ -1167,11 +1234,14 @@ export function ReviewMode({
                     </span>
                     {!canUndo(row) && !rejectOnly && <span className="muted">{RF.noUndo}</span>}
                     <span className="muted">
-                      {!canUndo(row) ? null : team && !processFailed ? (
+                      {!canUndo(row) ? null : team &&
+                        !processFailed &&
+                        (!mine || row.secondCheck) ? (
                         <CurrentSecondCheck projectId={project.id} run={run} row={row} />
                       ) : (
-                        RF.savedNote
+                        !mine && RF.savedNote
                       )}
+                      {mine && canUndo(row) && row.decision !== 'REVIEW' && ` ${ST.readOnly}`}
                     </span>
                     {opinion && overturned(opinion, saidDecision(row)) && (
                       <span>
@@ -1183,11 +1253,11 @@ export function ReviewMode({
                       <>
                         <Button
                           size="sm"
-                          disabled={busy || locked}
+                          disabled={busy || locked || undoWaits}
                           aria-describedby={
                             disputeArmed === row.id ? 'dispute-armed-note' : undefined
                           }
-                          onClick={() => undoOrDispute(row)}
+                          {...onePress(() => undoOrDispute(row))}
                         >
                           {row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}
                         </Button>
@@ -1203,6 +1273,8 @@ export function ReviewMode({
                   <span className="muted">{M.handledStatus}</span>
                 ) : claimed.has(row.id) ? (
                   <span className="muted">{M.recording}</span>
+                ) : lookedAt && isPending(row) ? (
+                  <span className="muted">{ST.waitsAgain}</span>
                 ) : withoutPhoto ? (
                   <span className="muted">{RF.handled.note}</span>
                 ) : processFailed ? (
@@ -1264,6 +1336,7 @@ export function ReviewMode({
           )}
           {!check && (
             <div
+              ref={takeBack}
               className={last ? 'review-last small' : 'review-last small review-key-help'}
               role="status"
             >
@@ -1280,7 +1353,7 @@ export function ReviewMode({
                     {canUndo(last.row) && (
                       <Button
                         size="sm"
-                        disabled={busy || lastLocked}
+                        disabled={busy || lastLocked || undoWaits}
                         title={
                           lastLocked
                             ? more?.syncError
@@ -1291,20 +1364,22 @@ export function ReviewMode({
                         aria-describedby={
                           disputeArmed === last.rowId ? 'dispute-armed-last' : undefined
                         }
-                        onClick={() => undoOrDispute(last.row)}
+                        {...onePress(() => undoOrDispute(last.row))}
                       >
                         {last.row.undoRecords === 'disagreement' ? M.undoAsDisagreement : M.undo}{' '}
                         <kbd aria-hidden="true">Z</kbd>
                       </Button>
                     )}
                     {disputeArmed === last.rowId && (
-                      <span className="decide-armed" id="dispute-armed-last">
+                      <span className="decide-armed" id="dispute-armed-last" ref={intoView}>
                         {M.undoDisagreementArmed}
                       </span>
                     )}
-                    <Button size="sm" onClick={clear}>
-                      {M.dismiss}
-                    </Button>
+                    {last.rowId !== row.id && (
+                      <Button size="sm" onClick={clear}>
+                        {M.dismiss}
+                      </Button>
+                    )}
                   </span>
                 </>
               ) : (

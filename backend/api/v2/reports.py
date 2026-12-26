@@ -35,7 +35,7 @@ class KeptChanging(RuntimeError):
 class ReportStatus(BaseModel):
     id: str
     state: Literal["accepted","running","completed","failed","interrupted"]
-    kind: Literal["model","inspection"]
+    kind: Literal["model","inspection","evaluation"]
     targetId: str
     createdAt: str | None
     # 보고서를 발행한 시각. 발행한 보고서는 그때의 기록이다: 뒤에 바뀐 판정으로 다시 쓰지 않는다.
@@ -96,9 +96,10 @@ def _failure(jid):
     return "보고서를 생성하지 못했습니다."
 
 
-def _write(stage, title, tables):
+def _write(stage, title, tables, book=None):
+    """``book``: the tables of the spreadsheet, where it holds more than the page."""
     report_files.write_html(stage/"report.html",title,tables)
-    report_files.write_xlsx(stage/"report.xlsx",tables)
+    report_files.write_xlsx(stage/"report.xlsx",book or tables)
 
 
 def _inspection_report(request, project, jid, target, stage, publish):
@@ -134,6 +135,11 @@ def generate(request, project, jid, spec):
         with model_manifests.pin(project):
             if spec["kind"] == "inspection":
                 _inspection_report(request,project,jid,spec["targetId"],stage,publish)
+            elif spec["kind"] == "evaluation":   # a stored sheet never changes: nothing to compare before it is issued
+                from . import report_evaluation
+                tables, full = report_evaluation.make(request,project,spec["targetId"],lifecycle.timestamp(),jid)
+                _write(stage,tables.cover.title,tables,full)
+                publish()
             else:
                 tables = report_tables.make_model(request,project,spec["targetId"],lifecycle.timestamp(),jid)
                 report_files.write_evaluation_csv(stage / "report.csv", tables)
@@ -158,7 +164,7 @@ def submit(request, project, kind, target):
             inspection.receipt(project,target)
             if ledger().get(target).state in ACTIVE:
                 raise ApiV2Error(409,"inspection_active","검사가 끝난 뒤 보고서를 생성하십시오.")
-        else:
+        elif kind == "model":
             entry = routes.require_model_kind(project, target)
             if not entry.get("deletedAt"):
                 routes._model(request,project,target)

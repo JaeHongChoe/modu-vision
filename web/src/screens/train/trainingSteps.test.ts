@@ -76,4 +76,23 @@ describe('학습 작업의 확인된 상태와 장수', () => {
       detail: '검증을 마쳤습니다.',
     });
   });
+  it('후보가 실패해도 단계 목록은 뒤로 가지 않는다', () => {
+    const now = (j: TrainingJob, at: typeof second) =>
+      stepItems(j, false, at).findIndex((step) => step.state === 'now');
+    const checking = { ...job, stage: 3 };
+    const failed = { ...job, stage: 1, status: 'failed' as const };
+    // 마지막 후보: 검증 칸에 머문다. 끝난 학습 칸에 "완료"나 "준비 중"을 쓰지 않는다.
+    expect([now(checking, second), now(failed, second)]).toEqual([3, 3]);
+    const last = stepItems(failed, false, second);
+    expect(last[3]?.detail).toBe('검증 결과를 확인하고 있습니다.');
+    expect(last[2]).toMatchObject({ state: 'done' });
+    expect(last[2]?.detail).toBeUndefined();
+    // 앞 후보: 다음 후보가 시작할 때까지 모델 학습 칸에 머문다.
+    const first = { candidate: 1, total: 2 };
+    expect([now(checking, first), now(failed, first)]).toEqual([2, 2]);
+    expect(stepItems(failed, false, first)[2]).toMatchObject({
+      detail: '후보 1 / 2',
+      progress: 0.5,
+    });
+  });
 });

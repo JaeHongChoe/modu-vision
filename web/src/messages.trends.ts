@@ -1,4 +1,5 @@
 import { num } from './domain/num';
+import { designatedModel, type OperatingModel } from './messages.designated';
 /**
  * 운영 추이(일별 수율·재검률, 불량 종류, 자동 합격 보류 기간의 모델 판단 대조)와 결정 기록 검색의 문구.
  * 용어는 messages.ts의 용어집을 따른다: 재검(사람에게 보낸 사진), 놓친 불량, 불량 종류, 운영 모델.
@@ -24,7 +25,7 @@ export const trends = {
     agreed: (k: number) => `집계된 기록 중 사람이 합격으로 확정한 사진 ${n(k)}장`,
     hold: '읽지 못한 기록이 있어 전체 대조 결과를 확인할 수 없습니다.',
   },
-  lead: '운영 검사만 집계합니다. 비운영 검사와 양품 이름표 없이 종류만 분류한 검사는 세지 않습니다. 판정 번호가 다르면 같은 사진도 따로 셉니다. 확정분 수율은 합격과 불합격으로 확정한 사진 중 합격 비율입니다. 재검률은 전체 검사 중 처음에 재검으로 보낸 비율로, 이후 확정한 사진도 포함합니다.',
+  lead: '운영 검사만 집계합니다. 비운영 검사와 양품 이름표 없이 종류만 분류한 검사는 세지 않습니다. 삭제한 검사의 결정 기록도 포함합니다. 판정 번호가 다르면 같은 사진도 따로 셉니다. 확정분 수율은 합격과 불합격으로 확정한 사진 중 합격 비율입니다. 재검률은 전체 검사 중 처음에 재검으로 보낸 비율로, 이후 확정한 사진도 포함합니다.',
   confirmed: (passed: number, failed: number) =>
     passed + failed
       ? `확정 ${n(passed + failed)}장 중 합격 ${n(passed)}장`
@@ -156,8 +157,8 @@ export const trends = {
       '이 대조는 판정 기록입니다. 자동 합격 기준을 바꾸지 않으며, 기준을 완화하는 근거가 되지 않습니다. 현재 적용 중인 기준과 예외 기록은 운영 현황에서 확인하십시오.',
     policyLink: '자동 합격 기준 보기',
     noOperating: '운영 모델을 지정하면 그 모델의 판단을 대조합니다.',
-    none: (period: string) =>
-      `최근 ${period} 동안 자동 합격을 보류한 상태에서 운영 모델이 합격으로 판단한 사진이 없습니다.`,
+    none: (period: string, model?: OperatingModel | null) =>
+      `최근 ${period} 동안 자동 합격을 보류한 상태에서 ${designatedModel.name(model)}이 합격으로 판단한 사진이 없습니다.${designatedModel.scope(model)}`,
     headline: {
       missed: (k: number) => `모델 판단대로였다면 놓쳤을 불량 ${n(k)}장`,
       agreed: (k: number) => `사람이 확정한 ${n(k)}장 중 불합격 0장`,

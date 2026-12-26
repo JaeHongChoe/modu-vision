@@ -203,7 +203,7 @@ class DecidedPhoto(BaseModel):
 
 class DecisionConflict(BaseModel):
     photoId: str
-    code: Literal["revision_conflict", "photo_missing", "draft_missing"]
+    code: Literal["revision_conflict", "photo_missing", "draft_missing", "label_request_open"]
     message: str
 
 
@@ -934,6 +934,7 @@ def paint(photo, drafts, labels):
 
 @router.post("/label-drafts/decide", openapi_extra=policy("direct"))
 def decide_label_drafts(project_id: str, request: Request, body: DraftDecision) -> DraftDecisionResult:
+    from . import label_requests
     project = project_for(request)
     if any(item.accept for item in body.items):
         routes._refuse_while_busy(request, project, "라벨을 수정", photo_edit=True)
@@ -967,6 +968,11 @@ def decide_label_drafts(project_id: str, request: Request, body: DraftDecision) 
                     continue
                 accepted = [by_id[i] for i in item.accept if i not in item.reject]
                 if accepted:
+                    try:
+                        label_requests.refuse_open(state, [item.photoId], label_requests.identity(request))
+                    except ApiV2Error as refused:
+                        conflicts.append(dict(photoId=item.photoId, code=refused.code, message=refused.message))
+                        continue
                     if project["task"] == "detection":
                         boxes = [
                             detection.Box(id=d["id"], cls=d["cls"], x=d["x"], y=d["y"], w=d["w"], h=d["h"])

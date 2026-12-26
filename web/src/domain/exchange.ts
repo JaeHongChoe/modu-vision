@@ -7,6 +7,7 @@ import type {
 } from '../api/exchange';
 import type { TaskKind } from '../api/types';
 import { labelIo as O } from '../messages.labelio';
+import { searchText } from './searchText';
 import { IMAGE_EXTENSIONS, MAX_FILE_BYTES, relativePathOf } from './uploadPlan';
 
 /** 이름표 가져오기를 지원하는 프로젝트 종류 (이상 영역은 서버가 거절한다) */
@@ -168,7 +169,7 @@ export function mergedGroups(rows: MappingRows): Record<string, string[]> {
   const groups: Record<string, string[]> = Object.create(null);
   for (const [source, row] of Object.entries(rows)) {
     if (row.skip || (row.unknown && !row.target.trim())) continue;
-    const target = (row.target.trim() || source).toLocaleLowerCase();
+    const target = searchText(row.target.trim() || source);
     (groups[target] ??= []).push(source);
   }
   return Object.fromEntries(Object.entries(groups).filter(([, v]) => v.length > 1));

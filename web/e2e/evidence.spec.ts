@@ -189,7 +189,7 @@ test('보류 중에는 폴더 검사도 합격 후보를 재검으로 보내고,
     .getByRole('button', { name: /확인 시작/ })
     .first()
     .click();
-  await expect(page.locator('.review .order-note')).toContainText('재검 대기 순서');
+  await expect(page.locator('.review .order-note')).toContainText('확인 대기 순서');
   await expect(page.locator('.review .order-note')).toContainText('표본과 점수 없는 사진부터');
   await expect(page.locator('.review .order-note')).toContainText('불량 가능성이 높은 순서');
   await expect(page.locator('.review .order-note')).not.toContainText('보류하는 동안');

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, model_binding, store
+from . import inspection_region, missed_evidence, model_binding, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, project_model_kind
@@ -34,7 +34,8 @@ HISTORY = "designationHistory"
 WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델의 모델 목록에서 운영 모델을 지정한 뒤 다시 시작하십시오."
 Origin = Literal["designation", "rollback", "migration", "reader"]
 Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
-                  "model_files_changed"]
+                  "model_files_changed", "results_unreadable"]
+UNREAD_RESULTS = stored_results.UNREAD
 
 
 class ValidationFacts(BaseModel):
@@ -171,6 +172,9 @@ class DesignationPreview(BaseModel):
     candidateTest: ValidationFacts | None = None
     currentTest: ValidationFacts | None = None
     candidateHeldOut: HeldOutReplay | None = None
+    candidateUnread: bool = False
+    currentUnread: bool = False
+    """A stored result of the model has a part that cannot be read: its figures are not known."""
     warning: Warning | None
     reasonRequired: bool
     fieldComparisonRequired: bool
@@ -280,7 +284,7 @@ def _upgrade_normal_label(project, meta, counts):
                 project, model, dict(meta, explicit_roles=False), labels=names)
         except (OSError, ValueError, TypeError, AttributeError, HTTPException):
             previous = set()
-        if len(previous) != 1 or next(iter(previous)).casefold() != label.casefold():
+        if len(previous) != 1 or not store.same_label(next(iter(previous)), label):
             label = None
     meta.update(explicit_roles=True, normal_label=label, normal_aliases=[])
     if label:
@@ -307,21 +311,20 @@ def _labels_of_today(meta, db):
     return dict.fromkeys([*meta.get("labels", []), *on_photos])
 
 
-def _end_taken_names(project, meta, db):
+def _end_taken_names(project, meta, counts):
     """An earlier version let a photo bring a label with an earlier name of the good label, and it counted as good."""
-    if project["task"] != "classification" or not meta.get("normal_aliases"):
+    if project["task"] != "classification" or not meta.get("normal_label") or not meta.get("normal_aliases"):
         return False
-    before = meta["normal_aliases"]
-    labels = _labels_of_today(meta, db)
-    good = store.normal_label(dict(meta, photos={}, labels=list(labels)))
-    for label in labels:
-        if label != good:
-            store.label_taken(meta, label)
-    ended = [name for name in before if name not in meta["normal_aliases"]]
+    from . import label_names
+    state = store.without_photos(meta, counts)
+    kept = label_names.good_aliases(state)
+    ended = [name for name in meta["normal_aliases"] if name not in kept]
+    for name in ended:
+        store.label_taken(meta, name)
     if ended:
         meta.setdefault("passCriterionHistory", []).append(dict(
             at=datetime.now(timezone.utc).isoformat(), actor="server", modelId=meta.get("activeModelId"),
-            origin="upgrade", normalLabel=good,
+            origin="upgrade", normalLabel=store.normal_label(state),
             reason=f"양품 이름표의 이전 이름(‘{'’, ‘'.join(ended)}’)을 다른 이름표가 사용하고 있어 더 이상 양품으로 판정하지 않습니다."))
     return bool(ended)
 
@@ -365,7 +368,7 @@ def migrate(project) -> bool:
                 meta["activeModelId"] = effective
         if _upgrade_normal_label(project, meta, counts):
             changed = True
-        if _end_taken_names(project, meta, db):
+        if _end_taken_names(project, meta, counts):
             changed = True
         if _end_missing_role(project, meta, db):
             changed = True
@@ -436,14 +439,13 @@ def _jobs(project):
 # ---------------------------------------------------------------- validation facts
 
 def _counts(defects, missed, overcalls, total=None, split=None, locations=None):
-    if type(defects) is not int or defects <= 0 or type(missed) is not int or not 0 <= missed <= defects:
+    facts = stored_values.evaluation(dict(split=split, total=total, defects=defects, missed=missed,
+                                          overcalls=overcalls, missedLocations=locations))
+    if facts.bad or not facts["defects"]:
         return None
-    if total is not None and (type(total) is not int or total < defects):
-        return None
-    facts = dict(split=split, total=total, defects=defects, missed=missed,
-                 overcalls=None if overcalls is None or total == defects else int(overcalls))
-    facts["missedLocations"] = locations if type(locations) is int and 0 <= locations <= defects else None
-    return facts
+    if total == defects:
+        facts["overcalls"] = None
+    return dict(facts)
 
 
 def would_pass(defective_rows):
@@ -465,7 +467,7 @@ def summarize(project, state, result) -> dict | None:
     confusion = result.get("confusion")
     if isinstance(confusion, dict) and confusion.get("labels") and confusion.get("cells"):
         labels, cells = confusion["labels"], confusion["cells"]
-        if (not isinstance(labels, list) or not all(isinstance(label, str) for label in labels)
+        if (not isinstance(labels, list) or not isinstance(cells, list) or not all(isinstance(label, str) for label in labels)
                 or len(set(labels)) != len(labels) or len(cells) != len(labels)
                 or any(not isinstance(row, list) or len(row) != len(labels)
                        or any(type(n) is not int or n < 0 for n in row) for row in cells)):
@@ -488,9 +490,10 @@ def summarize(project, state, result) -> dict | None:
         counts = (result.get("validationPolicy") or {}).get("counts") or {}
         # Photo verdict: defective photos whose highest box stays below the review band at the saved cutoff.
         # Without that record (older results) the location count stands in, which never counts fewer misses.
-        passes = (result.get("passEvidence") or {}).get("falsePasses")
-        if type(passes) is not int or not 0 <= passes <= defects:
-            passes = defects - hit
+        evidence = result.get("passEvidence", {})
+        if not isinstance(evidence, dict):
+            return None
+        passes = evidence.get("falsePasses", defects - hit)
         return _counts(defects, passes, counts.get("rejected"), result.get("totalPhotos", counts.get("total")),
                        split or "val", defects - hit)
     if project["task"] == "anomaly" and isinstance(result.get("photos"), list):
@@ -507,7 +510,7 @@ def summarize(project, state, result) -> dict | None:
                        sum(r.get("label") != "defect" and r.get("verdictAtThreshold") == "NG" for r in rows),
                        len(rows), chosen)
     recall = (result.get("validationRecall") or {}).get("photo")
-    if isinstance(recall, dict) and isinstance(recall.get("total"), int) and isinstance(recall.get("hit"), int):
+    if isinstance(recall, dict) and type(recall.get("total")) is int and type(recall.get("hit")) is int:
         photos = result.get("photos")
         rows = [row for row in photos if row.get("split") == "val"] if isinstance(photos, list) else None
         located = recall["total"] - recall["hit"]
@@ -758,15 +761,18 @@ def _preview(request, project, model_id):
             facts = None
         folder = trusted_job_dir(mid, project_models_dir=project["models_dir"])
         # Opening the first preview may have recorded the candidate's held-out results.
-        entry = store.job_entry(project, mid) if folder else state["jobs"].get(mid, {})
+        entry = stored_results.row(project, mid, None if folder else state["jobs"].get(mid, {}))
+        if entry.damaged:
+            photos.clear()
+            return None, None, None, None, True
         test = recorded_test_facts(project, folder, entry, state) if folder else None
         problem = held_out_problem(project, folder, entry, state) if folder else None
-        return facts, test, classification_training(project, state, mid, entry), problem
+        return facts, test, classification_training(project, state, mid, entry), problem, False
 
     candidate_photos, current_photos = [], []
-    candidate, candidate_test, training, held_out = facts_for(model_id, candidate_photos)
-    current_facts, current_test, current_training, _ = (
-        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None))
+    candidate, candidate_test, training, held_out, unread = facts_for(model_id, candidate_photos)
+    current_facts, current_test, current_training, _, current_unread = (
+        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None, False))
     entry = state["jobs"].get(model_id, {})
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
@@ -803,6 +809,8 @@ def _preview(request, project, model_id):
     if files_changed(state, model_id):
         stopped["evaluationBeforeChange"] = bool(candidate) and figures_before_the_change(
             request, project, state, model_id)
+    if unread:
+        warning = "results_unreadable"
     mode = classification_mode(project, model_id, state)
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
@@ -822,6 +830,7 @@ def _preview(request, project, model_id):
         candidate=candidate, candidateField=candidate_field, candidateTraining=training, currentTraining=current_training,
         candidatePhotos=candidate_photos or None, currentPhotos=current_photos or None,
         current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
+        candidateUnread=unread, currentUnread=current_unread,
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
         pretrainedRequired=needs_pretrained_file(project, model_id), **stopped)
 
@@ -868,6 +877,7 @@ def designate(request, project, model_id, body: Designation | None):
     reason = (body.reason or "").strip() or None
     if preview["reasonRequired"] and not reason:
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
+                   "results_unreadable": UNREAD_RESULTS + " 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
                    "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. "
@@ -1026,7 +1036,7 @@ def _segmentation_evaluation(saved, split_counts):
         return None
     recall = validation_recall("segmentation", saved, segmentation_counts(rows))
     recorded = saved.get("validationRecall") or {}
-    if recorded and any(recorded["photo"][key] != recall["photo"][key] for key in ("hit", "total")):
+    if recorded and any((recorded.get("photo") or {}).get(key) != recall["photo"][key] for key in ("hit", "total")):
         return None
     evidence = saved.get("passEvidence") or {}
     if not isinstance(evidence, dict):
@@ -1043,15 +1053,18 @@ def stored_pass_facts(project, state, model_id):
     if model_id is None or project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return None
     from backend.engine.checkpoint_paths import trusted_job_dir
+    from .missed_evidence import keep_misses
     from .training_options import _saved_results
 
     try:
         folder = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
-        entry = store.job_entry(project, model_id)
+        entry = stored_results.row(project, model_id)
         # Re-evaluations use updated labels. Their metric "total" includes good
         # photos and their miss count follows the gated verdict. Neither establishes
         # a raw zero-miss comparison on the required number of defective photos.
         if entry.get("evaluations") or ("frozenResults" in entry and not entry["frozenResults"]):
+            return None
+        if entry.damaged:
             return None
         saved = _saved_results(project, folder, entry) if folder else None
         if not saved or entry.get("deletedAt"):
@@ -1059,7 +1072,7 @@ def stored_pass_facts(project, state, model_id):
         # Read both cohorts from the same current evaluation. Designation history
         # describes what the operator saw then, even after that evidence is removed.
         if "photos" not in state:
-            state = dict(state, photos={})
+            state = store.without_photos(state, store.metadata(project)[1])
         if project["task"] == "segmentation" and saved.get("family") != "patch" and saved.get("photos"):
             saved = _segmentation_evaluation(saved, entry.get("splitCounts") or saved.get("splitCounts"))
             if not saved:
@@ -1078,7 +1091,7 @@ def stored_pass_facts(project, state, model_id):
                 if (not facts or not measured or measured["misclassifiedDefects"] != facts["missed"]
                         or measured["defects"] != facts["defects"] or measured["total"] != facts["total"]):
                     return None
-                return measured
+                return keep_misses(project, state, model_id, entry, measured, assessment)
         test = test_facts(project, state, saved)
         if project["task"] in ("anomaly", "segmentation"):
             # A known but unmeasured test defect cannot be cleared by a different cohort.
@@ -1090,8 +1103,9 @@ def stored_pass_facts(project, state, model_id):
         # Keep a missed defect visible. Otherwise use the larger recorded
         # comparison without counting photos from both splits together.
         comparable = [item for item in (facts, test) if item]
-        return max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None)
-    except (ApiV2Error, OSError, TypeError, ValueError, KeyError):
+        return keep_misses(project, state, model_id, entry,
+                           max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None))
+    except (ApiV2Error, OSError, TypeError, ValueError, KeyError, AttributeError, IndexError, ArithmeticError):
         return None
 
 
@@ -1103,10 +1117,19 @@ def projected_criterion(project, state, model_id):
     return operating_criterion(project, projected, model_id)
 
 
+def _unread(project, model_id):
+    try:
+        return missed_evidence.unreadable(project, model_id, store.job_entry(project, model_id))
+    except ApiV2Error:
+        return []  # The model is gone.
+
+
 def operating_criterion(project, state, model_id):
     from .routes import _approval_revision
 
     criterion = pass_criterion(state, model_id, stored_pass_facts(project, state, model_id))
+    if model_id and criterion["rule"] == "held" and not criterion["reason"] and _unread(project, model_id):
+        criterion["reason"] = UNREAD_RESULTS
     criterion.update(inspection_region.pass_context(project, model_id, state))
     from . import exception_policy
     criterion.update(exception_policy.describe(project, state, model_id, criterion))
@@ -1150,7 +1173,8 @@ def pass_criterion(state, model_id, facts):
                   ruleRevision=state.get("passRuleRevision", 0), exceptionEnabled=False, exceptionReason=None)
     if not model_id or state.get("activeModelId") != model_id or state.get("normalLabelRequired"):
         return result
-    if facts and facts.get("missed") == 0 and not has_misses(facts) and facts.get("defects", 0) >= minimum:
+    facts = stored_values.evaluation(facts) if facts is not None else None
+    if facts and not stored_values.marks(facts) and not has_misses(facts) and facts["defects"] >= minimum:
         result.update(rule="stored_evaluation", reason=None)
     if result["rule"] != "held":
         from . import drift_watch

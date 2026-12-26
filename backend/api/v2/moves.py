@@ -144,8 +144,6 @@ def _remove_empty(project, folder):
 
 
 def apply(project, state, selected, label, *, keep_old_labels=True):
-    if keep_old_labels:   # a rename has asked, and has written down the earlier names since
-        store.label_by_photo(state, label)
     root = store.v2_dir(project)
     folder = (
         store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)

@@ -73,6 +73,7 @@ function Shell() {
   const { data: project, isError: projectUnavailable } = useProject(projectId);
   const current = stepFromPath(pathname);
   const [trainingLink, shareTrainingLink] = useState<TrainingLink>(null);
+  const [dataReady, setDataReady] = useState(true);
   const currentTrainingLink = current === 'data' ? trainingLink : null;
   const running = project?.status === 'training';
   // 프로젝트 설정·관리·사용자·도우미 설정은 네 단계 밖의 화면이다. 여정 막대를 그리지 않는다.
@@ -203,6 +204,7 @@ function Shell() {
               insideOperation={current === 'operate' && pathname !== `/p/${projectId}/operate`}
               reached={reached}
               trainingRunning={running}
+              dataReady={dataReady}
               hasProject={projectId !== undefined}
               noOperate={noOperate}
               noTrain={noTrain}
@@ -271,7 +273,7 @@ function Shell() {
                 path="/p/:projectId/train"
                 element={
                   <ProjectRoute>
-                    <TrainScreen />
+                    <TrainScreen onDataReady={setDataReady} />
                   </ProjectRoute>
                 }
               />

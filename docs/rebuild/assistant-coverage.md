@@ -66,6 +66,12 @@
 | `GET /api/v2/projects/{project_id}/enhancement/recipe` | `get_enhancement_recipe` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/enhancement/recipe` | `set_enhancement_recipe` | write | 필수 | 구성원 | manage | — |
 | `POST /api/v2/projects/{project_id}/enhancement/training` | `paired_training` | compute | 필수 | 구성원 | operate | — |
+| `PUT /api/v2/projects/{project_id}/evaluation-sheet-capacity` | 직접 사용 | write | — | 구성원 | manage | 교대당 재검 한도는 담당자가 화면에서 직접 정합니다. |
+| `GET /api/v2/projects/{project_id}/evaluation-sheet-preview` | 직접 사용 | read | — | 구성원 | read | 품목 평가표는 담당자가 화면에서 분모와 보류 사유를 직접 확인합니다. |
+| `GET /api/v2/projects/{project_id}/evaluation-sheets` | 직접 사용 | read | — | 구성원 | read | 품목 평가표는 담당자가 화면에서 분모와 보류 사유를 직접 확인합니다. |
+| `POST /api/v2/projects/{project_id}/evaluation-sheets` | 직접 사용 | write | — | 구성원 | manage | 품목 평가표는 담당자가 화면에서 분모와 보류 사유를 직접 확인합니다. |
+| `GET /api/v2/projects/{project_id}/evaluation-sheets/{sheet_id}` | 직접 사용 | read | — | 구성원 | read | 품목 평가표는 담당자가 화면에서 분모와 보류 사유를 직접 확인합니다. |
+| `POST /api/v2/projects/{project_id}/evaluation-sheets/{sheet_id}/reports` | 직접 사용 | compute | — | 구성원 | read | 품목 평가표는 담당자가 화면에서 분모와 보류 사유를 직접 확인합니다. |
 | `GET /api/v2/projects/{project_id}/field` | `field_summary` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/field/candidates` | `send_candidate` | transfer | 필수 | 구성원 | review | — |
 | `POST /api/v2/projects/{project_id}/field/compare/{model_id}` | `compare_field` | compute | 필수 | 구성원 | operate | — |
@@ -126,6 +132,7 @@
 | `GET /api/v2/projects/{project_id}/label-imports/folders` | `label_import_folders` | read | — | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/label-quality` | `label_quality` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/label-quality/settings` | 직접 사용 | write | — | 구성원 | manage | 라벨 일치 기준은 담당자가 화면에서 직접 바꿉니다. |
+| `GET /api/v2/projects/{project_id}/label-quality/waiting` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인을 켜기 전에 설정 화면이 기다릴 이름표의 수를 보여 줍니다. |
 | `GET /api/v2/projects/{project_id}/label-requests` | `list_label_requests` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/label-requests` | `ask_label_confirmation` | state | 필수 | 구성원 | review | — |
 | `GET /api/v2/projects/{project_id}/label-requests/photo/{photo_id}` | 직접 사용 | read | — | 구성원 | read | 한 장의 현재 이름표와 고를 수 있는 제안은 확인 요청 창이 직접 읽습니다. |
@@ -249,6 +256,7 @@
 | `GET /api/v2/projects/{project_id}/reject-safety` | `reject_safety` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/report-jobs/{job_id}` | `report_status` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/report-jobs/{job_id}/{format}` | `download_report` | read | — | 구성원 | read | — |
+| `PUT /api/v2/projects/{project_id}/restored-state` | 직접 사용 | write | — | 구성원 | manage | 백업에서 복원한 상태는 담당자가 복원 시각을 보고 화면에서 직접 확인합니다. |
 | `GET /api/v2/projects/{project_id}/retention` | `retention_settings` | read | — | 관리자 | manage | — |
 | `PUT /api/v2/projects/{project_id}/retention` | `set_retention` | destructive | 필수 | 관리자 | admin | — |
 | `GET /api/v2/projects/{project_id}/review` | `review_queue` | read | — | 구성원 | read | — |
@@ -260,6 +268,10 @@
 | `POST /api/v2/projects/{project_id}/review/flag` | `flag_expert` | state | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | read | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
 | `POST /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | write | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
+| `POST /api/v2/projects/{project_id}/review/label-check/agree` | 직접 사용 | write | — | 구성원 | review | 내가 찾은 불량을 이름표에 더할지는 맡은 사람이 사진을 보며 화면에서 직접 고릅니다. |
+| `GET /api/v2/projects/{project_id}/review/questions` | 직접 사용 | read | — | 구성원 | label | 사진에 남긴 질문은 확정하는 사람이 사진 화면에서 직접 읽습니다. |
+| `GET /api/v2/projects/{project_id}/review/questions/answers` | 직접 사용 | read | — | 구성원 | read | 받은 답은 물은 사람이 화면에서 직접 읽습니다. |
+| `POST /api/v2/projects/{project_id}/review/questions/read` | 직접 사용 | write | — | 구성원 | read | 받은 답을 읽었다는 표시는 물은 사람이 화면에서 직접 남깁니다. |
 | `GET /api/v2/projects/{project_id}/review/settings` | `get_review_settings` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/review/settings` | `review_settings` | state | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/review/settings/raise` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다. |
@@ -283,10 +295,19 @@
 | `POST /api/v2/projects/{project_id}/training/search` | `search_models` | compute | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/trainings` | `training_history` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/trainings/{run_id}/curves` | `training_curves` | read | — | 구성원 | read | — |
+| `PUT /api/v2/projects/{project_id}/unnumbered-parts` | 직접 사용 | write | — | 구성원 | manage | 번호 없이 찍은 사진이 부품 하나에 한 장인지는 담당자가 화면에서 직접 확인합니다. |
 | `POST /api/v2/sample-project` | 직접 사용 | direct | — | 구성원 | operate | 개인 연습용 샘플 프로젝트는 시작 화면에서 사용자가 직접 만듭니다. |
 | `GET /api/v2/server/admin-summary` | 직접 사용 | direct | — | 관리자 | admin | 관리 요약은 관리 화면 첫 화면에서 확인합니다. |
 | `GET /api/v2/server/backups` | 직접 사용 | direct | — | 관리자 | admin | 백업 기록은 관리 화면의 저장 공간에서 확인합니다. |
+| `GET /api/v2/server/backups/controls` | 직접 사용 | direct | — | 관리자 | admin | 백업 시작 조건과 보관 개수는 관리 화면의 저장 공간에서 확인합니다. |
+| `DELETE /api/v2/server/backups/drill` | 직접 사용 | direct | — | 관리자 | admin | 복원 점검은 관리자가 화면에서 직접 취소합니다. |
+| `POST /api/v2/server/backups/drill` | 직접 사용 | direct | — | 관리자 | admin | 복원 점검은 디스크 공간을 씁니다. 관리자가 비밀번호를 다시 입력하고 직접 시작합니다. |
+| `PUT /api/v2/server/backups/keep` | 직접 사용 | direct | — | 관리자 | admin | 보관 개수를 줄이면 이전 백업이 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다. |
+| `POST /api/v2/server/backups/start` | 직접 사용 | direct | — | 관리자 | admin | 백업은 서비스를 멈춥니다. 관리자가 비밀번호를 다시 입력하고 직접 시작합니다. |
 | `GET /api/v2/server/certificate` | 직접 사용 | direct | — | 관리자 | admin | 서버 인증서의 만료일은 관리 화면 첫 화면에서 확인합니다. |
+| `GET /api/v2/server/copy-reports` | 직접 사용 | direct | — | 관리자 | admin | 검사 사본의 정리 결과는 관리 화면의 저장 공간에서 확인합니다. |
+| `GET /api/v2/server/copy-retention` | 직접 사용 | direct | — | 관리자 | admin | 출력 사본의 보관 기한은 관리 화면의 저장 공간에서 확인합니다. |
+| `PUT /api/v2/server/copy-retention` | 직접 사용 | direct | — | 관리자 | admin | 보관 기한이 지난 사본은 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다. |
 | `GET /api/v2/server/disk-usage` | `server_disk_usage` | read | — | 관리자 | admin | — |
 | `GET /api/v2/server/gpus` | `server_gpus` | read | — | 구성원 | read | — |
 | `GET /api/v2/server/gpus/settings` | `get_gpu_settings` | read | — | 구성원 | read | — |
@@ -309,6 +330,8 @@
 | `POST /api/v2/server/pretrained/{recipe}/approval` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일의 승인 근거는 관리자가 직접 기록합니다. |
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
+| `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
+| `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 305개 중 도구 182개.
+전체 328개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

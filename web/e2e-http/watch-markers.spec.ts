@@ -303,7 +303,15 @@ test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 �
     const failed = page
       .getByRole('alert')
       .filter({ hasText: '사진을 접수하지 못해 판정 결과가 없습니다.' });
-    await start();
+    await page.getByRole('radio', { name: '서버 폴더' }).check();
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('접수 점검');
+    await expect(page.locator('.start-bar')).toContainText('검사할 사진이 없습니다.');
+    await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeDisabled();
+    // 접수 뒤 폴더가 비는 경우의 서버 응답도 계속 확인한다.
+    const empty = await api<{ id: string }>(`/projects/${id}/models/${model}/inspections/folder`, {
+      folder: '접수 점검',
+    });
+    await page.goto(`/p/${id}/operate/inspect/${empty.id}`);
     await expect(failed).toContainText('검사할 사진이 없습니다.');
     await expect(page.locator('.run-counts')).toHaveCount(0);
     await page.getByRole('button', { name: '새 검사 준비' }).click();

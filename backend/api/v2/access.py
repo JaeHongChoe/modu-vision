@@ -1,5 +1,4 @@
 """Project access policy shared by the core router and the team listener."""
-import json
 import sys
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -10,7 +9,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import review_claims, store
+from . import review_claims, store, stored_values
 from .errors import ApiV2Error
 from .paging import Limit, Offset
 
@@ -114,7 +113,7 @@ def enforce(request: Request):
             # What the first person SAID (name, opinion, time, history) is kept from whoever can still decide second on
             # the record. The current verdict and every count are the same for every reader.
             request.state.blind_reader = blind
-            if route_name in {"create_inspection_report", "create_model_report", "download_report"}:
+            if route_name in {"create_inspection_report", "create_model_report", "create_evaluation_sheet_report", "download_report"}:
                 # No report with rows left out is issued: a manager who holds a second check decides or releases it first.
                 from .decision_records import require_unmasked_document
                 require_unmasked_document(project, state, blind)
@@ -263,7 +262,7 @@ def require_own_answer_first(project, state, params, reader):
     while they are still to give their own opinion on it."""
     from . import inspection
     with inspection.connection(inspection.receipt(project, params["jid"])) as db:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         if spec.get("mode") != "sorting" and review_claims.hidden_checks(
                 db, state, params["jid"], reader, [int(params["pid"])]):
             raise ApiV2Error(409, "blind_second_check", AWAITS_ANSWER)
@@ -642,6 +641,11 @@ ROUTES = {
     "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
     "server_backups": "admin", "admin_summary": "admin",
     "server_certificate": "admin",
+    "copy_reports": "admin",
+    "backup_controls": "admin", "start_backup": "admin", "set_backup_keep": "admin",
+    "start_backup_drill": "admin", "cancel_backup_drill": "admin",
+    "copy_retention": "admin", "set_copy_retention": "admin",
+    "server_upgrade_readiness": "admin", "check_upgrade_readiness": "admin",
     "server_original_transfers": "admin",
     "member_allowances": "read",
     "server_queue": "admin",

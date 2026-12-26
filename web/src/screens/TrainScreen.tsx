@@ -1,13 +1,15 @@
+import { sbStart } from '../messages.sbStart';
 import { accounts, server } from '../messages';
 import { MaskRecoveryNotice } from './data/MaskRecoveryNotice';
 import { usePersonName } from './TeamSession';
 import { weak as W } from '../messages.weak';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AllowanceLine } from '../components/AllowanceLine';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ApiError,
+  keys,
   useCancelTraining,
   useCancelSearch,
   useCanAdminister,
@@ -21,6 +23,7 @@ import {
   useStartTraining,
   useStartSearch,
   useTrainingJob,
+  useAutomaticEstimate,
   useTrainingPlan,
   type Speed,
   type TrainingRun,
@@ -36,9 +39,16 @@ import { Card } from '../components/Card';
 import { useToast } from '../components/Toast';
 import { WarningBox } from '../components/Warning';
 import { PendingLabelChecks } from './train/PendingLabelChecks';
-import { DesignationBlockerNote, DuplicateConflictNote, LargePhotoNote } from './train/StartChecks';
+import {
+  DesignationBlockerNote,
+  DuplicateConflictNote,
+  LargePhotoNote,
+  StartConfirmation,
+  ScratchNote,
+} from './train/StartChecks';
+import { rounds as RO } from '../messages.rounds';
 import { trainingEstimateSeconds } from '../domain/training';
-import { classificationWarnings } from '../domain/checks';
+import { classificationWarnings, fewestPhotos } from '../domain/checks';
 import { formatClock } from '../domain/format';
 import {
   candidateTime,
@@ -54,13 +64,14 @@ import { gpu as G } from '../messages.line';
 import { ReadingTrain } from './reading/ReadingTrain';
 import { EnhancementTrain } from './enhancement/EnhancementTrain';
 import { operatePath } from './operation/paths';
-import { operation } from '../messages.operation';
+import { operation, overview } from '../messages.operation';
+import { NormalLabelLink } from './operation/PassSettings';
 import { SearchProgress } from './train/SearchPanel';
 import { newIdempotencyKey } from '../domain/idempotency';
 import { ImproveEntry } from './train/ImproveEntry';
 import { record as R } from '../messages.record';
 import { home as H } from '../messages.home';
-import { reviewedPhotosByClass } from '../domain/dataset';
+import { labelSize, reviewedPhotosByClass } from '../domain/dataset';
 import { trainingState as S } from '../messages.trainingState';
 import { sfTrain as SF } from '../messages.sfTrain';
 import { trainingsAhead } from '../api/trainingWait';
@@ -82,17 +93,45 @@ import { TrainingCurvesSection, TrainingCurvesView } from './train/TrainingCurve
 
 import { dot, stepItems } from './train/trainingSteps';
 
+type TrainProps = { onDataReady: (ready: boolean) => void };
+
 /** 3. 만들기 */
-export function TrainScreen() {
+export function TrainScreen(props: TrainProps) {
   const { projectId = '' } = useParams();
   const project = useProject(projectId);
   if (project.data?.task === 'reading') return <ReadingTrain project={project.data} />;
   if (project.data?.task === 'enhancement')
     return <EnhancementTrain project={project.data} embedded />;
-  return <GenericTrainScreen />;
+  return <GenericTrainScreen {...props} />;
 }
 
-function GenericTrainScreen() {
+/** 학습 중에는 기록을 감추되, 펼친 행과 누르던 단추는 같은 프로젝트 안에서 유지한다. */
+function TrainingPage({
+  projectId,
+  children,
+  showHistory = false,
+  afterHistory,
+  fallback,
+}: {
+  projectId: string;
+  children?: ReactNode;
+  showHistory?: boolean;
+  afterHistory?: ReactNode;
+  fallback?: ReactNode;
+}) {
+  return (
+    <>
+      {fallback}
+      <section className="screen s3" style={fallback ? { display: 'none' } : undefined}>
+        {children}
+        <TrainingHistory key={projectId} projectId={projectId} hidden={!showHistory} />
+        {afterHistory}
+      </section>
+    </>
+  );
+}
+
+function GenericTrainScreen({ onDataReady }: TrainProps) {
   const person = usePersonName();
   const { projectId = '' } = useParams();
   const navigate = useNavigate();
@@ -112,9 +151,8 @@ function GenericTrainScreen() {
 
   const caps = useCapabilities();
   const admin = useCanAdminister();
-  const [speed, setSpeed] = useState<Speed>(
-    caps.speeds.includes('보통') ? '보통' : (caps.speeds[0] ?? '보통'),
-  );
+  const defaultSpeed = caps.speeds.includes('보통') ? '보통' : (caps.speeds[0] ?? '보통');
+  const [speed, setSpeed] = useState<Speed>(defaultSpeed);
   const [imageSize, setImageSize] = useState<string>(M.imageSizeOptions[0]);
   const [device, setDevice] = useState<string>(M.deviceOptions[0]);
   // 고급 학습 화면에서 시작한 학습은 그 작업 번호를 넘겨 받는다.
@@ -131,6 +169,39 @@ function GenericTrainScreen() {
     if (searchJob?.automatic && searchActive) setOwnSearch(searchJob.id);
   }, [searchJob, searchActive]);
   const plan = useTrainingPlan(projectId, speed);
+  const ready =
+    !!plan.data &&
+    plan.data.photoCount > 0 &&
+    !plan.data.blockedReason &&
+    !plan.data.conflictingDuplicates;
+  useLayoutEffect(() => {
+    onDataReady(ready);
+    return () => onDataReady(true);
+  }, [onDataReady, ready]);
+  // 사전 학습 파일 없이 시작하는 분류 학습은 길이가 하나뿐이다. 강도를 고르지 않고, 서버가 후보 하나로 접수한다.
+  const scratch = plan.data?.fromNothing;
+  // 다른 후보만 처음부터 시작하게 되는 서버에서도 후보는 기본 모델 하나다.
+  const onlyDefault = !scratch && Boolean(plan.data?.singleReason);
+  useLayoutEffect(() => {
+    if (!(scratch || onlyDefault) || speed === defaultSpeed) return;
+    // 강도를 바꾼 사이에 후보 구성이 달라졌다면 이전 기본값의 예상 시간도 다시 확인한다.
+    void qc.invalidateQueries({ queryKey: keys.plan(projectId, defaultSpeed) });
+    setSpeed(defaultSpeed);
+    setConfirmed(false);
+    requestKey.current = newIdempotencyKey();
+  }, [scratch, onlyDefault, speed, defaultSpeed, qc, projectId]);
+  const maxRuns = scratch || onlyDefault ? 2 : speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
+  const automatic = useAutomaticEstimate(
+    projectId,
+    maxRuns,
+    !scratch &&
+      !onlyDefault &&
+      maxRuns > 1 &&
+      caps.trainingEstimate &&
+      plan.data !== undefined &&
+      !plan.data.blockedReason &&
+      !plan.data.conflictingDuplicates?.count,
+  );
   const dataset = useDataset(projectId);
   const imbalanceWarning =
     dataset.data?.kind === 'classification' && !dataset.data.anomaly
@@ -205,8 +276,13 @@ function GenericTrainScreen() {
   ]);
 
   if (project.isError && !projectWarning)
-    return <ErrorBlock message={M.loadFailed} onRetry={() => void project.refetch()} />;
-  if (!project.data) return <LoadingBlock />;
+    return (
+      <TrainingPage
+        projectId={projectId}
+        fallback={<ErrorBlock message={M.loadFailed} onRetry={() => void project.refetch()} />}
+      />
+    );
+  if (!project.data) return <TrainingPage projectId={projectId} fallback={<LoadingBlock />} />;
   const task = trainingTask(project.data);
   const info =
     TASKS[
@@ -216,19 +292,23 @@ function GenericTrainScreen() {
     ];
   if (progressError)
     return (
-      <TrainingStatusUnknown
-        task={info.title}
-        message={progressError}
-        onRetry={() => {
-          if (projectWarning) void project.refetch();
-          if (jobId && training.error) void training.refetch();
-          if (searchState.error) void searchState.refetch();
-        }}
+      <TrainingPage
+        projectId={projectId}
+        fallback={
+          <TrainingStatusUnknown
+            task={info.title}
+            message={progressError}
+            onRetry={() => {
+              if (projectWarning) void project.refetch();
+              if (jobId && training.error) void training.refetch();
+              if (searchState.error) void searchState.refetch();
+            }}
+          />
+        }
       />
     );
 
   // 다시 학습 안내와 실제 요청이 같은 후보 수를 사용한다.
-  const maxRuns = speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
   // 운영에 지정할 수 없는 모델이 되는 시작은 확인한 뒤에만 보낸다 (서버도 확인이 없으면 거절한다).
   const blocker = plan.data?.designationBlocker;
   const confirmations = blocker && confirmed ? { confirmations: [blocker.code] } : {};
@@ -293,16 +373,10 @@ function GenericTrainScreen() {
     );
   // 사전 학습 파일이 없으면 그 사실과 관리자가 할 일을 말한다 (품질 확인에서야 실패하지 않도록).
   const initializationWarning = plan.data?.initializationReason ? (
-    <PretrainedMissingNote reason={plan.data.initializationReason}>
-      {blocker && (
-        <DesignationBlockerNote
-          inline
-          blocker={blocker}
-          confirmed={confirmed}
-          onConfirm={setConfirmed}
-        />
-      )}
-    </PretrainedMissingNote>
+    <PretrainedMissingNote
+      reason={plan.data.initializationReason}
+      detection={task === 'location'}
+    />
   ) : (
     plan.data?.initializationWarning && (
       <WarningBox tone="warn" title={W.scratchTitle} body={plan.data.initializationWarning} />
@@ -311,19 +385,34 @@ function GenericTrainScreen() {
   const deviceProblem = plan.data?.deviceProblem && (
     <DeviceProblemNote device={plan.data.deviceProblem} />
   );
-  const cannotStart =
+  const unavailable =
     plan.isError ||
     !plan.data ||
-    Boolean(
-      plan.data.blockedReason || plan.data.deviceProblem || plan.data.conflictingDuplicates,
-    ) ||
-    (Boolean(blocker) && !confirmed);
+    Boolean(plan.data.blockedReason || plan.data.deviceProblem || plan.data.conflictingDuplicates);
+  const cannotStart = unavailable || (Boolean(blocker) && !confirmed);
+  // 시작을 여는 확인란은 시작 단추와 같은 줄 묶음에 둔다. 까닭을 적은 안내는 본문에 남는다.
+  const confirmation = blocker && (
+    <StartConfirmation confirmed={confirmed} onConfirm={setConfirmed} />
+  );
   const dataProblem =
     !plan.isError && plan.data?.blockedReason ? (
       <TrainingBlocked projectId={projectId} reason={plan.data.blockedReason} />
     ) : null;
+  const fewest =
+    dataset.data?.kind === 'classification' && !dataset.data.anomaly
+      ? fewestPhotos(dataset.data, W.fewPhotos.enough)
+      : null;
   const conditions = (
     <>
+      {project.data.normalLabelRequired && (
+        <WarningBox
+          tone="warn"
+          title={overview.normalRequired.title}
+          body={overview.normalRequired.body}
+        >
+          <NormalLabelLink project={project.data} />
+        </WarningBox>
+      )}
       <MaskRecoveryNotice projectId={projectId} dataset={dataset.data} disabled={pending} />
       {deviceProblem}
       {dataProblem}
@@ -338,10 +427,17 @@ function GenericTrainScreen() {
         </div>
       )}
       {smallStudy}
-      {initializationWarning}
-      {blocker && !plan.data?.initializationReason && (
-        <DesignationBlockerNote blocker={blocker} confirmed={confirmed} onConfirm={setConfirmed} />
+      {scratch && <ScratchNote facts={scratch} labels={plan.data!.classCount} />}
+      {/* 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다 */}
+      {plan.data && !scratch && fewest && (
+        <WarningBox
+          tone="warn"
+          title={W.fewPhotos.title}
+          body={W.fewPhotos.body(fewest.name, labelSize(fewest))}
+        />
       )}
+      {initializationWarning}
+      {blocker && !plan.data?.initializationReason && <DesignationBlockerNote blocker={blocker} />}
       {plan.data?.largePhotos && <LargePhotoNote estimate={plan.data.largePhotos} />}
     </>
   );
@@ -381,15 +477,24 @@ function GenericTrainScreen() {
       {settings === 'search' ? M.checkSearch : M.checkAdvanced}
     </Button>
   );
+  const newTraining = scratch || onlyDefault ? RO.scratch.start : M.newTraining(speed);
   const retrainPlan = (
     <p id="retrain-plan" className="small">
-      {M.retrainPlan(speed, maxRuns)}
+      {scratch
+        ? RO.scratch.again(scratch.rounds)
+        : onlyDefault
+          ? M.onlyDefault.again
+          : M.retrainPlan(speed, maxRuns)}
     </p>
   );
   const retryActions = (integrity = false) => (
     <>
       {!settings && retrainPlan}
-      <div className="center">
+      <div
+        className={integrity ? 'center' : 'center train-acts'}
+        data-bottom-bar={integrity ? undefined : ''}
+      >
+        {confirmation}
         {!integrity && checkSettings}
         <Button
           variant={settings || (integrity && admin) ? 'default' : 'primary'}
@@ -399,7 +504,7 @@ function GenericTrainScreen() {
           aria-describedby={settings ? undefined : 'retrain-plan'}
           onClick={() => begin()}
         >
-          {pending ? M.starting : settings ? M.newTraining(speed) : M.retrain}
+          {pending ? M.starting : settings ? newTraining : M.retrain}
         </Button>
         {hasModel && (
           <LinkButton onClick={() => navigate(`/p/${projectId}/result`)}>{viewResult}</LinkButton>
@@ -410,7 +515,6 @@ function GenericTrainScreen() {
       </div>
     </>
   );
-  const history = <TrainingHistory projectId={projectId} />;
   // 끝난 학습(실패·중지 포함)의 회차별 곡선. 서버가 보관하므로 다시 시작한 뒤에도 남는다.
   const curvesSection = <TrainingCurvesSection projectId={projectId} />;
 
@@ -458,15 +562,30 @@ function GenericTrainScreen() {
             <span>{A.testGood}</span>
           </div>
         )}
-        {speed === '빠르게' && caps.trainingEstimate && estimatedSeconds != null && (
-          <div>
-            <b>{M.recapEstimateValue(estimatedSeconds)}</b>
-            <span>{anomaly ? M.recapEstimatePlain : M.recapEstimate(speed)}</span>
-            {plan.data.estimateRuns ? (
-              <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
-            ) : null}
-          </div>
-        )}
+        {(scratch || onlyDefault || speed === '빠르게') &&
+          caps.trainingEstimate &&
+          estimatedSeconds != null && (
+            <div>
+              <b>{M.recapEstimateValue(estimatedSeconds)}</b>
+              <span>
+                {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
+              </span>
+              {plan.data.estimateRuns ? (
+                <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
+              ) : null}
+            </div>
+          )}
+        {!scratch &&
+          !onlyDefault &&
+          speed !== '빠르게' &&
+          automatic?.estimatedSeconds != null &&
+          automatic.basis && (
+            <div>
+              <b>{M.recapEstimateValue(automatic.estimatedSeconds)}</b>
+              <span>{M.recapEstimateAll(automatic.basis.automaticRuns)}</span>
+              <span className="small muted">{M.estimateAllBasis}</span>
+            </div>
+          )}
       </div>
       <PendingLabelChecks counts={plan.data.labelChecks} onRefresh={() => void plan.refetch()} />
       {anomaly && split && (
@@ -503,7 +622,7 @@ function GenericTrainScreen() {
           <WarningBox
             tone="info"
             title={T.searchRunning}
-            body={T.searchBanner(searchJob.runs, searchJob.maxRuns)}
+            body={T.searchBanner(searchJob.runs, searchJob.candidates.length)}
           >
             <Button size="sm" onClick={() => navigate(`/p/${projectId}/train/advanced/search`)}>
               {T.searchBannerOpen}
@@ -531,11 +650,13 @@ function GenericTrainScreen() {
       : undefined;
   const reason = job?.waitReason ?? waiting?.waitReason;
   const reservation = reason === 'uncertain_reservation';
+  const ahead = job?.ahead?.count != null ? job.ahead : trainingsAhead(waiting);
+  const knownWait = !reservation && (queued || !!reason) && ahead.count !== null;
   const stopping = automaticRunning ? searchJob?.state === 'stopping' : job?.status === 'stopping';
   const running = automaticRunning || ((job?.status === 'running' || stopping) && !searchActive);
   if (running || (finishedHere && job))
     return (
-      <section className="screen s3">
+      <TrainingPage projectId={projectId}>
         <div>
           <p className="eyebrow">{info.title}</p>
           <PageHeading>
@@ -574,9 +695,18 @@ function GenericTrainScreen() {
               items={stepItems(job, anomaly, automaticRunning ? automaticAt : undefined, stopping)}
             />
           )}
-          {!stopping && reason && (
+          {!stopping && (reason || knownWait) && (
             <WaitNote
-              reason={server.waitReasons[reason] ?? server.deviceQueued}
+              reason={
+                knownWait
+                  ? SF.waiting(ahead)
+                  : (server.waitReasons[reason ?? ''] ?? server.deviceQueued)
+              }
+              detail={
+                knownWait && reason && reason !== 'device_reserved'
+                  ? server.waitReasons[reason]
+                  : undefined
+              }
               reservation={reservation}
             />
           )}
@@ -653,10 +783,10 @@ function GenericTrainScreen() {
             />
           </div>
         </Card>
-        {!stopping && !reservation && job && job.status === 'running' && (
+        {!stopping && !reservation && !knownWait && job && job.status === 'running' && (
           <p className="hint center">
             {queued || reason
-              ? SF.waiting(job.ahead ?? trainingsAhead(waiting))
+              ? SF.waiting(ahead)
               : project.data.sample
                 ? H.sampleGuide.running
                 : automaticRunning && searchJob && searchJob.candidates.length > 1
@@ -690,7 +820,7 @@ function GenericTrainScreen() {
             else if (jobId) askCancel(jobId);
           }}
         />
-      </section>
+      </TrainingPage>
     );
 
   if (
@@ -698,7 +828,7 @@ function GenericTrainScreen() {
     !(searchJob?.automatic && searchJob.state === 'done' && !startedJobId)
   )
     return (
-      <section className="screen s3">
+      <TrainingPage projectId={projectId} showHistory afterHistory={advancedNode}>
         {job.failure?.code === 'photo_integrity' ? (
           <IntegrityFailure
             eyebrow={info.title}
@@ -732,9 +862,7 @@ function GenericTrainScreen() {
         {startNotice}
         {retryActions(job.failure?.code === 'photo_integrity')}
         {curvesSection}
-        {history}
-        {advancedNode}
-      </section>
+      </TrainingPage>
     );
 
   // 작업을 읽었으면 작업의 확인된 상태만 믿는다 (영수증으로 멈춤이 확인되기 전에는 "중지됨"이라 하지 않는다).
@@ -743,7 +871,7 @@ function GenericTrainScreen() {
     // "중지했습니다"가 아니라 학습 기록과 같은 까닭을 말한다.
     const runFailure = last?.state === 'failed' ? last.failure : null;
     return (
-      <section className="screen s3">
+      <TrainingPage projectId={projectId} showHistory afterHistory={advancedNode}>
         {runFailure ? (
           <div className="stack-sm">
             <p className="eyebrow">{info.title}</p>
@@ -768,9 +896,7 @@ function GenericTrainScreen() {
         {startNotice}
         {retryActions()}
         {curvesSection}
-        {history}
-        {advancedNode}
-      </section>
+      </TrainingPage>
     );
   }
 
@@ -779,7 +905,11 @@ function GenericTrainScreen() {
   const lastEnded = !searchActive && !startedJobId && unfinished(last) ? last : null;
   const showRetrain = lastEnded ? !settings : alreadyBuilt;
   return (
-    <section className="screen s3">
+    <TrainingPage
+      projectId={projectId}
+      showHistory={Boolean(alreadyBuilt || lastEnded || last)}
+      afterHistory={advancedNode}
+    >
       <div>
         <p className="eyebrow">{info.title}</p>
         <PageHeading>
@@ -793,7 +923,13 @@ function GenericTrainScreen() {
         </PageHeading>
         {!lastEnded && (
           <p className="lead">
-            {alreadyBuilt ? M.builtLead : firstSplit ? M.firstSplitLead : M.readyLead}
+            {alreadyBuilt
+              ? M.builtLead
+              : firstSplit
+                ? M.firstSplitLead
+                : scratch
+                  ? RO.scratch.lead
+                  : M.readyLead}
           </p>
         )}
         {alreadyBuilt && !lastEnded && differentModel && <p role="note">{M.differentModel}</p>}
@@ -825,7 +961,9 @@ function GenericTrainScreen() {
       )}
       {startNotice}
       {showRetrain && retrainPlan}
-      <div className="center train-acts">
+      {/* 안내가 길어져도 시작 단추와 그것을 여는 확인란은 늘 화면 안에 있다 */}
+      <div className="center train-acts" data-bottom-bar="">
+        {confirmation}
         {alreadyBuilt && !lastEnded && (
           <>
             {compareLatest && (
@@ -860,7 +998,7 @@ function GenericTrainScreen() {
           {pending
             ? M.starting
             : lastEnded && settings
-              ? M.newTraining(speed)
+              ? newTraining
               : alreadyBuilt || lastEnded
                 ? M.retrain
                 : M.start}
@@ -868,7 +1006,7 @@ function GenericTrainScreen() {
         {alreadyBuilt && lastEnded && (
           <LinkButton onClick={() => navigate(`/p/${projectId}/result`)}>{viewResult}</LinkButton>
         )}
-        {!alreadyBuilt && <span className="hint">{M.startHint}</span>}
+        {!alreadyBuilt && !confirmation && <span className="hint">{M.startHint}</span>}
       </div>
       <AllowanceLine kind="jobs" />
       {alreadyBuilt && searchBanner}
@@ -877,83 +1015,88 @@ function GenericTrainScreen() {
           {warning}
         </p>
       ))}
-      <details className="adv">
-        <summary>
-          {M.advancedSummary}{' '}
-          <span className="muted small">
-            {firstSplit
-              ? M.firstSplitNote
-              : !anomaly && caps.trainingOptions
-                ? M.advancedNote
-                : M.strengthNote}
-          </span>
-        </summary>
-        <div className="body">
-          <div>
-            <span className="flabel">{M.precision}</span>
-            <div className="field-control">
-              <Segmented
-                label={M.precision}
-                value={speed}
-                options={caps.speeds}
-                onChange={(value) => {
-                  requestKey.current = newIdempotencyKey();
-                  setSpeed(value);
-                }}
-              />
+      {scratch || onlyDefault ? (
+        <p className="small muted">
+          {onlyDefault && `${sbStart.defaultStrength(defaultSpeed)} `}
+          {hasModel ? M.moreSettings : M.firstSettings}
+        </p>
+      ) : (
+        <details className="adv">
+          <summary>
+            {M.advancedSummary}{' '}
+            <span className="muted small">
+              {firstSplit
+                ? M.firstSplitNote
+                : !anomaly && caps.trainingOptions
+                  ? M.advancedNote
+                  : M.strengthNote}
+            </span>
+          </summary>
+          <div className="body">
+            <div>
+              <span className="flabel">{M.precision}</span>
+              <div className="field-control">
+                <Segmented
+                  label={M.precision}
+                  value={speed}
+                  options={caps.speeds}
+                  onChange={(value) => {
+                    requestKey.current = newIdempotencyKey();
+                    setSpeed(value);
+                  }}
+                />
+              </div>
+              <p className="hint field-hint">{M.precisionHint}</p>
             </div>
-            <p className="hint field-hint">{M.precisionHint}</p>
+            {!caps.trainingOptions && <p className="small muted">{M.serverDecides}</p>}
+            {!anomaly && caps.trainingOptions && (
+              <>
+                <div className="field">
+                  <label htmlFor="imgsz">{M.imageSize}</label>
+                  <select
+                    id="imgsz"
+                    className="select"
+                    value={imageSize}
+                    onChange={(e) => setImageSize(e.target.value)}
+                  >
+                    {M.imageSizeOptions.map((o) => (
+                      <option key={o}>{o}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="dev">{M.device}</label>
+                  <select
+                    id="dev"
+                    className="select"
+                    value={device}
+                    onChange={(e) => setDevice(e.target.value)}
+                  >
+                    {M.deviceOptions.map((o) => (
+                      <option key={o}>{o}</option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+            {firstSplit && (
+              <div className="stack">
+                <p className="small">{M.firstSplitHint}</p>
+                <Link
+                  className="link"
+                  to={`/p/${projectId}/train/advanced/settings`}
+                  state={{ focusSplit: true }}
+                >
+                  {M.firstSplit}
+                </Link>
+              </div>
+            )}
+            <p className="small muted">{hasModel ? M.moreSettings : M.firstSettings}</p>
           </div>
-          {!caps.trainingOptions && <p className="small muted">{M.serverDecides}</p>}
-          {!anomaly && caps.trainingOptions && (
-            <>
-              <div className="field">
-                <label htmlFor="imgsz">{M.imageSize}</label>
-                <select
-                  id="imgsz"
-                  className="select"
-                  value={imageSize}
-                  onChange={(e) => setImageSize(e.target.value)}
-                >
-                  {M.imageSizeOptions.map((o) => (
-                    <option key={o}>{o}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="dev">{M.device}</label>
-                <select
-                  id="dev"
-                  className="select"
-                  value={device}
-                  onChange={(e) => setDevice(e.target.value)}
-                >
-                  {M.deviceOptions.map((o) => (
-                    <option key={o}>{o}</option>
-                  ))}
-                </select>
-              </div>
-            </>
-          )}
-          {firstSplit && (
-            <div className="stack">
-              <p className="small">{M.firstSplitHint}</p>
-              <Link
-                className="link"
-                to={`/p/${projectId}/train/advanced/settings`}
-                state={{ focusSplit: true }}
-              >
-                {M.firstSplit}
-              </Link>
-            </div>
-          )}
-          <p className="small muted">{hasModel ? M.moreSettings : M.firstSettings}</p>
-        </div>
-      </details>
+        </details>
+      )}
       {(alreadyBuilt || lastEnded || last) && curvesSection}
-      {(alreadyBuilt || lastEnded || last) && history}
-      {advancedNode}
-    </section>
+    </TrainingPage>
   );
 }
 
@@ -964,12 +1107,21 @@ function failedAtText(last: TrainingRun | null | undefined): string | null {
 }
 
 /** 장치를 기다리는 이유. 관리자에게는 서버 GPU 화면으로 가는 길을 준다. */
-function WaitNote({ reason, reservation }: { reason: string; reservation: boolean }) {
+function WaitNote({
+  reason,
+  reservation,
+  detail,
+}: {
+  reason: string;
+  reservation: boolean;
+  detail?: string | undefined;
+}) {
   const admin = useCanAdminister();
   return (
     <div role="status" className="stack wait-note">
       {!reservation && <b>{G.waitTitle}</b>}
       <p>{reason}</p>
+      {detail && <p className="small">{detail}</p>}
       {admin && !reservation && (
         <p className="small">
           <Link className="link" to="/admin/gpus">

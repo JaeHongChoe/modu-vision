@@ -240,7 +240,8 @@ def with_own_output(route):
     def answer(*, jid, request, **values):
         summary = route(jid=jid, request=request, **values)
         try:
-            own = own_output(request, json.loads(ledger().record(jid)["spec_json"]))
+            from . import stored_values
+            own = own_output(request, stored_values.recipe(json.loads(ledger().record(jid)["spec_json"])))
         except Exception as exc:  # noqa: BLE001 - an addition to the answer, never its condition
             own = None
             _report(exc, "The copy folder of an inspection could not be looked up; the answer goes out without it.")

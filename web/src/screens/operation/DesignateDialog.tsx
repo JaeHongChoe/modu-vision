@@ -28,6 +28,7 @@ import { Fold } from '../../components/Fold';
 import { region } from '../../messages.region';
 import { evidence, routingHold } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
+import { neverOpens } from '../../domain/nextStep';
 import { result2 } from '../../messages.result2';
 import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
@@ -168,6 +169,7 @@ function Body({
   const noneBody = failed ? M.dialog.warnPartialBody(failed) : M.dialog.warnNoneBody;
   const validationMisses = (id: string | null) => {
     const candidate = id === preview.modelId;
+    if (candidate ? preview.candidateUnread : preview.currentUnread) return null;
     const recorded =
       (candidate ? preview.candidateTraining : preview.currentTraining)?.validationMissed ??
       models?.find((model) => model.id === id)?.metrics.val?.missed;
@@ -282,6 +284,7 @@ function Body({
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';
   const filesChanged = preview.warning === 'model_files_changed';
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
+  const unreadWarning = preview.warning === 'results_unreadable';
   const verdictTone =
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
@@ -289,6 +292,7 @@ function Body({
     preview.warning === 'missed_locations' ||
     heldOutWarning ||
     filesChanged ||
+    unreadWarning ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : held || sortOnlyWarning || forecast.isFetching || forecast.isError
@@ -306,7 +310,9 @@ function Body({
           ? M.dialog.filesChangedTitle
           : preview.warning === 'no_defect_comparison'
             ? noneTitle
-            : null;
+            : unreadWarning
+              ? M.dialog.unreadTitle
+              : null;
   const candidateLocations = Math.max(
     preview.candidate?.missedLocations ?? 0,
     preview.candidateTest?.missedLocations ?? 0,
@@ -333,10 +339,12 @@ function Body({
             : R2.verdictMissed(candidateMissed, needsReason)
       : preview.warning === 'missed_locations'
         ? R2.verdictLocations(candidateLocations)
-        : heldOutWarning || filesChanged
+        : heldOutWarning || filesChanged || unreadWarning
           ? filesChanged
             ? filesChangedText
-            : heldOut
+            : unreadWarning
+              ? M.dialog.unreadBody
+              : heldOut
           : preview.warning === 'no_defect_comparison'
             ? failed
               ? noneBody
@@ -413,6 +421,7 @@ function Body({
                     {M.dialog.rowMissed}
                   </th>
                   <Misses
+                    unread={preview.candidateUnread}
                     normal={preview.candidateTraining?.normal}
                     facts={preview.candidateTraining?.evaluation}
                     validation={validationMisses(preview.modelId)}
@@ -420,6 +429,7 @@ function Body({
                   />
                   {other && (
                     <Misses
+                      unread={preview.currentUnread}
                       normal={preview.currentTraining?.normal}
                       facts={preview.currentTraining?.evaluation}
                       validation={validationMisses(other)}
@@ -472,6 +482,7 @@ function Body({
                     {M.dialog.rowMissed}
                   </th>
                   <Misses
+                    unread={preview.candidateUnread}
                     normal={showTraining ? preview.candidateTraining?.designationNormal : undefined}
                     facts={preview.candidate}
                     test={preview.candidateTest}
@@ -480,6 +491,7 @@ function Body({
                   />
                   {other && (
                     <Misses
+                      unread={preview.currentUnread}
                       normal={showTraining ? preview.currentTraining?.designationNormal : undefined}
                       facts={preview.current}
                       test={preview.currentTest}
@@ -498,6 +510,7 @@ function Body({
                   <tr key={label}>
                     <th scope="row">{label}</th>
                     <Cell
+                      unread={preview.candidateUnread}
                       facts={preview.candidate}
                       test={preview.candidateTest}
                       photos={preview.candidatePhotos}
@@ -505,6 +518,7 @@ function Body({
                     />
                     {other && (
                       <Cell
+                        unread={preview.currentUnread}
                         facts={preview.current}
                         test={preview.currentTest}
                         photos={preview.currentPhotos}
@@ -669,6 +683,8 @@ function Body({
             />
           ) : preview.warning === 'no_defect_comparison' ? (
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
+          ) : unreadWarning ? (
+            <WarningBox tone="warn" title={M.dialog.unreadTitle} body={M.dialog.unreadAsk} />
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
             filesChanged ||
@@ -749,8 +765,12 @@ function Body({
               {holdNotice
                 ? M.dialog.passStopped
                 : overview.passCriterion[preview.passCriterion.rule]}
-              <br />
-              {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+              {!neverOpens(holdReason) && (
+                <>
+                  <br />
+                  {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+                </>
+              )}
               {preview.passCriterion.reason &&
                 ` ${overview.passCriterion.reason}: ${preview.passCriterion.reason}`}
             </p>
@@ -862,12 +882,14 @@ function SortingCount({ metric }: { metric?: MetricSummary | null }) {
 }
 
 function Misses({
+  unread,
   normal,
   facts,
   test,
   validation,
   validationErrors,
 }: {
+  unread?: boolean;
   normal?: string[] | null;
   facts?: { split?: string | null; missed: number; misclassifiedDefects?: number | null } | null;
   test?: ValidationFacts | null;
@@ -900,17 +922,21 @@ function Misses({
               {M.dialog.splitMissed(f.split, f.missed)}
             </div>
           ))
-        : M.dialog.unmeasured}
+        : unread
+          ? M.dialog.unknown
+          : M.dialog.unmeasured}
     </td>
   );
 }
 
 function Cell({
+  unread,
   facts,
   test,
   photos,
   metric,
 }: {
+  unread?: boolean;
   facts: ValidationFacts | null;
   test?: ValidationFacts | null;
   photos?: DesignationPreview['candidatePhotos'];
@@ -918,7 +944,8 @@ function Cell({
 }) {
   const rows = designationRows(metric, facts, test, photos);
   const critical = metric === 'missedLocations';
-  if (!rows.length) return <td className="num muted">{M.dialog.noRecord}</td>;
+  if (!rows.length)
+    return <td className="num muted">{unread ? M.dialog.unknown : M.dialog.noRecord}</td>;
   return (
     <td className="num">
       {rows.map((row) => {

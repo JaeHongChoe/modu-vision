@@ -155,6 +155,9 @@ def set_recipe(project_id: str, request: Request, body: EnhancementSetting):
         spec = resolve(project, body.recipe)[0] if body.recipe else None
         if spec and spec["scale"] != 1 and project["task"] != "classification":
             raise ApiV2Error(422, "enhancement_geometry", "검출과 분할의 전처리는 원본 크기를 유지해야 합니다.")
+        if spec != state.get("enhancementRecipe"):
+            from .designation import _actor
+            store.criterion_event(state, "enhancement", _actor(request))
         state["enhancementRecipe"] = spec
     return dict(recipe=spec)
 

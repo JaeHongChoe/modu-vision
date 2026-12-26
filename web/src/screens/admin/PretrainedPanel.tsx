@@ -15,6 +15,7 @@ import { Pill } from '../../components/Tag';
 import { formatBytes, formatEventTime } from '../../domain/format';
 import { readableText } from '../../domain/readableText';
 import { lengthWarning } from '../../messages.input';
+import { sbStart } from '../../messages.sbStart';
 import { pretrained as M } from '../../messages.adminSetup';
 import { install as I } from '../../messages.install';
 import { optionalPretrained as O } from '../../messages.smallrows';
@@ -308,6 +309,7 @@ function UploadBlock({
   problem: ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const [pickError, setPickError] = useState('');
   const { change, action, received, sending, paused } = actions;
   const pending = sending ? null : item.pendingUpload;
   const complete = pending && pending.receivedBytes === pending.sizeBytes;
@@ -320,7 +322,13 @@ function UploadBlock({
   const busy = change.isPending;
   const purpose = M.purpose(item.task);
   const pick = (f?: File) => {
-    if (f && !busy) change.mutate({ kind: 'send', file: f });
+    if (!f || busy) return;
+    if (f.name !== item.fileName) return setPickError(sbStart.fileName(item.fileName));
+    // 모델 파일로 볼 수 없는 작은 조각과 서버의 업로드 한도를 넘는 파일만 거른다.
+    // 설치된 파일의 크기는 잘못된 파일의 크기일 수도 있다. 승인 여부는 서버에서 확인한다.
+    if (f.size < 1024 || f.size > 4 * 1024 ** 3) return setPickError(sbStart.fileSize);
+    setPickError('');
+    change.mutate({ kind: 'send', file: f });
   };
   return (
     <section className="stack-sm upload-block" aria-label={M.uploadTitle}>
@@ -421,6 +429,7 @@ function UploadBlock({
           </Button>
         )}
       </div>
+      {pickError && <FormError>{pickError}</FormError>}
     </section>
   );
 }

@@ -46,6 +46,8 @@ function photoChanges(change: Changes) {
 }
 
 export const record = {
+  learningCheckFailed:
+    '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
   /* 결과·모델 목록의 기록 한 줄 */
   frozen: '숫자는 학습할 때 고정한 사진과 이름표로 낸 값입니다.',
   legacy:

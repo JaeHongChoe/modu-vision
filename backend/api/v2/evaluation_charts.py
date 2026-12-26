@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 
-from . import inspection, inspection_region, model_manifests, response_models as output, routes, store, verdict
+from . import inspection, inspection_region, missed_evidence, model_manifests, response_models as output, routes, store, stored_results, verdict
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
@@ -98,7 +98,7 @@ class EvaluationCharts(BaseModel):
     modelId: str
     preview: ThresholdPreview | None
     previewUnavailable: Literal["unsupported_task", "unsupported_model", "no_normal_label",
-                                "no_validation_scores"] | None
+                                "no_validation_scores", "results_unreadable"] | None
     confusion: ConfusionPhotos | None
     photos: dict[str, PhotoRef]
 
@@ -164,6 +164,7 @@ def _classification(project, model_id, entry, state, photos):
     normal = verdict.project_normal_classes(model.metadata["classes"], state)
     if not normal:
         return None, "no_normal_label"
+    stored_results.require(project, model_id, "validation_scores.json")
     rows = model.validation_scores()
     facts = routes._validation_policy(model, state, scores=rows)
     if not rows or not facts:
@@ -288,20 +289,21 @@ def charts(request, project, model_id):
     from .legacy_inputs import require_usable
     if project["task"] not in ("classification", "detection"):
         raise ApiV2Error(422, "unsupported_task", "점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.")
-    entry = routes._model(request, project, model_id, kind="managed")
+    entry = stored_results.row(project, model_id, routes._model(request, project, model_id, kind="managed"))
     require_usable(entry)
     state, counts = store.metadata(project)
     # The photo pages are not read: the labels that name the normal class are the recorded ones and those in use.
-    state = dict(state, photos={}, labels=sorted(
-        set(state.get("labels", [])) | set(counts.get("labels", {})), key=str.casefold))
+    state = store.without_photos(state, counts)
     photos = _Photos(project, model_id, entry)
     if project["task"] == "classification":
-        preview, missing = _classification(project, model_id, entry, state, photos)
+        preview, missing = missed_evidence.or_unknown(
+            project, model_id, lambda: _classification(project, model_id, entry, state, photos), (None, "results_unreadable"))
     elif project["task"] == "detection":
         if (Path(project["models_dir"]) / model_id / "patch.onnx").is_file():
             preview, missing = None, "unsupported_model"
         else:
-            preview, missing = _detection(request, project, model_id, state, photos)
+            preview, missing = missed_evidence.or_unknown(
+                project, model_id, lambda: _detection(request, project, model_id, state, photos), (None, "results_unreadable"))
     if preview:
         facts = inspection.run_policy(project, model_id, state) or {}
         # Unknown hold state is shown as held: the screen must never promise a pass the server would not give.

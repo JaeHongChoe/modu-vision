@@ -316,11 +316,29 @@ export function useSetNormalLabel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (label: string | null) => api.setNormalLabel(projectId, label),
-    // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택을 읽는다.
-    onError: () => qc.invalidateQueries({ queryKey: keys.project(projectId) }),
+    mutationFn: ({
+      label,
+      revision,
+      misses,
+    }: {
+      label: string | null;
+      revision: string | null;
+      misses?: number;
+    }) => api.setNormalLabel(projectId, label, revision, misses),
+    // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택과 지금의 이름표를 읽는다.
+    onError: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: keys.project(projectId) }),
+        qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+      ]),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(projectId), p);
+      // 본 번호 그대로 저장했으므로 화면의 이름표는 저장한 뒤의 번호에서도 같다.
+      qc.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
+        d?.kind === 'classification' && p.settingsRevision
+          ? { ...d, settingsRevision: p.settingsRevision }
+          : d,
+      );
       void qc.invalidateQueries({ queryKey: keys.projects });
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
       void qc.invalidateQueries({ queryKey: keys.models(projectId) });
@@ -480,6 +498,10 @@ export function useMovePhotos(projectId: string) {
     onError: async (error) => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+        // 다른 사람이 양품 이름을 바꾼 사이에 보낸 이동은 칸과 양품 지정이 함께 바뀐다.
+        ...(error instanceof ApiError && error.code === 'label_name_used'
+          ? [qc.invalidateQueries({ queryKey: keys.project(projectId) })]
+          : []),
         ...(isRevisionConflict(error)
           ? [qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) })]
           : []),
@@ -1043,6 +1065,8 @@ function invalidateEvidence(qc: ReturnType<typeof useQueryClient>, projectId: st
   void qc.invalidateQueries({ queryKey: keys.results(projectId) });
   void qc.invalidateQueries({ queryKey: ['rejectSafety', projectId] });
   void qc.invalidateQueries({ queryKey: ['calibration', projectId] });
+  // 되돌린 합격이 운영 추이와 결정 기록에 다음 주기까지 남지 않게 한다.
+  void qc.invalidateQueries({ queryKey: ['decisions', projectId] });
 }
 
 /**
@@ -1327,6 +1351,23 @@ export function useCandidateEstimates(projectId: string, candidates: AdvancedOpt
     })),
   });
   return indices.map((i) => estimates[i]!);
+}
+
+/**
+ * 지금 시작할 자동 학습 전체의 예상 시간. 서버가 모든 후보의 기록을 찾았을 때만 값이 있다.
+ * 읽지 못하면 말하지 않는다: 예상 시간이 없어도 학습은 시작할 수 있어야 한다.
+ */
+export function useAutomaticEstimate(projectId: string, runs: number, enabled: boolean) {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ['automaticEstimate', projectId, runs] as const,
+    queryFn: () => api.estimateAutomatic(projectId, runs),
+    enabled,
+    retry: false,
+    refetchOnMount: 'always',
+  });
+  // 사진 수가 바뀐 뒤 다시 들어오면 새 값을 읽을 때까지 이전 값을 보이지 않는다.
+  return enabled && query.isSuccess && query.fetchStatus === 'idle' ? query.data : undefined;
 }
 
 /** 모델에 이름·메모를 붙인다 */

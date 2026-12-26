@@ -84,6 +84,8 @@ export type QueueItem = {
   defectScore?: number | null;
   reason?: string;
   firstReviewer?: string;
+  /** 파일에서 가져온 이름표. firstReviewer는 가져온 사람이다 */
+  imported?: boolean;
   source?: 'photo' | 'inspection';
   decision?: string;
   /** 첫 확인자의 이름과 의견(firstReviewer·decision)을 보내지 않은 두 사람 확인. 판정을 직접 고른다. */
@@ -144,6 +146,8 @@ export type RaisePreview = {
   fallen: number;
   /** 켤 때 재검이 되는 합격 전체 */
   ended: number;
+  /** ended 가운데 삭제한 검사의 기록이라 확인할 수 없는 판정. 이전 서버는 없음 */
+  deleted?: number;
   /** 끌 때 다시 합격이 되는 판정 */
   standing: number;
   /** 이 판정들의 사본 중 옮기는 파일. 켜면 합격 폴더에서 재검 폴더로, 끄면 합격 폴더로 옮긴다. null: 출력 폴더를 지금 읽을 수 없다 */

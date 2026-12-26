@@ -9,6 +9,7 @@ import { common } from '../../messages';
 import {
   AllowedFolderInUse,
   ApiError,
+  GoodLabelWaiting,
   type EvaluationStage,
   WithdrawnCopiesRemain,
   type WithdrawnCopy,
@@ -105,6 +106,12 @@ function serverError(code: string, message: string, details?: Record<string, unk
         })),
     );
   }
+  if (
+    code === 'good_label_waiting' &&
+    typeof details?.openRequests === 'number' &&
+    typeof details.unsettledMisses === 'number'
+  )
+    return new GoodLabelWaiting(text, details.openRequests, details.unsettledMisses);
   if (
     (code === 'withdrawn_copies_remain' || code === 'withdrawn_copies_changed') &&
     Array.isArray(details?.items) &&

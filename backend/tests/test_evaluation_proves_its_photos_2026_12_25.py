@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import detection, inspection_region, model_manifests, prelabel, routes, segmentation, store
 from backend.api.v2 import training_options
 from backend.api.v2.errors import ApiV2Error
@@ -46,7 +47,7 @@ def photos_of(api, pid, task, folder):
         return upload(api, pid, 6)
     if task in ("classification", "patch"):
         imported(api, pid, per_label=12)
-        return api.patch(f"/api/v2/projects/{pid}", json=dict(normalLabel="OK")).raise_for_status()
+        return save_good_label(api, f"/api/v2/projects/{pid}", "OK").raise_for_status()
     files = []
     for number in range(20):
         photo, *beside = sample(number)
@@ -91,6 +92,8 @@ def trainings(tmp_path_factory):
         app.state.device_preference = "cpu"
         for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
             patch.setenv(engine, str(stopping_engine(folder)))
+        if task == "anomaly":
+            patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
         patch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
         patch.setattr(detection, "assign_splits", splits_by_number)   # the masks of segmentation ask it as well
         with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:

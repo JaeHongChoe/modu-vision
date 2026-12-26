@@ -60,7 +60,7 @@ export const lineReview = {
     required: '합격으로 확정하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오.',
   },
   list: '대기 목록 보기',
-  listTitle: '라인 재검 대기 목록',
+  listTitle: '라인 확인 대기 목록',
   close: '대기 목록 닫기',
   listHint: '접수한 순서입니다. 다른 사진을 열어도 지금 사진은 재검으로 남습니다.',
   claimHint: '맡은 사진을 넘기려면 먼저 맡기를 해제하십시오.',
@@ -169,10 +169,11 @@ export const reviewFlow = {
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
   savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
-  /** 검사 이력에 해석할 수 없는 항목이 있는 사진: 불합격만 저장되고 되돌릴 수 없다 (서버 rejectOnly) */
+  /** 검사 이력에 해석할 수 없거나 판정 기록과 다른 항목이 있는 사진: 불합격만 저장되고 되돌릴 수 없다 (서버 rejectOnly) */
   rejectOnly: {
     before: '불합격으로 확정하면 이 검사에서 되돌릴 수 없습니다.',
-    after: '검사 이력에 해석할 수 없는 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
+    after:
+      '검사 이력에 해석할 수 없거나 판정 기록과 내용이 다른 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
   },
   noUndo: '서버에 저장했습니다. 이 확정은 되돌릴 수 없습니다.',
   rejectOnlyKeys: (overlay: boolean) =>
@@ -186,9 +187,7 @@ export const reviewFlow = {
   /** 동의한 본인에게만. 다른 사람에게는 누가 동의했는지 말하지 않는다. */
   agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
   overturned: '모델 판단과 다르게 확정',
-  remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
-  /** 사람이 할 판정은 끝났지만 목록에는 아직 재검인 사진(두 번째 확인을 기다리는 합격 등)이 있다. */
-  decidedRechecks: (n: number) => `확정할 재검 없음 · 재검 ${num(n)}장`,
+  remaining: (n: number) => (n === 0 ? '확인 대기 없음' : `확인 대기 ${num(n)}장`),
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
   doneTitle: '재검 사진을 모두 확정했습니다',

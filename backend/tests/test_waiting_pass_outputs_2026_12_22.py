@@ -9,6 +9,7 @@ import json
 import sqlite3
 import time
 import zipfile
+from contextlib import closing
 
 import pytest
 
@@ -171,6 +172,18 @@ def test_a_queued_pass_does_not_arrive_after_the_reject_that_replaced_it(reviewe
     assert "superseded" in [a["error"] for a in shown["attempts"]] and shown["pendingCount"] == 0
 
 
+def inspected_photo(directory, run):
+    """The inspection file that a person's pass stands on, with its one photo."""
+    folder = directory / "inspections" / run
+    folder.mkdir(parents=True)
+    with closing(sqlite3.connect(folder / "run.sqlite")) as db, db:
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(dict(mode="inspection", modelId="model", classes=["NG", "OK"])),))
+        db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
+        db.execute("insert into photos values(1,'part.png',?,'OK','first','2026-01-01T00:00:00+00:00')",
+                   (json.dumps(dict(verdict="REVIEW", reason="low_confidence")),))
+
+
 def around(path):
     """A project around a ledger of its own: a pass is only sent when its project can be asked."""
     project = dict(id="p", task="classification", project_dir=str(path))
@@ -194,10 +207,7 @@ def test_webhook_retry_after_reject(tmp_path, monkeypatch):
     said = dict(pid=1, revision=1, event="decision", previous=None, decision="OK", actor="first", at="2026-01-01T00:00:00+00:00")
     item = dict(decisionId="one-1", runId="one", rowId=1, source="run", time="2026-01-01T00:00:00+00:00", verdict="합격",
                 humanVerdict="OK", pixels="p", overrideHistory=[said])   # a person's pass is only sent with who gave it
-    (tmp_path / "inspections" / "one").mkdir(parents=True)
-    receipt = sqlite3.connect(tmp_path / "inspections" / "one" / "run.sqlite")   # a pass is only sent while it can be read
-    receipt.execute("create table photos(name text, decision text)")
-    receipt.close()
+    inspected_photo(tmp_path, "one")   # a pass is only sent while its photo can be read
     with decision_records.connection(tmp_path) as db:
         db.execute("insert into mes.hook values(1,'','')")
         decision_records.save(db, item)

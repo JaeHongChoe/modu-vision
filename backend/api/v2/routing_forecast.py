@@ -17,7 +17,10 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, response_models as output, review_claims, routes, store
+from . import designation, field_evidence, inspection_region, missed_evidence, pass_progress, response_models as output, review_claims, review_counts, routes, store
+from .review_counts import routed_counts
+from .classification_gate import cutoff_remedy
+from .verdict import NO_CUTOFF_FAMILY
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -33,6 +36,8 @@ class RoutedCounts(BaseModel):
     review: int
     reviewDefects: int
     reviewGood: int
+    reviewUnknown: int = 0
+    """Re-checked evaluation photos whose true answer is not on record: neither good nor defective."""
     rejectSample: float
     toPerson: float
     personShare: float
@@ -72,7 +77,8 @@ class DailyLoad(BaseModel):
 class StoredEvidence(BaseModel):
     split: str | None = None
     defects: int
-    missed: int
+    missed: int | None = None
+    """None: no defective photo was compared, so whether one is missed was not measured. Never shown as zero."""
     misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
@@ -95,8 +101,11 @@ class RoutingForecast(BaseModel):
     modelId: str
     held: bool
     holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
-                        "normal_label_changed", "redesignation_confirmation_required"] | None = None
+                        "normal_label_changed", "redesignation_confirmation_required", "trained_from_nothing",
+                        "model_without_pass_cutoff", "more_than_two_labels"] | None = None
     """A stop or prerequisite that a successful stored comparison cannot clear."""
+    remedy: Literal["fast_classifier"] | None = None
+    """What would open the pass of a model that never derives a cutoff; null where no other training would."""
     auditPercent: int
     basis: Literal["random_within_training"] = "random_within_training"
     """How far the evaluation photos stand for later production: they were drawn at random from the photos the
@@ -116,44 +125,8 @@ class RoutingForecast(BaseModel):
     defectPhotosToAdd: int | None = None
     fastest: list[Literal["add_defects_and_retrain", "retrain_without_misses", "confirm_defects",
                           "finish_pass_candidates"]] = []
-
-
-def routed_counts(rows, held, percent, split=None, sampled=None):
-    """Counts of the evaluation photos by operating verdict and the share that reaches a person.
-
-    Held: rejects are sampled by the inspection's own draw (field_evidence.reject_sampled). ``sampled(row)`` answers
-    it for one reject row (True/False), or None when the photo's content is unknown, which counts the expected share.
-    Without ``sampled`` every reject counts the expected share. Open: the random audit is drawn per bundle at
-    inspection time, so the forecast counts its expected share of every scored photo."""
-    passed = sum(row["verdict"] == "OK" for row in rows)
-    rejected = sum(row["verdict"] == "NG" for row in rows)
-    review = sum(row["verdict"] == "REVIEW" for row in rows)
-    defects = sum(row["verdict"] == "REVIEW" and row.get("defective") is True for row in rows)
-    draws = []
-    if held:
-        draws = [sampled(row) if sampled else None for row in rows if row["verdict"] == "NG"]
-        sample = sum(1 for d in draws if d is True) + sum(d is None for d in draws) * percent / 100
-    else:
-        sample = (passed + rejected) * percent / 100
-    total = len(rows)
-    to_person = review + sample
-    from .calibration import interval95, person_interval95, upper95
-    selected = sum(d is True for d in draws)
-    unknown = sum(d is None for d in draws)
-    if unknown == len(draws) or (percent == 100 and selected + unknown == rejected):
-        low, high = person_interval95(review, total, percent)
-    else:
-        # With recorded draws the outcome is observed. If only some photo hashes
-        # are missing, span the possible outcomes instead of rounding an expectation.
-        low = interval95(review + selected, total)[0]
-        high = interval95(review + selected + (unknown if percent else 0), total)[1]
-    good = sum(row.get("defective") is False for row in rows)
-    good_rejected = sum(row.get("defective") is False and row["verdict"] == "NG" for row in rows)
-    return dict(split=split, photos=total, passed=passed, rejected=rejected, review=review, reviewDefects=defects,
-                reviewGood=review - defects, rejectSample=round(sample, 1), toPerson=round(to_person, 1),
-                personShare=to_person / total if total else 0.,
-                personShareLow=low, personShareHigh=high,
-                good=good, goodRejected=good_rejected, goodRejectUpper95=upper95(good_rejected, good))
+    progress: pass_progress.PassProgress | None = None
+    """Each condition of automatic pass with what is left, and two labelled estimates (pass_progress.py)."""
 
 
 def reject_draw(applied, model_state, percent):
@@ -212,11 +185,16 @@ def field_gate(project, model_id, state):
 
 
 def labelled_defects(project, state):
-    from . import photo_pages
-    normal = {name.casefold() for name in (store.normal_names(state) or [])}
+    from . import photo_pages, verdict
+    if not store.normal_names(state):
+        return None
     with photo_pages.connection(project) as db:
         rows = db.execute("select label, count(*) from photos where label is not null group by label").fetchall()
-    return sum(n for label, n in rows if str(label).casefold() not in normal) if normal else None
+    normal = verdict.project_normal_classes([name for name, _ in rows], state)
+    evidence = missed_evidence.load(project, state)
+    return sum(n for label, n in rows if label not in normal) + sum(
+        not missed_evidence.good_example(photo, True, evidence.of(pid, photo))
+        for pid, photo in state["photos"].items() if photo.get("label") in normal)
 
 
 def field_batch(project, model_id, state, gate, percent):
@@ -239,7 +217,8 @@ def field_batch(project, model_id, state, gate, percent):
     return {k: routed[k] for k in FieldBatch.model_fields}
 
 
-def forecast(request, project, model_id):
+def forecast(request, project, model_id, seen=None):
+    """``seen`` collects what this answer was computed from, for the progress shown beside it (pass_progress.py)."""
     from . import calibration
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
@@ -248,19 +227,24 @@ def forecast(request, project, model_id):
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
-    gate = field_gate(project, model_id, state) or {}
+    gate = missed_evidence.or_unknown(project, model_id, lambda: field_gate(project, model_id, state)) or {}
+    facts = designation.stored_pass_facts(project, state, model_id)
+    if seen is not None:
+        seen.update(state=state, applied=applied, gate=gate, percent=percent, split=split, facts=facts, rejectHeld=False,
+                    known=False, rows=[])
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
     hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, "normal_label_changed",
-                                             "unverifiable_inputs", field_evidence.REENTRY_REASON)
+                                             "unverifiable_inputs", *sorted(NO_CUTOFF_FAMILY),
+                                             field_evidence.REENTRY_REASON)
                         if reason in reasons), None)
     if not hold_reason and designation.would_reenter(state, model_id) and applied.get("mode") != "sorting":
         hold_reason = field_evidence.REENTRY_REASON
     if hold_reason:
         held = True
-        out.update(held=True, holdReason=hold_reason)
-        if "normal_label_changed" in reasons:
+        out.update(held=True, holdReason=hold_reason, remedy=cutoff_remedy(hold_reason, state))
+        if "normal_label_changed" in reasons or gate.get("normalLabelChanged"):
             # A new normal role invalidates the old cutoff and the cohort counts used to justify it.
             return out
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "OK" else row for row in rows]
@@ -274,7 +258,10 @@ def forecast(request, project, model_id):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
                    regionHold=applied.get("regionHold"))
         known = False
-    if known and rows and calibration.project_reject_hold(project, state, model_id):
+    reject_held = bool(known and rows and calibration.project_reject_hold(project, state, model_id))
+    if seen is not None:
+        seen.update(rows=rows, known=known, rejectHeld=reject_held)
+    if reject_held:
         # automatic rejection is stopped for this model: its rejects go to a person, as in inspection
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "NG" else row for row in rows]
     if known and rows:
@@ -291,10 +278,9 @@ def forecast(request, project, model_id):
                             toPersonLow=round(photos * counts["personShareLow"]) if counts["personShareLow"] is not None else None,
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
-    facts = designation.stored_pass_facts(project, state, model_id)
     minimum = designation.minimum_defects(state)
     defects = facts["defects"] if facts else 0
-    missed = facts["missed"] if facts else 0
+    missed = facts["missed"] if defects else None
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
     out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
@@ -341,4 +327,4 @@ def routing_forecast(project_id: str, model_id: str, request: Request):
     """With the current setting, how many photos per day go to a person, and what automatic pass still needs."""
     project = routes._project(request)
     routes._model(request, project, model_id)
-    return forecast(request, project, model_id)
+    return review_counts.model_outlook(request, project, model_id)

@@ -11,7 +11,7 @@ async function stepTo(page: Page, heading: Locator, no: string) {
 // 확인과 결과 읽기를 안전하고 일정하게: 한 장씩 확인의 단추 고정·초점·되돌리기, 판정의 모양,
 // 검사 실행 화면의 순서, 결과 화면의 현장 적용 줄, 도우미 승인 카드와 시트. 가짜 어댑터 위에서 돈다.
 
-/** 샘플로 시작해 학습을 마친 결과 화면까지 (시험 사진 40장 중 38장 정답) */
+/** 샘플로 시작해 학습을 마친 결과 화면까지 (시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출) */
 async function sampleResult(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
@@ -21,7 +21,7 @@ async function sampleResult(page: Page) {
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '시험 사진 40장 중 38장 정답',
+    '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
 }
 
@@ -272,7 +272,10 @@ test.describe('결과 화면', () => {
       page.getByRole('region', { name: '자동 합격' }).getByRole('link', { name: '검사 결과 확인' }),
     ).toHaveClass(/primary/);
     await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).not.toHaveClass(/primary/);
-    await expect(bar.getByRole('button', { name: '사진 추가 후 다시 학습' })).toHaveCount(0);
+    // 지정 전이고 놓친 불량이 있으면 모델 개선이 지정보다 먼저 보인다. 주 단추는 여전히 위 블록 하나다
+    const row = bar.locator('.model-note > .row').getByRole('button');
+    await expect(row).toHaveText(['사진 추가 후 다시 학습', '운영 모델로 지정…']);
+    await expect(row.first()).not.toHaveClass(/primary/);
     // 보고서·검사 영향 확인은 접힘 안. 모델 패키지는 운영 → 모델에 있다
     const fold = bar.locator('details.other-actions');
     await expect(fold).not.toHaveAttribute('open', '');
@@ -294,7 +297,7 @@ test.describe('결과 화면', () => {
     await sampleResult(page);
     const first = page.locator('article.wrong').first();
     await expect(first.locator('.why').first()).not.toBeEmpty();
-    await expect(first.locator('.acts').getByRole('button')).toHaveText(['확인 요청']);
+    await expect(first.locator('.acts').getByRole('button')).toHaveText(['이름표 확인 요청']);
     await expect(first.getByRole('button', { name: /크게 보기/ })).toBeVisible();
   });
 

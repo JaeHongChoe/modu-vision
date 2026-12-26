@@ -319,7 +319,7 @@ def test_sorting_inspection_reports_count_categories_without_inventing_defect_ve
     book.transition(run_id, ref.revision, "complete")
     html, _, sheets = files(api, api.post(prefix + f"/inspections/{run_id}/reports"))
     for document in (html, sheets):
-        for word in ("재검 대기", "자동 분류 1장 · 사람 확정 1장", "자동 판정 재검 3장 / 처리 4장",
+        for word in ("확인 대기", "자동 분류 1장 · 사람 확정 1장", "자동 판정 재검 3장 / 처리 4장",
                      "75.0%", "분류 · REVIEW", "분류 · NG", "불합격 마감", "확신도 60% 미만이면 재검"):
             assert word in document
         for word in ("양품/불량 분류", "합격 후보 재검", "놓친 불량 정정", "과검출 정정", "자동 합격 상태"):
@@ -342,10 +342,10 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
     entries = [
-        dict(name="1", truth="A", prediction="A", confidence=.6),
-        dict(name="2", truth="A", prediction="B", confidence=.5999),
-        dict(name="3", truth="B", prediction="A", confidence=.8),
-        dict(name="4", truth="B", prediction="B", confidence=.75),
+        dict(photoId="1", name="1", truth="A", prediction="A", confidence=.6),
+        dict(photoId="2", name="2", truth="A", prediction="B", confidence=.5999),
+        dict(photoId="3", name="3", truth="B", prediction="A", confidence=.8),
+        dict(photoId="4", name="4", truth="B", prediction="B", confidence=.75),
     ]
     matrix = {"labels": ["A", "B"], "cells": [[1, 1], [1, 1]]}
     result = dict(split="val", total=4, correct=2, confusion=matrix, stale=True, mistakes=entries[1:3])
@@ -370,14 +370,91 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
             assert word in document
         for word in ("놓친 불량", "자동 합격", "양품 이름표", "불량 종류별", "위치 수", "과검출"):
             assert word not in document
-    assert 'k-label">다르게 분류</p><p class="k-value">2장' in html
+    assert 'k-label">학습 당시 이름표 · 다르게 분류</p><p class="k-value">2장' in html   # stale
     if all_review:
-        assert 'k-label">재검 예상</p><p class="k-value">4장' in html
+        assert 'k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">4장' in html
         assert "자동 분류 대상 없음" in html
     else:
-        assert ('k-label">재검 예상</p><p class="k-value">1장' in html) is complete
-    assert ('k-label">재검 예상</p><p class="k-value">미측정' in html) is not complete
+        assert ('k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">1장' in html) is complete
+    assert ('k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">미측정' in html) is not complete
     assert ("59.99%" in sheets) is complete
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("split,total,selected,shared", [
+    ("test", 20, False, True),    # enough photos that did not choose the model
+    ("test", 19, False, False),   # fewer than 20 photos
+    ("val", 40, False, False),    # the photos that chose the model
+    ("test", 40, True, False),    # test photos that also chose the model
+    (None, 40, False, False),     # nothing says which photos these were
+])
+def test_sorting_report_prints_a_share_only_for_enough_photos_that_did_not_choose_the_model(
+        server, monkeypatch, deleted, split, total, selected, shared):
+    from backend.api.v2 import model_manifests
+    api, project, prefix = context(server)
+    model_id = uuid.uuid4().hex
+    result = dict(split=split, usedForSelection=selected, total=total, correct=total - 1, stale=True,
+                  confusion={"labels": ["A", "B"], "cells": [[total - 2, 1], [0, 1]]})
+    with store.transaction(project) as state:
+        state["variant"] = "kinds"
+        store.add_job(state, model_id, "training", last_state="done", splitCounts={"train": 8, "test": total},
+                      **(dict(deletedAt="2026-12-02T00:00:00Z", resultSummary=result) if deleted else {}))
+    if not deleted:
+        monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
+        monkeypatch.setattr(model_manifests, "model_state", lambda *_: {
+            "jobs": {model_id: dict(manifestDigest="digest", evaluation={})}, "photos": {}})
+        monkeypatch.setattr(routes, "model_results", lambda *_: result)
+        monkeypatch.setattr(inspection, "freeze_policy", lambda *_: {
+            "mode": "sorting", "policy": {"reviewThreshold": .6}, "policyState": {"review_threshold": .6}})
+    response = api.post(prefix + f"/models/{model_id}/reports")
+    row = {"집계 구분": {"test": "시험", "val": "검증"}.get(split, "기록 없음"), "평가 사진": str(total)}
+    html, _, sheets = files(api, response, expected_csv=Contains(row))
+    share = f"{(total - 1) / total:.1%}"
+    for document in (html, sheets):
+        assert ("일치율" in document) is shared and (share in document) is shared
+        assert (f"{total}장 중 {total - 1}장 일치" in document) is not shared
+
+
+class Contains(dict):
+    """A CSV of one row that has at least these cells."""
+    def __eq__(self, rows):
+        return len(rows) == 1 and self.items() <= rows[0].items()
+
+
+@pytest.mark.parametrize("decision,agreed,expected", [
+    ("NG", False, "불합격으로 확정 · 두 사람 확인 대기"),
+    ("NG", True, "처리 완료"),
+])
+def test_signed_report_does_not_call_a_reject_finished_while_its_second_person_is_awaited(
+        server, decision, agreed, expected):
+    api, project, prefix = context(server)
+    jid, model = uuid.uuid4().hex, uuid.uuid4().hex
+    root = inspection.home(project) / jid
+    root.mkdir(parents=True)
+    with inspection.connection(root) as db:
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(dict(
+            modelId=model, createdAt="2026-12-02T00:00:00Z", policy={"normalLabel": "정상"})),))
+        db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
+        db.execute("create table decisions(pid integer,revision integer,event text,previous text,decision text,actor text,at text)")
+        db.execute("insert into photos values(1,'가.png',?,?,'첫검사자','2026-12-02T01:00:00Z')",
+                   (json.dumps(dict(verdict="REVIEW", prediction="정상")), decision))
+        db.execute("insert into decisions values(1,1,'decision',null,?,'첫검사자','2026-12-02T01:00:00Z')", (decision,))
+    key = f"second/inspection/{jid}-1/1"
+    with store.transaction(project) as state:
+        state["secondCheckPercent"] = 100
+        state["reviewResults"] = {key: dict(
+            kind="second", id=key, item=key, source="inspection", run=jid, photoId="1", decision=decision,
+            firstReviewer="첫검사자", who="재확인자", action="agree", verdict=decision,   # J2: stored with the value agreed with
+            at="2026-12-02T02:00:00Z")} if agreed else {}
+    book = ledger()
+    ref = book.submit(dict(workspace_id="local", project_id=project["id"], actor_id="test", mode="local"),
+                      project["project_dir"], "inspection", {}, job_id=jid)
+    book.transition(jid, ref.revision, "complete")
+    html, _, sheets = files(api, api.post(prefix + f"/inspections/{jid}/reports"))
+    rows = html.split("<h2>사진별 판정</h2>")[1].split("</table>")[0]
+    assert "<td>불합격</td>" in rows and f"<td>{expected}</td>" in rows
+    assert ("처리 완료" in rows) is agreed and expected in sheets
 
 
 def test_model_report_retained_summary_and_disk_refusal(server, monkeypatch):
@@ -399,8 +476,9 @@ def test_model_report_retained_summary_and_disk_refusal(server, monkeypatch):
     assert "불량 종류별 집계" in workbook and "맞게 분류" in sheets
     # The type name is the screen's (a classification project without the good/defect variant is 종류 분류)
     assert " · 종류 분류 · " in html
-    # Times are rendered as wall-clock values; the zone is named once, in its own row (this server runs in UTC).
-    assert html.count("UTC") == 1 and "<td>시각 표시 시간대</td><td>UTC</td>" in html
+    # Times are rendered as wall-clock values; the zone is named beside the two times of the first page and once behind
+    # it, in its own row (this server runs in UTC).
+    assert html.count("UTC") == 3 and "<td>시각 표시 시간대</td><td>UTC</td>" in html
     assert model_id not in html
 
 
@@ -524,7 +602,7 @@ def test_anomaly_receipt_recovers_recorded_edge_and_keeps_blind_scores_hidden(se
         assert "합격 후보 0.42 미만" in doc and "불합격 후보 0.96 이상" in doc
         assert "이상 점수" in doc and "0.63" in doc and "good" not in doc
         assert "표본 확인" in doc and "0.32159" not in doc
-        assert "확정 대기" in doc
+        assert "확인 대기" in doc
     rows = list(csv.DictReader(io.StringIO(b"".join(inspection.csv_chunks(root)).decode("utf-8-sig"))))
     assert rows[0]["점수"] == "0.63" and rows[1]["점수"] == ""
     assert "0.32159" not in str(rows[1])

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, designation, drift_watch, notice_follow, pass_stops, store
+from backend.api.v2 import decision_records, designation, drift_watch, inspection, notice_follow, pass_stops, store
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import held_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
@@ -104,6 +104,10 @@ def forget(case, sent=PASS):
 def many(case, count):
     """``count`` records like the one of the case, each with a picture of its own, all told as a pass."""
     ids = [f"{run_id(case.run)}-{index}" for index in range(1, count + 1)]
+    with inspection.connection(inspection.home(case.project) / run_id(case.run)) as run:   # a pass has its photo in its inspection
+        kept = ",".join(column for _, column, *_ in run.execute("pragma table_info(photos)") if column not in ("id", "name"))
+        run.executemany(f"insert into photos(id,name,{kept}) select ?,?,{kept} from photos where id=1",
+                        ((index, f"part-{index}.png") for index in range(2, count + 1)))
     with decision_records.connection(case.receiver.directory) as db:
         at, body = db.execute("select at,body from mes.decisions where id=?", (case.record_id,)).fetchone()
         for index, identifier in enumerate(ids[1:], 2):

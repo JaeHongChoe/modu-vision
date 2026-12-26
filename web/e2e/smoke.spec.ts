@@ -55,7 +55,7 @@ test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ pag
   // 4. 결과 확인 (끝나면 저절로 넘어온다)
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '시험 사진 40장 중 38장 정답',
+    '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
   await expect(page.getByText('오판정 사진', { exact: false }).first()).toBeVisible();
   await page.getByRole('button', { name: '예시 사진 2로 판정' }).click();

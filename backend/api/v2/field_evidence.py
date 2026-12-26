@@ -14,8 +14,9 @@ from pathlib import Path
 from PIL import Image
 
 from backend.engine import training_files
-from . import designation, drift_watch, field_reviews, field_tally, inspection_region, review_claims, store, verdicts
+from . import designation, drift_watch, field_reviews, field_tally, inspection_region, review_claims, store, stored_values, verdicts
 from .field_reviews import sync as sync_reviews
+from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, says
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
@@ -109,6 +110,7 @@ def schema(db):
     db.execute("""create table if not exists mes.field_recounts(
         at real not null, units integer not null, gates_closed integer not null, reason text not null)""")
     db.execute("drop index if exists mes.field_unnamed")   # of a development version: a record that is no JSON stopped it
+    db.execute(f"create index if not exists mes.field_no_model on decisions(id) where {stored_values.UNASSIGNED}")
     db.execute(f"""create index if not exists mes.field_no_rule on decisions(json_extract(body,'$.modelId')) where {_UNNAMED}""")
     db.execute("""create table if not exists mes.field_behind(
         key text not null, id text not null, missed integer not null, primary key(key,id)) without rowid""")
@@ -542,9 +544,9 @@ def feared(found):
         receivedAt=a["receivedAt"] if _number(a.get("receivedAt")) else times[0])
 
 
-def assignments(db, key):
-    """The records of one sample that can be counted (``countable``)."""
-    return (row for row in _records(db, key) if not row.get("assignmentUnread"))
+def assignments(db, key, *, include_unread=False):
+    """Records of one sample. When grouping whole units, retain damaged links as the gate does."""
+    return (row for row in _records(db, key) if include_unread or not row.get("assignmentUnread"))
 
 
 def _records(db, key):
@@ -553,7 +555,8 @@ def _records(db, key):
     A name that says no model is no rule's: it finds the records that say it and no others."""
     model = json.loads(key)[0] if _names_a_model(key) else None
     return _assignments(db, f"""json_extract(body,'$.fieldAssignment.key') is not null and json_extract(body,'$.fieldAssignment.key')=?
-        union all select {_READ} where {_UNNAMED} and json_extract(body,'$.modelId')=?""", (key, model))
+        union all select {_READ} where {_UNNAMED} and json_extract(body,'$.modelId')=?
+        union all select {_READ} where {stored_values.UNASSIGNED} and {_UNNAMED} and ? is not null""", (key, model, model))
 
 
 # An assignment that names no rule (``_names_a_model``). A record that is no JSON is none of them, and stops nothing here: this
@@ -563,6 +566,7 @@ _UNNAMED = f"""case when json_valid(body) then coalesce(json_type(body,'$.fieldA
         case when json_valid(json_extract(body,'$.fieldAssignment.key'))
              then {blank("json_extract(body,'$.fieldAssignment.key')", "$[0]")} else 1 end else 1 end else 0 end"""
 _READ = f"""json_object(
+        'stored',json_remove(body,'$.regions','$.inputStats','$.overrideHistory','$.fieldAssignment'),
         'fieldAssignment',json_extract(body,'$.fieldAssignment'),
         'overrideHistory',json_extract(body,'$.overrideHistory'),
         'driftReviewHeld',coalesce(json_extract(body,'$.driftReviewHeld'),json_extract(body,'$.fieldReviewPolicy.driftHeld'),0),
@@ -581,6 +585,9 @@ _READ = f"""json_object(
 def _assignments(db, where, args):
     for raw, _, _ in db.execute(f"select {_READ} where {where} order by at,id", args):
         row = json.loads(raw)
+        saved = stored_values.record(row.pop("stored"))
+        row["storedUnreadable"] = bool(stored_values.marks(saved) or
+                                       saved.get("source") and (not stored_values.named(saved) or row["at"] is None))
         if not complete(found := row["fieldAssignment"]):
             row.update(fieldAssignment=feared(found), assignmentUnread=True)
             if row["fieldAssignment"]["bundle"] is None:
@@ -746,6 +753,17 @@ def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, ph
                 **({"sampled": sampled} if sampled is not None else {}), **({"filesUnproven": True} if unproven else {}))
 
 
+def undrawn(project, config, state, would_pass, drift_held=False):
+    """What ``assign`` finds for a photo that nobody keeps: the gate now, without a sample, a bundle or a record."""
+    from . import decision_records, store
+    config = current_controls(config, state, enforce_designation=True)
+    config["driftHeld"] = drift_held or config["driftHeld"]
+    with decision_records.connection(store.v2_dir(project)) as db:
+        gate = permission(config, read(db, config["key"]))
+    return dict(stream="unsampled", suspended=gate["reviewAllNormal"], reason=gate["reason"], wouldPass=would_pass,
+                passAuthority=authority(gate))
+
+
 def reject_sampled(key, digest, percent):
     """Whether a reject of this photo, made while automatic pass is held, is sampled for a person.
 
@@ -876,7 +894,7 @@ def pending_archives(project, run_ids):
                     and coalesce(json_type(body,'$.fieldAssignment'),'null')!='null'
                     and (json_extract(body,'$.verdict')='재검' or json_extract(body,'$.verdict')='합격' and {ODD_ASSIGNMENT})""",
                               (run + "-", run + "."))
-            if any(item["modelId"] not in retired and (
+            if any((not stored_values.named(item) or item["modelId"] not in retired) and (
                     _unknown_and_waiting(item) or _direct(item) and _required_photo(assigned(item), item["verdict"]))
                    for item in (json.loads(raw) for raw, in rows)):
                 pending.add(run)
@@ -896,7 +914,8 @@ def pending_run_review(db, run_id, state):
     for body, in db.execute("""select body from mes.decisions where id>=? and id<?
             and coalesce(json_type(body,'$.fieldAssignment'),'null')!='null'""", (run_id + "-", run_id + ".")):
         item = json.loads(body)
-        if item.get("trial") or state.get("jobs", {}).get(item.get("modelId"), {}).get("deletedAt"):
+        if item.get("trial") is True or (stored_values.named(item)
+                and state.get("jobs", {}).get(item["modelId"], {}).get("deletedAt")):
             continue
         if _unknown_and_waiting(item):
             return True
@@ -950,6 +969,23 @@ def _answered_good(assignment):
     return bool(assignment["wouldPass"])
 
 
+def _deleted_second_checks(db, model, state):
+    """How many photos of deleted inspections one person passed that wait for a second person now. Nobody can confirm
+    them there: with the two-person check on they are the cause the operation page names."""
+    from . import decision_records
+
+    runs = [run for run, entry in state.get("archivedInspections", {}).items() if entry.get("deletedAt")]
+    if not runs or not review_claims.checking(state):
+        return 0
+    rows = db.execute("""select d.body from json_each(?) as r cross join mes.decisions d
+                          on d.id>r.value||'-' and d.id<r.value||'.' where json_valid(d.body)
+                          and json_extract(d.body,'$.humanVerdict')='OK' and json_extract(d.body,'$.modelId')=?
+                          and coalesce(json_extract(d.body,'$.trial'),0)=0""", (json.dumps(runs), model))
+    items = (decision_records.record_recovery.readable(body) for body, in rows)
+    return sum(item is not None and decision_records.pass_held(item, state) == [decision_records.SECOND_CHECK_PENDING]
+               for item in items)
+
+
 def _counts_as_evidence(row):
     # A partial receipt cannot add a catch or a verified good part. Do not erase
     # a miss already charged to this rule when repairing its favorable counts.
@@ -997,7 +1033,7 @@ def word(row):
                  or truth == "NG" and verdicts.capture_unproven(row))
     # The files of the model changed around this photo, and nothing proves that the ones it is named after judged it: no
     # evidence for them, and a miss all the same.
-    held = drift or bool(a.get("filesUnproven"))
+    held = drift or bool(a.get("filesUnproven") or row.get("storedUnreadable") or stored_values.marks(row))
     audit = a["stream"] == "audit"
     return dict(
         # A held-period reject no person confirmed neither counts nor waits. It still shows which photos are of one part.
@@ -1020,7 +1056,7 @@ def word(row):
         changed=(row.get("secondCheckedAt") or changed_at(history) or None) if history else None)
 
 
-def summarize(rows, *, complete_good=False):
+def summarize(rows, *, complete_good=False, counted=None):
     """The count of a rule from all its records, in the order of their arrival: the definition. ``field_tally`` keeps it
     by its parts, and is compared with this at every start."""
     # A carried decision repeats an earlier person's decision on identical
@@ -1060,7 +1096,7 @@ def summarize(rows, *, complete_good=False):
     # effect immediately, including when an earlier review is still pending.
     pending = False
     first_pending = None
-    for bundle in bundles.values():
+    for unit, bundle in bundles.items():
         totals["observedPassMiss"] |= bundle["passMiss"]
         if bundle["passMiss"] and (bundle["excluded"] or bundle["streams"].get("unsampled", {}).get("missed")):
             totals["unmeasuredPassMiss"] = True
@@ -1101,6 +1137,8 @@ def summarize(rows, *, complete_good=False):
                 totals["waitingForReview"] = first_pending
             else:
                 totals["caught"] += 1
+                if counted is not None:
+                    counted.append(unit)
         totals["confirmedGood"] += (
             (not complete_good or (bool(eligible) and not pending and "unsampled" not in streams))
             and any(b["good"] for b in streams.values()) and not any(b["defect"] for b in streams.values())
@@ -1109,14 +1147,17 @@ def summarize(rows, *, complete_good=False):
     return totals
 
 
-def summarize_reentry(rows, since):
+def received_since(rows, since):
     # Apply identity links across both periods so replaying an old photo or
     # adding a view of an old part never supplies a new independent bundle.
     canonical = unified_bundles(rows)
     old = {canonical[row["fieldAssignment"]["bundle"]] for row in rows
            if row["fieldAssignment"].get("receivedAt", row["fieldAssignment"].get("assignedAt", 0)) < since}
-    fresh = [row for row in rows if canonical[row["fieldAssignment"]["bundle"]] not in old]
-    summary = summarize(fresh, complete_good=True)
+    return [row for row in rows if canonical[row["fieldAssignment"]["bundle"]] not in old]
+
+
+def summarize_reentry(rows, since):
+    summary = summarize(received_since(rows, since), complete_good=True)
     return dict(since=since, **{k: summary[k] for k in ("caught", "missed", "confirmedGood")})
 
 
@@ -1249,7 +1290,7 @@ def rules_of(db, found, model):
     """The rules whose count reads a record with this assignment: the one it names, or every one of its model."""
     if found is None:
         return set()
-    if isinstance(found, dict) and _names_a_model(found.get("key")):
+    if isinstance(found, dict) and isinstance(found.get("key"), str) and _names_a_model(found["key"]):
         return {found["key"]}
     return {key for key, in db.execute("select key from mes.field_summary where json_extract(key,'$[0]')=?", (model,))}
 
@@ -1392,7 +1433,7 @@ def apply(project, model_id, state, facts):
         state = store.metadata(project)[0]
         config = current_controls(config, state)
     config["inputsKnown"] = excluded_inputs(project, model_id)[2]
-    with decision_records.connection(directory) as db:
+    with prediction_write(), decision_records.connection(directory) as db:
         field_reviews.ensure_current(db, project, state)
         field = read(db, config["key"])
         if "waitingForReview" not in field:
@@ -1405,6 +1446,8 @@ def apply(project, model_id, state, facts):
         gate = permission(config, field)
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
+            if waiting := _deleted_second_checks(db, model_id, state):
+                field["deletedSecondChecks"] = waiting
         field.pop("_otherStops", None)
         # What the unit counts would be with this rule in use: shown, never stored (``register``).
         # The keys are only compared, as bytes: one that is not UTF-8 stops no other rule.

@@ -57,7 +57,7 @@ export const drift = {
       return `${n(count)}장 · ${text}`;
     },
   },
-  verdict: { pass: '합격', review: '재검 대기', fail: '불합격', category: '종류 분류 완료' },
+  verdict: { pass: '합격', review: '확인 대기', fail: '불합격', category: '종류 분류 완료' },
 
   table: {
     caption: '허용 범위와 비교',

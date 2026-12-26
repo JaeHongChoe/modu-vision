@@ -6,6 +6,7 @@ import { evidenceState, isModelStop } from '../../domain/passEvidence';
 import { ReentryDetails } from '../result/PassEvidence';
 import { fieldSample } from './evidenceSample';
 import { useApi, type Project } from '../../api';
+import type { OperatingModel } from '../../messages.designated';
 import type { OverviewPassCriterion as PassCriterion } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -138,9 +139,12 @@ export function PassCriterionCard({
   conflict,
   modelPending,
   onCheck,
+  operating,
 }: {
   project: Project;
   modelId: string | null;
+  /** 현장 확인 수가 어느 모델의 수인지 (지정 이력) */
+  operating?: OperatingModel | null;
   criterion: PassCriterion;
   revision?: string | null;
   stale: boolean;
@@ -221,7 +225,7 @@ export function PassCriterionCard({
               {!stopped && evidenceState(field) === 'held' && <strong>{copy.fieldLabel} </strong>}
               {sample
                 ? (!field.field?.waitingForReview || sample.defects > 0) &&
-                  copy.field(sample.defects, sample.missed)
+                  copy.field(sample.defects, sample.missed, operating)
                 : copy.unknownField}
               {field.field?.deletedReview && <> {E.field.deletedCount}</>}
               {!field.field?.deletedReview && field.field?.waitingForReview && (
@@ -269,7 +273,9 @@ export function PassCriterionCard({
               <ComparedPhotos criterion={criterion} task={project.task} />
               {project.task !== 'enhancement' && (
                 <p className="small">
-                  {sample ? copy.field(sample.defects, sample.missed) : copy.unknownField}
+                  {sample
+                    ? copy.field(sample.defects, sample.missed, operating)
+                    : copy.unknownField}
                 </p>
               )}
             </>

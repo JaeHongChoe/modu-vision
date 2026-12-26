@@ -9,6 +9,7 @@ import type { FieldAssessment } from './api/generated';
 import { particle } from './domain/josa';
 import { formatShortId } from './domain/format';
 import { num } from './domain/num';
+import { designatedModel, type OperatingModel } from './messages.designated';
 import { classReview } from './messages.routing';
 
 const facts = (f: ValidationFacts) =>
@@ -169,6 +170,11 @@ export const operation = {
     /** 서버의 지정 거절 문장(designation.held_out_sentence)과 같은 문장 */
     heldOutNotRecomputed: (rows: number, unmatched: number) =>
       `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
+    unreadTitle: '저장된 평가 결과를 읽을 수 없습니다',
+    /** 서버의 문장(designation.UNREAD_RESULTS)과 같은 문장 */
+    unreadBody: '저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
+    unreadAsk:
+      '운영 모델로 쓰기 전에 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오. 확인할 때까지 이 모델은 합격 후보를 자동으로 합격시키지 않습니다.',
     passCutoff: (percent: string) => `판정 기준 ${percent} · 자동 합격 보류 전`,
     warnMissedBody: (n: number) =>
       `평가 사진의 불량 중 ${num(n)}장이 합격 후보입니다. 불량은 합격시키면 안 됩니다.`,
@@ -335,10 +341,12 @@ const evidenceRate = new Intl.NumberFormat('ko-KR', {
 const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
 
 export const overview = {
+  omittedInspections: (count: number) =>
+    `검사 ${num(count)}건의 상태를 계산하지 못해 목록에서 제외했습니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.`,
   title: '운영 현황',
   normalRequired: {
     title: '양품 이름표를 지정하십시오',
-    body: '업데이트할 때 기존 이름에서 양품 이름표를 하나로 정할 수 없었습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
+    body: '현재 양품으로 지정된 이름표가 없습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
   },
   lead: '운영 모델의 상태, 지금 사람이 할 일, 입력과 오늘의 검사를 한곳에서 봅니다.',
   loading: '운영 현황을 불러오는 중…',
@@ -353,7 +361,7 @@ export const overview = {
   statusFailed:
     '운영 상태를 불러오지 못했습니다. 자동 합격 기준, 검사 입력 상태와 운영 알림을 확인하지 못했습니다.',
   reloadStatus: '운영 상태 다시 불러오기',
-  runsFailed: '검사 목록을 읽지 못해 남은 재검과 실시간 검사 상태를 확인할 수 없습니다.',
+  runsFailed: '검사 목록을 읽지 못해 확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다.',
   restoration: {
     lead: '사진 복원 프로젝트입니다. 복원 전후의 화질을 비교합니다.',
     empty: '등록한 사진이 없습니다. 복원 학습에 쓸 기준 사진을 추가하십시오.',
@@ -380,7 +388,7 @@ export const overview = {
       '프로젝트 담당자에게 모델 학습과 운영 준비 상태를 확인하십시오. ' +
       (inspect
         ? '재검이 남아 있으면 이곳에서 확인을 시작할 수 있습니다.'
-        : '검사 후에는 검사 기록과 남은 재검 수를 볼 수 있습니다.'),
+        : '검사 후에는 검사 기록과 확인 대기 장수를 볼 수 있습니다.'),
     empty: '등록한 사진이 없습니다. 먼저 사진을 추가하고 학습에 쓸 이름표를 확인하십시오.',
     add: '사진 추가',
     after: '사진을 준비한 뒤',
@@ -456,7 +464,7 @@ export const overview = {
     lineStartAria: (n: number) => `라인 재검 ${ko(n)}장 확인 시작`,
     lineRecordsStartAria: (n: number) => `라인 재검 ${ko(n)}건 확인 시작`,
     lineError: '라인 재검 목록을 불러오지 못했습니다.',
-    failed: '검사 목록을 불러오지 못해 남은 재검 수를 확인할 수 없습니다.',
+    failed: '검사 목록을 불러오지 못해 확인 대기 장수를 확인할 수 없습니다.',
     reload: '검사 목록 다시 불러오기',
     archivedReview: '보관한 검사의 현장 확인이 남아 있습니다.',
     reviewRuns: (n: number) => `검사 ${ko(n)}건에 남아 있습니다`,
@@ -493,7 +501,7 @@ export const overview = {
     moreRuns: (n: number) => `다른 미처리 내역 ${ko(n)}건 보기`,
     currentPage: (current: number, pages: number) => ko(current) + ' / ' + ko(pages) + '쪽',
     deleted: (n: number, partial: boolean) =>
-      '삭제한 검사에 남은 재검 ' + (partial ? '최소 ' : '') + ko(n) + '장',
+      '삭제한 검사의 확인 대기 ' + (partial ? '최소 ' : '') + ko(n) + '장',
     deletedNote: (admin: boolean) =>
       '해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다. ' +
       (admin
@@ -520,7 +528,7 @@ export const overview = {
     samplesUnknown: '표본 확인 대기 여부를 알 수 없습니다. 자동 합격 근거를 다시 확인하십시오.',
     samplesNote: '부품 하나에 여러 사진이 있을 수 있습니다. 기한을 넘기면 자동 합격을 보류합니다.',
     samplesElsewhere:
-      '검사 목록에 남은 재검은 없습니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
+      '검사 목록에 확인 대기 사진은 없습니다. 결정 기록에서 라인 판정과 보관한 검사를 확인하십시오.',
     pendingOnly: '표본 확인 대기',
     records: '결정 기록 보기',
   },
@@ -636,10 +644,11 @@ export const overview = {
     differentArea: '학습 당시의 저장 평가는 현재 검사 영역의 자동 합격 근거로 쓸 수 없습니다.',
     reassessed:
       '다시 평가한 결과만으로는 자동 합격 기준에 필요한 불량 사진 수를 확인할 수 없습니다. 아래 시험 사진 수에는 양품도 포함됩니다.',
-    field: (n: number, misses: number) =>
-      n === 0
-        ? '현장에서 확인한 불량 부품이 아직 없습니다. 놓친 불량은 미측정입니다.'
-        : `현장에서 확인한 불량 부품 ${num(n)}개 중 놓친 불량은 ${num(misses)}개입니다.`,
+    field: (n: number, misses: number, model?: OperatingModel | null) =>
+      (n === 0
+        ? `${designatedModel.name(model)}에 대해 현장에서 확인한 불량 부품이 아직 없습니다. 놓친 불량은 미측정입니다.`
+        : `${designatedModel.name(model)}에 대해 현장에서 확인한 불량 부품 ${num(n)}개 중 놓친 불량은 ${num(misses)}개입니다.`) +
+      designatedModel.scope(model),
     fieldLabel: '저장 평가와 현장 확인이 모두 필요합니다.',
     located: (missed: number) => ` · 위치를 찾지 못한 불량 사진 ${num(missed)}장`,
     beforeModel: '아직 운영 모델이 없습니다.',

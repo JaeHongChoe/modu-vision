@@ -329,7 +329,21 @@ def test_restore_does_not_bring_back_a_session_planted_in_the_archive(team, tmp_
             return None
         return planted if name == store else content
 
-    repack(folder / "backup.tar.gz", folder / "planted.tar.gz", plant)  # the manifest is untouched
+    repack(folder / "backup.tar.gz", folder / "listed.tar.gz", plant)  # the manifest is untouched
+    with pytest.raises(ValueError, match="기록 저장소 SHA-256 불일치 · " + store):
+        restore(folder / "refused", folder / "listed.tar.gz")
+
+    def forge(name, content):
+        """The same, by someone who also corrects the list of stores inside the archive."""
+        if name != ".team-backup.json":
+            return plant(name, content)
+        listed = json.loads(content)
+        for suffix in ("-wal", "-shm"):
+            listed["stores"].pop(store + suffix, None)
+        listed["stores"][store] = hashlib.sha256(planted).hexdigest()
+        return json.dumps(listed).encode()
+
+    repack(folder / "backup.tar.gz", folder / "planted.tar.gz", forge)
     capsys.readouterr()
     restore(folder / "restored", folder / "planted.tar.gz")
     told = capsys.readouterr().out

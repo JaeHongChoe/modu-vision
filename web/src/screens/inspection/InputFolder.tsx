@@ -1,6 +1,7 @@
 import type { InspectionFolders } from '../../api';
 import { useFolderPhotos, type InspectionInputPhotos } from '../../api/folders';
 import { LinkButton } from '../../components/Button';
+import { sbStart } from '../../messages.sbStart';
 import { folderFacts as M } from '../../messages.folders';
 
 /** 고를 수 있는 입력 폴더. 학습 사진을 가져온 폴더는 그렇게 표시하고 맨 뒤에 둔다 (고를 수는 있다). */
@@ -22,7 +23,9 @@ export function inputOptions(folders: InspectionFolders | undefined) {
 export function refusal(answer: InspectionInputPhotos | undefined, live: boolean) {
   // 열리지 않은 채 시간이 다 된 폴더는 photosMore로 구별한다
   if (answer?.unreadable) return answer.photosMore ? M.silent : M.unreadable;
-  return !live && answer?.tooMany ? M.tooMany : null;
+  if (live || !answer) return null;
+  if (answer.tooMany) return M.tooMany;
+  return answer.photos === 0 && !answer.photosMore ? sbStart.emptyFolder : null;
 }
 
 /**

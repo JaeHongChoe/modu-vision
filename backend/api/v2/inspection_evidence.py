@@ -11,6 +11,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from . import stored_values
+
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
@@ -238,7 +240,7 @@ def _earlier(previous, created, trial):
 
     out = []
     with connection(previous) as db:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         when = spec.get("createdAt") or ""
         if when >= created:
             return out
@@ -281,7 +283,7 @@ def _earlier(previous, created, trial):
                 if sorting and row["decision"] == "NG":
                     # A human closure of an unreadable photo is a reject, not a category called NG.
                     result = db.execute("select result from photos where id=?", (row["id"],)).fetchone()[0]
-                    sorting = not failed(json.loads(result or "{}"))
+                    sorting = not failed(stored_values.photo(json.loads(result or "{}")))
                     if sorting and facts.get("inputIssue") and db.execute(
                             "select 1 from sqlite_master where name='decision_notes'").fetchone():
                         sorting = not db.execute("""select 1 from decision_notes where pid=? and revision=(

@@ -16,7 +16,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from . import acceleration, calibration, designation, evaluation_jobs, inspection_region, model_kind
 from . import response_models as output
-from . import routes, store, verdict
+from . import routes, store, stored_results, verdict
 from .display_names import TASK_NAMES, TRIAL_NOTICE, display_zone, model_number, model_reference, task_title
 from .errors import ApiV2Error
 from .package_privacy import portable_metadata, write_graph
@@ -292,6 +292,7 @@ def metadata(project, model_id):
 
             roles = _evaluation_class_semantics(meta, task)["roles"]
             normal = verdict.project_normal_classes(meta["classes"], state, roles)
+            stored_results.require(project, model_id, "validation_scores.json")
             selected = routes._validation_policy(model, state) or {}
             operating.update(
                 normal=sorted(normal),

@@ -180,13 +180,17 @@ class PageRequests:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "GET" or not scope["path"].startswith("/api/v2/"):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/v2/"):
             return await self.app(scope, receive, send)
-        token = _page.set(_Page())
-        try:
-            await self.app(scope, receive, send)
-        finally:
-            _page.reset(token)
+        from . import label_names
+        with label_names.one_reading():
+            if scope["method"] != "GET":
+                return await self.app(scope, receive, send)
+            token = _page.set(_Page())
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                _page.reset(token)
 
 
 @contextmanager

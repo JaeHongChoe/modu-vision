@@ -1,9 +1,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ledgerFileName } from '../domain/ledgerFile';
 import { useApi } from './context';
 import { useFileDownload } from './fileDownload';
 import { inspectionStartError, keys } from './hooks';
 import type { InspectionChoice } from './inspection';
 import { useSiteApi } from './siteHooks';
+import type { Project, ProjectSummary } from './types';
 import type {
   DecisionExportFormat,
   DecisionExportQuery,
@@ -133,9 +135,17 @@ export function useDecisions(projectId: string | undefined, query: DecisionQuery
 
 export function useExportDecisions(projectId: string) {
   const site = useSiteApi();
+  const qc = useQueryClient();
   return useFileDownload(
-    (v: { query: DecisionExportQuery; format: DecisionExportFormat; part: number }) =>
-      site.exportDecisions(projectId, v.query, v.format),
+    async (v: { query: DecisionExportQuery; format: DecisionExportFormat; part: number }) => {
+      const file = await site.exportDecisions(projectId, v.query, v.format);
+      // 관리 화면은 프로젝트를 열지 않고 목록에서 고르므로, 이름이 목록에만 있을 수 있다.
+      const name =
+        qc.getQueryData<Project>(keys.project(projectId))?.name ??
+        qc.getQueryData<ProjectSummary[]>(keys.projects)?.find((p) => p.id === projectId)?.name ??
+        '';
+      return { ...file, filename: ledgerFileName(name, v.query, v.format) };
+    },
     ({ filename }, { part }) => decisionFileName(filename, part),
   );
 }

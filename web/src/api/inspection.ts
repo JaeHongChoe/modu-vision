@@ -251,6 +251,9 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 현재 판정에 대한 서버 설명. 사람이 확정한 뒤에는 처음 재검으로 온 이유와 다를 수 있다. */
   reasonCode?: string | null;
   reasonMessage?: string | null;
+  /** 모델이 양품으로 본 사진을 재검으로 보낸 까닭이 모델에 있을 때: 합격 기준을 정하지 못하는 모델이라 근거가 쌓여도 열리지 않는다 */
+  passHoldReason?:
+    'trained_from_nothing' | 'model_without_pass_cutoff' | 'more_than_two_labels' | null;
   /**
    * 서버가 매긴 불량 가능성 (분류: 양품 예측이면 1 − 확신도, 불량 예측이면 확신도, 이상 영역: 점수).
    * null은 점수가 없어 사람이 꼭 봐야 하는 사진(처리 오류 등), 없음(undefined)은 이전 서버다.
@@ -275,7 +278,7 @@ export interface InspectionRow extends AnomalyThresholds {
    * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
    * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
    * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
-   * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때, 판정 기록에 해석할 수 없는 항목이 있을 때 온다. 그 밖의 재검토에는 없다.
+   * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때, 판정 기록을 확인할 수 없을 때 온다. 그 밖의 재검토에는 없다.
    */
   returnedFor?:
     | 'source_decision_changed'
@@ -310,7 +313,7 @@ export interface InspectionRow extends AnomalyThresholds {
    */
   undoRecords?: 'undo' | 'disagreement' | null;
   /**
-   * 검사 이력에 해석할 수 없는 항목이 있는 사진. 서버는 불합격만 저장하고, 저장한 불합격은 되돌리지 않는다. 합격,
+   * 검사 이력에 해석할 수 없거나 판정 기록과 다른 항목이 있는 사진. 서버는 불합격만 저장하고, 저장한 불합격은 되돌리지 않는다. 합격,
    * 되돌리기, 이견 정리, 영역 확인, 합격에 대한 동의는 거절한다(record_unmatched).
    */
   rejectOnly?: boolean;

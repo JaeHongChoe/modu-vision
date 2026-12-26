@@ -2,7 +2,13 @@ import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { useApi, useCapabilities, type ProjectSummary, type ReviewEntry } from '../../api';
+import {
+  useApi,
+  useCapabilities,
+  type HomeState,
+  type ProjectSummary,
+  type ReviewEntry,
+} from '../../api';
 import type { Action } from '../../api/generated';
 import { expectedClaim, forgetVerdicts, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
@@ -18,6 +24,7 @@ import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
 import { passHold, type PassHolds } from '../../api/homeHooks';
 import { queue as LQ, reasons as REASONS } from '../../messages.labelQuality';
+import { imported as IM } from '../../messages.secondlabel';
 import { ProjectHeldNote } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
@@ -126,7 +133,8 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
   if (g.kind === 'second' && first.firstReviewer) {
     // 이전 서버의 응답에 첫 이름표가 있어도 독립 표시를 내기 전에는 가린다.
     const decision = first.source === 'photo' ? M.independent : firstDecision(first);
-    return opening(M.firstBy(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
+    const by = first.imported ? IM.by : M.firstBy;
+    return opening(by(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
   }
   if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
     return opening(M.because(first.reason));
@@ -214,6 +222,7 @@ export function TodayQueue({
   queue,
   inspectionTotals,
   held,
+  uncounted,
   primary = true,
 }: {
   queue: QueueRows;
@@ -223,6 +232,8 @@ export function TodayQueue({
   primary?: boolean;
   /** 요약 조회가 실패한 경우(null)에는 마지막으로 본 프로젝트 상세를 현재 상태로 쓰지 않는다. */
   held?: PassHolds | null;
+  /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
+  uncounted?: HomeState['uncounted'];
 }) {
   const { rows, failed, pending } = queue;
   if (!rows.length) {
@@ -259,6 +270,7 @@ export function TodayQueue({
           primary={primary}
           inspection
           {...(held !== undefined ? { held } : {})}
+          {...(uncounted ? { uncounted } : {})}
         />
       )}
       {rejects.length > 0 && (
@@ -330,6 +342,7 @@ function QueueBlock({
   inspection,
   note = M.scope,
   held,
+  uncounted,
 }: {
   queue: QueueRows;
   id: string;
@@ -341,6 +354,8 @@ function QueueBlock({
   /** 제목 아래의 설명 (검사 사진의 목록에만) */
   note?: string;
   held?: PassHolds | null;
+  /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
+  uncounted?: HomeState['uncounted'];
 }) {
   const person = usePersonName();
   const api = useApi().projectAccess!;
@@ -456,13 +471,17 @@ function QueueBlock({
                       )}
                       {extra ? ` · ${extra}` : ''}
                     </span>
-                    {g.kind === 'inspection' && !trial && (
-                      <ProjectHeldNote
-                        projectId={g.project.id}
-                        held={held && passHold(held, g.project.id)}
-                        className="queue-held"
-                      />
-                    )}
+                    {g.kind === 'inspection' &&
+                      !trial &&
+                      (held === null || uncounted?.some((u) => u.projectId === g.project.id) ? (
+                        <span className="queue-held pass-flag unknown">{H.passUnknown}</span>
+                      ) : (
+                        <ProjectHeldNote
+                          projectId={g.project.id}
+                          held={held && passHold(held, g.project.id)}
+                          className="queue-held"
+                        />
+                      ))}
                   </span>
                   <span className="acts">
                     {!shared ? (

@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
+import { sbStart } from '../src/messages.sbStart';
 import { partImage, png } from './images';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
@@ -86,8 +87,14 @@ export async function call<T = unknown>(
 }
 
 export async function api<T = unknown>(path: string, json?: unknown, method?: string): Promise<T> {
+  // 양품 이름표는 화면이 본 설정 번호와 함께만 저장된다. 시험 자료를 만들 때는 바로 앞에서 읽은 번호를 쓴다.
+  const seen =
+    method === 'PATCH' && json !== null && typeof json === 'object' && 'normalLabel' in json
+      ? (await call(path)).headers.get('etag')
+      : null;
   const r = await call<T>(path, {
     ...(json === undefined ? {} : { json }),
+    ...(seen ? { headers: { 'If-Match': seen } } : {}),
     ...(method ? { method } : json === undefined ? {} : { method: 'POST' }),
   });
   if (r.status >= 400)
@@ -267,6 +274,40 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
 }
 
 /**
+ * 학습 전의 `어느 이름표가 양품입니까?`에 답한다. 양품처럼 보이는 이름도 제안일 뿐이라 한 번은 눌러야 저장된다.
+ * 빈 값은 종류만 분류. 답한 뒤에는 `다음: 학습`이 열린다.
+ */
+export async function answerNormal(page: Page, label: string) {
+  const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
+  await question
+    .getByRole('button', { name: label ? new RegExp(`^${label} · `) : '종류만 분류' })
+    .click();
+  await expect(question).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '다음: 학습', exact: true })).toBeEnabled();
+}
+
+/**
+ * 학습 강도를 고른다. 사전 학습 파일 없이 시작하는 분류 학습은 길이가 하나라 고를 것이 없다 (R161).
+ * 그때는 안내가 있고 강도 칸이 없는 것을 확인하고 false를 돌려준다.
+ */
+export async function pickStrength(page: Page, name: '빠르게' | '보통' | '꼼꼼하게') {
+  await expect(page.locator('.recap')).toBeVisible();
+  if (await page.getByTestId('scratch-note').isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  // 다른 후보만 처음부터 시작하게 되는 서버에서도 모델은 하나다 (R283). 여기서는 문장 하나가 까닭을 말한다.
+  if (await page.getByText(sbStart.defaultStrength('보통')).isVisible()) {
+    await expect(page.getByText('학습 방식')).toHaveCount(0);
+    return false;
+  }
+  const radio = page.getByRole('radio', { name });
+  if (!(await radio.isVisible())) await page.getByText('학습 방식').click();
+  await radio.check({ force: true });
+  return true;
+}
+
+/**
  * 승인된 사전 학습 파일 없이 검출·분할을 처음부터 학습할 때 시작 전 점검이 요구하는 확인을 체크한다.
  * 그 확인이 없는 화면(분류, 이상 탐지 등)에서는 아무것도 하지 않는다.
  */
@@ -389,4 +430,13 @@ export function barImage(i: number) {
     rotated: r,
     envelope: { x: cx - half, y: cy - halfY, w: half * 2, h: halfY * 2 },
   };
+}
+
+/** 전체 기간의 결정 기록에 프로젝트, 검색 여부, 저장 시각과 파일 형식이 모두 있어야 한다. */
+export function expectLedgerName(filename: string, project: string, ext: string, search = false) {
+  const prefix = project + (search ? '_결정 기록 검색' : '_결정 기록');
+  expect(filename.slice(0, prefix.length)).toBe(prefix);
+  const title = filename.slice(prefix.length);
+  expect(title).toMatch(/^ 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.(csv|jsonl)$/);
+  expect(title.endsWith(`.${ext}`)).toBe(true);
 }

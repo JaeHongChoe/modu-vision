@@ -14,6 +14,7 @@ import { secondCheck as M } from '../../messages.inspect';
 import { reviewFlow as RF } from '../../messages.review';
 import { usePersonName } from '../TeamSession';
 import { firstDecision, target } from './TodayQueue';
+import { reviewSteps as ST } from '../../messages.steps';
 import type { UndoneAnswer } from '../inspection/EarlierVerdict';
 import { ArmedNote } from '../inspection/ArmedNote';
 import {
@@ -21,7 +22,7 @@ import {
   useConfirmGuard,
   usePendingPass,
 } from '../inspection/useConfirmGate';
-import type { ConfirmToken } from '../inspection/confirmGate';
+import { MIN_DWELL_MS, type ConfirmToken } from '../inspection/confirmGate';
 import { shownFor } from '../../api/inspection';
 
 /** 동의·다른 의견, 또는 첫 확인자의 의견을 표시하지 않는 확인에서 직접 고른 합격·불합격 */
@@ -224,6 +225,11 @@ export function SecondInspectionCheck({
     [given, item, passed.last],
   );
   const lastPhoto = last ? photoOf(projectId, last.item) : null;
+  /**
+   * 이때까지 답을 받지 않는다. 되돌리기를 누른 순간부터 끝날 때까지, 그리고 거절당하면 0.4초 더: 되돌린 사진이 열릴 줄
+   * 알고 바로 누른 키가 열려 있는 다른 사진에 기록되지 않게 한다.
+   */
+  const closedUntil = useRef(0);
   const undo = useMutation({
     mutationFn: async (answer: Answer) => {
       const at = photoOf(projectId, answer.item)!;
@@ -276,15 +282,22 @@ export function SecondInspectionCheck({
       await cache.resetQueries({
         queryKey: ['inspectionRows', projectId, at.run, 'claimed', at.id],
       });
+      closedUntil.current = 0;
     },
-    onError: () => void cache.invalidateQueries({ queryKey: ['review-queue'] }),
+    onError: () => {
+      closedUntil.current = performance.now() + MIN_DWELL_MS;
+      void cache.invalidateQueries({ queryKey: ['review-queue'] });
+    },
   });
   const undoLast = useCallback(() => {
-    if (!last || undo.isPending || advance.isPending || save.isPending || release.isPending) return;
+    if (save.isPending) return void toast(ST.storing);
+    if (!last || undo.isPending || advance.isPending || release.isPending) return;
+    closedUntil.current = Infinity;
     undo.mutate(last);
-  }, [last, undo, advance.isPending, save.isPending, release.isPending]);
+  }, [last, undo, advance.isPending, save.isPending, release.isPending, toast]);
   const act = useCallback(
     (choice: Choice, token: ConfirmToken) => {
+      if (performance.now() < closedUntil.current) return;
       if (finished || (!blind && !item.decision) || sending.current) return;
       if (release.isPending || undo.isPending) return;
       if (recordsPass(item, choice) && passAsks) {

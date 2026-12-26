@@ -6,8 +6,10 @@ import time
 
 import pytest
 
-from backend.api.v2 import designation, photo_pages, store
-from backend.tests.test_api_v2 import create, imported, png, server, train, wait  # noqa: F401  (fixtures)
+from backend.api.v2 import designation, missed_evidence, photo_pages, store
+from backend.tests.stored_answers import classified, found_or_lost, lost_box
+from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
+from backend.tests.test_stored_misses_2026_12_24 import change_good
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -216,7 +218,7 @@ def test_list_separates_external_test_use_from_the_frozen_training_metrics(serve
     pid = create(api, "따로 둔 사진 사용")
     imported(api, pid, per_label=32)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     ids = [train(api, pid)["modelId"] for _ in range(2)]
 
     def items():
@@ -321,7 +323,7 @@ def test_rollback_preview_warns_about_the_original_field_stop_without_a_forecast
     pid = create(api, "운영 재확인")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     first = train(api, pid)["modelId"]
     second = train(api, pid)["modelId"]
     path = base + f"/models/{first}/designation-preview"
@@ -736,7 +738,7 @@ def judged(server):  # noqa: F811
     app, api = server
     pid = create(api, "놓친 불량 표시")
     imported(api, pid)
-    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "OK"}).status_code == 200
+    assert save_good_label(api, f"/api/v2/projects/{pid}", "OK").status_code == 200
     model = train(api, pid)["modelId"]
     assert api.get(f"/api/v2/projects/{pid}/models/{model}/results").status_code == 200
     return app, api, pid, model
@@ -754,7 +756,7 @@ def test_model_list_reports_the_missed_defects_shown_when_designating(judged):
                 good, bad = labels.index("OK"), labels.index("NG")
                 cells = [[0, 0], [0, 0]]
                 cells[good][good], cells[bad][good], cells[bad][bad] = 3, 2, 1
-                entry[key]["confusion"]["cells"] = cells
+                entry[key].update(classified(labels, cells, entry[key]["split"]))
     preview = api.get(base + f"/models/{model}/designation-preview").json()
     facts = preview["candidate"]
     assert facts["defects"] == 3 and facts["missed"] == 2 and preview["warning"] == "missed_defects"
@@ -879,19 +881,22 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
         names = ["OK", "NG"] if kind == "binary" else ["OK", "scratch", "crack"]
         cells = [[0 for _ in names] for _ in names]
         cells[0][0], cells[1][0], cells[1][1] = 2 - defects, misses, defects - misses
-        result["confusion"] = dict(labels=names, cells=cells)
+        result.update(classified(names, cells, "val"))
     elif task == "detection":
-        result.update(totalPhotos=2, defectivePhotos=defects, photosWithMatchedDefect=defects-misses)
+        result.update(totalPhotos=2, defectivePhotos=defects, photosWithMatchedDefect=defects-misses,
+                      mistakes=[lost_box("a")] * misses)
     else:
         result["photos"] = [
-            dict(name="a.png", split="val", score=0.8, defective=bool(defects),
+            dict(photoId="a", name="a.png", split="val", score=0.8, defective=bool(defects),
                  label="defect" if defects else "good", verdict="REVIEW",
                  verdictAtThreshold="OK" if misses else "NG"),
-            dict(name="b.png", split="val", score=0.1, defective=False,
+            dict(photoId="b", name="b.png", split="val", score=0.1, defective=False,
                  label="good", verdict="REVIEW", verdictAtThreshold="OK"),
         ]
         if task == "segmentation":
             result["validationRecall"] = {"photo": {"total": defects, "hit": defects-misses}}
+            for row in result["photos"]:
+                row.update(found_or_lost(row["defective"], misses))
     with store.transaction(project) as state:
         source = "resultSummary" if cohort == "legacy" else "frozenResults"
         store.add_job(state, model, "training", last_state="done", **{source: result})
@@ -1125,14 +1130,17 @@ def test_designation_requires_current_evaluation(server, task):
             names = ["OK", "NG"] if task == "binary" else ["OK", "a", "b"]
             cells = [[0] * len(names) for _ in names]
             cells[1][:2] = [missed, count - missed]
-            result = dict(confusion=dict(labels=names, cells=cells))
+            result = classified(names, cells)
         elif task == "anomaly":
-            result = dict(photos=[dict(split="val", label="defect", score=0.8,
+            result = dict(photos=[dict(photoId=f"p{i}", split="val", label="defect", score=0.8,
                                        verdictAtThreshold="OK" if i < missed else "NG") for i in range(count)])
         elif task == "detection":
-            result = dict(defectivePhotos=count, photosWithMatchedDefect=count - missed)
+            result = dict(defectivePhotos=count, photosWithMatchedDefect=count - missed, mistakes=[lost_box("p")] * missed)
         else:
-            result = dict(validationRecall=dict(photo=dict(total=count, hit=count - missed)))
+            result = dict(split="val", threshold=.5, splitCounts=dict(val=count, test=0),
+                          validationRecall=dict(photo=dict(total=count, hit=count - missed)), photos=[
+                dict(photoId=f"p{i}", split="val", score=0.1 if i < missed else 0.8,
+                     verdictAtThreshold="OK" if i < missed else "NG", **found_or_lost(True, i < missed)) for i in range(count)])
         with store.transaction(project) as state:
             if count:
                 state["jobs"][model]["resultSummary"] = result
@@ -1150,7 +1158,7 @@ def test_designation_requires_current_evaluation(server, task):
                 unmeasured.raise_for_status()
                 assert unmeasured.json()["rule"] == "held"
                 if task == "anomaly":
-                    good = dict(split="test", label="defect", score=.9, verdictAtThreshold="NG")
+                    good = dict(photoId="p", split="test", label="defect", score=.9, verdictAtThreshold="NG")
                     missed_val = dict(good, split="val", score=.1, verdictAtThreshold="OK")
                     with store.edit_job(project, model) as entry:
                         entry["resultSummary"] = dict(photos=[good] * count + [missed_val])
@@ -1446,7 +1454,7 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     pid = create(api, "지정 전 양품 이름표 변경")
     imported(api, pid)
     base = f"/api/v2/projects/{pid}"
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     model = train(api, pid)["modelId"]
     path = base + f"/models/{model}"
     api.get(path + "/results").raise_for_status()
@@ -1459,9 +1467,12 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
                 cells = [[0, 0], [0, 0]]
                 cells[good][good], cells[good][bad] = 3 - current, current
                 cells[bad][bad], cells[bad][good] = 3 - historic, historic
-                confusion["cells"] = cells
+                entry[key].update(classified(confusion["labels"], cells, entry[key]["split"]))
 
-    api.patch(base, json={"normalLabel": "NG"}).raise_for_status()
+    # What the training itself recorded as missed stays in the numbers of today until two people settle it (R145).
+    project = _project(app, pid)
+    current += len(missed_evidence.load(project, store.read_state(project)).unsettled())
+    change_good(api, base, "NG")
     assert api.get(path + "/results").json()["evaluationFacts"]["missed"] == current
     preview = api.get(path + "/designation-preview").json()
     assert preview["candidate"]["missed"] == current
@@ -1478,11 +1489,11 @@ def test_designation_checks_training_and_current_normal_roles(server, historic, 
     saved = _designate(api, pid, model, reason="두 기준의 불량 사진 확인")
     assert saved.status_code == 200
     assert saved.json()["entry"]["training"] == recorded
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    change_good(api, base, "OK")
     log = api.get(base + "/designations").json()["items"][0]
     assert log["training"] == recorded and log["validation"]["missed"] == current
     assert log["warning"] == "missed_defects" and log["reason"] == "두 기준의 불량 사진 확인"
-    api.patch(base, json={"normalLabel": None}).raise_for_status()
+    save_good_label(api, base, None).raise_for_status()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
     assert item["metrics"][preview["candidate"]["split"]]["missed"] == historic

@@ -7,6 +7,7 @@ import {
   type InspectionRun,
 } from '../api/inspection';
 import {
+  isProcessingFailed,
   watchChange,
   watchPeriods,
   inspectionOutlines,
@@ -41,6 +42,7 @@ import {
   runSource,
   reviewRank,
   runHeadline,
+  heldPassCount,
   openReviewCount,
   runStateText,
   sortForReview,
@@ -208,6 +210,18 @@ describe('검사 목록의 판정 출처', () => {
     expect(reviewReason(row(1, { reason: 'automatic_pass_override_revoked' }))).toContain('예외');
     expect(reviewReason(row(1, { reason: 'model_not_designated' }))).toContain('운영 모델');
   });
+  it('합격 기준을 정하지 못하는 모델의 합격 후보에는 근거가 갖추어질 때까지라고 하지 않는다 (S478)', () => {
+    const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
+    expect(reviewReason(held)).toContain('갖추어질 때까지');
+    for (const [passHoldReason, says] of [
+      ['more_than_two_labels', '이름표가 3개 이상'],
+      ['trained_from_nothing', '사전 학습 파일 없이'],
+      ['model_without_pass_cutoff', '합격 기준을 정하지 않는'],
+    ] as const) {
+      expect(reviewReason({ ...held, passHoldReason })).toContain(says);
+      expect(reviewReason({ ...held, passHoldReason })).not.toContain('갖추어질 때까지');
+    }
+  });
   it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
     for (const reason of ['reject_sample', 'audit_sample']) {
       const full = row(1, { reason, fieldAssignment: { percent: 100 } });
@@ -257,10 +271,10 @@ describe('검사 목록의 판정 출처', () => {
     expect(decisionStatus({ ...decision, needsReview: true }, null)).toBe('재검토 필요');
     expect(decisionStatus({ ...decision, closureReason: '오류' }, null)).not.toContain('두 사람');
   });
-  it('자동 판정·확정 대기·재검토·사람의 확정을 구분한다', () => {
+  it('자동 판정·확인 대기·재검토·사람의 확정을 구분한다', () => {
     expect(decisionStatus(row(1), null)).toBe('자동 합격');
     expect(decisionStatus(row(2, { verdict: 'NG' }), null)).toBe('자동 불합격');
-    expect(decisionStatus(row(3, { verdict: 'REVIEW' }), null)).toBe('확정 대기');
+    expect(decisionStatus(row(3, { verdict: 'REVIEW' }), null)).toBe('확인 대기');
     expect(decisionStatus(row(4, { verdict: null }), null)).toBe('판정 대기');
     expect(decisionStatus(row(5, { verdict: null, prediction: '큰 나사' }), null)).toBe(
       '자동 분류',
@@ -286,6 +300,40 @@ describe('검사가 끝난 것으로 읽혀도 되는가 (fail closed)', () => {
       expect(runHeadline(run({ secondChecks, state: 'aborted' }))).toBe('aborted');
       expect(runHeadline(run({ secondChecks, state: 'failed' }))).toBe('failed');
     }
+  });
+  it('두 사람 확인을 쓰지 않을 때 보류된 합격만 남아도 끝났다고 하지 않는다', () => {
+    const held = run({ reviewCount: 1, unconfirmedPassCount: 1 });
+    expect([runHeadline(held), openReviewCount(held), heldPassCount(held)]).toEqual([
+      'heldPass',
+      0,
+      1,
+    ]);
+    const beside = run({ reviewCount: 2, unconfirmedPassCount: 1 });
+    expect([runHeadline(beside), heldPassCount(beside)]).toEqual(['attention', 1]);
+    const others = run({ reviewCount: 2, unconfirmedPassCount: 1, othersRejectCount: 1 });
+    expect([runHeadline(others), heldPassCount(others)]).toEqual(['heldReject', 1]);
+    // 두 사람 확인을 쓰면 그 확인의 말로 알린다
+    const secondChecks = { pending: 0, agreed: 0, disagreed: 0, unmatched: 1 };
+    const checked = run({ reviewCount: 1, unconfirmedPassCount: 1, secondChecks });
+    expect([runHeadline(checked), heldPassCount(checked)]).toEqual(['secondCheck', 0]);
+  });
+  it('재검이 한 장이라도 있으면 어느 수의 조합도 끝났다고 하지 않는다', () => {
+    const some = [undefined, null, 0, 1, 2];
+    const checks = [
+      undefined,
+      ...[0, 1].flatMap((pending) =>
+        [0, 1].flatMap((disagreed) =>
+          [0, 1].map((unmatched) => ({ pending, agreed: 1, disagreed, unmatched })),
+        ),
+      ),
+    ];
+    for (const reviewCount of [1, 2, 3])
+      for (const unconfirmedPassCount of some)
+        for (const othersRejectCount of some)
+          for (const secondChecks of checks) {
+            const counts = { reviewCount, unconfirmedPassCount, othersRejectCount, secondChecks };
+            expect(runHeadline(run(counts)), JSON.stringify(counts)).not.toBe('done');
+          }
   });
   it('재검이 남았으면 끝나지 않은 것으로 읽는다', () => {
     expect(runHeadline(run({ reviewCount: 2 }))).toBe('attention');
@@ -375,11 +423,11 @@ describe('검토 순서와 번호', () => {
   it('번호는 정렬해도 바뀌지 않는다', () => {
     expect(sortForReview(rows).find((r) => r.name === '5.png')?.id).toBe(5);
   });
-  it('재검 대기는 확정하지 않은 재검만이다', () => {
+  it('확인 대기는 확정하지 않은 재검만이다', () => {
     expect(isPending(rows[1] as InspectionRow)).toBe(false);
     expect(isPending(rows[3] as InspectionRow)).toBe(true);
   });
-  it('다음 재검 대기 사진으로 넘어가며 처음으로 돌아간다', () => {
+  it('다음 확인 대기 사진으로 넘어가며 처음으로 돌아간다', () => {
     const sorted = sortForReview(rows);
     expect(nextPending(sorted, 0)).toBe(1);
     expect(nextPending(sorted, 1)).toBe(0);
@@ -1214,4 +1262,9 @@ describe('기다리는 검사와 다른 사람의 불합격으로 보류한 합�
       true,
     ]);
   });
+});
+
+it('모델이 준비되지 않아 판정하지 않은 사진은 사유만 있어도 처리 실패로 본다', () => {
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'model_not_ready' }))).toBe(true);
+  expect(isProcessingFailed(row(1, { verdict: 'REVIEW', reason: 'low_confidence' }))).toBe(false);
 });

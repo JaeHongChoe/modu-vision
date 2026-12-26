@@ -21,6 +21,9 @@ export function restoreFacts(receipt: Receipt) {
   if (!checked && receipt.decisions > 0) warnings.push(M.decisionsUnknown);
   if (checked && receipt.decisions > 0 && !latest)
     warnings.push(M.undated(receipt.undatedDecisions || null));
+  if (receipt.storesVerified === false) warnings.push(M.storesUnknown);
+  if (receipt.storesVerified != null && receipt.newerThanServer == null)
+    warnings.push(M.versionUnknown);
   if (receipt.clockMismatch) warnings.push(M.clockMismatch);
   for (const item of receipt.warnings ?? [])
     warnings.push(M.linePhotosMissing(item.project, item.count, item.decisions));

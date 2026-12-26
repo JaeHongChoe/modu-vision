@@ -155,6 +155,8 @@ class InspectionPhoto(BaseModel):
     reason: str | None = None
     reasonCode: str | None = None
     reasonMessage: str | None = None
+    passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels"] | None = None
+    """The model called this photo good and never derives a pass cutoff: why."""
     processingError: str | None = None
     closureReason: str | None = None
     # A pass given without the photo: who stated that the part itself was checked, and how.

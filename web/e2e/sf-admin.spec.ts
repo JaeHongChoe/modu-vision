@@ -66,11 +66,10 @@ test('조회한 판정은 주소에 남고, 화면이 다시 그려져도 고르
   expect([...verdicts]).toEqual(['불합격']);
   const got = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-  await got;
+  const filename = (await got).suggestedFilename();
+  expect(filename).toMatch(/_결정 기록 검색 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.csv$/);
   const status = page.locator('#main').getByRole('status');
-  await expect(
-    status.filter({ hasText: '내려받기를 시작했습니다. decisions.csv ·' }),
-  ).toBeVisible();
+  await expect(status.filter({ hasText: `내려받기를 시작했습니다. ${filename} ·` })).toBeVisible();
   await expect(page.getByText('파일을 내려받았습니다.')).toHaveCount(0);
 });
 

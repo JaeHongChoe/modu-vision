@@ -81,6 +81,8 @@ The rules (a defective part is never passed; more review is acceptable):
 """
 from __future__ import annotations
 
+from . import stored_values
+
 DECIDE, AGREE, DISAGREE, UNDO, RETURN, CARRIED, LEGACY = "decide", "agree", "disagree", "undo", "return", "carried", "legacy"
 SETTLE = "settle"
 REGION = "region"
@@ -616,9 +618,9 @@ def _position(events, after):
 def line_base(item):
     """The record's own first answer, kept from the first time anything was derived over it."""
     if "initialVerdict" in item:
-        return dict(verdict=item["initialVerdict"], reasons=list(item.get("initialReasons") or []),
+        return dict(verdict=item["initialVerdict"], reasons=stored_values.reason_codes(item.get("initialReasons")),
                     carried=item.get("initialCarriedDecision"))
-    return dict(verdict=item.get("verdict"), reasons=list(item.get("reasons") or []),
+    return dict(verdict=item.get("verdict"), reasons=stored_values.reason_codes(item.get("reasons")),
                 carried=item.get("carriedDecision"))
 
 
@@ -787,7 +789,7 @@ def _line_stands(item, *, source_stands, contradicted):
         out.update(reasons=[reason], copyState="withdrawn")
     elif kind == "legacy":
         state = standing["by"].get("state") or {}
-        out.update(legacy=True, verdict=state.get("verdict") or "재검", reasons=list(state.get("reasons") or []),
+        out.update(legacy=True, verdict=state.get("verdict") or "재검", reasons=stored_values.reason_codes(state.get("reasons")),
                    humanVerdict=state.get("humanVerdict"), lineSecondCheck=state.get("lineSecondCheck"),
                    copyState="settled" if marked else "decided")
         if out["verdict"] != "불합격":

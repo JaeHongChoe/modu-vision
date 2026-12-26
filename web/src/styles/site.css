@@ -1159,6 +1159,16 @@ details.prelabel-panel > summary {
   field-sizing: content;
   max-height: 8em;
 }
+/* 이름은 한 줄로 편집한다. 붙여 넣은 여러 줄이 잘못됐을 때만 원문을 펼쳐서 보여 준다. */
+textarea.line-key-input,
+textarea.folder-entry[wrap] {
+  resize: none;
+}
+textarea.line-key-input[wrap='off'],
+textarea.folder-entry[wrap='off'] {
+  field-sizing: fixed;
+  overflow-y: hidden;
+}
 .folder-edit {
   font-weight: 400;
 }

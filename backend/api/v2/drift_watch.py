@@ -211,8 +211,7 @@ def window(directory, model_id, start, size=WINDOW):
 
 def _window(directory, model_id, start, size=WINDOW):
     """Select scored inspections before limiting the sample. Count unscored arrivals separately."""
-    from . import field_evidence
-    from . import decision_records
+    from . import decision_records, field_evidence, stored_values
     if not (directory / decision_records.FILE).is_file():
         return [], 0
     boundary = datetime.fromisoformat(start) if start else None
@@ -220,12 +219,17 @@ def _window(directory, model_id, start, size=WINDOW):
     rows, modes, skipped = [], {}, 0
     with decision_records.connection(directory) as db:
         cursor = db.execute(
-            "select body from mes.decisions where at>=? and json_extract(body,'$.modelId')=? "
+            f"select body from mes.decisions where at>=? and (json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) "
             "and coalesce(json_extract(body,'$.trial'),0)=0 and json_extract(body,'$.verdict') is not '건너뜀' "
             "and coalesce(json_extract(body,'$.sorting'),0)=0 order by at desc,id desc",
             (bound, model_id))
+        skipped = db.execute(f"""select count(*) from mes.decisions where at is null and
+            (json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL})""", (model_id,)).fetchone()[0]
         for body, in cursor:
-            row = json.loads(body)
+            row = stored_values.record(json.loads(body))
+            if not stored_values.named(row) or stored_values.marks(row):
+                skipped += 1
+                continue
             received = row.get("receivedAt", field_evidence.assigned(row).get("receivedAt"))
             if boundary and (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary.timestamp():
                 continue

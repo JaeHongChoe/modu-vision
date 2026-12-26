@@ -36,6 +36,8 @@ export const result2 = {
     settingsTitle: '운영 검사 준비',
     verdictWhyBoxLimit: '박스 수가 한도를 넘은 사진이 있어 불량을 찾는 비율을 확인하지 못했습니다.',
     verdictWhyPretrained: '승인된 사전 학습 파일 없이 학습한 모델이라 운영 검사에 쓸 수 없습니다.',
+    /** 합격 기준을 정하지 못하는 모델 */
+    verdictWhyNeverOpens: '이 모델은 사진을 늘려도 자동 합격이 열리지 않습니다.',
     /** 평가 사진에 불량이 없어 조건부일 때의 이유 */
     verdictWhyNoDefects:
       '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다. 지정하려면 사유를 남겨야 합니다.',
@@ -89,6 +91,10 @@ export const result2 = {
   mistakes: {
     title: '놓치거나 잘못 검출한 사진',
     missingTruth: '학습할 때의 정답 박스 기록을 찾을 수 없습니다.',
+    partial: (shown: number) =>
+      shown
+        ? '저장된 평가의 일부를 읽을 수 없어 목록이 완전하지 않습니다. 놓치거나 잘못 검출한 사진이 더 있을 수 있습니다.'
+        : '저장된 평가의 일부를 읽을 수 없어 놓치거나 잘못 검출한 사진을 모두 확인할 수 없습니다. 오류가 없다는 뜻이 아닙니다.',
     currentTruth: '현재 편집 중인 박스 (실선)',
     legacy:
       '학습 당시의 사진과 박스가 보관되지 않았습니다. 현재 사진과 박스는 평가할 때와 다를 수 있습니다.',
@@ -154,7 +160,8 @@ export const result2 = {
     figurePretrained: '사전 학습 파일',
     figurePretrainedValue: '운영 시 승인된 파일 필요',
     figurePhotos: '불량 종류마다',
-    figurePhotosValue: (perKind: number) => `사진 ${n(perKind)}장 이상 권장`,
+    /** 쉬운 공개 자료의 숫자라 시작점으로만 말한다. 충분한 수가 아니다 */
+    figurePhotosValue: (perKind: number) => `사진 ${n(perKind)}장이 시작점`,
     figurePhotosShort: (kinds: number) => `모자란 종류 ${n(kinds)}개`,
     figureGuard: '찾는 비율이 낮으면',
     figureGuardValue: '시험·운영 검사 시작 불가',

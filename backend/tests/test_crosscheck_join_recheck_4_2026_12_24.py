@@ -289,7 +289,6 @@ def test_first_person_renews_before_a_second_person_agrees(plant):
           (before, second, result))
 
 
-@finding("J4-9, R82: 검사 요약의 계산 오류에도 백업 복원을 안내합니다")
 def test_type_error_in_one_inspection_summary(site, monkeypatch):
     from backend.api.v2 import unstarted
 

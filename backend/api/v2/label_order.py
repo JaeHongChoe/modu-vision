@@ -30,7 +30,10 @@ def keep(db, state, counts):
     for name in before:
         if name not in names:
             for old, new in state.get("labelRenames") or ():
-                name = new if name == old else name
+                if name == old:
+                    name = new
+                    if name is None:
+                        break
         if name in names and name not in order:
             order.append(name)
     # Kinds that arrive in one commit: the ones created by name first, then folder names as the counts list them.

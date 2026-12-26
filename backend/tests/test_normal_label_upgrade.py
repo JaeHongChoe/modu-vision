@@ -12,7 +12,7 @@ from backend import team_upgrade_precheck
 from backend.api.v2 import designation, inspection, line_inference, line_keys, routes, store, verdict
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import getitune_runtime
-from backend.tests.test_api_v2 import server
+from backend.tests.test_api_v2 import save_good_label, server
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
 
 
@@ -105,7 +105,7 @@ def test_unresolved_role_stops_line_and_never_inherits_a_pass_until_chosen(serve
     with pytest.raises(ApiV2Error) as refused:
         line_inference.prepare_line_model(request, project, "model")
     assert refused.value.code == "line_model_mode"
-    api.patch(base, json={"normalLabel": labels[0]}).raise_for_status()
+    save_good_label(api, base, labels[0]).raise_for_status()
     designation.migrate_all(app)
     resolved = api.get(base + "/operations-status").json()
     assert not resolved["normalLabelRequired"] and resolved["lineKeys"][0]["state"] == "running"

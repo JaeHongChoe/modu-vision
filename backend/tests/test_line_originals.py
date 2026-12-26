@@ -721,3 +721,20 @@ def test_confirmed_line_photos_are_paged_latest_decision_first(line):
             break
     assert seen == [item["decisionId"] for item in reversed(items)]
     assert line.api.get(path, params={"after": "unknown"}).status_code == 422
+
+
+def test_line_page_checks_the_histories_of_one_page_and_its_cursor(line, monkeypatch):
+    from backend.api.v2 import history_entries
+
+    ids = [line.confirmed(png(90 + n), "OK")["decisionId"] for n in range(5)]
+    seen = []
+    original = history_entries._unsupported
+
+    def checked(raw):
+        seen.append(json.loads(raw)["decisionId"])
+        return original(raw)
+
+    monkeypatch.setattr(history_entries, "_unsupported", checked)
+    page = line.api.get(line.base + "/field/line-photos", params={"limit": 1}).raise_for_status().json()
+    assert page["nextCursor"] == ids[-1]
+    assert set(seen) == set(ids[-2:])

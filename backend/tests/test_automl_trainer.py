@@ -350,6 +350,13 @@ class TestCleanAbortProtocol:
 # 6. Unified Inference API Tests
 # ============================================================================
 
+def offline_config(task, **options):
+    """Exercise the preset with random weights and a detector built entirely from local code."""
+    if task == "detection":
+        options["backbone"] = "fasterrcnn"
+    return dict(pretrained=False, **options)
+
+
 class TestUnifiedInferenceAPI:
     """Test suite validating unified infer() across all 4 industrial vision tasks."""
 
@@ -373,7 +380,7 @@ class TestUnifiedInferenceAPI:
                 dataset_path=t_data,
                 output_dir=t_out,
                 preset="fast",
-                config_overrides={"epochs": 1, "image_size": 128},
+                config_overrides=offline_config(t, epochs=1, image_size=128),
             )
             trainer.train(job_id=f"job_{t}")
             model_paths[t] = t_out / "best_model.pt"
@@ -463,7 +470,7 @@ class TestDetectionValidationLossRemediation:
             output_dir=out_dir,
             preset="fast",
             callback=cb,
-            config_overrides={"epochs": 2, "image_size": 64},
+            config_overrides=offline_config("detection", epochs=2, image_size=64),
         )
         trainer.train(job_id="test_detection_val_loss")
 
@@ -488,7 +495,7 @@ class TestPrecisionPresetInferenceRemediation:
             dataset_path=data_dir / task,
             output_dir=out_dir,
             preset="precision",
-            config_overrides={"epochs": 1, "image_size": 64},
+            config_overrides=offline_config(task, epochs=1, image_size=64),
         )
         trainer.train(job_id=f"test_precision_{task}")
 

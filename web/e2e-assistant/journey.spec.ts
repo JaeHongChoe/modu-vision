@@ -557,13 +557,13 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
             progress.getByRole('progressbar', { name: '사진 처리 진행률' }),
           ).toHaveAttribute('aria-valuenow', '100');
           if (row.reviewCount > 0) {
-            await expect(dock).toContainText(`재검 대기 ${row.reviewCount}장`);
-            await expect(progress.locator('.tl-status.attention')).toHaveText('재검 대기');
+            await expect(dock).toContainText(`확인 대기 ${row.reviewCount}장`);
+            await expect(progress.locator('.tl-status.attention')).toHaveText('확인 대기');
             await expect(progress).toContainText(
               '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
             );
             await expect(dock.locator('.tl-card.final .tl-reply')).toContainText(
-              `재검 대기 ${row.reviewCount}장`,
+              `확인 대기 ${row.reviewCount}장`,
             );
           } else {
             await expect(progress).toContainText('재검으로 남은 사진이 없습니다.');

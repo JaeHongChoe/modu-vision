@@ -624,8 +624,16 @@
   font-weight: 500;
 }
 /* 알림이 있는 동안 학습 안내는 자동 점검 아래에 보인다 */
-.footdock > .selbar.undobar + .footbar .why {
+.footdock > .selbar.undobar + .footbar .why:not(:has(#normal-question)) {
   display: none;
+}
+.footdock:has(.undobar):has(#normal-question) {
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+.footdock > .undobar + .footbar:has(#normal-question) {
+  flex-basis: 100%;
+  min-width: 0;
 }
 .selection-sheet .btn.to {
   justify-content: flex-start;

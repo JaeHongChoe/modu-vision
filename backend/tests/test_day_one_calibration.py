@@ -13,7 +13,7 @@ import pytest
 from backend.api.v2 import calibration as cal
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
-from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
+from backend.tests.test_api_v2 import save_good_label, create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
 from backend.tests.test_field_evidence import config, confirm, say
 
@@ -240,7 +240,7 @@ def _classifier_project(server, monkeypatch, tmp_path):  # noqa: F811
     app, api, pid, project = _held_project(server, monkeypatch, "classification")
     for name in ("good", "defect"):
         api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
-    assert api.patch(f"/api/v2/projects/{pid}", json={"normalLabel": "good"}).status_code == 200
+    assert save_good_label(api, f"/api/v2/projects/{pid}", "good").status_code == 200
     root = tmp_path / "model"
     root.mkdir()
     fake = FakeClassifier(root, {shade: out for shade, (_, out) in SHADES.items()})

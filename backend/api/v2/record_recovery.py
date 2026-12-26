@@ -29,7 +29,7 @@ import sqlite3
 
 from PIL import Image
 
-from . import history_entries, inspection_evidence, photo_history, verdicts
+from . import doubted_values, history_entries, inspection_evidence, photo_history, verdicts
 from .decision_reasons import reason_details
 from .original_input import INPUT_GUIDANCE
 
@@ -784,6 +784,7 @@ def catch_up(db, root, *, in_step, next_seq, only=None, strange=False):
         recipe = inspection.photo_recipe(db, spec, pid)
         history = photo_history.History(db, pid, row, details, recipe)
         word, record = index.get(pid), ledger.get(pid) or {}
+        history = doubted_values.compared(history, record)
         derived = history.derive()
         seq = derived["decisionSeq"] or 0
         number = word["seq"] if word and word["seq"] > seq else None

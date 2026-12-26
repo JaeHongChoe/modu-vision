@@ -212,7 +212,7 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await selected.first().click();
   await expect(page.locator('.review-side .name')).toHaveText(firstChosen);
   await expect(page.locator('.review-nav [aria-live]')).toHaveText(`1 / ${count}`);
-  await expect(page.locator('.review-remaining')).not.toHaveText('남은 재검 없음');
+  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
   await expect(page.locator('.review-opinion')).not.toContainText('이전 검사에서 사람이');
   const status = page.locator('.decide-status');
   await expect(status).toContainText('이전 검사에서 사람이 확정한 판정 · 불합격');

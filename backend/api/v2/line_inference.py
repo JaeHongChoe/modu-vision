@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from backend import line_timing
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
-from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, stored_values, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -383,6 +383,7 @@ def current_answer(project, first, *, data=None, name=None):
     with such a decision standing, the resend is answered as a review, and the record itself stops being
     a pass at that moment (it waits for a person and the project is told, like any withdrawn line pass).
     """
+    first = stored_values.record(first)
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (first["decisionId"],)).fetchone()
     if row is None:
@@ -391,7 +392,16 @@ def current_answer(project, first, *, data=None, name=None):
             raise ApiV2Error(409, "decision_record_missing",
                              "이 요청의 결정 기록을 찾을 수 없습니다. 새 요청 키로 사진을 제출하십시오.")
         return first
-    current = json.loads(row[0])
+    original = json.loads(row[0])
+    current = stored_values.record(original)
+    if stored_values.marks(current) or stored_values.marks(first) or current["verdict"] != original.get("verdict"):
+        if first["verdict"] == "불합격":
+            current["verdict"] = "불합격"
+            current["reasons"] = list(dict.fromkeys([*current["reasons"], *first["reasons"]]))
+        elif stored_values.marks(first) and current["verdict"] == "합격":
+            current.update(verdict="재검", reasons=[stored_values.UNREADABLE])
+        current["reasonDetails"] = reason_details(current["reasons"])
+        return current
     history = current.get("overrideHistory") or []
     if (current.get("answerState") == line_answers.UNCONFIRMED and not history and first["verdict"] == "합격"
             and line_answers.is_open(first["decisionId"])):
@@ -434,7 +444,7 @@ def current_answer(project, first, *, data=None, name=None):
             if stored.get("verdict") == "합격" or _reads_differently(stored, told):
                 repeats.settle_line(db, project, stored, deleted=lambda: inspection.deleted_run_ids(state),
                                     contradicted=against)
-            current, history = stored, stored.get("overrideHistory") or []
+            current, history = stored_values.record(stored), stored.get("overrideHistory") or []
     if (current.get("sourceDecisionChanged") or {}).get("carriedDecision") and not history:
         # The pass this request was answered with repeated a person's decision that has since changed. The
         # record waits for a person; the line is told to send the photo again.
@@ -446,7 +456,7 @@ def current_answer(project, first, *, data=None, name=None):
     if verdict == "합격" and told is None and line_answers.PASS_RELEASED:
         # Nobody knows what the line was told first. It may have been a reject, and then the part stays rejected.
         return _resend_not_passed(dict(current, overrideHistory=history), STOP_UNCONFIRMED)
-    now = dict(current, reasons=reasons, reasonDetails=reason_details(reasons, current.get("fieldAssignment")),
+    now = dict(current, reasons=reasons, reasonDetails=reason_details(reasons, current.get("fieldAssignment"), current),
                overrideHistory=history, regionDecisions=current.get("regionDecisions") or [])
     if first.get("partId") and not now.get("partId"):
         now["partId"] = first["partId"]  # kept with the request key by a version whose records did not say it
@@ -516,7 +526,7 @@ _not_passed = line_answers.not_passed
 def _never_answered(project, item, reason, *, commissioning=None):
     """The pass is on record as unconfirmed and is not given to the line: the answer and the record are a re-check."""
     _not_passed(item, reason)
-    item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+    item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"), item)
     if commissioning is None:
         line_answers.withhold(item["decisionId"], reason)
         return item
@@ -532,6 +542,9 @@ def automatic_pass_held(project, state, record, ledger):
     """The entry ``line`` of ``pass_stops.CONDITIONS``: why a fresh request for this photo could not pass by itself any more
     (the gates ``record_line`` puts before the model's own pass), or None. Nothing is written. What depends on the input the
     photo came from is asked with ``intake(record).line_key`` (``current_controls``)."""
+    record = stored_values.record(record)
+    if stored_values.marks(record):
+        return stored_values.UNREADABLE
     model = record["modelId"]
     config = (record.get("policy") or {}).get("fieldConfig")
     if config:
@@ -599,7 +612,9 @@ def _pass_refused(project, answer, *, data, name, asked, wait_limit, deadline):
     # that answer itself is what is about to be handed out.
     with decision_records.connection(store.v2_dir(project)) as db:
         row = db.execute("select body from mes.decisions where id=?", (answer["decisionId"],)).fetchone()
-    record = json.loads(row[0]) if row else {}
+    record = stored_values.record(json.loads(row[0])) if row else {}
+    if stored_values.marks(record):
+        return stored_values.UNREADABLE
     if record.get("verdict") != "합격":
         record = answer
     elif verdicts.capture_unproven(answer):
@@ -622,6 +637,9 @@ def handed_out(answer):
     a person's decision and one that people settled, and none carries a pass in this release (``line_answers.PASS_RELEASED``).
     The record is not touched: a pass people settled stays one in lists, files, counts and notices. A new photo does not
     come this far as a pass (``record_line`` holds the candidate for a person first)."""
+    shown = stored_values.record(answer)
+    if stored_values.marks(shown) or shown["verdict"] != answer.get("verdict") or isinstance(answer.get("reasons"), str):
+        answer = dict(shown, reasonDetails=reason_details(shown["reasons"], shown.get("fieldAssignment")))
     if line_answers.PASS_RELEASED or answer["verdict"] != "합격":
         return answer
     return _resend_not_passed(answer, line_answers.PASS_NOT_RELEASED)
@@ -631,7 +649,7 @@ def _resend_not_passed(replay, reason, record=None):
     """This resend gets no pass. ``changedAfterFirstReply`` tells the caller what the first answer said: it may have
     reached the line. ``fieldAssignment`` is the ledger's (``record``: as it stands after the refusal)."""
     first = replay.get("changedAfterFirstReply") or dict(firstVerdict=replay["verdict"],
-                                                         firstReasons=replay.get("reasons") or [], changedAt=None)
+                                                         firstReasons=stored_values.reason_codes(replay.get("reasons")), changedAt=None)
     given = (record or replay).get("fieldAssignment")
     answer = _not_passed(dict(replay), reason)
     return dict(answer, reasonDetails=reason_details(answer["reasons"], given), changedAfterFirstReply=first,
@@ -802,7 +820,8 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
         region_hidden = (inspection_region.hidden(state)
                          or ((item.get("policy") or {}).get("inspectionRegion") or {}).get("masked"))
         if (drift_held or region_hidden) and (item["verdict"] == "합격" or item["reasons"][:1] in (
-                ["pass_candidate_held"], [inspection_region.CHANGED_REASON], [inspection_region.HIDDEN_REASON])):
+                ["pass_candidate_held"], [inspection_region.CHANGED_REASON], [inspection_region.HIDDEN_REASON],
+                [field_evidence.DRIFT_HOLD])):
             item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden
                                                else field_evidence.DRIFT_HOLD], decisionSourceRun=None,
                         carriedDecision=None, regionDecisions=[])
@@ -868,7 +887,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             stored = line_answers.opened(project, item, key=key, data=data, original=original if carries else None,
                                          check=check if carries else None)
             later = dict(notice_after=line_answers.NOTICE_SECONDS)
-            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"), item)
         notice = decision_records.save(db, stored, **later)
         if stored is not item:
             line_answers.noticed(item["decisionId"], notice)
@@ -1162,6 +1181,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         logging.exception("A line decision could not be recorded")
         raise ApiV2Error(503, "decision_pending",
                          "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.") from exc
+    if data and item.get("photoHash") and commissioning is None:
+        evaluation_newness.note(project, data)  # the record is kept; read by a thread of its own, after the answer
     if item["verdict"] != "합격":
         return item
     if commissioning is not None:
@@ -1269,7 +1290,8 @@ def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Requ
             raise ApiV2Error(409, "decision_record_missing", "이 요청의 결정 기록을 찾을 수 없습니다.")
         item = json.loads(stored[0])
         line_answers.withdraw(db, project, item, body.reason, key=body.requestKey)
-        return dict(decisionId=item["decisionId"], verdict=item["verdict"], reasons=item.get("reasons") or [])
+        shown = stored_values.record(item)
+        return dict(decisionId=shown["decisionId"], verdict=shown["verdict"], reasons=shown["reasons"])
 
 
 # (ledger file, digest, mark of its last write, size) of the kept photos this process has read and decoded once
@@ -1597,6 +1619,8 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         db.execute("begin immediate")
         row = db.execute("select body from mes.decisions where id=?", (decision_id,)).fetchone()
         item = json.loads(row[0]) if row else {}
+        if body.verdict == "OK" and item and stored_values.marks(stored_values.record(item)):
+            raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
         # A withdrawn pass can be decided even when its photo was not kept: the part itself was checked.
         basis = confirmation_basis(item)
         if basis is None:

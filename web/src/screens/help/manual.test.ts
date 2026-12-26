@@ -85,13 +85,15 @@ describe('화면 안의 사용 설명서', () => {
     expect(routing.trial).toContain('운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사');
   });
 
-  it('양품 이름표를 자동으로 고르는 조건과 직접 바꾸는 방법을 사진 가져오기에서 설명한다', () => {
+  it('이름은 제안만 하고 양품 이름표를 사람이 확인하는 방법을 사진 가져오기에서 설명한다', () => {
     const start = read('quick-start')
       .split('## 2. 연습 프로젝트에서 사진 정리')[1]!
       .split('## 3.')[0]!;
     expect(read('glossary')).toContain('| ' + board.normalTitle + ' |');
     expect(start).toContain('`' + board.normalTitle + '`');
-    expect(start).toContain('하나뿐이면 자동으로 선택됩니다');
+    expect(start).toContain('`' + board.normalAsk + '`');
+    expect(start).toContain('제안만으로는 저장하지 않으므로');
+    expect(start).not.toContain('자동으로 선택');
     expect(start).toContain('`' + board.normalNone + '`');
     expect(start).toContain('`' + board.normalSave + '`');
     expect(start).toContain('자동 합격 조건은 따로 충족해야 합니다');
@@ -454,9 +456,15 @@ describe('화면 안의 사용 설명서', () => {
     expect(new Set([CARDS.lineKeys, CARDS.webhook, CARDS.mail].map(([, a]) => a)).size).toBe(3);
     const existing = [CARDS.lineKeys, CARDS.webhook, CARDS.mail, CARDS.backup];
     expect(new Set(existing.map(([, a]) => a)).size).toBe(4);
-    const storageAndAlerts = [...existing, CARDS.originals, CARDS.retention, CARDS.linePhotos];
-    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(7);
-    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(8);
+    const storageAndAlerts = [
+      ...existing,
+      CARDS.originals,
+      CARDS.retention,
+      CARDS.linePhotos,
+      CARDS.copyRetention,
+    ];
+    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(8);
+    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(9);
     // 시험 환경에는 DOM이 없어 F1이 묻는 두 가지(초점이 있는 카드, 포인터가 올라간 카드)만 흉내 낸다
     const card = (help: string) => ({ dataset: { help } });
     const page = (focused: string | null, hovered: string[]) =>
@@ -750,7 +758,8 @@ describe('화면 안의 사용 설명서', () => {
       expect(guide).toContain(term);
     for (const slug of ['quality', 'quick-start']) {
       const text = read(slug);
-      expect(text).toContain('시험 사진 40장 중 38장');
+      expect(text).toContain('시험 사진 40장에서 불량 7장 중 1장을 놓치고');
+      expect(text).toContain('정답 38장과 정확도 95%');
       expect(text).toContain('불량 7장 중 1장');
       expect(text).not.toContain('images/team-result.png');
     }
@@ -1239,7 +1248,7 @@ describe('화면 안의 사용 설명서', () => {
       '재검 31장 · 불합격 5장 (모두 36장)',
       'No. 9',
       '17 / 36',
-      '남은 재검 31장',
+      '확인 대기 31장',
       '불량 확신도는 63%',
       '첫 사람이 확정한 판정',
     ])
@@ -1492,7 +1501,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(instructions).toContain('[백업 기록 읽기](#백업-기록)');
     expect(instructions).toContain('[사진 원본과 재색인](#사진-원본과-재색인)');
     expect(guide).toContain('모델 수량과 해시 일치');
-    expect(guide).toContain('`최근 백업 완료 미확인`의 시작 시각');
+    expect(guide).toContain('`최근 백업 실패 · 결과 없이 끝남`의 시작 시각');
     expect(guide).toContain('`최근 백업 실패`의 종료 시각');
     expect(guide).toContain('`사진 해시 미확인`');
     expect(guide).toContain('`복원할 모델 파일 없음`');
@@ -1609,7 +1618,7 @@ describe('화면 안의 사용 설명서', () => {
       '`검사 진행 확인`',
       '`검사 번호`',
       '`사진 처리 완료`',
-      '`재검 대기`',
+      '`확인 대기`',
       '`재검토 필요`',
       '`처리 확인`',
       '`수량 확인`',
@@ -1979,7 +1988,7 @@ describe('화면 안의 사용 설명서', () => {
   it('삭제한 검사도 기록에 남으며 열 수 있는 재검과 대조 범위가 다름을 안내한다', () => {
     const admin = read('administrator');
     for (const guide of [admin, read('inspector'), read('auto-pass')]) {
-      expect(guide).toContain('`삭제한 검사에 남은 재검`');
+      expect(guide).toContain('`삭제한 검사의 확인 대기`');
       expect(guide).toContain('백업');
     }
     for (const guide of [admin, read('inspector')]) {
@@ -2255,14 +2264,14 @@ describe('화면 안의 사용 설명서', () => {
     expect(row).not.toContain('불합격으로 마감');
     expect(path).toMatch(/재검에 올라온 사진.*처리 불가 사유.*불합격으로 마감/);
     for (const s of [stopped, row]) {
-      expect(s).toContain('재검 대기 0장');
+      expect(s).toContain('확인 대기 0장');
       expect(s).toContain('출하를 보류');
       expect(s).toContain('`처리하지 못한 사진`');
       expect(s).toContain('`판정하지 않은 파일`');
     }
   });
 
-  it('재검 대기, 저장 평가와 현장 확인 기준을 같은 설명서에서 서로 다르게 안내하지 않는다', () => {
+  it('확인 대기, 저장 평가와 현장 확인 기준을 같은 설명서에서 서로 다르게 안내하지 않는다', () => {
     const pilot = read('pilot');
     const guide = read('auto-pass');
     expect(pilot).not.toContain('확인 대기가 많으면 확정분 수율이 낮게');

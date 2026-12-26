@@ -169,9 +169,9 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
   await page.goto('/help');
   await expect(page.getByRole('heading', { level: 1, name: '사용 설명서' })).toBeVisible();
   const contents = page.getByRole('navigation', { name: '설명서 목차' });
-  // 첫 화면과 목차의 19쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
+  // 첫 화면과 목차의 21쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
   const links = contents.locator('.help-pages a');
-  await expect(links).toHaveCount(19);
+  await expect(links).toHaveCount(21);
   await expect(links).toHaveText([
     '설명서 처음',
     '처음 10분',
@@ -192,6 +192,8 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
     '라인 응답 시간',
     '설치와 평가 참고 자료',
     '모델이 본 곳',
+    'Windows PC에서 접속하기',
+    '품목 평가표',
   ]);
   await contents.getByRole('link', { name: '관리자 안내', exact: true }).click();
   await page
@@ -431,7 +433,7 @@ test('도움말에서 선택한 제목 바로 위를 조금 보더라도 목차�
   await expect(selected).toHaveCount(1);
   await expect(selected).not.toHaveText('운영 추이');
   // 줄바꿈에 따라 같은 거리에서 보이는 문단이 다르므로 앞의 세 절을 차례로 맨 위에 놓는다.
-  for (const title of ['남은 재검과 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
+  for (const title of ['확인 대기와 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
     const earlier = page
       .locator('article.help-doc')
       .getByRole('heading', { name: title, exact: true });

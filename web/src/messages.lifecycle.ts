@@ -238,6 +238,10 @@ export const lifecycle = {
     model: '모델 결과 보고서',
     inspection: '현장 검사 보고서',
     trial: '비운영 검사 보고서 · 현장 판정 아님',
+    evaluation: '품목 평가표 보고서',
+    evaluationScope:
+      '저장한 평가표의 수치와 사진별 구분을 그대로 담습니다. 뒤에 바뀐 판정은 반영하지 않습니다.',
+    evaluationXlsx: 'XLSX에는 평가한 사진의 전체 목록이 들어 있습니다.',
     trialScope:
       '시험에 사용한 기준과 사진별 결과, 변경 이력을 담습니다. 출하 근거로 사용하지 마십시오.',
     creating:

@@ -226,7 +226,9 @@ def test_restore_compares_accounts_and_names_the_administrators(team, tmp_path_f
     assert "관리자 계정 · admin · 원래 서버의 관리자와 같은지 확인하십시오." in told
     assert "비교한 항목 · " in told and "프로젝트 접근 설정과 역할" in told.split("비교한 항목 · ")[1].splitlines()[0]
     # Sessions are not compared: they are discarded, and everyone signs in again (security review RV-7).
-    assert "비교하지 않은 항목 · 표시 이름" in told and "로그인 초기화 · " in told
+    assert "비교하지 않은 항목 · 썸네일" in told and "로그인 초기화 · " in told
+    # Shown names and audit records are compared since backups list every store (install and restore review F-12).
+    assert "감사 기록·표시 이름" in told.split("비교한 항목 · ")[1].splitlines()[0]
 
     # A project opened to everyone after the backup was taken is caught as well.
     def widen(name, content):
