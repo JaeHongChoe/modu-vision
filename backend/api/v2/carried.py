@@ -47,7 +47,7 @@ import time
 from PIL import Image
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
-from . import approval_revision, decision_records, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error
 from .verdicts import DELETED_REJECT
 
@@ -117,6 +117,7 @@ _checking = {}   # project stores whose inspections are being read again right n
 _comparing = {}  # the one thread a store is compared on because a request needed it: (thread, when its wait ends)
 _without_settings = set()  # stores that were compared while their settings were damaged (``_catalogue``)
 _behind = {}     # stores to compare again, because the ledger does not follow an inspection: {the differences that asked}
+_read_again = {}   # {store: the inspections that comparison reads whatever their mark says} (``doubted_values``)
 _failed = {}     # stores whose last such comparison failed: (when it may be tried again, the exception)
 _failures = {}   # ... and how many in a row
 FAILURES = 2     # so many, and the project counts as one that did not start (``_compare``)
@@ -1058,7 +1059,7 @@ def reindex(project, db, run, pid, name, out, details, *, trial, actor=None, del
     """Inside the transaction of a person's action on one photo: its index entries are written again from
     what now stands (``index_rows``, with ``agreed``), and every repeat of it that no longer may stand is queued."""
     require_not_queued(db, run, pid)
-    if record_recovery.is_behind(db, run, pid):
+    if record_recovery.is_behind(db, run, pid) or doubted_values.against_record(db, run, pid):
         # Somebody put an older inspection file in place since the last comparison: nothing is decided on it.
         forget(project)
         raise ApiV2Error(503, "records_differ", "검사 파일이 결정 기록보다 오래되어 다시 대조합니다. 잠시 뒤 최신 판정을 "
@@ -2270,12 +2271,15 @@ def ledger_exchanged(directory):
     ask_again(directory, "ledger")
 
 
-def ask_again(directory, what):
-    """The comparison of a start is owed again: the next request makes it, or the follow-up loop when none comes."""
+def ask_again(directory, what, *, read=False):
+    """The comparison of a start is owed again: the next request makes it, or the follow-up loop when none comes.
+    ``read``: ``what`` is an inspection, which it reads again although its mark did not move."""
     key = str(directory)
     with _guard:
         _built.discard(key)
         _behind.setdefault(key, set()).add((what, None))
+        if read:
+            _read_again.setdefault(key, set()).add(what)
 
 
 def compare_again(root):
@@ -2433,6 +2437,7 @@ def ensure(project, *, stop=None, announce=False):
         with _guard:
             full = key in _stale
             _stale.discard(key)
+            named = _read_again.pop(key, set())   # what a refused act names from here on is asked of the next comparison
         # A preview writes nothing of its own. The comparison is no part of what it previews: every request owes it.
         reading = approval_revision.previewing.set(False)
         _mine.comparing = True
@@ -2453,15 +2458,17 @@ def ensure(project, *, stop=None, announce=False):
                 if (store.v2_dir(project) / decision_records.FILE).is_file():
                     with decision_records.connection(store.v2_dir(project)) as db:
                         gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
-                rebuild(project, full=full, progress=progress, gaps=gaps)
+                rebuild(project, full=full, progress=progress, gaps=set(gaps) | named)
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
                     db.execute("begin immediate")
                     decision_records.field_evidence.finish(db)
         except BaseException:
-            if full:
-                with _guard:
-                    _stale.add(key)  # what asked for the full reading still stands
+            with _guard:   # what asked for the reading still stands
+                if full:
+                    _stale.add(key)
+                if named:
+                    _read_again.setdefault(key, set()).update(named)
             raise
         finally:
             _mine.comparing = False
@@ -2469,7 +2476,8 @@ def ensure(project, *, stop=None, announce=False):
             with _guard:
                 _checking.pop(key, None)
         with _guard:
-            _built.add(key)
+            if key not in _read_again:   # named meanwhile: the comparison is owed again
+                _built.add(key)
     flush(project, force=True, timeout=None)  # also a stop between a decision and its repeats' return
     # The same for a copy still waiting for its folder, or one whose folder could not be reached. In the mover's thread,
     # which nobody waits for longer than this: a copy whose publication was interrupted is compared with what is there
@@ -2598,6 +2606,7 @@ def _records(project, db, root, state, again=()):
     answered = db.execute("select 1 from main.sqlite_master where name='region_decisions'").fetchone()
     # A repeat that is queued to be returned is written again when it is returned.
     waiting = {row[0] for row in db.execute("select pid from mes.carry_pending where run=?", (root.name,))}
+    again = set(again) | doubted_values.unwritten(db, root.name)
     prefix = root.name + "-"
     stored = {row[0]: tuple(row)[1:] for row in db.execute(
         """select id,json_extract(body,'$.humanVerdict'),json_array_length(body,'$.overrideHistory'),

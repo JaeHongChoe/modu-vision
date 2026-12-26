@@ -508,6 +508,11 @@ function NameCell({
           <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
         </>
       )}
+      {item.learningCheckFailed && (
+        <p role="status" className="small warn-text">
+          {R.learningCheckFailed}
+        </p>
+      )}
       {item.note && <span className="small muted note-line">{item.note}</span>}
       {item.speed && <ModelFact>{M.speedWord[item.speed] ?? item.speed}</ModelFact>}
       {typeof item.trainingOptions?.trainingSeconds === 'number' && (

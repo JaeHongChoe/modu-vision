@@ -131,3 +131,41 @@ def test_reassigned_good_class_holds_pass_instead_of_requesting_more_defects():
     meta["passGate"]["cutoff"] = None
     matched = classification_gate.policy(rows, {"a"}, meta, list(range(80)), state, "m")
     assert matched["reason"] == "no_training_pass_cutoff" and matched["reviewAllNormal"]
+
+
+def test_more_photos_are_the_advice_only_for_a_model_that_takes_its_cutoff_from_them():
+    """An EfficientNet model never has a pass cutoff; one from nothing is told apart from one with a file (R161)."""
+    from backend.api.v2 import classification_gate, field_evidence, report_cover, verdict
+    rows, groups = [["a", "a", .99]] * 80, list(range(80))
+
+    def reason(remedy=None, **meta):
+        facts = classification_gate.policy(rows, {"a"}, {"classes": ["a", "b"], "passGate": {
+            "normalClass": "a", "cutoff": None}, **meta}, groups, state, "m")
+        assert facts["reviewAllNormal"] and facts["additionalZeroMissDefectsNeeded"] is None
+        assert field_evidence.configuration("m", facts, {}) is None
+        assert facts["reason"] in report_cover.HELD_REASONS
+        assert facts["remedy"] == remedy
+        return facts["reason"]
+
+    state = {"labels": ["a", "b"]}
+    fast = "fast_classifier"
+    assert reason(engine="frozen_classifier", pretrained=True) == "no_training_pass_cutoff"
+    # The product fits a cutoff for two labels only, so with a third one photos are not what is missing (R224).
+    assert reason(engine="frozen_classifier", pretrained=True, classes=["a", "b", "c"],
+                  remedy=fast) == "more_than_two_labels"
+    assert reason(engine="getitune", pretrained=False, remedy=fast) == "trained_from_nothing"
+    assert reason(engine="getitune", pretrained=True, remedy=fast) == "model_without_pass_cutoff"
+    # What the earlier model began with is not known here.
+    assert reason(engine="getitune", pretrained=False,
+                  trainingOptions={"warmStart": "job_1"}, remedy=fast) == "model_without_pass_cutoff"
+    # With three labels no other training opens the pass either, and the labels are the reason for every model (S478).
+    state = {"labels": ["a", "b", "c"]}
+    for pretrained in (False, True):
+        assert reason(engine="getitune", pretrained=pretrained, classes=["a", "b", "c"]) == "more_than_two_labels"
+    # The project has a third label since: a fast classifier would no longer derive a cutoff here.
+    assert reason(engine="getitune", pretrained=False) == "trained_from_nothing"
+    # It stays the reason when another label is the good one now; the forecast still learns that the role changed.
+    changed = classification_gate.policy(rows, {"b"}, {"classes": ["a", "b", "c"], "passGate": {
+        "normalClass": "a", "cutoff": None}}, groups, state, "m")
+    assert changed["reason"] == "more_than_two_labels" and changed["normalLabelChanged"]
+    assert verdict.NO_CUTOFF_FAMILY < verdict.NO_VALID_CUTOFF

@@ -7,6 +7,7 @@ import type {
   RoutingForecast,
 } from '../generated';
 import { createHttpCalibration } from '../calibration';
+import { createHttpEvaluationSheets } from '../evaluationSheets';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
 import type {
   FieldSettings,
@@ -55,6 +56,7 @@ import type {
   InspectionSource,
 } from '../inspection';
 import type {
+  AutomaticEstimate,
   CandidateEstimate,
   ModelComparison,
   ModelDescription,
@@ -259,7 +261,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     const { data, headers } = await http.patchWithHeaders<ServerProject>(
       `/projects/${id}`,
       settings,
-      expectedRevision ? { 'If-Match': expectedRevision } : ifMatch(id),
+      expectedRevision
+        ? { 'If-Match': expectedRevision }
+        : 'normalLabel' in settings
+          ? {}
+          : ifMatch(id),
     );
     const tag = headers.get('etag');
     if (tag) etags.set(id, tag);
@@ -354,8 +360,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     return out;
   };
 
-  const fetchCounts = (projectId: string) =>
-    http.get<ServerCountsOnly>(`/projects/${projectId}/photos/counts`);
+  /** 이름표와 사진 수, 그리고 서버가 그것을 센 때의 설정 번호 */
+  const fetchCounts = async (projectId: string) => {
+    const { data, headers } = await http.getWithHeaders<ServerCountsOnly>(
+      `/projects/${projectId}/photos/counts`,
+    );
+    return { ...data, settingsRevision: headers.get('x-mv-settings-revision') };
+  };
 
   /** 조건에 맞는 사진을 want장까지 쪽을 이어 받는다. */
   async function fetchFiltered(projectId: string, query: string, want: number) {
@@ -392,7 +403,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     all = false,
     target?: string,
   ): Promise<{ dataset: Dataset }> {
-    const { counts, duplicateCount, inputIssues } = await fetchCounts(projectId);
+    const { counts, duplicateCount, inputIssues, settingsRevision } = await fetchCounts(projectId);
     const loaded = (dataset: Dataset) => ({
       dataset: inputIssues ? { ...dataset, inputIssues } : dataset,
     });
@@ -479,7 +490,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           : fetchFiltered(projectId, b.query, Math.min(b.total, depthOf(projectId, b.key))),
       ),
     );
-    return loaded(datasetFromServer(await linked(pages.flat()), counts, photoUrl, duplicateCount));
+    return loaded({
+      ...datasetFromServer(await linked(pages.flat()), counts, photoUrl, duplicateCount),
+      settingsRevision,
+    });
   }
 
   function requireProject(id: string): void {
@@ -635,6 +649,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           unavailableTasks: {
             text_reading: common.serverUnreachable,
             image_enhancement: common.serverUnreachable,
+            anomaly: common.serverUnreachable,
           },
         }));
       // 사진 수는 서버가 알려 준 묶음의 실제 장수. 이전 서버는 주지 않아 묶음의 기본 24장으로 말한다.
@@ -647,6 +662,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         unavailableTasks: {
           reading: caps.unavailableTasks?.text_reading,
           enhancement: caps.unavailableTasks?.image_enhancement,
+          anomaly: caps.unavailableTasks?.anomaly,
         },
       };
     },
@@ -705,9 +721,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
 
-    async setNormalLabel(id, label) {
+    async setNormalLabel(id, label, revision) {
       requireProject(id);
-      const p = await projectCall(() => patchSettings(id, { normalLabel: label }));
+      // 뒤에서 새로 읽은 번호로 대신 보내지 않는다. 사람이 본 이름표의 번호가 없으면 서버가 거절한다.
+      const p = await projectCall(() =>
+        patchSettings(id, { normalLabel: label }, revision ?? undefined),
+      );
       return toProject(p);
     },
 
@@ -1177,6 +1196,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(estimate?.designationBlocker
           ? { designationBlocker: estimate.designationBlocker }
           : {}),
+        ...(estimate?.fromNothing ? { fromNothing: estimate.fromNothing } : {}),
+        ...(estimate?.singleReason ? { singleReason: estimate.singleReason } : {}),
         ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
       };
       const known = estimate?.labelChecks
@@ -1313,6 +1334,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return http.post<CandidateEstimate>(
         `/projects/${projectId}/training/estimate?validationOnly=true`,
         { advanced },
+      );
+    },
+    estimateAutomatic(projectId, runs) {
+      return http.post<AutomaticEstimate>(
+        `/projects/${projectId}/training/estimate?automaticRuns=${runs}`,
+        {},
       );
     },
     describeModel(projectId, modelId, description) {
@@ -1940,6 +1967,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     lineOriginals: lineOriginalsService(http),
     acceleration: accelerationService(http),
     calibration: createHttpCalibration(http),
+    evaluationSheets: createHttpEvaluationSheets(http),
     site: createHttpSite(http, async (id, expected) => (await latestModel(id, expected)).modelId),
     trainingInsight: createHttpTrainingInsight(http),
   };

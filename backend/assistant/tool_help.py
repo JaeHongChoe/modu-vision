@@ -148,6 +148,8 @@ AREAS = {
         ),
     },
     "exports": {
+        "label_import_folders": ("Check one level of each registered input folder for subfolders that could be classes. "
+                                 "A null subfolders count means the folder cannot be read now."),
         "import_labels_folder": "First preview the folder, then apply with that token and identical options in this run. Both steps require approval.",
         "import_labels": "Preview only. Use reviewed=false unless the user confirms review. Report unmatched, empty, clipped and dropped counts.",
         "import_staged_labels": "Apply after human approval using this run's preview token and identical options. Preview again after any change.",

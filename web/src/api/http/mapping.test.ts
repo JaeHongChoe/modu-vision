@@ -108,7 +108,9 @@ describe('프로젝트', () => {
   it('갱신 때 양품 이름표를 정하지 못한 양품/불량 프로젝트를 구별한다', () => {
     const saved = project({ normalLabel: null, normalLabelRequired: true, photoCount: 12 });
     expect(projectFromServer(saved, 'goodbad').normalLabelRequired).toBe(true);
+    expect(summaryFromServer(saved, 'goodbad', null).normalLabelRequired).toBe(true);
     expect(summaryFromServer(saved, 'goodbad', null).task).toBe('goodbad');
+    expect(summaryFromServer(saved, 'goodbad', null).statusText).toBe('양품 이름표를 지정하십시오');
     expect(projectFromServer(project(), 'goodbad').normalLabelRequired).toBeUndefined();
   });
   it('이름표나 프로젝트 생성 방식 대신 검사에 쓸 모델의 분류 방식을 보존한다', () => {
@@ -175,6 +177,7 @@ describe('프로젝트', () => {
     expect(summary({ photoCount: 3, labels: [] })).toBe('goodbad');
     expect(summary({ photoCount: 3, labels: ['원형'] })).toBe('goodbad');
     expect(summary({ normalLabelCleared: true })).toBe('kinds');
+    expect(summary({ normalLabelRequired: null, photoCount: 2, labels: [] })).toBe('goodbad');
     expect(summary({ photoCount: 3, labels: ['원형'], normalLabelCleared: true })).toBe('kinds');
     expect(summary({ photoCount: 3, labels: [], classificationMode: 'sorting' })).toBe('kinds');
     expect(summary({ photoCount: 3, normalLabel: '양품' })).toBe('goodbad');

@@ -996,7 +996,7 @@ export function SegmentationEditor({
                   : (readiness.reason ?? M.ready(done))}
         </span>
         <NextTrainingButton
-          variant={training.operate ? 'primary' : 'default'}
+          variant={training.operate && !training.settings ? 'primary' : 'default'}
           disabled={
             !operate || uploading || locked || pendingHidden || (!readiness.ready && !trySynthesis)
           }

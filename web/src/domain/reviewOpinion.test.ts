@@ -67,7 +67,7 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     ],
     [
       { returnedFor: 'record_unmatched', decisionRevision: 3 },
-      '판정 기록에 해석할 수 없는 항목이 있거나 두 사람 확인을 대조할 수 없어 합격으로 두지 않습니다.',
+      '판정 기록을 확인할 수 없어 합격으로 두지 않습니다.',
     ],
     [
       { returnedFor: 'source_decision_waiting' },

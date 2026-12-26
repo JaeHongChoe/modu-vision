@@ -119,7 +119,9 @@ def classification(api: Client, size, labels: list[str], per_label: int) -> str:
             paths.append(f"data/{label}/{label}-{i}.jpg")
     imported(api, project, files, {"relativePaths": paths})
     if len(labels) == 2:
-        api.patch(f"/projects/{project}", json={"normalLabel": labels[0]})
+        seen = api.get(f"/projects/{project}").headers["etag"]
+        api.patch(f"/projects/{project}", headers={"If-Match": seen},
+                  json={"normalLabel": labels[0]}).raise_for_status()
     return project
 
 

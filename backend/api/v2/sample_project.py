@@ -52,7 +52,7 @@ def available(files):
 @router.get("/capabilities", response_model_exclude_none=True, openapi_extra=policy("read"))
 def v2_capabilities() -> SampleCapabilities:
     from .task_availability import unavailable_reason
-    unavailable = {task: reason for task in ("text_reading", "image_enhancement")
+    unavailable = {task: reason for task in ("text_reading", "image_enhancement", "anomaly")
                    if (reason := unavailable_reason(task))}
     files = sample_files()
     if not available(files):

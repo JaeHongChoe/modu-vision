@@ -601,3 +601,192 @@ def test_a_removed_miss_keeps_the_new_defect_name_when_good_takes_its_old_name(m
     assert carried["label"] == "흠집" and carried["recordedMiss"]["reason"] == "removed"
     assert not label_requests.is_good(project, state, carried)
     assert "흠집" in missed_evidence.names_in_use(project, state)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_new_copy_does_not_follow_a_rename_older_than_the_miss(team, legacy):
+    app, api = team
+    as_user(api, "admin")
+    pid, base, project = goodbad(app.state.core, api, "이름표 변경 순서")
+    imported(api, pid, per_label=4)
+    photo_id = ng(project)
+    rename(api, base, "OK", "GOOD").raise_for_status()
+    rename(api, base, "NG", "OK").raise_for_status()
+    record_miss(project, photo_id, prediction="GOOD", truth="OK")
+    record = record_of(project, photo_id)
+    assert record.truth["renames"] == record.last["body"]["renames"] == 2
+    if legacy:
+        rewrite(project, "UPDATE missed_truths SET body=json_remove(body, '$.renames')")
+        rewrite(project, "UPDATE missed_defects SET body=json_remove(body, '$.renames')")
+    rename(api, base, "OK", "NG").raise_for_status()
+    state = store.read_state(project)
+    data = store.photo_path(project, state["photos"][photo_id]).read_bytes()
+    api.delete(base + "/photos/" + photo_id).raise_for_status()
+    assert missed_evidence.names_in_use(project, store.read_state(project)) == ({"OK"} if legacy else {"NG"})
+    sent = api.post(base + "/imports", files={"files": ("copy.png", data)}, data={"label": "GOOD"})
+    job = wait(api, pid, sent.raise_for_status().json()["id"])
+    assert job["import"]["recordedDefects"] == 1
+    state = store.read_state(project)
+    copy, = [key for key, row in state["photos"].items() if row["name"] == "copy.png"]
+    assert state["photos"][copy]["label"] == (None if legacy else "NG")
+    counted = missed_evidence.overlay(project, state)["photos"][copy]
+    assert counted["recordedMiss"]["count"] >= 1
+    assert training_options.compared_photo("classification", copy, counted, {"GOOD"})["defective"]
+
+
+def test_reusing_the_old_defect_name_does_not_take_the_record(missed):
+    _, api, _, base, project, photo = missed
+    rename(api, base, "NG", "X").raise_for_status()
+    api.post(base + "/labels", json={"name": "NG"}).raise_for_status()
+    state = store.read_state(project)
+    assert missed_evidence.recorded_label(project, state, record_of(project, photo["id"])) == "X"
+    assert missed_evidence.names_in_use(project, state) == {"X"}
+
+
+@pytest.mark.parametrize("task", ["detection", "segmentation"])
+def test_reusing_a_class_name_leaves_the_miss_request_and_agreed_marks_with_the_renamed_class(team, task):
+    app, api = team
+    _, base, project, pid = marked(app, api, task)
+    rename(api, base, "scratch", "X").raise_for_status()
+    api.post(base + "/labels", json={"name": "scratch"}).raise_for_status()
+    state = store.read_state(project)
+    truth = missed_evidence.renamed(state, record_of(project, pid).truth)
+    assert ([box["cls"] for box in truth["boxes"]] if task == "detection" else truth["maskClasses"]) == ["X"]
+    if task == "segmentation":
+        assert set(truth["defectPixels"]) == {"X"}
+
+    request, = ask(api, base, one(api, base, pid), dict(kind="revise")).raise_for_status().json()["items"]
+    original = label_requests.saved_original(project, request["id"])
+    assert original["renames"] == 1
+    with store.transaction(project) as state:
+        missed_evidence.agree(state, "truth", pid, state["photos"][pid], request["id"], "admin", "member")
+    rename(api, base, "X", "Y").raise_for_status()
+    api.post(base + "/labels", json={"name": "X"}).raise_for_status()
+    state = store.read_state(project)
+    agreed = record_of(project, pid).agreed
+    assert agreed["truth"]["renames"] == agreed["body"]["renames"] == 1
+    assert missed_evidence.names_in_use(project, state) == {"Y"}
+    for saved in (original, agreed["truth"]):
+        marks = missed_evidence.renamed(state, saved)
+        assert ([box["cls"] for box in marks["boxes"]] if task == "detection" else marks["maskClasses"]) == ["Y"]
+
+
+def test_no_sequence_of_renames_and_reused_names_returns_a_good_label_for_a_missed_copy():
+    """Walk three names, up to two changes before recording the miss and four after it."""
+    from copy import deepcopy
+
+    project = dict(task="classification")
+    start = dict(labels=["a", "b"], normal_label="a", normal_aliases=[], explicit_roles=True,
+                 photos={"p": dict(label="b")}, labelRenames=[], jobs={})
+
+    def steps(state):
+        defect = state["photos"]["p"]["label"]
+        good = store.normal_label(state)
+        for new in sorted({"a", "b", "c"} - set(state["labels"])):
+            created = deepcopy(state)
+            store.label_taken(created, new)
+            created["labels"].append(new)
+            yield created
+            for old in state["labels"]:
+                changed = deepcopy(state)
+                changed["labelRenames"].append([old, new])
+                store.label_taken(changed, new)
+                changed["labels"][changed["labels"].index(old)] = new
+                if old == good:
+                    changed["normal_label"] = new
+                    changed["normal_aliases"] = [old, *[n for n in changed["normal_aliases"] if n != new]]
+                if old == defect:
+                    changed["photos"]["p"]["label"] = new
+                yield changed
+        for name in state["labels"]:
+            if name != good:
+                chosen = deepcopy(state)
+                store.set_normal_label(chosen, name)
+                yield chosen
+            if name != defect:
+                removed = deepcopy(state)
+                removed["labels"].remove(name)
+                if name == good:
+                    store.set_normal_label(removed, None)
+                yield removed
+
+    def walk(initial, depth):
+        seen, todo = set(), [initial]
+        for level in range(depth + 1):
+            following = []
+            for state in todo:
+                key = (tuple(sorted(state["labels"])), state["normal_label"], tuple(state["normal_aliases"]),
+                       state["photos"]["p"]["label"], tuple(map(tuple, state["labelRenames"])))
+                if key in seen:
+                    continue
+                seen.add(key)
+                yield state
+                if level < depth:
+                    following.extend(steps(state))
+            todo = following
+
+    for before in walk(start, 2):
+        photo = before["photos"]["p"]
+        if not store.normal_label(before) or store.normal_label(before) == photo["label"]:
+            continue
+        record = missed_evidence.Record()
+        record.add(dict(kind="missed", at=1, truth=dict(photo, renames=len(before["labelRenames"])),
+                        body=dict(good=store.normal_names(before), truthAt=0, regions=None)))
+        for state in walk(before, 4):
+            good = store.normal_label(state)
+            current = state["photos"]["p"]["label"]
+            assert missed_evidence.renamed(state, record.truth)["label"] == current
+            assert missed_evidence.recorded_label(project, state, record) == (None if current == good else current)
+            if good:
+                assert not missed_evidence.shows_defect(project, state, record, dict(label=good))
+
+
+def test_refresh_copies_before_writing_and_can_resume(missed, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, _, _, _, project, photo = missed
+    catalogue = store.v2_dir(project) / "catalog.sqlite"
+    with closing(sqlite3.connect(catalogue)) as db:
+        db.execute("DROP TABLE missed_scans")
+        db.execute("DROP TABLE missed_defects")
+    copies = []
+    preserve = model_manifests.preserve
+
+    def copy(project, truth):
+        with closing(sqlite3.connect(catalogue, timeout=0)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            copies.append(truth["sha256"])
+            if len(copies) == 1:
+                raise InterruptedErrorForTest()
+        return preserve(project, truth)
+
+    class InterruptedErrorForTest(Exception):
+        pass
+
+    monkeypatch.setattr(model_manifests, "preserve", copy)
+    with pytest.raises(InterruptedErrorForTest):
+        missed_evidence.refresh(project)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(missed_evidence.refresh, [project, project]))
+    assert len(copies) == 2
+    assert record_of(project, photo["id"]).last["model"] == "model"
+
+
+def test_model_list_reads_the_learning_warning_from_the_copied_model(missed):
+    from backend.engine import finished_model
+    import shutil
+
+    _, client, _, base, project, _ = missed
+    root = Path(project["models_dir"]) / "job_unchecked"
+    root.mkdir(parents=True)
+    (root / "model_meta.json").write_text(json.dumps(dict(classes=["OK", "NG"])), encoding="utf-8")
+    finished_model.require_learned(root, "classification", dict(normal_classes=["OK"]))
+    copied = shutil.copytree(root, root.with_name("job_copy"))
+    checked = shutil.copytree(root, root.with_name("job_checked"))
+    (checked / finished_model.CHECK_FAILED).unlink()
+    with store.transaction(project) as state:
+        for folder in (copied, checked):
+            store.add_job(state, folder.name, "training", last_state="done")
+    items = client.get(base + "/models").raise_for_status().json()["items"]
+    flags = {item["id"]: item["learningCheckFailed"] for item in items}
+    assert flags[copied.name] and not flags[checked.name]

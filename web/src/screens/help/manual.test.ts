@@ -85,13 +85,15 @@ describe('화면 안의 사용 설명서', () => {
     expect(routing.trial).toContain('운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사');
   });
 
-  it('양품 이름표를 자동으로 고르는 조건과 직접 바꾸는 방법을 사진 가져오기에서 설명한다', () => {
+  it('이름은 제안만 하고 양품 이름표를 사람이 확인하는 방법을 사진 가져오기에서 설명한다', () => {
     const start = read('quick-start')
       .split('## 2. 연습 프로젝트에서 사진 정리')[1]!
       .split('## 3.')[0]!;
     expect(read('glossary')).toContain('| ' + board.normalTitle + ' |');
     expect(start).toContain('`' + board.normalTitle + '`');
-    expect(start).toContain('하나뿐이면 자동으로 선택됩니다');
+    expect(start).toContain('`' + board.normalAsk + '`');
+    expect(start).toContain('제안만으로는 저장하지 않으므로');
+    expect(start).not.toContain('자동으로 선택');
     expect(start).toContain('`' + board.normalNone + '`');
     expect(start).toContain('`' + board.normalSave + '`');
     expect(start).toContain('자동 합격 조건은 따로 충족해야 합니다');
@@ -433,6 +435,10 @@ describe('화면 안의 사용 설명서', () => {
   });
 
   it('목차의 쪽은 모두 있고 제목이 설명서의 첫 제목과 같다', () => {
+    const entries = [...read('').matchAll(/^(\d+)\. \[.+?\]\(([\w-]+)\.md\)/gm)];
+    expect(entries.map((m) => [Number(m[1]), m[2]])).toEqual(
+      pages.map(({ slug }, i) => [i + 1, slug]),
+    );
     for (const page of pages) {
       const first = parseMarkdown(read(page.slug)).find((b) => b.kind === 'heading');
       expect(first && first.kind === 'heading' ? first.text : '', page.slug).toBe(page.title);
@@ -450,9 +456,15 @@ describe('화면 안의 사용 설명서', () => {
     expect(new Set([CARDS.lineKeys, CARDS.webhook, CARDS.mail].map(([, a]) => a)).size).toBe(3);
     const existing = [CARDS.lineKeys, CARDS.webhook, CARDS.mail, CARDS.backup];
     expect(new Set(existing.map(([, a]) => a)).size).toBe(4);
-    const storageAndAlerts = [...existing, CARDS.originals, CARDS.retention, CARDS.linePhotos];
-    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(7);
-    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(8);
+    const storageAndAlerts = [
+      ...existing,
+      CARDS.originals,
+      CARDS.retention,
+      CARDS.linePhotos,
+      CARDS.copyRetention,
+    ];
+    expect(new Set(storageAndAlerts.map(([, a]) => a)).size).toBe(8);
+    expect(new Set(Object.values(CARDS).map(([, a]) => a)).size).toBe(9);
     // 시험 환경에는 DOM이 없어 F1이 묻는 두 가지(초점이 있는 카드, 포인터가 올라간 카드)만 흉내 낸다
     const card = (help: string) => ({ dataset: { help } });
     const page = (focused: string | null, hovered: string[]) =>
@@ -1488,7 +1500,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(instructions).toContain('[백업 기록 읽기](#백업-기록)');
     expect(instructions).toContain('[사진 원본과 재색인](#사진-원본과-재색인)');
     expect(guide).toContain('모델 수량과 해시 일치');
-    expect(guide).toContain('`최근 백업 완료 미확인`의 시작 시각');
+    expect(guide).toContain('`최근 백업 실패 · 결과 없이 끝남`의 시작 시각');
     expect(guide).toContain('`최근 백업 실패`의 종료 시각');
     expect(guide).toContain('`사진 해시 미확인`');
     expect(guide).toContain('`복원할 모델 파일 없음`');

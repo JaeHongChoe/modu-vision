@@ -24,6 +24,8 @@ export const pages = [
   { slug: 'line-response', title: '라인 응답 시간' },
   { slug: 'references', title: '설치와 평가 참고 자료' },
   { slug: 'where-the-model-looked', title: '모델이 본 곳' },
+  { slug: 'windows-clients', title: 'Windows PC에서 접속하기' },
+  { slug: 'evaluation-sheet', title: '품목 평가표' },
 ] as const;
 export type ManualSlug = (typeof pages)[number]['slug'];
 
@@ -79,6 +81,8 @@ export const firstGuide = {
   dismiss: '확인했습니다',
   note: 'F1을 누르면 지금 화면의 설명서가 열립니다. 닫은 안내는 도움말에서 ‘처음 안내 다시 보기’로 다시 열 수 있습니다.',
   manageUsers: '사용자 관리 열기',
+  /** 업무용 프로젝트가 아직 없는 관리자: 아래의 검사 유형으로 옮겨 간다 */
+  startFirst: '첫 모델 만들기',
   /** 도움말 화면의 단추: 닫은 안내를 오늘 화면에 다시 보인다 */
   reopen: '처음 안내 다시 보기',
   roles: {
@@ -89,6 +93,15 @@ export const firstGuide = {
         '관리 → 저장 공간에서 예약 백업과 남은 공간을 날마다 확인합니다.',
       ],
       page: 'administrator',
+    },
+    /** 관리자이지만 업무용 프로젝트가 아직 없을 때. 첫 모델을 먼저, 팀을 여는 일은 그다음에 안내한다. */
+    adminFirst: {
+      lines: [
+        '아래에서 검사 유형을 골라 첫 모델을 만듭니다. ‘샘플로 시작’이 보이면 준비된 사진으로 먼저 연습할 수 있습니다.',
+        '결과 확인에서 놓친 불량을 먼저 보고 폴더 검사를 해 봅니다. 운영 모델을 지정하기 전에는 합격 후보도 모두 사람이 확인합니다.',
+        '팀이 쓰기 전에 관리 → 사용자 관리에서 계정을 만들고, 관리 → 서버 폴더에서 검사할 폴더를 등록하고, 관리 → 저장 공간에서 예약 백업을 확인합니다.',
+      ],
+      page: 'quick-start',
     },
     manager: {
       lines: [
@@ -149,7 +162,7 @@ export const firstGuide = {
       page: 'quick-start',
     },
   } satisfies Record<
-    RoleKey | 'sample',
+    RoleKey | 'sample' | 'adminFirst',
     { name?: string; anchor?: string; lines: readonly string[]; page: ManualSlug }
   >,
 } as const;

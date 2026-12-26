@@ -3,6 +3,7 @@
  * 서버에 없는 사실은 만들지 않는다: 문장은 서버가 준 숫자와 이름으로만 짓는다.
  */
 import type { CorrectionTarget } from '../generated';
+import { overview } from '../../messages.operation';
 import { result, server as M } from '../../messages';
 import { trainingState as S } from '../../messages.trainingState';
 import { trainingsAhead } from '../trainingWait';
@@ -158,6 +159,9 @@ export function summaryFromServer(
   } else if (modelInputBlocked(p)) {
     statusText = result.inputHold.title;
     badge = { tone: 'warn', text: result.inputHold.tag };
+  } else if (p.normalLabelRequired) {
+    statusText = overview.normalRequired.title;
+    badge = { tone: 'warn', text: M.status.resumeBadge };
   } else if (p.lastTraining?.state === 'failed') {
     // 새 학습이 실패했으면 이전 모델이 있어도 "모델 완성"이라 하지 않는다.
     statusText = S.status.failed(made);
@@ -203,11 +207,13 @@ export function summaryFromServer(
                   task,
                   normalLabel: p.normalLabel,
                   normalLabelCleared: !!p.normalLabelCleared,
+                  normalLabelRequired: !!p.normalLabelRequired,
                 },
                 p.labels.length,
               )
             : task,
     statusText,
+    ...(p.normalLabelRequired ? { normalLabelRequired: true } : {}),
     ...(p.createdBy ? { createdBy: p.createdBy } : {}),
     ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),
     badge,
@@ -302,6 +308,7 @@ export function datasetFromServer(
     unlabeled,
     unlabeledCount: Math.max(counts.unlabeled, unlabeled.length),
     ...(duplicateCount === undefined ? {} : { duplicateCount }),
+    settingsRevision: null,
   };
 }
 

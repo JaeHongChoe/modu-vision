@@ -35,10 +35,10 @@ def project_of(project_dir, project_id):
     return _load_project_unfenced(folder)
 
 
-def classification(api, project_dir, caught=False, *, held_out=False, paired=False, legacy=False):
+def classification(api, project_dir, caught=False, *, held_out=False, paired=False, legacy=False, suffix=""):
     from backend.tests.test_api_v2 import folder_drop
 
-    response = api.post("/api/v2/projects", json={"name": f"판정 기준 분류 {uuid4().hex[:8]}",
+    response = api.post("/api/v2/projects", json={"name": f"판정 기준 분류 {uuid4().hex[:8]}{suffix}",
                                                  "task": "classification", "variant": "goodbad"})
     response.raise_for_status()
     project_id = response.json()["id"]
@@ -158,10 +158,12 @@ def detection(api, project_dir, limited=False):
     return project_id
 
 
-def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=False):
+def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=False, caught=False):
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
+        if caught:
+            return dict(classification=classification(api, project_dir, True))
         if held_out:
             return dict(classification=classification(api, project_dir, held_out=True, paired=paired, legacy=legacy))
         return dict(classification=classification(api, project_dir), detection=detection(api, project_dir, limited))
@@ -171,4 +173,5 @@ def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=Fal
 
 if __name__ == "__main__":
     print(json.dumps(seed(sys.argv[1], limited='--limit' in sys.argv[2:], held_out='--test' in sys.argv[2:],
-                          paired='--paired' in sys.argv[2:], legacy='--legacy' in sys.argv[2:])))
+                          paired='--paired' in sys.argv[2:], legacy='--legacy' in sys.argv[2:],
+                          caught='--caught' in sys.argv[2:])))

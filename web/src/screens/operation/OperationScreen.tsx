@@ -25,7 +25,9 @@ import { InspectionScreen } from '../inspection/InspectionScreen';
 import { PackageScreen } from '../result/PackageScreen';
 import { AccelerationScreen } from './AccelerationScreen';
 import { CalibrationPanel } from './CalibrationPanel';
+import { EvaluationSheets } from './EvaluationSheets';
 import { calibration as C } from '../../messages.calibration';
+import { evaluation as E } from '../../messages.evaluation';
 import { acceleration as X } from '../../messages.acceleration';
 import { ModelsPanel } from '../train/ModelsPanel';
 import { FilesChangedNotice } from './FilesChangedNotice';
@@ -33,7 +35,7 @@ import { DesignationHistory } from './DesignationHistory';
 import { OperationOverview } from './OperationOverview';
 import { TrendsScreen } from './TrendsScreen';
 import { LineResponseScreen } from './LineResponseScreen';
-import { supportsCalibration } from '../../domain/tasks';
+import { judgesQuality, supportsCalibration } from '../../domain/tasks';
 import { operatePath } from './paths';
 
 type Tab = 'overview' | 'inspect' | 'model' | 'records';
@@ -55,7 +57,9 @@ function tabOf(sub: string): Tab | null {
     sub === 'model/field' ||
     sub === 'model/package' ||
     sub === 'model/acceleration' ||
-    sub === 'model/calibration'
+    sub === 'model/calibration' ||
+    sub === 'model/evaluation' ||
+    sub.startsWith('model/evaluation/')
   )
     return 'model';
   if (sub === 'records') return 'records';
@@ -93,6 +97,7 @@ export function OperationScreen() {
   if (!field && sub === 'drift') return <MovedTo to={operatePath(projectId)} />;
 
   const runId = sub.startsWith('inspect/') ? sub.slice('inspect/'.length) : undefined;
+  const sheetId = sub.slice('model/evaluation/'.length);
   const body =
     sub === 'drift' ? (
       <DriftScreen key={projectId} id={projectId} />
@@ -118,6 +123,8 @@ export function OperationScreen() {
       <AccelerationScreen project={p} />
     ) : sub === 'model/calibration' ? (
       <CalibrationPanel key={projectId} project={p} />
+    ) : sub.startsWith('model/evaluation') ? (
+      <EvaluationSheets key={projectId + sub} project={p} {...(sheetId ? { sheetId } : {})} />
     ) : tab === 'model' ? (
       <ModelView project={p} operate={operate} />
     ) : (
@@ -153,6 +160,7 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
   const canDesignate = operate && (!project.access || !!project.access.canDesignate);
   const lead = canDesignate ? OM.lead : operate ? OM.compareLead : OM.historyLead;
   const field = useApi().field;
+  const sheets = useApi().evaluationSheets && judgesQuality(project);
   const held = modelInputBlocked(project);
   const hasModel = hasTrainedModel(project) || !!models.data?.items.length;
   return (
@@ -188,6 +196,11 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
                   {C.open}
                 </Link>
               )}
+              {sheets && (
+                <Link className="btn" to={operatePath(project.id, 'model/evaluation')}>
+                  {E.open}
+                </Link>
+              )}
             </div>
           </section>
         </>
@@ -199,6 +212,11 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
           {supportsCalibration(project) && (
             <p>
               <Link to={operatePath(project.id, 'model/calibration')}>{C.open}</Link>
+            </p>
+          )}
+          {sheets && (
+            <p>
+              <Link to={operatePath(project.id, 'model/evaluation')}>{E.open}</Link>
             </p>
           )}
         </>

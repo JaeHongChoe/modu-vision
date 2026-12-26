@@ -79,7 +79,9 @@ test('다른 담당자가 프로젝트를 열어도 해제한 양품 이름표�
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeFolder(work, 4));
-    await expect(normal(page)).toHaveValue('정상', { timeout: 60_000 });
+    await expect(normal(page)).toBeEnabled({ timeout: 60_000 });
+    await normal(page).selectOption('정상');
+    await expect.poll(saved).toBe('정상');
     await normal(page).selectOption('');
     await expect.poll(saved).toBeNull();
 
@@ -148,7 +150,10 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeFolder(work, 6));
-    await expect(normal(page)).toHaveValue('정상', { timeout: 60_000 });
+    await expect(normal(page)).toBeEnabled({ timeout: 60_000 });
+    await normal(page).selectOption('정상');
+    await expect(normal(page)).toHaveValue('정상');
+    await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toHaveCount(0);
     await page.getByRole('button', { name: 'p0-1.png', exact: true }).click();
     await selbar(page).getByRole('button', { name: '→ 불량' }).click();
     await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 1장')).toBeVisible();

@@ -272,7 +272,10 @@ test.describe('결과 화면', () => {
       page.getByRole('region', { name: '자동 합격' }).getByRole('link', { name: '검사 결과 확인' }),
     ).toHaveClass(/primary/);
     await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).not.toHaveClass(/primary/);
-    await expect(bar.getByRole('button', { name: '사진 추가 후 다시 학습' })).toHaveCount(0);
+    // 지정 전이고 놓친 불량이 있으면 모델 개선이 지정보다 먼저 보인다. 주 단추는 여전히 위 블록 하나다
+    const row = bar.locator('.model-note > .row').getByRole('button');
+    await expect(row).toHaveText(['사진 추가 후 다시 학습', '운영 모델로 지정…']);
+    await expect(row.first()).not.toHaveClass(/primary/);
     // 보고서·검사 영향 확인은 접힘 안. 모델 패키지는 운영 → 모델에 있다
     const fold = bar.locator('details.other-actions');
     await expect(fold).not.toHaveAttribute('open', '');

@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import detection, inspection_region, model_manifests, prelabel, routes, segmentation, store
 from backend.api.v2 import training_options
 from backend.api.v2.errors import ApiV2Error
@@ -46,7 +47,7 @@ def photos_of(api, pid, task, folder):
         return upload(api, pid, 6)
     if task in ("classification", "patch"):
         imported(api, pid, per_label=12)
-        return api.patch(f"/api/v2/projects/{pid}", json=dict(normalLabel="OK")).raise_for_status()
+        return save_good_label(api, f"/api/v2/projects/{pid}", "OK").raise_for_status()
     files = []
     for number in range(20):
         photo, *beside = sample(number)

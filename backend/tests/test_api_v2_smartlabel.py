@@ -190,10 +190,9 @@ def test_single_pixel_cell_extent_with_tile_offset():
 def test_worker_empty_reply_and_failures_have_distinct_codes(monkeypatch, reply, status, code):
     from types import SimpleNamespace
 
-    process = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(reply),
+    process = SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(reply + "\n"),
                               poll=lambda: None, kill=lambda: None, wait=lambda: None)
     monkeypatch.setattr(smartlabel, "_process", process)
-    monkeypatch.setattr(smartlabel.select, "select", lambda *args: ([process.stdout], [], []))
     with pytest.raises(smartlabel.ApiV2Error) as exc:
         smartlabel.infer({})
     assert (exc.value.status, exc.value.code) == (status, code)
@@ -286,3 +285,17 @@ def test_the_wait_for_the_request_before_counts_into_the_limit(engine_script):
     assert first[1] is None and first[0] < 2
     assert second[1] == "smartlabel_unavailable"
     assert 1.9 <= second[0] < 2.6
+
+
+@pytest.mark.parametrize("body", ["exec sleep 3", "read -r line; printf '{'; exec sleep 3"])
+def test_a_blocked_write_or_an_unfinished_line_ends_at_the_same_limit(engine_script, body):
+    import time
+
+    engine_script(body + "\n", .5)
+    start = time.monotonic()
+    with pytest.raises(smartlabel.ApiV2Error) as error:
+        smartlabel.infer({"mask": "x" * 2_000_000})
+    assert time.monotonic() - start < 1.5
+    assert error.value.code == "smartlabel_unavailable" and smartlabel._process is None
+    engine_script('read -r line; echo "{}"\n', 1)
+    assert smartlabel.infer({}) == {}

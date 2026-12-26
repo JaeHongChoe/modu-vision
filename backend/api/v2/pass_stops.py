@@ -430,6 +430,8 @@ def _inspection(stops, run):
         if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
             return None
         root = store.v2_dir(stops.project) / "inspections" / run
+        if unstarted.unreadable(stops.project, run):
+            return record_recovery.UNAVAILABLE
         if os.path.islink(root / "run.sqlite") or not store.run_file(root) or stops.ledger.execute(
                 "select 1 from mes.unread_runs where run=?", (run,)).fetchone():
             if exc := unstarted.does_not_open(root):
@@ -700,7 +702,7 @@ REASONS = {
         "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
         "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
         "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
-        "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),
+        "model_not_ready", "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),
 }
 
 

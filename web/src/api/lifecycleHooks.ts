@@ -211,6 +211,13 @@ export function useReportSource(projectId: string, target: ReportTarget) {
     enabled: false,
     structuralSharing: shareInspectionData,
   });
+  // 저장한 평가표는 바뀌지 않으므로 보고서의 근거도 바뀌지 않는다.
+  if (target.kind === 'evaluation')
+    return {
+      project: project.data,
+      revision: target.sheetId,
+      refresh: () => Promise.resolve(target.sheetId),
+    };
   return {
     project: project.data,
     revision:

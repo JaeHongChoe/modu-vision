@@ -393,7 +393,8 @@ NOT_JUDGED = frozenset((
     "processing_failed", "unreadable", "too_large", "engine_error", "model_evidence_unavailable", "training_history_unavailable",
     "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
     "kept_photo_unused", "no_photo", "photo_incomplete", "unsupported_format", "unsupported_depth", "multiple_frames",
-    "derived_image", "synthetic", "invalid_request_key", "inference_busy", "commissioning_closed", "duplicate_content"))
+    "derived_image", "synthetic", "invalid_request_key", "inference_busy", "commissioning_closed", "duplicate_content",
+    "model_not_ready"))
 # A judged photo can carry it, or the state of its record says it. The count is that of the assignment and of the person's
 # word: whatever stopped the pass, or sent the record back, gives nothing and takes nothing away.
 COUNTED = frozenset((

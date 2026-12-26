@@ -237,6 +237,25 @@ def replace(db, project, state, *, first=False):
     write_metadata(db, project, state, first=first)
 
 
+def _label_names(state, counts):
+    return {*state.get("labels", []), *(counts.get("labels") or {})}
+
+
+def _stamp_labels(db, state, counts):
+    """Count every creation, renaming and deletion of a label. The names alone are not enough: after three renamings
+    two labels can have exchanged their names, and an answer about the names would then mean other photos."""
+    row = db.execute("SELECT body,counts FROM meta").fetchone()
+    if row is None:
+        return
+    before = json.loads(row[0])
+    # The stored number is never lowered by a caller that writes an older copy of the state.
+    number = max(before.get("labelRevision", 0), state.get("labelRevision", 0))
+    if _label_names(before, json.loads(row[1])) != _label_names(state, counts):
+        number += 1
+    if number:
+        state["labelRevision"] = number
+
+
 def write_metadata(db, project, state, *, first=False):
     """``first``: the catalogue of a project of an earlier version is made. Its good label is looked at by ``designation.migrate``."""
     from .routes import _counts, _duplicates
@@ -258,6 +277,7 @@ def write_metadata(db, project, state, *, first=False):
     counts["_label_splits"] = bins
     from .label_order import keep; keep(db, state, counts)
     counts["_duplicates"] = len(_duplicates(state))
+    _stamp_labels(db, state, counts)
     meta = {k: v for k, v in state.items() if k not in ("photos", "jobs")}
     state[REVISION] = next_revision(db, meta)
     if not db.execute("UPDATE meta SET body=?,counts=? WHERE id=1", (json.dumps(meta), json.dumps(counts))).rowcount:
@@ -303,6 +323,12 @@ def records(db, table, where=""):
         pid: json.loads(body)
         for pid, body in db.execute(f"SELECT id,{payload} FROM {table} {where}")
     }
+
+
+def finished_trainings(db):
+    """What the settings revision reads of the jobs, without loading their results (counts are read often)."""
+    return {jid: dict(kind="training", last_state="done") for jid, in db.execute(
+        "SELECT id FROM jobs WHERE json_extract(body,'$.kind')='training' AND json_extract(body,'$.last_state')='done'")}
 
 
 def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=(), order="added"):
@@ -523,6 +549,7 @@ def append(db, project, state, counts):
     from .photo_tags import record_capture
     record_capture(db, project, photos)
     insert_jobs(db, jobs)
+    _stamp_labels(db, state, counts)
     db.execute(
         "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))
     )

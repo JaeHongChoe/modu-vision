@@ -100,7 +100,7 @@ type ApiError = {code: string, message: string}
 | GET /projects | () → `{items: Project[]}` | 서버 프로젝트 폴더의 v2 프로젝트를 최근 생성순으로 |
 | POST /projects | `{name, task?, variant?, normalLabel?, reviewThreshold?}` → 201 Project | 프로젝트 폴더와 v2 상태 생성. 전역 현재 프로젝트로 활성화하지 않음 |
 | GET /projects/:p | () → Project | |
-| PATCH /projects/:p | `{name?, variant?, normalLabel?, reviewThreshold?, missRateTarget?, targetReviewShare?, fieldSettings?}` → Project | 이름 바꾸기. `variant: null`은 지움. `normalLabel`은 있는 이름표만(대소문자 무시, 없으면 404), `null`은 지움. `reviewThreshold: null`은 기본값으로. 위치 검출 기준을 바꿀 때 새 검증 자료를 만들거나 확인하지 못하면 502 `threshold_evaluation_failed`. 함께 요청한 이름, 판정 기준과 자동 합격 예외는 기존 값으로 유지 |
+| PATCH /projects/:p | `{name?, variant?, normalLabel?, reviewThreshold?, missRateTarget?, targetReviewShare?, fieldSettings?}` → Project | 이름 바꾸기. `variant: null`은 지움. `normalLabel`은 있는 이름표만(대소문자 무시, 없으면 404), `null`은 지움. `normalLabel`을 보낼 때는 이름표를 읽은 때의 설정 번호(`GET /projects/:p`의 `ETag` 또는 `GET /projects/:p/photos/counts`의 `x-mv-settings-revision`)를 `If-Match`로 보내야 한다. 없으면 409 `revision_required`, 그사이 이름표가 생기거나 지워지거나 이름이 바뀌었거나 양품 이름표가 바뀌었으면 409 `policy_changed`이며 저장하지 않는다. 바뀐 값은 누가 언제 무엇에서 무엇으로 바꾸었는지 접근 이력(`accessHistory`, `policy_target_changed`)에 남는다. `reviewThreshold: null`은 기본값으로. 위치 검출 기준을 바꿀 때 새 검증 자료를 만들거나 확인하지 못하면 502 `threshold_evaluation_failed`. 함께 요청한 이름, 판정 기준과 자동 합격 예외는 기존 값으로 유지 |
 | DELETE /projects/:p | () → ProjectDeleted | 아래 “프로젝트 지우기”. 학습·가져오기 중 409 |
 | POST /projects/:p/imports | multipart `files[]`, `relativePaths[]`(같은 순서, 선택), `label`(선택), 헤더 `Idempotency-Key`(선택) → 202 `Job & {idempotentReplay: boolean}` | 아래 “가져오기” |
 | GET /projects/:p/photos | `?cursor&limit(1~500, 기본 100)` → `{items: Photo[], nextCursor: string\|null, counts: Counts, duplicateCount: number}` | 추가된 순서. cursor는 불투명 문자열 |
@@ -193,7 +193,7 @@ type ApiError = {code: string, message: string}
 
 ### 학습과 중지
 
-학습 시작 화면은 `GET /projects/:p/training/estimate?speed=fast`로 `{estimatedSeconds,basis}`를 받는다. 같은 서버에 저장된 완료 학습 중 과제·엔진·프로필·장치 설정·속도·사진 수가 일치하는 원장 실측 시간의 중앙값이다. `basis.samples`에 각 실행의 초와 현재 프로젝트에서 열 수 있는 작업 ID가 있다. 다른 프로젝트의 ID는 null이다. 표본이 없으면 두 필드 모두 null이다. 진행 화면은 작업의 `stage,elapsedSeconds`를 사용한다. 작업의 `timeEstimate.basis`가 `unmeasured`(이상 영역 학습이 진행 중)이면 남은 시간 수치는 없고 `remainingSeconds`는 null이며 화면은 경과 시간과 "남은 시간은 추정하지 않습니다"만 보인다. 마지막 단계는 `finishing`이다. 이상 영역 학습은 에폭 단위의 진행이 없어 속도나 이전 기록으로 남은 시간을 맞게 말할 수 없기 때문이다.
+학습 시작 화면은 `GET /projects/:p/training/estimate?speed=fast`로 `{estimatedSeconds,basis}`를 받는다. 같은 서버에 저장된 완료 학습 중 과제·엔진·프로필·장치 설정·실제로 쓰는 장치(`cpu`/`cuda`)·속도·사진 수·사진 크기의 분포·이름표 수가 일치하는 원장 실측 시간의 중앙값이다. `basis.samples`에 각 실행의 초와 현재 프로젝트에서 열 수 있는 작업 ID가 있다. 다른 프로젝트의 ID는 null이다. 표본이 없으면 두 필드 모두 null이다. 진행 화면은 작업의 `stage,elapsedSeconds`를 사용한다. 작업의 `timeEstimate.basis`가 `unmeasured`(이상 영역 학습이 진행 중)이면 남은 시간 수치는 없고 `remainingSeconds`는 null이며 화면은 경과 시간과 "남은 시간은 추정하지 않습니다"만 보인다. 마지막 단계는 `finishing`이다. 이상 영역 학습은 에폭 단위의 진행이 없어 속도나 이전 기록으로 남은 시간을 맞게 말할 수 없기 때문이다.
 
 `GET /projects/:p/training/estimate?measuredTimes=true`의 `measuredTimes`는 같은 과제에서 모델 종류별로 측정한 사진 한 장의 처리 시간입니다. 현재 프로젝트의 기록을 우선하고, 없으면 볼 수 있는 같은 과제의 다른 프로젝트를 최대 100개까지 확인합니다. 측정하지 않은 종류는 생략합니다.
 
@@ -616,7 +616,7 @@ type Run = {
 
 - `GET /training/catalogue?speed=fast`의 각 `models[]`에 `displayName:string`, `defaults:Record<string,number|string|boolean|number[]|null>`을 추가했습니다. `speed`는 `fast|precise`이며 기본은 fast입니다. `defaults`에는 각 레시피의 설정 키가 들어갑니다. 사진의 모양으로 정하는 분할 해상도·타일, 데이터에 따라 정하는 분할 비율·클래스 가중치처럼 미리 확정할 수 없는 값은 null이며 빈 칸에 “서버가 정함”을 표시합니다. `batchSize`는 요청 기본값이며 실제 학습에서는 학습 샘플 수로 제한할 수 있습니다.
 - `POST /training/preflight`는 `POST /training`과 같은 `{speed?,advanced?}`를 받아 `{device:string,status:"cpu"|"not_estimated"|"fits"|"insufficient",memory:{estimatedBytes:number,availableBytes:number,limitBytes:number,fits:boolean}|null}`을 반환합니다. 일반 GetiTune 고급 GPU 학습에는 실제 접수와 같은 추정식과 현재 가용 메모리의 80% 한도를 사용합니다. 기본 분할 GPU 학습에도 메모리 점검을 제공하며 자동 해상도의 최대값 512를 사용합니다. 기본 분류·검출, PatchCore, 패치 모델은 응답의 `memory`가 null입니다. 이 점검은 메모리를 예약하거나 학습 작업을 만들지 않습니다. 옵션 오류는 422 `invalid_training_option`, 가용 메모리 확인 실패는 503 `memory_unknown`입니다. 학습 접수는 설정과 가용 메모리를 다시 확인합니다. 응답에는 `designationBlocker`(승인된 사전 학습 파일 없이 시작하면 운영에 지정할 수 없는 모델이 된다는 알림. 검출·분할에서 `{code:"pretrained_required",message,howToRegister}`)와 `largePhotos`(이상 탐지에서 중앙값 크기, 사진당 조각 수, 학습·검사 예상 시간 범위와 경고)도 들어 있고, `GET /training/estimate`에는 `conflictingDuplicates`(같은 사진이 서로 다른 이름표에 있는 묶음)도 있습니다. `POST /training`은 `designationBlocker`가 있으면 `confirmations:["pretrained_required"]` 없이는 409 `confirmation_required`, 같은 사진이 서로 다른 이름표에 있으면 409 `conflicting_duplicates`(`details.reviewPath`가 중복 사진 화면)로 거절합니다.
-- `POST /training/estimate?validationOnly=true`는 같은 본문을 받아 `{estimatedSeconds:number|null,basis:object|null}`을 반환합니다. 고급 설정과 검증 전용 여부까지 동일한 원장 실측 중 완료한 실행으로만 추정합니다. 후보마다 조회하고 모든 후보에게 추정치가 있을 때 합계를 표시합니다. 이전 기록에 비교 단서가 없거나 일치 표본이 없으면 기존과 같이 두 값이 null입니다.
+- `POST /training/estimate?validationOnly=true`는 같은 본문을 받아 `{estimatedSeconds:number|null,basis:object|null}`을 반환합니다. 고급 설정과 검증 전용 여부까지 동일한 원장 실측 중 완료한 실행으로만 추정합니다. 후보마다 조회하고 모든 후보에게 추정치가 있을 때 합계를 표시합니다. `?automaticRuns=1..4`를 붙이면 그 예산의 자동 학습이 지금 돌릴 후보를 서버가 정하고, 모든 후보에 같은 조건의 기록이 있을 때만 합계와 `basis:{automaticRuns}`(더한 후보 수)를 반환합니다. 이전 기록에 비교 단서가 없거나 일치 표본이 없으면 기존과 같이 두 값이 null입니다.
 - `GET /models`는 `{items:Model[],activeModelId:string|null}`입니다. 기존 항목에 아래 필드를 추가했습니다. 결과를 새로 추론하거나 시험을 수행하지 않고 저장된 학습 설정과 평가 기록을 읽습니다. `GET /projects/{project_id}`의 `latestJob`에는 `searchId:string|null`과 `validationOnly:boolean`이 있습니다. 후보를 별도로 표시하며 탐색 모니터는 `latestSearchId`를 사용합니다.
 
 ```ts
@@ -873,12 +873,12 @@ URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모�
 | `test` | `type`, `project`, `time` |
 | `input_stopped` | `type`, `time`, `project`, `message`, `inputType`, `inputId`, `modelId`, `lastPhotoAt`, `expectedIntervalSeconds` |
 | `frozen_camera` | `type`, `time`, `project`, `message`, `inputType`, `inputId`, `modelId`, `consecutive` |
-| `designation_removed`, `backup_failed`, `backup_overdue`, `low_disk_space` | `type`, `time`, `project`, `message` |
+| `designation_removed`, `model_files_changed`, `backup_failed`, `backup_overdue`, `low_disk_space`, `certificate_ending` | `type`, `time`, `project`, `message` |
 | `drift_alert` | `type`, `project`, `day`, `timeZone`, `modelId`, `metric`, `value`, `threshold`, `evidence` |
 | `drift_watch` | `type`, `time`, `project`, `message`, `eventId`, `modelId`, `state`, `level`, `photos` |
 | `reject_suspended` | `type`, `time`, `project`, `message`, `modelId`, `decisionId`, `samples`, `overturned`, `overturnLower95`, `pendingAtStop`, `limit` |
 | `pass_copy_missing` | `type`, `time`, `project`, `message`, `runId`, `photoId`, `name`, `folder`, `reason`, `file`, `folderChanged`, `folderUnconfirmed`, `folderReleased` |
-| `passes_changed` | `type`, `time`, `project`, `message`, `change`, `cause`(`upgrade`·`setting`), `ended`, `standing`, `lines`, `list` |
+| `passes_changed` | `type`, `time`, `project`, `message`, `change`, `cause`(`upgrade`·`setting`), `ended`, `standing`, `lines`, `notices`, `list` |
 | `line_pass_withdrawn` | `type`, `time`, `project`, `message`, `decisionId`, `name`, `partId`, `reason` |
 | `field_gate_opened`, `field_gate_closed`, `field_pass_miss` | `type`, `time`, `modelId`, `decisionId`, `runId`, `rowId`, `lineDecisionId`, `goodOnlyUnverified`, `goodOnlyFirstMiss`, `gate`, `previousGate` |
 

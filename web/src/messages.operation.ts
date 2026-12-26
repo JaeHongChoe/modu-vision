@@ -335,10 +335,12 @@ const evidenceRate = new Intl.NumberFormat('ko-KR', {
 const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
 
 export const overview = {
+  omittedInspections: (count: number) =>
+    `검사 ${num(count)}건의 상태를 계산하지 못해 목록에서 제외했습니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.`,
   title: '운영 현황',
   normalRequired: {
     title: '양품 이름표를 지정하십시오',
-    body: '업데이트할 때 기존 이름에서 양품 이름표를 하나로 정할 수 없었습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
+    body: '현재 양품으로 지정된 이름표가 없습니다. 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
   },
   lead: '운영 모델의 상태, 지금 사람이 할 일, 입력과 오늘의 검사를 한곳에서 봅니다.',
   loading: '운영 현황을 불러오는 중…',
@@ -1159,6 +1161,7 @@ export const overview = {
       model_files_changed: '운영 모델 파일 변경',
       backup_overdue: '백업 기한 초과',
       low_disk_space: '저장 공간 부족',
+      certificate_ending: '서버 인증서 만료',
       drift_alert: '현장 판정 변화 감지',
       drift_watch: '사진 변화 감지',
       reject_suspended: '자동 불합격 중지',

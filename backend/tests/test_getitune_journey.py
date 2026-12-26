@@ -12,6 +12,7 @@ import psutil
 import pytest
 import requests
 
+from backend.tests.learnable_photos import SMALL_RECIPE, coloured, imported_learnable
 from backend.tests.test_api_v2 import create, imported, png, wait
 
 ENGINE = os.environ.get("MODU_GETITUNE_PYTHON")
@@ -57,6 +58,42 @@ def live_daemon(tmp_path, *, setup=None):
                 child.wait(timeout=60)
 
 
+# ``setup`` of live_daemon for journeys that need several candidates: the plan of a server that also has the file of the
+# EfficientNet model. This one does not, so those candidates start from nothing and train their one length.
+EVERY_CANDIDATE = """
+from backend.api.v2 import automatic_training as _plan
+_ask = _plan.from_nothing
+_plan.from_nothing = lambda request, project, state, plan=None: plan is None and _ask(request, project, state)
+"""
+
+
+# Loaded by the training child only, as in test_acceptance_gpu_loss.py.
+KEEP_UNLEARNED = """
+import os
+if os.environ.get("MODU_VISION_LOCAL_WORKER_TOKEN"):
+    try:
+        import backend.engine.finished_model as finished
+    except ImportError:
+        pass  # the separate interpreter of the engine
+    else:
+        finished.require_learned = lambda *args, **kwargs: None
+"""
+
+
+@pytest.fixture
+def unlearned_is_kept(tmp_path, monkeypatch):
+    """A detector that starts from nothing learns nothing in the time a test has on a processor, and the product keeps
+    no such model (R100; test_finished_model.py). The journeys that ask for this fixture are about everything after the
+    training, so their child leaves that check out. The value is the same for the choice among candidates: the
+    ``setup`` of a server that runs a search."""
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(KEEP_UNLEARNED, encoding="utf-8")
+    repo = str(Path(__file__).parents[2])
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(site), repo, os.environ.get("PYTHONPATH")])))
+    return "from backend.api.v2 import search_jobs; search_jobs.learned_nothing = lambda metrics: False"
+
+
 def trained(api, project, job):
     """Wait for a real CPU training to end. It takes under a minute on an idle machine; on a loaded one the
     quiet stages (engine start, evaluation and export) alone have taken a minute each, so the deadline is ten
@@ -75,9 +112,9 @@ def daemon(tmp_path):
 def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     api, first = daemon()
     project = create(api)
-    imported(api, project, per_label=16)
+    imported_learnable(api, project)
     base = f"/api/v2/projects/{project}"
-    job = api.post(base + "/training", json={"speed": "fast", "advanced": {"model": "efficientnet_b0"}}).json()["id"]
+    job = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE}).json()["id"]
     started = wait(api, project, job, condition=lambda s: s["stage"] == "training")
     assert started["state"] == "running"
     journal_path, = tmp_path.glob(f"projects/*/models/{job}/local_job.json")
@@ -283,11 +320,11 @@ routes._predict = predict
     with live_daemon(tmp_path, setup=setup) as start:
         api, process = start()
         project = create(api)
-        imported(api, project, per_label=16)
+        imported_learnable(api, project)
         base = f"/api/v2/projects/{project}"
 
         def train_candidate():
-            response = api.post(base + "/training", json={"speed": "fast", "advanced": {"model": "efficientnet_b0"}})
+            response = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE})
             response.raise_for_status()
             job = trained(api, project, response.json()["id"])
             assert job["state"] == "done", job
@@ -298,7 +335,7 @@ routes._predict = predict
 
         def photo(name, color):
             stage = folder / "photo.tmp"
-            stage.write_bytes(png(color))
+            stage.write_bytes(coloured("OK", 100 + color))  # good parts the training never saw
             stage.rename(folder / name)
 
         first, second = train_candidate(), train_candidate()

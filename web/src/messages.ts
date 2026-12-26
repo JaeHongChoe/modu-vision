@@ -21,6 +21,15 @@
  *   불량           ← 결함 (불량 영역 분할, 불량 사진 합성, 작은 불량용 타일 학습)
  *   불량 부품 N개   ← N묶음 (현장 근거의 단위). 놓칠 수 있는 비율 ← 단측 95% 상한 ("95% 신뢰"로 풀어 쓴다)
  *   재검           ← 확인 목록, 확인 필요, 확인할 사진 (사람에게 보낸 사진). 그 목록은 `재검 목록`
+ *   재검 장수       ← `재검 N장`만 단독으로 적기. `재검`은 판정 이름이며, 장수에는 아래 이름 중 하나와 분모를 함께 쓴다
+ *     처음 재검      검사할 때 재검으로 보낸 사진. 나중에 확정해도 줄지 않는다. ÷ 판정한 사진 = 재검률
+ *     확인 대기      ← 현재 재검. 처음 재검 중 사람이 아직 확정하지 않은 사진 (확정하면 준다). 검사 화면과 보고서의
+ *                    `재검 대기`, `남은 재검`, `미확정 재검`도 같은 수다. 새 문구는 `확인 대기`로 쓴다
+ *     평가 사진의 재검  저장한 평가 사진에 판정 기준을 적용한 수. 검증·시험 중 어느 사진인지, 전체 장수,
+ *                    `보류 적용`인지 `자동 합격 허용 가정`인지 적는다. 비율은 `평가 재검률` (운영 기록의 재검률과 다르다)
+ *   사람이 확인할 양  ← 재검 예상량. 재검 + 표본 확인. 예상값이므로 `약`과 근거가 된 사진을 함께 쓴다
+ *   자동 판정 / 현재 판정 ← 합격·불합격 장수의 두 기준. 사람이 확정하기 전의 모델 판정 / 확정을 반영한 지금의 판정
+ *   미처리          ← 판정 결과가 없는 사진. 확인 대기에 넣지 않는다
  *   따로 확인한 불량 ← 독립 불량, 독립 검증 (학습과 따로 둔 검증의 불량)
  *   오늘           ← 처음 화면, 시작 화면 (첫 화면의 이름)
  *   날짜·시각       ← 화면마다 다른 형식. 모두 domain/format의 formatDateTime·formatUnix("2026-12-02 15:07")
@@ -605,6 +614,27 @@ export const board = {
     `‘${name}’${particle(name, '이/가')} 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.`,
   normalRequired: '양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
   normalUnset: '지정하지 않으면 모델이 판단한 이름표만 표시되며 합격 / 불합격은 표시되지 않습니다.',
+  /** 학습 전에 한 번 묻는다 (양품/불량 분류인데 양품 이름표가 없을 때) */
+  normalAsk: '어느 이름표가 양품입니까?',
+  normalAskRest:
+    '나머지 이름표는 모두 불량으로 봅니다. 종류만 분류하면 합격과 불합격을 판정하지 않습니다.',
+  /** 이름이 양품처럼 보이는 이름표가 하나일 때의 제안. 확인하기 전에는 저장하지 않는다 */
+  normalSuggest: (name: string) =>
+    `이름으로 보아 ‘${name}’${particle(name, '을/를')} 제안합니다. 사진이 양품인지 확인한 뒤 누르십시오.`,
+  normalChoice: (name: string, photos: number) => `${name} · ${num(photos)}장`,
+  normalAskChanged:
+    '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다. 지금의 이름표와 사진 수를 보고 다시 고르십시오.',
+  normalAskPick: '이름표 선택',
+  normalAskSave: '양품으로 지정',
+  normalAskKinds: '종류만 분류',
+  normalAsked: (name: string, others: string[]) =>
+    `양품은 ‘${name}’, 불량은 ${
+      others.length > 4
+        ? `나머지 이름표 ${num(others.length)}개`
+        : others.map((o) => '‘' + o + '’').join(', ')
+    }입니다. 틀리면 양품 이름표에서 바꾸십시오.`,
+  normalAskManager:
+    '양품 이름표가 없어 이대로 학습하면 합격과 불합격을 판정하지 않습니다. 프로젝트 담당자에게 지정을 요청하십시오.',
   normalSaving: '양품 이름표를 저장하고 있습니다.',
   normalConflict: '다른 곳에서 프로젝트 설정을 변경했습니다. 양품 이름표를 다시 확인하십시오.',
   normalFailed: '양품 이름표를 지정하지 못했습니다.',
@@ -846,8 +876,12 @@ export const train = {
   recapEstimateValue: (seconds: number) => `약 ${durationText(seconds)}`,
   estimateBasis: (runs: number) =>
     runs === 1
-      ? '이 서버에서 같은 조건(사진 수·속도·장치)으로 끝난 학습 1번의 기록입니다. 실제 시간은 달라질 수 있습니다.'
-      : `이 서버에서 같은 조건(사진 수·속도·장치)으로 끝난 학습 ${num(runs)}번의 중앙값입니다.`,
+      ? '이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번의 기록입니다. 실제 시간은 달라질 수 있습니다.'
+      : `이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 ${num(runs)}번의 중앙값입니다.`,
+  /** 자동 학습: 이번에 학습할 모든 후보에 같은 조건의 기록이 있을 때만, 합한 시간을 말한다 */
+  recapEstimateAll: (candidates: number) => `예상 시간 · 후보 ${num(candidates)}개 전체`,
+  estimateAllBasis:
+    '이 서버에서 후보마다 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습의 기록을 더했습니다. 대기 시간은 넣지 않았고 실제 시간은 달라질 수 있습니다.',
   titleDone: '학습 완료',
   titleStopping: '학습을 중지하는 중',
   titleRunning: '모델 학습 중',
@@ -872,6 +906,13 @@ export const train = {
   retrain: '다시 학습',
   retrainPlan: (speed: string, maxRuns: number) =>
     `다시 학습 · ${speed} — ${maxRuns === 1 ? '기본 모델 1개를 학습합니다.' : `후보를 최대 ${maxRuns}개 학습해 검증 결과로 고릅니다.`} 이전 고급 학습 조건을 자동으로 불러오지 않습니다.`,
+  /** 다른 후보만 처음부터 시작하게 되는 서버: 어느 강도에서도 기본 모델 하나다 */
+  onlyDefault: {
+    again:
+      '다시 학습 · 기본 모델 1개를 학습합니다. 이전 고급 학습 조건을 자동으로 불러오지 않습니다.',
+    strength:
+      '이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 모델 1개만 학습합니다. 학습 강도는 고르지 않습니다.',
+  },
   checkSearch: '후보 시험 설정 확인',
   checkAdvanced: '고급 학습 설정 확인',
   newTraining: (speed: string) => `새 학습 시작 (${speed})`,
@@ -1277,6 +1318,12 @@ export const accounts = {
   stateDisabled: '사용 중지됨',
   resetAria: (name: string) => `${name}의 새 비밀번호`,
   forbidden: '관리자만 볼 수 있는 화면입니다.',
+  addressNotAllowed: (addresses: readonly string[]) =>
+    addresses.length
+      ? `이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오: ${addresses.join(', ')}`
+      : '이 주소로는 로그인할 수 없습니다. 관리자가 설정한 주소로 접속하십시오.',
+  addressUnconfirmed:
+    '서버가 접속 주소를 확인하지 못했습니다. 서버 관리자에게 HTTPS와 프록시 설정 확인을 요청하십시오.',
   creator: (name: string) => `처음 만든 사람 ${name}`,
   jobCreator: (name: string) => `학습 요청자 ${name}`,
   trainer: (name: string) => `최근 학습 요청자 ${name}`,
@@ -2747,6 +2794,7 @@ export const inspection = {
     done: '검사를 마쳤습니다',
     secondCheck: '첫 판정을 마쳤습니다',
     heldReject: '검사를 마쳤지만 재검이 남아 있습니다',
+    heldPass: '검사를 마쳤지만 재검이 남아 있습니다',
     attention: '검사를 마쳤지만 확인할 사진이 남아 있습니다',
     aborted: '검사를 중지했습니다',
     abortedAttention: '검사를 중지했고 확인할 사진이 남아 있습니다',
@@ -2758,6 +2806,9 @@ export const inspection = {
   /** 합격으로 판정했지만 같은 사진의 불합격이 유지되어 재검인 사진. 그 불합격을 판정한 사람만 해제할 수 있다. */
   heldReject: (n: number) =>
     `재검 ${num(n)}장은 다른 검사에서 같은 사진을 불합격으로 판정한 사람이 다시 합격으로 판정해야 합격이 됩니다. 다른 사람이 합격으로 판정해도 재검으로 유지됩니다.`,
+  /** 두 사람 확인을 쓰지 않아도 재검인 합격: 남아 있는 두 번째 사람의 답이 다르거나 판정 기록을 확인할 수 없다. */
+  heldPass: (n: number) =>
+    `재검 ${num(n)}장은 합격으로 판정했지만 두 번째 사람의 다른 의견이 남아 있거나 판정 기록을 확인할 수 없는 사진입니다. 아래 목록에서 사진을 열어 사유를 확인하고 다시 판정하십시오.`,
   runLead: {
     running:
       '화면을 닫아도 서버에서 검사는 계속됩니다. 처리한 사진부터 아래에서 확인할 수 있습니다.',
@@ -2925,6 +2976,11 @@ export const inspection = {
     normal_label_changed:
       '양품 이름표가 바뀌어 자동 합격을 보류합니다. 사람이 판정을 확인하십시오.',
     no_training_pass_cutoff: '판정 기준을 정할 수 없어 자동 합격을 보류하므로 재검으로 보냈습니다.',
+    trained_from_nothing:
+      '사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.',
+    model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.',
+    more_than_two_labels:
+      '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.',
     field_confirmation: '현장 확인을 위해 사람이 판정합니다.',
     trial_run: '비운영 검사입니다. 운영 모델로 지정하지 않은 모델을 사용해 사람이 판정합니다.',
     no_independent_defect_check: '따로 둔 시험의 불량 점수가 없어 자동 합격을 보류합니다.',
@@ -3793,6 +3849,7 @@ export const training = {
   searchStart: '후보 시험 시작',
   searchStarting: '시작하는 중…',
   searchFailed: '후보 시험을 시작하지 못했습니다.',
+  searchRefused: '서버가 고르는 후보로는 시작할 수 없습니다.',
   searchRunning: '후보 시험 진행 중',
   searchStopping: '후보 시험을 중지하는 중',
   searchDone: '후보 시험을 마쳤습니다',
@@ -3873,7 +3930,13 @@ export const training = {
   automaticSelection: (classification: boolean, located: boolean) =>
     `기본 설정과 같은 검증 사진에서 ${classification ? '불량을 양품으로 오분류한 사진이나' : '놓친 불량이나'} 재검·불합격으로 보낸 양품이 늘어난 후보를 제외합니다.${classification ? ' 오분류가 늘어난 후보도 제외합니다.' : ''}${located ? ' 찾은 불량 위치가 줄어든 후보도 제외합니다.' : ''}`,
   selectedSorting: '오분류가 가장 적은 후보를 고릅니다. 같으면 재검이 적은 후보를 고릅니다.',
-  singleBaseline: '후보를 비교할 조건이 갖춰지지 않아 기본 설정으로 한 번 학습했습니다.',
+  singleBaseline: {
+    from_nothing:
+      '사전 학습 파일 없이 처음부터 학습할 때는 설정이 하나여서 비교 없이 한 번 학습했습니다.',
+    others_from_nothing:
+      '이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 설정으로 한 번 학습했습니다.',
+    other: '후보를 비교할 조건이 갖춰지지 않아 기본 설정으로 한 번 학습했습니다.',
+  },
   selectedNote: (classification: boolean) =>
     `${classification ? '불량을 양품으로 오분류한 사진이' : '놓친 불량이'} 가장 적은 후보를 고릅니다. 같으면 재검과 과검출을 합한 수가 적은 후보를 고릅니다. 시험 사진은 순위에 쓰지 않았습니다.`,
   selectedNone: '고를 수 있는 후보가 없습니다.',

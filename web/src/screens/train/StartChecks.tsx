@@ -1,6 +1,15 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../../api/types';
+import type {
+  DesignationBlocker,
+  DuplicateConflicts,
+  LargePhotoEstimate,
+  TrainingFromNothing,
+} from '../../api/types';
+import { useCanAdminister } from '../../api';
+import { modelName } from '../../domain/modelNames';
 import { startChecks as C } from '../../messages.startChecks';
+import { rounds as R } from '../../messages.rounds';
 
 /** 같은 사진이 서로 다른 이름표로 들어 있어 학습을 시작할 수 없다. 중복 사진 화면으로 이어진다. */
 export function DuplicateConflictNote({ conflicts }: { conflicts: DuplicateConflicts }) {
@@ -28,22 +37,17 @@ export function DuplicateConflictNote({ conflicts }: { conflicts: DuplicateConfl
   );
 }
 
-/**
- * 운영에 지정할 수 없는 모델이 되는 시작은 확인 상자를 눌러야 시작할 수 있다.
- * 이미 같은 사실을 말하는 사전 학습 파일 안내 안에 놓일 때는 확인 상자만 그린다 (`inline`).
- */
-export function DesignationBlockerNote({
-  blocker,
+/** 운영에 지정할 수 없는 모델이 되는 시작의 확인란. 이것을 눌러야 시작할 수 있으므로 시작 단추와 함께 보이는 곳에 둔다. */
+export function StartConfirmation({
   confirmed,
   onConfirm,
-  inline = false,
+  titled = false,
 }: {
-  blocker: DesignationBlocker;
   confirmed: boolean;
   onConfirm: (value: boolean) => void;
-  inline?: boolean;
+  titled?: boolean;
 }) {
-  const box = (
+  return (
     <label className="check start-confirm">
       <input
         type="checkbox"
@@ -51,15 +55,24 @@ export function DesignationBlockerNote({
         onChange={(event) => onConfirm(event.target.checked)}
       />
       <span>
-        {inline || <b>{C.blocker.title}. </b>}
+        {titled && <b>{C.blocker.title}. </b>}
         {C.blocker.confirm}
       </span>
     </label>
   );
-  if (inline) return box;
+}
+
+/** 운영에 지정할 수 없는 모델이 되는 까닭과 할 일. 확인란을 다른 곳에 두는 화면에서는 `children` 없이 제목만 적는다. */
+export function DesignationBlockerNote({
+  blocker,
+  children,
+}: {
+  blocker: DesignationBlocker;
+  children?: ReactNode;
+}) {
   return (
     <div className="warn" role="alert">
-      {box}
+      {children ?? <b>{C.blocker.title}</b>}
       <p className="small">
         {blocker.message} {blocker.howToRegister}
       </p>
@@ -99,6 +112,72 @@ export function LargePhotoNote({ estimate }: { estimate: LargePhotoEstimate }) {
         </div>
       </dl>
       <p className="small muted">{C.large.basis}</p>
+    </div>
+  );
+}
+
+/**
+ * 사전 학습 파일 없이 처음부터 시작하는 분류 학습: 없는 파일과 결과의 한계, 할 일, 학습 강도를 고르지 않는 까닭.
+ * 시작 단추 바로 위에 놓인다.
+ */
+export function ScratchNote({ facts, labels }: { facts: TrainingFromNothing; labels: number }) {
+  return (
+    <div className="warn" role="status" data-testid="scratch-note">
+      <b>{R.scratch.title}</b>
+      <p>
+        {scratchCause(facts)} <ScratchResult facts={facts} labels={labels} />
+      </p>
+      <p className="small">{R.scratch.strength(facts.rounds)}</p>
+    </div>
+  );
+}
+
+/** 처음부터 시작하는 까닭: 어느 모델의 무엇이 없는가 */
+export const scratchCause = (facts: Pick<TrainingFromNothing, 'reason' | 'model'>) =>
+  R.scratch.cause[facts.reason](modelName(facts.model).primary);
+
+/** 그렇게 만든 모델의 한계와 할 일 */
+function ScratchResult({ facts, labels }: { facts: TrainingFromNothing; labels: number }) {
+  const admin = useCanAdminister();
+  const S = R.scratch;
+  // 파일 설치가 자동 합격까지 열 수 있는 것은 이름표 2개의 빠른 분류뿐이다.
+  const result =
+    labels > 2
+      ? S.resultAnyway.labels
+      : facts.model === 'frozen_resnet18'
+        ? S.result
+        : S.resultAnyway.model;
+  return (
+    <>
+      {result} {S.ask[facts.reason][admin ? 'admin' : 'member']}
+    </>
+  );
+}
+
+/** 후보 시험: 까닭은 후보마다 적고(`scratchCause`), 한계와 할 일은 후보 아래에 한 번 적는다. */
+export function ScratchCandidatesNote({
+  facts,
+  labels,
+}: {
+  facts: TrainingFromNothing;
+  labels: number;
+}) {
+  return (
+    <div className="warn" role="status" data-testid="scratch-candidates">
+      <b>{R.scratch.candidates}</b>
+      <p>
+        <ScratchResult facts={facts} labels={labels} />
+      </p>
+    </div>
+  );
+}
+
+/** 고급 학습: 사전 학습 없이 시작하면서 직접 넣은 회차가 짧다. 값은 그대로 두고 시작하기 전에 알리기만 한다. */
+export function ShortScratchNote({ epochs, needed }: { epochs: number; needed: number }) {
+  return (
+    <div className="warn" role="status" data-testid="short-scratch">
+      <b>{R.scratch.shortTitle}</b>
+      <p>{R.scratch.short(epochs, needed)}</p>
     </div>
   );
 }

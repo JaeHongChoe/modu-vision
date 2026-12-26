@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import decision_records, designation, field_evidence, inspection, routes, store
 from backend.engine import patch_runtime
 from backend.engine.class_semantics import class_semantics_record
@@ -42,7 +43,7 @@ def everywhere(verdict, reason=None):
 
 
 def choose(place, label):
-    place.api.patch(place.base, json=dict(normalLabel=label)).raise_for_status()
+    save_good_label(place.api, place.base, label).raise_for_status()
 
 
 def name_taken(place, monkeypatch, name):

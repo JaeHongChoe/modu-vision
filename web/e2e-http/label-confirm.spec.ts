@@ -334,6 +334,44 @@ for (const viewport of [
       await expect(question(page)).toHaveCount(0);
     });
 
+    test('검출: 처음부터 일부만 보인 사진을 줄였다가 100%로 돌아오면 물음이 끝난다', async ({
+      page,
+    }) => {
+      const id = await project('detection', '처음부터 원본 배율', largePhotos());
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route('**/*', async (route) => {
+        if (route.request().resourceType() === 'image') await held;
+        await route.continue();
+      });
+      try {
+        await page.addInitScript((p) => localStorage.setItem(`mv.drafts.auto.${p}`, 'off'), id);
+        await page.goto(`/p/${id}/data`);
+        await expect(stage(page)).toBeVisible({ timeout: 20_000 });
+        await page.keyboard.press('Shift+0');
+        await expect(percent(page)).toHaveText('100%');
+      } finally {
+        release();
+      }
+      await expect(stage(page)).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+      await look(page);
+      await expect
+        .poll(async () => Number(await page.locator('.zs').getAttribute('data-share-seen')))
+        .toBeGreaterThan(0);
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toContainText('사진의 일부만 보고 있습니다.');
+      await question(page).getByRole('button', { name: '사진 전체 보기' }).click();
+      await expect(percent(page)).not.toHaveText('100%');
+      await page.keyboard.press('Shift+N');
+      await expect(question(page)).toContainText('줄여 보고 있습니다.');
+      await question(page).getByRole('button', { name: '100%로 보기' }).click();
+      await expect(percent(page)).toHaveText('100%');
+      await expect(question(page)).toHaveCount(0);
+      expect((await photo(id, 1)).reviewed).toBe(false);
+    });
+
     test('검출 g: 줄여 본 사진의 불량 없음은 한 번 더 묻고, 100%로 본 사진은 바로 기록한다', async ({
       page,
     }) => {
@@ -505,7 +543,9 @@ for (const viewport of [
       await expect(percent(page)).toHaveText(shown);
       await button.click();
       await expect(question(page)).toContainText(`사진을 ${shown}로 줄여 보고 있습니다.`);
-      await readQuestion(page);
+      await question(page).getByRole('button', { name: '100%로 보기' }).click();
+      await expect(percent(page)).toHaveText('100%');
+      await expect(question(page)).toHaveCount(0);
       expect((await photo(id, 2)).reviewed).toBe(false);
       await button.click();
       await at(page, 3, 3);
@@ -513,6 +553,9 @@ for (const viewport of [
       // 불량 없음으로 확인한 사진에 칠한 것을 되돌리면 불량 없음 확인이 남는다.
       await page.keyboard.press('[');
       await at(page, 2, 3);
+      // 이어진 100%에서 벗어나 원래 획을 그릴 자리가 두 창 크기 모두에서 보이게 한다.
+      await page.keyboard.press('0');
+      await expect(percent(page)).toHaveText(shown);
       await drag(page, [0.3, 0.3], [0.5, 0.3]);
       await page.keyboard.press('Control+s');
       await expect.poll(savedArea(id, 2)).toEqual({ reviewed: true, areas: ['긁힘'] });

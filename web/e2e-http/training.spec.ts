@@ -4,9 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { ModelComparison, ModelList, SearchJob } from '../src/api/training';
-import { writeFolder } from './images';
+import { colourImage, writeFolder } from './images';
 import { designate } from '../e2e/designate';
-import { confirmScratchStart } from './site-helpers';
+import {
+  answerNormal,
+  confirmScratchStart,
+  resultWhileMoving,
+  untilWhileMoving,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드로 걷는 고급 학습: 카탈로그, 고급 설정으로 학습, 이어 학습과 서버의 거절 이유, 모델 목록·기록된 설정·비교,
@@ -51,28 +56,31 @@ const advanced = (page: Page) => page.locator('#main');
 test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유를 보며, 모델을 비교·지정하고, 후보 시험을 복구·중지한다', async ({
   page,
 }) => {
-  test.setTimeout(1_500_000);
+  // 기본·고급·이어 학습과 후보 시험이 각각 진행되는 동안 허용하는 시간에 화면 검증 시간을 더합니다.
+  test.setTimeout(4 * 4 * 600_000 + 600_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
   // 기본 버튼으로 첫 모델 (정상/불량)
   await page.goto('/');
   await page.locator('.taskcard').getByText('양품/불량 분류', { exact: true }).click();
-  await page.getByLabel('프로젝트 이름').fill('e2e 고급 학습');
+  await page.getByLabel('프로젝트 이름').fill('e2e 고급 학습 (여러 후보)');
   await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   const projectId = /\/p\/([^/]+)\//.exec(page.url())?.[1] as string;
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '폴더 선택' }).click();
-  await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량']));
-  await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  await (await chooser).setFiles(writeFolder(work, 160, ['정상', '불량'], false, 100, colourImage));
+  await expect(page.getByText(/사진 320장을 가져왔습니다/)).toBeVisible({ timeout: 120_000 });
+  await answerNormal(page, '정상');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습 시작');
   // 기본 버튼은 그대로이고 권장 표시가 보인다
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toBeEnabled();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 600_000);
+  await expect(page).toHaveURL(/\/result$/);
   const first = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   const project = await api<{ latestSearchId: string; latestModelId: string }>(
     `/projects/${projectId}`,
@@ -200,7 +208,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await shot(page, 'train-1-advanced');
 
   // 고급 설정으로 학습: 서버가 기록한 설정이 화면에서 고른 값과 같다
-  await advanced(page).getByLabel('최대 회차').fill('2');
+  await advanced(page).getByLabel('최대 회차').fill('5');
   await advanced(page).getByLabel('입력 크기', { exact: true }).selectOption('128');
   await advanced(page).getByLabel('한 번에 보는 사진 수').fill('4');
   await advanced(page).getByLabel('사진 변형(증강)').selectOption('none');
@@ -217,7 +225,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     finishStart();
   }
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 600_000);
+  await expect(page).toHaveURL(/\/result$/);
   const second = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   expect(second).toHaveLength(first.length + 1);
   const advancedModel = second[0]?.id as string; // 최신 순
@@ -226,7 +235,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     splitCounts: Record<string, number>;
   }>(`/projects/${projectId}/models/${advancedModel}/results`);
   expect(recorded.trainingOptions).toMatchObject({
-    epochs: 2,
+    epochs: 5,
     inputSize: 128,
     batchSize: 4,
     augmentation: 'none',
@@ -242,7 +251,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await advanced(page).getByRole('button', { name: '기록된 설정 보기' }).first().click();
   const recordedBox = advanced(page).locator('.recorded');
   await expect(recordedBox).toContainText('최대 회차');
-  await expect(recordedBox).toContainText('2');
+  await expect(recordedBox).toContainText('5');
   await expect(recordedBox).toContainText(`학습 ${recorded.splitCounts.train}장`);
   // 자동 학습에서 고른 후보의 설정도 다시 열 수 있다.
   await advanced(page).getByRole('button', { name: '설정 접기' }).click();
@@ -381,7 +390,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await advanced(page).getByText('이전 모델에서 이어 학습').click();
   await advanced(page).getByLabel('이어 학습할 모델').selectOption(advancedModel);
   await advanced(page).getByRole('button', { name: '이 설정으로 학습' }).click();
-  await expect(page).toHaveURL(/\/result$/, { timeout: 240_000 });
+  await resultWhileMoving(page, 600_000);
+  await expect(page).toHaveURL(/\/result$/);
   const third = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   expect(third).toHaveLength(second.length + 1);
   const warmRecord = await api<{ trainingOptions: { warmStart?: string } }>(
@@ -410,10 +420,21 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await expect(
     recovered.getByRole('heading', { name: /후보 시험(을 마쳤습니다| 진행 중)/ }),
   ).toBeVisible();
+  const done = await untilWhileMoving(
+    '후보 시험',
+    () => api<SearchJob>(`/projects/${projectId}/jobs/${running}`),
+    (job) => ['done', 'failed', 'stopped'].includes(job.state),
+    (job) =>
+      job.candidates
+        .map(({ state, progress }) =>
+          [state, progress?.stage, progress?.epoch, progress?.step].join('|'),
+        )
+        .join(','),
+    600_000,
+  );
   await expect(recovered.getByRole('heading', { name: '후보 시험을 마쳤습니다' })).toBeVisible({
-    timeout: 600_000,
+    timeout: 30_000,
   });
-  const done = await api<SearchJob>(`/projects/${projectId}/jobs/${running}`);
   expect(done.state).toBe('done');
   expect(done.usedForSelection).toBe(true);
   // 화면의 후보 숫자는 서버의 검증 숫자이고, 고른 후보가 표시된다

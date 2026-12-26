@@ -28,6 +28,7 @@ MESSAGES = {
     "normal_label_changed": "양품 이름표가 모델을 학습할 때와 달라 사람이 판정을 확인합니다.",
     "pass_rule_changed": "검사 중 판정 기준이나 자동 합격 목표가 바뀌어 사람이 판정을 확인합니다.",
     "model_not_designated": "현재 운영 모델과 다른 모델이어서 판정하지 않았습니다.",
+    "model_not_ready": "학습이 끝나지 않았거나 학습 결과 파일이 없는 모델이어서 판정하지 않았습니다.",
     "model_files_changed": "운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.",
     "model_files_unconfirmed": "운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.",
     "anomaly_review_band": "이상 점수가 합격 후보 기준과 불합격 기준 사이에 있어 사람이 판정합니다.",
@@ -85,7 +86,7 @@ MESSAGES = {
     "first_answer_unknown": "이전 버전의 기록에서 라인에 처음 답한 판정을 확인할 수 없어 합격으로 두지 않습니다. 해당 부품을 새 요청으로 다시 검사하십시오.",
     "legacy_history": "이전 버전의 판정 기록으로는 되돌린 판정을 알 수 없어 합격으로 두지 않습니다. 사람이 다시 판정해야 합니다.",
     "record_behind": "검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 달라 합격으로 두지 않습니다. 판정 이력을 확인한 뒤 사람이 다시 판정해야 합니다.",
-    "record_unmatched": "판정 기록에 해석할 수 없는 항목이 있거나 두 사람 확인을 대조할 수 없어 합격으로 두지 않습니다. 사람이 다시 판정해야 합니다. 검사 이력의 항목을 해석할 수 없는 사진에는 불합격만 저장할 수 있습니다.",
+    "record_unmatched": "판정 기록을 확인할 수 없어 합격으로 두지 않습니다. 해석할 수 없는 항목이 있거나, 검사 이력과 내용이 다르거나, 두 사람 확인을 대조할 수 없는 경우입니다. 사람이 다시 판정해야 합니다. 앞의 두 경우에는 불합격만 저장할 수 있습니다.",
     "record_damaged": "결정 기록이 손상되어 당시 판정을 확인할 수 없습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오.",
     "inspection_unavailable": "이 사진의 검사 파일이 없거나 읽을 수 없어 합격으로 두지 않습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오.",
     "unlinked_reject": "어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격으로 내보내지 않습니다. 운영 현황에서 해당 기록과 해결 방법을 확인하십시오.",
@@ -108,7 +109,32 @@ SAMPLE_UNREADABLE = ("판정 기록에서 이 사진의 현장 확인 대상 구
                      "다른 사람의 확인으로는 풀리지 않으므로 사진을 다시 판정해야 합니다.")
 
 
-def reason_message(code, assignment=None):
+# A photo the model called good, by a model that never derives a pass cutoff (verdict.NO_CUTOFF_FAMILY). The code of the
+# record stays: every rule about held passes reads it. Only the sentence must not promise a pass that never comes, nor
+# blame the confidence: such a model has no cutoff, so its threshold is 100% and only a rounded 1.0 reaches it.
+NEVER_OPENS = {
+    "trained_from_nothing": "사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.",
+    "model_without_pass_cutoff": "합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.",
+    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.",
+}
+
+
+def never_opens(code, judged):
+    """The reason of the model behind a photo it called good, or None. ``judged`` has the ``policy`` the photo was judged
+    under and the ``prediction``. A stored value of another form is no reason: one record takes no list from the others."""
+    policy = (judged or {}).get("policy")
+    if not isinstance(policy, dict):
+        return None
+    good = policy.get("normalLabel")
+    if code != "pass_candidate_held" and not (code == "low_confidence" and good and judged.get("prediction") == good):
+        return None
+    reason = policy.get("noCutoffReason")
+    return reason if isinstance(reason, str) and reason in NEVER_OPENS else None
+
+
+def reason_message(code, assignment=None, judged=None):
+    if reason := never_opens(code, judged):
+        return NEVER_OPENS[reason]
     # Use the draw recorded for this photo, even if today's settings differ.
     if isinstance(assignment, dict) and assignment.get("percent") == 100:
         if code == "reject_sample":
@@ -118,7 +144,7 @@ def reason_message(code, assignment=None):
     return MESSAGES.get(code, "서버가 알려 준 이유 코드입니다.")
 
 
-def reason_details(codes, assignment=None):
+def reason_details(codes, assignment=None, judged=None):
     """``changed_evidence`` says that the record waits again; the code beside it says why, and is the one shown."""
     codes = [code for code in codes if code != "changed_evidence"] or codes
-    return [dict(code=code, message=reason_message(code, assignment)) for code in codes]
+    return [dict(code=code, message=reason_message(code, assignment, judged)) for code in codes]

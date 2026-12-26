@@ -222,6 +222,13 @@ export function secondCheckAttention(run: InspectionRun) {
   return Boolean(checks && (checks.pending || checks.disagreed || checks.unmatched));
 }
 
+/**
+ * 합격으로 판정했지만 남아 있는 다른 의견이나 확인할 수 없는 판정 기록 때문에 재검인 사진. 두 사람 확인을 쓰면 같은
+ * 사진을 그 확인의 대기·다른 의견·대조 불가로 알리므로 여기서 다시 세지 않는다.
+ */
+export const heldPassCount = (run: InspectionRun): number =>
+  secondCheckAttention(run) ? 0 : (run.unconfirmedPassCount ?? 0);
+
 export type RunHeadline =
   | 'accepted'
   | 'running'
@@ -229,6 +236,7 @@ export type RunHeadline =
   | 'done'
   | 'secondCheck'
   | 'heldReject'
+  | 'heldPass'
   | 'attention'
   | 'aborted'
   | 'abortedAttention'
@@ -239,7 +247,7 @@ export type RunHeadline =
 
 /**
  * 서버가 모든 사진을 처리하고 사람이 확정한 뒤 두 사람 확인의 대기·다른 의견·대조 불가도 없어야 done.
- * 재검이 남았거나 처리하지 못한 사진이 있으면 끝났다고 말하지 않는다.
+ * 재검이 한 장이라도 남았거나 처리하지 못한 사진이 있으면 누구의 일이든 끝났다고 말하지 않는다.
  */
 export function runHeadline(run: InspectionRun): RunHeadline {
   switch (run.state) {
@@ -260,7 +268,8 @@ export function runHeadline(run: InspectionRun): RunHeadline {
     default:
       if (openReviewCount(run) > 0 || run.processed < run.total) return 'attention';
       if (secondCheckAttention(run)) return 'secondCheck';
-      return run.othersRejectCount ? 'heldReject' : 'done';
+      if (run.othersRejectCount) return 'heldReject';
+      return run.reviewCount > 0 ? 'heldPass' : 'done';
   }
 }
 
@@ -322,12 +331,15 @@ export function reviewReason({
   fieldAssignment,
   decision,
   needsReview,
+  passHoldReason,
 }: InspectionRow) {
   if (fieldAssignment?.percent === 100) {
     if (reason === 'reject_sample') return evidence.audit.rejectAll;
     if (reason === 'audit_sample') return evidence.audit.all;
   }
   if (reason === 'legacy_model_inputs' && decision && !needsReview) return M.withdrawnReviewed;
+  // 합격 기준을 정하지 못하는 모델이 양품으로 본 사진: 근거나 확신도가 모자란다고 말하지 않는다 (S478).
+  if (passHoldReason) return M.reasons[passHoldReason];
   if (reason && Object.hasOwn(M.reasons, reason)) return M.reasons[reason];
   if (reason && reasonCode === reason && reasonMessage?.trim()) return reasonMessage;
   return M.reasonUnknown;
@@ -564,6 +576,7 @@ const UNJUDGED = new Set([
   'stopped_without_copy',
   'kept_photo_unused',
   'model_evidence_unavailable',
+  'model_not_ready',
 ]);
 
 const WITHOUT_PHOTO = new Set([

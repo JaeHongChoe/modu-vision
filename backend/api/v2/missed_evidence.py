@@ -284,10 +284,11 @@ def _row(db, project, meta, model_id, fact):
     if project["task"] == "anomaly":
         truth["label"] = truth.get("label") or "defect"
     truth.setdefault("file", pid)
+    truth["renames"] = len(meta.get("labelRenames") or ())
     return dict(kind="missed", sha256=truth.get("sha256"), pixels=truth.get("pixelSha256"), photo=pid, model=model_id,
                 source=source, truth=truth, at=time.time(), live=fact["live"],
                 body=dict(cutoff=fact["cutoff"], manifestDigest=fact["manifest"], regions=fact["regions"],
-                          good=fact["good"],
+                          good=fact["good"], renames=truth["renames"],
                           # When a person last said what this picture shows. A later agreement outweighs it.
                           truthAt=max(photo.get("reviewedAt") or 0, photo.get("added_at") or 0)))
 
@@ -318,7 +319,7 @@ def _measured(project, job, outside):
             and (any(job.get(key) for key in RESULTS) or project["task"] == "detection" and bool(outside)))
 
 
-def scan(db, project, meta, jobs, raw=None):
+def scan(db, project, meta, jobs, raw=None, *, refreshing=False):
     """Append what the results in ``jobs`` show. Called inside the commit that writes them."""
     from .approval_revision import previewing
     if previewing.get():
@@ -331,6 +332,7 @@ def scan(db, project, meta, jobs, raw=None):
         return
     meta = {"photos": {}, **meta}  # The commit of a single job reads the settings without the photos.
     ready = None
+    pending, scanned = [], []
     for model_id, job in jobs.items():
         try:
             outside = _outside(project, model_id, meta)
@@ -357,9 +359,18 @@ def scan(db, project, meta, jobs, raw=None):
             if row["live"]:
                 live = True
             else:
-                _append(db, row)
+                if refreshing:
+                    pending.append(row)
+                else:
+                    _append(db, row)
                 _keep_original(project, row["truth"])
-        db.execute("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", (model_id, stamp, int(live or bool(odd))))
+        scanned.append((model_id, stamp, int(live or bool(odd))))
+    # Refresh holds the project lock across both phases. Only after the
+    # last original is safe do the rows and their stamps take a write lock.
+    for row in pending:
+        _append(db, row)
+    if scanned:
+        db.executemany("INSERT OR REPLACE INTO missed_scans(job,stamp,live) VALUES(?,?,?)", scanned)
 
 
 def refresh(project):
@@ -378,7 +389,8 @@ def refresh(project):
                 jobs[jid] = json.loads(raw[jid])
             except ODD:
                 name_it(project, f"the record of job {jid}")
-        scan(db, project, meta, jobs, raw)
+        db.commit()  # Finish any catalogue repairs before copying files.
+        scan(db, project, meta, jobs, raw, refreshing=True)
 
 
 def refresh_at_start(project):
@@ -393,10 +405,12 @@ def refresh_at_start(project):
 
 def agree(state, kind, photo_id, photo, request_id, asked, confirmed):
     """Two different people decided what this picture shows. Stored by ``settle`` in the same commit."""
+    renames = len(state.get("labelRenames") or ())
+    truth = {k: v for k, v in photo.items() if k not in DROPPED}
     state.setdefault("missedAgreements", []).append(dict(
         kind=kind, sha256=photo.get("sha256"), pixels=photo.get("pixelSha256"), photo=photo_id, model="", source=request_id,
-        truth={k: v for k, v in photo.items() if k not in DROPPED}, at=time.time(),
-        body=dict(requestedBy=asked, confirmedBy=confirmed, requestId=request_id)))
+        truth=dict(truth, renames=renames), at=time.time(),
+        body=dict(requestedBy=asked, confirmedBy=confirmed, requestId=request_id, renames=renames)))
 
 
 def settle(db, state):
@@ -671,24 +685,24 @@ def shows_defect(project, state, record, photo):
 
 # ---------------------------------------------------------------- the photos as evaluations must see them
 
-def present_name(state, name, names=None):
-    """A recorded class under its present name. Renames made before they were logged leave the old name."""
+def present_name(state, name, names=None, *, renames=0):
+    """Follow this class from the time it was recorded, even if a new class has taken its old name."""
     names = store.all_labels(state) if names is None else names
-    # A new good label can reuse a defect's old name. Follow that defect through the rename first.
-    if name in names and name != store.normal_label(state):
-        return name
     current = name
-    for old, new in state.get("labelRenames") or []:
+    for old, new in (state.get("labelRenames") or [])[renames:]:
         if old == current:
             current = new
     return current if current in names else name
 
 
 def renamed(state, photo):
-    """The marks of an older record with today's class names."""
+    """The marks of an older record with today's class names. Early records have no starting position."""
     names = store.all_labels(state)
-    name = lambda value: present_name(state, value, names)
     photo = dict(photo)
+    start = photo.pop("renames", 0)
+    if type(start) is not int or not 0 <= start <= len(state.get("labelRenames") or ()):
+        start = 0
+    name = lambda value: present_name(state, value, names, renames=start)
     if photo.get("label"):
         photo["label"] = name(photo["label"])
     if photo.get("boxes"):
@@ -717,7 +731,12 @@ def restore_marks(state, record, photo):
 
 def recorded_label(project, state, record):
     """The label a new copy of a recorded picture arrives with: None (not labelled yet) if nobody can read which."""
-    return renamed(state, record.truth).get("label") or ("defect" if project["task"] == "anomaly" else None)
+    label = renamed(state, record.truth).get("label")
+    good = store.normal_label(state)
+    # An older record may have followed a rename that predates the miss. Never restore a good label on a copy.
+    if project["task"] == "classification" and label and good and store.looks_like(label, good):
+        return None
+    return label or ("defect" if project["task"] == "anomaly" else None)
 
 
 def names_in_use(project, state):
@@ -728,9 +747,13 @@ def names_in_use(project, state):
     photos = [record.truth for record in load(project, state).unsettled()]
     photos.extend(filter(None, (original_of(project, identifier) for identifier in request_ids(state))))
     names = set()
-    for photo in photos:
-        photo = renamed(state, photo)
-        names.update(filter(None, [photo.get("label")]), (box["cls"] for box in photo.get("boxes") or []),
+    good = store.normal_label(state)
+    for original in photos:
+        photo = renamed(state, original)
+        label = photo.get("label")
+        if "renames" not in original and label and good and store.looks_like(label, good):
+            label = original.get("label")
+        names.update(filter(None, [label]), (box["cls"] for box in photo.get("boxes") or []),
                      photo.get("defectPixels") or {})
     return names
 

@@ -1,5 +1,6 @@
 import type { DuplicateChoice, DuplicateReview } from '../domain/dataset';
 import type { CalibrationApi } from './calibration';
+import type { EvaluationSheetsApi } from './evaluationSheets';
 import type { DenseReading } from '../domain/denseReading';
 import type { fieldService } from './field';
 import type { SmartTools } from './smart';
@@ -64,6 +65,7 @@ import type { SiteApi } from './site';
 import type { TrainingInsightApi } from './trainingInsight';
 import type {
   AdvancedOptions,
+  AutomaticEstimate,
   CandidateEstimate,
   ModelComparison,
   ModelDescription,
@@ -231,6 +233,7 @@ export interface InputChange {
 }
 
 export interface ProjectSummary {
+  normalLabelRequired?: boolean;
   unlinkedInspections?: number;
   createdBy?: string;
   latestTrainingBy?: string;
@@ -298,6 +301,8 @@ export interface ClassificationDataset {
   unlabeledCount?: number;
   /** 서버가 센 중복 사진 수. 없으면 사진의 duplicateOf로 센다. */
   duplicateCount?: number;
+  /** 이름표와 사진 수를 센 때의 설정 번호. 양품 이름표를 정할 때 함께 보낸다. 모르면 null이고, 그때는 저장할 수 없다. */
+  settingsRevision: string | null;
 }
 
 /**
@@ -480,11 +485,29 @@ export interface DuplicateConflicts {
   reviewPath: string;
 }
 
+/** from_nothing: 처음부터 시작하는 학습은 설정이 하나다. others_from_nothing: 다른 후보만 처음부터 시작하게 되어 뺀다. */
+export type SingleReason = 'from_nothing' | 'others_from_nothing';
+
+export interface TrainingFromNothing {
+  reason: 'file_missing' | 'environment_missing' | 'disabled' | 'server_disabled';
+  /** 파일이 있으면 학습이 달라지는 모델 */
+  model: string;
+  photos: number;
+  batchSize: number;
+  rounds: number;
+  steps: number;
+  minimumSteps: number;
+}
+
 export interface TrainingPlan {
   /** 같은 사진이 서로 다른 이름표로 들어 있으면 학습을 시작할 수 없다 */
   conflictingDuplicates?: DuplicateConflicts;
   /** 운영에 지정할 수 없는 모델이 되는 시작 방식: 담당자가 확인한 뒤에만 시작한다 */
   designationBlocker?: DesignationBlocker;
+  /** 분류 학습이 사전 학습 파일 없이 처음부터 시작할 때만: 까닭과 서버가 정한 길이 */
+  fromNothing?: TrainingFromNothing;
+  /** 자동 학습이 어느 강도에서도 모델 하나만 학습하는 까닭 (분류) */
+  singleReason?: SingleReason;
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
   labelChecks?: TrainingLabelChecks;
@@ -955,6 +978,8 @@ export interface Api {
   routingForecast?(projectId: string, modelId: string): Promise<RoutingForecast>;
   /** 첫날 기준 맞춤과 자동 불합격 중지 (api/calibration.ts). 서버가 제공할 때만 있다. */
   readonly calibration?: CalibrationApi;
+  /** 품목 평가표와 교대당 재검 한도 (api/evaluationSheets.ts). 서버가 제공할 때만 있다. */
+  readonly evaluationSheets?: EvaluationSheetsApi;
   projectAccess?: ProjectAccessApi;
   /** 두 사람 확인의 독립 표시·일치 점수, 사람별 작업량, 불량 정의서. 서버가 제공할 때만 있다. */
   labelQuality?: LabelQualityApi;
@@ -988,8 +1013,12 @@ export interface Api {
   renameProject(id: string, name: string): Promise<Project>;
   /** 사진과 모델을 서버에서 영구히 지운다. 학습·가져오기 중이면 ApiError. */
   deleteProject(id: string): Promise<DeleteProjectResult>;
-  /** 양품 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다. */
-  setNormalLabel(id: string, label: string | null): Promise<Project>;
+  /**
+   * 양품 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다.
+   * revision은 사람이 본 이름표와 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
+   * 번호를 모르거나(null) 그 뒤에 이름표나 설정이 바뀌었으면 서버가 거절한다.
+   */
+  setNormalLabel(id: string, label: string | null, revision: string | null): Promise<Project>;
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 
@@ -1062,6 +1091,8 @@ export interface Api {
   ): Promise<TrainingPreflight>;
   /** 후보 하나(설정 그대로, 검증 전용)의 학습 시간 어림. 같은 조건의 실측이 없으면 null 값 */
   estimateCandidate(projectId: string, advanced: AdvancedOptions): Promise<CandidateEstimate>;
+  /** 지금 시작할 자동 학습 전체(후보 runs개까지)의 시간 어림 */
+  estimateAutomatic(projectId: string, runs: number): Promise<AutomaticEstimate>;
   /** 편집한 칸의 새 값과 편집 직전 값을 보낸다. 빈 칸은 null, 바꾸지 않은 칸은 생략한다. */
   describeModel(
     projectId: string,

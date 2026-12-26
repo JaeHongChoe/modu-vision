@@ -16,6 +16,7 @@ from PIL import Image
 from backend.engine import training_files
 from . import designation, drift_watch, field_reviews, field_tally, inspection_region, review_claims, store, verdicts
 from .field_reviews import sync as sync_reviews
+from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, says
 from .sequential_gate import needed, upper95
 from .verdict import NO_VALID_CUTOFF
@@ -1249,7 +1250,7 @@ def rules_of(db, found, model):
     """The rules whose count reads a record with this assignment: the one it names, or every one of its model."""
     if found is None:
         return set()
-    if isinstance(found, dict) and _names_a_model(found.get("key")):
+    if isinstance(found, dict) and isinstance(found.get("key"), str) and _names_a_model(found["key"]):
         return {found["key"]}
     return {key for key, in db.execute("select key from mes.field_summary where json_extract(key,'$[0]')=?", (model,))}
 
@@ -1392,7 +1393,7 @@ def apply(project, model_id, state, facts):
         state = store.metadata(project)[0]
         config = current_controls(config, state)
     config["inputsKnown"] = excluded_inputs(project, model_id)[2]
-    with decision_records.connection(directory) as db:
+    with prediction_write(), decision_records.connection(directory) as db:
         field_reviews.ensure_current(db, project, state)
         field = read(db, config["key"])
         if "waitingForReview" not in field:

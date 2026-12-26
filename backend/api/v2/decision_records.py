@@ -27,7 +27,7 @@ from backend.assistant.catalogue import policy
 from backend import webhook_transport
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, notice_body, record_recovery, review_claims,
-    routes, store, verdicts,
+    routes, store, stored_values, verdicts,
 )
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
@@ -129,9 +129,19 @@ def forget(directory):
     _sure.pop(str(directory / FILE), None)
 
 
+# Index only the page candidates. The full record and its history are still
+# checked on read. A damaged body must not prevent an unrelated write.
+LINE_PAGE_ORDER = "case when json_valid(body) then coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at) end"
+LINE_PAGE_CANDIDATE = """case when json_valid(body) then json_extract(body,'$.source')='api'
+    and json_extract(body,'$.humanVerdict') in ('OK','NG') and json_extract(body,'$.verdict') in ('합격','불합격')
+    and json_extract(body,'$.decisionSourceRun') is null and json_extract(body,'$.carriedDecision') is null end"""
+
+
 def _schema(db):
     db.execute("create table if not exists mes.decisions(id text primary key, at text, body text)")
     db.execute("create index if not exists mes.decision_time on decisions(at,id)")
+    db.execute(f"create index if not exists mes.decided_line_page on decisions({LINE_PAGE_ORDER},id) "
+               f"where {LINE_PAGE_CANDIDATE}")
     field_evidence.schema(db)
     from . import line_commissioning
     line_commissioning.schema(db)
@@ -250,7 +260,7 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
             db, record.get("fieldAssignment"), record.get("modelId"))}
         rules |= {rule for rule, in db.execute("select rule from mes.field_checks where check_id=?", (item["decisionId"],))}
         db.execute("delete from mes.field_checks where check_id=?", (item["decisionId"],))
-    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"))
+    item["reasonDetails"] = reason_details(item.get("reasons", []), item.get("fieldAssignment"), item)
     body = json.dumps(item, ensure_ascii=False, allow_nan=False)
     damaged = db.execute(f"select at,{record_recovery.AS_FOUND} from mes.decisions where id=? and {record_recovery.UNREADABLE}",
                          (item["decisionId"],)).fetchone()
@@ -371,7 +381,7 @@ def sorting_result(record):
     An evidence hold or a failed photo closed as rejected still takes precedence.
     """
     record["sorting"] = True
-    reasons = record.get("reasons", [])
+    reasons = stored_values.reason_codes(record.get("reasons"))
     if "changed_evidence" in reasons:
         return
     history = record.get("overrideHistory") or []
@@ -412,7 +422,8 @@ def restore_sorting(record, directory, modes):
 
 def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     """Write the stored record of one inspected photo from the inspection, and note that the ledger is in step."""
-    from . import carried
+    from . import carried, doubted_values
+    doubted_values.note(db, pid, doubted_values.against_record(db, root.name, pid))   # before the record is written anew
     save(db, derive(db, root, project_id, spec, pid, data), field_state=field_state)
     carried.sync(db, root)
 
@@ -424,7 +435,7 @@ ACT_FIELDS = ("kind", "target", "verdict", "via", "opinion", "sorting", "unverif
 
 def derive(db, root, project_id, spec, pid, data=None):
     """The decision record that the inspection gives for one photo. Nothing is written."""
-    from . import inspection as runs
+    from . import doubted_values, inspection as runs
     attach(db, root.parent.parent)
     raw = item = runs.photo(db, pid)
     details = runs.carry.read(db, pid) or {}
@@ -464,6 +475,8 @@ def derive(db, root, project_id, spec, pid, data=None):
             if meta is None:
                 if event["revision"] in acts:   # nobody can read it: ``history_entries.accepted`` takes no such entry
                     event["act"] = None
+                    if (pid, str(event["revision"])) in doubted_values.marked(db, doubted_values.ACTION, [pid]):
+                        event[doubted_values.DOUBTED] = True   # an older copy of the inspection has no mark of it
                 continue
             # What the person did and meant, as a line record says it (``act``): the opinions are read from it
             # (``opinions``), and the row alone does not tell a dispute from an undo, nor what was disputed.
@@ -1552,7 +1565,7 @@ def _held_now(row, stop):
     if stop:
         pass_stops.put(row, stop)
         row.update({"reasons": [stop["code"]], pass_stops.FIELD: stop})
-    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"))
+    row["reasonDetails"] = [stop] if stop else reason_details(row.get("reasons", []), row.get("fieldAssignment"), row)
     return row
 
 
@@ -1593,6 +1606,9 @@ def decision_response(request, project, rows, limit, format, moment=None):
     zone = display_zone(request)
     model_names = {}
     modes = {}
+    for row in rows:
+        if "reasons" in row:
+            row["reasons"] = stored_values.reason_codes(row["reasons"])
     reader = getattr(request.state, "review_reader", None)
     blind = getattr(request.state, "blind_reader", None)
     review_state = store.metadata(project)[0] if rows else None    # once for the whole answer
@@ -1686,7 +1702,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
             if col == "modelNumber":
                 val = model_number(row.get("modelId"))
             elif col in ("passRule", "exceptionReason"):
-                criterion = (row.get("policy") or {}).get("passCriterion") or {}
+                criterion = stored_values.pass_criterion(row.get("policy")) or {}
                 val = PASS_RULE_LABELS.get(criterion.get("rule")) if col == "passRule" else criterion.get("reason")
             elif col in ("time", "modelVersion"):
                 val = local_timestamp(val, zone)

@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from backend import line_timing
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
-from . import calibration, decision_records, designation, drift_watch, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
+from . import calibration, decision_records, designation, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, verdicts
 from . import carried as repeats
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -446,7 +446,7 @@ def current_answer(project, first, *, data=None, name=None):
     if verdict == "합격" and told is None and line_answers.PASS_RELEASED:
         # Nobody knows what the line was told first. It may have been a reject, and then the part stays rejected.
         return _resend_not_passed(dict(current, overrideHistory=history), STOP_UNCONFIRMED)
-    now = dict(current, reasons=reasons, reasonDetails=reason_details(reasons, current.get("fieldAssignment")),
+    now = dict(current, reasons=reasons, reasonDetails=reason_details(reasons, current.get("fieldAssignment"), current),
                overrideHistory=history, regionDecisions=current.get("regionDecisions") or [])
     if first.get("partId") and not now.get("partId"):
         now["partId"] = first["partId"]  # kept with the request key by a version whose records did not say it
@@ -516,7 +516,7 @@ _not_passed = line_answers.not_passed
 def _never_answered(project, item, reason, *, commissioning=None):
     """The pass is on record as unconfirmed and is not given to the line: the answer and the record are a re-check."""
     _not_passed(item, reason)
-    item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+    item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"), item)
     if commissioning is None:
         line_answers.withhold(item["decisionId"], reason)
         return item
@@ -868,7 +868,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             stored = line_answers.opened(project, item, key=key, data=data, original=original if carries else None,
                                          check=check if carries else None)
             later = dict(notice_after=line_answers.NOTICE_SECONDS)
-            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"))
+            item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"), item)
         notice = decision_records.save(db, stored, **later)
         if stored is not item:
             line_answers.noticed(item["decisionId"], notice)
@@ -1162,6 +1162,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         logging.exception("A line decision could not be recorded")
         raise ApiV2Error(503, "decision_pending",
                          "판정을 기록하지 못했습니다. 같은 요청 키와 사진으로 다시 보내십시오.") from exc
+    if data and item.get("photoHash") and commissioning is None:
+        evaluation_newness.note(project, data)  # the record is kept; read by a thread of its own, after the answer
     if item["verdict"] != "합격":
         return item
     if commissioning is not None:

@@ -10,13 +10,14 @@ from zipfile import ZipFile
 import pytest
 
 from backend.assistant.tool_help import ROUTE_NAMES, TOOL_AREA
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable, learnable_drop
 from backend.tests.test_api_v2 import (
-    folder_drop,
-    imported,
+    save_good_label,
     installed_optional_task_engines,
     png,
     wait as wait_job,
 )
+from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 from backend.tests.test_team_assistant import BASE, session, wait
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -122,7 +123,7 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
     tmp_path = tmp_path_factory.mktemp("share")
     session = product_session
     _, c = session
-    files, data = folder_drop(per_label=16)
+    files, data = learnable_drop()
     upload = c.post(BASE + "/uploads?purpose=import_photos", files=files, data=data)
     upload.raise_for_status()
     handle = upload.json()["handle"]
@@ -150,7 +151,7 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
         ("create_project", {"body": {"name": "양불 검사 여정"}}),
         ("import_photos", lambda ctx: scope(ctx, handle=handle)),
         ("patch_project", lambda ctx: scope(ctx, body={"normalLabel": "OK"})),
-        ("start_training", lambda ctx: scope(ctx, body={"speed": "fast", "advanced": {"epochs": 1, "inputSize": 128, "pretrained": False}})),
+        ("start_training", lambda ctx: scope(ctx, body={"speed": "fast", "advanced": SMALL_RECIPE})),
         ("model_results", model_scope),
         ("download_model_package", model_scope),
         ("inspection_folders", scope),
@@ -200,11 +201,10 @@ def test_search_three_and_keep_fewest_misses(product_session):
     session = product_session
     _, c = session
     project = c.post(API, json={"name": "후보 셋"}).json()["id"]
-    imported(c, project, per_label=12)
-    c.patch(f"{API}/{project}", json={"normalLabel": "OK"}).raise_for_status()
+    imported_learnable(c, project)
+    save_good_label(c, f"{API}/{project}", "OK").raise_for_status()
     options = [
-        dict(inputSize=128, epochs=1, batchSize=4, pretrained=False,
-             seed=7, splitRatios=[.6, .2, .2], augmentation=augmentation)
+        dict(SMALL_RECIPE, splitRatios=[.6, .2, .2], augmentation=augmentation)
         for augmentation in ("none", "standard", "strong")
     ]
 
@@ -307,7 +307,7 @@ def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path_fact
     assert "형식 규칙을 위반해 불합격" in view["events"][-1]["text"]
 
 
-def test_draft_boxes_wait_for_human_then_train(product_session, monkeypatch):
+def test_draft_boxes_wait_for_human_then_train(product_session, unlearned_is_kept, monkeypatch):  # noqa: F811
     from backend.api.v2 import detection, prelabel, routes, store
 
     session = product_session

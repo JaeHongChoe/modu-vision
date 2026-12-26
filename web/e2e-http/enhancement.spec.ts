@@ -4,7 +4,7 @@ import type {
   EvaluationCharts,
   PhotoResponse,
 } from '../src/api/generated';
-import { partImage } from './images';
+import { colourImage, partImage } from './images';
 import {
   api,
   confirmScratchStart,
@@ -134,7 +134,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
 }) => {
   test.setTimeout(2_700_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '보정 방법 대조',
+    name: '보정 방법 대조 (여러 후보)',
     task: 'classification',
     variant: 'goodbad',
   });
@@ -143,7 +143,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     Array.from({ length: 64 }, (_, i) => ({
       name: `${i}.png`,
       path: (i < 32 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(400 + i, i >= 32),
+      buffer: colourImage(400 + i, i >= 32),
     })),
   );
   const base = '/projects/' + id;

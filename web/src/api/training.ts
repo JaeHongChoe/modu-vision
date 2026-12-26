@@ -1,6 +1,7 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
 import type { ModelTiming, TrainingFailure } from './generated';
+import type { SingleReason, TrainingFromNothing } from './types';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
 
@@ -36,6 +37,13 @@ export interface CatalogueModel {
    * 그때만 화면이 "서버가 정함"이라고 한다. 분할 비율은 [학습, 검증, 시험] 배열이다.
    */
   defaults?: Record<string, DefaultValue> | null;
+  /** 분류 모델만: 사전 학습 없이 시작할 때 서버가 정하는 길이 (backend/api/v2/scratch_recipe.py) */
+  fromNothing?: {
+    photos: number;
+    rounds: number;
+    batchSize: number;
+    minimumSteps: number;
+  } | null;
   typicalUse: string;
   engineAvailable: boolean;
   trainable: boolean;
@@ -63,6 +71,8 @@ export interface TrainingCatalogue {
   task: string;
   default: string;
   models: CatalogueModel[];
+  /** 후보를 정하지 않은 후보 시험을 서버가 받지 않을 때 그 까닭과 할 일 */
+  searchRefusal?: string | null;
 }
 
 /** 고급 설정. 보내는 값만 서버가 바꾸고 나머지는 기본값이다. */
@@ -139,6 +149,7 @@ export interface ModelListItem {
   validationOnly: boolean;
   /** 놓친 불량으로 기록되었으나 학습 때 프로젝트에 없던 사진 수. 첫 결과에는 없고 비교와 다시 평가에는 들어간다. null: 세지 않았다 */
   recordedMissesLeftOut?: number | null;
+  learningCheckFailed?: boolean;
   /** 학습 당시 저장한 양품 역할입니다. 현재 프로젝트 설정만으로 추정하지 않습니다. */
   recordedClassificationMode?: 'sorting' | 'inspection' | null;
   /** 현재 양품 역할을 이 모델에 적용한 결과입니다. 시험 사진은 채점하지 않습니다. */
@@ -292,6 +303,8 @@ export interface SearchJob {
   failure?: TrainingFailure | null;
   /** 순위는 항상 검증 사진으로만 정한다 */
   usedForSelection: boolean;
+  /** 자동 학습의 후보가 하나뿐인 까닭 (분류). 이전 기록과 다른 까닭에는 없다. */
+  singleReason?: SingleReason | null;
   /** 시작부터 지금(끝났으면 끝날 때)까지 */
   elapsedSeconds?: number | null;
   timeEstimate?: SearchTimeEstimate | null;
@@ -324,7 +337,20 @@ export interface TrainingPreflight {
 /** 후보 한 개의 학습 시간 어림 (POST /training/estimate?validationOnly=true) */
 export interface CandidateEstimate {
   estimatedSeconds: number | null;
-  basis: object | null;
+  /** samples: 이 서버에서 같은 조건으로 끝난 학습. 다른 프로젝트의 학습이면 jobId가 null이다 */
+  basis: { samples: readonly { jobId?: string | null; seconds?: number }[] } | null;
+  /** 이 후보가 사전 학습 파일 없이 처음부터 학습할 때만: 단일 학습의 시작 전 안내와 같은 사실 */
+  fromNothing?: TrainingFromNothing | null;
+}
+
+/**
+ * 자동 학습 전체의 시간 어림 (POST /training/estimate?automaticRuns=N). 서버가 이번에 돌릴 후보를 정하고,
+ * 모든 후보에 같은 조건의 기록이 있을 때만 더한다. 하나라도 없으면 null이다.
+ */
+export interface AutomaticEstimate {
+  estimatedSeconds: number | null;
+  /** automaticRuns: 더한 후보의 수 */
+  basis: { automaticRuns: number } | null;
 }
 
 export type { ModelDescription as ModelDescriptionPatch } from './generated';

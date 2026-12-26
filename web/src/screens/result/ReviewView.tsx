@@ -234,6 +234,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         <DecisionStrip
           project={project}
           verdict={verdict}
+          holdReason={evidence?.reason}
           missed={missedFigure}
           errorsLink={canShowErrors ? '#wrong-good' : undefined}
           boxLimit={R.dense?.next === 'boxLimit'}
@@ -263,6 +264,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       <ThresholdPreviewCard
         project={project}
         testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
+        decided={{
+          missed: missedNow,
+          misclassifiedDefects: classErrors,
+          missedLocations: R.evaluationFacts?.missedLocations,
+        }}
       />
       <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 
