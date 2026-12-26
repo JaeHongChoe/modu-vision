@@ -28,7 +28,7 @@ test('예약이 없으면 설치 명령을 보이고, 백업 파일은 복원 �
   await password.fill('not the password');
   await start.click();
   await expect(card.getByRole('form', { name: '복원 점검' }).getByRole('alert')).toBeVisible();
-  await expect(password).toHaveValue('');
+  await expect.poll(async () => (await password.inputValue()) === '').toBe(true);
   await password.fill(PASSWORD);
   await start.click();
   await expect(card.getByRole('row', { name: /마지막 점검/ })).toContainText('일치', {

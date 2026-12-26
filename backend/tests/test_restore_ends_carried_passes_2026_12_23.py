@@ -9,7 +9,7 @@ import pytest
 
 from backend import team_restore
 from backend.api.v2 import carried, decision_records, store
-from backend.tests.test_carried_decisions import ledger, photo, run_id
+from backend.tests.test_carried_decisions import as_an_earlier_release_answered, ledger, photo, run_id
 from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, passed, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import infer
 from backend.tests.test_server_care_2026_12_22 import ORIGIN, backed_up, server, signed_in, units  # noqa: F401
@@ -35,7 +35,7 @@ def test_the_first_start_after_a_restore_ends_the_passes_an_earlier_version_carr
     pid, base, project = goodbad(app.state.core, admin, "이어받은 합격이 든 백업")
     stand_in(monkeypatch, held_pass)
     with monkeypatch.context() as earlier:
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         first = upload(admin, base, ["part.png"])
         decide(admin, first, terminal(admin, first), 1, "OK", 0).raise_for_status()
         copy = upload(admin, base, ["part.png"])
