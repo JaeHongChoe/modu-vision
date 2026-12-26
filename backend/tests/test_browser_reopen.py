@@ -96,3 +96,17 @@ def test_signing_out_needs_no_token_but_still_the_servers_own_page(team, token):
     assert ended.status_code == 200 and lifetimes(ended) == (0, 0)
     client.cookies.set(SESSION, held, domain='team.test', path='/')
     assert client.get('/api/session/me').status_code == 401
+
+
+def test_the_form_cookie_alone_restores_neither_reading_nor_writing(team):  # noqa: F811
+    app, client = team
+    login(client, 'member')
+    client.cookies.delete(SESSION)
+    again = reopened(app, client)
+    headers = headers_of(again)
+    assert 'X-CSRF-Token' in headers
+    assert again.get('/api/session/me?optional=1').json() is None
+    assert again.get('/api/v2/projects').status_code == 401
+    for path in ('/api/v2/projects', '/api/session/logout'):
+        refused = again.post(path, headers=headers, json=PROJECT)
+        assert refused.status_code == 401 and refused.headers['x-session-end'] == 'missing'

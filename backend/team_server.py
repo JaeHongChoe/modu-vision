@@ -275,6 +275,10 @@ class TeamAccess:
             # The line key authorizes only the line request, its commissioning window and the answer that did not arrive.
             line = re.fullmatch(r"/api/v2/projects/([0-9a-f]{8})/(?:models/[^/]+/infer|line-commissioning"
                                 r"|line-answers/not-delivered)", path)
+            # Devices and scripts need not send Origin. If a browser sends one, a key cannot add an address.
+            if (script or line) and request.method not in {'GET', 'HEAD'} and 'origin' in request.headers:
+                if wrong := address_refusal(request, self.origins):
+                    return await reject(403, code=wrong)
             if line and request.method == "POST":
                 request.state.line_received_monotonic = time.monotonic()  # what is left of the part's time counts from here
                 request.state.line_received_at = time.time()

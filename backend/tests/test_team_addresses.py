@@ -439,11 +439,27 @@ def test_every_changing_route_rejects_a_page_outside_the_list(build):
             continue
         path = fill(template)
         reply = client.request(method, path, headers=headers, json=WHO if path.endswith('/login') else {})
-        if re.fullmatch(r'/api/v2/projects/[^/]+/(models/[^/]+/infer|line-commissioning|line-answers/not-delivered)', path):
-            # Machine-only calls never accept the browser session in place of a line key.
-            assert reply.status_code == 401, path
-        else:
-            assert (reply.status_code, reply.json().get('code')) == (403, 'address_not_allowed'), (method, path)
+        assert (reply.status_code, reply.json().get('code')) == (403, 'address_not_allowed'), (method, path)
         visited.add(template)
     assert {'/api/session/logout', '/api/session/login', '/api/v2/projects'} <= visited
     assert any(path.startswith('/api/v2/assistant/') for path in visited)
+
+
+def test_a_process_or_line_key_does_not_add_a_browser_address(build):
+    app = build()
+    client = TestClient(app, base_url=NAME)
+    script = {'X-Vision-Token': app.state.core.state.api_token}
+    projects = '/api/v2/projects'
+    body = {'name': 'A', 'task': 'classification'}
+    outside = {'Origin': STRANGERS[0]}
+    refused = client.post(projects, json=body, headers={**script, **outside})
+    assert refused.status_code == 403 and refused.json()['code'] == 'address_not_allowed'
+    # Automation without a browser keeps its own authorization.
+    project = client.post(projects, json=body, headers=script).json()['id']
+    base = f'{projects}/{project}/'
+    key = client.post(base + 'inference-keys', headers=script, json={'name': '검사대'}).json()['key']
+    line = {'Authorization': f'Bearer {key}'}
+    for path in ('models/12345678/infer', 'line-commissioning', 'line-answers/not-delivered'):
+        refused = client.post(base + path, headers={**line, **outside})
+        assert refused.status_code == 403 and refused.json()['code'] == 'address_not_allowed', path
+        assert client.post(base + path, headers=line).status_code not in (401, 403), path
