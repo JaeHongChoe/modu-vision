@@ -777,6 +777,9 @@ def test_refresh_copies_before_writing_and_can_resume(missed, monkeypatch):
     preserve = model_manifests.preserve
 
     def copy(project, truth):
+        if not copies:
+            from backend.tests.test_good_label_change_waits_for_nobody_2026_12_24 import free
+            assert free(project) == (True, True)
         with closing(sqlite3.connect(catalogue, timeout=0)) as other:
             other.execute("BEGIN IMMEDIATE")
             copies.append(truth["sha256"])

@@ -51,6 +51,7 @@ ODD = (AttributeError, IndexError, KeyError, TypeError, ValueError)  # as decisi
 CHUNK = 20  # Results read between two commits after a start.
 TRY_AGAIN = "잠시 뒤 다시 시도하십시오. 같은 문제가 계속되면 서버 관리자에게 문의하십시오."
 _named = set()
+_refresh_locks = {}  # Serialize background copies for the same catalogue, without blocking edits or line requests.
 _late = {}  # Projects whose results are read again after this start (``start_reading``), by the folder of their catalogue.
 _ahead = ContextVar("missed_evidence_ahead", default=None)  # What the act in progress has read (``reads_first``).
 SCHEMA = (
@@ -565,6 +566,7 @@ def refresh(project, *, start=False, stop=None, failed=None):
     if project.get("task") not in SUPPORTED:
         return
     with store.project_lock(project), photo_pages.connection(project) as db:
+        copy_lock = _refresh_locks.setdefault(str(store.v2_dir(project)), threading.Lock())
         if _ready(db):
             _create(db)  # Each table and each trigger that refuses changes is put back by itself if it is missing.
         meta = store.without_photos(*photo_pages.metadata(db))
@@ -579,7 +581,8 @@ def refresh(project, *, start=False, stop=None, failed=None):
     for first in range(0, len(names), CHUNK):
         if stop is not None and stop.is_set():
             return
-        with photo_pages.connection(project) as db:
+        # Read the stamps after the last copy committed, also when two refreshes resume after an interruption.
+        with copy_lock, photo_pages.connection(project) as db:
             scan(db, project, meta, {name: jobs[name] for name in names[first:first + CHUNK]}, raw, True, failed)
     return _good_names(meta)
 
