@@ -11,7 +11,7 @@ import {
 } from './site-helpers';
 import { expectNoRawIds } from '../e2e/rawIds';
 import { confirmKey } from '../e2e/confirm';
-import type { InspectionPage } from '../src/api/generated';
+import type { InspectionPage, OperationsStatus } from '../src/api/generated';
 
 // 진짜 백엔드에서 학습 직후에는 운영 모델이 없고 화면과 서버 모두 실시간 검사를 막는다.
 // 경고가 있는 모델은 사유를 적어야 지정되고 그 기록이 이력에 남는다.
@@ -55,12 +55,18 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.goto(`/p/${id}/operate`);
   await expect(page.getByRole('alert')).toContainText('모델 목록을 불러오지 못했습니다.');
   await page.unroute(modelList);
-  // 운영 현황: 운영 모델이 없으면 다음 할 일 하나만 말한다
+  // 운영 모델이 없을 때도 서버의 저장 공간·백업 경고는 상태 칸에 함께 남는다.
+  const status = await api<OperationsStatus>(`/projects/${id}/operations-status`);
   await page.goto(`/p/${id}/operate`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
-  await expect(page.getByText('운영 모델을 지정하면 운영을 시작합니다')).toBeVisible();
-  await expect(page.getByRole('button', { name: '결과 확인으로' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '상태' })).toHaveCount(0);
+  const toResult = page.getByRole('button', { name: '결과 확인으로' });
+  const step = page.getByRole('status').filter({ has: toResult });
+  await expect(step).toContainText('운영 모델을 지정하면 운영을 시작합니다');
+  await expect(toResult).toBeVisible();
+  const issues = status.storageIssues ?? [];
+  await expect(page.getByRole('heading', { name: '상태' })).toHaveCount(issues.length ? 1 : 0);
+  const statePanel = page.getByRole('region', { name: '상태' });
+  await expect(statePanel.getByRole('status')).toHaveCount(issues.length);
 
   // 화면: 실시간 검사 시작 화면이 이유와 할 일을 말하고 시작 단추를 막는다
   await page.goto(`/p/${id}/operate/inspect`);
