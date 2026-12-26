@@ -483,6 +483,8 @@ for (const viewport of SIZES)
       await expect(kind(page, '양품')).toBeEnabled();
       await page.keyboard.press('2');
       await expect.poll(async () => (await labels(id))[title(0)]).toBe('양품');
+      // 서버에 먼저 반영된다. 저장을 마치고 다시 연 사진이므로 화면에서도 저장 완료를 기다린다.
+      await expect(lightbox(page)).toContainText(`${title(0)} · 이름표 변경 완료 · 양품`);
       await page.keyboard.press('ArrowRight');
       await expect(opened(page)).toHaveText(title(1));
       await expect(kind(page, '긁힘')).toBeEnabled();
