@@ -13,11 +13,11 @@ test('놓친 불량의 이름표는 사유를 적어 다른 사람에게 확인�
 
   const missed = page.locator('.wrong-group.missed article.wrong').first();
   await expect(missed.getByRole('button', { name: '이름표 바꾸기' })).toHaveCount(0);
-  const ask = missed.getByRole('button', { name: '확인 요청', exact: true });
+  const ask = missed.getByRole('button', { name: '이름표 확인 요청', exact: true });
   await ask.click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog.getByRole('heading')).toHaveText('이름표 확인을 다른 사람에게 요청합니다');
-  const submit = dialog.getByRole('button', { name: '확인 요청', exact: true });
+  await expect(dialog.getByRole('heading')).toHaveText('이름표 확인 요청');
+  const submit = dialog.getByRole('button', { name: '이름표 확인 요청', exact: true });
   // 사유가 없으면 요청할 수 없다
   await expect(submit).toBeDisabled();
   await dialog.getByLabel('요청 사유').fill(' ');

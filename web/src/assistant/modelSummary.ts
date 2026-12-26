@@ -3,6 +3,7 @@ import { assistant as M } from '../messages';
 import { classReview } from '../messages.routing';
 import { comparisonIds, modelNumber } from '../domain/modelNames';
 import { classificationCounts } from '../domain/comparePhotos';
+import { accuracyText } from '../domain/resultOutcome';
 import { labelName, type Timeline } from './timeline';
 
 type Fields = Record<string, unknown>;
@@ -111,13 +112,13 @@ export function modelSummary(result: Fields, labels: Pick<Timeline, 'aliases' | 
   const total = count(result.total) ?? count(result.totalPhotos);
   const correct = count(result.correct);
   if (total !== null && total > 0 && correct !== null && correct <= total) {
-    const rounded = Math.round((correct / total) * 100);
-    const pct =
-      rounded === 100 && correct < total
-        ? '99% 초과'
-        : rounded === 0 && correct > 0
-          ? '1% 미만'
-          : `${rounded}%`;
+    // 선택에 썼는지 서버가 말하지 않은 묶음은, 시험 사진이 아니면 비율을 적지 않는다.
+    const apart = result.usedForSelection === false || result.usedForSelection === 0;
+    const pct = accuracyText({
+      correct,
+      total,
+      usedForSelection: selected || (!apart && unit !== '시험'),
+    });
     lines.push(r.accuracy(correct, total, pct, unit));
   } else if (total !== null) lines.push(`${unit} 사진 ${formatCount(total)}장`);
   for (const [label, entry] of Object.entries(fields(result.perClass) ?? {})) {

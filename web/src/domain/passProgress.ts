@@ -66,15 +66,15 @@ export function progressSummary(p: PassProgress) {
   return { met, total: p.conditions.length };
 }
 
-/** 허용 뒤 1,000장당 사람이 확인할 장수와 그 범위. 서버가 근거가 없다고 하면 null이다. */
-export function openedLoad(p: PassProgress) {
+/**
+ * 허용 뒤 1,000장당 사람이 확인할 장수와, 지금(now)보다 줄지 않는지(noGain). 서버가 근거가 없다고 하면 null이다.
+ * 범위는 싣지 않는다. 같은 사진으로 다른 범위를 하나 더 보이면 어느 쪽이 맞는지 알 수 없다.
+ */
+export function openedLoad(p: PassProgress, now: number | null) {
   const o = p.opened;
   if (!o) return null;
-  return {
-    per: perThousand(o.personShare, 1)!,
-    low: o.personShareLow == null ? null : perThousand(o.personShareLow, 1),
-    high: o.personShareHigh == null ? null : perThousand(o.personShareHigh, 1),
-  };
+  const per = perThousand(o.personShare, 1)!;
+  return { per, noGain: now !== null && per >= now };
 }
 
 const YEAR = 365;

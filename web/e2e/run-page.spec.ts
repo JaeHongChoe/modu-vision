@@ -867,7 +867,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
   const first = await heading(page).innerText();
   await delayRejects(page);
   for (const left of [3, 2, 1]) {
-    await expect(remaining).toHaveText(`남은 재검 ${left}장`);
+    await expect(remaining).toHaveText(`확인 대기 ${left}장`);
     await expect(reject).toBeEnabled();
     if (left > 1) await reject.click();
   }
@@ -881,7 +881,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
   await expect(heading(page)).toHaveText(last);
   // 마지막 확정을 되돌릴 수 있다.
   await page.keyboard.press('z');
-  await expect(remaining).toHaveText('남은 재검 1장');
+  await expect(remaining).toHaveText('확인 대기 1장');
   await expect(done).toHaveCount(0);
   await expect(heading(page)).toHaveText(last);
   await expect(reject).toBeEnabled();
@@ -890,7 +890,7 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
 test('다른 사람이 불합격으로 확정해도 보기 전용의 사진은 닫히지 않는다', async ({ page }) => {
   const id = await openWithLateRejects(page, 'viewer', 1);
   await page
-    .locator('.inspector-results tbody tr', { hasText: '확정 대기' })
+    .locator('.inspector-results tbody tr', { hasText: '확인 대기' })
     .getByRole('button')
     .click();
   const photo = page.locator('.review');
@@ -916,7 +916,7 @@ test('다른 사람이 확정한 사진이 읽은 불합격 목록에 없으면 
 }) => {
   const id = await openWithLateRejects(page, 'viewer', 1);
   await page
-    .locator('.inspector-results tbody tr', { hasText: '확정 대기' })
+    .locator('.inspector-results tbody tr', { hasText: '확인 대기' })
     .getByRole('button')
     .click();
   await expect(page.locator('.review-verdict')).toContainText('재검');

@@ -6,7 +6,7 @@ import sqlite3
 
 from PIL import Image, ImageOps
 
-from . import model_manifests, store
+from . import model_manifests, store, stored_values
 from .errors import ApiV2Error
 from .original_input import require_original
 from .photo_format import camera_previews
@@ -187,7 +187,7 @@ def receipts(db, root, stored):
     if catalogue_state is None:
         return affected
     blocked, repaired, archives = catalogue_state
-    spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     rows = db.execute(f"""SELECT p.id,p.decision,e.details,w.body FROM photos p
                           JOIN evidence e ON e.pid=p.id LEFT JOIN withdrawn_records w ON w.pid=p.id
                           WHERE p.id IN ({INVALIDATED})""")
@@ -226,7 +226,7 @@ def receipts(db, root, stored):
                 details["modelInputIssue"] = True
             else:
                 details.pop("modelInputIssue", None)
-                prior_hold = "changed_evidence" in old.get("reasons", [])
+                prior_hold = "changed_evidence" in stored_values.reason_codes(old.get("reasons"))
                 on_undo = changed or prior_hold or bool(details.get("previousDecision"))
                 details.update(needsReview=(prior_hold and not changed) or (on_undo and not decision),
                                blockOnUndo=on_undo)

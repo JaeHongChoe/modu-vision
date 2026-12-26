@@ -35,7 +35,8 @@ def write_model(root, scores=(9, 0)):
     root.mkdir(parents=True, exist_ok=True)
     (root / "classifier.onnx").write_bytes(graph(scores).SerializeToString())
     (root / "model_meta.json").write_text(json.dumps(dict(
-        classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3)))
+        classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3,
+        passGate=dict(cutoff=.8, normalClass="OK"))))   # the class it learned as the good one
 
 
 def allow_pass(monkeypatch):

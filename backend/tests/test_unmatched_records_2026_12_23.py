@@ -868,7 +868,7 @@ def test_a_day_that_cannot_be_summed_names_the_record(plant):  # noqa: F811
     run = inspected(plant, ("first", "OK"))
     identifier = run_id(run) + "-1"
     with decision_records.connection(plant.directory) as db:
-        db.execute("update mes.decisions set body=json_remove(body,'$.modelId') where id=?", (identifier,))
+        db.execute("update mes.decisions set body=json_set(body,'$.time','') where id=?", (identifier,))
     bounds = plant.manager.get(plant.base + "/operation-day").json()
     refused = plant.manager.get(plant.base + "/decision-summary", params={key: bounds[key] for key in ("start", "end")})
     assert refused.status_code == 409 and refused.json()["details"] == dict(decisionId=identifier)

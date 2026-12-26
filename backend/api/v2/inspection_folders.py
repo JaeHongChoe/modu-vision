@@ -831,7 +831,8 @@ def _uses(request, names):
     for job in ledger().active("inspection"):
         if Path(job["project_key"]).resolve().parent != project_root:
             continue
-        spec = json.loads(job["spec_json"])
+        from . import stored_values
+        spec = stored_values.recipe(json.loads(job["spec_json"]))
         options = spec.get("watch") or {}
         used = sorted({spec.get("folder"), options.get("copyTo")} & names)
         if used:

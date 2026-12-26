@@ -1,5 +1,4 @@
 """Project access policy shared by the core router and the team listener."""
-import json
 import sys
 from contextlib import nullcontext
 from datetime import datetime, timezone
@@ -10,7 +9,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import review_claims, store
+from . import review_claims, store, stored_values
 from .errors import ApiV2Error
 from .paging import Limit, Offset
 
@@ -263,7 +262,7 @@ def require_own_answer_first(project, state, params, reader):
     while they are still to give their own opinion on it."""
     from . import inspection
     with inspection.connection(inspection.receipt(project, params["jid"])) as db:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         if spec.get("mode") != "sorting" and review_claims.hidden_checks(
                 db, state, params["jid"], reader, [int(params["pid"])]):
             raise ApiV2Error(409, "blind_second_check", AWAITS_ANSWER)

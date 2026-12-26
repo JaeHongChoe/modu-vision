@@ -324,7 +324,7 @@ export function ForecastView({
             ) : (
               <ul className="routing-list small">
                 {stored &&
-                  (stored.defects === 0 ? (
+                  (stored.defects === 0 || stored.missed == null ? (
                     <li>{M.storedUnmeasured(stored.minimum)}</li>
                   ) : (
                     <li>

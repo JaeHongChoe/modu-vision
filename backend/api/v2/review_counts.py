@@ -8,8 +8,9 @@ glossary entry              definition / denominator                     where
 ==========================  ===========================================  ==========================================
 처음 재검                    sent to a person when inspected              ``inspected()["sent"]``
 재검률                       처음 재검 / 판정한 사진                        ``inspected()["reviewRate"]``
-확인 대기                    current verdict still 재검                   ``inspected()["waiting"]``
-현재 판정 (합격, 불합격)      after people confirmed                       ``inspected()["passed"]``, ``["rejected"]``
+확인 대기                    still 재검, or a pass that waits for its      ``inspected()["waiting"]``
+                            second person
+현재 판정 (합격, 불합격)      the verdict that stands now                  ``inspected()["passed"]``, ``["rejected"]``
 확정분 수율                  합격 / (합격 + 불합격), waiting excluded      ``inspected()["yieldRate"]``
 미처리                       no verdict, in no other number               ``inspected()["unprocessed"]``
 평가 사진의 재검              evaluation photos at the current criteria    ``routed_counts()["review"]`` / ``["photos"]``
@@ -20,6 +21,9 @@ glossary entry              definition / denominator                     where
 ``inspected`` takes records, so a subset (one item, one period) is counted by the same rule as the whole. The live
 count of an inspection (``inspection.status()["reviewCount"]``) stays in SQL next to the settle paths; a test holds the
 two equal.
+
+An unknown is never zero and never good: a rate without a base and a miss count without a compared defect are None, and
+a photo whose true answer is not known is in no count of good photos.
 """
 from __future__ import annotations
 
@@ -34,11 +38,16 @@ def rates(total, passed, failed, pending, routed):
 
 
 def inspected(records):
-    """Counts of inspected photos. ``records``: (verdict when inspected, verdict now, whether it was processed)."""
+    """Counts of inspected photos: (verdict when inspected, verdict now, processed).
+
+    ``verdict now`` is the one every exit shows: a pass that may not leave (``pass_stops``: it waits for its second
+    person, for one) comes here as 재검, a reject stands at once. ``verdict when inspected`` is fixed at that moment;
+    no later decision, undo or hold changes it. A photo without a result is counted as unprocessed and nowhere else,
+    whatever verdict an earlier inspection left on it."""
     records = list(records)
-    judged = sum(bool(done) for _, _, done in records)
-    sent = sum(first in REVIEW for first, _, _ in records)
-    waiting, passed, rejected = (sum(now in names for _, now, _ in records) for names in (REVIEW, PASS, REJECT))
+    done = [(first, now) for first, now, processed in records if processed]
+    judged, sent = len(done), sum(first in REVIEW for first, _ in done)
+    waiting, passed, rejected = (sum(now in names for _, now in done) for names in (REVIEW, PASS, REJECT))
     return dict(photos=len(records), judged=judged, unprocessed=len(records) - judged, sent=sent, waiting=waiting,
                 passed=passed, rejected=rejected, **rates(judged, passed, rejected, waiting, sent))
 
@@ -53,7 +62,8 @@ def routed_counts(rows, held, percent, split=None, sampled=None):
     passed = sum(row["verdict"] == "OK" for row in rows)
     rejected = sum(row["verdict"] == "NG" for row in rows)
     review = sum(row["verdict"] == "REVIEW" for row in rows)
-    defects = sum(row["verdict"] == "REVIEW" and row.get("defective") is True for row in rows)
+    defects, review_good = (sum(row["verdict"] == "REVIEW" and row.get("defective") is answer for row in rows)
+                            for answer in (True, False))
     draws = []
     if held:
         draws = [sampled(row) if sampled else None for row in rows if row["verdict"] == "NG"]
@@ -75,7 +85,7 @@ def routed_counts(rows, held, percent, split=None, sampled=None):
     good = sum(row.get("defective") is False for row in rows)
     good_rejected = sum(row.get("defective") is False and row["verdict"] == "NG" for row in rows)
     return dict(split=split, photos=total, passed=passed, rejected=rejected, review=review, reviewDefects=defects,
-                reviewGood=review - defects, rejectSample=round(sample, 1), toPerson=round(to_person, 1),
+                reviewGood=review_good, reviewUnknown=review - defects - review_good, rejectSample=round(sample, 1), toPerson=round(to_person, 1),
                 personShare=to_person / total if total else 0.,
                 personShareLow=low, personShareHigh=high,
                 good=good, goodRejected=good_rejected, goodRejectUpper95=upper95(good_rejected, good))
@@ -85,8 +95,48 @@ def model_outlook(request, project, model_id):
     """The routing forecast of a model with ``progress``: each condition of automatic pass and two labelled estimates.
 
     The answer of ``/routing-forecast`` and of anything else that shows the same numbers. ``progress`` is None for
-    tasks and modes that have no automatic pass."""
+    tasks and modes that have no automatic pass. Both parts take the stored evaluation from one reading (``seen``), and
+    settings that changed while it was computed start it again: one answer describes one moment."""
     from . import pass_progress, routing_forecast
-    seen = {}
-    out = routing_forecast.forecast(request, project, model_id, seen)
-    return dict(out, progress=pass_progress.build(project, model_id, seen, out["held"]))
+
+    def compute():
+        seen = {}
+        out = routing_forecast.forecast(request, project, model_id, seen)
+        return dict(out, progress=pass_progress.build(project, model_id, seen, out["held"]))
+    return at_one_moment(compute, lambda: settings(project, model_id))
+
+
+CLAIMS = ("reviewClaims", "labelClaims")
+"""Who is working on what: changes with every photo a person opens and is in no count."""
+
+
+def settings(project, model_id):
+    """What the forecast is computed from besides the photos: the project's settings and the model's own entry."""
+    from . import store
+    state = store.metadata(project)[0]
+    return {k: v for k, v in state.items() if k not in CLAIMS}, store.job_entry(project, model_id)
+
+
+def check_settings(state, run_id=None):
+    """What decides which confirmations count and who is told what was said. Equal means the same moment for a count.
+
+    ``run_id`` limits the opinions to one inspection, so a colleague's work elsewhere does not look like a change."""
+    from .review_claims import percent
+    results = state.get("reviewResults")
+    results = results if isinstance(results, dict) else {}
+    prefix = "second/inspection/" + (f"{run_id}-" if run_id else "")
+    return (percent(state), state.get("secondCheckBlind", True) is not False,
+            {key: value for key, value in results.items() if key.startswith(prefix)})
+
+
+def at_one_moment(compute, moment, tries=3):
+    """The result of ``compute`` when ``moment()`` said the same before and after it; otherwise computed again."""
+    from .errors import ApiV2Error
+    before = moment()
+    for _ in range(tries):
+        out = compute()
+        after = moment()
+        if after == before:
+            return out
+        before = after
+    raise ApiV2Error(503, "settings_changing", "설정이 바뀌는 중입니다. 잠시 후 다시 시도하십시오.")

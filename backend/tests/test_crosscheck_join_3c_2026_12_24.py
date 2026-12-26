@@ -243,7 +243,7 @@ def test_differences_kept_beside_the_inspection(plant, trial, again):  # noqa: F
     from backend.tests.test_history_entries_2026_12_24 import second_says
     from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connection
 
-    plant.monkeypatch.setattr(inspection, "run_policy", lambda *args: {})
+    plant.monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(automaticPassSuspended=False))
     if trial:
         with store.transaction(plant.project) as state:
             state["activeModelId"] = None

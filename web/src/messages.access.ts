@@ -6,6 +6,7 @@
 
 import { josa, particle } from './domain/josa';
 import { num } from './domain/num';
+import { deletedInspection } from './messages.deleted';
 
 /** 낱말 끝소리에 맞춘 조사 '으로/로'를 붙인다 (받침이 없거나 ㄹ이면 '로') */
 export function ro(word: string): string {
@@ -164,6 +165,7 @@ export const settings = {
       waiting: number;
       fallen: number;
       ended: number;
+      deleted?: number;
       passFolder: number | null;
       notices: number;
     }) =>
@@ -172,6 +174,7 @@ export const settings = {
         : [
             `합격 ${r.ended}건이 재검이 됩니다.`,
             r.waiting > 0 && `한 사람이 확정한 합격 ${r.waiting}건은 두 번째 확인을 기다립니다.`,
+            deletedInspection.beforeSwitch(r.ended, r.deleted ?? 0),
             r.fallen > 0 &&
               `모델의 합격 ${r.fallen}건은 한 사람만 확인한 불량이 자동 합격의 근거에서 빠져 재검이 됩니다.`,
             r.passFolder === null
@@ -337,7 +340,7 @@ export const queue = {
     `프로젝트 ${num(total)}개 중 ${num(loaded)}개를 불러왔습니다. 불러온 항목만 표시합니다.`,
   titleReview: '재검 확인',
   scope:
-    '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사에 남은 재검을 모두 셉니다.',
+    '이 목록에서는 다른 사람이 맡은 사진을 뺍니다. 검사를 열면 그 검사의 확인 대기를 모두 셉니다.',
   /** 한 사람이 불합격으로 확정한 사진의 두 사람 확인. 이미 불합격이므로 재검에 넣지 않는다. */
   titleRejects: '불합격 두 번째 확인',
   rejectsNote:
@@ -460,7 +463,7 @@ export const limited = {
     run: '검사',
     source: '사진',
     when: '시작',
-    review: '남은 재검',
+    review: '확인 대기',
     open: '열기',
     folder: (name: string) => `폴더 ${name}`,
     uploaded: (n: number) => `올린 사진 ${num(n)}장`,

@@ -8,8 +8,6 @@ import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';
 import { num } from './domain/num';
 
-const pct = (n: number, d: number) => (d ? `${((n / d) * 100).toFixed(1)}%` : '—');
-
 const changeScope =
   '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진은 자동 합격이 보류되고 합격 후보는 재검으로 넘어갑니다.';
 
@@ -49,6 +47,8 @@ export const evalCharts = {
       '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다. 사진과 이름표 화면에서 양품 이름표를 정하면 점수 분포와 기준 미리 보기가 보입니다.',
     no_validation_scores:
       '이 모델에는 검증 사진의 점수 기록이 없어 점수 분포를 그릴 수 없습니다. 다시 학습하면 기록됩니다.',
+    results_unreadable:
+      '저장된 평가에 읽을 수 없는 부분이 있어 점수 분포와 판정 기준의 결과를 표시할 수 없습니다.',
     unsupported_model: '이 모델 형식은 점수 분포를 제공하지 않습니다.',
     unsupported_task: '점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.',
   } as Record<string, string>,
@@ -99,7 +99,9 @@ export const evalCharts = {
     review: '재검',
     passed: '자동 합격 양품',
   },
-  tileOf: (n: number, of: number, what: string) => `${what} ${num(of)}장 중 ${pct(n, of)}`,
+  /** partial: 장수가 최솟값이면 비율은 말하지 않는다 */
+  tileOf: (n: number, of: number, what: string, partial = false) =>
+    partial ? `${what} ${num(of)}장` : `${what} ${num(of)}장 중 ${shareText(n, of)}`,
   tileMissed: (n: number, of: number) => `검증 불량 ${num(of)}장 중 ${shareText(n, of)}`,
   tileReviewSplit: (good: number, defect: number) => `양품 ${num(good)}장 · 불량 ${num(defect)}장`,
   delta: (d: number) =>
@@ -109,11 +111,15 @@ export const evalCharts = {
   tileOpen: (what: string, n: number) => `${what} ${num(n)}장 사진 보기`,
   photoCount: (n: number) => `${num(n)}장`,
 
-  missedCost: (missed: number, defects: number) =>
-    `자동 합격을 허용하면 이 기준에서 검증 불량 ${num(defects)}장 중 ${num(missed)}장(${shareText(missed, defects)})이 사람의 확인 없이 합격 처리됩니다. 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
-  missedCostTitle: (n: number) => `자동 합격을 허용하면 불량 ${num(n)}장이 합격 처리됩니다`,
+  /** partial: 읽을 수 없거나 판정하지 못한 사진이 있어 장수가 최솟값이다. 이때 비율은 말하지 않는다 */
+  missedCost: (missed: number, defects: number, partial = false) =>
+    `자동 합격을 허용하면 이 기준에서 검증 불량 ${num(defects)}장 중 ${partial ? `최소 ${num(missed)}장` : `${num(missed)}장(${shareText(missed, defects)})`}이 사람의 확인 없이 합격 처리됩니다. 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
+  missedCostTitle: (n: number, partial = false) =>
+    `자동 합격을 허용하면 불량 ${partial ? '최소 ' : ''}${num(n)}장이 합격 처리됩니다`,
   missedListTitle: '합격 처리되는 불량 사진',
   noMissed: '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',
+  noMissedPartial:
+    '저장된 평가의 일부를 읽을 수 없어 이 기준에서 놓치는 불량이 없는지 확인할 수 없습니다.',
   validationBasis: (total: number, defects: number) =>
     `검증 사진 ${num(total)}장 중 불량 ${num(defects)}장으로 확인합니다.`,
   testImpact: (counts: OutcomeCounts | null | undefined, previous?: OutcomeCounts | null) => {

@@ -7,6 +7,7 @@ import type {
   WrongAction,
   WrongPhoto,
 } from '../types';
+import { accuracyText, outcomeHeadline, resultMetrics } from '../../domain/resultOutcome';
 import { binaryEvaluation } from './binaryEvaluation';
 import { fake as F } from './messages';
 import { photoDataUrl, type PhotoSpec, type PlateDefect } from './photoArt';
@@ -67,10 +68,14 @@ export function buildResults(
     const { total, correct, defects, misses, overcalls, wrong, labels, counts } =
       binaryEvaluation(open);
     const detected = defects - misses;
-    const score = Math.round((100 * correct) / total);
+    const outcome = { defects, missed: misses, errors: null, goods: total - defects, overcalls };
+    const score = accuracyText({ correct, total, usedForSelection: false });
     return {
       score,
-      headline: { before: G.headline(total, correct), highlight: '', after: '' },
+      cohort: 'test',
+      tally: { correct, total },
+      outcome,
+      headline: { before: outcomeHeadline('시험', outcome), highlight: '', after: '' },
       facts: [
         { tone: 'ok', text: G.detected(defects, detected) },
         ...(misses ? [{ tone: 'bad' as const, text: G.missed(misses) }] : []),
@@ -92,11 +97,7 @@ export function buildResults(
             : [similar(G.wrongs[1].action)],
         })),
       ),
-      metrics: [
-        { value: `${score}%`, ...G.metrics[0] },
-        { value: `${Math.round((100 * detected) / defects)}%`, ...G.metrics[1] },
-        { value: `${Math.round((100 * detected) / (detected + overcalls))}%`, ...G.metrics[2] },
-      ],
+      metrics: resultMetrics('시험', { correct, total }, score, outcome),
       confusion: { labels, cells: counts },
     };
   }
@@ -104,7 +105,10 @@ export function buildResults(
   if (task === 'kinds') {
     const K = F.results.kinds;
     return {
-      score: 93,
+      // 검증 사진은 모델을 고르는 데도 썼으므로 어느 칸에도 비율을 적지 않는다
+      score: null,
+      cohort: 'val',
+      tally: { correct: 42, total: 45 },
       headline: { before: K.headline(45, 42), highlight: '', after: '' },
       facts: [
         { tone: 'ok', text: K.facts[0] },
@@ -141,9 +145,9 @@ export function buildResults(
         },
       ]),
       metrics: [
-        { value: '93%', ...K.metrics[0] },
-        { value: '50%', ...K.metrics[1] },
-        { value: '98%', ...K.metrics[2] },
+        { value: '42 / 45', ...K.metrics[0] },
+        { value: '2 / 4', ...K.metrics[1] },
+        { value: '40 / 41', ...K.metrics[2] },
       ],
       confusion: {
         labels: [F.labels.bolt, F.labels.nut, F.labels.washer],
@@ -158,7 +162,8 @@ export function buildResults(
 
   const L = F.results.location;
   return {
-    score: 89,
+    score: null,
+    cohort: 'val',
     headline: { before: L.headline, highlight: '', after: '' },
     facts: [
       { tone: 'ok', text: L.facts[0] },
@@ -187,9 +192,8 @@ export function buildResults(
       },
     ]),
     metrics: [
-      { value: '89%', ...L.metrics[0] },
-      { value: '89%', ...L.metrics[1] },
-      { value: '0.71', ...L.metrics[2] },
+      { value: '8 / 9', ...L.metrics[0] },
+      { value: '8 / 9', ...L.metrics[1] },
     ],
     metricsNote: L.metricsNote,
   };

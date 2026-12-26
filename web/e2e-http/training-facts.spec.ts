@@ -6,6 +6,7 @@ import { inspection as inspectionText, train as trainText } from '../src/message
 import { evidence, holdAdvice } from '../src/messages.evidence';
 import { result2 } from '../src/messages.result2';
 import { rounds } from '../src/messages.rounds';
+import { sbStart } from '../src/messages.sbStart';
 import { trainingState } from '../src/messages.trainingState';
 import { weak } from '../src/messages.weak';
 import { png } from './images';
@@ -133,7 +134,7 @@ for (const labels of [
       await expect(scratch).toHaveCount(0);
       // 이 서버에는 다른 후보의 파일이 없어 모델은 하나다. 강도 대신 까닭을 말한다 (R283).
       await expect(page.getByText('학습 방식')).toHaveCount(0);
-      await expect(page.getByText(trainText.onlyDefault.strength)).toBeVisible();
+      await expect(page.getByText(sbStart.defaultStrength('보통'))).toBeVisible();
       await atBothSizes(page, `start-${labels.length}-few`, few);
     }
     await expect(start).toBeEnabled();

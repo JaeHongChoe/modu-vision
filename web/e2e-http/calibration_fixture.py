@@ -73,6 +73,7 @@ def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, p
         # The score immediately below 1 must not appear among automatic passes.
         scores.write_text(json.dumps([[label, label, 1. if i else .999999999] for i, label in enumerate(labels)]))
     mark_designated(project_dir, project_id, MODEL)
+    # This fixture has real model files. Save the same identity as designation before the field rows arrive.
     files = model_binding.identity(project, MODEL)
     with store.transaction(project) as state:
         model_binding.record(state, MODEL, files, "designation")

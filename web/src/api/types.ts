@@ -7,6 +7,7 @@ import type { SmartTools } from './smart';
 import type { LabelDraftsApi } from './labelDrafts';
 import type { EvaluationCharts, InputIssues, InputIssueSample, LabelQueue } from './generated';
 import type { ProjectAccessApi } from './projectAccess';
+import type { SmallestDefectApi } from './smallestDefect';
 import type { LabelQualityApi } from './labelQuality';
 import type { LabelChanges, LabelRequestsApi, RecordedMisses } from './labelRequests';
 import type { LabelUndoApi } from './labelUndo';
@@ -702,6 +703,17 @@ export interface DeletedModelSummary {
   split?: string | null;
 }
 
+/** 평가한 불량·양품 사진에서 모델이 틀린 장수. 세지 않은 값은 null이다. */
+export interface ResultOutcome {
+  defects: number;
+  /** 합격으로 볼 불량 사진 */
+  missed: number;
+  /** 양품으로 오분류한 불량 사진. 재검으로 보낸 사진도 센다 */
+  errors: number | null;
+  goods: number;
+  overcalls: number | null;
+}
+
 export interface Results {
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
@@ -712,6 +724,8 @@ export interface Results {
   designatedUncompared?: boolean;
   modelDisplayName?: string | null;
   evaluationFacts?: ValidationFacts | null;
+  /** 저장된 결과 가운데 읽을 수 없는 부분. 있으면 놓친 불량의 수를 알 수 없다. */
+  unreadResults?: ('training' | 'reevaluation' | 'comparison')[] | null;
   /** 분류: 결과 응답의 validationPolicy에서 읽은 자동 합격의 근거 (지금 목표 기준) */
   passEvidence?: PassEvidence | null;
   anomaly?: AnomalyResults;
@@ -740,10 +754,14 @@ export interface Results {
     oriented?: OrientedMetrics;
   };
   /**
-   * 100점 만점 점수. 확인용 사진이 모델을 고르는 데도 쓰였다면 시험 점수처럼 보이면 안 되므로 null이다.
-   * null이면 화면은 점수 대신 `tally`(맞힌 수 / 전체)를 보여 준다.
+   * 정답 비율의 글(‘95%’). 보조 수치이며 큰 숫자로 쓰지 않는다. 모델을 고르는 데 쓴 사진이거나 평가 사진이 적으면
+   * null이고, 이때는 `metrics`에도 비율이 없다 (domain/resultOutcome.ts).
    */
-  score: number | null;
+  score: string | null;
+  /** 결과의 큰 숫자: 놓친 불량과 과검출. 양품과 불량을 가르지 않는 모델에는 없다. */
+  outcome?: ResultOutcome;
+  /** 서버가 알려 준 평가 사진 묶음 */
+  cohort?: 'val' | 'test';
   tally?: { correct: number; total: number };
   headline: Headline;
   facts: { tone: 'ok' | 'bad'; text: string }[];
@@ -852,6 +870,17 @@ export class WithdrawnCopiesRemain extends ApiError {
     readonly copies: string,
   ) {
     super(code, message);
+  }
+}
+
+/** 확인을 기다리는 사진이 있어 양품 이름표로 지정하지 않았다. 놓친 불량은 그 장수를 보내면 지정한다 */
+export class GoodLabelWaiting extends ApiError {
+  constructor(
+    message: string,
+    readonly openRequests: number,
+    readonly unsettledMisses: number,
+  ) {
+    super('good_label_waiting', message);
   }
 }
 
@@ -981,6 +1010,7 @@ export interface Api {
   /** 품목 평가표와 교대당 재검 한도 (api/evaluationSheets.ts). 서버가 제공할 때만 있다. */
   readonly evaluationSheets?: EvaluationSheetsApi;
   projectAccess?: ProjectAccessApi;
+  smallestDefect?: SmallestDefectApi;
   /** 두 사람 확인의 독립 표시·일치 점수, 사람별 작업량, 불량 정의서. 서버가 제공할 때만 있다. */
   labelQuality?: LabelQualityApi;
   /** 오판정 사진의 이름표를 다른 사람에게 확인받는 일. 서버가 제공할 때만 있다. */
@@ -1018,7 +1048,12 @@ export interface Api {
    * revision은 사람이 본 이름표와 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
    * 번호를 모르거나(null) 그 뒤에 이름표나 설정이 바뀌었으면 서버가 거절한다.
    */
-  setNormalLabel(id: string, label: string | null, revision: string | null): Promise<Project>;
+  setNormalLabel(
+    id: string,
+    label: string | null,
+    revision: string | null,
+    unsettledMisses?: number,
+  ): Promise<Project>;
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 

@@ -28,7 +28,7 @@ SCORE = training_options._score  # the fixture ``evaluate`` replaces it
 def confirm(app, client, base, request):
     reviewer = colleague(app, client, request)
     for action in ("claim", "agree"):
-        act(client, base, "correction/" + request["id"], action).raise_for_status()
+        act(client, base, "correction/" + request["id"], action, note="확대해 보니 반사광입니다.").raise_for_status()
     as_user(client, request["requestedBy"])
     return reviewer
 
@@ -309,8 +309,11 @@ def test_withdrawing_a_correction_puts_the_marks_back(team):
     request, = ask(client, base, one(client, base, pid), dict(kind="revise")).json()["items"]
     revision = one(client, base, pid)["revision"]
     moved = dict(id="a", cls="scratch", x=120, y=60, w=40, h=20)
+    as_user(client, "member")
+    act(client, base, "correction/" + request["id"], "claim").raise_for_status()
     client.put(f"{base}/photos/{pid}/annotation",
                json=dict(revision=revision, reviewed=True, boxes=[moved])).raise_for_status()
+    as_user(client, "admin")
     client.post(f"{base}/label-requests/{request['id']}/withdraw", json={}).raise_for_status()
     assert model_manifests.truth(store.read_state(project)["photos"][pid]) == original
     alone = client.put(f"{base}/photos/{pid}/annotation",
@@ -355,7 +358,7 @@ def test_stored_mistakes_keep_the_kind_they_had_when_measured(missed):
     rename(client, base, "OK", "양품").raise_for_status()
     state = store.read_state(project)
     rows = [dict(truth="NG", prediction="OK"), dict(truth="OK", prediction="NG"), dict(truth="NG", prediction="흠집")]
-    kinds = missed_evidence.mistake_kinds(project, state["jobs"]["model"], state, rows)
+    kinds = missed_evidence.mistake_kinds(project, "model", state["jobs"]["model"], state, rows)
     assert [row["kind"] for row in kinds] == ["missed", "falseAlarm", "other"]
 
 
@@ -577,10 +580,31 @@ def test_a_start_goes_on_when_the_results_of_one_project_cannot_be_read(team, mo
             assert relabel(client, base, one(client, base, photo), "OK").json()["code"] == "label_confirmation_required"
 
 
+def legacy_rename(api, base, project, old, new):
+    """Only an earlier version could leave this state. Its log ended the alias after a successful rename."""
+    refused = rename(api, base, old, new)
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_name_used")
+    with store.transaction(project) as state:
+        state.setdefault("labelRenames", []).append([old, new])
+        state["labels"] = [new if name == old else name for name in state.get("labels", [])]
+        if state.get("normal_label") == old:
+            state.update(normal_label=new, normal_aliases=[old])
+        else:
+            state["normal_aliases"] = [name for name in state.get("normal_aliases", []) if name != new]
+        for photo in state["photos"].values():
+            if photo["label"] == old:
+                photo.update(storageFolder=store.photo_folder(photo), label=new)
+
+
+def legacy_add(project, name):
+    with store.transaction(project) as state:
+        state.setdefault("labels", []).append(name)
+
+
 def test_a_missed_defect_keeps_its_meaning_when_it_takes_the_earlier_good_name(missed):
     _, api, _, base, project, row = missed
     rename(api, base, "OK", "정상").raise_for_status()
-    rename(api, base, "NG", "OK").raise_for_status()
+    legacy_rename(api, base, project, "NG", "OK")
     state = store.read_state(project)
     photo = state["photos"][row["id"]]
     record = record_of(project, row["id"])
@@ -594,7 +618,7 @@ def test_a_missed_defect_keeps_its_meaning_when_it_takes_the_earlier_good_name(m
 def test_a_removed_miss_keeps_the_new_defect_name_when_good_takes_its_old_name(missed):
     _, api, _, base, project, row = missed
     rename(api, base, "NG", "흠집").raise_for_status()
-    rename(api, base, "OK", "NG").raise_for_status()
+    legacy_rename(api, base, project, "OK", "NG")
     api.delete(base + "/photos/" + row["id"]).raise_for_status()
     state = store.read_state(project)
     carried = missed_evidence.left_out(project, state)[row["id"]]
@@ -611,7 +635,7 @@ def test_a_new_copy_does_not_follow_a_rename_older_than_the_miss(team, legacy):
     imported(api, pid, per_label=4)
     photo_id = ng(project)
     rename(api, base, "OK", "GOOD").raise_for_status()
-    rename(api, base, "NG", "OK").raise_for_status()
+    legacy_rename(api, base, project, "NG", "OK")
     record_miss(project, photo_id, prediction="GOOD", truth="OK")
     record = record_of(project, photo_id)
     assert record.truth["renames"] == record.last["body"]["renames"] == 2
@@ -637,7 +661,7 @@ def test_a_new_copy_does_not_follow_a_rename_older_than_the_miss(team, legacy):
 def test_reusing_the_old_defect_name_does_not_take_the_record(missed):
     _, api, _, base, project, photo = missed
     rename(api, base, "NG", "X").raise_for_status()
-    api.post(base + "/labels", json={"name": "NG"}).raise_for_status()
+    legacy_add(project, "NG")
     state = store.read_state(project)
     assert missed_evidence.recorded_label(project, state, record_of(project, photo["id"])) == "X"
     assert missed_evidence.names_in_use(project, state) == {"X"}
@@ -648,7 +672,7 @@ def test_reusing_a_class_name_leaves_the_miss_request_and_agreed_marks_with_the_
     app, api = team
     _, base, project, pid = marked(app, api, task)
     rename(api, base, "scratch", "X").raise_for_status()
-    api.post(base + "/labels", json={"name": "scratch"}).raise_for_status()
+    legacy_add(project, "scratch")
     state = store.read_state(project)
     truth = missed_evidence.renamed(state, record_of(project, pid).truth)
     assert ([box["cls"] for box in truth["boxes"]] if task == "detection" else truth["maskClasses"]) == ["X"]
@@ -661,7 +685,7 @@ def test_reusing_a_class_name_leaves_the_miss_request_and_agreed_marks_with_the_
     with store.transaction(project) as state:
         missed_evidence.agree(state, "truth", pid, state["photos"][pid], request["id"], "admin", "member")
     rename(api, base, "X", "Y").raise_for_status()
-    api.post(base + "/labels", json={"name": "X"}).raise_for_status()
+    legacy_add(project, "X")
     state = store.read_state(project)
     agreed = record_of(project, pid).agreed
     assert agreed["truth"]["renames"] == agreed["body"]["renames"] == 1
@@ -753,6 +777,9 @@ def test_refresh_copies_before_writing_and_can_resume(missed, monkeypatch):
     preserve = model_manifests.preserve
 
     def copy(project, truth):
+        if not copies:
+            from backend.tests.test_good_label_change_waits_for_nobody_2026_12_24 import free
+            assert free(project) == (True, True)
         with closing(sqlite3.connect(catalogue, timeout=0)) as other:
             other.execute("BEGIN IMMEDIATE")
             copies.append(truth["sha256"])
@@ -790,3 +817,15 @@ def test_model_list_reads_the_learning_warning_from_the_copied_model(missed):
     items = client.get(base + "/models").raise_for_status().json()["items"]
     flags = {item["id"]: item["learningCheckFailed"] for item in items}
     assert flags[copied.name] and not flags[checked.name]
+
+
+def test_log_entries_after_a_miss_do_not_shift_when_a_legacy_alias_is_saved():
+    from backend.api.v2 import label_undo
+    state = dict(photos={}, labels=["OK", "X"], normal_label="OK", normal_aliases=["Fine"],
+                 labelRenames=[["X", "Y"], ["NG", "X"]])
+    store.set_normal_label(state, "X")
+    assert missed_evidence.renamed(state, dict(label="X", renames=2))["label"] == "X"
+    assert state["labelRenames"][:2] == [["X", "Y"], ["NG", "X"]]
+    state["labelRenames"].extend([["Y", None], [None, "Z"]])
+    assert label_undo._present(state, None, 2) is None
+    assert missed_evidence.present_name(state, "Y", ["Z"], renames=2) == "Y"

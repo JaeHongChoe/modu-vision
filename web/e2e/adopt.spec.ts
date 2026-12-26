@@ -104,7 +104,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
       page.getByRole('status').filter({ hasText: /합격으로 확정해 서버에 기록했습니다/ }),
     ).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(counts).toContainText('재검 대기 7장');
+    await expect(counts).toContainText('확인 대기 7장');
     const decided = page.locator('table.run-table tbody tr', {
       hasText: '합격으로 확정 · 시험 사용자',
     });
@@ -128,7 +128,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await review.getByLabel('처리 불가 사유').fill('파일이 손상되어 다시 받습니다.');
     await close.click();
     await page.keyboard.press('Escape');
-    await expect(counts).toContainText('재검 대기 6장');
+    await expect(counts).toContainText('확인 대기 6장');
   });
 
   test('다른 곳에서 검사 기준이 바뀌었으면 확정하지 않고 이유를 알린 뒤 최신 상태를 읽는다', async ({
@@ -143,7 +143,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
       page.getByText(/판정 기준이 다른 곳에서 바뀌어 확정을 기록하지 않았습니다/).first(),
     ).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(counts).toContainText('재검 대기 8장');
+    await expect(counts).toContainText('확인 대기 8장');
     // 최신 기준으로 다시 확정하면 기록된다
     await page
       .getByRole('button', { name: '확인 시작' })

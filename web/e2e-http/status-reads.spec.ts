@@ -1,5 +1,5 @@
 import { expect, test, type Route } from '@playwright/test';
-import { colourImage, partImage } from './images';
+import { colourImage, partImage, writeInspectionPhotos } from './images';
 import {
   api,
   call,
@@ -134,6 +134,7 @@ test('학습 기록을 확인할 수 없으면 복구 안내를 보이고 빠진
   page,
 }) => {
   test.setTimeout(300_000);
+  writeInspectionPhotos(process.env.MV_E2E_INSPECT_IN as string, 1, false);
   const id = await classification('부분 복구');
   const model = await trainFast(id);
   await api(`/projects/${id}/models/${model}/active`, { reason: '복구 확인' }, 'PUT');

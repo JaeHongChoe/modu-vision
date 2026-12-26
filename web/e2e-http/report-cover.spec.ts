@@ -200,6 +200,43 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
   await expect(runCover.locator('.facts')).toContainText('사진 6장');
   await expect(runCover.locator('svg.chart')).toHaveCount(2);
   await printable(runPopup, 'inspection');
+  // 실제 첫 쪽에 검사 기준 변경, 두 사람 확인, 이견과 현재 검사 영역이 모두 들어가는 경우의 인쇄 여백.
+  await runCover.evaluate((cover) => {
+    const facts = cover.querySelector('.facts dl')!;
+    for (const [label, value] of [
+      [
+        '검사 기준 변경',
+        '1회 · 모든 구간을 포함합니다. 사진 번호별로 검사 기준 변경 기록을 확인하십시오.',
+      ],
+      ['마지막 구간 검사 영역', '판 1 · 사진 전체'],
+      ['현재 판정의 두 사람 확인', '확인 대기 1장 · 동의 2장 · 다른 의견 1장 · 대조 불가 1장'],
+      ['의견이 달랐던 사진', '2장 · 이 가운데 담당자가 이견을 정리한 사진 1장'],
+      ['합격으로 정리한 이견', '1장 (사진 번호 3) · 한 사람 이상이 불합격으로 판정했습니다.'],
+      ['두 사람 확인 목록의 답', '동의 2건 · 다른 의견 1건 · 되돌림 1건'],
+      [
+        '현재 검사 영역',
+        '판 2 · 검사 뒤 영역이 바뀌었습니다. 검사 당시의 자동 합격은 이 보고서에서 재검으로 표시하고, 당시 판정은 따로 적습니다.',
+      ],
+    ] as const) {
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = label;
+      description.textContent = value;
+      facts.append(term, description);
+    }
+    const notes = cover.querySelector('.notes')!;
+    while (notes.children.length < 8) {
+      const note = document.createElement('li');
+      note.textContent =
+        '판정 당시의 두 사람 확인 설정을 알 수 없어 당시 합격이었는지 확인할 수 없는 재검 사진이 1장 있습니다.';
+      notes.append(note);
+    }
+    document.querySelector('main.detail')!.remove();
+  });
+  await expect(runCover.getByText('현재 검사 영역', { exact: true })).toBeVisible();
+  expect((await runCover.boundingBox())!.height).toBeLessThanOrEqual(1024);
+  const firstPage = await runPopup.pdf({ preferCSSPageSize: true });
+  expect(firstPage.toString('latin1').match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
   await runPopup.close();
 
   // 다른 담당자가 같은 검사에서 한 장을 더 확정하면 갱신 전 내려받기도 변경을 확인한다.

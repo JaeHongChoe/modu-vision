@@ -13,7 +13,7 @@ from backend.tests.test_api_v2 import imported, server, wait  # noqa: F401
 from backend.tests.test_api_v2_label_exchange import upload
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit  # noqa: F401
 from backend.tests.test_label_requests import (
-    act, as_user, ask, give_role, marked, missed, one, save, team,  # noqa: F401
+    act, as_user, ask, give_role, marked, missed, moved_on, one, save, team,  # noqa: F401
 )
 
 
@@ -90,7 +90,7 @@ def test_role_does_not_turn_a_pending_defect_good(missed, evaluate):
     freeze(project)
     request_change(client, base, photo)
     response = save_good_label(client, base, "NG")
-    if refused(response):
+    if refused(response, "good_label_waiting"):
         return
     report, state = evaluate(project)
     row = state["photos"][photo["id"]]
@@ -113,7 +113,7 @@ def test_recorded_miss_survives_class_changes(missed, change):
         save_good_label(client, base, None).raise_for_status()
         target = "OK"
         response = relabel(client, base, photo, target)
-    if refused(response):
+    if refused(response, "label_name_used" if change == "reuse" else "label_confirmation_required"):
         return
     if change == "sorting":
         reply = save_good_label(client, base, target)
@@ -141,7 +141,7 @@ def test_miss_stays_in_the_denominator(missed, evaluate, mode):
         reply = client.delete(base + "/photos/" + pid)
     else:
         reply = client.post(base + "/photos/" + mode.removeprefix("bulk-"), json=body)
-    refused(reply)
+    refused(reply, "label_request_open" if mode.endswith("clear") else "label_confirmation_required")
     report, state = evaluate(project)
     assert model_manifests.model_state(project, "model")["photos"][pid]["label"] == "NG"
     require(state["photos"].get(pid, {}).get("label") == "NG",
@@ -280,7 +280,7 @@ def test_rename_after_agreement_preserves_both_people(missed, evaluate):
     reviewer = colleague(app, client, request)
     item = "correction/" + request["id"]
     for action in ("claim", "agree"):
-        act(client, base, item, action).raise_for_status()
+        act(client, base, item, action, note="확대해 보니 반사광입니다.").raise_for_status()
     assert one(client, base, photo["id"])["label"] == "OK"
     as_user(client, request["requestedBy"])
     rename(client, base, "OK", "양품").raise_for_status()
@@ -292,10 +292,11 @@ def test_rename_after_agreement_preserves_both_people(missed, evaluate):
 
 
 def test_outdated_request_is_not_in_open_page(missed):
-    _, client, _, base, _, photo = missed
+    _, client, _, base, project, photo = missed
     request_change(client, base, photo)
     client.post(base + "/labels", json={"name": "흠집"}).raise_for_status()
-    relabel(client, base, photo, "흠집").raise_for_status()
+    assert relabel(client, base, photo, "흠집").json()["code"] == "label_request_open"
+    moved_on(project, photo["id"])
     pending = client.get(base + "/label-requests?state=open").json()
     closed = client.get(base + "/label-requests?state=decided").json()
     assert pending["totals"]["outdated"] == 1
@@ -318,7 +319,7 @@ def test_restored_and_confirmed_is_accounted_for(missed, evaluate):
     request = request_change(client, base, one(client, base, pid))
     reviewer = colleague(app, client, request)
     for action in ("claim", "agree"):
-        act(client, base, "correction/" + request["id"], action).raise_for_status()
+        act(client, base, "correction/" + request["id"], action, note="확대해 보니 반사광입니다.").raise_for_status()
     report, state = evaluate(project)
     assert state["photos"][pid]["label"] == "OK" and report["evaluated"] == 8
     changes = report["labelChanges"]
@@ -419,7 +420,7 @@ def test_upgrade_and_reopen_preserve_request_and_original(missed):
     colleague(app, client, request)
     item = "correction/" + request["id"]
     for action in ("claim", "agree"):
-        act(client, base, item, action).raise_for_status()
+        act(client, base, item, action, note="확대해 보니 반사광입니다.").raise_for_status()
     assert client.get(url).json()["originalRecord"] == original
     assert one(client, base, photo["id"])["label"] == "OK"
 
@@ -434,10 +435,11 @@ def test_model_switch_and_stale_claim_do_not_authorize_edits(missed):
     colleague(app, client, request)
     item = "correction/" + request["id"]
     act(client, base, item, "claim").raise_for_status()
-    relabel(client, base, photo, "찍힘").raise_for_status()
+    assert relabel(client, base, photo, "찍힘").json()["code"] == "label_request_open"
+    moved_on(project, photo["id"])
     outdated = act(client, base, item, "agree")
     assert (outdated.status_code, outdated.json()["code"]) in ((404, "not_found"), (409, "label_request_outdated"))
-    assert one(client, base, photo["id"])["label"] == "찍힘"
+    assert one(client, base, photo["id"])["label"] == "NG"
 
 
 def test_project_scoped_lists_do_not_mix_requests(missed):

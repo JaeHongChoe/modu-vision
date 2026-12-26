@@ -181,7 +181,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       expect(six.reviewCount).toBeGreaterThan(0);
       const missing = async () => {
         await expect(todo.getByRole('alert')).toContainText(
-          '남은 재검과 실시간 검사 상태를 확인할 수 없습니다.',
+          '확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다.',
         );
         await expect(inputs.getByRole('alert')).toContainText(
           '실시간 검사가 실행 중인지 확인할 수 없습니다.',
@@ -369,6 +369,10 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await expect(secretBox).toHaveCount(0);
   await expect(page.getByLabel('수신 주소')).toHaveValue(receiver);
   await shot(page, 'line-5-webhook');
+  // 시험 전송 뒤에 백업 기한 알림이 추가될 수 있다. 끄기 전에 같은 프로젝트의 전송 대기 건수를 다시 읽는다.
+  await page.reload();
+  await expect(page.getByRole('combobox')).toHaveValue(id);
+  await expect(page.getByLabel('수신 주소')).toHaveValue(receiver);
   await page.getByRole('button', { name: '통보 끄기' }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');

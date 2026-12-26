@@ -79,6 +79,8 @@ async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
   await expect(card.locator('[data-approval-values] summary')).toContainText('실행할 값');
+  // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
+  await panel.page().mouse.move(0, 0);
   await card.getByRole('button', { name: '승인하고 실행' }).click();
 }
 
@@ -91,6 +93,8 @@ async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하�
   const value = values.locator('dl > div').filter({ hasText: '학습 방식' }).locator('bdi');
   await expect(value).toBeVisible();
   await expect(value).toHaveText(speed);
+  // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
+  await panel.page().mouse.move(0, 0);
   await card.getByRole('button', { name: '승인하고 실행' }).click({ timeout: 30000 });
 }
 
@@ -557,13 +561,13 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
             progress.getByRole('progressbar', { name: '사진 처리 진행률' }),
           ).toHaveAttribute('aria-valuenow', '100');
           if (row.reviewCount > 0) {
-            await expect(dock).toContainText(`재검 대기 ${row.reviewCount}장`);
-            await expect(progress.locator('.tl-status.attention')).toHaveText('재검 대기');
+            await expect(dock).toContainText(`확인 대기 ${row.reviewCount}장`);
+            await expect(progress.locator('.tl-status.attention')).toHaveText('확인 대기');
             await expect(progress).toContainText(
               '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
             );
             await expect(dock.locator('.tl-card.final .tl-reply')).toContainText(
-              `재검 대기 ${row.reviewCount}장`,
+              `확인 대기 ${row.reviewCount}장`,
             );
           } else {
             await expect(progress).toContainText('재검으로 남은 사진이 없습니다.');

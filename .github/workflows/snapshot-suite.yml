@@ -455,9 +455,13 @@ jobs:
           if-no-files-found: ignore
 
   team-browser:
-    name: browser specs against a real backend
+    name: browser specs against a real backend ${{ matrix.part }}/3
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -506,14 +510,14 @@ jobs:
           MODU_GETITUNE_PRETRAINED: '0'
           MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
           MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser.xml
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser-${{ matrix.part }}.xml
         run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" bash scripts/team-e2e.sh  --reporter=line,junit
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" bash scripts/team-e2e.sh  --shard=${{ matrix.part }}/3 --pass-with-no-tests --reporter=line,junit
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-team-browser
-          path: web/junit-team-browser.xml
+          name: junit-team-browser-${{ matrix.part }}
+          path: web/junit-team-browser-${{ matrix.part }}.xml
           retention-days: 7
           if-no-files-found: ignore
 

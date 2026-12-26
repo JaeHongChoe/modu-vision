@@ -758,7 +758,8 @@ describe('화면 안의 사용 설명서', () => {
       expect(guide).toContain(term);
     for (const slug of ['quality', 'quick-start']) {
       const text = read(slug);
-      expect(text).toContain('시험 사진 40장 중 38장');
+      expect(text).toContain('시험 사진 40장에서 불량 7장 중 1장을 놓치고');
+      expect(text).toContain('정답 38장과 정확도 95%');
       expect(text).toContain('불량 7장 중 1장');
       expect(text).not.toContain('images/team-result.png');
     }
@@ -1247,7 +1248,7 @@ describe('화면 안의 사용 설명서', () => {
       '재검 31장 · 불합격 5장 (모두 36장)',
       'No. 9',
       '17 / 36',
-      '남은 재검 31장',
+      '확인 대기 31장',
       '불량 확신도는 63%',
       '첫 사람이 확정한 판정',
     ])
@@ -1617,7 +1618,7 @@ describe('화면 안의 사용 설명서', () => {
       '`검사 진행 확인`',
       '`검사 번호`',
       '`사진 처리 완료`',
-      '`재검 대기`',
+      '`확인 대기`',
       '`재검토 필요`',
       '`처리 확인`',
       '`수량 확인`',
@@ -1987,7 +1988,7 @@ describe('화면 안의 사용 설명서', () => {
   it('삭제한 검사도 기록에 남으며 열 수 있는 재검과 대조 범위가 다름을 안내한다', () => {
     const admin = read('administrator');
     for (const guide of [admin, read('inspector'), read('auto-pass')]) {
-      expect(guide).toContain('`삭제한 검사에 남은 재검`');
+      expect(guide).toContain('`삭제한 검사의 확인 대기`');
       expect(guide).toContain('백업');
     }
     for (const guide of [admin, read('inspector')]) {
@@ -2263,14 +2264,14 @@ describe('화면 안의 사용 설명서', () => {
     expect(row).not.toContain('불합격으로 마감');
     expect(path).toMatch(/재검에 올라온 사진.*처리 불가 사유.*불합격으로 마감/);
     for (const s of [stopped, row]) {
-      expect(s).toContain('재검 대기 0장');
+      expect(s).toContain('확인 대기 0장');
       expect(s).toContain('출하를 보류');
       expect(s).toContain('`처리하지 못한 사진`');
       expect(s).toContain('`판정하지 않은 파일`');
     }
   });
 
-  it('재검 대기, 저장 평가와 현장 확인 기준을 같은 설명서에서 서로 다르게 안내하지 않는다', () => {
+  it('확인 대기, 저장 평가와 현장 확인 기준을 같은 설명서에서 서로 다르게 안내하지 않는다', () => {
     const pilot = read('pilot');
     const guide = read('auto-pass');
     expect(pilot).not.toContain('확인 대기가 많으면 확정분 수율이 낮게');

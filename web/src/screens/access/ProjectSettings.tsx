@@ -1,6 +1,7 @@
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
 import { RegionCard } from '../data/RegionCard';
+import { SmallestDefectCard } from './SmallestDefectCard';
 import { fieldNeeded } from '../../domain/sequentialGate';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -50,6 +51,7 @@ import { Pill } from '../../components/Tag';
 import { useAccount, usePersonName } from '../TeamSession';
 import { target } from './TodayQueue';
 import { LabelQualityEntry } from './LabelQuality';
+import { LabelChecksWaiting } from './LabelChecksWaiting';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
@@ -204,6 +206,7 @@ export function ProjectSettings() {
         )}
       <LabelQualityEntry projectId={id} />
       <RegionCard projectId={id} />
+      <SmallestDefectCard projectId={id} painted={project.data?.task === 'segmentation'} />
       {enabled &&
         api &&
         (members.error ? (
@@ -1526,6 +1529,11 @@ function SecondCheck({
         <p className="small" data-testid="second-samples">
           {M.second.samples}
         </p>
+        <LabelChecksWaiting
+          id={id}
+          on={applied === undefined ? undefined : applied !== 0}
+          open={open}
+        />
         {!api.checkSettings ? (
           <FormError>{M.second.current}</FormError>
         ) : current.error ? (

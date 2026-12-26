@@ -185,7 +185,7 @@ def test_an_automatic_pass_permission_that_was_withdrawn_leaves_the_answer(plant
 
     def allowed(*args, **more):
         spec = frozen(*args, **more)
-        return dict(spec, policyState=dict(spec["policyState"], autoOkOverride=dict(modelId="model")))
+        return dict(spec, policyState=dict(spec["policyState"], autoOkOverride=dict(modelId="model", reason="miss_bound_exceeded")))
 
     monkeypatch.setattr(inspection, "freeze_policy", allowed)
     run = inspected(plant)

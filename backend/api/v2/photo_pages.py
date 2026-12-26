@@ -265,7 +265,7 @@ def write_metadata(db, project, state, *, first=False):
         # folder that is read again) ends the role as well.
         store.end_missing_role(project, state, store.all_labels(state),
                                lambda: any(job.get("kind") == "training" for job in state["jobs"].values()))
-    review_claims.reconcile_label_claims(db, state)
+    review_claims.reconcile_label_claims(db, state, project["task"])
     from .label_requests import settle
     settle(db, state)
     counts = _counts(state, project)

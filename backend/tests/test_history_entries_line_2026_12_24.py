@@ -25,7 +25,7 @@ from backend.tests.test_team_server import team  # noqa: F401
 
 LINE = "line-pass"
 ENTRY = ("revision", "event", "previous", "decision", "actor", "at", "act", "opinion", "secondCheck", "firstReviewer", "reason",
-         "partChecked", "photoUnreadable", "note", "visibleMs", "restored", "firstOpinionHidden")
+         "partChecked", "photoUnreadable", "note", "visibleMs", "seen", "restored", "firstOpinionHidden")
 ACT = ("kind", "target", "verdict", "via", "pending", "confirms", "held", "sampleUnreadable")
 KEYS = (*ENTRY, *(f"act.{name}" for name in ACT))
 FEW = "only some entries have it, so there is nothing to miss"
@@ -46,6 +46,7 @@ TAKEN = {
     "photoUnreadable": {ABSENT: FEW, "true": "a person knew that the photo could not be read"},
     "note": {ABSENT: FEW, **dict.fromkeys(("nothing", "a blank", *TEXTS), "a person's own words")},
     "visibleMs": {ABSENT: FEW, **dict.fromkeys(("0", "2^80"), "how long the photo was shown: no verdict rests on it")},
+    "seen": {ABSENT: FEW, "{}": "what a browser measured: no verdict rests on its keys"},
     "restored": {ABSENT: FEW},
     "firstOpinionHidden": {ABSENT: FEW, **dict.fromkeys(("true", "false"), "it is shown, and no verdict rests on it")},
     "act.target": {ABSENT: "an undo that names nothing takes nothing back", "null": "the same"},
@@ -60,7 +61,7 @@ TAKEN = {
 def act_on(person, url, index, verdict):
     """As the screen: the photo is shown when one was kept, and the statement about the part is sent only when it is asked for."""
     def put(**stated):
-        return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, **stated))
+        return person.put(url, json=dict(verdict=verdict, revision=index, visibleMs=700, seen=dict(scale=.5), **stated))
 
     if verdict == "OK":
         base, record = url.split("/line-decisions/")

@@ -19,7 +19,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import live_copies, second_check_raise, stored_values, unstarted
+from . import live_copies, second_check_raise, seen_values, stored_values, unstarted
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -109,6 +109,7 @@ class ReviewItem(ClaimView):
     run: str | None = None
     source: Literal["photo", "inspection"] | None = None
     firstReviewer: str | None = None
+    imported: bool = False   # a label that came with a file: ``firstReviewer`` brought it in
     decision: str | None = None
     # A blind second check: the first decision is not sent; the person sends their own verdict (``decide``).
     blind: bool = False
@@ -176,6 +177,7 @@ class RaisePreview(BaseModel):
     waiting: int      # people's passes that start waiting for a second person
     fallen: int       # the model's passes that lose their ground: catches of one person are no evidence while they wait
     ended: int        # turned on: the passes that become a re-check, ``waiting`` and ``fallen`` together
+    deleted: int      # of ``ended``: in a deleted inspection, where nobody can confirm them
     standing: int     # turned off: the records that are a pass again
     # Their files (a watch's copy, a per-verdict copy) that move out of the pass folder, or into it if off. None: an output
     # folder does not answer, and the number is not known.
@@ -196,8 +198,12 @@ class Action(BaseModel):
     verdict: str | None = Field(default=None, min_length=1, max_length=256)
     # How long the photo was on the second person's screen before the decision (ms); absent: unmeasured.
     visibleMs: int | None = Field(default=None, ge=0, le=86_400_000)
+    seen: seen_values.Hidden = None   # what was on their screen; stored with the answer, decides nothing
     # For an inspected photo read only to refuse it (``shown.refuse_part``). Never stored.
     partChecked: SkipJsonSchema[bool] = Field(default=False, exclude=True)
+    # A label request that makes a defect good, confirmed without the photo at full size: the scale of the press in
+    # percent (100: the photo at its own resolution had not arrived). Absent: at full size.
+    reducedScale: int | None = Field(default=None, ge=0, le=100)
 
 
 class Flag(BaseModel):
@@ -232,20 +238,20 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          WHEN json_extract(body,'$.modelVerdict')='OK' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
     CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
-         THEN coalesce(json_extract(body,'$.sourceDecisionChanged.reason'), json_extract(body,'$.initialReasons[0]'))
+         THEN coalesce(json_extract(body,'$.sourceDecisionChanged.reason'), {stored_values.reason_sql("initialReasons")})
          WHEN json_extract(body,'$.verdict')='합격' THEN '{verdicts.LEGACY_HELD}'
-         ELSE json_extract(body,'$.reasons[0]') END AS reason,
+         ELSE {stored_values.reason_sql()} END AS reason,
     json_object('prediction', json_extract(body,'$.prediction'), 'policy', json_object(
         'normalLabel', json_extract(body,'$.policy.normalLabel'),
         'noCutoffReason', json_extract(body,'$.policy.noCutoffReason'))) AS judged,
-    CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'NG'
+    CASE WHEN {stored_values.reason_sql()}='{verdicts.SETTLEMENT_OPEN}' THEN 'NG'
          WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
          THEN coalesce(json_extract(body,'$.overrideHistory[#-1].act.verdict'),
                        json_extract(body,'$.overrideHistory[#-1].previous')) END AS disputed,
-    CASE WHEN json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}' THEN 'OK'
+    CASE WHEN {stored_values.reason_sql()}='{verdicts.SETTLEMENT_OPEN}' THEN 'OK'
          WHEN json_extract(body,'$.overrideHistory[#-1].event')='disagreement'
          THEN json_extract(body,'$.overrideHistory[#-1].opinion') END AS opinion,
-    CASE WHEN json_extract(body,'$.source')='api' AND (json_extract(body,'$.reasons[0]')='{verdicts.SETTLEMENT_OPEN}'
+    CASE WHEN json_extract(body,'$.source')='api' AND ({stored_values.reason_sql()}='{verdicts.SETTLEMENT_OPEN}'
               OR json_extract(body,'$.overrideHistory[#-1].event')='disagreement') THEN body END AS said"""
 # The line records that wait for a person: a stored re-check, and a stored pass whose own history does not support the good
 # it rests on. Every page shows that one as a re-check (``decision_records.pass_held``). Not a re-check that a person has
@@ -278,14 +284,20 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
     They may have no run reference, so exclude them before opening any run.
     ``own_rejects``: passes that wait for the person asking (``carried.held_passes``).
     """
+    # Only re-read candidates already indexed by a write or the incremental fill.
+    # Keep the ordinary waiting queries below even while that fill is incomplete.
+    db.create_function("stored_bad", 1, stored_values.bad_record, deterministic=True)
+    damaged = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
+                        UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
+                       THEN stored_bad(body) ELSE 0 END"""
     if only_line:
         db.execute(f"""CREATE TEMP TABLE review_items AS
             SELECT id, at, json_extract(body,'$.source') AS source,
                    json_array_length(body,'$.overrideHistory') AS revision,
                    json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
-                   {_LINE_COLUMNS}
+                   {_LINE_COLUMNS}, {damaged} AS damaged
             FROM mes.decisions
-            WHERE {_LINE_WAITS}""")
+            WHERE {_LINE_WAITS} OR (source='api' AND basis IS NOT NULL AND damaged)""")
         _unreadable_photos(db)
         db.execute("DETACH DATABASE mes")
         return
@@ -303,7 +315,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
                         WHERE CASE WHEN type='object' THEN json_extract(value,'$.stands') END ORDER BY key DESC LIMIT 1) END,
                         json_extract(body,'$.overrideHistory[#-1]')) END AS latest,
                json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
-               {_LINE_COLUMNS},
+               {_LINE_COLUMNS}, {damaged} AS damaged,
                json_extract(body,{paths}) AS summary,
                -- A pass that is looked at with its whole record: one with an entry nobody can read
                -- (decision_records.unmatched), whether the two-person check is on or off; with the check off, one a second
@@ -317,7 +329,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
                                    WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
                     THEN body END AS whole
         FROM mes.decisions
-        WHERE ({_LINE_WAITS})
+        WHERE ({_LINE_WAITS}) OR (damaged AND (source!='api' OR basis IS NOT NULL))
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
                OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?))))""",
@@ -340,7 +352,7 @@ def _text(name):
     return name if isinstance(name, str) else None
 
 
-def training_label_checks(state, request):
+def training_label_checks(state, request, task=None):
     """Current project totals, including labels the person starting training cannot review themselves."""
     percent = review_claims.percent(state)
     actor = getattr(request.state, "team_actor", None)
@@ -350,7 +362,7 @@ def training_label_checks(state, request):
     decided = state.get("reviewResults", {})
     agreements = state.get("labelAgreements", {})
     for pid, photo in state["photos"].items():
-        if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo):
+        if photo.get("inputIssue") or not photo.get("reviewedBy") or review_claims.needs_label(photo, task):
             continue
         key = review_claims.second_key("photo", pid, photo.get("revision", 0), percent)
         if key is None:
@@ -429,9 +441,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                  only_line=only_line, own_rejects=own_rejects)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
-                 opinion, body, judged) in db.execute(
+                 opinion, body, judged, damaged) in db.execute(
                     """SELECT id, name, revision, at, part, first, basis, automatic, reason, sender, sender_name,
-                              disputed, opinion, said, judged
+                              disputed, opinion, said, judged, damaged
                        FROM review_items WHERE source='api' ORDER BY basis!='photo', at, id"""):
                 if first is not None and first == actor:
                     # Their own pass waits for a different person: it is not theirs to confirm again.
@@ -450,6 +462,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                   **({"photoUnreadable": True} if basis == UNREADABLE else {}),
                                   **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
+                if damaged:
+                    fields.update(reason=reason or stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
                 yield row("line", did, **fields)
             if only_line:
                 return
@@ -468,7 +482,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         for did in members:
                             pid = int(did.rsplit("-", 1)[1])
                             saved = old.execute("SELECT result FROM photos WHERE id=?", (pid,)).fetchone()
-                            score = inspection.defect_score(json.loads(saved[0]), spec) if saved and saved[0] else None
+                            score = inspection.defect_score(stored_values.photo(json.loads(saved[0])), spec) if saved and saved[0] else None
                             db.execute("INSERT INTO legacy_ranks VALUES(?,?,?,?)", (did, run_id, pid, score))
                 except sqlite3.DatabaseError as exc:
                     if unstarted.passing(exc):
@@ -476,16 +490,16 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     leave_out(run_id, exc)
             records = db.execute("""SELECT d.id, summary, latest,
                        CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
-                       d.whole
+                       d.whole, d.damaged
                 FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id WHERE d.source!='api'
                 ORDER BY rank_score DESC NULLS FIRST, coalesce(l.run,d.run), coalesce(l.pid,d.pid), d.id""")
-            for did, summary, latest, score, whole in records:
+            for did, summary, latest, score, whole, damaged in records:
                 d = dict(zip(_QUEUE_FIELDS, json.loads(summary)))
                 d["overrideHistory"] = [json.loads(latest)] if latest else []
                 run, pid = _run_photo(did)
                 if run in unavailable:
                     continue
-                if not (d["verdict"] == "재검" or d["overrideHistory"] or whole) or (spec := spec_of(run)) is False:
+                if not (damaged or d["verdict"] == "재검" or d["overrideHistory"] or whole) or (spec := spec_of(run)) is False:
                     continue
                 if not store.file_there(inspection.home(project) / run / pid):
                     continue
@@ -494,14 +508,17 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
                 fields = dict(run=run, runDisplayName=run_names[run], photoId=pid, photoName=_text(d.get("name")),
                               defectScore=score)
+                # A row that SQLite reads and nobody else does is no whole record: the next comparison sets it aside.
+                record = decision_records.record_recovery.readable(whole)
+                if damaged and not (record and decision_records.unmatched(record, state)):   # as ``pass_stops`` names it
+                    yield row("inspection", did, **fields, reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
+                    continue
                 if d.get("trial") or spec.get("trial"):
                     fields["trial"] = True
                 if spec.get("mode") == "sorting" and not d.get("sorting"):
                     decision_records.sorting_result(d)
                 if did in own_rejects:
                     mine[run, pid] = did, fields
-                # A row that SQLite reads and nobody else does is no whole record: the next comparison sets it aside.
-                record = decision_records.record_recovery.readable(whole)
                 if record is None:
                     whole = None
                     record = dict(d, runId=run, rowId=int(pid), **{decision_records.history_entries.LAST_ONLY: True})
@@ -561,11 +578,12 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             if p.get("inputIssue"):
                 continue
             fields = dict(photoId=pid, photoName=p.get("file"))
-            if review_claims.needs_label(p):
+            if review_claims.needs_label(p, project["task"]):
                 rejection = label_quality.active_rejection(state, pid, p)
                 yield row("photo", pid, **fields, **({"rejection": rejection} if rejection else {}))
             else:
-                yield from second("photo",pid,p.get("reviewedBy"),p.get("label") or "confirmed",p.get("revision",0), **fields)
+                yield from second("photo",pid,p.get("reviewedBy"),p.get("label") or "confirmed",p.get("revision",0), **fields,
+                                  **({"imported": True} if label_quality.imported_label(p) else {}))
             for item in label_requests.queue_items(corrections.get(pid, ()), p, actor):
                 yield dict(item, **fields)
             for item_id, question in review_claims.expert_requests(state, pid).items():
@@ -1033,7 +1051,7 @@ def second_in_review(request, project_id, jid, pid, body):
             return False
         with inspection.connection(root) as db:
             decision_records.attach(db, store.v2_dir(project))
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             if body.policyRevision != inspection.policy_revision(jid, spec, db):
                 raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
             if body.revision != inspection.decision_revision(db, dict(id=pid)):
@@ -1041,8 +1059,8 @@ def second_in_review(request, project_id, jid, pid, body):
             if check := decision_records.check_before_save.get():
                 # An agreement writes no record of the photo: what a caller binds its decision to is asked here.
                 check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))
-        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs),
-             take=True)
+        _act(project_id, request, Action(item=row["id"], action="decide", verdict=body.decision, visibleMs=body.visibleMs,
+                                          seen=body.seen), take=True)
         request.state.inspection_check_state = store.metadata(project)[0]
     return True
 
@@ -1093,7 +1111,7 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
             return False
         with inspection.connection(root) as db:
             decision_records.attach(db, store.v2_dir(project))
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             if expected_policy != inspection.policy_revision(jid, spec, db):
                 raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
             if revision != inspection.decision_revision(db, dict(id=pid)):
@@ -1190,7 +1208,8 @@ def _act(project_id, request, body, *, take=False):
             elif body.action=="claim":
                 claims[body.item] = claim or {"owner": user, "at": at.isoformat()}
             elif owner == user and row["kind"] == "correction" and body.action in ("agree", "disagree"):
-                label_requests.decide(request, project, state, body.item, body.action, body.note, user)
+                label_requests.decide(request, project, state, body.item, body.action, body.note, user,
+                                      getattr(body, "reducedScale", None))
                 del claims[body.item]
             elif owner==user and ((row["kind"]=="second" and body.action in ("agree","disagree"))
                                     or (row["kind"]=="expert" and body.action=="resolve")):
@@ -1201,13 +1220,13 @@ def _act(project_id, request, body, *, take=False):
                     # sample statistics depend on the assignment (change_decision reads it from the row).
                     inspection.change_decision(request, project_id, row["run"], int(row["photoId"]), None,
                                                int(body.item.rsplit("/", 1)[1]), None, override=True, disagreement=True,
-                                               opinion=body.verdict, visible_ms=body.visibleMs)
+                                               opinion=body.verdict, visible_ms=body.visibleMs, seen=body.seen)
                 if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"
                         and row.get("decision") == "OK" and not row.get("sorting")):
                     # The pass stands from the commit below on. Its notice is queued first and rendered under
                     # the project lock (decision_records._published), so a stop in between loses nothing.
                     decision_records.announce(store.v2_dir(project), f"{row['run']}-{row['photoId']}")
-                state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim"}),"who":user,"at":now()}
+                state.setdefault("reviewResults",{})[body.item]={**row,**body.model_dump(exclude={"expectedClaim","reducedScale"}),"who":user,"at":now()}
                 if row["kind"] == "second" and row.get("source") == "inspection":
                     state["reviewResults"][body.item]["firstOpinionHidden"] = unaware
                 if (row["kind"] == "second" and row.get("source") == "inspection" and body.action == "agree"

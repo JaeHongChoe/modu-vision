@@ -314,7 +314,7 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
   await expect(page.getByText(/11장 검사/)).toBeVisible();
   await expect(page.getByRole('heading', { name: '검사량과 현재 판정' })).toBeVisible();
   await expect(page.locator('.drift-facts')).toContainText('하루 평균 약 1.6장');
-  await expect(page.locator('.drift-facts li').filter({ hasText: '재검 대기' })).toContainText(
+  await expect(page.locator('.drift-facts li').filter({ hasText: '확인 대기' })).toContainText(
     '0장 · 0%',
   );
   const initialReviews = rows.items.filter((r) => r.verdict === 'REVIEW').length;

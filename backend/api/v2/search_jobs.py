@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from fastapi import Request
 
-from . import photo_pages, store
+from . import label_names, photo_pages, store
 from .errors import ApiV2Error
 
 TERMINAL = {"done", "failed", "stopped"}
@@ -106,16 +106,22 @@ def hold(project, entry, view):
 def _candidate_view(row, project=None):
     """A failed candidate carries the same short cause as a failed training; its raw error stays for administrators."""
     # Older detector searches stored zero false rejects even with no good validation photos.
-    if (project and project.get("task") == "detection" and row.get("jobId")
-            and (row.get("validation") or {}).get("falseRejects") == 0):
+    if project and project.get("task") == "detection" and row.get("jobId") and row.get("validation"):
+        from . import missed_evidence, stored_results
         from .training_options import detector_history
+        model = row["jobId"]
         try:
-            training = store.job_entry(project, row["jobId"])
-        except ApiV2Error:
-            training = {}
-        validation = detector_history(training, None, row["validation"])
-        if validation is not None:
-            row = dict(row, validation=validation)
+            entry = store.job_entry(project, model)
+        except ApiV2Error as exc:
+            if exc.code != "not_found":
+                raise
+            # A search can outlive its candidate. There is no record to check the old zero against.
+            validation = None
+        else:
+            validation = missed_evidence.or_unknown(
+                project, model, lambda: detector_history(
+                    stored_results.row(project, model, entry), Path(project["models_dir"]) / model, row["validation"], project))
+        row = dict(row, validation=validation)
     if not row.get("error"):
         return row
     from .training_history import explain
@@ -238,12 +244,15 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
             if automatic and single:
                 entry["singleReason"] = single
             with photo_pages.connection(project) as db:
-                meta, _ = photo_pages.metadata(db)
+                meta, counts = photo_pages.metadata(db)
             entry["policy"] = {
                 k: meta.get(k)
                 for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
             }
-            entry["policy"]["normal_aliases"] = meta.get("normal_aliases", [])
+            roles = store.without_photos(meta, counts)
+            entry["policy"]["normal_aliases"] = label_names.good_aliases(roles)
+            if others := label_names.of_others(roles):
+                entry["policy"]["namesOfOthers"] = sorted(others)
             save(project, jid, entry)
             thread = threading.Thread(
                 target=copy_context().run,

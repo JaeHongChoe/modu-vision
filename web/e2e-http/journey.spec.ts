@@ -209,10 +209,16 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     total: number;
     usedForSelection: boolean;
     mistakes: unknown[];
+    evaluationFacts: { defects: number; missed: number } | null;
   }>(`/projects/${projectId}/models/${project.latestModelId}/results`);
   expect(ev.total).toBeGreaterThan(0);
   const h1 = page.getByRole('heading', { level: 1 });
-  await expect(h1).toContainText(`검증 사진 ${ev.total}장 중 ${ev.correct}장 정답`);
+  // 제목은 놓친 불량이 먼저다. 양품과 불량을 가르는 기준이 없을 때만 정답 수를 쓴다.
+  const headline = ev.evaluationFacts?.defects
+    ? `검증 불량 ${ev.evaluationFacts.defects}장 중 ${ev.evaluationFacts.missed}장 놓침`
+    : `검증 사진 ${ev.total}장 중 ${ev.correct}장 정답`;
+  await expect(h1).toContainText(headline);
+  await expect(page.locator('.score')).not.toContainText('%');
   await expect(page.locator('.score')).toContainText(`${ev.correct} / ${ev.total}`);
   if (ev.usedForSelection)
     await expect(page.locator('.advice')).toContainText('시험 성적이 아닙니다');
@@ -238,7 +244,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     await expect(page.locator('.usebar')).toContainText(
       '숫자는 학습할 때 고정한 사진과 이름표로 낸 값입니다.',
     );
-    await expect(h1).toContainText(`검증 사진 ${ev.total}장 중 ${ev.correct}장 정답`);
+    await expect(h1).toContainText(headline);
     const after = await api<{ correct: number; total: number }>(
       `/projects/${projectId}/models/${project.latestModelId}/results`,
     );
@@ -273,7 +279,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
 
   // 새로고침과 시작 화면의 "최근 프로젝트"로 되돌아와도 결과 화면이 열린다
   await page.reload();
-  await expect(h1).toContainText(`검증 사진 ${ev.total}장 중 ${ev.correct}장 정답`);
+  await expect(h1).toContainText(headline);
   await page.goto('/');
   const recent = page.locator('.recent-open', { hasText: 'e2e 나사 분류' });
   await expect(recent).toContainText('모델 완성');
@@ -1254,7 +1260,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
     ev.pretrainedWeights,
   );
   expect(ev.totalPhotos).toBeGreaterThan(0);
-  const counts = ev.perClass['긁힘']!;
+  const counts = ev.perClass!['긁힘']!;
   const objects = counts.found + counts.missed;
   expect(ev.validationRecall?.object).toEqual({
     hit: counts.found,

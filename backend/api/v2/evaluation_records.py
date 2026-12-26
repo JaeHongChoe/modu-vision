@@ -11,7 +11,8 @@ import logging
 from datetime import datetime, timezone
 
 from . import (
-    decision_records, field_evidence, inspection_region, opinions, pass_stops, record_recovery, store, verdicts,
+    decision_records, field_evidence, history_entries, inspection_region, opinions, pass_stops, record_recovery, store,
+    stored_values, verdicts,
 )
 
 REVIEW, PASS = ("재검", "REVIEW"), ("합격", "OK")
@@ -54,17 +55,23 @@ ODD = (*decision_records.ODD, ArithmeticError, OSError, RecursionError)
 _told = set()   # the records named in the log already
 
 _READ = f"""select at, id, case when {record_recovery.UNREADABLE} then null
-        else coalesce(json_extract(body,'$.modelId') in (:model,'{NAMELESS}'),0) end,
+        when {stored_values.NO_MODEL} then null
+        else json_extract(body,'$.modelId') in (:model,'{NAMELESS}') end,
     case when {record_recovery.UNREADABLE} then body
-         when json_extract(body,'$.modelId') in (:model,'{NAMELESS}') then json_remove(body,{LARGE})
-         else json_extract(body,{",".join(f"'$.{name}'" for name in LINKS)}) end
-    from mes.decisions where (at,id)>(:at,:id) order by at, id limit {PAGE}"""
+         when {stored_values.NO_MODEL} or json_extract(body,'$.modelId') in (:model,'{NAMELESS}') then json_remove(body,{LARGE},'$.policy')
+         else json_extract(body,{",".join(f"'$.{name}'" for name in LINKS)}) end,
+    case when json_valid(body) then case when json_extract(body,'$.modelId') in (:model,'{NAMELESS}')
+         then json_quote(json_extract(body,'$.policy')) end end
+    from mes.decisions where (at,id)>(:at,:id) order by at, id limit :size"""
 
 
 def _pages(db, model):
+    # NULL never compares greater than the cursor. Use the same time index for
+    # this separate question, without coalescing the key on every ordinary page.
+    yield from db.execute("select at,id,null,body,null from mes.decisions where at is null order by id")
     at = did = ""
     while True:
-        rows = db.execute(_READ, dict(model=model, at=at, id=did)).fetchall()
+        rows = db.execute(_READ, dict(model=model, at=at, id=did, size=PAGE)).fetchall()
         yield from rows
         if len(rows) < PAGE:
             return
@@ -82,12 +89,15 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
     from . import carried
     possible, regions = carried.objection_candidates(db, state), regions_of(db)
     stops, modes, directory, rows = pass_stops.Stops(project, state, db), {}, store.v2_dir(project), []
-    for at, did, own, raw in _pages(db, model):
+    policy = stored_values.repeated_policies()
+    for at, did, own, raw, policy_text in _pages(db, model):
         record = None
         try:
             if own is None:
                 # SQLite calls a text with NaN no JSON; Python wrote it and reads it.
                 record = record_recovery.readable(raw)
+                if at is None or not record or not stored_values.named(record):
+                    raise ValueError("Unknown ledger time or model")
                 own = record["modelId"] in (model, NAMELESS)
             if not own:
                 record = record if record is not None else dict(zip(LINKS, json.loads(raw), strict=True))
@@ -96,7 +106,9 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
                 if links is not None:
                     links.append(item)
                 continue
-            record = record or json.loads(raw)
+            if record is None:
+                record = json.loads(raw)
+                record["policy"] = policy(policy_text)
             item = _read_one(did, record, state, stops, modes, directory)
             # Another hold can precede this one. Ask the door directly, even for a review
             # outside the period. Only a candidate under today's criterion becomes a risk.
@@ -150,6 +162,9 @@ def _usable(item):
 
 
 def _read_one(did, record, state, stops, modes, directory):
+    record = stored_values.record(record)
+    if stored_values.marks(record):
+        raise ValueError("The record cannot support this evaluation")
     assignment = _assignment(record)
     item = {name: record.get(name) for name in KEPT}
     item["decisionId"] = did
@@ -163,10 +178,10 @@ def _read_one(did, record, state, stops, modes, directory):
         item["moment"], datetime.fromtimestamp(received, timezone.utc))
     item["history"] = [e for e in record.get("overrideHistory") or [] if isinstance(e, dict)]
     said = opinions.reading(record, state)
-    shown = dict(record)
+    shown = stored_values.Read(record)
     if record.get("verdict") in PASS:
         decision_records.restore_sorting(shown, directory, modes)
-    stop = stops.reason(shown) if decision_records.pass_held(shown, state) is None else None
+    stop = stops.reason(shown, counting=True) if decision_records.pass_held(shown, state) is None else None
     decision_records.show_verdict(shown, state)
     item.update(now=pass_stops.current(shown.get("verdict"), stop), held=stop)
     word = shown.get("humanVerdict") or (shown.get("carriedDecision") or {}).get("decision")
@@ -178,8 +193,13 @@ def _read_one(did, record, state, stops, modes, directory):
     # A line has its own history format, read by opinions and pass_held via verdicts.line.
     item["barred"] = (verdicts.capture_unproven(record) if record["source"] == "api"
                       else not decision_records.legible(record))
+    unsupported = record.get("humanVerdict") == "OK" and not history_entries.supports_good(record)
+    if unsupported:
+        item["barred"] = True
+        if item["state"] == "OK":
+            item["state"] = "pending"
     if assignment:
-        evidence = field_evidence.word(dict(record, needsSecondCheck=decision_records.needs_second_check(record, state)))
+        evidence = field_evidence.word(dict(record, unsupportedGood=unsupported, needsSecondCheck=decision_records.needs_second_check(record, state)))
         item["barred"] |= (not evidence["counts"] or evidence["barred"] or evidence["excluded"]
                            or item["state"] == "OK" and not evidence["good"])
     if damaged(item) and item["state"] in OPEN:
@@ -261,7 +281,7 @@ def damaged(item):
 def judged(item):
     """Whether the model gave this photo a usable result (a time-out or an unreadable photo has none)."""
     from .anomaly import CAPTURE_FAULT
-    if CAPTURE_FAULT in [*(item.get("reasons") or []), *(item.get("initialReasons") or [])]:
+    if any(CAPTURE_FAULT in stored_values.reason_codes(item.get(key)) for key in ("reasons", "initialReasons")):
         return False  # the score describes a failed capture, not the part
     if item.get("modelVerdict") in ("OK", "NG") or item.get("modelWouldPass") is True:
         return True

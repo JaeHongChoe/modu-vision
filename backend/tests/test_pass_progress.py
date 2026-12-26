@@ -161,12 +161,16 @@ def test_pace_refuses_without_a_basis(args, status):
     assert out["status"] == status and "days" not in out
 
 
-def record(db, cfg, ident, *, days, verdict="NG", group=None, passed=False, excluded=False, **extra):
+def record(db, cfg, ident, *, days, verdict="NG", group=None, passed=False, excluded=False, received=None, **extra):
     at = (NOW - timedelta(days=days)).isoformat()
     a = dict(evidence.assign(db, cfg, ident, group, "run", None, excluded, passed, photo_score=.9),
              assignedAt=(NOW - timedelta(days=days)).timestamp())
-    ledger.save(db, dict(decisionId=ident, time=at, modelId="m", reasons=[], photoHash=ident, runId="run", rowId=ident,
-                         humanVerdict=verdict, overrideHistory=[dict(at=at, decision=verdict)] if verdict else [],
+    if received is not None:
+        a.update(receivedAt=received, assignedAt=received)
+    number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
+    said = dict(pid=number, revision=1, event="decision", decision=verdict, previous=None, actor="inspector", at=at)
+    ledger.save(db, dict(decisionId=ident, time=at, modelId="m", reasons=[], photoHash=ident, runId="run", rowId=number,
+                         humanVerdict=verdict, overrideHistory=[said] if verdict else [],
                          fieldAssignment=a, **extra))
 
 
@@ -252,7 +256,9 @@ def test_an_unreadable_sample_is_not_a_confirmed_part(tmp_path):
         record(db, cfg, "broken", days=5, group="broken")
         record(db, cfg, "whole", days=1, group="whole")
         db.execute("update mes.decisions set body=json_set(body,'$.fieldAssignment.config','damaged') where id='broken'")
-        assert progress.confirmed_parts(db, cfg["key"], 0) == (1, (NOW - timedelta(days=1)).timestamp())
+        expected = (1, (NOW - timedelta(days=1)).timestamp())
+        assert progress.confirmed_parts(db, cfg["key"], 0) == expected
+        assert progress._confirmed_from_records(db, cfg["key"], 0) == expected
 
 
 def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
@@ -278,8 +284,8 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
                 # Exercise the kept query itself, so a silent fallback cannot pass this test.
                 kept = field_tally.confirmed_parts(db, key, start)
                 assert kept == expected
-                assert progress.confirmed_parts(db, key, start) == expected
-            assert progress.confirmed_parts(db, key, since) == (parts, 1)
+                assert progress.confirmed_parts(db, key, start, received=0) == expected
+            assert progress.confirmed_parts(db, key, since, received=0) == (parts, 1)
 
         check(defect(1, before), 0)
         check(defect(2, bundle="unit-1"), 0)   # an earlier photo sets the time of the part
@@ -287,7 +293,10 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         check(defect(4, linkedBundles=["unit-3"]), 1)
         miss = defect(5, linkedBundles=["unit-4"], wouldPass=True, stream="unsampled")
         check(miss, 0)
-        check(decided(miss, None, recent), 0)  # an unsampled view remains, even after the miss was undone
+        # Withdrawing the miss alone cannot make an unsampled view count for a catch.
+        withdrawn = decided(miss, None, recent)
+        check(withdrawn, 0)
+        check(dict(withdrawn, fieldAssignment=dict(withdrawn["fieldAssignment"], stream="rejected")), 1)
         check(defect(5, linkedBundles=["unit-4"]), 1)
         for blocked in (dict(excluded=True), dict(filesUnproven=True), dict(stream="unsampled")):
             other = defect(5, linkedBundles=["unit-4"], **blocked)
@@ -305,14 +314,40 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         check(defect(9, excluded=True), 2)
         link = defect(10, linkedBundles=["unit-3", "unit-7"])
         check(link, 1)
-        # A damaged link still joins the views for the gate, barring the whole unit.
+        # Even with an unreadable assignment the gate keeps these links and bars the unit.
         check(dict(link, fieldAssignment=dict(link["fieldAssignment"], config={})), 0)
+        assert evidence._recount(db, key, None)["caught"] == 1  # only the old unit
         check(link, 1)
         change = defect(11, "not a date")
         check(change, 1)
         check(decided(change, "NG", NOW.astimezone(timezone(timedelta(hours=9))).isoformat()), 2)
         check(decided(change, "OK", recent), 1)
         field_tally.drop(db, key)
-        assert progress.confirmed_parts(db, key, since) == (1, 1)
+        assert progress.confirmed_parts(db, key, since, received=0) == (1, 1)
         db.execute("drop table mes.field_tally_rows")
-        assert progress.confirmed_parts(db, key, since) == (1, 1)
+        assert progress.confirmed_parts(db, key, since, received=0) == (1, 1)
+
+
+def test_kept_pace_uses_only_the_gate_sample_after_reentry(tmp_path):
+    from backend.api.v2 import field_tally
+    from backend.tests.test_field_tally_2026_12_24 import decided, waiting
+
+    cfg = dict(config(), reentryAt=3)
+    key = cfg["key"]
+    with ledger.connection(tmp_path) as db:
+        for n, expected in enumerate([0, 0, 1, 1, 1, 1, 1], 1):
+            item = waiting(cfg, n)
+            assignment = item["fieldAssignment"]
+            assignment.update(assignedAt=n, receivedAt=n)
+            if n == 4:
+                assignment["linkedBundles"] = ["unit-1"]
+            if n == 5:
+                assignment["excluded"] = True
+                assignment["linkedBundles"] = ["unit-4"]
+            if n != 6:
+                item = decided(item, "NG", NOW.isoformat())
+            ledger.save(db, item)
+            rows = list(evidence.assignments(db, key))
+            assert evidence.summarize_reentry(rows, 3)["caught"] == expected
+            assert field_tally.confirmed_parts(db, key, 3, 3) == (expected, 1)
+            assert progress._confirmed_from_records(db, key, 3, 3) == (expected, 1)

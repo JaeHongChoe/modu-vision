@@ -305,7 +305,7 @@ def saved_result(app, api, monkeypatch, mode):
     with store.edit_job(project, JOB) as job:
         job.update(manifestDigest=digest, frozenSource=str(frozen), photos={"OK/quadrants.png": PID},
                    evaluation=dict(split="test", heldOut=mode == "automatic",
-                                   predictionRows=[dict(photoId=PID, prediction=saved)]))
+                                   predictionRows=[dict(photoId=PID, truth="OK", prediction=saved)]))
         if mode == "automatic":
             job.update(validationOnly=True, searchId="search")
     # Automatic candidates train without the test row. Evaluation opens it from the frozen manifest.

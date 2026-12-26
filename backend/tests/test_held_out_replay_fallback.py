@@ -8,6 +8,7 @@ held-out rows could not be matched. Automatic pass rules do not change.
 import pytest
 
 from backend.api.v2 import classification_assessment, store
+from backend.tests.stored_answers import classified, wrong_rows
 from backend.tests.test_api_v2 import create, server  # noqa: F401
 from backend.tests.test_v2_evaluation_charts import MODEL, PIDS, seed_classifier, seeded  # noqa: F401
 
@@ -22,7 +23,7 @@ CLEAN_MATRIX = [[3, 0], [0, 1]]
 
 def _evaluation(rows, cells):
     return dict(split="test", total=len(rows), correct=sum(t == p for t, p, _ in rows), usedForSelection=False,
-                confusion=dict(labels=CLASSES, cells=[list(r) for r in cells]),
+                confusion=dict(labels=CLASSES, cells=[list(r) for r in cells]), mistakes=wrong_rows(CLASSES, cells),
                 predictionRows=[dict(photoId=PIDS[10 + i], name=f"test-{i}.png", truth=t, prediction=p, confidence=c)
                                 for i, (t, p, c) in enumerate(rows)])
 
@@ -45,8 +46,7 @@ def _break(entry, reason):
         rows[1]["prediction"] = "NG"
         return len(rows)
     if reason == "fixed_results_mismatch":
-        entry["frozenResults"] = dict(modelId=MODEL, split="test", total=len(rows), correct=0, mistakes=[],
-                                      confusion=dict(labels=CLASSES, cells=[[0, 3], [0, 1]]))
+        entry["frozenResults"] = dict(classified(CLASSES, [[0, 3], [0, 1]]), modelId=MODEL)
         return len(rows)
     assert reason == "used_for_selection"
     evaluation["usedForSelection"] = True

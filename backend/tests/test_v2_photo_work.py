@@ -242,8 +242,10 @@ def test_exclusion_refusals_change_nothing(server, project):
     assert api.get(base(project) + "/photo-organize/people").json()["code"] == "team_required"
 
 
-def test_detection_states_and_restore_with_a_removed_class(server):
-    _, api = server
+@pytest.mark.parametrize("logged", [True, False], ids=["logged", "before the log"])
+def test_detection_states_and_restore_with_a_removed_class(server, logged):
+    from backend.api.v2 import store
+    app, api = server
     pid = create(api, "위치", "detection")
     path = base(pid)
     files = []
@@ -269,7 +271,10 @@ def test_detection_states_and_restore_with_a_removed_class(server):
     marked = items["d0.png"]["id"]
     api.post(path + "/photos/exclude", json={"ids": [marked]}).raise_for_status()
     api.delete(path + "/labels/scratch").raise_for_status()
-    back = api.post(path + "/photos/restore", json={"ids": [marked]}).json()
+    if not logged:
+        with store.transaction(scoped(app, pid)) as state:
+            state.pop("labelRenames", None)
+    back = api.post(path + "/photos/restore", json={"ids": [marked]}).raise_for_status().json()
     assert back["labelsAdded"] == ["scratch"]
     again = {p["id"]: p for p in photos(api, pid)["items"]}[marked]
     assert again["reviewed"] is True and again["boxes"][0]["cls"] == "scratch" and again["name"] == "d0.png"

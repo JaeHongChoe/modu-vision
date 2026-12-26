@@ -267,12 +267,17 @@ def stop_reason(request):
     return lambda guard: "line_pass_not_released"
 
 
+def as_pass(first, **changed):
+    """The answered re-check as a pass of the model, in the form in which the line stores one."""
+    return dict(first, verdict="합격", reasons=["OK"], policy=dict(automaticPassSuspended=False), **changed)
+
+
 def test_blind_csv_hides_pass_only_resend_reason(line, monkeypatch, stop_reason):
     """Part B (C4): the file of this screen adds no way to read a verdict that another screen hides."""
     line.send(request_key="repeat")
     # Isolate the replay guard from model calibration. The current ledger answer is a pass.
     monkeypatch.setattr(line_inference, "current_answer",
-                        lambda project, first, **kw: dict(first, verdict="합격", passRuleRevision=-1))
+                        lambda project, first, **kw: as_pass(first, passRuleRevision=1))   # the project is at 0
     refusal = line.send(request_key="repeat")
     reason = stop_reason("pass_rule_changed")
     if not stopped_resend(line, refusal, reason):
@@ -324,7 +329,7 @@ def test_replay_does_not_claim_to_know_which_429(line, monkeypatch):
 def test_redesignated_pass_replay_stays_a_resend(line, monkeypatch, stop_reason):
     line.send(request_key="repeat")
     monkeypatch.setattr(line_inference, "current_answer",
-                        lambda project, first, **kw: dict(first, verdict="합격", modelId="old"))
+                        lambda project, first, **kw: as_pass(first, modelId="old"))
     refused = line.send(request_key="repeat")
     if not stopped_resend(line, refused, stop_reason("model_not_designated")):
         pytest.fail("did not reach the designation guard")

@@ -67,7 +67,7 @@ test('비운영 검사 표시는 그 검사를 여는 다음 할 일 옆에 있�
   const mark = '비운영 검사 · 현장 판정 아님';
   const row = await resumeRow(page, name);
   await expect(row.locator('.next')).toContainText(mark);
-  await expect(row.locator('.next')).toContainText('다음: 남은 재검 확인');
+  await expect(row.locator('.next')).toContainText('다음: 확인 대기 사진 확인');
   await expect(row.locator('.nm')).toHaveText(name);
   await look(page, 'start-trial-mark');
 

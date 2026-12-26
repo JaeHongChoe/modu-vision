@@ -21,6 +21,7 @@ export type Scenario =
   | 'journey'
   | 'question'
   | 'approval'
+  | 'approvals'
   | 'rejected'
   | 'training'
   | 'budget'
@@ -45,6 +46,7 @@ const SCENARIOS: readonly string[] = [
   'journey',
   'question',
   'approval',
+  'approvals',
   'rejected',
   'training',
   'budget',
@@ -480,6 +482,27 @@ export function createFakeAssistant(
           if (opts.fast && epoch >= 6) break;
         }
         await new Promise<void>(() => undefined);
+      }
+      // 판정이 없는 서로 다른 작업의 승인을 잇달아 묻는다
+      if (scenario === 'approvals') {
+        const steps = [
+          ['exclude_photos', '사진 제외', '학습에서 제외할 사진 3장'],
+          ['create_snapshot', '스냅샷 만들기', '현재 사진과 이름표로 스냅샷 1개를 만듭니다.'],
+        ] as const;
+        for (const [tool, name, line] of steps) {
+          const ok = await approve({
+            type: 'approval',
+            tool,
+            text: `${name} 작업을 승인하시겠습니까?`,
+            target: { project_id: run.project ?? 'a1b2c3d4', writeChange: { lines: [line] } },
+          });
+          if (!ok) return fail(403);
+          emit(call(tool, 300, `${name} 작업을 요청했습니다.`));
+          await pause(300);
+          emit(done(tool, 400, {}));
+        }
+        emit({ type: 'final', text: '두 작업을 마쳤습니다.', usage: 500 }, 'done');
+        return;
       }
       if (scenario === 'approval' || scenario === 'rejected') {
         emit(call('get_project', 100, '프로젝트 확인 작업을 요청했습니다.'));

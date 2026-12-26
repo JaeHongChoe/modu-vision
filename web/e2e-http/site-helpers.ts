@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
-import { train } from '../src/messages';
+import { sbStart } from '../src/messages.sbStart';
 import { partImage, png } from './images';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
@@ -297,7 +297,7 @@ export async function pickStrength(page: Page, name: '빠르게' | '보통' | '�
     return false;
   }
   // 다른 후보만 처음부터 시작하게 되는 서버에서도 모델은 하나다 (R283). 여기서는 문장 하나가 까닭을 말한다.
-  if (await page.getByText(train.onlyDefault.strength).isVisible()) {
+  if (await page.getByText(sbStart.defaultStrength('보통')).isVisible()) {
     await expect(page.getByText('학습 방식')).toHaveCount(0);
     return false;
   }
@@ -430,4 +430,13 @@ export function barImage(i: number) {
     rotated: r,
     envelope: { x: cx - half, y: cy - halfY, w: half * 2, h: halfY * 2 },
   };
+}
+
+/** 전체 기간의 결정 기록에 프로젝트, 검색 여부, 저장 시각과 파일 형식이 모두 있어야 한다. */
+export function expectLedgerName(filename: string, project: string, ext: string, search = false) {
+  const prefix = project + (search ? '_결정 기록 검색' : '_결정 기록');
+  expect(filename.slice(0, prefix.length)).toBe(prefix);
+  const title = filename.slice(prefix.length);
+  expect(title).toMatch(/^ 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.(csv|jsonl)$/);
+  expect(title.endsWith(`.${ext}`)).toBe(true);
 }

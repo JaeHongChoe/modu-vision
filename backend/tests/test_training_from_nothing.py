@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import automatic_training, routes, scratch_recipe, store, training_options
+from backend.api.v2 import automatic_training, missed_evidence, routes, scratch_recipe, store, training_options
 from backend.api.v2.training_options import Advanced
 
 PROJECT = dict(task="classification", source_dataset_dir="/unused", project_dir="/unused")
@@ -12,6 +12,9 @@ PROJECT = dict(task="classification", source_dataset_dir="/unused", project_dir=
 @pytest.fixture
 def server_of(monkeypatch):
     """A server of the product with neither pretrained file, on a GPU or on a processor."""
+    # The project of these cases has no folder: nobody recorded a miss of a model in it.
+    monkeypatch.setattr(missed_evidence, "load", lambda *args, **kwargs: missed_evidence.Evidence())
+
     def make(device, *, file=False):
         monkeypatch.setattr(routes, "_training_profile", lambda request: "product")
         monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: device)

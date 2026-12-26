@@ -163,6 +163,11 @@ def photo_folder(photo):
     return photo.get("storageFolder") or photo["label"]
 
 
+def without_photos(settings: dict, counts: dict) -> dict:
+    """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
+    return dict(settings, photos={}, labels=[*dict.fromkeys([*settings.get("labels", []), *(counts.get("labels") or {})])])
+
+
 def all_labels(state: dict) -> List[str]:
     """Labels with photos plus labels created empty (state["labels"]); an empty label has no folder, so the engine
     never sees a class without photos."""
@@ -181,11 +186,28 @@ def register_search(db):
 
 
 def label_key(name: str) -> str:
-    """Compare canonical equivalents. Keep the original text in file names, classes and model records.
-
-    A name RECEIVES the good role only by the narrow comparison (``casefold``, see ``normal_label``); a name ENDS it by the
-    wide one (``looks_like``: equal by ``casefold`` or by ``label_key``)."""
+    """The one answer to "the same name": names with equal keys are one name, whatever their Unicode form or case. Every
+    comparison of label names uses it, but for ``role_key``. File names, classes and model records keep the original
+    text."""
     return search_text(name).casefold()
+
+
+def role_key(name: str) -> str:
+    """Which spellings have the good role: the recorded ones, without regard to case. Narrower than ``label_key``: two
+    labels of an old project can differ in their Unicode form only, and an update must never give the good role to the
+    one that the operator did not approve. A label that comes back in another form keeps the old one among its earlier
+    names, so its models are read as before."""
+    return name.casefold()
+
+
+def same_label(one: str, other: str) -> bool:
+    return label_key(one) == label_key(other)
+
+
+def named(names, name: str) -> Optional[str]:
+    """The one of ``names`` that is ``name``. Two labels of an old project can look the same: the one with exactly this
+    spelling goes first."""
+    return name if name in names else next((other for other in names if same_label(other, name)), None)
 
 
 def looks_like(one: str, other: str) -> bool:
@@ -208,12 +230,13 @@ def find_label(state: dict, label: str) -> Optional[str]:
     if label in names:
         return label
     key = label_key(label)
-    matches = [name for name in names if label_key(name) == key]
+    matches = [name for name in names if same_label(name, label)]
     return distinct_labels(matches).get(key)
 
 
 def canonical_label(state: dict, label: str) -> str:
-    return find_label(state, label) or label
+    from .label_names import folded
+    return folded(state, label)
 
 
 def normal_label(state: dict) -> Optional[str]:
@@ -221,9 +244,7 @@ def normal_label(state: dict) -> Optional[str]:
     recorded = state.get("normal_label")
     if not recorded:
         return None
-    # Saved models use the approval's original case-insensitive comparison. Folder normalization must
-    # never give an old model class a normal role that the operator did not approve.
-    return next((name for name in all_labels(state) if name.casefold() == recorded.casefold()), recorded)
+    return next((name for name in all_labels(state) if role_key(name) == role_key(recorded)), recorded)
 
 
 def explicit_roles(state: dict) -> bool:
@@ -235,7 +256,8 @@ def normal_names(state: dict) -> Optional[List[str]]:
     """None means sorting was chosen. Only legacy projects with no role policy return an empty list."""
     current = normal_label(state)
     if current:
-        return [current, *state.get("normal_aliases", [])]
+        from .label_names import good_aliases
+        return [current, *good_aliases(state)]
     return None if explicit_roles(state) else []
 
 
@@ -307,15 +329,29 @@ def end_missing_role(project: dict, state: dict, labels, trained, *, origin=None
     return True
 
 
+def label_taken(state: dict, name: str) -> None:
+    """Another label has this name, or had it: it is no earlier name of the good label any more, in no capitals."""
+    from .label_names import end
+    aliases = state.get("normal_aliases") or []
+    ended = [alias for alias in aliases if role_key(alias) == role_key(name)]
+    if ended:
+        end(state, ended)
+        state["normal_aliases"] = [alias for alias in aliases if alias not in ended]
+        invalidate_normal_role(state, "server")
+
+
 def set_normal_label(state: dict, label: Optional[str], *, actor="server") -> None:
     if label == state.get("normal_label") and explicit_roles(state):
         return  # Re-saving the current choice must preserve its earlier names.
     if state.get("activeModelId") or label != state.get("normal_label") or state.get("normal_aliases"):
         invalidate_normal_role(state, actor)
+    from . import label_names
+    label_names.keep_aliases(state)
     if label:
         state.pop("normalLabelRequired", None)
     state["normal_label"] = label
-    state["normal_aliases"] = []
+    state["normal_aliases"] = label_names.earlier_names(state, label)
+    state["normal_aliases"] = label_names.good_aliases(state)
 
 
 DEFAULT_MISS_RATE_TARGET = .05
@@ -345,18 +381,9 @@ def review_threshold(state: dict) -> float:
     return DEFAULT_REVIEW_THRESHOLD if value is None else float(value)
 
 
-def label_taken(state: dict, name: str) -> None:
-    """A label (re)named to an old name of the normal label is a different label now: drop that alias."""
-    aliases = state.get("normal_aliases", [])
-    state["normal_aliases"] = [a for a in aliases if not looks_like(a, name)]
-    if aliases != state["normal_aliases"]:
-        invalidate_normal_role(state, "server")
-
-
-def label_by_photo(state: dict, label: Optional[str]) -> None:
-    """A label that a photo brings (ask before the photo has it): one that is not listed yet is a new label."""
-    if label and label not in all_labels(state):
-        label_taken(state, label)
+def renamed_aliases(state: dict, old: str, new: str) -> list[str]:
+    """The earlier names of the renamed good label, both for the preview and for the commit."""
+    return list(dict.fromkeys(a for a in [old, *state.get("normal_aliases", [])] if role_key(a) != role_key(new)))
 
 
 def rename_label(project: dict, state: dict, old: str, new: str) -> None:
@@ -368,11 +395,9 @@ def rename_label(project: dict, state: dict, old: str, new: str) -> None:
         ask_for_good_label(state, f"양품 이름표(‘{state['normal_label']}’)와 같게 보이는 이름표의 이름이 바뀌어 양품 지정을 해제하고 "
                                   "자동 합격과 라인 검사를 중지했습니다.")
     state["labels"] = [new if name == old else name for name in state.get("labels", [])]
-    label_taken(state, new)
     if was_normal:
         criterion_event(state, "normal_label", "server")
-        aliases = [a for a in [old, *state.get("normal_aliases", [])] if a.casefold() != new.casefold()]
-        state["normal_label"], state["normal_aliases"] = new, list(dict.fromkeys(aliases))
+        state["normal_label"], state["normal_aliases"] = new, renamed_aliases(state, old, new)
     apply(project, state, selected, new, keep_old_labels=False)
 
 
@@ -430,7 +455,6 @@ def move_photo(project: dict, state: dict, photo_id: str, label: Optional[str]) 
     photo = state["photos"][photo_id]
     if photo["label"] == label:
         return photo
-    label_by_photo(state, label)
     source = photo_path(project, photo)
     target_folder = photos_dir(project) / class_folder(label) if label else unlabeled_dir(project)
     old_label = photo["label"]
@@ -515,16 +539,59 @@ def add_job(state: dict, job_id: str, kind: str, **extra) -> None:
     state["jobs"][job_id] = {"kind": kind, "created_at": time.time(), **extra}
 
 
+class JobRow(dict):
+    """The row of a job. ``mark`` says which state of the catalogue it was read from, and ``damaged`` which of its results
+    are, once they were checked (``stored_results``). A copy made with ``dict`` knows neither."""
+    mark = damaged = None
+
+
+def catalogue_mark(project: dict):
+    """What the catalogue is now. SQLite counts every commit in the header of the file."""
+    try:
+        with (v2_dir(project) / "catalog.sqlite").open("rb") as stream:
+            info, counter = os.fstat(stream.fileno()), stream.read(28)[24:]
+        return info.st_ino, info.st_size, info.st_mtime_ns, counter
+    except OSError:
+        return None
+
+
+_readings: ContextVar[dict | None] = ContextVar("job_readings", default=None)
+
+
+@contextmanager
+def one_reading() -> Iterator[None]:
+    """Within it ``job_entry`` reads and parses the row of a job once, until something is committed to the catalogue. With
+    many kept comparisons one reading takes long. Whoever is given the row does not write into its parts."""
+    token = _readings.set({})
+    try:
+        yield
+    finally:
+        _readings.reset(token)
+
+
 def job_entry(project: dict, job_id: str) -> dict:
     """The job if it was started for this project through v2; any other id is 404."""
     if not isinstance(job_id, str) or len(job_id) > 128:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
+    from .approval_revision import previewing
     from .photo_pages import connection
+    mark = None if previewing.get() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
+    kept, key = _readings.get(), (str(project["project_dir"]), job_id)
+    if kept is not None and mark and key in kept and kept[key].mark == mark:
+        entry = JobRow(kept[key])
+        entry.mark = mark
+        return entry
     with connection(project) as db:
         row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
     entry = json.loads(row[0]) if row else None
     if entry is None:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
+    entry = JobRow(entry)
+    entry.mark = mark
+    if kept is not None and mark:
+        kept[key] = entry
+        entry = JobRow(entry)
+        entry.mark = mark
     return entry
 
 
@@ -548,7 +615,7 @@ def safe_relative_path(raw: object) -> PurePosixPath:
 def edit_job(project, jid):
     from . import photo_pages
     with project_lock(project), photo_pages.connection(project) as db:
-        entry = job_entry(project,jid)
+        entry = dict(job_entry(project,jid))
         yield entry
         db.execute("DELETE FROM jobs WHERE id=?", (jid,))
         photo_pages.insert_jobs(db,{jid:entry},project)

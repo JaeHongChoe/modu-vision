@@ -41,6 +41,7 @@ import {
   type AnomalyGroup,
   type ThresholdRange,
 } from '../../domain/anomaly';
+import { heldReason } from '../../domain/heldReason';
 import { TASKS } from '../../domain/tasks';
 import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
@@ -60,7 +61,16 @@ import { sfResult } from '../../messages.sfResult';
 const PHOTO_PAGE = 24;
 
 /** 4. 확인하고 쓰기 — 양품 사진으로 이상 영역 찾기. 분류 결과 화면과 같은 배치: 요약 → 사진 → 기준·판정. */
-export function AnomalyReview({ project, facts }: { project: Project; facts: AnomalyResults }) {
+export function AnomalyReview({
+  project,
+  facts,
+  partial = false,
+}: {
+  project: Project;
+  facts: AnomalyResults;
+  /** 저장된 평가의 일부를 읽지 못했다. 수치는 읽은 사진만 센 것이다. */
+  partial?: boolean;
+}) {
   usePageTitle(app.steps.result, project.name);
   const { fmt, digits } = useAnomalyScore(facts);
   // 근거는 지금 목표로 다시 판단한 프로젝트의 값을 쓴다 (같은 모델일 때). 결과의 값은 학습 때 목표의 것이다.
@@ -83,7 +93,12 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
       : facts.evaluationFacts?.defects;
   return (
     <section className="screen anomaly-review">
-      <AnomalySummary project={project} facts={facts} threshold={fmt(facts.threshold)} />
+      <AnomalySummary
+        project={project}
+        facts={facts}
+        threshold={fmt(facts.threshold)}
+        partial={partial}
+      />
       <DecisionStrip
         project={project}
         verdict={decisionVerdict({
@@ -193,18 +208,20 @@ function AnomalySummary({
   facts,
   threshold,
   embedded = false,
+  partial = false,
 }: {
   project: Project;
   facts: AnomalyResults;
   threshold: string;
   embedded?: boolean;
+  partial?: boolean;
 }) {
   const t = scoredAnomalyCounts(facts.independent, facts.photos);
   const caught = t.defects - t.missedDefects;
   const passedGood = t.good - t.flaggedGood;
   const headline =
     t.defects > 0
-      ? M.headline(t.defects, caught)
+      ? (partial ? M.headlinePartial : M.headline)(t.defects, caught)
       : t.good > 0
         ? M.headlineUnverified(t.good)
         : M.headlineNoTest;
@@ -236,10 +253,10 @@ function AnomalySummary({
         {facts.failThreshold !== undefined && <p className="small muted">{M.assessmentLead}</p>}
         <ul className="facts">
           {t.defects > 0 ? (
-            <li className={t.missedDefects > 0 ? 'bad' : 'ok'}>
+            <li className={t.missedDefects > 0 ? 'bad' : partial ? undefined : 'ok'}>
               {t.missedDefects > 0
-                ? M.factMissed(t.defects, t.missedDefects)
-                : M.factMissedNone(t.defects)}
+                ? M.factMissed(t.defects, t.missedDefects, partial)
+                : M.factMissedNone(t.defects, partial)}
             </li>
           ) : (
             <li className="bad">
@@ -247,8 +264,10 @@ function AnomalySummary({
             </li>
           )}
           {t.good > 0 && (
-            <li className={t.flaggedGood > 0 ? 'bad' : 'ok'}>
-              {t.flaggedGood > 0 ? M.factFlagged(t.good, t.flaggedGood) : M.factFlaggedNone(t.good)}
+            <li className={t.flaggedGood > 0 ? 'bad' : partial ? undefined : 'ok'}>
+              {t.flaggedGood > 0
+                ? M.factFlagged(t.good, t.flaggedGood, partial)
+                : M.factFlaggedNone(t.good, partial)}
             </li>
           )}
           {t.processingFailures > 0 && <li>{M.factFailures(t.processingFailures)}</li>}
@@ -1028,9 +1047,8 @@ function AnomalyJudge({ project, fmt }: { project: Project; fmt: (n: number) => 
               prediction.score !== null &&
               prediction.threshold !== null &&
               prediction.score < (prediction.passThreshold ?? prediction.threshold) &&
-              prediction.reason &&
-              prediction.reason !== 'model_evidence_unavailable' && (
-                <p className="small muted">{M.reasons[prediction.reason]}</p>
+              heldReason(prediction.reason) && (
+                <p className="small muted">{heldReason(prediction.reason)}</p>
               )}
             {prediction.autoOkOverride && (
               <p className="small muted">

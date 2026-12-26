@@ -17,7 +17,7 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from backend.disk_space import capacity
 from backend.engine.job_state import ACTIVE
-from . import image_cache, inspection, routes, store, training_options, unstarted
+from . import image_cache, inspection, missed_evidence, routes, store, stored_values, training_options, unstarted
 from .errors import ApiV2Error, not_found
 from .paging import Limit, Offset, project_page
 
@@ -467,7 +467,8 @@ def deletion_summary(request, project, model_id):
     except ApiV2Error as exc:
         entry = store.job_entry(project,model_id)
         return {"modelId":model_id,"resultUnavailable":exc.code,
-                "metrics":training_options.recorded_metrics(project,model_path(project,model_id),entry),
+                "metrics":missed_evidence.or_unknown(project, model_id, lambda: training_options.recorded_metrics(
+                    project, model_path(project,model_id), entry), {"val": None, "test": None}),
                 "splitCounts":entry.get("splitCounts")}
 
 
@@ -565,7 +566,7 @@ def archive_inspection(project_id: str, jid: str, request: Request):
             archives = state.setdefault("archivedInspections", {})
             if jid not in archives:
                 with inspection.connection(root) as db:
-                    model_id = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])["modelId"]
+                    model_id = stored_values.run_spec(db)["modelId"]
                 row = event(request,"archive_inspection",inspectionId=jid, modelId=model_id)
                 archives[jid] = row
                 append_audit(state, row)

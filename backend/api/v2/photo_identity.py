@@ -83,9 +83,20 @@ class Helper:
                 child.communicate()
 
 
-def _serve(source, target):
+def _lower_priority():
+    """The photos of the line come first. Windows has no ``nice``: there the process lowers its own priority class."""
     if hasattr(os, "nice"):
         os.nice(10)
+    elif os.name == "nt":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel.SetPriorityClass(kernel.GetCurrentProcess(), subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+
+
+def _serve(source, target):
+    _lower_priority()
     while len(size := source.read(8)) == 8:
         target.write(json.dumps(identities(source.read(int.from_bytes(size, "big")))).encode() + b"\n")
         target.flush()

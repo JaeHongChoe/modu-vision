@@ -54,6 +54,8 @@ export interface HomeState {
     name: string;
     reason: NonNullable<HomeProject['copyFolderHold']>;
   }[];
+  /** 서버가 이번에 세지 못한 프로젝트. 남은 일과 자동 합격 상태를 모른다 (없음이 아니다) */
+  uncounted: Pick<HomeProject, 'projectId' | 'name'>[];
   passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
   passReasons: Map<string, string>;
   /** 결과를 지금 저장할 수 없어 기다리는 검사가 있는 프로젝트 */
@@ -115,7 +117,7 @@ function useProjectChanges(current: HomeOverview | undefined, updatedAt: number)
     const byId = new Map(projects.map((p) => [p.id, p]));
     const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
     const changed =
-      current.items.length !== projects.length ||
+      current.items.length + (current.uncounted?.length ?? 0) !== projects.length ||
       current.items.some((item) => {
         const row = byId.get(item.projectId);
         if (!row || row.name !== item.name) return true;
@@ -251,6 +253,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       held,
       rejectStops,
       copyHolds,
+      uncounted: current?.uncounted ?? [],
       passAuthority,
       passReasons,
       waiting,
@@ -288,6 +291,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     held,
     rejectStops,
     copyHolds,
+    uncounted: [],
     passAuthority,
     passReasons,
     waiting,

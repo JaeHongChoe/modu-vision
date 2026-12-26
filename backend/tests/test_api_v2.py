@@ -784,8 +784,10 @@ def test_wrong_photo_keeps_its_photo_after_it_is_moved(server):
 
     _, _, later_sheets = files(api, api.post(report_url))
     # All historical answers are identical. Apart from the document identity the live catalogue
-    # indicator must change in exactly one cell, from unchanged to changed.
+    # indicator must change in exactly one cell, from unchanged to changed. The first sheet is the first page: it says
+    # that its figures are of the training time (test_papers_first_page_2026_12_24.py).
     import re
+    original_sheets, later_sheets = (sheets.split("</worksheet>", 1)[1] for sheets in (original_sheets, later_sheets))
     identity = r"\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?|\d{4}-\d{2}-\d{2} \d{2}:\d{2}|RPT-[0-9A-F]{10}"
     indicator = r'(>데이터 변경</t></is></c><c [^>]+><is><t [^>]+>)없음(</t>)'
     expected, replacements = re.subn(indicator, r"\g<1>있음\g<2>", original_sheets)
@@ -844,13 +846,19 @@ def test_recorded_normal_label_drives_pass_fail_and_review(server):
     assert renamed.json()["normalLabel"] == "합격"
     body = judge()
     assert body["prediction"] in {"좋음", "나쁨"} and body["verdict"] == ("REVIEW" if body["prediction"] == "좋음" else "NG")
-    # Another label taking the old name is not normal
-    assert api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"}).status_code == 200
-    assert "좋음" not in state_of(app, project)["normal_aliases"]
+    # The model still answers with the old name of the good label. A defect label that took it would make every
+    # defect passed under that name look correct, so the rename is refused.
+    refused = api.patch(f"/api/v2/projects/{project}/labels/나쁨", json={"name": "좋음"})
+    assert refused.status_code == 409 and refused.json()["code"] == "label_name_used"
+    # A new label may not take it either
+    refused = api.post(f"/api/v2/projects/{project}/labels", json={"name": "좋음"})
+    assert refused.status_code == 409 and refused.json()["code"] == "label_name_used"
+    assert state_of(app, project)["normal_aliases"] == ["좋음"]
+    api.post(f"/api/v2/projects/{project}/labels", json={"name": "우수"}).raise_for_status()
     assert api.get(f"/api/v2/projects/{project}").json()["normalLabel"] == "합격"
     # Changing the role later must name an existing label; null clears it
     assert save_good_label(api, f"/api/v2/projects/{project}", "없는것").status_code == 404
-    assert save_good_label(api, f"/api/v2/projects/{project}", "좋음").json()["normalLabel"] == "좋음"
+    assert save_good_label(api, f"/api/v2/projects/{project}", "우수").json()["normalLabel"] == "우수"
     assert save_good_label(api, f"/api/v2/projects/{project}", None).json()["normalLabel"] is None
     assert judge()["verdict"] is None  # 합격/좋음 are not built-in normal names
     # Deleting the (empty) normal label removes the role

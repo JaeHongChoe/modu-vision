@@ -271,10 +271,10 @@ describe('검사 목록의 판정 출처', () => {
     expect(decisionStatus({ ...decision, needsReview: true }, null)).toBe('재검토 필요');
     expect(decisionStatus({ ...decision, closureReason: '오류' }, null)).not.toContain('두 사람');
   });
-  it('자동 판정·확정 대기·재검토·사람의 확정을 구분한다', () => {
+  it('자동 판정·확인 대기·재검토·사람의 확정을 구분한다', () => {
     expect(decisionStatus(row(1), null)).toBe('자동 합격');
     expect(decisionStatus(row(2, { verdict: 'NG' }), null)).toBe('자동 불합격');
-    expect(decisionStatus(row(3, { verdict: 'REVIEW' }), null)).toBe('확정 대기');
+    expect(decisionStatus(row(3, { verdict: 'REVIEW' }), null)).toBe('확인 대기');
     expect(decisionStatus(row(4, { verdict: null }), null)).toBe('판정 대기');
     expect(decisionStatus(row(5, { verdict: null, prediction: '큰 나사' }), null)).toBe(
       '자동 분류',
@@ -423,11 +423,11 @@ describe('검토 순서와 번호', () => {
   it('번호는 정렬해도 바뀌지 않는다', () => {
     expect(sortForReview(rows).find((r) => r.name === '5.png')?.id).toBe(5);
   });
-  it('재검 대기는 확정하지 않은 재검만이다', () => {
+  it('확인 대기는 확정하지 않은 재검만이다', () => {
     expect(isPending(rows[1] as InspectionRow)).toBe(false);
     expect(isPending(rows[3] as InspectionRow)).toBe(true);
   });
-  it('다음 재검 대기 사진으로 넘어가며 처음으로 돌아간다', () => {
+  it('다음 확인 대기 사진으로 넘어가며 처음으로 돌아간다', () => {
     const sorted = sortForReview(rows);
     expect(nextPending(sorted, 0)).toBe(1);
     expect(nextPending(sorted, 1)).toBe(0);

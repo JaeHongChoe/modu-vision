@@ -18,7 +18,7 @@ from . import (
     line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import server_certificate, watch
+from . import server_certificate, stored_values, watch
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -476,7 +476,7 @@ def _watch_source(project, root, active, default, now):
     # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
     # asked about it.
     with inspection.connection(root) as db:
-        if not json.loads(db.execute("select spec from run").fetchone()[0]).get("watch"):
+        if not stored_values.run_spec(db).get("watch"):
             return None
     try:
         state = inspection.registered_job(project, root.name)["state"]
@@ -485,7 +485,7 @@ def _watch_source(project, root, active, default, now):
     if state not in ("accepted", "running", "interrupted", "failed"):
         return None
     with inspection.connection(root) as db:  # read after the ledger state, as before
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         options = spec.get("watch")
         error = inspection.watch_error(db)
         paused = db.execute("select paused from watch_state").fetchone()[0]

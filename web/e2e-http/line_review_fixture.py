@@ -19,6 +19,11 @@ from backend.tests.test_api_v2 import png
 from .evaluation_charts_fixture import project_of
 
 
+def policy():
+    """What a scored answer was judged by. The line never stored an empty one."""
+    return dict(automaticPassSuspended=False)
+
+
 def record(project, item, data=None):
     """Keep an answer that was given before: no line waits for it."""
     line_inference.record_line(project, item, data=data, wait_limit=None, deadline=None, answering=False,
@@ -39,7 +44,7 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0)
         record(project, dict(
             decisionId=decision, source="api", project=project_id, time=f"2026-02-01T00:00:0{i}+00:00",
             modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-review-{i}.png",
-            photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[],
+            photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy=policy(), regions=[],
             reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data)
         ids.append(decision)
     for i in range(without_photo):
@@ -48,7 +53,7 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0)
         record(project, dict(
             decisionId=decision, source="api", project=project_id, time=at, modelId="line-model",
             modelVersion=None, policyVersion=None, name=f"line-part-{i}.png", partId=f"PART-{i}",
-            photoHash=hashlib.sha256(png(20 + i, 7)).hexdigest(), overrideHistory=[], policy={}, regions=[],
+            photoHash=hashlib.sha256(png(20 + i, 7)).hexdigest(), overrideHistory=[], policy=policy(), regions=[],
             reasons=["source_decision_changed"], verdict="재검",
             sourceDecisionChanged=dict(reason="source_decision_changed", at=at, carriedDecision=dict(
                 sourceRun="earlier-inspection", decision="OK", reviewer="earlier-reviewer", reviewedAt=at))))
@@ -61,7 +66,7 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0)
             decisionId=decision, source="api", project=project_id, time=f"2026-02-01T00:02:0{i}+00:00",
             modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-damaged-{i}.png",
             partId=f"DAMAGED-{i}", lineKey=dict(id=f"{i:032x}", name=f"검사 라인 {i + 1}"),
-            photoHash=digest, overrideHistory=[], policy={}, regions=[],
+            photoHash=digest, overrideHistory=[], policy=policy(), regions=[],
             reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data)
         damage(project, digest, b"damaged")
         ids.append(decision)
@@ -75,7 +80,7 @@ def seed(project_dir, project_id, count, without_photo=0, damaged=0, unproven=0)
         record(project, dict(
             decisionId=decision, source="api", project=project_id, time=at, **changed,
             modelId="line-model", modelVersion=None, policyVersion=None, name=f"line-unproven-{i}.png",
-            photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[], capture="unproven",
+            photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy=policy(), regions=[], capture="unproven",
             reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=data if kept else None)
         ids.append(decision)
     return ids

@@ -221,7 +221,8 @@ def photo(db, cfg, name, day, truth="NG", *, scope="r", group=None, visual="0" *
                                        scope, visual, excluded, would_pass, received_at=at.timestamp(), rejected=rejected)
     number, = db.execute("select count(*)+1 from mes.decisions").fetchone()
     item = dict(decisionId=name, time=at.isoformat(), modelId="m", reasons=[], photoHash=photo_hash or name,
-                humanVerdict=truth, overrideHistory=[], fieldAssignment=assignment, runId=scope, rowId=number, source=source)
+                humanVerdict=truth, overrideHistory=[], fieldAssignment=assignment, runId=scope, rowId=number, source=source,
+                verdict={"OK": "합격", "NG": "불합격"}.get(truth, "불합격" if rejected else "재검"))
     ledger.save(db, say(item, truth, at.isoformat()) if truth else item)   # a good counts only by a whole entry
 
 

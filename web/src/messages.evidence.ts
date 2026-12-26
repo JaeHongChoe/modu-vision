@@ -68,6 +68,8 @@ export const evidence = {
         '확인 기한을 넘긴 무작위 표본이 있어 자동 합격을 보류합니다. 대기 중인 표본을 확인하십시오.',
       unverifiable_inputs:
         '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.',
+      model_evidence_unavailable:
+        '이 모델의 저장된 평가를 읽을 수 없어 자동 합격을 보류합니다. 모델이 양품으로 본 사진도 사람이 확인합니다.',
       drift_hold:
         '최근 사진이 운영 모델의 평가 사진과 달라져 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 해제하십시오.',
       other: '근거가 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
@@ -101,7 +103,7 @@ export const evidence = {
   storedFirst: (s: NonNullable<RoutingForecast['stored']>) => {
     const split = s.split === 'val' ? '검증' : s.split === 'test' ? '시험' : '평가';
     const count = s.defects
-      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${ko(s.missed)}장`
+      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
       : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
     const errors =
       s.defects && s.misclassifiedDefects != null
@@ -156,6 +158,8 @@ export const evidence = {
       '확인 기한을 넘긴 무작위 표본이 남아 있습니다. 대기 중인 표본을 확인하면 보류 조건을 다시 평가합니다.',
     unverifiable_inputs:
       '학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없어 자동 합격을 열 수 없습니다.',
+    model_evidence_unavailable:
+      '저장된 평가에 읽을 수 없는 부분이 있습니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.',
     other: '근거가 부족합니다.',
   } as Record<string, string>,
   /** 합격 기준을 정하지 못하는 모델: 자동 합격을 여는 길. 길이 있을 때만 다시 학습을 권한다 (S478). */
@@ -468,7 +472,7 @@ export const evidence = {
     passesBeforeTightening: (n: number) =>
       `목표를 강화하기 전에 자동 합격으로 기록된 판정이 ${ko(n)}건 있습니다. 이미 내린 판정은 유지됩니다.`,
     passesBeforeTighteningList: '판정 번호 보기',
-    auditSecond: (n: number) => `두 사람 확인 비율(${n}%)이 더 크면 그 비율로 뽑습니다.`,
+    auditSecond: (n: number) => `두 사람 확인이 켜져 있어 지금은 이 비율 대신 ${n}%를 뽑습니다.`,
     modeLabel: '양품만으로 학습한 모델의 시작',
     /** 성공 문장에 넣는 항목 이름 */
     fieldName: {
@@ -495,7 +499,7 @@ export const evidence = {
   },
   /** 재검 목록의 순서와 사진마다의 불량 가능성 (서버의 defectScore와 같은 정의) */
   order: {
-    label: '재검 대기 순서',
+    label: '확인 대기 순서',
     ranked: '표본과 점수 없는 사진부터, 나머지는 불량 가능성이 높은 순서',
     anomalyRanked: '표본과 점수 없는 사진부터, 나머지는 이상 점수가 높은 순서',
     anomalyColumn: '이상 점수',

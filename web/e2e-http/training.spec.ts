@@ -89,6 +89,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     `/projects/${projectId}/jobs/${project.latestSearchId}`,
   );
   expect(initialSearch).toMatchObject({ automatic: true, state: 'done', maxRuns: 2 });
+  expect(initialSearch.candidates.map((c) => c.error ?? c.state)).toEqual(['done', 'done']);
   expect(first.map((m) => m.id).sort()).toEqual(
     initialSearch.candidates.map((c) => c.jobId).sort(),
   );

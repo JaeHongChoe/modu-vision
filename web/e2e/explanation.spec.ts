@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const NOTE = '이 표시는 모델이 본 곳이며, 불량의 위치가 아닙니다.';
 
-/** 샘플로 시작해 학습을 마친 결과 화면까지 (시험 사진 40장 중 38장 정답) */
+/** 샘플로 시작해 학습을 마친 결과 화면까지 (시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출) */
 async function sampleResult(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
@@ -14,7 +14,7 @@ async function sampleResult(page: Page) {
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '시험 사진 40장 중 38장 정답',
+    '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
 }
 
@@ -62,7 +62,7 @@ test.describe('모델이 본 곳', () => {
     await expect(dialog.getByRole('img', { name: '모델이 본 곳' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
-      '시험 사진 40장 중 38장 정답',
+      '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
     );
   });
 

@@ -799,7 +799,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await test.step('선택한 서버 폴더가 없어지면 첫 폴더로 바꾸지 않는다', async () => {
     const registry = '/server/inspection-folders';
     const incoming = resolve(inspectIn(), '..', '..', 'folders-e2e', '사라질 입력');
-    mkdirSync(incoming, { recursive: true });
+    writeInspectionPhotos(incoming, 1, false);
     const registeredName = '사라질 입력 ' + '구분해야 하는 이름'.repeat(10) + ' 마지막';
     const folder = await call<{ id: string }>(registry, {
       method: 'POST',
@@ -859,7 +859,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(broken?.reason).toBe('unreadable');
   expect(run.reviewCount).toBeGreaterThanOrEqual(1);
   const counts = page.getByRole('group', { name: '판정별 사진 수' });
-  await expect(counts).toContainText(`재검 대기 ${run.reviewCount}장`);
+  await expect(counts).toContainText(`확인 대기 ${run.reviewCount}장`);
   await expect(counts).toContainText(`${run.counts.OK ?? 0}`);
   // 목록은 재검 → 불합격 → 합격 순서이고 번호는 서버의 사진 번호다
   const first = page.locator('table.run-table tbody tr').first();
@@ -988,7 +988,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     }
     const targetId = await selectedId();
     const target = pending.find((row) => row.id === targetId);
-    if (!target) throw new Error(`열린 사진 ${targetId}번이 재검 대기 목록에 없습니다.`);
+    if (!target) throw new Error(`열린 사진 ${targetId}번이 확인 대기 목록에 없습니다.`);
     await expect(
       review1.getByRole('button', { name: '불합격으로 확정', exact: true }),
     ).toBeEnabled();
@@ -1189,7 +1189,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     .filter({ hasText: `검사 번호 ${runId2.slice(0, 6)}` });
   await expect(stoppedRow).toContainText(`처리하지 못한 사진 ${omitted}장`);
   await expect(stoppedRow).toContainText(
-    `남은 재검 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
+    `확인 대기 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
   );
 
   // 모델 패키지: 서버가 만든 zip을 내려받고, 화면의 내용·규격·이용 안내가 zip 안의 파일과 같다

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -229,6 +229,12 @@ export function writeSegmentationSet(dir: string, count: number, clean = 4): str
     );
   }
   return root;
+}
+
+/** 등록한 폴더의 사진만 비운다. 폴더를 새로 만들면 서버는 등록한 폴더가 바뀌었다고 알리고, 뒤의 시험이 그 안내를 만난다. */
+export function emptyInspectionFolder(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  for (const name of readdirSync(dir)) rmSync(join(dir, name), { recursive: true, force: true });
 }
 
 /** 검사용 사진 폴더: 정상·불량 사진 count장과 열 수 없는 파일 하나(서버가 재검으로 남겨야 한다) */

@@ -168,7 +168,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     assert f"번호 {model_id[:6]}" in page and f"번호 {model_id[:6]}" in sheets
     assert "None" not in page
     assert "각 사진을 판정할 당시의 설정" in page and "끝까지 적용" not in page
-    assert "확정 대기" in html and "확정 대기" in sheets
+    assert "확인 대기" in html and "확인 대기" in sheets
     assert "해당 기록이 없습니다." in html
     assert "2026-12-02" in page and "~" in page
     assert "허용 — 모델이 양품으로 본 사진을" in page and "저장 평가 기준 충족" in page

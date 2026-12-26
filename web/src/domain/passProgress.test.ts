@@ -129,16 +129,63 @@ describe('자동 합격까지 남은 조건', () => {
       personShareHigh: 0.17,
     };
     const html = details(forecast({ opened }));
-    expect(html).toContain('허용 후 약 113장(예상, 95% 범위 80~170장)');
+    expect(html).toContain('허용 후 약 113장(예상)');
     expect(html).toContain('시험 사진 106장');
     expect(html).toContain('자동 합격 허용 가정');
     expect(html).toContain('보장하지 않습니다');
-    expect(html).not.toContain('줄지 않을 것으로');
-    const same = details(forecast({ opened: { ...opened, personShare: 0.9 } }));
-    expect(same).toContain('사람이 확인할 양이 줄지 않을 것으로 예상합니다');
+    expect(html).not.toContain('줄지 않습니다');
     const refused = details(forecast({ openedUnavailable: 'evaluation_missed' }));
     expect(refused).toContain('불량을 놓치거나 잘못 판정해 계산하지 않습니다');
     expect(refused).not.toContain('허용 후 약');
+  });
+
+  it('허용해도 줄지 않으면 늘어난 수로 화살표를 그리지 않고 말과 이유로 적는다', () => {
+    // 양품 8장이 모두 합격 기준에 못 미친 평가: 지금 438장, 허용 뒤 466장
+    const opened = {
+      split: 'val',
+      photos: 16,
+      passed: 0,
+      rejected: 9,
+      review: 7,
+      sample: 0.5,
+      personShare: 0.466,
+      personShareLow: 0.238,
+      personShareHigh: 0.716,
+    };
+    const f = forecast({ opened });
+    f.evaluation = { ...f.evaluation!, photos: 16, good: 8, personShare: 0.438 };
+    for (const html of [line(f), details(f)]) {
+      expect(html).toContain('지금 판정 기준에서는 줄지 않습니다');
+      expect(html).toContain('평가 사진 16장 중 합격 후보가 0장이고');
+      expect(html).toContain('표본으로 확인할 사진 약 0.5장이 더해지기 때문입니다');
+      expect(html).not.toMatch(/→|466장/);
+    }
+    const every = forecast({ opened: { ...opened, review: 16, sample: 0, personShare: 1 } });
+    expect(line(every)).toContain('합격 후보가 0장이기 때문입니다');
+  });
+
+  it('사람이 확인할 양의 95% 범위는 한 곳에만 적는다', () => {
+    const opened = {
+      split: 'test',
+      photos: 106,
+      passed: 90,
+      rejected: 9,
+      review: 7,
+      sample: 5,
+      personShare: 0.113,
+      personShareLow: 0.08,
+      personShareHigh: 0.17,
+    };
+    const f = forecast({ opened });
+    f.daily = { ...f.daily!, toPersonLow: 664, toPersonHigh: 1000 };
+    const summary = text(
+      renderToStaticMarkup(
+        createElement(ForecastView, { forecast: f, variant: 'summary', titleId: 't' }),
+      ),
+    );
+    const card = line(f) + summary + details(f);
+    expect(card.match(/95% 범위/g)).toHaveLength(1);
+    expect(summary).toContain('95% 범위 약 664~1,000장');
   });
 
   it('허용 중이거나 서버가 조건을 주지 않으면 아무것도 보이지 않는다', () => {

@@ -1,7 +1,7 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { resultInspection } from '../e2e/result-actions';
-import { partImage, writeInspectionPhotos } from './images';
+import { emptyInspectionFolder, partImage, writeInspectionPhotos } from './images';
 import { api, backend, confirmScratchStart, sleep, token, upload } from './site-helpers';
 import type { SearchJob } from '../src/api/training';
 import type { InspectionRun } from '../src/api/inspection';
@@ -164,8 +164,7 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
   });
 
   // 2. 폴더 검사: 처리 속도와 남은 시간이 진행 줄 아래에 나온다
-  rmSync(inspectIn(), { recursive: true, force: true });
-  mkdirSync(inspectIn(), { recursive: true });
+  emptyInspectionFolder(inspectIn());
   writeInspectionPhotos(inspectIn(), 1500, false);
   await (await resultInspection(page)).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');

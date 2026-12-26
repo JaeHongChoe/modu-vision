@@ -2,11 +2,73 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
 import { expect, it } from 'vitest';
-import { RunTimeline } from './RunTimeline';
+import { approvalAct, RunTimeline } from './RunTimeline';
 import { emptyTimeline, foldEvents, openApproval } from './timeline';
 import { approvalPreview } from './approvalPreview';
 import { call, failed, ok } from './testEvents';
+import { LastAct, QUESTION_READ_MS } from '../screens/inspection/confirmGate';
 import type { RunState, ServerEvent } from './types';
+
+it('승인은 작업과 판정이 모두 같을 때만 같은 일이다', () => {
+  const act = (tool: string, target = {}) => approvalAct({ tool, target }, true);
+  expect(act('start_training')).not.toBe(act('undo_inspection'));
+  expect(act('confirm_line', { verdict: 'NG' })).not.toBe(act('confirm_line', { verdict: 'OK' }));
+  expect(act('review_inspection', { decision: 'NG', pid: 1 })).toBe(
+    act('review_inspection', { decision: 'NG', pid: 2 }),
+  );
+  // 같은 되돌리기라도 다른 의견으로 기록되면 다른 일이고, 값의 순서는 상관없다
+  expect(act('undo_inspection', { pid: 1, review: { recordedAs: 'undo' } })).not.toBe(
+    act('undo_inspection', { pid: 2, review: { recordedAs: 'disagreement' } }),
+  );
+  expect(act('새 작업', { a: 1, b: { c: 1, d: 2 } })).toBe(
+    act('새 작업', { b: { d: 2, c: 1 }, a: 1 }),
+  );
+  expect(act('새 작업', { a: 1 })).not.toBe(act('새 작업', { a: 2 }));
+});
+
+const classTo = (to: string) => ({
+  photo_id: 'p_1',
+  classChange: { unit: 'photo', photoCount: 1, changes: [{ from: null, to, count: 1 }] },
+});
+it.each<[string, object, object]>([
+  ['watch_control', { jid: 'a', action: 'pause' }, { jid: 'a', action: 'resume' }],
+  ['anomaly_auto_ok', { model_id: 'm', enabled: false }, { model_id: 'm', enabled: true }],
+  [
+    'review_prelabel',
+    { photo_id: 'p_1', job_id: 'j', action: 'reject' },
+    { photo_id: 'p_1', job_id: 'j', action: 'accept' },
+  ],
+  ['patch_photo', classTo('불량'), classTo('양품')],
+])('%s: 반대되는 두 승인은 같은 자리에서 이어서 받지 않는다', (tool, first, second) => {
+  for (const [one, other] of [
+    [first, second],
+    [second, first],
+  ]) {
+    let now = 0;
+    const last = new LastAct(() => now);
+    last.down('touch', 100, 100);
+    last.click(1);
+    last.acted(approvalAct({ tool, target: one! }, true));
+    const next = approvalAct({ tool, target: other! }, true);
+    last.down('touch', 100, 100);
+    expect(last.refuses(next)).toBe('touch');
+    last.shown(true);
+    now = QUESTION_READ_MS - 1;
+    expect(last.refuses(next)).toBe('touch');
+    now = QUESTION_READ_MS;
+    expect(last.refuses(next)).toBeNull();
+  }
+});
+
+it('대상이 같아도 요청한 값이 다르면 다른 승인이다', () => {
+  const act = (value: string) =>
+    approvalAct(
+      { tool: 'start_training', target: {}, writeValues: [{ path: 'body.epochs', value }] },
+      true,
+    );
+  expect(act('10')).not.toBe(act('20'));
+  expect(act('10')).toBe(act('10'));
+});
 
 it('답변에서 사용한 토큰 0개와 토큰 수 미확인, 추정치와 이전 기록을 구별한다', () => {
   const answer = (usage: ServerEvent['usage'], usageSource?: ServerEvent['usageSource']) =>
@@ -39,6 +101,17 @@ it('조회 요청에서 변경을 거절하면 권한 문제가 아니라 조회
   expect(html).toContain('조회 요청이라 바꾸지 않았습니다');
   expect(html).toContain('무엇을 어떻게 바꿀지 새 요청으로 직접 요청하십시오.');
   expect(html).not.toContain('프로젝트 담당자에게 요청');
+});
+
+it('읽지 않은 평가가 있어 양품 이름표를 해제하지 못하면 서버가 알린 까닭을 그대로 보인다', () => {
+  const text = '모델 ‘분류’(3f9a1c)의 저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다.';
+  const html = render(
+    [{ type: 'error', text, status: 409, reason: 'assistant_good_label_unread' }],
+    'failed',
+  );
+  expect(html).toContain('양품 이름표 지정을 해제하지 않았습니다');
+  expect(html).toContain(text);
+  expect(html).toContain('href="/p/demo/data"');
 });
 
 it('검사 유형이나 설치 환경이 맞지 않으면 승인 대신 작업할 수 있는 곳을 안내한다', () => {
@@ -754,14 +827,14 @@ it('접수 번호가 없거나 다른 검사만 조회했다면 새 검사의 �
     'done',
   );
   expect(other).toContain('검사별');
-  expect(other).not.toContain('조회할 때는 재검 대기가 없었습니다.');
+  expect(other).not.toContain('조회할 때는 확인 대기가 없었습니다.');
   const saved = render([...start, call('get_project'), ok('get_project', {}), unsafeReply], 'done');
   expect(saved).not.toContain('tl-reply">추가 확인');
   const checked = render(
     [...start, call('inspection_status'), ok('inspection_status', snapshotResult), unsafeReply],
     'done',
   );
-  expect(checked).toContain('조회할 때는 재검 대기가 없었습니다.');
+  expect(checked).toContain('조회할 때는 확인 대기가 없었습니다.');
   expect(checked).not.toContain('tl-card final warn');
 });
 
@@ -773,7 +846,7 @@ it('조회 당시 재검이 없었던 검사도 나중에 바뀔 수 있음을 �
   expect(view).toContain('조회 당시');
   expect(view).toContain('재검으로 남은 사진이 없습니다.');
   expect(view).toContain('조회 당시 재검으로 남은 사진이 없습니다.');
-  expect(view).toContain('조회할 때는 재검 대기가 없었습니다.');
+  expect(view).toContain('조회할 때는 확인 대기가 없었습니다.');
   expect(view).toContain('검사 기록에서 최신');
   expect(view).toContain('검사 기록을 우선');
   expect(view).toContain('<blockquote>추가 확인은 필요하지 않습니다.</blockquote>');
@@ -803,7 +876,7 @@ it.each([
     const [step, answer] = view.split('tl-card final warn');
     for (const card of [step, answer]) {
       expect(card).toContain(label + ' 2개');
-      expect(card).toContain('재검 대기 2장');
+      expect(card).toContain('확인 대기 2장');
     }
     expect(step).toContain('4장 중 4장 처리');
     expect(step).toContain('접수한 사진 4장 중 4장 처리');
@@ -876,7 +949,7 @@ it('접수 전 파일만 있는 실시간 검사를 빈 검사나 처리 완료�
   expect(view).not.toMatch(/접수한 사진이 없습니다|대상 사진이 없습니다/);
   expect(view).toContain('판정하지 않은 파일 2개');
   expect(view).toContain('다시 검사하십시오.');
-  expect(view).not.toMatch(/0장 중 0장|재검 대기 0장|처리 완료|100%/);
+  expect(view).not.toMatch(/0장 중 0장|확인 대기 0장|처리 완료|100%/);
 });
 
 it.each(['completed', 'aborted', 'failed', 'needs_review'])(
@@ -896,7 +969,7 @@ it.each(['completed', 'aborted', 'failed', 'needs_review'])(
     );
     const answer = view.split('tl-card final warn')[1];
     expect(answer).toContain('처리하지 못한 사진 1장');
-    expect(answer).toContain('재검 대기 1장');
+    expect(answer).toContain('확인 대기 1장');
     expect(answer).toContain('검사 기록');
     expect(answer).not.toContain('tl-reply">추가 확인');
   },
@@ -957,9 +1030,9 @@ it.each([
     expect(view).toContain(status + ' · 2장 중 2장 처리');
     expect(view).toContain('검사 번호 333333');
     expect(view).toContain('href="/p/demo/operate/inspect/' + id + '"');
-    expect(view).toContain('class="as-warn">재검 대기 2장');
+    expect(view).toContain('class="as-warn">확인 대기 2장');
     expect(view).not.toContain('재검 2장');
-    expect(view).toContain('조회할 때 재검 대기 2장이 있었습니다.');
+    expect(view).toContain('조회할 때 확인 대기 2장이 있었습니다.');
     expect(view).toContain('검사 기록을 우선');
     expect(view).toContain('<blockquote>추가 확인은 필요하지 않습니다.</blockquote>');
     expect(view).not.toContain('tl-reply">추가 확인');
@@ -1001,10 +1074,10 @@ it('조회한 뒤 다른 작업을 마치면 이전 재검 수량이 마지막 �
     'done',
   );
   expect(view).toContain('tl-reply">판정을 기록했습니다.');
-  expect(view).not.toContain('조회할 때 재검 대기 2장이 있었습니다.');
+  expect(view).not.toContain('조회할 때 확인 대기 2장이 있었습니다.');
 });
 
-it('사진 처리가 끝나도 재검 대기나 확인할 수 없는 수량이 있으면 검사 보기를 남기고 완료 표시를 하지 않는다', () => {
+it('사진 처리가 끝나도 확인 대기나 확인할 수 없는 수량이 있으면 검사 보기를 남기고 완료 표시를 하지 않는다', () => {
   const id = '3'.repeat(32);
   const result = {
     id,
@@ -1031,9 +1104,9 @@ it('사진 처리가 끝나도 재검 대기나 확인할 수 없는 수량이 �
   for (const live of [true, false]) {
     const html = view({}, live);
     expect(html).toContain('tl-mark attention');
-    expect(html).toContain('tl-status attention">재검 대기');
+    expect(html).toContain('tl-status attention">확인 대기');
     expect(html).toContain('사진 처리 완료 · 2장 중 2장 처리');
-    expect(html).toContain('class="as-warn">재검 대기 2장');
+    expect(html).toContain('class="as-warn">확인 대기 2장');
     expect(html).toContain('href="/p/demo/operate/inspect/' + id + '"');
     expect(html).toContain('tl-card final warn');
     expect(html).toContain('모델 응답 원문');
@@ -1995,7 +2068,7 @@ it('복사·보관·삭제할 검사 수량과 영향을 확인하며 대상이�
   ]) {
     expect(html).toContain('검사 번호 aaaaaa');
     expect(html).toContain('전체 17장 중 12장 처리 · 미처리 5장');
-    expect(html).toContain('재검 대기 2장');
+    expect(html).toContain('확인 대기 2장');
     expect(html).toContain('판정 이력 · 사진 6건 · 영역 9건');
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>승인하고 실행/);
   }

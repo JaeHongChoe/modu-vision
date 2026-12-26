@@ -24,6 +24,13 @@ const commonWithoutPhotos: readonly KeyRow[] = [
 const CONFIRM_RULE =
   '사진이 나온 지 0.4초 뒤부터 받고, 키를 뗐다가 다시 눌러야 다음 확정을 받습니다';
 
+/** 확대해 보는 키 (사진 보기가 받는다). 맞춤으로 돌아가는 0은 사진 보기 줄에 있다. */
+const SEE_KEYS: readonly KeyRow[] = [
+  ['N', '확대한 채 다음 부분 보기 (마지막 부분 다음에는 전체 사진)'],
+  ['L', '마지막으로 쓴 배율과 자리로 보기'],
+  ['G', '가장 작은 불량을 알아볼 수 있는 배율로, 모델이 표시한 자리부터 (크기를 모르면 100%)'],
+];
+
 export const shortcuts = {
   button: '단축키',
   buttonTitle: '이 화면의 단축키 보기 (?)',
@@ -74,12 +81,14 @@ export const shortcuts = {
   reviewUnavailable: [
     ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
     ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],
+    ...SEE_KEYS,
     ['Esc', '한 장씩 확인 닫기'],
   ] as readonly KeyRow[],
   lineReview: [
     ['P', '합격으로 확정 (사진을 다시 보고 한 번 더 누르십시오)'],
     ['F', '불합격으로 확정'],
     ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],
+    ...SEE_KEYS,
     ['Esc', '오늘로 돌아가기'],
   ] as readonly KeyRow[],
   reviewSecond: (overlay: boolean): readonly KeyRow[] =>
@@ -89,6 +98,7 @@ export const shortcuts = {
       ['A · D', CONFIRM_RULE],
       ['Z', '방금 기록한 답 되돌리기'],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
+      ...SEE_KEYS,
       ['Esc', '오늘로 돌아가기'],
     ] as readonly KeyRow[],
   /** 첫 확인자의 의견을 표시하지 않는 두 사람 확인 */
@@ -99,6 +109,7 @@ export const shortcuts = {
       ['P · F', CONFIRM_RULE],
       ['Z', '방금 기록한 답 되돌리기'],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
+      ...SEE_KEYS,
       ['Esc', '오늘로 돌아가기'],
     ] as readonly KeyRow[],
   reviewBinary: (overlay: boolean): readonly KeyRow[] =>
@@ -106,12 +117,13 @@ export const shortcuts = {
       ['←  →  /  [  ]', '이전·다음 사진 (J·K도 가능)'],
       [
         'P',
-        '합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진 등은 안내가 뜬 뒤 한 번 더)',
+        '합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 확대한 뒤 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 한 번 더)',
       ],
       ['F', '불합격으로 확정'],
       ['P · F', CONFIRM_RULE],
       ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],
       ...(overlay ? [['O', '찾은 영역 표시 켜고 끄기'] as const] : []),
+      ...SEE_KEYS,
       ['Esc', '한 장씩 확인 닫기'],
     ] as readonly KeyRow[],
   /** 검사 이력에 해석할 수 없는 항목이 있어 불합격만 저장되는 사진 */
@@ -128,6 +140,7 @@ export const shortcuts = {
     ...(digits ? [[digits, '종류로 확정'] as const, [digits, CONFIRM_RULE] as const] : []),
     ['Z  /  Ctrl+Z', '방금 확정한 것 되돌리기'],
     ...(overlay ? [['O', '모델이 참고한 영역 표시 켜고 끄기'] as const] : []),
+    ...SEE_KEYS,
     ['Esc', '한 장씩 확인 닫기'],
   ],
 } as const;

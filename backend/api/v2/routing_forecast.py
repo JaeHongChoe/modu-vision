@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, pass_progress, response_models as output, review_claims, review_counts, routes, store
+from . import designation, field_evidence, inspection_region, missed_evidence, pass_progress, response_models as output, review_claims, review_counts, routes, store
 from .review_counts import routed_counts
 from .classification_gate import cutoff_remedy
 from .verdict import NO_CUTOFF_FAMILY
@@ -36,6 +36,8 @@ class RoutedCounts(BaseModel):
     review: int
     reviewDefects: int
     reviewGood: int
+    reviewUnknown: int = 0
+    """Re-checked evaluation photos whose true answer is not on record: neither good nor defective."""
     rejectSample: float
     toPerson: float
     personShare: float
@@ -75,7 +77,8 @@ class DailyLoad(BaseModel):
 class StoredEvidence(BaseModel):
     split: str | None = None
     defects: int
-    missed: int
+    missed: int | None = None
+    """None: no defective photo was compared, so whether one is missed was not measured. Never shown as zero."""
     misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
@@ -182,11 +185,16 @@ def field_gate(project, model_id, state):
 
 
 def labelled_defects(project, state):
-    from . import photo_pages
-    normal = {name.casefold() for name in (store.normal_names(state) or [])}
+    from . import photo_pages, verdict
+    if not store.normal_names(state):
+        return None
     with photo_pages.connection(project) as db:
         rows = db.execute("select label, count(*) from photos where label is not null group by label").fetchall()
-    return sum(n for label, n in rows if str(label).casefold() not in normal) if normal else None
+    normal = verdict.project_normal_classes([name for name, _ in rows], state)
+    evidence = missed_evidence.load(project, state)
+    return sum(n for label, n in rows if label not in normal) + sum(
+        not missed_evidence.good_example(photo, True, evidence.of(pid, photo))
+        for pid, photo in state["photos"].items() if photo.get("label") in normal)
 
 
 def field_batch(project, model_id, state, gate, percent):
@@ -219,9 +227,10 @@ def forecast(request, project, model_id, seen=None):
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
-    gate = field_gate(project, model_id, state) or {}
+    gate = missed_evidence.or_unknown(project, model_id, lambda: field_gate(project, model_id, state)) or {}
+    facts = designation.stored_pass_facts(project, state, model_id)
     if seen is not None:
-        seen.update(state=state, applied=applied, gate=gate, percent=percent, split=split, rejectHeld=False,
+        seen.update(state=state, applied=applied, gate=gate, percent=percent, split=split, facts=facts, rejectHeld=False,
                     known=False, rows=[])
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
@@ -269,10 +278,9 @@ def forecast(request, project, model_id, seen=None):
                             toPersonLow=round(photos * counts["personShareLow"]) if counts["personShareLow"] is not None else None,
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
-    facts = designation.stored_pass_facts(project, state, model_id)
     minimum = designation.minimum_defects(state)
     defects = facts["defects"] if facts else 0
-    missed = facts["missed"] if facts else 0
+    missed = facts["missed"] if defects else None
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
     out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,

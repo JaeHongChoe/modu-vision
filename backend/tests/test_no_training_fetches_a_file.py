@@ -33,7 +33,8 @@ def run(code, *arguments, **environment):
 
 @pytest.mark.parametrize("way", WAYS)
 def test_no_way_of_the_libraries_leads_to_another_machine(tmp_path, way):
-    ended = run(WAYS[way], tmp_path, HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9")
+    # The hub's own switch is off: this wall is asked, not a setting of the machine that runs the tests.
+    ended = run(WAYS[way], tmp_path, HTTP_PROXY="http://127.0.0.1:9", http_proxy="http://127.0.0.1:9", HF_HUB_OFFLINE="0")
     assert ended.returncode == 1 and stay_offline.MARK in ended.stdout.splitlines(), ended.stderr[-2000:]
     assert stay_offline.SENTENCE in ended.stderr
     assert not [path for path in tmp_path.rglob("*") if path.is_file() and path.stat().st_size]

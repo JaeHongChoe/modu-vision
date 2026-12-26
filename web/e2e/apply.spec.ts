@@ -293,7 +293,7 @@ test.describe('폴더 검사', () => {
     );
     // 합격 수만으로 끝난 것으로 읽히지 않는다: 재검 대기와 확인 필요가 먼저 보인다
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
-    await expect(counts).toContainText('재검 대기 8장');
+    await expect(counts).toContainText('확인 대기 8장');
     // 불합격과 재검이 먼저: 기본 필터는 확인 필요
     const first = page.locator('table.run-table tbody tr').first();
     await expect(first).toContainText('재검');
@@ -308,7 +308,7 @@ test.describe('폴더 검사', () => {
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
     await expect(page.locator('table.run-table tbody tr').first()).toContainText('불합격');
     await page.getByRole('button', { name: '확인 시작', exact: true }).click();
-    await expect(page.locator('.review-remaining')).toHaveText('남은 재검 8장');
+    await expect(page.locator('.review-remaining')).toHaveText('확인 대기 8장');
     await expect(page.locator('.review h2')).toContainText('No. 13');
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
@@ -363,7 +363,7 @@ test.describe('폴더 검사', () => {
       await page.waitForTimeout(200);
     }
     await expect(
-      page.getByText(/(합격|불합격)으로 확정해 서버에 기록했습니다\./).first(),
+      page.getByText(/(합격|불합격|처리 불가 마감)으로 확정해 서버에 기록했습니다\./).first(),
     ).toBeVisible({
       timeout: 10_000,
     });
@@ -375,7 +375,7 @@ test.describe('폴더 검사', () => {
       timeout: 15_000,
     });
     await expect(page.getByRole('group', { name: '판정별 사진 수' })).toContainText(
-      '재검 대기 0장',
+      '확인 대기 0장',
     );
     await page.getByRole('radio', { name: '재검 0', exact: true }).check();
     const rows = page.locator('table.run-table tbody tr');

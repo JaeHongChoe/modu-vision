@@ -1,3 +1,4 @@
+import { GoodLabelWaitingNote } from '../access/GoodLabelWaitingNote';
 import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
@@ -36,6 +37,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
+  GoodLabelWaiting,
   useAddLabel,
   useAnomalyGroup,
   useApi,
@@ -251,6 +253,7 @@ export function ClassificationBoard({
   const { setNormal, saveNormal, revision, declined } = normal;
   /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
   const [answeredNormal, setAnsweredNormal] = useState(false);
+  const wantedNormal = setNormal.variables?.label;
   const group = useAnomalyGroup(projectId);
   const experiment = synthesisEntry(project, full);
   const trySynthesis = experiment === 'available';
@@ -1391,10 +1394,21 @@ export function ClassificationBoard({
                   {M.normalLegacyStop}
                 </Button>
               )}
-              {refused && !askHere && (
-                <p className="small" role="alert">
-                  {refused}
-                </p>
+              {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
+                <GoodLabelWaitingNote
+                  waiting={setNormal.error}
+                  label={wantedNormal}
+                  onConfirm={(misses) =>
+                    saveNormal(wantedNormal, setNormal.variables?.revision, misses)
+                  }
+                />
+              ) : (
+                refused &&
+                !askHere && (
+                  <p className="small" role="alert">
+                    {refused}
+                  </p>
+                )
               )}
             </div>
           )}

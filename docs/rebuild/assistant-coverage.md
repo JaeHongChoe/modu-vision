@@ -132,6 +132,7 @@
 | `GET /api/v2/projects/{project_id}/label-imports/folders` | `label_import_folders` | read | — | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/label-quality` | `label_quality` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/label-quality/settings` | 직접 사용 | write | — | 구성원 | manage | 라벨 일치 기준은 담당자가 화면에서 직접 바꿉니다. |
+| `GET /api/v2/projects/{project_id}/label-quality/waiting` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인을 켜기 전에 설정 화면이 기다릴 이름표의 수를 보여 줍니다. |
 | `GET /api/v2/projects/{project_id}/label-requests` | `list_label_requests` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/label-requests` | `ask_label_confirmation` | state | 필수 | 구성원 | review | — |
 | `GET /api/v2/projects/{project_id}/label-requests/photo/{photo_id}` | 직접 사용 | read | — | 구성원 | read | 한 장의 현재 이름표와 고를 수 있는 제안은 확인 요청 창이 직접 읽습니다. |
@@ -267,9 +268,15 @@
 | `POST /api/v2/projects/{project_id}/review/flag` | `flag_expert` | state | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | read | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
 | `POST /api/v2/projects/{project_id}/review/label-check` | 직접 사용 | write | — | 구성원 | review | 독립 라벨은 맡은 사람이 화면에서 먼저 라벨을 보지 않고 직접 그립니다. |
+| `POST /api/v2/projects/{project_id}/review/label-check/agree` | 직접 사용 | write | — | 구성원 | review | 내가 찾은 불량을 이름표에 더할지는 맡은 사람이 사진을 보며 화면에서 직접 고릅니다. |
+| `GET /api/v2/projects/{project_id}/review/questions` | 직접 사용 | read | — | 구성원 | label | 사진에 남긴 질문은 확정하는 사람이 사진 화면에서 직접 읽습니다. |
+| `GET /api/v2/projects/{project_id}/review/questions/answers` | 직접 사용 | read | — | 구성원 | read | 받은 답은 물은 사람이 화면에서 직접 읽습니다. |
+| `POST /api/v2/projects/{project_id}/review/questions/read` | 직접 사용 | write | — | 구성원 | read | 받은 답을 읽었다는 표시는 물은 사람이 화면에서 직접 남깁니다. |
 | `GET /api/v2/projects/{project_id}/review/settings` | `get_review_settings` | read | — | 구성원 | manage | — |
 | `PUT /api/v2/projects/{project_id}/review/settings` | `review_settings` | state | 필수 | 구성원 | manage | — |
 | `GET /api/v2/projects/{project_id}/review/settings/raise` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다. |
+| `GET /api/v2/projects/{project_id}/smallest-defect` | 직접 사용 | read | — | 구성원 | read | 작업자가 보는 검토 화면이 필요한 배율을 정할 때만 읽습니다. |
+| `PUT /api/v2/projects/{project_id}/smallest-defect` | 직접 사용 | write | — | 구성원 | manage | 찾아야 하는 가장 작은 불량의 크기는 담당자가 프로젝트 설정에서 직접 정합니다. |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs` | `start_embeddings` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}` | `embedding_status` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel` | `cancel_embeddings` | write | 필수 | 구성원 | label | — |
@@ -328,5 +335,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 323개 중 도구 182개.
+전체 330개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

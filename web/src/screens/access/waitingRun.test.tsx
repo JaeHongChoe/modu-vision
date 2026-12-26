@@ -115,7 +115,7 @@ describe.each(['담당자', '검사자'] as const)('%s의 검사 화면', (role)
     expect(html).toContain('재검 1장은 합격으로 판정했지만 두 번째 사람의 다른 의견이 남아 있거나');
     expect(html).not.toContain('검사를 마쳤습니다');
     expect(html).not.toContain('재검으로 남은 사진이 없습니다');
-    expect(renderToStaticMarkup(<RunStatus run={data} />)).toContain('처리 완료 · 재검 대기');
+    expect(renderToStaticMarkup(<RunStatus run={data} />)).toContain('처리 완료 · 확인 대기');
     const others = page(role, { ...data, reviewCount: 2, othersRejectCount: 1 });
     expect(others).toContain('같은 사진을 불합격으로 판정한 사람이 다시 합격으로 판정해야');
     expect(others).toContain(

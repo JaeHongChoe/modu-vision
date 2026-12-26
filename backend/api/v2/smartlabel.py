@@ -293,6 +293,8 @@ def review_smart_proposal(
             raise not_found("제안")
         if body.action == "accept":
             routes._refuse_while_busy(request, project, "라벨을 수정", photo_edit=True)
+            from .label_requests import identity, refuse_open
+            refuse_open(state, [photo_id], identity(request))
             payload(project, photo)
             if (
                 proposal["revision"] != photo["revision"]
@@ -300,6 +302,9 @@ def review_smart_proposal(
             ):
                 raise ApiV2Error(409, "revision_conflict", "새 제안을 생성하십시오.")
             if body.label not in state["labels"]:
+                if body.label:
+                    from . import label_names
+                    label_names.refuse_other(project, state, [body.label])
                 raise ApiV2Error(422, "invalid_label", "결함 이름을 선택하십시오.")
             if project["task"] == "detection":
                 x, y, w, h = proposal["tightBox"]

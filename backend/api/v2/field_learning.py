@@ -18,9 +18,10 @@ from starlette.datastructures import UploadFile
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import unverified_photo
+from . import stored_values
 from . import (decision_records, designation, display_names, duplicate_labels, evaluation_jobs, field_evidence,
                history_entries, inspection, line_originals, model_manifests, pass_stops, photo_pages, receiving,
-               record_recovery, response_models, routes, store, verdicts)
+               record_recovery, label_names, review_claims, response_models, routes, store, verdicts)
 from .decision_reasons import reason_message
 from .designation import FieldAssessment
 from .errors import ApiV2Error, not_found
@@ -251,14 +252,15 @@ def _present_truths(project, state, frozen):
               for digest, item in frozen.items()}
     with decision_records.reading(store.v2_dir(project)) as db:
         stops = pass_stops.Stops(project, state, db)
-        for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
-                                    (json.dumps(list(ids)),)).fetchall():
-            row, digest = record_recovery.readable(body), ids[did]
-            if row is not None:
-                try:
-                    truths[digest] = _present_truth(row, frozen[digest], stops)
-                except decision_records.ODD:
-                    decision_records.uninterpreted(dict(row, decisionId=did))
+        with stops.originals():
+            for did, body in db.execute("select id,body from mes.decisions where id in (select value from json_each(?))",
+                                        (json.dumps(list(ids)),)).fetchall():
+                row, digest = record_recovery.readable(body), ids[did]
+                if row is not None:
+                    try:
+                        truths[digest] = _present_truth(row, frozen[digest], stops)
+                    except decision_records.ODD:
+                        decision_records.uninterpreted(dict(row, decisionId=did))
     return truths
 
 
@@ -337,7 +339,7 @@ def _inspection_name(request, project, run):
     """As the list of inspections names it, or None when its file cannot be read."""
     try:
         with inspection.connection(inspection.home(project) / run) as db:
-            return display_names.run_name(json.loads(db.execute("select spec from run").fetchone()[0]),
+            return display_names.run_name(stored_values.run_spec(db),
                                           display_names.display_zone(request))
     except (OSError, sqlite3.Error, ApiV2Error, *decision_records.ODD):
         return None
@@ -507,6 +509,7 @@ def _line_record(project, d, expected, require_revision):
     """A line photo that a person decided, with its kept original, in the shape ``record`` gives for an inspection
     photo. Verdicts are read here, never changed: what stands is what ``verdicts.line`` derives."""
     from .line_inference import _photo_fault
+    d = stored_values.record(d)
     stale = {"staleDecisionId": d["decisionId"]}
     standing = verdicts.line(d)["standing"]
     human = d.get("humanVerdict")
@@ -775,6 +778,11 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
         state=store.read_state(project)
         _require_unchanged(project, *read, state)   # as it was read, also when its decision is not told here
         _require_second_person(d, photo, state)
+        if project["task"] == "classification":  # The label of now, not the class name of the model or of that day.
+            proposed = label_names.present(state, proposed)
+            # A reject names no class. A good label that was called "NG" once does not make the photo a good one.
+            if seen.get("verdict") == "NG" and proposed == store.normal_label(state):
+                proposed = None
         digest=d["photoHash"]
         if digest in state.get("fieldHoldout",{}):
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")

@@ -89,6 +89,12 @@ class Detector:
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
 
+    def evaluation_file(self, override=None):
+        """Where the evaluation at this cut-off is kept."""
+        from backend.api.v2.verdict import detection_threshold
+        changed = detection_threshold(self.meta, override) != detection_threshold(self.meta)
+        return self.root / ("detection_evaluation_override.json" if changed else "detection_evaluation.json")
+
     def saved_evaluation(self, override=None, *, finish=False):
         """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
         written once, before the model is designated, and never again while the model is the operating one. For

@@ -136,13 +136,19 @@ def test_no_fingerprint_never_carries():
 
 
 def register_test_models(app, pid, *models):
-    # The operating rule requires a readable model record even for the whole photo.
+    # The operating rule requires a readable model record even for the whole photo, and a pass needs files that say
+    # which model gave it.
+    from pathlib import Path
     from backend.api.v2 import store
     from backend.tests.test_operating_model import _project
 
-    with store.transaction(_project(app, pid)) as state:
+    project = _project(app, pid)
+    with store.transaction(project) as state:
         for model in models:
             store.add_job(state, model, "training", last_state="done")
+            folder = Path(project["models_dir"]) / model
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "detector.onnx").write_text(model, encoding="utf-8")
 
 
 def test_worker_carry_block_and_resolution(server, monkeypatch):
@@ -162,7 +168,7 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
     monkeypatch.setattr(inspection, "run_policy", lambda *args: {
         "reviewThreshold": .5,
-        "passCriterion": {"facts": {"defects": 30, "missed": 0}},
+        "passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}},
     })
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     predicted = dict(verdict="REVIEW", boxes=[dict(x=0, y=0, w=2, h=3, confidence=.5)])
@@ -325,7 +331,7 @@ def held_worker(server, monkeypatch, cfg):
     monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
     monkeypatch.setattr(inspection, "run_policy", lambda project, model, state: dict(
         fieldConfig=policies.get(model, cfg), reviewThreshold=cfg["cutoff"], automaticPassSuspended=True,
-        passCriterion={"facts": {"defects": 30, "missed": 0}}))
+        passCriterion={"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}))
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a"*64}}})
     # The model would pass every photo; the hold sends each one to a person.
@@ -589,7 +595,7 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     monkeypatch.setattr(inspection, "Detector", lambda *args: object())
     monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
     monkeypatch.setattr(inspection, "run_policy", lambda *args: {
-        "reviewThreshold": .5, "passCriterion": {"facts": {"defects": 30, "missed": 0}}})
+        "reviewThreshold": .5, "passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}})
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     predicted = dict(verdict="REVIEW", boxes=[dict(x=0, y=0, w=2, h=3, confidence=.5)])
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: copy.deepcopy(predicted))
@@ -660,7 +666,7 @@ def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_
     item = {"modelId": "current", "verdict": "합격", "reasons": ["operator_decision"], "decisionSourceRun": "run1",
             "carriedDecision": dict(carried), "regionDecisions": [],
             "fieldAssignment": dict(passAuthority="manager_release", automaticPass=True),
-            "policy": {"passCriterion": {"facts": {"defects": 30, "missed": 0}}}}
+            "policy": {"passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}}}
     monkeypatch.setattr(line_inference, "still_carried", lambda *args: {"run": "run1"})
     line_inference.record_line(project, item,
                                region_revision=None, wait_limit=None, deadline=None, answering=False)

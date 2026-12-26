@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import model_manifests, store
+from backend.api.v2 import model_manifests, routes, store
 from backend.main import create_app
 
 from .evaluation_fixture import MODEL, PEER
@@ -80,10 +80,9 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
     (root / "validation_scores.json").write_text(json.dumps(rows))
     (root / "getitune-input.json").write_text(json.dumps({"rows": val}))
     correct = sum(cells[i][i] for i in range(len(labels)))
-    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, mistakes=[], usedForSelection=True,
+    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, usedForSelection=True,
                   confusion=dict(labels=labels, cells=cells))
     if held_out:
-        from backend.api.v2 import routes
         test = []
         for item in predictions:
             label = item["truth"]
@@ -93,10 +92,11 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
             test.append(dict(item, photoId=photo["id"], name=photo["file"]))
         test[-2]["confidence"], test[-1]["confidence"] = .94, .53
         predictions = test
-        result.update(split="test", usedForSelection=False, mistakes=[
-            dict(row, photo=routes._photo_view(project, state, row["photoId"]),
-                 summary=f"정답 {row['truth']}, 모델 판정 {row['prediction']} (확신도 {row['confidence']:.0%})")
-            for row in test if row["truth"] != row["prediction"]])
+        result.update(split="test", usedForSelection=False)
+    result["mistakes"] = [
+        dict(row, photo=routes._photo_view(project, state, row["photoId"]),
+             summary=f"정답 {row['truth']}, 모델 판정 {row['prediction']} (확신도 {row['confidence']:.0%})")
+        for row in predictions if row["truth"] != row["prediction"]]
     with store.transaction(project) as current:
         current["normal_label"] = "OK"
         # The forecast replays the current inspection policy on these exact validation photos.
@@ -109,6 +109,7 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
                       frozenResults=result, splitCounts=dict(val=len(val), test=len(test_ids), train=0),
                       evaluation=dict(split=result["split"], usedForSelection=not held_out,
                                       total=len(rows), correct=correct, predictionRows=predictions,
+                                      mistakes=result["mistakes"],
                                       confusion=dict(labels=labels, cells=cells)))
         if paired:
             # Identical saved answers should still expose mistakes when neither verdict differs.
@@ -126,6 +127,8 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
 
 
 def detection(api, project_dir, limited=False):
+    from backend.tests.stored_answers import lost_box
+
     scores = list(DETECTION)
     if limited:
         scores[0] = (True, .82, .70)
@@ -138,19 +141,20 @@ def detection(api, project_dir, limited=False):
     (root / "detector.onnx").touch()
     (root / "model_meta.json").write_text(json.dumps({"classes": ["scratch"], "confidence": .5}))
     box = [1, 1, 5, 5, 0]
-    rows = [[f"plate-{i}.png", [box] if defective else [], "val", "", f"plate-{i}.png"]
+    rows = [[f"plate-{i}.png", [box] if defective else [], "val", f"plate-{i}", f"plate-{i}.png"]
             for i, (defective, _, _) in enumerate(DETECTION)]
     (root / "getitune-input.json").write_text(json.dumps({"rows": rows}))
     defects = sum(1 for d, _, _ in DETECTION if d)
     found = sum(1 for d, s, _ in DETECTION if d and s is not None and s >= .5)
     per_class = {"scratch": dict(found=found, missed=defects - found, false=0)}
+    mistakes = [lost_box(f"plate-{i}") for i, (d, s, _) in enumerate(DETECTION) if d and (s is None or s < .5)]
     (root / "detection_evaluation.json").write_text(json.dumps(dict(
-        split="val", usedForSelection=True, perClass=per_class, mistakes=[], boxLimit=1 if limited else 100,
+        split="val", usedForSelection=True, perClass=per_class, mistakes=mistakes, boxLimit=1 if limited else 100,
         truncatedPhotos=int(limited), countsComplete=not limited,
         defectivePhotos=defects, validationScores=[list(r) for r in scores],
         photosWithMatchedDefect=found, totalPhotos=len(DETECTION), inclusiveCutoff=True, confidenceThreshold=.5,
         defaultThreshold=.5, iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00")))
-    result = dict(modelId=MODEL, split="val", total=len(DETECTION), correct=len(DETECTION), mistakes=[],
+    result = dict(modelId=MODEL, split="val", total=len(DETECTION), correct=len(DETECTION), mistakes=mistakes,
                   usedForSelection=True, totalPhotos=len(DETECTION), defectivePhotos=defects,
                   photosWithMatchedDefect=found, perClass=per_class)
     with store.transaction(project) as current:

@@ -2,6 +2,7 @@ import { JudgeError } from './JudgeError';
 import { useResultModel } from './useResultModel';
 import { permission } from '../../messages.access';
 import { denseReading } from '../../domain/denseReading';
+import { heldReason } from '../../domain/heldReason';
 import { DenseReadingView } from './DenseReading';
 import { weak as W } from '../../messages.weak';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -46,7 +47,7 @@ import {
 import { scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { TASKS } from '../../domain/tasks';
-import { app, common, segResult as M, verdictWord } from '../../messages';
+import { app, common, result, segResult as M, verdictWord } from '../../messages';
 import { mistake as MK } from '../../messages.review';
 import { ConfusionCell } from '../../components/ScoreBlock';
 import { MistakeNote } from '../../components/MistakeNote';
@@ -71,8 +72,11 @@ export function SegmentationReview({
   project,
   facts,
   evidence,
+  partial,
 }: {
   evidence?: Results['passEvidence'];
+  /** 저장된 평가의 일부를 읽을 수 없다 */
+  partial?: boolean;
   project: Project;
   facts: SegmentationResults;
 }) {
@@ -114,6 +118,7 @@ export function SegmentationReview({
       <SegmentationSummary
         project={project}
         facts={facts}
+        partial={partial}
         showLegacyBound={!evidence}
         holdReason={pass?.reason}
       />
@@ -224,12 +229,14 @@ export function SegmentationSummary({
   embedded = false,
   project,
   facts,
+  partial = false,
   showLegacyBound,
   holdReason,
 }: {
   project: Project;
   facts: SegmentationResults;
   embedded?: boolean;
+  partial?: boolean;
   showLegacyBound: boolean;
   /** 자동 합격 근거의 보류 사유. insufficient_localization이면 서버가 위치 부족을 판단했다 */
   holdReason?: string | null;
@@ -325,7 +332,10 @@ export function SegmentationSummary({
             <p className="eyebrow">
               {TASKS.segmentation.title} · {project.name} · {M.eyebrowDone}
             </p>
-            <PageHeading>{headline}</PageHeading>
+            <PageHeading>
+              {partial && result.readableOnly}
+              {headline}
+            </PageHeading>
           </>
         )}
         {!w && facts.recallFirstSorting && (
@@ -1078,6 +1088,7 @@ function JudgeResultView({
             {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
           </p>
         )}
+        {heldReason(p.reason) && <p className="small">{heldReason(p.reason)}</p>}
         <JudgmentNotice judged={result} project={project} blocked={blocked} />
       </div>
       <JudgmentPhoto

@@ -12,7 +12,7 @@ import pytest
 
 from backend.api.v2 import (
     carried, decision_records, field_evidence, field_reviews, inspection_evidence, opinions, pass_stops, photo_history, record_recovery,
-    review_claims, store, verdicts,
+    review_claims, store, stored_values, verdicts,
 )
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_history_entries_2026_12_24 as stories
@@ -410,6 +410,25 @@ def test_one_odd_value_takes_the_work_list_from_nobody(plant, story):  # noqa: F
             if ONE_STORY[story]:
                 assert row["reason"] == said[0]["reasonCode"] == UNMATCHED, (odd, check, row)
             assert not in_the_work_list(plant, good)
+
+
+@pytest.mark.parametrize("check", (OFF, ON))
+@pytest.mark.parametrize("odd, reason", [(dict(regionDecisions=7), UNMATCHED), (dict(policy="damaged"), stored_values.UNREADABLE)],
+                         ids=["in its history", "elsewhere in the record"])
+def test_a_pass_whose_record_cannot_be_read_is_decided_anew_where_it_waits(plant, odd, reason, check):  # noqa: F811
+    """R408. The page of the photo offers the decision that the work list asks for, and the server takes it. A record that
+    cannot be read had been named before the record that cannot be matched, and the page left the photo without buttons."""
+    run, good = two_answered(plant)
+    percent(plant.manager, plant.base, check)
+    write(plant.project, run, dict(stored(plant.project, key_of(run)), **odd))
+    waits, sound = (plant.manager.get(one + "/photos").raise_for_status().json()["items"][0] for one in (run, good))
+    assert (waits["decision"], waits["reasonCode"], waits.get("settledPassAsks")) == ("REVIEW", reason, True)
+    assert sound["decision"] == "OK" and not sound.get("settledPassAsks")
+    assert [row["reason"] for row in in_the_work_list(plant, run)] == [reason] * (reason == UNMATCHED)
+    says(plant.first, run, "NG").raise_for_status()
+    now = plant.first.get(run + "/photos").raise_for_status().json()["items"][0]
+    assert now["decision"] == "NG" and stored(plant.project, key_of(run))["verdict"] == "불합격"
+    assert not in_the_work_list(plant, run) and not in_the_work_list(plant, good)
 
 
 # ------------------------------------------------------------------ an answer about a decision that the history does not have (R297)

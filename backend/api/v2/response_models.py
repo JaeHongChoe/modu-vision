@@ -534,6 +534,7 @@ class WaitingForFieldReview(BaseModel):
 
 class FieldEvidence(BaseModel):
     deletedReview: bool = False
+    deletedSecondChecks: int = 0
     # Absent when there is none, and for an account that is not told which photos wait for their second person.
     secondChecksPending: int | None = None
     pendingDeadline: float | None = None
@@ -634,6 +635,8 @@ class ModelResultsResponse(Extensible):
     photos."""
     currentLabels: dict[str, CorrectionTarget | None] | None = None
     evaluationFacts: ValidationFacts | None = None
+    unreadResults: list[Literal["training", "reevaluation", "comparison"]] | None = None
+    """Stored results of this model with a part that cannot be read. How many defects it missed is unknown then."""
     recallFirstSorting: RecallFirstSorting | None = None
     validationRecall: ValidationRecall | None = None
     pretrainedWeights: PretrainedWeights | None = None
@@ -846,6 +849,8 @@ class ModelResponse(BaseModel):
     # comparisons and re-evaluations do. None: not counted at that time.
     learningCheckFailed: bool = False
     recordedMissesLeftOut: int | None = None
+    # The kinds of stored result with a part that cannot be read, as in the results of the model.
+    unreadResults: list[Literal["training", "reevaluation", "comparison"]] | None = None
     metrics: dict[str, ModelMetric | None]
     speed: str | None
     createdAt: float

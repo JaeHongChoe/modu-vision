@@ -316,8 +316,15 @@ export function useSetNormalLabel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ label, revision }: { label: string | null; revision: string | null }) =>
-      api.setNormalLabel(projectId, label, revision),
+    mutationFn: ({
+      label,
+      revision,
+      misses,
+    }: {
+      label: string | null;
+      revision: string | null;
+      misses?: number;
+    }) => api.setNormalLabel(projectId, label, revision, misses),
     // 저장하지 못한 설정을 자동으로 다시 보내지 않는다. 다음 조작 전에 다른 창의 선택과 지금의 이름표를 읽는다.
     onError: () =>
       Promise.all([
@@ -491,6 +498,10 @@ export function useMovePhotos(projectId: string) {
     onError: async (error) => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
+        // 다른 사람이 양품 이름을 바꾼 사이에 보낸 이동은 칸과 양품 지정이 함께 바뀐다.
+        ...(error instanceof ApiError && error.code === 'label_name_used'
+          ? [qc.invalidateQueries({ queryKey: keys.project(projectId) })]
+          : []),
         ...(isRevisionConflict(error)
           ? [qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) })]
           : []),
@@ -1054,6 +1065,8 @@ function invalidateEvidence(qc: ReturnType<typeof useQueryClient>, projectId: st
   void qc.invalidateQueries({ queryKey: keys.results(projectId) });
   void qc.invalidateQueries({ queryKey: ['rejectSafety', projectId] });
   void qc.invalidateQueries({ queryKey: ['calibration', projectId] });
+  // 되돌린 합격이 운영 추이와 결정 기록에 다음 주기까지 남지 않게 한다.
+  void qc.invalidateQueries({ queryKey: ['decisions', projectId] });
 }
 
 /**

@@ -571,7 +571,7 @@ describe('평이한 문장', () => {
       ok('model_results', { total: 9, correct: 8, usedForSelection: 1, mistakes: [{}] }),
     ]);
     expect(describeStep(results, labels).lines).toEqual([
-      '검증 사진 9장 중 8장을 맞혔습니다 (89%).',
+      '검증 사진 9장 중 8장을 맞혔습니다.',
       '틀린 사진 1장',
       '모델 선정에 쓴 검증 사진이므로 실제보다 좋게 보일 수 있습니다.',
     ]);

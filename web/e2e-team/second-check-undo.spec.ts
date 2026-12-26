@@ -210,7 +210,9 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       await one.page.waitForTimeout(3_000); // 검사의 수를 다시 읽고 이 사진을 다시 대조하는 동안
       expect(
         await one.page.evaluate(() => (globalThis as unknown as { seen: string[] }).seen),
-      ).toEqual(['두 사람 확인 대기 · 다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.']);
+      ).toEqual([
+        '두 사람 확인 대기 · 직접 합격으로 확정한 사진입니다. 두 번째 확인은 다른 사람이 해야 하므로 여기에서 다시 확정할 수 없습니다. 바꾸려면 확정 되돌리기(Z)를 누르십시오.',
+      ]);
       // 둘째 사진은 앞선 판정이 없는 합격이다.
       await look(one.page, other.run + '/photos/1');
       const passed = await send(one.page, other.run + '/photos/1/decision', 'POST', {
@@ -389,6 +391,49 @@ test('두 번째 확인과 이견 정리의 합격은 한 번 더 묻고, 기록
       await expect(form).toBeVisible();
       const left = await stored(first.run);
       expect([left.verdict, left.settlement.toSettle]).toEqual(['REVIEW', true]);
+    });
+
+    await test.step('한 장뿐인 재검을 정리한 뒤 재검 목록이 먼저 비어도 Z로 되돌린다', async () => {
+      const review = await openPhoto(page, first.id);
+      await form.getByRole('radio', { name: '불합격', exact: true }).check();
+      await form.getByLabel('정리 사유').fill('가장자리 결함을 확인했습니다.');
+      await form.getByRole('button', { name: '이견 정리 기록' }).click();
+      const last = review.getByRole('heading', { name: '마지막 이견 정리' });
+      await expect(form).toHaveCount(0);
+      await expect(last).toBeVisible();
+      expect((await stored(first.run)).decision).toBe('NG');
+
+      // 다시 연결했을 때의 두 목록을 실제 서버에서 따로 받는다. 불합격만 늦게 돌려준다.
+      const list = (verdict: string) => (url: URL) =>
+        url.pathname.endsWith(first.run + '/photos') && url.searchParams.get('verdict') === verdict;
+      const rejected = list('NG');
+      let release = () => {};
+      const wait = new Promise<void>((resolve) => (release = resolve));
+      await page.route(rejected, async (route) => {
+        await wait;
+        await route.fallback();
+      });
+      const empty = page.waitForResponse((r) => list('REVIEW')(new URL(r.url())));
+      const filled = page.waitForResponse((r) => rejected(new URL(r.url())));
+      try {
+        await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        expect((await (await empty).json()).items).toEqual([]);
+        await page.waitForTimeout(300);
+        await expect(last).toBeVisible();
+      } finally {
+        release();
+      }
+      expect((await (await filled).json()).items).toHaveLength(1);
+      await page.unroute(rejected);
+      await expect(last).toBeVisible();
+      const undo = page.waitForResponse(
+        (r) => r.request().method() === 'DELETE' && r.url().includes('/photos/1/decision'),
+      );
+      await page.keyboard.press('z');
+      expect((await undo).status()).toBe(200);
+      await expect(form).toBeVisible();
+      expect((await stored(first.run)).verdict).toBe('REVIEW');
     });
 
     await test.step('다른 의견을 되돌리면 그 사진이 재검으로 다시 열리고, 그 사실을 한 문장으로 말한다', async () => {

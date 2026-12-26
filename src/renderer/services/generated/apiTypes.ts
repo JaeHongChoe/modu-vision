@@ -57,6 +57,7 @@ export type Action = {
   reasons?: Array<"missed_defect" | "extra_label" | "wrong_class" | "inaccurate_region" | "definition_mismatch" | "unclear_photo" | "other">;
   verdict?: string | null;
   visibleMs?: number | null;
+  reducedScale?: number | null;
 };
 
 export type ActivatedModel = {
@@ -228,6 +229,10 @@ export type AnnotationSaveRequest = {
   actor?: string;
   lease_token?: string | null;
   mask_classes?: Array<{ [key: string]: unknown }> | null;
+};
+
+export type AnswerRead = {
+  item: string;
 };
 
 export type ApplyRequest = {
@@ -1106,7 +1111,7 @@ export type Decision = {
 
 export type DecisionConflict = {
   photoId: string;
-  code: "revision_conflict" | "photo_missing" | "draft_missing";
+  code: "revision_conflict" | "photo_missing" | "draft_missing" | "label_request_open";
   message: string;
 };
 
@@ -1280,7 +1285,7 @@ export type DesignationEntry = {
   previousModelDisplayName?: string | null;
   reason?: string | null;
   validation?: ValidationFacts | null;
-  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | null;
+  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | null;
   filesChanged?: boolean;
   inspectionRegion?: RegionStamp | null;
 };
@@ -1322,7 +1327,9 @@ export type DesignationPreview = {
   candidateTest?: ValidationFacts | null;
   currentTest?: ValidationFacts | null;
   candidateHeldOut?: HeldOutReplay | null;
-  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | null;
+  candidateUnread?: boolean;
+  currentUnread?: boolean;
+  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
@@ -1564,6 +1571,12 @@ export type EarlierApproval = {
   reason?: string;
 };
 
+export type EarlierModels = {
+  models: number;
+  held: number;
+  confirmedFail: number;
+};
+
 export type EditRequest = {
   expected_revision: number;
   actor: string;
@@ -1801,6 +1814,49 @@ export type ExecuteRow = {
 export type ExpectedReviewClaim = {
   claimedBy: string;
   claimedAt: string;
+};
+
+export type ExpertAnswer = {
+  item: string;
+  photoId: string;
+  photoName?: string | null;
+  reason: string;
+  askedBy: string;
+  askedAt: string;
+  state: "open" | "answered";
+  answer?: string;
+  answeredBy?: string | null;
+  answeredAt?: string | null;
+  mine?: boolean;
+  read?: boolean;
+  projectId: string;
+  projectName: string;
+  photoAvailable: boolean;
+};
+
+export type ExpertAnswers = {
+  items: Array<ExpertAnswer>;
+};
+
+export type ExpertQuestion = {
+  item: string;
+  photoId: string;
+  photoName?: string | null;
+  reason: string;
+  askedBy: string;
+  askedAt: string;
+  state: "open" | "answered";
+  answer?: string;
+  answeredBy?: string | null;
+  answeredAt?: string | null;
+  mine?: boolean;
+  read?: boolean;
+};
+
+export type ExpertQuestions = {
+  items: Array<ExpertQuestion>;
+  width?: number | null;
+  height?: number | null;
 };
 
 export type ExplanationResponse = {
@@ -2327,6 +2383,7 @@ export type HoldComparison = {
   firstHeldDay: string | null;
   lastMissDay: string | null;
   misses: Array<MissEvidence>;
+  earlier?: EarlierModels | null;
 };
 
 export type HoldRelease = {
@@ -2377,7 +2434,9 @@ export type HomeRun = {
 };
 
 export type HomeSummary = {
+  places: number;
   items: Array<HomeProject>;
+  uncounted?: Array<UncountedProject>;
   trainingDevice?: TrainingDeviceState | null;
   storageWarning?: StorageWarning | null;
   stoppedProjects?: Array<StoppedProject>;
@@ -2608,10 +2667,24 @@ export type KnownLengthCalibrationRequest = {
   reference_image_path?: string | null;
 };
 
+export type LabelAgreed = {
+  item: string;
+};
+
+export type LabelAgreementInput = {
+  item: string;
+  extraMarks: "add" | "wrong";
+  note?: string;
+  visibleMs?: number | null;
+  expectedClaim?: ExpectedReviewClaim | "mine" | null;
+  action?: "agree";
+};
+
 export type LabelAgreementView = {
   item: string;
   photoId: string;
   firstReviewer: string | null;
+  imported?: boolean;
   secondReviewer: string;
   at: string;
   task: string;
@@ -2625,6 +2698,7 @@ export type LabelAgreementView = {
   firstBoxes?: Array<AgreementBox>;
   secondBoxes?: Array<AgreementBox>;
   secondRegions?: Array<AgreementRegion>;
+  secondOnly?: Array<number>;
   firstMaskUrl?: string | null;
   bookVersion?: number;
 };
@@ -2667,6 +2741,11 @@ export type LabelCheckView = {
   result?: LabelAgreementView | null;
 };
 
+export type LabelChecksWaiting = {
+  labels: number;
+  imported: number;
+};
+
 export type LabelClassAgreement = {
   cls: string;
   unit: "photo" | "box" | "pixel";
@@ -2693,6 +2772,7 @@ export type LabelComparison = {
   photoId: string;
   photoName: string | null;
   firstReviewer: string | null;
+  imported?: boolean;
   secondReviewer: string;
   overall: number;
   below: boolean;
@@ -2700,6 +2780,9 @@ export type LabelComparison = {
   decision: "agree" | "disagree" | null;
   reasons?: Array<"missed_defect" | "extra_label" | "wrong_class" | "inaccurate_region" | "definition_mismatch" | "unclear_photo" | "other">;
   note?: string;
+  secondOnly?: number;
+  extraMarks?: "add" | "wrong" | null;
+  photoAvailable?: boolean;
   at: string;
 };
 
@@ -2817,6 +2900,7 @@ export type LabelRequestDetail = {
   decidedBy?: string | null;
   decidedAt?: string | null;
   note?: string | null;
+  reducedScale?: number | null;
   mine: boolean;
   canWithdraw: boolean;
   originalRecord: { [key: string]: unknown };
@@ -2860,6 +2944,7 @@ export type LabelRequestView = {
   decidedBy?: string | null;
   decidedAt?: string | null;
   note?: string | null;
+  reducedScale?: number | null;
   mine: boolean;
   canWithdraw: boolean;
 };
@@ -2904,9 +2989,16 @@ export type LabelSuggestionThresholdAdvice = {
   candidates_above?: number | null;
 };
 
+export type LabelledDefect = {
+  pixels: number;
+  photoId: string;
+  photoName: string;
+};
+
 export type LabellerStat = {
   person: string;
   confirmed: number;
+  imported?: number;
   confirmedRecent: number;
   labels: number;
   secondChecks: number;
@@ -3506,6 +3598,7 @@ export type OperationTrends = {
   openLineReviews?: number | null;
   openDeletedReviews?: number | null;
   deletedPending?: number | null;
+  deletedPhotos?: number | null;
   uncertainRecords?: number | null;
 };
 
@@ -3588,6 +3681,7 @@ export type OriginalLabel = {
     [key: string]: number;
   };
   reviewedBy?: string | null;
+  marks?: number | null;
 };
 
 export type OriginalTransferRow = {
@@ -3742,6 +3836,7 @@ export type PassCriterionChange = {
 export type PassPace = {
   status: "estimate" | "not_enough" | "other_conditions" | "waiting" | "met";
   windowDays: number;
+  hasRecords?: boolean;
   parts: number;
   remaining?: number | null;
   days?: number | null;
@@ -4271,6 +4366,7 @@ export type RaisePreview = {
   waiting: number;
   fallen: number;
   ended: number;
+  deleted: number;
   standing: number;
   passFolder: number | null;
   copies: number;
@@ -4732,6 +4828,7 @@ export type ReviewItem = {
   run?: string | null;
   source?: "photo" | "inspection" | null;
   firstReviewer?: string | null;
+  imported?: boolean;
   decision?: string | null;
   blind?: boolean;
   confirmsReject?: boolean;
@@ -4822,6 +4919,7 @@ export type RoutedCounts = {
   review: number;
   reviewDefects: number;
   reviewGood: number;
+  reviewUnknown?: number;
   rejectSample: number;
   toPerson: number;
   personShare: number;
@@ -5143,6 +5241,7 @@ export type SheetPhotos = {
   missed_part?: number | null;
   opposed?: number | null;
   unidentified: number;
+  goodInDeletedRuns?: number | null;
 };
 
 export type SheetRequest = {
@@ -5206,6 +5305,14 @@ export type SinglePersonLinePasses = {
   count: number;
   at: string | null;
   items: Array<SinglePersonLinePass>;
+};
+
+export type SmallestDefect = {
+  pixels: number | null;
+  labelled: LabelledDefect | null;
+  stated: number | null;
+  complete: boolean;
+  canEdit: boolean;
 };
 
 export type SmartDecisionResult = {
@@ -5318,6 +5425,10 @@ export type StartRequest = {
   background?: boolean;
 };
 
+export type StatedDefect = {
+  pixels: number | null;
+};
+
 export type Statement = {
   by: string;
   at: string;
@@ -5349,7 +5460,7 @@ export type StorageWarning = {
 export type StoredEvidence = {
   split?: string | null;
   defects: number;
-  missed: number;
+  missed?: number | null;
   misclassifiedDefects?: number | null;
   missedLocations?: number | null;
   minimum: number;
@@ -5557,6 +5668,11 @@ export type TruthRequest = {
 
 export type Tune = {
   epochs?: number;
+};
+
+export type UncountedProject = {
+  projectId: string;
+  name: string;
 };
 
 export type UndoLabelMove = {
@@ -6216,7 +6332,10 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/review/field-settings": FieldSettingsChange;
   "POST /api/v2/projects/{project_id}/review/flag": Flag;
   "POST /api/v2/projects/{project_id}/review/label-check": SecondLabelInput;
+  "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreementInput;
+  "POST /api/v2/projects/{project_id}/review/questions/read": AnswerRead;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
+  "PUT /api/v2/projects/{project_id}/smallest-defect": StatedDefect;
   "POST /api/v2/projects/{project_id}/smart-propagation": SmartTransfer;
   "POST /api/v2/projects/{project_id}/snapshots": DataSnapshotBody;
   "POST /api/v2/projects/{project_id}/synthetic": {
@@ -6508,6 +6627,7 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/label-imports/folders": LabelFolders;
   "GET /api/v2/projects/{project_id}/label-quality": LabelQualityView;
   "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
+  "GET /api/v2/projects/{project_id}/label-quality/waiting": LabelChecksWaiting;
   "GET /api/v2/projects/{project_id}/label-requests": LabelRequestPage;
   "POST /api/v2/projects/{project_id}/label-requests": LabelRequestsCreated;
   "GET /api/v2/projects/{project_id}/label-requests/photo/{photo_id}": PhotoLabelCheck;
@@ -6582,9 +6702,14 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/review/field-settings": FieldSettings;
   "GET /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
   "POST /api/v2/projects/{project_id}/review/label-check": LabelCheckView;
+  "POST /api/v2/projects/{project_id}/review/label-check/agree": LabelAgreed;
+  "GET /api/v2/projects/{project_id}/review/questions": ExpertQuestions;
+  "GET /api/v2/projects/{project_id}/review/questions/answers": ExpertAnswers;
   "GET /api/v2/projects/{project_id}/review/settings": ReviewSettingsView;
   "PUT /api/v2/projects/{project_id}/review/settings": Settings;
   "GET /api/v2/projects/{project_id}/review/settings/raise": RaisePreview;
+  "GET /api/v2/projects/{project_id}/smallest-defect": SmallestDefect;
+  "PUT /api/v2/projects/{project_id}/smallest-defect": SmallestDefect;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs": SmartEmbeddingJob;
   "GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}": SmartEmbeddingJob;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel": SmartEmbeddingJob;

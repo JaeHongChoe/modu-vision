@@ -16,7 +16,7 @@ RELEASES = ("manager_release", "unverified_pass")
 RELEASE_RULES = ("manager_exception", "legacy_allowance")
 HELD = "pass_candidate_held"
 FAILURES = ("processing_failed", "timeout", "inference_busy", "too_large", "unreadable", "no_verdict", "engine_error",
-            "model_not_ready", "training_history_unavailable")
+            "model_not_ready", "training_history_unavailable", "stored_unreadable")
 
 
 def decide(task, *, verdict, reason, authority, rule=None):
@@ -50,7 +50,8 @@ def enforce_line(item, task):
     assignment = assignment if isinstance(assignment, dict) else {}   # (a stored one can be damaged)
     authority = assignment.get("passAuthority")
     rule = ((item.get("policy") or {}).get("passCriterion") or {}).get("rule")
-    reasons = item.get("reasons") or [None]
+    from .stored_values import reason_codes
+    reasons = reason_codes(item.get("reasons")) or [None]
     verdict, reason, _ = decide(task, verdict="OK", reason=reasons[0], authority=authority, rule=rule)
     if verdict != "OK":
         item.update(verdict="재검", reasons=[reason])

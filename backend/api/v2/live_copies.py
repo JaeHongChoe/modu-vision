@@ -108,7 +108,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from . import copy_records, decision_records, record_recovery, store
+from . import copy_records, decision_records, record_recovery, store, stored_values
 from .errors import ApiV2Error
 
 ALERT = "pass_copy_missing"
@@ -898,7 +898,7 @@ def _copies(db, root, pid):
     tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
     if not {"snapshots", "export_copies"} & tables:
         return list(found.values())
-    spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     if spec.get("mode") == "sorting":
         return []
     photo = db.execute("select name from main.photos where id=?", (pid,)).fetchone()
@@ -1220,12 +1220,13 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=No
         row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
         body = row[0] if row else None
     try:
-        record = json.loads(body)
+        record = stored_values.record(json.loads(body))
         said, pixels = record.get("verdict"), record.get("pixels")
     except (TypeError, ValueError, AttributeError):
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)
     if said != PASS:
-        return Now(REJECT if said == REJECT else REVIEW, next(reversed(record.get("reasons") or ()), None), pixels=pixels)
+        reason = stored_values.UNREADABLE if stored_values.marks(record) else next(reversed(record["reasons"]), None)
+        return Now(REJECT if said == REJECT else REVIEW, reason, pixels=pixels)
     if project is None or state is None:
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True, pixels=pixels)
     held = decision_records.pass_held(record, state)
@@ -1258,7 +1259,7 @@ def _standing(project, db, root, state, run, pid, *, asker=None):
     if now.label != PASS or root is None:
         return now
     if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone():
-        spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         label = inspection.watch_copy_label(root, db, pid, -1, recipe=inspection.photo_recipe(db, spec, pid), project=project,
                                             asker=asker)
         if label == PASS:
@@ -1689,7 +1690,7 @@ def held_by_upgrade(db, root):
     if not (db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone()
             and db.execute("select 1 from main.sqlite_master where name='run'").fetchone()):
         return 0
-    spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     if not (spec.get("watch") or {}).get("copyTo"):
         return 0
     queued = 0
@@ -1748,7 +1749,7 @@ def _started(root, snapshot=None):
         return None
     try:
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             made = (db.execute("select at from export_copies where snapshot=? limit 1", (snapshot,)).fetchone()
                     if snapshot and db.execute("select 1 from sqlite_master where name='export_copies'").fetchone() else None)
         return datetime.fromisoformat(made[0] if made else spec["createdAt"]).timestamp()
@@ -3422,7 +3423,7 @@ def _watches(project, only=None):
             continue
         try:
             with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
-                spec = json.loads(db.execute("select spec from run").fetchone()[0])
+                spec = stored_values.run_spec(db)
                 folder = (spec.get("watch") or {}).get("copyTo")
                 if not folder or spec.get("mode") == "sorting":
                     continue

@@ -23,6 +23,7 @@ import { accelerationService } from '../acceleration';
 import { httpSmart } from '../smart';
 import { httpLabelDrafts } from '../labelDrafts';
 import { projectAccessHttp } from '../projectAccess';
+import { smallestDefectHttp } from '../smallestDefect';
 import { labelQualityHttp } from '../labelQuality';
 import { labelRequestsHttp } from '../labelRequests';
 import { labelUndoHttp } from '../labelUndo';
@@ -72,6 +73,7 @@ import type {
   SegmentationReadiness,
   SegmentationResults,
 } from '../segmentation';
+import { heldReason } from '../../domain/heldReason';
 import { readPackage } from '../../domain/zip';
 import { SAMPLE_PROJECT_NAME } from '../../messages.home';
 import { evidence } from '../../messages.evidence';
@@ -252,7 +254,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
   async function patchSettings(
     id: string,
     settings:
-      | { normalLabel: string | null }
+      | { normalLabel: string | null; unsettledMisses?: number }
       | { directionEnabled: boolean }
       | { reviewThreshold: number | null }
       | Omit<PassTargetsChange, 'expectedRevision'>,
@@ -584,6 +586,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
   const api: Api = {
     projectAccess: projectAccessHttp(http),
+    smallestDefect: smallestDefectHttp(http),
     labelQuality: labelQualityHttp(http),
     labelRequests: labelRequestsHttp(http),
     labelUndo: labelUndoHttp(http),
@@ -721,11 +724,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
 
-    async setNormalLabel(id, label, revision) {
+    async setNormalLabel(id, label, revision, unsettledMisses) {
       requireProject(id);
       // 뒤에서 새로 읽은 번호로 대신 보내지 않는다. 사람이 본 이름표의 번호가 없으면 서버가 거절한다.
       const p = await projectCall(() =>
-        patchSettings(id, { normalLabel: label }, revision ?? undefined),
+        patchSettings(id, { normalLabel: label, unsettledMisses }, revision ?? undefined),
       );
       return toProject(p);
     },
@@ -1496,6 +1499,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         modelDisplayName,
         regionLostInTraining,
         designatedUncompared,
+        unreadResults,
       } = raw as Pick<
         Results,
         | 'evaluationFacts'
@@ -1503,6 +1507,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         | 'modelDisplayName'
         | 'regionLostInTraining'
         | 'designatedUncompared'
+        | 'unreadResults'
       >;
       const said = {
         ...(regionLostInTraining ? { regionLostInTraining } : {}),
@@ -1511,6 +1516,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const empty = {
         ...said,
         selection,
+        ...(unreadResults && { unreadResults }),
         score: null,
         headline: { before: '', highlight: '', after: '' },
         facts: [],
@@ -1561,6 +1567,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           })),
           evaluationFacts:
             ev.countsComplete === false || (ev.truncatedPhotos ?? 0) > 0 ? null : evaluationFacts,
+          ...(unreadResults && { unreadResults }),
           passEvidence,
         };
       }
@@ -1624,10 +1631,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         };
       }
       return {
-        ...resultsFromServer(raw as ServerEvaluation, photoUrl, {}, canExport),
+        ...resultsFromServer(raw as ServerEvaluation, photoUrl, {}, canExport, evaluationFacts),
         ...said,
         selection,
         evaluationFacts,
+        ...(unreadResults && { unreadResults }),
       };
     },
 
@@ -1707,7 +1715,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           ...measurement,
           verdict: A.verdict[j.verdict],
           tone: j.verdict === 'OK' ? 'ok' : j.verdict === 'NG' ? 'bad' : 'recheck',
-          reason: j.reason ? (P.reasons[j.reason] ?? '') : '',
+          reason: j.reason ? (P.reasons[j.reason] ?? heldReason(j.reason)) : '',
         };
       if ('overlayUrl' in j)
         return {
@@ -1848,6 +1856,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           closureReason: guard.closureReason,
           override: guard.override,
           visibleMs: shownFor(guard.visibleMs),
+          seen: guard.seen,
         },
       );
     },
@@ -1866,6 +1875,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           revision: guard.revision,
           policyRevision: guard.policyRevision,
           visibleMs: shownFor(guard.visibleMs),
+          seen: guard.seen,
         },
       );
     },

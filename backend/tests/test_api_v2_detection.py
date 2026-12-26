@@ -109,6 +109,9 @@ def test_cpu_journey(unlearned_is_kept, daemon, tmp_path):
         assert (judged["verdict"], judged["reason"]) == ("REVIEW", "unverified_empty_detection"), judged
     from backend.tests.inspection_checks import verify_inspection_package
     verify_inspection_package(api,base,job["modelId"], tmp_path, judged,files[0][1][1])
+    run = api.get(base + "/inspections").json()["items"][0]["id"]
+    inspected = api.get(f"{base}/inspections/{run}/photos").json()["items"][0]
+    assert (inspected["verdict"], inspected["reason"]) == (judged["verdict"], judged["reason"])
     job = api.post(base + "/training", json={"speed": "precise", "confirmations": ["pretrained_required"]}).json()
     api.post(base + "/jobs/" + job["id"] + "/cancel").raise_for_status()
     assert wait(api, pid, job["id"])["state"] == "stopped"

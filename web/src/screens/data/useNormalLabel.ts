@@ -30,9 +30,9 @@ export function useNormalLabel(
   const setNormal = useSetNormalLabel(projectId);
   /** 화면에 있는 이름표와 사진 수를 읽은 때의 설정 번호. 답은 이 번호와 함께만 저장한다. */
   const revision = dataset?.kind === 'classification' ? dataset.settingsRevision : null;
-  const saveNormal = (value: string, seen = revision) => {
+  const saveNormal = (value: string, seen = revision, misses?: number) => {
     setNormal.mutate(
-      { label: value || null, revision: seen },
+      { label: value || null, revision: seen, misses },
       {
         onSuccess: (saved) =>
           declineNormal(projectId, value === '' && saved.normalLabelCleared === undefined),

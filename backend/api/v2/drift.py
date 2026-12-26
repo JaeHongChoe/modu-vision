@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import alert_mail, decision_records, routes, store, verdicts
+from . import alert_mail, decision_records, routes, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
 
@@ -191,11 +191,16 @@ def day_rows(db, day, model, directory, modes, zone, checks=None):
     pass that waits for its second person counts as a review, and as reviewed by nobody yet."""
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
-    rows = [json.loads(r[0]) for r in db.execute(
-        "select body from mes.decisions where at>=? and at<? and json_extract(body,'$.modelId')=? "
+    rows = [stored_values.record(json.loads(r[0])) for r in db.execute(
+        f"select body from mes.decisions where at>=? and at<? and (json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) "
         "and coalesce(json_extract(body,'$.trial'),0)=0 and json_extract(body,'$.verdict') is not '건너뜀' order by at,id",
         (lower, upper, model))]
     for row in rows:
+        if not stored_values.named(row) or stored_values.marks(row):
+            # A photo of uncertain origin cannot prove a normal day for any model.
+            row.update(modelVerdict=None, score=None, humanVerdict=None)
+            if row.get("verdict") in ("OK", "합격"):
+                row.update(verdict="재검", reasons=[stored_values.UNREADABLE])
         decision_records.restore_sorting(row, directory, modes)
         if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
             decision_records.show_verdict(row, checks or {})

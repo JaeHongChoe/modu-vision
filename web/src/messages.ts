@@ -23,8 +23,8 @@
  *   재검           ← 확인 목록, 확인 필요, 확인할 사진 (사람에게 보낸 사진). 그 목록은 `재검 목록`
  *   재검 장수       ← `재검 N장`만 단독으로 적기. `재검`은 판정 이름이며, 장수에는 아래 이름 중 하나와 분모를 함께 쓴다
  *     처음 재검      검사할 때 재검으로 보낸 사진. 나중에 확정해도 줄지 않는다. ÷ 판정한 사진 = 재검률
- *     확인 대기      ← 현재 재검. 처음 재검 중 사람이 아직 확정하지 않은 사진 (확정하면 준다). 검사 화면과 보고서의
- *                    `재검 대기`, `남은 재검`, `미확정 재검`도 같은 수다. 새 문구는 `확인 대기`로 쓴다
+ *     확인 대기      ← 재검 대기, 남은 재검, 미확정 재검. 현재 사람이 확정해야 하는 사진 (확정하면 준다). 두 번째 사람의
+ *                    동의를 기다리는 합격과 되돌린 사진도 넣는다. 사진 한 장이 `다시 재검 대기`라는 안내는 이 수에 든다는 뜻이다
  *     평가 사진의 재검  저장한 평가 사진에 판정 기준을 적용한 수. 검증·시험 중 어느 사진인지, 전체 장수,
  *                    `보류 적용`인지 `자동 합격 허용 가정`인지 적는다. 비율은 `평가 재검률` (운영 기록의 재검률과 다르다)
  *   사람이 확인할 양  ← 재검 예상량. 재검 + 표본 확인. 예상값이므로 `약`과 근거가 된 사진을 함께 쓴다
@@ -475,6 +475,7 @@ export const data = {
   privacy: '사진은 사내 서버에만 저장됩니다.',
   privacyShort: '사내 서버에만 저장',
   errorTitle: '사진을 읽지 못했습니다',
+  renameTitle: '이름을 바꿔야 가져올 수 있습니다',
   pickOther: '다른 폴더 선택',
   tree: {
     anomaly: ['부품_사진/', '├ good/', '└ defect/'],
@@ -910,8 +911,6 @@ export const train = {
   onlyDefault: {
     again:
       '다시 학습 · 기본 모델 1개를 학습합니다. 이전 고급 학습 조건을 자동으로 불러오지 않습니다.',
-    strength:
-      '이 서버에서는 비교할 다른 후보를 사전 학습 파일로 시작할 수 없어 기본 모델 1개만 학습합니다. 학습 강도는 고르지 않습니다.',
   },
   checkSearch: '후보 시험 설정 확인',
   checkAdvanced: '고급 학습 설정 확인',
@@ -956,7 +955,20 @@ export const train = {
   speeds: { fast: '빠르게', normal: '보통', precise: '꼼꼼하게' },
 } as const;
 
+const unreadResults = {
+  training: '학습할 때의 평가',
+  reevaluation: '현재 이름표로 다시 평가한 결과',
+  comparison: '모델을 비교한 결과',
+} as const;
+
 export const result = {
+  /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
+  readableOnly: '읽을 수 있는 사진 기준 · ',
+  /** 모델 목록의 펼친 행. 결과 화면은 아래의 긴 문장을 쓴다 */
+  unreadRow: (parts: readonly (keyof typeof unreadResults)[]) =>
+    `${parts.map((part) => unreadResults[part]).join(', ')}가 있으나 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.`,
+  unreadResults: (parts: readonly (keyof typeof unreadResults)[]) =>
+    `${parts.map((part) => unreadResults[part]).join(', ')}에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다. 아래의 목록과 수치에는 읽을 수 있는 사진만 있어 완전하지 않습니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.`,
   inputHold: {
     tag: '사용 중지',
     title: '학습·평가 사진의 형식 문제로 모델 사용을 중지했습니다',
@@ -1010,8 +1022,23 @@ export const result = {
   loading: '결과를 불러오는 중…',
   backToResult: '결과로 돌아가기',
   justDone: '학습 완료',
-  accuracyCaption: '정확도',
-  tallyCaption: '검증 사진 정답',
+  tallyCaption: (split?: 'val' | 'test') =>
+    `${split === 'test' ? '시험' : split === 'val' ? '검증' : '평가'} 사진 정답`,
+  /** 결과의 큰 숫자: 놓친 불량, 그다음 과검출. 전체 정답 비율은 그 아래의 보조 수치다 */
+  outcome: {
+    missed: (word: string, defects: number, missed: number) =>
+      `${word} 불량 ${num(defects)}장 중 ${num(missed)}장 놓침`,
+    overcalls: (goods: number, over: number) => `양품 ${num(goods)}장 중 ${num(over)}장 과검출`,
+    noDefects: (word: string) => `${word} 사진에 불량이 없어 놓친 불량을 확인하지 못했습니다`,
+    unmeasured: '미측정',
+    missedTerm: '놓친 불량',
+    overcallTerm: '과검출',
+    missedCaption: '놓친 불량 / 불량 사진',
+    overcallCaption: '과검출 / 양품 사진',
+    noDefectCaption: '놓친 불량 · 평가한 불량 사진 없음',
+    correct: (correct: number, total: number) => `정답 ${num(correct)} / ${num(total)}`,
+    accuracy: (text: string) => `정확도 ${text}`,
+  },
   confusionCaption: '행: 정답, 열: 모델 판정',
   confusionCorner: '정답 \\ 판정',
   wrongTitle: '오판정 사진',
@@ -1022,6 +1049,10 @@ export const result = {
   noWrong: '평가한 사진을 모두 맞혔습니다.',
   noWrongOriginal: (scope: string) =>
     `${scope} 기준으로 오판정한 사진이 없습니다. 현재 조건의 평가 상태는 화면 위에서 확인하십시오.`,
+  wrongPartial: (shown: number) =>
+    shown
+      ? '저장된 평가의 일부를 읽을 수 없어 목록이 완전하지 않습니다. 오판정한 사진이 더 있을 수 있습니다.'
+      : '저장된 평가의 일부를 읽을 수 없어 오판정한 사진을 모두 확인할 수 없습니다. 오판정이 없다는 뜻이 아닙니다.',
   groupTitle: {
     missed: '불량을 양품으로 오분류',
     falseAlarm: '양품을 불량으로 오분류',
@@ -1042,7 +1073,7 @@ export const result = {
   testerDrop: '사진을 여기에 끌어다 놓으십시오',
   testerNote: '즉시 판정합니다. 이 사진은 학습에 사용되지 않습니다.',
   noRecord: '이 판정은 검사 기록에 남지 않습니다.',
-  noReview: '이 판정은 검사 기록과 재검 대기 목록에 남지 않습니다.',
+  noReview: '이 판정은 검사 기록과 확인 대기 목록에 남지 않습니다.',
   recordInFolder: '기록을 남기려면 폴더 검사를 시작하십시오.',
   singleOnly: '단일 사진 판정 · 검사 기록 없음',
   testerPick: '사진 선택',
@@ -1533,8 +1564,8 @@ export const assistant = {
     labelCount: (label: string, n: number) => `${label} ${num(n)}장`,
     boxes: (reviewed: number, total: number) => `확인한 사진 ${num(reviewed)}장 / ${num(total)}장`,
     boxCount: (label: string, n: number) => `${label} 박스 ${num(n)}개`,
-    accuracy: (correct: number, total: number, pct: string, unit: string) =>
-      `${unit} 사진 ${num(total)}장 중 ${num(correct)}장을 맞혔습니다 (${pct}).`,
+    accuracy: (correct: number, total: number, pct: string | null, unit: string) =>
+      `${unit} 사진 ${num(total)}장 중 ${num(correct)}장을 맞혔습니다${pct === null ? '' : ` (${pct})`}.`,
     mistakes: (n: number) => `틀린 사진 ${num(n)}장`,
     selectionUsed: '모델 선정에 쓴 검증 사진이므로 실제보다 좋게 보일 수 있습니다.',
     detectFound: (
@@ -1554,10 +1585,10 @@ export const assistant = {
         `등록 폴더: 입력 ${num(input)}개 · 보관 ${num(output)}개`,
       list: (n: number) => `이번에 검사 기록 ${num(n)}건을 확인했습니다.`,
       started:
-        '검사 시작 요청을 접수했습니다. 검사 화면에서 처리한 장수와 재검 대기를 확인하십시오.',
+        '검사 시작 요청을 접수했습니다. 검사 화면에서 처리한 장수와 확인 대기를 확인하십시오.',
       progress: (state: string, processed: number, total: number) =>
         `${state} · ${num(total)}장 중 ${num(processed)}장 처리`,
-      review: (n: number) => `재검 대기 ${num(n)}장`,
+      review: (n: number) => `확인 대기 ${num(n)}장`,
       counts: (label: string, n: number) => `${label} ${num(n)}장`,
       rows: (n: number, total: number | null) =>
         total != null && total > n
@@ -1943,7 +1974,11 @@ export const assistant = {
     },
     labelUnavailable: {
       title: '이름표를 바꾸지 않았습니다',
-      body: '사진과 이름표에서 등록된 이름을 확인하십시오. 새 이름은 다른 이름표와 겹치지 않아야 합니다.',
+      body: '사진과 이름표에서 등록된 이름을 확인하십시오. 새 이름은 다른 이름표의 현재 이름이나 이전 이름과 겹치지 않아야 합니다.',
+    },
+    goodLabelUnread: {
+      title: '양품 이름표 지정을 해제하지 않았습니다',
+      body: '이 요청으로 이름표와 프로젝트 설정을 변경하지 않았습니다.',
     },
     normalLabelMissing: {
       title: '양품 이름표를 찾을 수 없습니다',
@@ -2150,17 +2185,20 @@ export const anomaly = {
   eyebrowDone: '학습 완료',
   headline: (defects: number, caught: number) =>
     `시험 불량 ${num(defects)}장 중 ${num(caught)}장 검출`,
+  headlinePartial: (defects: number, caught: number) =>
+    `읽을 수 있는 시험 불량 ${num(defects)}장 중 ${num(caught)}장 검출`,
   /** 불량 시험이 0장. 양품 합격을 성적처럼 보이지 않고, 자동 합격 알약과 같은 말(불량 검증 없음)을 쓴다 */
   headlineUnverified: (good: number) => `불량 검증 없음 · 시험 양품 ${num(good)}장만 확인`,
   headlineNoTest: '시험 사진 없음',
-  factMissedNone: (defects: number) =>
-    `시험 불량 ${num(defects)}장의 이상 점수가 모두 기준 이상입니다.`,
-  factMissed: (defects: number, missed: number) =>
-    `시험 불량 ${num(defects)}장 중 ${num(missed)}장이 기준 미만입니다 (놓친 불량).`,
+  factMissedNone: (defects: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 불량 ${num(defects)}장의 이상 점수가 모두 기준 이상입니다.`,
+  factMissed: (defects: number, missed: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 불량 ${num(defects)}장 중 ${num(missed)}장이 기준 미만입니다 (놓친 불량).`,
   factNoDefects: '시험 사진에 불량이 없어 불량을 놓치는지 확인하지 못했습니다.',
-  factFlaggedNone: (good: number) => `시험 양품 ${num(good)}장의 이상 점수가 모두 기준 미만입니다.`,
-  factFlagged: (good: number, flagged: number) =>
-    `시험 양품 ${num(good)}장 중 ${num(flagged)}장이 기준 이상입니다 (과검출).`,
+  factFlaggedNone: (good: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 양품 ${num(good)}장의 이상 점수가 모두 기준 미만입니다.`,
+  factFlagged: (good: number, flagged: number, partial = false) =>
+    `${partial ? '읽을 수 있는 ' : ''}시험 양품 ${num(good)}장 중 ${num(flagged)}장이 기준 이상입니다 (과검출).`,
   factFailures: (n: number) =>
     `점수를 계산하지 못한 ${num(n)}장은 위 집계에서 제외했습니다. 직접 확인하십시오.`,
   /** 시험 수로 말할 수 있는 것. 부품 단위 단측 95% 상한을 평이하게 */
@@ -2737,9 +2775,10 @@ export const inspection = {
   runOpen: '열기',
   runProgress: (done: number, total: number) => `${num(done)} / ${num(total)}장`,
   /** 사람이 아직 확정하지 않은 재검(처리하지 못한 사진 포함). 자동 불합격은 세지 않는다 */
-  needsAttention: (n: number) => `남은 재검 ${num(n)}장`,
+  needsAttention: (n: number) => `확인 대기 ${num(n)}장`,
   atDeletion: (state: string) => `삭제 당시 ${state}`,
-  unconfirmedReviews: (n: number) => `미확정 재검 ${num(n)}장`,
+  /** 삭제한 검사에는 확인할 일이 남아 있지 않다. 지금 남은 수로 읽히지 않게 지난 때를 함께 적는다 */
+  unconfirmedReviews: (n: number) => `삭제 당시 확인 대기 ${num(n)}장`,
   /* 상태 */
   state: {
     accepted: '접수됨',
@@ -2753,7 +2792,7 @@ export const inspection = {
   },
   /** 결과를 지금 저장할 수 없어 기다리는 검사의 상태 (waitsForFile). 오늘·검사 목록·검사 화면이 같은 말을 쓴다. */
   waitingState: '저장 대기',
-  processingDone: '처리 완료 · 재검 대기',
+  processingDone: '처리 완료 · 확인 대기',
   /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
   recordedVerdict: (word: string) => `당시 판정 ${word}`,
   secondCheckPending: '두 사람 확인 대기',
@@ -2848,7 +2887,7 @@ export const inspection = {
   /* 요약 */
   summaryAria: '판정별 사진 수',
   verdict: { OK: '합격', NG: '불합격', REVIEW: '재검' },
-  reviewPending: (n: number) => `재검 대기 ${num(n)}장`,
+  reviewPending: (n: number) => `확인 대기 ${num(n)}장`,
   decided: (n: number) => `확정 ${num(n)}장`,
   policyTitle: '이 검사가 쓴 판정 기준',
   policyModel: (id: string) => `모델 ${id}`,
@@ -2930,7 +2969,7 @@ export const inspection = {
   decisionPart: '부품 직접 확인',
   /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
   handledStatus: '처리 완료 · 검사하지 못함',
-  decisionPending: '확정 대기',
+  decisionPending: '확인 대기',
   decisionReturned: '두 사람 확인에서 의견이 갈려 재검 대기',
   decisionRecheck: '재검토 필요',
   decisionAutomatic: { OK: '자동 합격', NG: '자동 불합격' },
@@ -3013,8 +3052,7 @@ export const inspection = {
   reviewListCarried: { without: '이어받은 판정 제외', only: '이어받은 판정만' },
   reviewDirect: '바로 연 사진',
   reviewDirectHelp: '목록 순서와 관계없이 먼저 연 사진입니다.',
-  reviewListHelp:
-    '확정한 재검 사진은 대기 사진 뒤로 이동합니다. 확인할 장수는 남은 재검을 보십시오.',
+  reviewListHelp: '확정한 재검 사진은 대기 사진 뒤로 이동합니다. 남은 장수는 확인 대기를 보십시오.',
   reviewPosition: (i: number, n: number) => `${num(i)} / ${num(n)}`,
   /** 다음 쪽을 아직 읽지 않았을 때: 읽은 장수 뒤에 '+' */
   reviewPositionMore: (i: number, n: number) => `${num(i)} / ${n}+`,
@@ -3045,8 +3083,6 @@ export const inspection = {
   overlayOn: '찾은 영역 표시',
   overlayOff: '표시를 끄면 원본 사진 그대로 보입니다. 원본은 언제든 같은 크기로 볼 수 있습니다.',
   openPreview: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
-  inspectPixels: (width: number, height: number) =>
-    `원본은 ${num(width)} × ${num(height)}픽셀입니다. 세부 사항은 이 화면에서 100%로 확대해 확인하십시오.`,
   checkSource: '원본 파일을 확인하십시오. 손상된 사진은 다시 촬영하여 새 검사에서 확인하십시오.',
   candidateTitle: '검사할 위치 후보',
   candidateLine: (n: number, x: number, y: number, w: number, h: number, peak: string) =>
@@ -3146,7 +3182,8 @@ export const inspection = {
   claimOther: '다른 사람이 맡음',
   claimMine: '내가 맡음',
   mineHint: '오늘의 재검 확인에서 맡기를 해제할 수 있습니다.',
-  allClaimed: '남은 재검은 모두 다른 사람이 맡았습니다. 맡기가 해제되면 확인을 시작할 수 있습니다.',
+  allClaimed:
+    '확인 대기 사진은 모두 다른 사람이 맡았습니다. 맡기가 해제되면 확인을 시작할 수 있습니다.',
   otherClaim: '다른 사람이 맡은 사진입니다. 확인할 다른 사진으로 이동하십시오.',
   otherUndo: '다른 사람이 맡은 사진은 되돌릴 수 없습니다.',
   changedReviewFailed:

@@ -87,7 +87,7 @@ def test_the_person_who_asks_cannot_confirm_and_a_second_person_can(missed):
     unclaimed = act(client, base, item, "agree")
     assert unclaimed.status_code == 409 and one(client, base, photo["id"])["label"] == "NG"
     act(client, base, item, "claim").raise_for_status()
-    act(client, base, item, "agree").raise_for_status()
+    act(client, base, item, "agree", note="확대해 보니 반사광입니다.").raise_for_status()
 
     changed = store.read_state(project)["photos"][photo["id"]]
     assert changed["label"] == "OK" and changed["reviewedBy"] == "member"
@@ -208,12 +208,9 @@ def test_a_renamed_defect_label_retires_the_former_good_name(server):
     pid, base, project = goodbad(app, api, "옛 양품 이름")
     imported(api, pid, per_label=4, offset=500)
     api.patch(base + "/labels", params={"label": "OK"}, json={"name": "양품"}).raise_for_status()
-    before = store.read_state(project).get("normalRevision", 0)
-    api.patch(base + "/labels", params={"label": "NG"}, json={"name": "OK"}).raise_for_status()
-    state = store.read_state(project)
-    assert state["normalRevision"] == before + 1 and store.normal_names(state) == ["양품"]
-    assert {p["label"] for p in state["photos"].values()} == {"양품", "OK"}
-    assert not label_requests.is_good(project, state, dict(label="OK"))
+    refused = api.patch(base + "/labels", params={"label": "NG"}, json={"name": "OK"})
+    assert refused.status_code == 409 and refused.json()["code"] == "label_name_used"
+    assert {p["label"] for p in store.read_state(project)["photos"].values()} == {"양품", "NG"}
 
 
 def test_other_labels_still_change_directly(missed):
@@ -256,13 +253,22 @@ def test_request_refusals(missed):
     assert client.get(base + "/label-requests").json()["total"] == 2
 
 
+def moved_on(project, photo_id):
+    """The label changed under an open request, as servers before 2026-12-24 allowed: only the revision tells."""
+    with store.transaction(project) as state:
+        photo = state["photos"][photo_id]
+        photo["revision"] = photo.get("revision", 0) + 1
+
+
 def test_an_edit_after_the_request_makes_it_outdated(missed):
-    _, client, _, base, _, photo = missed
+    _, client, _, base, project, photo = missed
     request, = ask(client, base, photo, dict(kind="label", label="OK")).json()["items"]
     item = "correction/" + request["id"]
     url = f"{base}/photos/{photo['id']}"
     client.post(base + "/labels", json={"name": "긁힘"}).raise_for_status()
-    client.patch(url, json=dict(label="긁힘", revision=photo["revision"])).raise_for_status()
+    refused = client.patch(url, json=dict(label="긁힘", revision=photo["revision"]))
+    assert refused.status_code == 409 and refused.json()["code"] == "label_request_open"
+    moved_on(project, photo["id"])
     as_user(client, "member")
     assert not corrections(client, base)
     assert act(client, base, item, "claim").status_code == 404
@@ -352,7 +358,7 @@ def test_missed_marks_are_cleared_only_by_a_second_person(team, task):
     item = "correction/" + request["id"]
     as_user(client, "member")
     act(client, base, item, "claim").raise_for_status()
-    act(client, base, item, "agree").raise_for_status()
+    act(client, base, item, "agree", note="반사광입니다.").raise_for_status()
     assert marks(project, photo_id) == (False, True, revision + 3)
     original = client.get(f"{base}/label-requests/{request['id']}").json()["originalRecord"]
     assert original["boxes"][0]["x"] == 10 if task == "detection" else original["defectPixels"]["scratch"] > 0
@@ -416,7 +422,7 @@ def test_marks_saved_for_a_request_count_only_after_the_second_person_confirms(t
 
     changes, used = evaluated()
     assert used == original and (changes["changed"], changes["openRequests"]) == (0, 1)
-    act(client, base, "correction/" + request["id"], "agree").raise_for_status()
+    act(client, base, "correction/" + request["id"], "agree", note="불량의 위치를 바로잡았습니다.").raise_for_status()
     changes, used = evaluated()
     assert used == corrected and (changes["changed"], changes["openRequests"]) == (1, 0)
     assert changes["people"] == [dict(changedBy="admin", confirmedBy="member", count=1)]
@@ -482,7 +488,7 @@ def test_reevaluation_is_a_new_result_that_says_who_changed_what(missed, monkeyp
 
     as_user(client, "member")
     act(client, base, "correction/" + request["id"], "claim").raise_for_status()
-    act(client, base, "correction/" + request["id"], "agree").raise_for_status()
+    act(client, base, "correction/" + request["id"], "agree", note="확대해 보니 반사광입니다.").raise_for_status()
     good = next(p for p in photos(client, pid)["items"] if p["label"] == "OK" and p["id"] != photo["id"])
     client.patch(f"{base}/photos/{good['id']}", json=dict(label="NG", revision=good["revision"])).raise_for_status()
     before = json.loads(json.dumps(store.job_entry(project, "model")["evaluations"][0]))
@@ -617,13 +623,13 @@ def test_a_request_that_cannot_be_read_is_named_and_stops_nothing_else(missed, c
     refused = act(client, base, "correction/" + lost["id"], "claim")
     assert refused.status_code == 404
     act(client, base, "correction/" + good["id"], "claim").raise_for_status()
-    act(client, base, "correction/" + good["id"], "agree").raise_for_status()
+    act(client, base, "correction/" + good["id"], "agree", note="확대해 보니 반사광입니다.").raise_for_status()
     assert one(client, base, photo["id"])["label"] == "NG" and one(client, base, other["id"])["label"] == "OK"
     # The photo can be asked about again, and that decision ends the request nobody can read.
     again, = ask(client, base, one(client, base, photo["id"]), dict(kind="label", label="OK")).json()["items"]
     as_user(client, "admin")
     for action in ("claim", "agree"):
-        act(client, base, "correction/" + again["id"], action).raise_for_status()
+        act(client, base, "correction/" + again["id"], action, note="확대해 보니 반사광입니다.").raise_for_status()
     assert not store.read_state(project)["labelRequests"]
     assert client.get(base + "/label-requests").json()["unreadable"] == []
 
@@ -659,7 +665,10 @@ def test_marks_saved_for_a_request_that_cannot_be_read_never_count_as_confirmed(
             db.execute(f"DROP TABLE {name}")
     before = model_manifests.truth(store.read_state(project)["photos"][photo_id])
     request, = ask(client, base, one(client, base, photo_id), dict(kind="revise")).json()["items"]
+    as_user(client, "member")
+    act(client, base, "correction/" + request["id"], "claim").raise_for_status()
     save(client, base, task, photo_id, one(client, base, photo_id)["revision"], False).raise_for_status()
+    as_user(client, "admin")
     damage(project, request["id"], lambda r: dict(photoId=r["photoId"]), copy=copy)
     state = store.read_state(project)
     seen = label_requests.original_photos(project, state)[photo_id]

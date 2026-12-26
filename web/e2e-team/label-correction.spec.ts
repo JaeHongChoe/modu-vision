@@ -177,17 +177,22 @@ for (const task of ['detection', 'segmentation'] as const)
           .locator(task === 'detection' ? '.dm-tile' : '.wrong-group.missed .ph-zoom')
           .and(page.locator(pick))
           .first();
+        if (task === 'segmentation') {
+          await expect(page.locator('.wrong-group').first()).toBeVisible();
+          const groups = await page.locator('.wrong-group-head h3').allTextContents();
+          await expect(tile, groups.join(' · ')).toBeVisible();
+        }
         await tile.scrollIntoViewIfNeeded();
         photo = (await tile.getAttribute('data-photo'))!;
         await tile.click();
         const viewer = page.locator('.lightbox');
-        await viewer.getByRole('button', { name: '확인 요청', exact: true }).click();
+        await viewer.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
         const dialog = page.getByRole('alertdialog');
         await expect(dialog).toContainText('모델이 찾지 못한 불량');
         await dialog.getByRole('radio', { name: /불량 표시 고치기/ }).check();
         await dialog.getByLabel('요청 사유').fill('표시가 긁힘에서 벗어나 보임');
         await shot(page, `team-${task}-1-ask`);
-        await dialog.getByRole('button', { name: '확인 요청', exact: true }).click();
+        await dialog.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
         await expect(viewer.locator('.label-request')).toContainText('확인 대기');
         await shot(page, `team-${task}-2-open`);
       });

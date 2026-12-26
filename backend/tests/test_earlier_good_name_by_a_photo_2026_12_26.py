@@ -1,9 +1,7 @@
 """A label that a photo brings into the project is a new label, also when the good label had that name before (R350).
 
-The good label "Fine" is renamed and keeps "Fine" as an earlier name. A defect label that takes this name is another label:
-the earlier name goes, and the good label is asked again. That was so for a new label, a rename and an import, and not for
-the label of one photo, a move of several and a photo folder that is read again. A model trained afterwards then had a
-defect class that counted as good. Each case ends at the doors: upload, named folder, live and the single photo. Stand-ins
+The earlier name is refused at every door. Old projects are repaired at a start or before the first request.
+Stand-ins
 are the answer of the network, the confirmed defects of the field, and that the model is ready."""
 import hashlib
 import json
@@ -12,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+import httpx
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import designation, field_evidence, inspection, model_manifests, routes, store, verdict
@@ -58,7 +57,7 @@ class Site:
         class that is good at that moment, and with two or none of them no class (``pass_cutoff.learned_good``).
         ``passGate=None``: a model from before that record."""
         state = self.state()
-        order = sorted(state["photos"])
+        order = sorted(pid for pid, photo in state["photos"].items() if photo["label"])
         truths = [state["photos"][photo]["label"] for photo in order]
         classes = sorted(set(truths))
         answers = list(truths)
@@ -239,20 +238,20 @@ def test_a_defect_label_that_takes_an_earlier_name_of_the_good_label_is_no_good_
     with store.transaction(place.project) as state:
         assert state["normal_aliases"] == [OLD]
         state["autoPassException"] = dict(enabled=True, reason="예외 신청")
-    revision, rule, _, told = asked(place.state())
-    road(place, name)
+    before = place.state()
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        road(place, name)
+    reply = error.value.response
+    code = "label_source_name_used" if road in (folder_read_again, imported) else "label_name_used"
+    assert (reply.status_code, reply.json()["code"]) == (409, code), reply.text
+    assert name in reply.json()["message"]
+    if road is folder_read_again:
+        again = place.api.post(place.base + "/photos/reindex")
+        assert (again.status_code, again.json()["code"]) == (409, code)
     state = place.state()
-    assert name in store.all_labels(state) and store.normal_label(state) == GOOD
-    assert any(photo["label"] == name for photo in state["photos"].values())
-    place.train()
-    said = {}
-    for answer in (GOOD, name):
-        monkeypatch.setattr(Classifier, "predict", lambda self, image, answer=answer: (answer, .99))
-        said[answer] = place.doors()
-    assert said[GOOD] == dict.fromkeys(DOORS, "OK")   # these doors do let a good part pass
-    assert said[name] == dict.fromkeys(DOORS, "NG")
-    assert state["normal_aliases"] == [] and verdict.project_normal_classes([GOOD, name, CRACK], state) == {GOOD}
-    assert asked(state) == (revision + 1, rule + 1, None, [*told, "양품 이름표가 바뀌어 자동 합격 예외를 해제했습니다."])
+    assert name not in store.all_labels(state) and store.normal_label(state) == GOOD
+    assert state["photos"] == before["photos"] and state["normal_aliases"] == [OLD]
+    assert asked(state) == asked(before)
 
 
 @pytest.mark.parametrize("road", BY_A_PHOTO, ids=lambda road: road.__name__)
@@ -286,7 +285,9 @@ def earlier_version(monkeypatch):
     """Neither the question at a photo, nor the repair of a project that is opened, nor the look at how many good classes a model has
     and which one it learned."""
     with monkeypatch.context() as earlier:
-        earlier.setattr(store, "label_by_photo", lambda state, label: None, raising=False)
+        from backend.api.v2 import label_names
+        earlier.setattr(label_names, "good_aliases", lambda state: state.get("normal_aliases", []))
+        earlier.setattr(label_names, "of_others", lambda *args: set())
         earlier.setattr(designation, "_end_taken_names", lambda project, meta, db: False, raising=False)
         for module in (verdict, inspection):
             earlier.setattr(module, "one_good_class", lambda state, normal: True, raising=False)
@@ -297,8 +298,10 @@ def earlier_version(monkeypatch):
 def left_behind(place, name):
     """The good label "Fine" was renamed, and then the photos of a defect came to a label of that name."""
     place.rename(OLD, GOOD)
-    place.move(name)
     with store.transaction(place.project) as state:
+        for photo in state["photos"].values():
+            if photo["label"] == SCRATCH:
+                photo.update(storageFolder=store.photo_folder(photo), label=name)
         assert state["normal_aliases"] == [OLD] and name not in state["labels"]
         state["autoPassException"] = dict(enabled=True, reason="예외 신청")
 
@@ -385,6 +388,7 @@ def test_a_project_of_an_earlier_version_is_repaired_when_it_is_opened(site, mon
     place = site(OLD)
     with earlier_version(monkeypatch):
         left_behind(place, OLD)
+    designation._repaired.pop(designation._catalogue(place.project)[0], None)  # The archive has a different catalogue.
     place.api.get(place.base).raise_for_status()
     assert place.state()["normal_aliases"] == [] and store.normal_label(place.state()) == GOOD
 
@@ -416,8 +420,11 @@ def test_the_good_role_ends_with_its_label_in_every_spelling(site, again):
     """The photo folder of the good label gets its name in capitals and is read again: the good label is recorded in one spelling
     and stands on the board in the other. It is deleted, and a later label of the name is a new label."""
     place = site(OLD, listed=False)
-    (store.photos_dir(place.project) / OLD).rename(store.photos_dir(place.project) / "FINE")
-    place.api.post(place.base + "/photos/reindex").raise_for_status()
+    # Reindex now folds this spelling into the existing label. Reproduce the earlier catalogue directly.
+    with store.transaction(place.project) as state:
+        for photo in state["photos"].values():
+            if photo["label"] == OLD:
+                photo.update(storageFolder=store.photo_folder(photo), label="FINE")
     good = [row["id"] for row in photos(place.api, place.project["id"])["items"] if row["label"] == "FINE"]
     assert len(good) == 6
     move_photos(place.api, place.project["id"], good, CRACK).raise_for_status()

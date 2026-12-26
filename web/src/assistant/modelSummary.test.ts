@@ -110,7 +110,8 @@ describe('도우미에 표시한 저장 평가', () => {
     expect(result.lines[0]).toBe('검증 불량 사진 2장 중 놓친 불량 2장');
     expect(result.warningLines).toEqual([0]);
     expect(result.lines).toContain('양품 사진 2장 중 불량으로 판정한 사진 0장');
-    expect(result.lines).toContain('검증 사진 4장 중 2장을 맞혔습니다 (50%).');
+    expect(result.lines).toContain('검증 사진 4장 중 2장을 맞혔습니다.');
+    expect(result.lines.join(' ')).not.toContain('%');
     expect(result.lines.join(' ')).toContain('모델 선정에 쓴 검증 사진');
   });
   it('시험과 검증을 구분하고 100장까지만 내려받은 오판정 목록도 전체 장수로 보고한다', () => {
@@ -177,12 +178,25 @@ describe('도우미에 표시한 저장 평가', () => {
     ).not.toContain('120%');
   });
   it('한 장이 틀린 결과를 100%로 올리지 않고 과거 자료 변경도 안내한다', () => {
-    const shown = summary({ split: 'val', total: 1000, correct: 999, stale: true }).lines.join(' ');
+    const shown = summary({ split: 'test', total: 1000, correct: 999, stale: true }).lines.join(
+      ' ',
+    );
     expect(shown).toContain('99% 초과');
     expect(shown).not.toContain('100%');
     expect(shown).toContain('학습 후 자료가 바뀌었습니다');
     expect(summary({ split: 'test', total: 1000, correct: 1 }).lines.join(' ')).toContain(
       '1% 미만',
     );
+  });
+  it('사진이 적거나, 모델 선택에 썼거나, 썼는지 모르는 검증 사진이면 비율을 적지 않는다', () => {
+    for (const e of [
+      { split: 'test', total: 5, correct: 5, usedForSelection: false },
+      { split: 'val', total: 1000, correct: 950, usedForSelection: true },
+      { split: 'val', total: 1000, correct: 950 },
+    ]) {
+      const shown = summary(e).lines.join(' ');
+      expect(shown).toContain(`${e.correct.toLocaleString('ko-KR')}장을 맞혔습니다.`);
+      expect(shown).not.toContain('%');
+    }
   });
 });

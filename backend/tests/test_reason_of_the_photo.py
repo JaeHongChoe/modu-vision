@@ -102,10 +102,10 @@ def test_one_kept_record_of_another_form_takes_no_list_of_decisions(inspected, c
     api, project, base, run, _ = inspected
     _edit_record(project, "10.png", lambda body: dict(body, policy=change(body["policy"])))
     items, rows = _decisions(api, base)
-    # The record itself falls back to the general sentence of its code; its neighbour keeps the reason of the model.
-    assert items["10.png"]["reasonDetails"][0]["message"] == decision_reasons.MESSAGES["pass_candidate_held"]
+    # The record says why it cannot be read. Its neighbour keeps the reason of the model.
+    assert items["10.png"]["reasonDetails"][0]["message"] == decision_reasons.MESSAGES["stored_unreadable"]
     assert items["20.png"]["reasonDetails"][0]["message"] == THREE_LABELS
-    assert rows["10.png"]["사유"] == decision_reasons.MESSAGES["pass_candidate_held"]
+    assert decision_reasons.MESSAGES["stored_unreadable"] in rows["10.png"]["사유"]
     _decisions(api, base, "&run=" + run.rsplit("/", 1)[1])
 
 
@@ -127,6 +127,8 @@ def test_reasons_of_another_form_take_no_list_of_decisions_and_no_list_of_what_w
     assert "10.png" in waiting
     _edit_record(project, "10.png", lambda body: dict(body, reasons=stored))
     items, rows = _decisions(api, base)
+    if stored != "low_confidence":
+        codes = ["stored_unreadable", *codes]
     assert (items["10.png"]["reasons"], items["10.png"]["verdict"]) == (codes, "재검")
     assert [detail["code"] for detail in items["10.png"]["reasonDetails"]] == codes
     assert items["20.png"]["reasonDetails"][0]["message"] == THREE_LABELS
@@ -177,8 +179,8 @@ def test_an_inspection_with_a_reason_of_another_form_keeps_its_lists_its_file_an
     for page in ("/photos", "/rows"):
         items = {row["name"]: row for row in api.get(run + page).raise_for_status().json()["items"]}
         assert items["10.png"]["passHoldReason"] is None
-        assert items["10.png"]["reasonMessage"] == decision_reasons.MESSAGES["pass_candidate_held"]
-    assert _file(api, run)["10.png"]["사유"] == decision_reasons.MESSAGES["pass_candidate_held"]
+        assert items["10.png"]["reasonMessage"] == decision_reasons.MESSAGES["stored_unreadable"]
+    assert _file(api, run)["10.png"]["사유"] == decision_reasons.MESSAGES["stored_unreadable"]
     assert _report(api, base, run)[0] == "completed"
 
 
@@ -190,7 +192,8 @@ def test_a_remedy_this_version_does_not_know_is_no_remedy_in_the_report(inspecte
     state, page = _report(api, base, run)
     assert state == "completed"
     assert f"{HELD_REASONS['more_than_two_labels']} {CUTOFF_REMEDY[None]}" in page
-    assert api.get(run + "/photos").json()["items"][0]["reasonMessage"] == THREE_LABELS
+    assert api.get(run + "/photos").json()["items"][0]["reasonMessage"] == (
+        THREE_LABELS if isinstance(remedy, str) else decision_reasons.MESSAGES["stored_unreadable"])
 
 
 def _model_changed(project, *, first_with_cutoff, last_photo):

@@ -38,7 +38,7 @@ def as_before(plant, item, change=lambda check: None):
 def in_a_trial(plant):
     """The next inspections are trial ones: with a model that is not the operating one."""
     plant.trial = True
-    plant.monkeypatch.setattr(inspection, "run_policy", lambda *args: {})
+    plant.monkeypatch.setattr(inspection, "run_policy", lambda *args: dict(automaticPassSuspended=False))
     with store.transaction(plant.project) as state:
         state.update(activeModelId=None, designationHistory=[])
 
