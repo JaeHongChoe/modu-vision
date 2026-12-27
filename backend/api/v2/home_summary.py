@@ -185,7 +185,7 @@ def miss_source(db, notice):
     return None
 
 
-def model_action(project, state, model_id, designated, latest):
+def model_action(project, state, model_id, designated, latest, last_inspected=None):
     """Keep the operating model's advice ahead of a newer candidate. Never request an evaluation."""
     from . import designation, listed_use
 
@@ -203,8 +203,12 @@ def model_action(project, state, model_id, designated, latest):
             use = None  # An unreadable cache identity says nothing about the evaluation.
         if use and use["code"] == "not_usable":
             return "retrain_model"
-    if latest and latest != designated:
+    reference = designated or last_inspected
+    if latest and reference and latest != reference:
         candidate = state["jobs"][latest]
+        previous = state["jobs"].get(reference, {}).get("created_at")
+        if previous is None or candidate["created_at"] <= previous:
+            return "start_inspection"
         scores = candidate.get("comparisonScores") or {}
         compared = (latest in (state.get("fieldComparisons") or {}) or
                     isinstance(scores, dict) and any(not key.startswith("selection-") and value
@@ -269,9 +273,8 @@ def summarize(project, actor=None):
                      or "operate" not in access.allowed_actions(access.role(state, actor))):
         stage, action = "inspection", "open_inspection"
     elif model_id:
-        candidate = newest if designated or latest and latest["modelId"] != newest else None
         stage = "inspection" if latest else "model"
-        action = model_action(project, state, model_id, designated, candidate)
+        action = model_action(project, state, model_id, designated, newest, latest and latest["modelId"])
     elif not counts["total"]:
         stage, action = "photos", "add_photos"
     elif not _ready_for_training(project["task"], counts):
