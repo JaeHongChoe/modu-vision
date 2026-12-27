@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import inspection, inspection_region, model_manifests, region_geometry as geometry, routes, store
 from backend.tests.test_api_v2 import (create, imported, installed_optional_task_engines, photos,  # noqa: F401
                                        server, wait, wait_for_model_timings)
@@ -286,8 +287,7 @@ def test_run_holds_passes_when_the_model_was_not_evaluated_with_the_region(serve
     app, api = server
     pid = create(api, "영역 보류")
     root = Path(_project(app, pid)["models_dir"]) / "test"
-    root.mkdir(parents=True)
-    (root / "classifier.onnx").touch()
+    write_model(root)
     base = f"/api/v2/projects/{pid}"
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(routes, "require_model_kind", lambda *args, **kwargs: {})

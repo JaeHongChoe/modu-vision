@@ -1,9 +1,10 @@
 """Anomaly sessions do not outlive the evaluation that opened them."""
-import json
 
 import numpy as np
 import pytest
 from PIL import Image
+
+from backend.tests.model_fixture import write_model
 
 
 def graph(size):
@@ -26,8 +27,7 @@ def test_every_photo_is_judged_with_a_fresh_session(tmp_path, monkeypatch):
     root = tmp_path / "model"
     root.mkdir()
     (root / "patchcore.onnx").write_bytes(graph(32))
-    (root / "patchcore-input.json").write_text(
-        json.dumps({"tileSize": 32, "overlap": 8, "inputMode": "combined"}), encoding="utf-8")
+    write_model(root, "anomaly", tileSize=32, overlap=8, inputMode="combined")
     opened = []
     reference = inspection_session._reference
     monkeypatch.setattr(inspection_session, "_reference",

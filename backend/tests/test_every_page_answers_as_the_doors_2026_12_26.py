@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import field_evidence, inspection, model_manifests, report_tables, store, training_options
 from backend.engine.getitune_runtime import Classifier
@@ -187,8 +188,7 @@ def as_patch_model(place, good):
     """The files that a patch training leaves; its engine is asked by nobody here."""
     root = Path(place.project["models_dir"]) / MODEL
     (root / "classifier.onnx").rename(root / "patch.onnx")
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        classes=[good, SCRATCH, CRACK], normalClasses=[good], threshold=.5, task="classification", patchSize=64, stride=64)), encoding="utf-8")
+    write_model(root, "patch", classes=[good, SCRATCH], normalClasses=[good], patchSize=64, stride=64)
     rows = []
     for photo in place.state()["photos"].values():
         defect = photo["label"] != good

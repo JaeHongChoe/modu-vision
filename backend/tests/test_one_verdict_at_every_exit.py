@@ -1367,7 +1367,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     """The same for the two other conditions that read the model's folder, as they are and with nothing standing in for
     them: the stored evaluation of the model, and which photos it was trained with (without them no evidence from the
     field counts). The pass stands with both; with either of them gone it does not, so both were asked."""
-    from backend.tests.test_operating_model import stand_in_weights
+    from backend.tests.model_fixture import write_model
 
     case, model = Case(reviewers, monkeypatch), "job_known_by_folder"
     directory, folder = store.v2_dir(case.project), model_binding.folder(case.project, model)
@@ -1381,9 +1381,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     frozen = directory / "family-inputs" / ("anomaly-v2-" + hashlib.sha256(photos).hexdigest())
     frozen.mkdir(parents=True)
     (frozen / "photos.json").write_bytes(photos)
-    stand_in_weights(case.project, model)
-    (folder / "patchcore-input.json").write_text(
-        json.dumps(dict(paths=[str(frozen.resolve() / "good/a.png")])), encoding="utf-8")
+    write_model(folder, "anomaly", paths=[str(frozen.resolve() / "good/a.png")])
     with store.transaction(case.project) as state:
         store.add_job(state, model, "training", last_state="done")
         state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])

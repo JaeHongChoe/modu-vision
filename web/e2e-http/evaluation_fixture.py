@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import routes, store, task_availability
 from backend.main import create_app
@@ -20,10 +21,10 @@ def allow_saved_model():
     # There is no trained engine for this fixture. Readiness alone is substituted.
     original = routes._model
 
-    def lookup(request, project, model_id, *, kind=None):
+    def lookup(request, project, model_id, *, kind=None, require_files=True):
         if model_id in (MODEL, PEER, SECOND):
             return routes.require_model_kind(project, model_id, kind=kind)
-        return original(request, project, model_id, kind=kind)
+        return original(request, project, model_id, kind=kind, require_files=require_files)
 
     routes._model = lookup
 
@@ -82,30 +83,26 @@ def seed(project_dir, method, second=False):
         project_id = response.json()["id"]
         folder, = Path(project_dir).glob(f"*-{project_id}")
         project = _load_project_unfenced(folder)
+
+        def dense(model):
+            from backend.tests.test_operating_model import seed_approved_dense_fixture
+            seed_approved_dense_fixture(project, model, Path(project_dir).parent / "fixture-weights")
+            root = Path(project["models_dir"]) / model
+            write_model(root, method, **json.loads((root / "model_meta.json").read_text()))
+
         if second and method in ("detection", "segmentation"):
             # A second finished model with the same saved evaluation, for tests that change the operating model.
-            from backend.tests.test_operating_model import seed_approved_dense_fixture
-            second_dir = Path(project["models_dir"]) / SECOND
-            second_dir.mkdir(parents=True)
-            (second_dir / "best_model.pt").write_bytes(b"stand-in weights of the second model")
-            seed_approved_dense_fixture(project, SECOND, Path(project_dir).parent / "fixture-weights")
+            dense(SECOND)
             with store.transaction(project) as state:
                 store.add_job(state, SECOND, "training", last_state="done",
                               frozenResults=evaluation(method, cohort, SECOND))
         model_dir = Path(project["models_dir"]) / MODEL
-        model_dir.mkdir(parents=True)
-        if method not in ("binary", "classes"):
-            # Never opened, but a designation names the files it accepts and refuses a model without any.
-            (model_dir / "best_model.pt").write_bytes(b"stand-in weights")
         if method in ("detection", "segmentation"):
-            from backend.tests.test_operating_model import seed_approved_dense_fixture
-            seed_approved_dense_fixture(project, MODEL, Path(project_dir).parent / "fixture-weights")
+            dense(MODEL)
         result = evaluation(method, cohort)
         if method in ("binary", "classes"):
             # Policy reads the saved classes and validation scores without running inference.
-            (model_dir / "classifier.onnx").touch()
-            (model_dir / "model_meta.json").write_text(json.dumps({
-                "classes": result["confusion"]["labels"], "passGate": {"cutoff": .6, "normalClass": "OK"}}))
+            write_model(model_dir, classes=result["confusion"]["labels"], passGate=dict(cutoff=.6, normalClass="OK"))
             # Replay the same cohort as the saved confusion matrix at the active criterion.
             scores = [["OK", "OK", .95], ["NG", "OK", 1.]]
             if cohort == "zero":
@@ -114,7 +111,7 @@ def seed(project_dir, method, second=False):
                 scores[1] = ["OK", "OK", .91]
             (model_dir / "validation_scores.json").write_text(json.dumps(scores))
         if method == "anomaly":
-            (model_dir / "patchcore-input.json").write_text(json.dumps({"anomalyPolicyVersion": 3}))
+            write_model(model_dir, "anomaly")
             (model_dir / "anomaly-results.json").write_text(json.dumps(result["photos"]), encoding="utf-8")
         key = "resultSummary" if cohort == "legacy" else "frozenResults"
         with store.transaction(project) as state:

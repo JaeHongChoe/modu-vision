@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, missed_evidence, photo_pages, store
 from backend.tests.stored_answers import classified, found_or_lost, lost_box
 from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
@@ -632,8 +633,8 @@ def test_detection_threshold_reads_selected_evaluation_once_before_save(server, 
     pid = create(api, "검출 기준", "detection")
     project = _project(app, pid)
     root = Path(project["models_dir"]) / "job_operating"
-    root.mkdir(parents=True, exist_ok=True)
-    for name in ("model_meta.json", "getitune-input.json", "detection_evaluation.json", "detector.onnx"):
+    write_model(root, "detection")
+    for name in ("getitune-input.json", "detection_evaluation.json"):
         (root / name).write_text("{}", encoding="utf-8")
     with store.transaction(project) as state:
         store.add_job(state, "job_operating", "training", last_state="done")

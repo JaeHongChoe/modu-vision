@@ -181,7 +181,8 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
     names = ["원형", "사각형"]
     state = {"normal_label": None}
     monkeypatch.setattr(inspection.store, "metadata", lambda _: (state, {"labels": {}}))
-    path = tmp_path / "model_meta.json"
+    from backend.tests.model_fixture import write_model
+    path = tmp_path / "model" / "model_meta.json"
 
     def check(expected):
         assert inspection.classification_mode(project, "model", state) == expected
@@ -190,14 +191,14 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
     assert inspection.classification_mode(project, "model", state) is None
     # An earlier format has no record of its classes: that alone takes no pass from a model.
     assert not inspection.lacks_one_good_class(project, dict(state, normal_label=names[0], labels=names), model_id="model")
-    path.write_text(json.dumps({"classes": names}))
+    write_model(path.parent, classes=names)
     check("sorting")
     state.update(normal_label="원판", normal_aliases=["원형"])
     check("inspection")
     state.update(normal_label="삼각형", normal_aliases=[])
     check("inspection")   # R367: a model without the good class is no sorter; each photo goes to a person
     roles = class_semantics_record(names, {"원형": "normal"}, "classification")
-    path.write_text(json.dumps({"classes": names, "class_semantics": roles}))
+    write_model(path.parent, classes=names, class_semantics=roles)
     # A saved normal role cannot authorize a pass for an unrelated current label.
     check("inspection")
     assert inspection.lacks_one_good_class(project, state, model_id="model")

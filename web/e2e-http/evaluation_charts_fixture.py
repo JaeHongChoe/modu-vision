@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import model_manifests, routes, store
 from backend.main import create_app
@@ -70,13 +71,11 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
     labels = ["NG", "OK"]
     cells = [[sum(1 for r in rows if r[0] == t and r[1] == p) for p in labels] for t in labels]
     root = Path(project["models_dir"]) / MODEL
-    root.mkdir(parents=True)
-    (root / "classifier.onnx").touch()
     # As a training of now writes it: without it such a model passes nothing. The line lies above both defects that it calls good.
     meta = {"classes": labels, "passGate": {"cutoff": .8739 if held_out else .7401, "normalClass": "OK"}}
     if held_out:
         rows[-2][2], rows[-1][2] = .92, .53
-    (root / "model_meta.json").write_text(json.dumps(meta))
+    write_model(root, **meta)
     (root / "validation_scores.json").write_text(json.dumps(rows))
     (root / "getitune-input.json").write_text(json.dumps({"rows": val}))
     correct = sum(cells[i][i] for i in range(len(labels)))
@@ -138,8 +137,7 @@ def detection(api, project_dir, limited=False):
     project = project_of(project_dir, project_id)
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
-    (root / "detector.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps({"classes": ["scratch"], "confidence": .5}))
+    write_model(root, "detection")
     box = [1, 1, 5, 5, 0]
     rows = [[f"plate-{i}.png", [box] if defective else [], "val", f"plate-{i}", f"plate-{i}.png"]
             for i, (defective, _, _) in enumerate(DETECTION)]

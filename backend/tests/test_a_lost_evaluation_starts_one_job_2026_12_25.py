@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, evaluation_jobs, lifecycle, model_binding, model_manifests, routes, store
 from backend.engine import patchcore_runtime, segmentation_runtime
 from backend.engine.getitune_detection import OWN_EVALUATION, Detector
@@ -20,16 +21,13 @@ from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import (  # noqa: F401  (trainings is a fixture)
     AnomalyEvaluation, as_if_trained, trainings)
 
-GRAPH = dict(detection="detector.onnx", classification="classifier.onnx", anomaly="model.onnx",
-             segmentation="model.onnx")
 CLASSES = dict(classification=["NG", "OK"], segmentation=["background", "pit"])
 
 
 def stand_in(monkeypatch, task, root):
     """A model that finds nothing. Its photos and their comparison are real."""
-    (root / GRAPH[task]).write_bytes(b"the trained numbers")
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        classes=CLASSES.get(task, ["pit"]), confidence=.5, task=task)), encoding="utf-8")
+    if task != "anomaly":
+        write_model(root, task, classes=CLASSES.get(task, ["pit"]))
     monkeypatch.setattr(Detector, "predict", lambda *_, **__: [])
     monkeypatch.setattr(Detector, "overflow_score", None)
     monkeypatch.setattr(Classifier, "predict", lambda *_: ("OK", .9))

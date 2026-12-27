@@ -18,6 +18,7 @@ from onnx import TensorProto, helper, numpy_helper
 from PIL import Image
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import explanations as api_maps, image_cache, inspection
 from backend.api.v2 import lifecycle, model_manifests, store
 from backend.engine import class_activation as cam, inspection_session, linear_head_map as linear
@@ -50,8 +51,7 @@ def graph(root, cell=0, *, reciprocal=False):
     spec = helper.make_graph(nodes, "quadrants", [value("x", [1, 3, 4, 4])], outputs, tensors)
     name = "classifier-cam.onnx" if reciprocal else "classifier.onnx"
     onnx.save(helper.make_model(spec, opset_imports=[helper.make_opsetid("", 17)], ir_version=8), root / name)
-    (root / "model_meta.json").write_text(json.dumps(dict(engine="frozen_classifier", classes=["NG", "OK"],
-        task="classification", input_size=[4, 4], mean=[0] * 3, std=[1] * 3)))
+    write_model(root, "frozen_classifier", input_size=[4, 4], mean=[0] * 3, std=[1] * 3)
     return Classifier(root)
 
 

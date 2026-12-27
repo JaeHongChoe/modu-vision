@@ -5,9 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import inspection, line_inference, routes, store
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import OLD, site  # noqa: F401
+from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import CRACK, MODEL, OLD, site  # noqa: F401
 from backend.tests.stored_result_models import HARMED, WHOLE, two  # noqa: F401
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 
@@ -43,21 +44,13 @@ def fixture(two, kind, monkeypatch):
     root = Path(project["models_dir"]) / HARMED
     path = root / ("patchcore-input.json" if task == "anomaly" else "model_meta.json")
     original = json.loads(path.read_text())
-    if task == "anomaly":
-        original.update(paths=["sample"], tileSize=256, overlap=32)
-        if kind == "anomalib":
-            original.update(anomalyMethod="fastflow", inputMode="whole")
-    else:
-        original.update(input_size=[224, 224], task=task, engine="getitune", mean=[0.] * 3, std=[1.] * 3)
-    if kind == "detection":
-        original.update(pad=114, nms_iou=.5, score_floor=.01)
-    if kind == "classification":
-        original.update(engine="frozen_classifier", passGate=dict(normalClass="OK", cutoff=.7), targetReviewShare=.1)
-    if kind == "patch":
+    if kind == "anomalib":
+        original = write_model(root, "anomaly", anomalyMethod="fastflow", inputMode="whole")
+    elif kind == "classification":
+        original = write_model(root, "frozen_classifier", passGate=dict(normalClass="OK", cutoff=.7))
+    elif kind == "patch":
         (root / "classifier.onnx").rename(root / "patch.onnx")
-        original.update(engine="patch", patchSize=64, stride=32, normalClasses=["OK"], threshold=.4)
-    (root / (GRAPHS[kind] + ".onnx")).write_bytes(b"stand-in")
-    path.write_text(json.dumps(original))
+        original = write_model(root, "patch", patchSize=64, threshold=.4)
     return client, base, project, path, original
 
 
@@ -163,13 +156,14 @@ def test_missing_graph(two, kind, monkeypatch):  # noqa: F811
 
 def test_live_next_photo(site, monkeypatch):  # noqa: F811
     from backend.engine.getitune_runtime import Classifier
-    from backend.tests.test_crosscheck_good_label_seams_2026_12_26 import binary, model
     from backend.tests.test_crosscheck_paths import until
 
     place = site(OLD)
-    path = binary(place) / "model_meta.json"
+    place.move(CRACK)
+    place.train(passGate=dict(normalClass=OLD, cutoff=.7))
+    path = Path(place.project["models_dir"]) / MODEL / "model_meta.json"
     monkeypatch.setattr(Classifier, "predict", lambda self, image: (OLD, .99))
-    sent = place.api.post(model(place) + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
+    sent = place.api.post(f"{place.base}/models/{MODEL}/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
     run = f"{place.base}/inspections/{sent.raise_for_status().json()['id']}"
     try:
         (place.inbox / "first.png").write_bytes(place.picture())

@@ -13,6 +13,7 @@ import pytest
 from fastapi import Request, UploadFile
 from PIL import Image
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import (anomaly, designation, drift_watch, field_evidence, inspection, inspection_region, line_inference,
                             localization_gate, store)
 from backend.tests.stored_result_models import HARMED, WHOLE, two  # noqa: F401
@@ -224,9 +225,7 @@ def test_a_patch_model_passes_nothing_at_any_door(doors, monkeypatch, task, oper
     from backend.engine import patch_runtime
     project, ask = doors(task)
     root = Path(project["models_dir"]) / WHOLE
-    (root / "patch.onnx").touch()
-    meta = dict(task=task, threshold=.5, classes=["NG", "OK"], normalClasses=["OK"], patchSize=64, stride=64)
-    (root / "model_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    meta = write_model(root, "patch", task=task, patchSize=64, stride=64)
     answer = dict(width=64, height=64, score=.1, candidates=[], regions=[], verdict="REVIEW", reason="automatic_pass_suspended",
                   threshold=.5, verdictAtThreshold="OK", **(dict(prediction="OK", confidence=.9) if task == "classification" else {}))
 

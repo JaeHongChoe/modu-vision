@@ -893,11 +893,11 @@ def test_a_photo_scored_after_a_learned_enhancement_never_passes_automatically(t
     import json
 
     from backend.api.v2 import routes
-    from backend.engine.enhancement_runtime import LEARNED
+    from backend.api.v2.enhancement_options import EnhancementRecipe
+    from backend.tests.model_fixture import write_model
 
-    spec = dict(method=sorted(LEARNED)[0])
-    (tmp_path / "m").mkdir()
-    (tmp_path / "m" / "model_meta.json").write_text(json.dumps(dict(enhancement=spec)), encoding="utf-8")
+    spec = EnhancementRecipe(name="화질 개선", method="realesrnet").resolved()
+    write_model(tmp_path / "m", enhancement=spec)
     monkeypatch.setattr(routes, "require_original_bytes", lambda data: None)
     monkeypatch.setattr(routes, "require_model_kind", lambda *_, **__: dict(enhancement=spec))
     monkeypatch.setattr(routes.inspection_region, "prepare", lambda project, data, state: (data, None))
