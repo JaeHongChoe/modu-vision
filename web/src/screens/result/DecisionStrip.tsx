@@ -173,6 +173,9 @@ export function DecisionStrip({
                       : D.verdict[verdict]}
           </strong>
           {headline && project.activeModelId && <span>{D.active}.</span>}
+          {!stopped && (headline || unsure) && neverOpens(reason) && (
+            <span className="decision-sub">{D.verdictWhyNeverOpens}</span>
+          )}
           <span className="decision-sub">
             {next
               ? next

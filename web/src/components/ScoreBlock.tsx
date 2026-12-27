@@ -33,7 +33,7 @@ export function ScoreBlock({
       ]
     : [score !== null && M.outcome.accuracy(score)];
   return (
-    <div className="score">
+    <div className="score" data-zero-misses={o && o.defects > 0 && o.missed === 0}>
       <span className="num">
         {o
           ? o.defects > 0

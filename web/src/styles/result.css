@@ -1647,3 +1647,16 @@ button.ph-zoom:focus-visible {
   font-size: var(--fs-lg);
   line-height: 1.35;
 }
+
+/* 목록과 예상량을 따로 읽어도 놓침 상한 세 줄만큼 아래 단추가 밀리지 않도록 한다. */
+.score[data-zero-misses='true'] .num {
+  min-height: calc(3 * 1.35 * var(--fs-lg));
+}
+@container (min-width: 721px) and (max-width: 1250px) {
+  .verdict-hero:has(.score[data-zero-misses='true'])
+    + .decision
+    .decision-cards.has-classification
+    .decision-card[data-figure='miss'] {
+    min-height: calc(168px + 3 * 1.35 * var(--fs-lg));
+  }
+}
