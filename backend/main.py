@@ -153,8 +153,14 @@ class ProjectContextMiddleware:
             if scope['type'] == 'websocket':
                 await send({'type': 'websocket.close', 'code': 1008})
             elif v2_project is not None:
-                from backend.api.v2.scope import not_found_body
-                await JSONResponse(not_found_body(), status_code=404)(scope, receive, send)
+                from backend.api.v2.scope import refused_project
+                from starlette.concurrency import run_in_threadpool
+                try:
+                    status, body = await run_in_threadpool(refused_project, registry, v2_project, state.get('team_actor'), exc)
+                except sqlite3.OperationalError as error:
+                    response = await self.project_app.exception_handlers[sqlite3.OperationalError](Request(scope), error)
+                    return await response(scope, receive, send)
+                await JSONResponse(body, status_code=status)(scope, receive, send)
             else:
                 await JSONResponse({'detail': exc.detail}, status_code=exc.status_code)(scope, receive, send)
         try:
@@ -199,6 +205,9 @@ class ProjectContextMiddleware:
                     raise HTTPException(403, 'Explicit workspace context does not identify this project location')
         except HTTPException as exc:
             return await reject(exc)
+        if v2_project:
+            from backend.api.v2 import scope as v2_scope, unstarted
+            unstarted.works(Path(project['project_dir']) / 'v2', v2_scope.PROJECT_FILE)
         token = current_project_context.set(state.get('project_context'))
         from backend.engine.local_trace import begin_request_trace
         trace_observation = begin_request_trace(scope)

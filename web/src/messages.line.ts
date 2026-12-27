@@ -397,6 +397,9 @@ export const line = {
     starting: '시작하는 중…',
     startFailed: '실시간 검사를 시작하지 못했습니다.',
     active: (name: string) => `선택한 입력 폴더를 사용하는 실시간 검사가 있습니다 (${name}).`,
+    checking: '이 폴더를 사용하는 실시간 검사가 있는지 확인하고 있습니다.',
+    inUse:
+      '이미 실시간 검사에 사용하는 폴더입니다. 기존 검사를 열거나 다른 입력 폴더를 선택하십시오.',
     activeBody: '기존 검사를 열어 상태를 확인하거나 다른 입력 폴더를 선택하십시오.',
     open: '열기',
     failClosed:
@@ -485,12 +488,12 @@ export const line = {
   },
   // 관리자: API 키
   keys: {
-    title: '라인 API 키',
-    intro: '프로젝트를 선택한 뒤 라인 API 키와 웹훅, 메일 알림을 설정하십시오.',
+    title: '라인 키',
+    intro: '프로젝트를 선택한 뒤 라인 키와 통보 방식(웹훅, 메일)을 설정하십시오.',
     jumps: '라인 연동 바로가기',
     context: (name: string) => `프로젝트 · ${name}`,
-    webhook: '웹훅 설정',
-    mail: '메일 설정',
+    webhook: '통보(웹훅)',
+    mail: '통보(메일)',
     loading: '프로젝트 목록을 읽는 중입니다.',
     failed: '프로젝트 목록을 불러오지 못했습니다.',
     missing: '프로젝트를 찾을 수 없습니다. 목록에서 다시 선택하십시오.',
@@ -635,6 +638,9 @@ export const line = {
     end: '종료일',
     dayPlaceholder: 'yyyy-mm-dd',
     dayFailed: '서버의 날짜 기준을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
+    includesDeleted: '삭제한 검사의 결정 기록도 포함합니다.',
+    future: (zone: string, day: string) =>
+      `${zone} 기준으로 오늘은 ${day}입니다. 오늘 이후의 날짜에는 결정 기록이 없습니다.`,
     rangeNote: (zone: string) =>
       `날짜는 yyyy-mm-dd 형식으로 입력합니다. 시작일과 종료일을 모두 포함합니다. ${zone} · 매일 0시 기준입니다.`,
     dayInvalid: '날짜를 yyyy-mm-dd 형식으로 입력하십시오 (예: 2026-12-02).',
@@ -714,7 +720,7 @@ export const line = {
     forbidden: '관리자만 볼 수 있는 화면입니다.',
   },
   webhook: {
-    title: '통보 주소 (웹훅)',
+    title: '통보(웹훅)',
     lead: '결정, 수정, 운영 알림을 이 HTTPS 주소로 한 건씩 보냅니다. 서버는 전송 대기열에 먼저 저장한 뒤 별도 작업자가 전송하므로 서버가 다시 시작해도 남아 있습니다.',
     url: '수신 주소',
     urlHint:

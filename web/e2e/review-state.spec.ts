@@ -580,6 +580,11 @@ test('사람이 처리할 사본은 대기 중인 사본이 많아도 먼저 나
   const notice = page.getByRole('group', { name: '합격을 거둔 사진의 사본을 확인하십시오' });
   const items = notice.getByRole('list', { name: '사본을 확인할 사진' }).getByRole('listitem');
   await expect(items).toHaveCount(20);
+  const task = page.getByRole('heading', { name: '지금 할 일' });
+  await expect(task).toBeInViewport({ ratio: 1 });
+  expect((await task.boundingBox())!.y).toBeGreaterThan((await notice.boundingBox())!.y);
+  const frame = page.locator('.op-notices');
+  expect(await frame.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await expect(items.nth(0)).toContainText('사본을 넣었던 폴더인지 알 수 없음 · cam1-000031.png');
   await expect(items.nth(0)).toContainText('/srv/vision/line1/out · run-live-2-31-cam1-000031.png');
   await expect(items.nth(1)).toContainText('합격 폴더에 들어갔는지 알 수 없음 · cam2-000032.png');

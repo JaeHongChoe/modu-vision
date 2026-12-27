@@ -616,6 +616,39 @@ test('다각형을 닫자마자 누른 C도 그 영역까지 저장하고 확인
   }
 });
 
+test('그린 박스가 저장된 바로 뒤에 누른 C를 세고, 그 사이에 박스가 사라지지 않는다', async ({
+  page,
+}) => {
+  // 저장의 답과 화면의 목록은 서로 다른 그리기에 나올 수 있다. 목록을 알리는 0 ms 타이머를 늦추면 언제나 그렇게 된다.
+  await page.addInitScript(() => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) =>
+      real(run, ms || 60, ...rest)) as typeof window.setTimeout;
+  });
+  const id = await project('detection', '저장 바로 뒤의 확인', smallPhotos(2));
+  await openBoxes(page, id);
+  await drag(page, [0.3, 0.3], [0.5, 0.5]);
+  await expect(boxes(page)).toHaveCount(1);
+  // 첫 사진이 열려 있는 동안 그리기마다 박스를 세어 가장 적은 수를 남긴다
+  await page.evaluate(() => {
+    const data = document.body.dataset;
+    const count = () => {
+      if (document.querySelector('.nav-pos')?.textContent?.startsWith('1 /')) {
+        const now = document.querySelectorAll('.stage button.box').length;
+        data.least = String(Math.min(now, Number(data.least ?? now)));
+      }
+      requestAnimationFrame(count);
+    };
+    count();
+  });
+  await expect(line(page)).toContainText('저장됨');
+  await page.keyboard.press('c');
+  await expect(toast(page)).toHaveText('1번 사진을 박스 1개로 확인했습니다.');
+  await at(page, 2, 2);
+  expect(await page.evaluate(() => document.body.dataset.least)).toBe('1');
+  await expect.poll(saved(id, 1)).toEqual({ reviewed: true, boxes: 1 });
+});
+
 test('저장하지 못한 확인은 그 뒤에 그린 박스에 이어지지 않는다', async ({ page }) => {
   const id = await project('detection', '확인 저장 실패', smallPhotos(2));
   await openBoxes(page, id);

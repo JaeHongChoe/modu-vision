@@ -37,6 +37,7 @@ LEASE_SECONDS = mail_transport.DELIVERY_SECONDS + 30
 
 def schema(db):
     mail_recipients.schema(db)
+    db.execute("create table if not exists mes.reject_alerts(day text, channel text, primary key(day,channel))")
     db.execute("""create table if not exists mes.mail_route(id integer primary key check(id=1),
                recipients text not null, actor text, updated_at text)""")
     db.execute("create table if not exists mes.mail_active(kind text, id text, last_photo text, primary key(kind,id))")
@@ -132,6 +133,7 @@ TITLES = {
     "backup_failed": "예약 백업 실패",
     "backup_overdue": "백업 기한 초과",
     "low_disk_space": "저장 공간 부족",
+    "daily_rejections": "오늘 검사 불합격 비율 높음",
     "certificate_ending": "서버 인증서 만료",
     "designation_removed": "운영 모델 지정 해제",
     "model_files_changed": "운영 모델 파일 변경",
@@ -144,6 +146,7 @@ TITLES = {
     "test": "시험 메일",
 }
 ACTIONS = {
+    "daily_rejections": "운영 → 현황에서 오늘 검사한 사진의 불합격 수를 확인하고 촬영 조건과 모델을 점검하십시오.",
     "input_stopped": "운영 → 현황에서 검사 입력 상태를 확인하고, 카메라·폴더·라인 장비를 점검하십시오.",
     "frozen_camera": "운영 → 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
     "backup_failed": "서버의 백업 로그를 확인하고 백업을 다시 실행하십시오.",
@@ -284,6 +287,7 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
               else "사본이 없는 사진마다 한 번 알립니다." if kind == "pass_copy_missing"
               else "근거 판정이 바뀐 라인 합격마다 한 번 알립니다." if kind == "line_pass_withdrawn"
               else "한 번의 변경을 한 통으로 알립니다. 기록마다 따로 보내지 않습니다." if kind == "passes_changed"
+              else "서버 날짜를 기준으로 프로젝트마다 하루에 한 번 알립니다." if kind == "daily_rejections"
               else "같은 상태가 이어지는 동안에는 다시 보내지 않습니다. 상태가 바뀌면 다시 알립니다.",
               f"전송 번호: {delivery_id}", "", "이 메일은 자동으로 발송되었습니다. 회신하지 마십시오."]
     config = mail_transport.settings()

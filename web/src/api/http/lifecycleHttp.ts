@@ -1,3 +1,4 @@
+import type { RejectHolds } from '../generated';
 import type {
   DeletedModel,
   DiskReport,
@@ -19,6 +20,8 @@ const cleanup = (at?: string) => (at === undefined ? '' : `?cleanupOf=${enc(at)}
 
 export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
   return {
+    removalHolds: (p, run) =>
+      http.get<RejectHolds | null>(`${base(p)}/removal-holds${run ? `?run=${enc(run)}` : ''}`),
     deleteModel: (p, m, at) =>
       http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${cleanup(at)}`),
     getInspectionArchive: (p, r) =>

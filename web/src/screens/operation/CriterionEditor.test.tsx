@@ -18,7 +18,7 @@ const project: Project = {
   access: { role: 'manager', actions: ['read', 'operate'] },
 };
 
-function editor(criterion: Partial<PassCriterion>) {
+function editor(criterion: Partial<PassCriterion>, stopped = false) {
   return renderToStaticMarkup(
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient()}>
@@ -31,7 +31,7 @@ function editor(criterion: Partial<PassCriterion>) {
             stale={false}
             conflict={false}
             modelPending={false}
-            stopped={false}
+            stopped={stopped}
             onCheck={async () => undefined}
             change={async () => ({}) as never}
           >
@@ -61,4 +61,9 @@ describe('자동 합격 예외', () => {
     const html = editor({ rule: 'manager_exception', exceptionEnabled: true, reason: '시험' });
     expect(html).not.toContain('type="checkbox"');
   });
+});
+
+it('사진 수를 높이기 전에 낮출 수 없는 조건을 표시한다', () => {
+  expect(editor({}, true)).toContain('다시 낮출 수 없습니다');
+  expect(editor({})).not.toContain('다시 낮출 수 없습니다');
 });

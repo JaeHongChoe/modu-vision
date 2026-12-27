@@ -10,13 +10,14 @@ const down = new ApiError('unreachable', '서버에 연결하지 못했습니다
 const page = (error: unknown) =>
   renderToStaticMarkup(
     <MemoryRouter>
-      <RunReadError projectId="p1" error={error} onRetry={() => undefined} />
+      <RunReadError runId="12345678" projectId="p1" error={error} onRetry={() => undefined} />
     </MemoryRouter>,
   );
 
 describe('검사를 읽지 못한 화면', () => {
   it('없는 검사는 목록으로 가는 단추를 두고 다시 시도를 두지 않는다', () => {
     const html = page(missing);
+    expect(html).toContain('검사 번호 123456');
     expect(html).toContain('이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오.');
     expect(html).toContain('<a class="btn" href="/p/p1/operate/inspect"');
     expect(html).not.toContain('다시 시도</button>');
@@ -34,7 +35,10 @@ describe('검사를 읽지 못한 화면', () => {
     expect(keepsPage(down)).toBe(true);
     expect(keepsPage(new ApiError('disk_nearly_full', '저장 공간 부족'))).toBe(true);
     expect(keepsPage(new TypeError('Failed to fetch'))).toBe(true);
+    expect(keepsPage(new ApiError('http-503', '조회 실패'))).toBe(true);
+    expect(keepsPage(new ApiError('unauthorized', '다시 로그인하십시오.'))).toBe(false);
     expect(keepsPage(missing)).toBe(false);
+    expect(keepsPage(new ApiError('http-404', '없음'))).toBe(false);
     expect(keepsPage(new ApiError('forbidden', '권한이 없습니다.'))).toBe(false);
   });
 

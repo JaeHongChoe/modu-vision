@@ -114,7 +114,7 @@ test('학습 시작 화면은 승인된 파일이 필요하다는 것과 이 서
   await expect(file).toContainText('승인된 파일 있음');
   await expect(file).not.toHaveClass(/is-short/);
   await page.goto('/p/recent-bracket/train?fake=fast,no-pretrained');
-  await expect(file).toContainText('승인된 파일 없음');
+  await expect(file).toContainText('설치되지 않음');
   await expect(file).toHaveClass(/is-short/);
 
   // 영역 분할: 파일이 있으면 같은 안내가, 없으면 까닭과 할 일을 말하는 경고가 보인다
@@ -158,7 +158,8 @@ test('불량 위치 검출은 유형 선택과 학습 전에 필요한 것과 �
   );
   // 만들기 전에 승인된 파일이 없다고 경고하고 등록 화면으로 가는 길을 준다
   const warning = main.getByTestId('pretrained-create-warning');
-  await expect(warning).toContainText('승인된 사전 학습 파일이 없습니다');
+  await expect(warning).toContainText('사전 학습 파일 · 설치되지 않음');
+  await expect(main.getByText(/설치되지 않음/)).toHaveCount(1);
   await expect(warning.getByRole('link', { name: '사전 학습 파일 등록' })).toHaveAttribute(
     'href',
     '/admin/pretrained',
@@ -239,6 +240,10 @@ test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 
     await expect(start).toBeDisabled();
     await reachable(start, confirm);
     await capture(page, `train-start-${width}x${height}-confirm`, false);
+    await main.getByRole('link', { name: '까닭과 해결 방법 보기' }).click();
+    await expect(main.locator('#designation-reason')).toBeFocused();
+    await expect(main.locator('#designation-reason')).toBeInViewport();
+    await expect(confirm).not.toBeChecked();
     await stretch(height);
     await reachable(start, confirm);
     await confirm.focus();
@@ -259,6 +264,7 @@ test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 
     await expect(confirm).toHaveCount(0);
     await reachable(start);
     await capture(page, `train-start-${width}x${height}-plain`, false);
+    await expect(main.getByRole('link', { name: '까닭과 해결 방법 보기' })).toHaveCount(0);
     await stretch(height);
     await reachable(start);
   }

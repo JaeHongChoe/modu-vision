@@ -190,6 +190,8 @@ export const reviewFlow = {
   remaining: (n: number) => (n === 0 ? '확인 대기 없음' : `확인 대기 ${num(n)}장`),
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
+  unchecked: (n: number) => `모델이 불합격으로 본 사진 ${num(n)}장은 사람이 확인하지 않았습니다.`,
+  checkRejects: '불합격 사진 확인',
   doneTitle: '재검 사진을 모두 확정했습니다',
   doneTeam: '두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.',
   doneNext:

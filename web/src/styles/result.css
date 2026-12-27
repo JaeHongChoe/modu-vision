@@ -771,6 +771,14 @@ button.ph-zoom:focus-visible {
 .judge-reason {
   margin-top: var(--s-2);
 }
+/* 칸별 사진과 입력 크기를 읽는 동안에도 두 번째 줄의 자리를 유지한다. */
+.score .cm caption {
+  min-height: calc(2lh + var(--s-2));
+}
+.result-reading {
+  display: block;
+  min-height: 1lh;
+}
 .score caption {
   text-align: left;
   padding-bottom: var(--s-2);
@@ -1016,6 +1024,10 @@ button.ph-zoom:focus-visible {
 
 /* 결과 화면 맨 위: 이 화면의 숫자가 어느 모델의 것인가 (운영 모델이 아니면 그렇다고 말한다) */
 /* 이름을 읽는 동안에도 운영 모델 표시와 같은 높이를 확보한다. */
+.model-result-link {
+  display: inline-block;
+  white-space: nowrap;
+}
 .result-model-line {
   min-height: 25px;
   margin: 0 0 var(--s-3);
@@ -1166,6 +1178,12 @@ button.ph-zoom:focus-visible {
   font-size: var(--fs-lg);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+.decision-classification strong.warn-text {
+  font-size: var(--fs-display);
+}
+.decision-classification:has(strong.warn-text) .decision-num {
+  font-size: var(--fs-sm);
 }
 #wrong-good {
   scroll-margin-block-start: calc(var(--header-h) + var(--s-4));
@@ -1638,4 +1656,28 @@ button.ph-zoom:focus-visible {
   background: transparent;
   object-fit: cover;
   opacity: 0.8;
+}
+
+.score .num:has(.score-bound),
+.decision-card:has(.decision-bound) .decision-num,
+.decision-bound,
+.decision-card[data-figure='review'] .decision-num.warn-text {
+  font-size: var(--fs-lg);
+  line-height: 1.35;
+}
+
+/* 목록과 예상량을 따로 읽어도 놓침 상한 세 줄만큼 아래 단추가 밀리지 않도록 한다. */
+.score[data-zero-misses='true'][data-class-errors='true'] .cap + .cap {
+  min-height: 3lh;
+}
+.score[data-zero-misses='true'][data-class-errors='false'] .num {
+  min-height: calc(3 * 1.35 * var(--fs-lg));
+}
+@container (min-width: 721px) and (max-width: 1250px) {
+  .verdict-hero:has(.score[data-zero-misses='true'])
+    + .decision
+    .decision-cards.has-classification
+    .decision-card[data-figure='miss'] {
+    min-height: calc(168px + 3 * 1.35 * var(--fs-lg));
+  }
 }

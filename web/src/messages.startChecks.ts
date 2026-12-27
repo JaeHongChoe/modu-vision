@@ -13,6 +13,7 @@ export const startChecks = {
     link: '중복 사진 화면에서 정리',
   },
   blocker: {
+    reason: '까닭과 해결 방법 보기',
     title: '이 학습은 운영에 지정할 수 없는 모델이 됩니다',
     confirm: '운영에 지정할 수 없는 모델임을 알고 학습을 시작합니다.',
   },

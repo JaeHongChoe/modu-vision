@@ -36,13 +36,17 @@ const shown = (over: Partial<Results>) =>
   );
 const big = (html: string) => /class="num">([^<]*)</.exec(html)?.[1];
 
-it('큰 숫자는 놓친 불량이고 정확도는 어떤 결과에서도 큰 숫자가 되지 않습니다', () => {
-  const outcome = { defects: 5, missed: 5, errors: 5, goods: 95, overcalls: 0 };
+it('오분류가 없으면 놓친 불량을 크게 표시하고 정확도는 작게 표시합니다', () => {
+  const outcome = { defects: 5, missed: 5, errors: null, goods: 95, overcalls: 0 };
   const judged = shown({ outcome });
   expect(big(judged)).toBe('5 / 5');
   expect(judged).toContain('놓친 불량 / 불량 사진');
   expect(judged).toContain('양품 95장 중 0장 과검출 · 정답 95 / 100 · 정확도 95%');
   expect(big(shown({ outcome: { ...outcome, defects: 0, missed: 0 } }))).toBe('미측정');
+  const wrong = shown({ outcome: { ...outcome, errors: 3, missed: 0 } });
+  expect(big(wrong)).toBe('3 / 5');
+  expect(wrong).toContain('불량을 양품으로 오분류');
+  expect(wrong).toContain('저장한 판정 기준에서 놓친 불량 0장');
   const sorted = shown({});
   expect(big(sorted)).toBe('95 / 100');
   expect(sorted).toContain('시험 사진 정답');

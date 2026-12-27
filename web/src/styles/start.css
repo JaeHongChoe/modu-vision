@@ -255,6 +255,9 @@
   align-items: center;
   gap: var(--s-1);
 }
+.recent-row .meta > .warn-text {
+  display: block;
+}
 .recent-row .recent-open {
   flex: 1;
   min-width: 0;
@@ -515,4 +518,11 @@
     padding-left: calc(48px + var(--s-4));
     white-space: normal;
   }
+}
+
+.home-block[aria-labelledby='home-resume'][aria-busy='true'] {
+  min-height: 15rem;
+}
+.home > :first-child > .row {
+  min-height: 2.5rem;
 }

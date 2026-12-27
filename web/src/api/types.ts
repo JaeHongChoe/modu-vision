@@ -234,6 +234,7 @@ export interface InputChange {
 }
 
 export interface ProjectSummary {
+  photoCount?: number;
   normalLabelRequired?: boolean;
   unlinkedInspections?: number;
   createdBy?: string;
@@ -1177,10 +1178,14 @@ export interface Api {
   /** 현재 이름표로 다시 평가한 기록과 새 평가. 서버가 제공할 때만 있다. */
   readonly evaluations?: EvaluationApi;
   /** 학습 자료와 지금 사진·이름표의 차이. 서버가 제공할 때만 있다. */
-  getInputChanges?(projectId: string): Promise<InputChange[]>;
+  getInputChanges?(projectId: string, latest?: boolean): Promise<InputChange[]>;
 
   /** 처음 여는 큰 모델은 서버가 사진을 확인하고 평가하는 동안 onWait로 알린다. */
-  getResults(projectId: string, onWait?: (stage: EvaluationStage) => void): Promise<Results>;
+  getResults(
+    projectId: string,
+    onWait?: (stage: EvaluationStage) => void,
+    modelId?: string,
+  ): Promise<Results>;
   getDeletedModelSummary?(projectId: string, modelId: string): Promise<DeletedModelSummary>;
   resolveWrongPhoto(
     projectId: string,
@@ -1250,7 +1255,11 @@ export interface Api {
     source: InspectionSource,
     expected?: InspectionChoice,
   ): Promise<InspectionRun>;
-  listInspections(projectId: string, archive?: InspectionArchiveFilter): Promise<InspectionRun[]>;
+  listInspections(
+    projectId: string,
+    archive?: InspectionArchiveFilter,
+    unreadable?: (ids: string[]) => void,
+  ): Promise<InspectionRun[]>;
   getInspection(projectId: string, runId: string): Promise<InspectionRun>;
   /** 진행 중인 한 장까지 기록하고 멈춘다. */
   cancelInspection(projectId: string, runId: string): Promise<InspectionRun>;

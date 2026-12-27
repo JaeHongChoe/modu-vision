@@ -66,6 +66,7 @@ export interface InspectionPace {
 }
 
 export interface InspectionRun {
+  uncheckedRejects?: InspectionStatus['uncheckedRejects'];
   /** 실시간 검사는 가장 최근 묶음에 적용한 규칙입니다. 각 사진은 자신의 접수 시점을 따릅니다. */
   appliedRegion?: AppliedInspectionRegion | null;
   /** 결과를 지금 저장할 수 없어 기다린다. 저장할 수 있게 되면 서버가 이어서 한다. */

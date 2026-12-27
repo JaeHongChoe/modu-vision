@@ -35,7 +35,8 @@ test.describe('고해상도 화면', () => {
   test('맞춤에서 필요한 원본 조각을 기다리는 동안 첫 합격과 확정 기록', async ({ page }) => {
     const run = JSON.parse(await fixture('review_photo_fixture')) as Run;
     await page.setViewportSize({ width: 1920, height: 1080 });
-    for (const [i, delay] of [100, 300, 1000, Infinity].entries()) {
+    // 4초: 느린 기기에서도 두 번째 누름까지 원본이 오지 않는다 (1초이면 그 사이에 도착할 때가 있다)
+    for (const [i, delay] of [100, 300, 4000, Infinity].entries()) {
       const tile = new RegExp(`/photos/${i + 1}/view/0/1/0[.]jpg`);
       let started!: (at: number) => void;
       const base = new Promise<number>((done) => (started = done));

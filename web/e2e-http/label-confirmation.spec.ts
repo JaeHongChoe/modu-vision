@@ -23,10 +23,12 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   test.setTimeout(900_000);
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width: 1366, height: 900 });
-  // 짧은 학습이 시험 불량을 모두 맞히면 볼 것이 없다. 놓친 불량이 나온 프로젝트로 진행하고, 세 번 안에 나오지 않으면 실패한다.
-  const prepare = async (turn: number) => {
+  // 놓친 불량이 있어야 볼 것이 있고, 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없다. 맞힌 불량과 놓친 불량이 함께
+  // 나온 프로젝트로 진행하고, 세 번 안에 나오지 않으면 실패한다. 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시
+  // 준비할 때는 다른 사진을 쓴다. 아래에서 고른 세 묶음은 모두 시험 불량 15장 가운데 3장을 놓친 것이다.
+  const prepare = async (set: number) => {
     const { id } = await api<{ id: string }>('/projects', {
-      name: `이름표 확인 요청 ${turn}`,
+      name: `이름표 확인 요청 ${set}`,
       task: 'classification',
       variant: 'goodbad',
     });
@@ -36,17 +38,17 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
       ...Array.from({ length: 160 }, (_, i) => ({
         name: `good-${i}.png`,
         path: `정상/good-${i}.png`,
-        buffer: partImage(5000 + i, false),
+        buffer: partImage(set * 10_000 + 5000 + i, false),
       })),
       ...Array.from({ length: 60 }, (_, i) => ({
         name: `bad-${i}.png`,
         path: `불량/bad-${i}.png`,
-        buffer: partImage(6000 + i, true),
+        buffer: partImage(set * 10_000 + 6000 + i, true),
       })),
       ...Array.from({ length: 40 }, (_, i) => ({
         name: `doubt-${i}.png`,
         path: `불량/doubt-${i}.png`,
-        buffer: partImage(7000 + i, false),
+        buffer: partImage(set * 10_000 + 7000 + i, false),
       })),
     ]);
     // 화면처럼 방금 읽은 설정의 판번호를 함께 보낸다.
@@ -60,11 +62,15 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     const results = `${base}/models/${model}/results`;
     return { id, base, model, results, recorded: await api<ModelResultsResponse>(results) };
   };
-  const passed = (r: ModelResultsResponse) =>
-    (r.mistakes ?? []).filter((m) => m.truth === '불량' && m.prediction === '정상').length;
-  let ready = await prepare(1);
-  for (let again = 0; again < 2 && !passed(ready.recorded); again += 1)
-    ready = await prepare(again + 2);
+  const eligible = (r: ModelResultsResponse) => {
+    const wrong = (r.mistakes ?? []).filter(
+      (m) => m.truth === '불량' && m.prediction === '정상',
+    ).length;
+    return wrong > 0 && wrong < (r.evaluationFacts?.defects ?? 0);
+  };
+  let ready = await prepare(7);
+  for (const set of [9, 11]) if (!eligible(ready.recorded)) ready = await prepare(set);
+  expect(eligible(ready.recorded)).toBe(true);
   const { id, base, model, results, recorded } = ready;
 
   await page.goto(`/p/${id}/result`);

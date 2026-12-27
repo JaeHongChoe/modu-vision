@@ -44,6 +44,7 @@ class FieldNotice(BaseModel):
     lineDecisionId: str | None = None
     goodOnlyUnverified: bool | None = None
     goodOnlyFirstMiss: bool | None = None
+    missSource: Literal["audit", "automatic", "held"] | None = None
     gate: dict
     previousGate: dict
 
@@ -167,6 +168,23 @@ class _UnknownInspection(Exception):
     """The fault is already logged with its inspection number."""
 
 
+def miss_source(db, notice):
+    """Older notices did not keep the intake assignment. Do not guess from the current gate."""
+    from . import field_evidence, record_recovery
+    row = db.execute("select body from mes.decisions where id=?", (notice.get("decisionId"),)).fetchone()
+    item = record_recovery.readable(row[0]) if row else None
+    if not item:
+        return None
+    assignment = field_evidence.assigned(item)
+    if assignment.get("stream") == "audit":
+        return "audit"
+    if assignment.get("automaticPass"):
+        return "automatic"
+    if assignment.get("wouldPass") or assignment.get("passWithheld"):
+        return "held"
+    return None
+
+
 def summarize(project, actor=None):
     from . import field_evidence
     from .model_kind import project_model_kind
@@ -256,6 +274,8 @@ def summarize(project, actor=None):
                 notice = json.loads(last[0]) if last else None
                 if facts.get("fieldReason") in field_evidence.MODEL_STOPS:
                     notice = field_evidence.stop_notice(db, designated, config["target"], facts["fieldReason"])
+                if notice and notice.get("type") == "field_pass_miss":
+                    notice["missSource"] = miss_source(db, notice)
         # Show the operating classifier's current role. A category-only run
         # never issues pass/fail decisions, even if a previous role left a
         # hold in the field evidence. Keep historical notices and run counts.

@@ -167,6 +167,17 @@ describe('후보 시험이 만든 모델은 지정하지 않으면 쓰지 않는
     expect(s.calls.map((c) => c.url)).toEqual(Array(4).fill('/projects/p1'));
   });
 
+  it('주소의 모델과 다른 평가를 보내면 사진과 수를 모두 거부한다', async () => {
+    const s = fakeServer((route) => {
+      if (route === 'GET /projects/p1') return project({ activeModelId: 'job_old' });
+      if (route === 'GET /projects/p1/models/job_new/results') return { modelId: 'job_old' };
+      throw Error(route);
+    });
+    await expect(
+      createHttpApi({ fetch: s.fetchImpl }).getResults('p1', undefined, 'job_new'),
+    ).rejects.toMatchObject({ message: R.modelChanged });
+  });
+
   it('목록보다 평가가 먼저 도착해도 평가를 읽는 사이에 바뀐 운영 모델과 섞지 않는다', async () => {
     for (const active of ['job_new', 'job_old']) {
       let fetched = false;

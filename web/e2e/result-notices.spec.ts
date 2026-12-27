@@ -65,6 +65,22 @@ for (const size of SIZES) {
       }
     });
 
+    test('내려받기 단추가 창의 맨 아래에 있어도 거절한 이유가 보인다', async ({ page }) => {
+      await page.goto('/p/recent-screw/operate/records?fake=fast&record=decisions-refused');
+      const button = page.getByRole('button', { name: 'CSV로 내려받기' });
+      await expect(button).toBeEnabled();
+      await button.evaluate((it) =>
+        window.scrollBy({
+          top: it.getBoundingClientRect().bottom + 4 - window.innerHeight,
+          behavior: 'instant',
+        }),
+      );
+      await button.click();
+      await expect(
+        page.getByRole('alert').filter({ hasText: '계속 바뀌어 내려받지 못했습니다' }),
+      ).toBeInViewport({ ratio: 1 });
+    });
+
     test('적용한 양품 이름표를 확인할 수 없는 사진은 누구에게 물을지 말한다', async ({ page }) => {
       await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=normal-unknown');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });

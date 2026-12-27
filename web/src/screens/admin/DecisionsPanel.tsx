@@ -69,6 +69,7 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
   return (
     <RecordListing
       key={timeZone}
+      today={day.data.day}
       projectId={projectId}
       timeZone={timeZone}
       zoneLabel={overview.today.zone(timeZone, legacy)}
@@ -78,7 +79,12 @@ export function DecisionRecords({ projectId }: { projectId: string }) {
 
 type RecordClock = { timeZone: string; zoneLabel: string };
 
-function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { projectId: string }) {
+function RecordListing({
+  projectId,
+  timeZone,
+  zoneLabel,
+  today,
+}: RecordClock & { projectId: string; today: string }) {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const canSearch = Boolean(useApi().trends);
@@ -284,7 +290,7 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
                 <b>{L.decisions.all}</b> ·{' '}
               </>
             )}
-            <span>{L.decisions.rangeNote(zoneLabel)}</span>
+            <span>{L.decisions.rangeNote(zoneLabel)}</span> {L.decisions.includesDeleted}
           </p>
           {canSearch && (
             <details>
@@ -360,7 +366,13 @@ function RecordListing({ projectId, timeZone, zoneLabel }: RecordClock & { proje
           </div>
         )}
         {data && data.items.length === 0 && (
-          <p className="muted">{search ? S.empty : L.decisions.empty}</p>
+          <p className="muted">
+            {startIn.trim() > today
+              ? L.decisions.future(zoneLabel, today)
+              : search
+                ? S.empty
+                : L.decisions.empty}
+          </p>
         )}
         {data && data.items.length > 0 && (
           <div className="table-scroll">

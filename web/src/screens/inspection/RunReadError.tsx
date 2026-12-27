@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../components/Button';
 import { ErrorBlock } from '../../components/StateMessage';
+import { formatShortId } from '../../domain/format';
+import { runStart } from '../../messages.review';
 import { common } from '../../messages';
 import { readError } from '../../messages.sfRun';
 import { operatePath } from '../operation/paths';
@@ -13,15 +15,18 @@ import './run-read-error.css';
 /** 검사를 한 번도 읽지 못했거나 더는 볼 수 없는 화면. 모든 역할이 같은 문장과 같은 길을 본다. */
 export function RunReadError({
   projectId,
+  runId,
   error,
   onRetry,
 }: {
   projectId: string;
+  runId: string;
   error: unknown;
   onRetry: () => void;
 }) {
   return (
     <section className="screen">
+      <h1>{runStart.runIdTitle(formatShortId(runId))}</h1>
       <ErrorBlock message={runErrorMessage(error)} {...(missingRun(error) ? {} : { onRetry })}>
         <Link className="btn" to={operatePath(projectId, 'inspect')}>
           {readError.toList}

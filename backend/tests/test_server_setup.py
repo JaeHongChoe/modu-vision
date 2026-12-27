@@ -456,6 +456,7 @@ def test_summary_lists_only_affected_projects_and_marks_partial_results(setup_ap
 
     monkeypatch.setattr(server_setup, "_project_alerts", failed)
     alerts = api.get("/api/v2/server/admin-summary").json()["alerts"]
+    assert alerts["projectIdsByAlert"] == {"failedAlerts": ["0"]}
     assert alerts["affectedProjects"] == [projects[0]]
     assert alerts["projectsWithIssues"] == 1 and alerts["projectsChecked"] == 2
     assert alerts["incomplete"] is True
@@ -756,6 +757,7 @@ def test_admin_summary_continues_after_a_full_page_and_separates_read_errors(set
     tail = api.get(endpoint, params={"alertOffset": first["nextOffset"]}).json()["alerts"]
     assert tail["projectsChecked"] == 1 and tail["nextOffset"] is None and tail["incomplete"]
     assert tail["failedAlerts"] == 1 and tail["affectedProjects"] == [projects[-2]]
+    assert tail["projectIdsByAlert"] == {"failedAlerts": [projects[-2]["id"]]}
     assert tail["unavailableProjects"] == [projects[-1]]
     assert api.get(endpoint, params={"alertOffset": -1}).status_code == 422
     assert first["beforeDigest"] is None and tail["nextDigest"] is None

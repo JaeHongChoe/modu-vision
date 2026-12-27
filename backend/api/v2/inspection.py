@@ -2218,7 +2218,7 @@ def _waiting_passes(buckets, number):
     return [entry for entry in [*buckets, dict(bucket="REVIEW", pending=1, n=number)] if entry["n"] > 0]
 
 
-def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None):
+def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None, detail=False):
     """``reader``: who asks (``actor``). ``held_passes``: ``carried.held_passes`` of the project, where many inspections are asked."""
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
@@ -2339,6 +2339,14 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 review_count += n
             if recipe["mode"] != "sorting" or not pending:
                 counts[bucket] = counts.get(bucket, 0) + n
+        if detail and not review_count and recipe["mode"] != "sorting" and counts.get("NG"):
+            # Only on a finished review. No list scan, no inference from a partially loaded page.
+            n, first = db.execute("""
+                select count(*), min(p.id) from status_items s join photos p on p.id=s.id
+                where s.processed=1 and s.bucket=json_quote('NG') and p.decision is null
+            """).fetchone()
+            if n:
+                recipe["uncheckedRejects"] = dict(count=n, first=first)
         if waiting and tell_waiting:
             # The part of reviewCount that nobody has to decide first. A person who decides photos is not told: the
             # number would say how many of them had been passed.
@@ -2391,7 +2399,7 @@ def _status_at_one_moment(request, project, root):
     moment, so they are read again afterwards and a change starts the reading again. Returns (status, settings)."""
     state = getattr(request.state, "inspection_check_state", None) or {}
     for _ in range(3):
-        summary = status(root, project=project, check_state=state,
+        summary = status(root, project=project, check_state=state, detail=True,
                          tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request))
         latest, _ = store.metadata(project)
         if review_counts.check_settings(latest, root.name) == review_counts.check_settings(state, root.name):
@@ -2426,7 +2434,7 @@ def list_inspections(project_id: str, request: Request,
 def _inspection_page(project, request, state, archive, modelId, limit, offset):
     archives = state.get("archivedInspections", {})
     zone = display_names.display_zone(request)
-    items, held = [], None
+    items, held, unreadable = [], None, []
     remaining = offset
     with ledger()._connect() as jobs:
         for jid, initial in jobs.execute(
@@ -2440,27 +2448,40 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
             category = "deleted" if info.get("deletedAt") else "archived" if info else "active"
             if archive != "all" and archive != category and not (archive == "available" and category != "deleted"):
                 continue
+            if len(items) + len(unreadable) == limit:
+                break
             root = home(project) / jid
-            if category == "deleted":
-                if "summary" not in info:
+            if category == "deleted" and "summary" not in info:
+                continue
+            # Only a watch whose initial model differs needs its switch history to decide membership.
+            if modelId is not None and initial != modelId:
+                if category == "deleted":
+                    saved = info["summary"]
+                    if saved.get("modelId") != modelId and not any(
+                        item.get("previousModelId") == modelId for item in saved.get("modelSwitches") or []
+                    ):
+                        continue
+                elif root.is_symlink() or not store.run_file(root):
                     continue
-            elif root.is_symlink() or not store.run_file(root):
+                else:
+                    try:
+                        if not uses_model(root, modelId):
+                            continue
+                    except ApiV2Error:
+                        raise
+                    except Exception as exc:
+                        if unstarted.passing(exc):
+                            raise
+                        if not unstarted.inspection_unreadable(project, jid, exc):
+                            unstarted.omitted(project, jid)
+                        continue
+            if remaining:
+                remaining -= 1
+                continue
+            if category != "deleted" and (root.is_symlink() or not store.run_file(root)):
+                unreadable.append(jid)
                 continue
             try:
-                # The job only records the first designation. Apply the filter before
-                # paging, including when only the archived summary still exists.
-                if modelId is not None and initial != modelId:
-                    if category == "deleted":
-                        saved = info["summary"]
-                        if saved.get("modelId") != modelId and not any(
-                            item.get("previousModelId") == modelId for item in saved.get("modelSwitches") or []
-                        ):
-                            continue
-                    elif not uses_model(root, modelId):
-                        continue
-                if remaining:
-                    remaining -= 1
-                    continue
                 if category == "deleted":
                     summary = info["summary"]
                     if not getattr(request.state, "tell_waiting", True) and summary.get("mode") != "sorting":
@@ -2479,6 +2500,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
             except ApiV2Error:
                 if store.run_file(root):
                     raise
+                unreadable.append(jid)
                 continue
             except Exception as exc:
                 if store.run_file(root):
@@ -2486,12 +2508,11 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                         raise
                     if not unstarted.inspection_unreadable(project, jid, exc):
                         unstarted.omitted(project, jid)
+                unreadable.append(jid)
                 continue
             summary = _status_for_reader(summary, zone, state)
             items.append(dict(summary, archivedAt=info.get("at"), deletedAt=info.get("deletedAt"),
                               cleanupPending=category == "deleted" and deleted_run_files_remain(project, jid)))
-            if len(items) == limit:
-                break
     candidates = {row["id"] for row in items if row["archivedAt"] and not row["deletedAt"] and row["reviewCount"]}
     if candidates:
         from . import field_evidence
@@ -2499,7 +2520,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
         for row in items:
             if row["id"] in required:
                 row["pendingFieldReview"] = True
-    return {"items": items}
+    return {"items": items, **({"unreadable": unreadable} if unreadable else {})}
 
 
 @router.get("/inspections/{jid}", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("read"))

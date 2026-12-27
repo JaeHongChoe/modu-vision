@@ -1,3 +1,4 @@
+import { dailyForecast, noGoodPass, workloadRange } from '../../domain/workloadRange';
 import { reviewLoad } from '../../domain/resultDecision';
 import { useId } from 'react';
 import { regionHold } from '../../messages.region';
@@ -55,6 +56,7 @@ export function ReviewFigure({
   const f = query.isError || query.isFetching ? undefined : query.data;
   const ev = f?.evaluation;
   const { per, all, gap } = reviewLoad(f);
+  const { range, only, none } = workloadRange(f);
   return (
     <>
       <span className="decision-q">{D.review}</span>
@@ -92,6 +94,8 @@ export function ReviewFigure({
                   : regionHold[f.regionHold!]}
           </span>
         </>
+      ) : none ? (
+        <strong className="decision-num warn-text">{noGoodPass}</strong>
       ) : gap ? (
         <>
           <strong className="decision-num">{M.deferred}</strong>
@@ -99,7 +103,10 @@ export function ReviewFigure({
         </>
       ) : per !== null ? (
         <>
-          <strong className="decision-num">{all ? D.reviewAll : D.reviewValue(per)}</strong>
+          <strong className="decision-num">
+            {all ? D.reviewAll : only ? (range ?? M.deferred) : D.reviewValue(per)}
+          </strong>
+          {!all && !only && range && <strong>{range}</strong>}
           <span className="decision-sub">
             {all ? (f?.auditPercent === 100 ? D.reviewAllSub : D.reviewHeldAll) : D.reviewSub}
           </span>
@@ -196,16 +203,8 @@ export function ForecastView({
   const daily = f.daily;
   const { all, gap } = reviewLoad(f);
   const allBySampling = all && f.auditPercent === 100;
-  const dailyText = gap
-    ? M.missingSample(gap, ev?.split)
-    : daily &&
-      (all
-        ? allBySampling
-          ? M.dailyAll(daily.photos)
-          : M.dailyHeldAll(daily.photos)
-        : daily.source === 'recent'
-          ? M.daily(daily.toPerson, daily.photos, afterDesignation)
-          : M.dailyExample(daily.toPerson, daily.photos, afterDesignation));
+  const { none, only, dailyRange } = workloadRange(f);
+  const dailyText = dailyForecast(f, afterDesignation);
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
@@ -225,13 +224,15 @@ export function ForecastView({
   if (variant === 'summary')
     return regionNote || dailyText ? (
       <p className="routing-summary" data-testid="routing-forecast">
-        {!regionNote && !gap && daily && (
+        {!regionNote && !none && !gap && daily && (
           <span className="small muted">
             {daily.source === 'recent' ? M.volumeRecent(daily.days) : M.volumeExample} ·{' '}
           </span>
         )}
         {regionNote ?? dailyText}
         {!regionNote &&
+          !none &&
+          !only &&
           !all &&
           !gap &&
           daily?.toPersonLow != null &&
@@ -246,7 +247,8 @@ export function ForecastView({
   const compact = variant === 'dialog';
   const stored = f.stored;
   const field = f.field;
-  const fastest = holdNotice || designationBlocked ? [] : (f.fastest ?? []);
+  const fastest =
+    f.modelUse?.code === 'not_usable' || holdNotice || designationBlocked ? [] : (f.fastest ?? []);
   const tabled = !compact && !!f.progress;
   // 합격 기준을 정하지 못하는 모델은 사진이나 확인을 더해도 열리지 않으므로 모자란 근거를 세지 않는다.
   const missing =
@@ -258,7 +260,7 @@ export function ForecastView({
       </h3>
       {regionNote ? (
         <p className="routing-daily">{regionNote}</p>
-      ) : gap ? (
+      ) : gap || none || only ? (
         <p className="routing-daily">
           <strong>{dailyText}</strong>
         </p>
@@ -266,6 +268,7 @@ export function ForecastView({
         daily && (
           <p className="routing-daily">
             <strong>{dailyText}</strong>{' '}
+            {compact && !all && dailyRange && <strong>{dailyRange} </strong>}
             <span className="small muted">
               {daily.source === 'recent'
                 ? all

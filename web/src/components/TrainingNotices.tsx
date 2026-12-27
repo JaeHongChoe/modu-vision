@@ -236,12 +236,18 @@ export function PretrainedMissingNote({
 /**
  * 불량 위치 검출에 필요한 것과 품질이 모자랄 때 제품이 하는 일. 숫자 세 칸이 먼저이고 문장 전문은 `자세히` 안에 있다.
  */
-export function LocationNotice({ counts }: { counts?: { label: string; count: number }[] }) {
+export function LocationNotice({
+  counts,
+  creating,
+}: {
+  creating?: boolean;
+  counts?: { label: string; count: number }[];
+}) {
   const short = counts?.filter((item) => item.count < LOCATION_PHOTOS_PER_KIND) ?? [];
   const shortKinds = short.length;
   const shortLine = short.map(({ label, count }) => S.location.count(label, count)).join(' · ');
   const file = usePretrainedOnServer('detection');
-  const lacksFile = file !== null && file !== 'approved';
+  const lacksFile = !creating && file !== null && file !== 'approved';
   return (
     <div className="warn info location-notice" role="note">
       <b>{S.location.title}</b>
@@ -254,7 +260,7 @@ export function LocationNotice({ counts }: { counts?: { label: string; count: nu
             {file === 'approved' ? (
               <div className="small">{onServer.state.approved}</div>
             ) : (
-              file && <span className="small">{onServer.state[file]}</span>
+              lacksFile && <span className="small">{onServer.state[file]}</span>
             )}
           </dd>
         </div>

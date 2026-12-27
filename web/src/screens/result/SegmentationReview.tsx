@@ -1,5 +1,5 @@
 import { JudgeError } from './JudgeError';
-import { useResultModel } from './useResultModel';
+import { useNamedModel, useResultModel } from './useResultModel';
 import { permission } from '../../messages.access';
 import { denseReading } from '../../domain/denseReading';
 import { heldReason } from '../../domain/heldReason';
@@ -81,6 +81,7 @@ export function SegmentationReview({
   facts: SegmentationResults;
 }) {
   usePageTitle(app.steps.result, project.name);
+  const pinned = useNamedModel();
   const dataset = useDataset(project.id, undefined, !facts.manifestDigest);
   const classes = useMemo(
     () =>
@@ -149,7 +150,7 @@ export function SegmentationReview({
                 : missedFigure(segMissed, undefined, '장', null)
         }
       />
-      {evidence ? (
+      {pinned ? null : evidence ? (
         <PassEvidencePanel project={project} evidence={evidence} />
       ) : (
         <PassNotice facts={facts} />
@@ -167,14 +168,16 @@ export function SegmentationReview({
               sizeOf={sizeOf}
             />
           </div>
-          <div className="s4-side">
-            <PolicyCard
-              key={`${facts.modelId}:${facts.threshold}`}
-              project={project}
-              facts={facts}
-            />
-            <Judge project={project} classes={classes} blocked={forbidden} />
-          </div>
+          {!pinned && (
+            <div className="s4-side">
+              <PolicyCard
+                key={`${facts.modelId}:${facts.threshold}`}
+                project={project}
+                facts={facts}
+              />
+              <Judge project={project} classes={classes} blocked={forbidden} />
+            </div>
+          )}
         </div>
       </Fold>
       <ApplyBar
@@ -518,6 +521,7 @@ function Photos({
   maskClasses: (p: SegmentationPhoto) => string[];
   sizeOf: (p: SegmentationPhoto) => { width: number; height: number } | undefined;
 }) {
+  const pinned = useNamedModel();
   const { latest } = useLabelRequests(projectId);
   const groups = groupSegmentationPhotos(facts.photos);
   const flat = groups.flatMap((g) => g.items);
@@ -582,11 +586,13 @@ function Photos({
           caption={() => <PhotoFacts p={row} />}
           controls={(_, ready) => (
             <>
-              <PhotoLabelRequest
-                projectId={projectId}
-                photoId={row.photoId}
-                mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
-              />
+              {!pinned && (
+                <PhotoLabelRequest
+                  projectId={projectId}
+                  photoId={row.photoId}
+                  mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
+                />
+              )}
               <CompareControls
                 hasMask={Boolean(row.maskUrl)}
                 legacy={legacy}

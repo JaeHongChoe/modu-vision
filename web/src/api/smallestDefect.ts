@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
-import type { SmallestDefect } from './generated';
+import type { ModelInputSizes, SmallestDefect } from './generated';
 import type { Http } from './http/client';
 
 /** 가장 작은 불량의 크기 (원본 픽셀). 서버 계약: backend/api/v2/smallest_defect.py */
 export type { SmallestDefect } from './generated';
 
 export interface SmallestDefectApi {
+  inputs?: (projectId: string) => Promise<ModelInputSizes>;
   read: (projectId: string) => Promise<SmallestDefect>;
   /** 담당자가 정한 크기. null이면 정한 크기를 지운다. */
   state: (projectId: string, pixels: number | null) => Promise<SmallestDefect>;
@@ -15,6 +16,7 @@ export interface SmallestDefectApi {
 export function smallestDefectHttp(http: Http): SmallestDefectApi {
   const path = (id: string) => `/projects/${encodeURIComponent(id)}/smallest-defect`;
   return {
+    inputs: (id) => http.get(path(id) + '/model-inputs'),
     read: (id) => http.get(path(id)),
     state: (id, pixels) =>
       http.json(path(id), {
@@ -64,6 +66,9 @@ export function useStateSmallestDefect(projectId: string) {
   const cache = useQueryClient();
   return useMutation({
     mutationFn: (pixels: number | null) => api!.state(projectId, pixels),
-    onSuccess: (now) => cache.setQueryData(keyOf(projectId), now),
+    onSuccess: (now) => {
+      cache.setQueryData(keyOf(projectId), now);
+      void cache.invalidateQueries({ queryKey: ['results', projectId, 'input-sizes'] });
+    },
   });
 }

@@ -2,7 +2,10 @@ import type { AdminSummary } from '../../api/setup';
 import { operatePath } from '../operation/paths';
 
 /** 관리 요약의 한 줄. 할 일이면 그 일을 하는 화면의 칸으로 가고, 프로젝트를 골라야 하면 목록을 연다. */
-export type SummaryLine = string | { text: string; to: string } | { text: string; choose: true };
+export type SummaryLine =
+  | string
+  | { text: string; to: string }
+  | { text: string; choose: true; targets?: { name: string; to: string }[] };
 
 type Alerts = AdminSummary['alerts'];
 
@@ -17,10 +20,7 @@ const STORAGE: Record<string, string> = {
   low_disk_space: '/admin/storage',
 };
 
-/**
- * 서버는 알림의 종류마다 수만 세고 어느 프로젝트인지는 묶어서 알려 준다. 확인할 프로젝트가 하나뿐이면 그 화면으로
- * 바로 가고, 여럿이거나 아직 다 읽지 않았으면 어느 프로젝트의 일인지 단정하지 않고 아래 목록을 연다.
- */
+/** 종류별 목록이 없는 이전 서버에서는 전체 목록으로 안내한다. */
 export function alertLinks(alerts: Alerts) {
   const listed = alerts.affectedProjects ?? [];
   const only =
@@ -31,19 +31,31 @@ export function alertLinks(alerts: Alerts) {
     !alerts.unavailableProjects?.length
       ? listed[0]!.id
       : null;
-  const line = (text: string, path: (id: string) => string): SummaryLine =>
-    only ? { text, to: path(only) } : listed.length ? { text, choose: true } : text;
+  const line = (text: string, path: (id: string) => string, kind?: keyof Alerts): SummaryLine => {
+    if (kind && alerts.projectIdsByAlert) {
+      const ids = new Set(alerts.projectIdsByAlert[kind]);
+      const targets = listed
+        .filter((p) => ids.has(p.id))
+        .map((p) => ({ name: p.name, to: path(p.id) }));
+      if (!targets.length) return text;
+      if (targets.length === 1 && !alerts.incomplete && alerts.nextOffset == null)
+        return { text, to: targets[0]!.to };
+      return { text, choose: true, targets };
+    }
+    return only ? { text, to: path(only) } : listed.length ? { text, choose: true } : text;
+  };
   const settings = (anchor: string) => (id: string) =>
     `/admin/line-keys?project=${encodeURIComponent(id)}#${anchor}`;
   return {
     storage: (issue: string, text: string): SummaryLine =>
       STORAGE[issue] ? { text, to: STORAGE[issue] } : text,
-    notices: (text: string) =>
-      line(text, (id) => `${operatePath(id)}#${OPERATION_ANCHORS.notices}`),
+    notices: (text: string, kind?: keyof Alerts) =>
+      line(text, (id) => `${operatePath(id)}#${OPERATION_ANCHORS.notices}`, kind),
     /** 복사 폴더의 확인은 프로젝트가 아니라 서버 폴더 화면에서 한다 */
     folders: (text: string): SummaryLine => ({ text, to: '/admin/folders' }),
-    inputs: (text: string) => line(text, (id) => `${operatePath(id)}#${OPERATION_ANCHORS.status}`),
-    mail: (text: string) => line(text, settings('alert-mail-title')),
-    webhook: (text: string) => line(text, settings('webhook-title')),
+    inputs: (text: string) =>
+      line(text, (id) => `${operatePath(id)}#${OPERATION_ANCHORS.status}`, 'stoppedInputs'),
+    mail: (text: string) => line(text, settings('alert-mail-title'), 'blockedMailProjects'),
+    webhook: (text: string) => line(text, settings('webhook-title'), 'heldAlerts'),
   };
 }

@@ -137,6 +137,9 @@ export type AlertsOverview = {
   projectsWithIssues?: number;
   projectsChecked?: number;
   affectedProjects?: Array<AlertProject>;
+  projectIdsByAlert?: {
+    [key: string]: Array<string>;
+  };
   unavailableProjects?: Array<AlertProject>;
   nextOffset?: number | null;
   beforeDigest?: string | null;
@@ -197,6 +200,7 @@ export type ArtifactAudit = {
 };
 
 export type ArtifactEvent = {
+  endedRejectHolds?: RejectHolds | null;
   action: string;
   actor: string;
   at: string;
@@ -1738,14 +1742,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -1868,6 +1872,7 @@ export type FieldNotice = {
   lineDecisionId?: string | null;
   goodOnlyUnverified?: boolean | null;
   goodOnlyFirstMiss?: boolean | null;
+  missSource?: "audit" | "automatic" | "held" | null;
   gate: { [key: string]: unknown };
   previousGate: { [key: string]: unknown };
 };
@@ -2224,6 +2229,7 @@ export type InspectionInputPhotos = {
 };
 
 export type InspectionList = {
+  unreadable?: Array<string>;
   items: Array<InspectionStatus>;
 };
 
@@ -2338,6 +2344,7 @@ export type InspectionSecondChecks = {
 };
 
 export type InspectionStatus = {
+  uncheckedRejects?: UncheckedRejects | null;
   appliedRegion?: AppliedInspectionRegion | null;
   id: string;
   modelId: string;
@@ -3375,6 +3382,22 @@ export type ModelDescriptionResponse = {
   note: string | null;
 };
 
+export type ModelInputSize = {
+  width: number;
+  height: number;
+  tile: number | null;
+  combined: boolean;
+  reduces: boolean;
+  smallerThanPixel: number | null;
+};
+
+export type ModelInputSizes = {
+  complete: boolean;
+  items: {
+    [key: string]: ModelInputSize;
+  };
+};
+
 export type ModelMetric = {
   total?: number | null;
   correct?: number | null;
@@ -3390,6 +3413,7 @@ export type ModelMetric = {
 };
 
 export type ModelResponse = {
+  modelUse?: ModelUse | null;
   filesUnreadable?: boolean | null;
   pretrainedRequired?: boolean;
   inputFormatBlocked?: boolean;
@@ -3517,6 +3541,22 @@ export type ModelTimingStatus = {
   measuring: boolean;
   measurable: boolean;
   reason?: "not_supported" | "no_photos" | null;
+};
+
+export type ModelUse = {
+  code: "not_usable" | "misses" | "too_few" | "usable";
+  name: string;
+  sentence: string;
+  action: string;
+  good: number | null;
+  goodPassed: number | null;
+  defects: number | null;
+  missed: number | null;
+  review: number | null;
+  noGoodPass: boolean;
+  rangeOnly: boolean;
+  bound: string | null;
+  wrongClasses: Array<string>;
 };
 
 export type ModelsResponse = {
@@ -3664,6 +3704,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  dailyRejections?: string | null;
   ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
   watches: Array<InputSource>;
@@ -4875,6 +4916,12 @@ export type RegisteredFolder = {
   revision?: string | null;
 };
 
+export type RejectHolds = {
+  unidentified: number;
+  fileNames: number;
+  pictures: number;
+};
+
 export type RejectSafety = {
   modelId: string;
   since: number;
@@ -5108,7 +5155,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -5272,6 +5319,7 @@ export type RoutedCounts = {
 };
 
 export type RoutingForecast = {
+  modelUse?: ModelUse | null;
   modelId: string;
   held: boolean;
   holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "label_added_after_training" | null;
@@ -5934,6 +5982,7 @@ export type TrainingPreflightResponse = {
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
   device: string;
   memory: MemoryEstimate | null;
+  serverMemory?: MemoryEstimate | null;
   status: "fits" | "insufficient" | "cpu" | "not_estimated";
   warmStart?: string | null;
   epochs?: number | null;
@@ -6005,6 +6054,11 @@ export type Tune = {
   epochs?: number;
 };
 
+export type UncheckedRejects = {
+  count: number;
+  first: number;
+};
+
 export type UncountedProject = {
   projectId: string;
   name: string;
@@ -6057,7 +6111,7 @@ export type UnnumberedPartsChange = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
   decisionId?: string | null;
   foundAt: string;
 };
@@ -6594,6 +6648,9 @@ export interface Operations {
   "GET /api/v2/projects/{project_id}": {
     path: {
       project_id: string;
+    };
+    query: {
+      latestInputs?: boolean;
     };
     responses: {
       "200": ProjectResponse;
@@ -9211,6 +9268,18 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "GET /api/v2/projects/{project_id}/removal-holds": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      run?: string | null;
+    };
+    responses: {
+      "200": RejectHolds | null;
+      "422": HTTPValidationError;
+    };
+  };
   "GET /api/v2/projects/{project_id}/report-jobs/{job_id}": {
     path: {
       project_id: string;
@@ -9456,6 +9525,15 @@ export interface Operations {
     body: StatedDefect;
     responses: {
       "200": SmallestDefect;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/smallest-defect/model-inputs": {
+    path: {
+      project_id: string;
+    };
+    responses: {
+      "200": ModelInputSizes;
       "422": HTTPValidationError;
     };
   };

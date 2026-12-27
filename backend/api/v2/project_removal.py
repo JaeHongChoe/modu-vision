@@ -87,10 +87,54 @@ def open_work(project):
         return None
 
 
-def write_record(root, project, actor, removed, work):
+def ending_holds(project, state, run=None, ledger=None):
+    """Only name-only rejects lose their last protection with a run. Known pictures survive in deleted_words."""
+    from . import carried, inspection, pass_stops, verdicts
+
+    def read(db):
+        deleted = inspection.deleted_run_ids(state)
+        unknown = pass_stops.unlinked_holds(db, deleted)
+        linked = set()
+        names = set()
+        for jid, pid, pixels, name in db.execute(
+                "select run,pid,pixels,name from mes.photo_decisions where decision='NG' and sorting=0 "
+                "and (? is null or run=?)", (run, run)):
+            if jid in deleted or (jid, pid) in unknown:
+                continue
+            if pixels:
+                if run is None:
+                    linked.add((jid, pid))
+            elif name:
+                names.add(name)
+
+        def holds(name, gone):
+            return verdicts.against_pass(carried.standing(
+                db, None, name, trial=False, sorting=False, deleted=gone, state=state))
+
+        ended = sum(holds(name, deleted) and (run is None or not holds(name, deleted | {run})) for name in names)
+        if run is None:
+            for jid, pid, pixels, person in db.execute(
+                    "select run,pid,pixels,person from mes.deleted_words where opinion='NG'"):
+                if (jid in deleted or '#' in jid) and person in carried.rejecters(db, pixels, deleted, state):
+                    linked.add((jid, pid))
+            linked.update((None, key) for key, in db.execute("select id from mes.line_words where word='reject'"))
+        return dict(unidentified=sum(run is None or jid == run for jid, _ in unknown),
+                    fileNames=ended, pictures=len(linked))
+
+    try:
+        if ledger is not None:
+            return read(ledger)
+        with decision_records.preview_connection(store.v2_dir(project)) as db:
+            db.execute("begin")
+            return read(db)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+        return None   # unavailable counts must not prevent removal
+
+
+def write_record(root, project, actor, removed, work, holds=None):
     """What a deletion took with it, where the installation keeps it: one line of JSON for each deleted project."""
     line = json.dumps(dict(at=datetime.now(timezone.utc).isoformat(), project=project["id"], name=project["name"],
-                           by=actor, photos=removed["photos"], models=removed["models"],
+                           by=actor, endedRejectHolds=holds, photos=removed["photos"], models=removed["models"],
                            secondChecks=work[0] if work else None, undecided=work[1] if work else None),
                       ensure_ascii=False)
     try:

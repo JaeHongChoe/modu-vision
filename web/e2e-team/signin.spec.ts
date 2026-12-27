@@ -335,9 +335,16 @@ test('관리 화면의 주소에서 로그인해도 관리자가 아니면 오�
   try {
     // 관리자가 관리 화면에서 로그아웃하고, 그 창에서 검사 담당자가 관리 주소를 다시 연다
     await page.goto('/admin/storage');
+    await expect(
+      page.getByText('Microsoft Edge 또는 Google Chrome에서 사용하십시오.'),
+    ).toBeVisible();
     await signIn(page, ADMIN);
     await expect(page).toHaveURL('/admin/storage');
     await expect(page.locator('.admin-nav')).toBeVisible();
+    const adminTab = await page.context().newPage();
+    await adminTab.goto('/admin/users');
+    await expect(adminTab.locator('.team-user-list')).toBeVisible();
+    await adminTab.close();
     await signOut(page);
     for (const path of ['/admin/storage', '/users']) {
       await page.goto(path);
@@ -771,7 +778,7 @@ test('사용 중지는 묻기 전에는 아무것도 하지 않고, 아니요면
         const temporary = row.getByRole('button', { name: '임시 비밀번호 만들기' });
         expect(
           Math.abs((await stop.boundingBox())!.y - (await temporary.boundingBox())!.y),
-        ).toBeLessThan(8);
+        ).toBeGreaterThan(28);
       }
     }
     const question = page.getByRole('alertdialog');
@@ -1074,4 +1081,49 @@ test('사진 전송을 예약한 뒤 다른 계정으로 바뀌면 사진을 보
   } finally {
     await context.close();
   }
+});
+
+test('로그인 확인에 실패하면 사용자 추가와 변경을 보내지 않고 입력을 보존한다', async ({
+  page,
+}) => {
+  await page.goto('/admin/users');
+  await signIn(page, ADMIN);
+  const row = page.locator('.team-user-list tbody tr').first();
+  const display = row.locator('input[name=display_name]');
+  await display.fill('보존할 이름');
+  const form = page.locator('.team-add');
+  await form.locator('#new-user').fill('trial-' + randomBytes(5).toString('hex'));
+  const password = form.locator('#new-password');
+  const temporary = 'T1!' + randomBytes(15).toString('hex');
+  await password.fill(temporary);
+  let writes = 0;
+  await page.route('**/api/session/users**', (route) => {
+    if (route.request().method() === 'GET') return route.continue();
+    writes++;
+    return route.abort();
+  });
+  let failure = 'server';
+  await page.route('**/api/session/me', (route) =>
+    failure === 'server'
+      ? route.fulfill({ status: 500 })
+      : failure === 'offline'
+        ? route.abort()
+        : route.fulfill({ json: { id: 'different' } }),
+  );
+  await page.evaluate(() => {
+    document.cookie = '__Host-mv-csrf=changed; Path=/; Secure';
+  });
+  const note = '로그인한 계정을 확인할 수 없어 변경 요청을 보내지 않았으니 다시 시도하십시오.';
+  for (failure of ['server', 'offline']) {
+    await row.getByRole('button', { name: '이름 저장' }).click();
+    await expect(row.getByRole('alert')).toContainText(note);
+    await form.getByRole('button', { name: '사용자 추가', exact: true }).click();
+    await expect(page.locator('.team-user-update')).toContainText(note);
+    await expect(display).toHaveValue('보존할 이름');
+    expect((await password.inputValue()) === temporary).toBe(true);
+  }
+  failure = 'other';
+  await row.getByRole('button', { name: '이름 저장' }).click();
+  await expect(row).toHaveCount(0);
+  expect(writes).toBe(0);
 });

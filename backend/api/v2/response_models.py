@@ -10,6 +10,7 @@ from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.Evaluation
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
+from .model_use import ModelUse
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
 from .synthesis_options import Synthesis
@@ -374,6 +375,7 @@ class TrainingPreflightResponse(BaseModel):
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
     memory: MemoryEstimate | None
+    serverMemory: MemoryEstimate | None = None
     status: Literal["fits", "insufficient", "cpu", "not_estimated"]
     warmStart: str | None = None
     epochs: int | None = None
@@ -820,6 +822,7 @@ class ComparedPhotoResult(BaseModel):
 
 
 class ModelResponse(BaseModel):
+    modelUse: ModelUse | None = None
     filesUnreadable: bool | None = None
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""

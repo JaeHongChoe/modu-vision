@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { InputIssues } from '../../api/generated';
@@ -213,7 +214,7 @@ function GenericDataScreen() {
       dismiss();
   }, [state, toast, dismiss]);
 
-  if (project.isError || dataset.isError)
+  if ((project.isError && !retainedProject(project)) || dataset.isError)
     return (
       <ErrorBlock
         message={common.projectLoadFailed}

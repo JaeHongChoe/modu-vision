@@ -499,7 +499,7 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
     await page.goto(path);
     if (path.endsWith('line-keys')) {
       await page.getByRole('combobox').selectOption(id);
-      await expect(page.getByRole('button', { name: '통보 끄기' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: '통보 끄기', exact: true })).toBeDisabled();
     }
     const retry = page
       .getByRole('button', { name: '다시 시도' })
@@ -556,8 +556,8 @@ test('라인 연동에서 알림이 발생한 프로젝트와 전송 경로를 �
   await api('/projects', { name: '두 번째 공정', task: 'classification' });
   const base = '/admin/line-keys?project=' + one.id;
   for (const [anchor, text] of [
-    ['webhook-title', '웹훅 설정'],
-    ['alert-mail-title', '메일 설정'],
+    ['webhook-title', '통보(웹훅)'],
+    ['alert-mail-title', '통보(메일)'],
   ] as const) {
     await page.goto(base + '#' + anchor);
     await expect(page.getByRole('combobox')).toHaveValue(one.id);

@@ -685,6 +685,7 @@ export class FakeInspections {
       processed: run.processed,
       counts,
       reviewCount: review,
+      uncheckedRejects: !review && !this.kinds ? uncheckedRejects(run.rows) : null,
       decisionVersion: run.audit.length,
       handledCount: run.rows.filter((r) => r.handled).length,
       ...(run.watch ? { watch: run.watch, queueLength: run.paused ? 3 : 1 } : {}),
@@ -1233,4 +1234,9 @@ export function fakePackageBlob(modelId: string, task: TaskKind, name?: string |
       : []),
   ];
   return new Blob([buildZip(files) as BlobPart], { type: 'application/zip' });
+}
+
+function uncheckedRejects(rows: InspectionRow[]) {
+  const left = rows.filter((r) => !r.needsReview && r.verdict === 'NG' && r.decision === null);
+  return left.length ? { count: left.length, first: left[0]!.id } : null;
 }

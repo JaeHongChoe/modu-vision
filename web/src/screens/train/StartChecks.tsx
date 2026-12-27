@@ -48,17 +48,33 @@ export function StartConfirmation({
   titled?: boolean;
 }) {
   return (
-    <label className="check start-confirm">
-      <input
-        type="checkbox"
-        checked={confirmed}
-        onChange={(event) => onConfirm(event.target.checked)}
-      />
-      <span>
-        {titled && <b>{C.blocker.title}. </b>}
-        {C.blocker.confirm}
-      </span>
-    </label>
+    <div className="start-confirm">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(event) => onConfirm(event.target.checked)}
+        />
+        <span>
+          {titled && <b>{C.blocker.title}. </b>}
+          {C.blocker.confirm}
+        </span>
+      </label>
+      {!titled && (
+        <a
+          className="link small"
+          href="#designation-reason"
+          onClick={(event) => {
+            event.preventDefault();
+            const reason = document.getElementById('designation-reason');
+            reason?.focus({ preventScroll: true });
+            reason?.scrollIntoView({ block: 'center' });
+          }}
+        >
+          {C.blocker.reason}
+        </a>
+      )}
+    </div>
   );
 }
 

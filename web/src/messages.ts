@@ -933,8 +933,7 @@ export const train = {
   builtTitle: '학습된 모델이 있습니다',
   readyTitle: '학습 시작',
   builtLead: '현재 사진으로 다시 학습할 때의 구성입니다. 기존 모델의 결과는 바뀌지 않습니다.',
-  differentModel:
-    '운영 모델과 최근에 학습한 모델이 다릅니다. 결과 확인에는 운영 모델의 평가가 표시됩니다.',
+  differentModel: '새 모델의 평가를 확인하십시오. 운영 모델은 지정할 때까지 바뀌지 않습니다.',
   activeResult: '운영 모델 결과 보기',
   readyLead: '학습 설정은 사진에 맞게 자동으로 지정됩니다.',
   start: '학습 시작',
@@ -1565,7 +1564,7 @@ export const assistant = {
       status === 'fits'
         ? '시작 전 점검 결과 예상 사용량은 GPU 메모리에 들어갑니다. 학습은 시작하지 않았습니다.'
         : status === 'insufficient'
-          ? '시작 전 점검: GPU 메모리가 모자랍니다. 학습은 시작하지 않았습니다.'
+          ? '시작 전 점검 결과 메모리가 모자랍니다. 학습은 시작하지 않았습니다.'
           : status === 'cpu'
             ? '이 서버는 CPU로 학습하므로 GPU 메모리 점검은 생략했습니다. 학습은 시작하지 않았습니다.'
             : '시작 전 점검: 이 모델은 메모리를 미리 계산하지 않습니다.',
@@ -2760,6 +2759,8 @@ export const inspection = {
   folderNotFound:
     '서버에 등록된 폴더를 찾을 수 없습니다. 폴더가 지워졌거나 등록이 바뀌었을 수 있으니 목록을 다시 불러오십시오.',
   reloadFolders: '폴더 목록 다시 불러오기',
+  unreadableRun: (id: string) =>
+    `지금 읽을 수 없는 검사 · 번호 ${id} · 담당자에게 검사 파일 확인을 요청하십시오.`,
   runsTitle: '검사 기록',
   runsEmpty: '아직 검사한 기록이 없습니다.',
   runsEmptyAvailable: '보관 전이나 보관함에 표시할 검사가 없습니다.',
@@ -3218,6 +3219,8 @@ export const inspection = {
   notReview: '이미 확정한 사진입니다. 바꾸려면 먼저 확정을 되돌리십시오.',
   recording: '서버에 기록하는 중입니다.',
   photoLoadFailed: '사진을 불러오지 못했습니다.',
+  missingOriginal:
+    '재검으로 남겨 두고 부품을 따로 보관한 뒤 담당자에게 알려 원본을 복원하거나 새 검사에서 다시 촬영하십시오.',
   photoDecisionBlocked: '사진을 확인하기 전에는 판정을 확정할 수 없습니다.',
   photoLoading: '사진을 불러오는 중…',
   /* 결과 파일·복사 */
@@ -3697,8 +3700,6 @@ export const training = {
   startAdvancedDefault: '고친 설정이 없습니다. 기본 버튼과 같은 설정으로 학습합니다.',
   resetSettings: '설정 비우기',
   refusedTitle: '서버가 이 설정으로 학습을 시작하지 않았습니다',
-  refusedMemory:
-    'GPU 메모리 여유가 부족합니다. 학습은 시작되지 않았고 설정은 그대로 남아 있습니다. 한 번에 보는 사진 수나 입력 크기를 줄이십시오.',
   refusedNote: '학습은 시작되지 않았고 설정은 그대로 남아 있습니다.',
   memoryNote:
     '시작 전 점검은 학습을 시작하지 않고 설정을 확인합니다. 예상 사용량을 계산할 수 있으면 GPU 메모리도 점검합니다.',
@@ -3729,10 +3730,12 @@ export const training = {
     `이 서버는 ${device}로 학습하므로 GPU 메모리를 점검할 것이 없습니다.`,
   preflightNotEstimated:
     '이 모델은 GPU 메모리 예상 사용량을 계산하지 않습니다. 학습 중에 메모리가 부족하면 중단될 수 있습니다.',
-  preflightFits: (estimated: string, limit: string) =>
-    `예상대로라면 GPU 메모리에 들어갑니다. 예상 사용량은 ${estimated}, 한도는 ${limit}입니다. 실제 사용량은 다를 수 있습니다.`,
-  preflightInsufficient: (estimated: string, limit: string) =>
-    `GPU 메모리가 모자랍니다. 예상 사용량 ${estimated}가 한도 ${limit}를 넘습니다. 한 번에 보는 사진 수나 입력 크기를 줄인 뒤 다시 점검하십시오.`,
+  preflightFits: (estimated: string, available: string, limit: string) =>
+    `예상대로라면 GPU 메모리에 들어갑니다. 예상 사용량은 ${estimated}, 가용 메모리는 ${available}, 한도는 ${limit}(가용 메모리의 80%)입니다. 실제 사용량은 다를 수 있습니다.`,
+  preflightInsufficient: (estimated: string, available: string, limit: string) =>
+    `GPU 메모리가 모자랍니다. 예상 사용량은 ${estimated}입니다. 가용 메모리 ${available}의 80%인 한도 ${limit}를 넘습니다. 한 번에 보는 사진 수나 입력 크기를 줄인 뒤 다시 점검하십시오.`,
+  preflightServer: (fits: boolean, estimated: string, available: string, limit: string) =>
+    `빠른 분류의 서버 메모리 예상 사용량은 ${estimated}, 가용 메모리는 ${available}, 한도는 ${limit}(가용 메모리의 80%)입니다. ${fits ? '한도 안에 들어갑니다.' : '서버 메모리가 모자랍니다. 다른 작업이 끝난 뒤 다시 점검하십시오.'}`,
   preflightDevice: (device: string) => `점검한 장치: ${device}`,
   preflightStale: '설정을 바꿨습니다. 시작 전에 다시 점검합니다.',
   /* 이어 학습 */
@@ -3822,7 +3825,7 @@ export const training = {
   supportModelId: '모델 식별자',
   supportRecipe: '레시피 식별자',
   supportPreviousId: '이전 모델 식별자',
-  speedWord: { fast: '빠르게', precise: '꼼꼼하게' } as Record<string, string>,
+  speedWord: { fast: '빠르게', normal: '보통', precise: '꼼꼼하게' } as Record<string, string>,
   splitGroup: (letter: string) => `묶음 ${letter}`,
   splitUnknown: '묶음 기록 없음',
   latest: '최근 학습',

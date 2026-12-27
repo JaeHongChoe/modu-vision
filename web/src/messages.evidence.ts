@@ -19,6 +19,15 @@ const trialScope =
   '폴더 검사에서는 합격 후보도 사람이 확인합니다. 운영 모델로 지정하면 이 예외는 해제됩니다.';
 const auditNote = '지금의 근거와 허용한 계정·시각이 감사 기록에 남습니다.';
 
+const foundIn = (source?: string) =>
+  source === 'audit'
+    ? '표본 확인에서 '
+    : source === 'automatic'
+      ? '이미 자동 합격한 부품에서 '
+      : source === 'held'
+        ? '합격을 보류한 부품에서 '
+        : '';
+
 export const evidence = {
   title: '자동 합격',
   /** 상태 표시: 색과 함께 글자로 말한다 */
@@ -124,6 +133,8 @@ export const evidence = {
   progressLabel: (have: number, goal: number) =>
     `자동 합격에 필요한 불량 부품 ${ko(goal)}개 중 ${ko(have)}개 확인`,
   /** 보류·불량 검증 없음의 주 단추 (사진을 바꿀 수 있는 사람에게만) */
+  correctMiss: '잘못 기록한 판정 바로잡기',
+  newModel: '새 운영 모델 지정',
   checkRole: '양품 이름표 확인',
   checkRoleAfter: '사진과 이름표에서 양품으로 지정한 이름표를 확인하십시오.',
   addDefects: '불량 사진 추가',
@@ -357,16 +368,16 @@ export const evidence = {
       `${project}에는 저장된 시작 설정이 없어 불량 검증이 끝날 때까지 자동 합격을 보류합니다.`,
     unverifiedOpened: (project: string) =>
       `${project}에서 담당자 설정에 따라 통계적 검증 없이 자동 합격을 허용합니다.`,
-    goodOnlyFirstMiss: (project: string) =>
-      `${project}: 양품만으로 시작한 뒤 처음으로 놓친 불량이 확인되어 자동 합격을 닫았습니다.`,
-    closedByMiss: (project: string) =>
-      `${project}: 표본 확인에서 놓친 불량이 확인되어 자동 합격을 다시 닫았습니다.`,
+    goodOnlyFirstMiss: (project: string, source?: string) =>
+      `${project}: 양품만으로 시작한 뒤 처음으로 ${foundIn(source)}놓친 불량이 확인되어 자동 합격을 닫았습니다.`,
+    closedByMiss: (project: string, source?: string) =>
+      `${project}: ${foundIn(source)}놓친 불량이 확인되어 자동 합격을 다시 닫았습니다.`,
     closed: (project: string) =>
       `${project}: 현장 확인 결과로 근거가 목표를 넘어 자동 합격을 닫았습니다.`,
-    missStillOpen: (project: string) =>
-      `${project}: 놓친 불량 1개가 확인되었습니다. 근거가 아직 목표 안이라 자동 합격은 열린 채입니다.`,
-    missWhileHeld: (project: string) =>
-      `${project}: 표본 확인에서 놓친 불량이 또 확인되었습니다. 자동 합격은 계속 닫혀 있습니다.`,
+    missStillOpen: (project: string, source?: string) =>
+      `${project}: ${foundIn(source)}놓친 불량 1개가 확인되었습니다. 근거가 아직 목표 안이라 자동 합격은 열린 채입니다.`,
+    missWhileHeld: (project: string, source?: string) =>
+      `${project}: ${foundIn(source)}놓친 불량이 또 확인되었습니다. 자동 합격은 계속 닫혀 있습니다.`,
     opened: (project: string) =>
       `${project}: 현장에서 확인한 불량으로 근거가 목표를 충족해 자동 합격을 열었습니다.`,
     /** 열림의 근거 (서버 gate의 근거로 센 불량과 놓친 수) */
@@ -550,7 +561,7 @@ export function fieldLimit(reason: string | null | undefined) {
     case 'normal_label_changed':
       return '이 운영 모델은 현재 양품 이름표로 합격 기준을 정하지 못했습니다. 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
     case 'no_field_gate':
-      return '이 운영 모델에는 합격 기준이 없어 현장 근거를 모아도 자동 합격할 수 없습니다. 양품 이름표를 지정한 뒤 다시 학습하십시오.';
+      return '이 운영 모델에는 합격 기준이 없어 현장 근거를 모아도 자동 합격할 수 없습니다. 자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오.';
     case 'no_training_pass_cutoff':
       return '학습할 때 합격 기준을 정하지 못해 현장 근거만으로는 자동 합격할 수 없습니다. 불량 사진을 더 넣고 다시 학습하십시오.';
     case 'trained_from_nothing':

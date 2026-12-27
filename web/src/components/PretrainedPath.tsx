@@ -21,7 +21,7 @@ export function PretrainedCreateWarning({ task }: { task: 'detection' | 'segment
   const files = usePretrainedFiles();
   const admin = useCanAdminister();
   const item = files.data?.items.find((i) => i.task === task);
-  if (!files.data || !item || (item.state === 'approved' && files.data.enabled)) return null;
+  if (!files.isSuccess) return null;
   if (!files.data.enabled)
     return (
       <div
@@ -35,11 +35,14 @@ export function PretrainedCreateWarning({ task }: { task: 'detection' | 'segment
         <p>{admin ? M.disabledActionAdmin : M.disabledAction}</p>
       </div>
     );
+  if (!item || item.state === 'approved') return null;
   return (
     <div ref={revealWarning} className="warn" role="status" data-testid="pretrained-create-warning">
-      <b>{M.title}</b>
+      <b>{M.title(item.state)}</b>
       <p>{M.create(task)}</p>
-      <p>{admin ? M.admin : M.member}</p>
+      <p>
+        {M.action[item.state][admin ? 0 : 1]} {M.ready}
+      </p>
       {admin && (
         <div className="acts">
           <Link className="btn sm" to="/admin/pretrained">

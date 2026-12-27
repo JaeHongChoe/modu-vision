@@ -300,7 +300,7 @@ export function DetectionEditor({
     if (!photo || before?.id !== photo.id || before.boxes === boxes || edits.ownBoxes(photo.id))
       return;
     const own = review.ownBoxes.current;
-    if (own?.id === photo.id && own.revision === dataset.annotations[photo.id]?.revision) return;
+    if (own?.id === photo.id && own.revision === edits.revisionOf(photo.id)) return;
     const marks = (list: Box[]) =>
       JSON.stringify(list.map(({ cls, x, y, w, h, rotated }) => [cls, x, y, w, h, rotated]));
     if (marks(before.boxes) !== marks(boxes)) changed(photo.id);

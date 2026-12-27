@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { home as H } from '../../messages.home';
@@ -22,6 +23,7 @@ import { DeletedResult, lastDeletedModel } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
 import { usePageTitle } from '../../usePageTitle';
 import type { Project } from '../../api';
+import { NamedResult } from './NamedResult';
 import { AnomalyReview } from './AnomalyReview';
 import { PackageScreen } from './PackageScreen';
 import { MovedTo } from '../../components/MovedTo';
@@ -50,6 +52,16 @@ export function ResultScreen() {
   const moved = movedFromResult(projectId, sub);
   if (moved && project.isPending) return <LoadingBlock text={M.loading} />;
   if (project.data && moved && !(enhancement && sub === 'package')) return <MovedTo to={moved} />;
+  const selected = /^model\/([^/]+)$/.exec(sub)?.[1];
+  if (selected && project.data?.task === 'enhancement')
+    return <EnhancementResult project={project.data} requestedId={selected} />;
+  if (selected && project.data?.task === 'reading')
+    return <ReadingResult project={project.data} requestedId={selected} />;
+  if (selected && project.isPending) return <LoadingBlock text={M.loading} />;
+  if (selected)
+    return (
+      <NamedResult key={projectId + '/' + selected} projectId={projectId} modelId={selected} />
+    );
   const deleted = project.data && lastDeletedModel(project.data);
   if (!sub && project.data && deleted && !project.isError) {
     if (project.isFetching && !project.isFetchedAfterMount)
@@ -134,7 +146,7 @@ function GenericResultScreen() {
   )
     return <HeldResult project={project.data} />;
 
-  if (project.isError || (!apply && results.isError))
+  if ((project.isError && !retainedProject(project)) || (!apply && results.isError))
     return (
       <ErrorBlock
         message={

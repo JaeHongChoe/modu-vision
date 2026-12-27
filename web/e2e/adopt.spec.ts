@@ -444,13 +444,18 @@ test.describe('실험용 패치 모델', () => {
     await expect(page.getByText('기본값: 256')).toBeVisible();
     await expect(page.getByLabel('최대 회차')).toHaveAttribute('placeholder', '36');
     await page.getByRole('button', { name: '이 설정으로 학습' }).click();
-    await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
-    // 다시 학습해도 운영 모델은 그대로다: 결과 화면이 새 모델의 숫자를 보이도록 운영 모델로 지정한다
+    await expect(page).toHaveURL(/\/result\/model\//, { timeout: 30_000 });
+    const line = page.locator('.result-model-line');
+    await expect(line).toContainText('운영 모델이 아닙니다');
+    await expect(page.getByRole('table', { name: '실험용 모델이 판정한 사진' })).toBeVisible();
+    await expect(page.locator('#patchdrop')).toHaveCount(0);
     await designate(
       page,
-      page.locator('.usebar .model-note').getByRole('button', { name: '운영 모델로 지정…' }),
+      line.getByRole('button', { name: '운영 모델로 지정…' }),
       '실험용 패치 모델 시험',
     );
+    await expect(line).toContainText('운영 중');
+    await line.getByRole('link', { name: '운영 모델 결과 보기' }).click();
   }
 
   test('결과: 실험용이라고 말하고, 자동 합격을 보류하며, 새 사진에서 후보와 점수 분포를 끄고 켠다', async ({

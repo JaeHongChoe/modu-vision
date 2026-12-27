@@ -1,3 +1,4 @@
+import { ModelReading } from '../result/ModelReading';
 import { recordedPretraining } from '../../domain/denseReading';
 import { usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { inspectionNeedsPretrained } from '../../messages.weak';
@@ -285,7 +286,21 @@ function Body({
   const filesChanged = preview.warning === 'model_files_changed';
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
   const unreadWarning = preview.warning === 'results_unreadable';
+  const use =
+    forecast.isFetching ||
+    forecast.isError ||
+    sorting ||
+    changed ||
+    differentCandidate ||
+    heldOutWarning ||
+    filesChanged ||
+    unreadWarning ||
+    blocked
+      ? null
+      : forecast.data?.modelUse;
   const verdictTone =
+    use?.code === 'not_usable' ||
+    use?.code === 'misses' ||
     isModelStop(holdReason) ||
     (changed && (regionMisses ?? 0) > 0) ||
     preview.warning === 'missed_defects' ||
@@ -295,7 +310,11 @@ function Body({
     unreadWarning ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
-      : held || sortOnlyWarning || forecast.isFetching || forecast.isError
+      : use?.code === 'too_few' ||
+          held ||
+          sortOnlyWarning ||
+          forecast.isFetching ||
+          forecast.isError
         ? 'held'
         : 'ok';
   const verdictTitle = sortOnlyWarning
@@ -361,7 +380,9 @@ function Body({
                     ? region.status.loading
                     : forecast.isError
                       ? region.status.failed
-                      : R2.verdictOk;
+                      : use
+                        ? null
+                        : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -394,6 +415,7 @@ function Body({
         </p>
       </AlertDialog.Description>
 
+      <ModelReading projectId={projectId} modelId={preview.modelId} task={project?.task} />
       {comparisonNote && <p className="small warn">{comparisonNote}</p>}
       <div className="dd-figures">
         <div className="table-scroll">
@@ -583,9 +605,16 @@ function Body({
           <strong>{M.dialog.filesChangedTitle}.</strong> {filesChangedText}
         </p>
       )}
-      {(verdictTitle || verdictLine || holdNotice || regionHold) && (
-        <p className={`dd-verdict is-${verdictTone}`} role="status">
-          {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
+      {(use || verdictTitle || verdictLine || holdNotice || regionHold) && (
+        <p className={`dd-verdict is-${verdictTone}`} role="status" data-model-use={use?.code}>
+          {use && use.code !== 'usable' && (
+            <>
+              <strong>{use.sentence}</strong> {use.action}{' '}
+            </>
+          )}
+          {use?.bound && <strong>{use.bound} </strong>}
+          {!(use?.missed && missedSummary) && verdictTitle && <strong>{verdictTitle}.</strong>}{' '}
+          {verdictLine}
           {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
           {holdNotice && (
             <>

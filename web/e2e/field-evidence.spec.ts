@@ -248,3 +248,17 @@ test('담당자가 아니면 프로젝트 설정 자체가 열리지 않는다 (
   await page.goto('/p/recent-screw/settings?fake=fast&role=team');
   await expect(page.getByRole('spinbutton', { name: '표본 확인 비율 (%)' })).toHaveCount(0);
 });
+
+test('근거에 들어가지 않은 놓침은 판정 정정과 모델 지정 두 곳을 안내한다', async ({ page }) => {
+  await page.goto(`/p/recent-screw/result${SCENE},unmeasured-miss&role=manager`);
+  const box = evidence(page);
+  await expect(box.getByRole('link', { name: '잘못 기록한 판정 바로잡기' })).toHaveAttribute(
+    'href',
+    '/p/recent-screw/operate/records',
+  );
+  await expect(box.getByRole('link', { name: '새 운영 모델 지정' })).toHaveAttribute(
+    'href',
+    '/p/recent-screw/operate/model',
+  );
+  await expect(box.getByRole('progressbar')).toHaveCount(0);
+});

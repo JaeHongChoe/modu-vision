@@ -407,9 +407,6 @@ export function buildAdvanced(
   return { options, errors };
 }
 
-/** 서버가 GPU 메모리 부족으로 시작하지 않았는가 (422 invalid_training_option의 문장) */
-export const isMemoryRefusal = (message: string): boolean => message.includes('GPU 메모리');
-
 /** 비교 표의 줄 순서: 미검 → 과검 → 재검이 적은 모델 먼저 (서버의 후보 순위와 같다). 종류 분류는 오분류가 첫 기준이다. */
 export function sortComparison<T extends CandidateValidation>(models: readonly T[]): T[] {
   return [...models].sort((a, b) => {

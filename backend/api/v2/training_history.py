@@ -17,6 +17,7 @@ import time
 from fastapi import APIRouter, Request
 
 from backend.assistant.catalogue import policy
+from backend.engine.training_exit import ENGINE_OOM, explain_exit
 from backend.engine.training_rounds import NO_DEFECT_PLACED, NOTHING_LEARNED
 from . import store
 from .model_kind import job_model_kind, project_model_kind
@@ -43,12 +44,12 @@ _PATH = re.compile(r"(?:[A-Za-z]:\\|/)(?:[^\s'\"|:]+[/\\])+")
 
 
 def failure_code(error: str | None, cause: str | None = None, code: str | None = None) -> str:
-    text = error or ""
+    text = explain_exit(error or "")
     if code == "photo_integrity" or _DATA.search(text):
         return "data_changed"
     if cause == "disk_full" or code == "disk_nearly_full" or _DISK.search(text):
         return "disk_full"
-    if cause == "out_of_memory" or code in ("insufficient_gpu_memory",) or _MEMORY.search(text):
+    if cause == "out_of_memory" or code in ("insufficient_gpu_memory",) or ENGINE_OOM.search(text) or _MEMORY.search(text):
         return "out_of_memory"
     if _GPU.search(text):
         return "gpu_unavailable"
@@ -80,6 +81,8 @@ def explain(error: str | None, cause: str | None = None, code: str | None = None
         return {"code": "nothing_learned", "detail": NOTHING_LEARNED[int(ended[1])]}
     if error and (sentence := next((s for s in _LEARNED_NOTHING if s in error), None)):
         return {"code": "nothing_learned", "detail": sentence}
+    if error:
+        error = explain_exit(error)
     return {"code": failure_code(error, cause, code), "detail": redact(error)}
 
 

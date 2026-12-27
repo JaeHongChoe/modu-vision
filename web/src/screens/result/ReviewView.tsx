@@ -18,7 +18,7 @@ import { Link } from 'react-router-dom';
 import { operation } from '../../messages.operation';
 import { ApplyBar } from './ApplyBar';
 import { isLegacyModel, TrainingHistoryNote, useTrainingHistory } from './ModelRecord';
-import { useResultModel } from './useResultModel';
+import { useResultModel, useNamedModel } from './useResultModel';
 import { record } from '../../messages.record';
 import { PassEvidencePanel } from './PassEvidence';
 import { DenseReadingView } from './DenseReading';
@@ -77,7 +77,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const task = inspectionTask(project);
   const info = TASKS[task];
   const forecast = useRoutingForecast(project.id, project.activeModelId ?? project.latestModelId);
-  const { items, usedId, choice } = useResultModel(project);
+  const { items, usedId, choice, pinned } = useResultModel(project);
   const model = R.detection ? undefined : items.find((m) => m.id === usedId && !isLegacyModel(m));
   const history = useTrainingHistory(project.id, model);
   const showHistory =
@@ -95,7 +95,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     : areaScope;
   usePageTitle(app.steps.result, project.name);
   const resolve = useResolveWrongPhoto(project.id);
-  const samples = useTestSamples(project.id);
+  const samples = useTestSamples(project.id, !pinned);
   const judge = useJudgePhoto(project.id, choice);
   const judgeBox = useRef<HTMLDivElement>(null);
   const caps = useCapabilities();
@@ -157,6 +157,9 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const classErrors = R.evaluationFacts?.misclassifiedDefects;
   const canShowErrors =
     !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
+  const labelReview = forecast.labelReview ?? model?.modelUse;
+  const waiting = forecast.labelReview === undefined && !labelReview && forecast.isFetching;
+  const wrongClasses = labelReview?.wrongClasses ?? [];
   const facts = (
     <>
       <ul className="facts">
@@ -166,7 +169,16 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           </li>
         ))}
       </ul>
-      <div className="advice">{R.advice}</div>
+      <div className="advice">
+        {wrongClasses.length > 0 ? (
+          <p className="warn-text">
+            모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고
+            모델을 다시 학습하십시오.
+          </p>
+        ) : (
+          R.advice
+        )}
+      </div>
     </>
   );
 
@@ -195,7 +207,8 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         {!R.detection && (
           <ScoreBlock
             results={R}
-            scope={original}
+            modelUse={forecast.data ? forecast.data.modelUse : model?.modelUse}
+            scope={record.originalAreaAndLabels}
             onCell={
               cellSource
                 ? (i, j) => {
@@ -247,7 +260,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         />
       )}
 
-      {!sorting && evidence && (
+      {!pinned && !sorting && evidence && (
         <PassEvidencePanel
           project={project}
           evidence={evidence}
@@ -262,16 +275,18 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       {model && showHistory && !regionChanged && (
         <TrainingHistoryNote model={model} history={history} />
       )}
-      <ThresholdPreviewCard
-        project={project}
-        testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
-        decided={{
-          missed: missedNow,
-          misclassifiedDefects: classErrors,
-          missedLocations: R.evaluationFacts?.missedLocations,
-        }}
-        partial={R.unreadResults?.includes('training')}
-      />
+      {!pinned && (
+        <ThresholdPreviewCard
+          project={project}
+          testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
+          decided={{
+            missed: missedNow,
+            misclassifiedDefects: classErrors,
+            missedLocations: R.evaluationFacts?.missedLocations,
+          }}
+          partial={R.unreadResults?.includes('training')}
+        />
+      )}
       <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 
       {R.detection && (
@@ -295,6 +310,8 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         ) : (
           <div>
             <WrongList
+              wrongClasses={wrongClasses}
+              checking={!sorting && waiting}
               missingErrors={!!classErrors && !R.wrong.length}
               partial={R.unreadResults?.includes('training')}
               original={original}
@@ -303,7 +320,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
               normalLabel={sorting ? null : project.normalLabel}
               projectId={project.id}
               busy={resolve.isPending}
-              canEdit={project.access?.actions.includes('label') ?? true}
+              canEdit={!pinned && (project.access?.actions.includes('label') ?? true)}
               issue={
                 resolve.error && resolve.variables
                   ? { id: resolve.variables.wrongId, message: resolve.error.message }
@@ -334,103 +351,108 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           </div>
         )}
 
-        <Card pad className="tester">
-          <h2>{M.tester}</h2>
-          <DropZone id="testdrop" onFiles={(files) => files[0] && judge.mutate({ file: files[0] })}>
-            <p>
-              <b>{M.testerDrop}</b>
-            </p>
-            <p className="muted small">{M.testerNote}</p>
-            {caps.readFiles && (
-              <Button
-                size="sm"
-                disabled={judge.isPending}
-                onClick={() =>
-                  void pickFiles({ directory: false }).then(
-                    (files) => files[0] && judge.mutate({ file: files[0] }),
-                  )
-                }
-              >
-                {M.testerPick}
-              </Button>
-            )}
-          </DropZone>
-          {samples.data && samples.data.length > 0 && (
-            <div>
-              <span className="small muted">{M.orSample}</span>
-              <div className="samples">
-                {samples.data?.map((p, i) => (
-                  <button
-                    type="button"
-                    key={p.id}
-                    aria-label={M.sampleAria(i + 1)}
-                    onClick={() => judge.mutate({ sampleId: p.id })}
-                  >
-                    <img src={p.url} alt="" className="fill-cover" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <div id="testres" aria-live="polite" ref={judgeBox}>
-            {judge.isPending && (
-              <div className="result">
-                <div className="ph ph-pending" />
-                <div>
-                  <b>{M.judging}</b>
+        {!pinned && (
+          <Card pad className="tester">
+            <h2>{M.tester}</h2>
+            <DropZone
+              id="testdrop"
+              onFiles={(files) => files[0] && judge.mutate({ file: files[0] })}
+            >
+              <p>
+                <b>{M.testerDrop}</b>
+              </p>
+              <p className="muted small">{M.testerNote}</p>
+              {caps.readFiles && (
+                <Button
+                  size="sm"
+                  disabled={judge.isPending}
+                  onClick={() =>
+                    void pickFiles({ directory: false }).then(
+                      (files) => files[0] && judge.mutate({ file: files[0] }),
+                    )
+                  }
+                >
+                  {M.testerPick}
+                </Button>
+              )}
+            </DropZone>
+            {samples.data && samples.data.length > 0 && (
+              <div>
+                <span className="small muted">{M.orSample}</span>
+                <div className="samples">
+                  {samples.data?.map((p, i) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      aria-label={M.sampleAria(i + 1)}
+                      onClick={() => judge.mutate({ sampleId: p.id })}
+                    >
+                      <img src={p.url} alt="" className="fill-cover" />
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
-            <JudgeError projectId={project.id} judge={judge} />
-            {!judge.isPending && judge.data && (
-              <div
-                className={`result tone-${judge.data.tone}${R.detection ? ' detection-judgment' : ''}`}
-              >
-                {!R.detection && (
-                  <JudgmentPhoto
-                    key={judge.data.photo.url}
-                    judged={judge.data}
-                    trial={judge.data.trial ?? !project.activeModelId}
-                  />
-                )}
-                <div>
-                  <VerdictBadge
-                    tone={judge.data.tone}
-                    trial={judge.data.trial ?? !project.activeModelId}
-                  >
-                    {judge.data.verdict}
-                  </VerdictBadge>
-                  <p className="small muted judged-name">{judge.data.photo.file}</p>
-                  <p className="judge-reason">{judge.data.reason}</p>
-                  <JudgmentNotice
-                    judged={judge.data}
-                    project={project}
-                    blocked={verdict === 'improve'}
-                  />
-                  {judge.data.seconds !== null && (
-                    <p className="small muted">
-                      {M.seconds(judge.data.seconds, judge.data.roundTrip)}
-                    </p>
+            <div id="testres" aria-live="polite" ref={judgeBox}>
+              {judge.isPending && (
+                <div className="result">
+                  <div className="ph ph-pending" />
+                  <div>
+                    <b>{M.judging}</b>
+                  </div>
+                </div>
+              )}
+              <JudgeError projectId={project.id} judge={judge} />
+              {!judge.isPending && judge.data && (
+                <div
+                  className={`result tone-${judge.data.tone}${R.detection ? ' detection-judgment' : ''}`}
+                >
+                  {!R.detection && (
+                    <JudgmentPhoto
+                      key={judge.data.photo.url}
+                      judged={judge.data}
+                      trial={judge.data.trial ?? !project.activeModelId}
+                    />
+                  )}
+                  <div>
+                    <VerdictBadge
+                      tone={judge.data.tone}
+                      trial={judge.data.trial ?? !project.activeModelId}
+                    >
+                      {judge.data.verdict}
+                    </VerdictBadge>
+                    <p className="small muted judged-name">{judge.data.photo.file}</p>
+                    <p className="judge-reason">{judge.data.reason}</p>
+                    <JudgmentNotice
+                      judged={judge.data}
+                      project={project}
+                      blocked={verdict === 'improve'}
+                    />
+                    {judge.data.seconds !== null && (
+                      <p className="small muted">
+                        {M.seconds(judge.data.seconds, judge.data.roundTrip)}
+                      </p>
+                    )}
+                  </div>
+                  {R.detection && (
+                    <DetectionPhoto
+                      key={judge.data.photo.url}
+                      judged={judge.data}
+                      trial={judge.data.trial ?? !project.activeModelId}
+                    />
+                  )}
+                  {judge.data.oriented && (
+                    <OrientedJudgmentView
+                      projectId={project.id}
+                      judged={judge.data}
+                      input={judge.variables ?? null}
+                    />
                   )}
                 </div>
-                {R.detection && (
-                  <DetectionPhoto
-                    key={judge.data.photo.url}
-                    judged={judge.data}
-                    trial={judge.data.trial ?? !project.activeModelId}
-                  />
-                )}
-                {judge.data.oriented && (
-                  <OrientedJudgmentView
-                    projectId={project.id}
-                    judged={judge.data}
-                    input={judge.variables ?? null}
-                  />
-                )}
-              </div>
-            )}
-          </div>
-        </Card>
+              )}
+            </div>
+          </Card>
+        )}
       </div>
 
       <ApplyBar
@@ -511,6 +533,8 @@ const WRONG_PAGE = 24;
 
 /** 오판정 사진: 놓친 불량 → 과검출 → 그 밖 순서. 사진을 누르면 크게 본다. */
 function WrongList({
+  wrongClasses,
+  checking,
   missingErrors,
   partial = false,
   original,
@@ -523,6 +547,8 @@ function WrongList({
   issue,
   onAction,
 }: {
+  wrongClasses: string[];
+  checking: boolean;
   canEdit: boolean;
   missingErrors: boolean;
   partial?: boolean;
@@ -538,7 +564,8 @@ function WrongList({
   const groups = groupWrong(wrong, normalLabel);
   const flat = groups.flatMap((g) => g.items);
   const { latest } = useLabelRequests(projectId);
-  const canAsk = useCanAsk(projectId);
+  const pinned = useNamedModel();
+  const canAsk = useCanAsk(projectId) && !pinned;
   const [zoom, setZoom] = useState<number | null>(null);
   const [shown, setShown] = useState(WRONG_PAGE);
   // 모델이 본 곳: 목록에서는 꺼 두고, 크게 보기에서는 켜 둔다. 판정·점수·순서와 무관한 표시다.
@@ -610,20 +637,22 @@ function WrongList({
             {g.items.map((w) => {
               const i = index++;
               if (i >= shown) return null;
+              const checkLabel = !wrongClasses.includes(w.truth.label);
               return (
                 <WrongCard
                   key={w.id}
                   w={w}
                   projectId={projectId}
                   request={latest.get(w.photo.id)}
-                  canAsk={canAsk && w.actions.some((a) => a.action === 'relabel')}
+                  canAsk={checkLabel && canAsk && w.actions.some((a) => a.action === 'relabel')}
                   missed={g.kind === 'missed'}
                   showMap={listMaps}
                   index={i}
                   normalLabel={normalLabel}
-                  busy={busy}
+                  checking={checking}
+                  busy={busy || checking}
                   onZoom={() => setZoom(i)}
-                  canEdit={canEdit}
+                  canEdit={checkLabel && canEdit}
                   issue={issue?.id === w.id ? issue.message : undefined}
                   onAction={(action) => onAction(w, action)}
                 />
@@ -699,6 +728,7 @@ function WrongList({
 }
 
 function WrongCard({
+  checking,
   w,
   projectId,
   request,
@@ -713,6 +743,7 @@ function WrongCard({
   onZoom,
   onAction,
 }: {
+  checking: boolean;
   canEdit: boolean;
   issue?: string;
   w: WrongPhoto;
@@ -768,7 +799,10 @@ function WrongCard({
             {issue}
           </p>
         )}
-        <div className="acts">
+        <div
+          className="acts"
+          style={checking && !w.resolution ? { visibility: 'hidden' } : undefined}
+        >
           {w.resolution ? (
             <Pill>{w.resolution}</Pill>
           ) : request?.state === 'open' ? null : (

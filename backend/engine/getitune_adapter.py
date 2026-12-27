@@ -5,13 +5,14 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import sys
 import threading
 from contextlib import ExitStack
 
 from backend.engine.process_isolation import session_isolation
 from backend.engine.runtime_deadline import _terminate_owned
 
-from backend.engine import stay_offline
+from backend.engine import stay_offline, training_exit
 from backend.engine.dataset_loaders import ClassificationDataset
 from backend.engine.finished_model import require_learned
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
@@ -222,22 +223,33 @@ def train(spec, callback, cancelled):
             if worker_path is None:
                 return {"status": "aborted"}
             command[4] = str(worker_path)
+        memory = training_exit.MemoryEvidence()
         process = stack.enter_context(subprocess.Popen(
-            command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", **session_isolation()))
         finished = threading.Event()
 
         def watch_cancel():
             while not finished.wait(.05):
+                memory.sample()
                 if cancelled.is_set():
                     _terminate_owned(process)
                     return
 
+        def read_errors():
+            # In one pipe with the marks below, a warning written between a mark and its line end breaks the mark.
+            for line in process.stderr:
+                memory.read(line)
+                print(line, end="", file=sys.stderr, flush=True)
+
         watcher = threading.Thread(target=watch_cancel)
         watcher.start()
+        errors = threading.Thread(target=read_errors)
+        errors.start()
         synthesis_failure = unreadable = None
         try:
             for line in process.stdout:
+                memory.read(line)
                 if line.startswith("MODU_STEP "):
                     callback.on_step_end(*json.loads(line[10:]))
                 elif advanced.get("synthesis") and line.startswith("MODU_SYNTHESIS_FAILURE "):
@@ -255,10 +267,11 @@ def train(spec, callback, cancelled):
             watcher.join()
             if process.poll() is None:
                 _terminate_owned(process)
+            errors.join()
     if cancelled.is_set():
         return {"status": "aborted"}
-    if process.returncode == -9:
-        raise RuntimeError("학습 엔진이 강제 종료되었습니다 (종료 코드 -9). 메모리가 부족했을 가능성이 높습니다.")
+    if process.returncode and (failure := memory.failure(process.returncode)):
+        raise RuntimeError(failure)
     if process.returncode == 1 and synthesis_failure:
         raise RuntimeError(synthesis_failure)
     if process.returncode == 1 and unreadable:

@@ -298,17 +298,16 @@ export function OperationalNotices({
         </Link>,
       ),
     originals && { key: 'originals', ...originals },
-    current?.backupScheduleRequired &&
+    admin &&
+      current?.backupScheduleRequired &&
       warning(
         'backup',
         M.backupSchedule.title,
         1,
-        admin ? M.backupSchedule.admin : M.backupSchedule.body,
-        admin && (
-          <Link className="link" to="/admin/storage#backup-title">
-            {M.backupSchedule.link}
-          </Link>
-        ),
+        M.backupSchedule.admin,
+        <Link className="link" to="/admin/storage#backup-title">
+          {M.backupSchedule.link}
+        </Link>,
       ),
     heldNotices && {
       key: 'held',

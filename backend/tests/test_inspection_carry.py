@@ -550,6 +550,7 @@ def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, mo
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: dict(verdict="NG", boxes=[]))
     monkeypatch.setattr(inspection, "run_policy", lambda *args: None)
     run, status, rows = inspect("model", [("a.png", png(dot=1)), ("b.png", png(dot=2))])
+    assert api.get(run).json()["uncheckedRejects"] == dict(count=2, first=min(r["id"] for r in rows.values()))
     for name, verdict in (("a.png", "OK"), ("b.png", "NG")):
         row = rows[name]
         assert row["verdict"] == "NG" and row["decision"] is None
@@ -570,6 +571,7 @@ def test_review_can_confirm_or_overturn_an_automatic_detection_reject(server, mo
         confirmed.raise_for_status()
         after = api.get(run).json()
         assert after["decisionVersion"] == before["decisionVersion"] + 1
+        assert after.get("uncheckedRejects") == (dict(count=1, first=rows["b.png"]["id"]) if verdict == "OK" else None)
         if verdict == "NG":
             assert after["counts"] == before["counts"]
         assert confirmed.json()["decision"] == verdict

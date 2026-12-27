@@ -200,7 +200,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(section).toContain('시험 메일은 새 전송 번호로 저장된 주소 모두에 보냅니다.');
     expect(section).toContain('같은 메일이 두 번 도착할 수 있습니다.');
     expect(section).toContain('`프로젝트 설정`');
-    expect(section).toContain('`라인 키`');
+    expect(section).toContain('`라인 연동`을 펼칩니다.');
+    expect(section).toContain('`통보(메일)`에서 `받을 주소`');
     expect(guide).toContain(`**${trends.fixScale}**`);
     expect(guide).toContain('판정 번호별로 마지막 판정만 셉니다.');
     expect(guide).toContain('한 판정을 두 번 수정해도 1장입니다.');

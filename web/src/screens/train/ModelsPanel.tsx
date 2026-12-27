@@ -1,3 +1,4 @@
+import { ModelReading } from '../result/ModelReading';
 import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
 import { ModelDelete, PendingModelCleanup } from './ModelDelete';
@@ -205,6 +206,7 @@ export function ModelsPanel({
   };
   const rowProps = (m: ModelListItem): RowProps => ({
     projectId: project.id,
+    task: project.task,
     item: m,
     editor: editorFor(m),
     remove,
@@ -432,6 +434,7 @@ interface RowProps {
   editor: ModelEditor;
   remove: ReturnType<typeof useDeleteModel>;
   projectId: string;
+  task: Project['task'];
   item: ModelListItem;
   catalogue: CatalogueModel[] | undefined;
   group: string | null;
@@ -470,11 +473,13 @@ function FreshSessionNote({ projectId, modelId }: { projectId: string; modelId: 
 
 function NameCell({
   projectId,
+  task,
   item,
   catalogue,
   designated,
 }: {
   projectId: string;
+  task: Project['task'];
   item: ModelListItem;
   designated: boolean;
   catalogue: CatalogueModel[] | undefined;
@@ -482,6 +487,7 @@ function NameCell({
   const recipe = modelName(item.model, catalogue).primary;
   const title = modelTitle(item, catalogue);
   const when = formatUnix(item.createdAt);
+  const useStyle = item.modelUse?.code === 'usable' ? 'small' : 'small warn-text';
   return (
     <>
       <span className="model-title">
@@ -495,6 +501,15 @@ function NameCell({
         )}
       </span>
       <ModelFact>{M.modelNumber(modelNumber(item.id))}</ModelFact>
+      {item.speed && M.speedWord[item.speed] && (
+        <ModelFact>{`학습 강도 ${M.speedWord[item.speed]}`}</ModelFact>
+      )}{' '}
+      <Link
+        className="link small model-result-link"
+        to={`/p/${projectId}/result/model/${encodeURIComponent(item.id)}`}
+      >
+        {designated ? '운영 모델 결과 보기' : '이 모델 결과 보기'}
+      </Link>
       {item.name && item.model && <span className="small muted"> · {recipe}</span>}
       {item.searchId !== null && !designated && (
         <>
@@ -510,6 +525,14 @@ function NameCell({
           <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
         </>
       )}
+      {!item.filesUnreadable && (
+        <ModelReading projectId={projectId} modelId={item.id} task={task} />
+      )}
+      {item.modelUse && !item.filesUnreadable && (
+        <p className={useStyle} data-model-use={item.modelUse.code}>
+          <strong>{item.modelUse.name}</strong> · {item.modelUse.sentence} {item.modelUse.action}
+        </p>
+      )}
       {item.filesUnreadable && (
         <p role="status" className="small warn-text">
           {result.filesUnreadable}
@@ -521,7 +544,6 @@ function NameCell({
         </p>
       )}
       {item.note && <span className="small muted note-line">{item.note}</span>}
-      {item.speed && <ModelFact>{M.speedWord[item.speed] ?? item.speed}</ModelFact>}
       {typeof item.trainingOptions?.trainingSeconds === 'number' && (
         <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
       )}
@@ -624,6 +646,7 @@ function ModelCard(props: RowProps) {
     <li className={designated ? 'model-card in-use' : 'model-card'}>
       <div className="model-card-head">
         <NameCell
+          task={props.task}
           projectId={props.projectId}
           item={item}
           catalogue={catalogue}
@@ -673,6 +696,7 @@ function ModelCard(props: RowProps) {
 
 function ModelRow({
   projectId,
+  task,
   editor,
   remove,
   item,
@@ -706,6 +730,7 @@ function ModelRow({
         </td>
         <th scope="row">
           <NameCell
+            task={task}
             projectId={projectId}
             item={item}
             catalogue={catalogue}

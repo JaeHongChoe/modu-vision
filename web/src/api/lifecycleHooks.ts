@@ -259,3 +259,14 @@ export function useDownloadReport(projectId: string, current: () => Promise<bool
       (await current()) ? site.downloadReport(projectId, jobId, format) : null,
   });
 }
+
+/** 한 번 누를 때 한 번만 읽는다. 열린 확인 창의 경고는 다시 연결해도 그대로 둔다. */
+export function useRemovalHolds() {
+  const site = useApi().site;
+  return useMutation({
+    mutationFn: async ({ projectId, run }: { projectId: string; run?: string }) =>
+      site ? site.removalHolds(projectId, run) : null,
+    networkMode: 'always',
+    retry: false,
+  });
+}

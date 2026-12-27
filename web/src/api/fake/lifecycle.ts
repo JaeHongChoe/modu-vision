@@ -24,6 +24,8 @@ interface Deps {
   archives: Map<string, { at: string; deletedAt: string | null }>;
   /** 기존 사진 원본 옮기기 장면: running(기본) · partial(두 장 실패) · done */
   transferScene?: string;
+  endingHolds?: boolean;
+  holdsUnavailable?: boolean;
 }
 
 /** 첫 접근 뒤 서버가 기존 사진 원본을 보관 저장소로 옮기는 진행 (가짜: 초당 40장) */
@@ -61,6 +63,14 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
   const runOf = (projectId: string, id: string) => deps.runs(projectId).find((r) => r.id === id);
 
   return {
+    async removalHolds(_project, run) {
+      if (deps.holdsUnavailable) {
+        await sleep(1000);
+        return null;
+      }
+      if (deps.endingHolds) return { unidentified: 2, fileNames: 1, pictures: run ? 0 : 3 };
+      return { unidentified: 0, fileNames: 0, pictures: 0 };
+    },
     async deleteModel(projectId, modelId, cleanupOf) {
       if (cleanupOf !== undefined) throw fail('deletion_changed');
       await sleep(120 / deps.speedUp);

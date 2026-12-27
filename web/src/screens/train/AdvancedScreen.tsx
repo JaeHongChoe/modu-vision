@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { storageWarning } from '../../api/errors';
 import { useState } from 'react';
 import {
@@ -69,7 +70,7 @@ export function AdvancedScreen() {
     storageWarning(training.error) ?? storageWarning(search.error) ?? storageWarning(plan.error);
   const trainingBusy = job?.status === 'running' || job?.status === 'stopping';
 
-  if (project.isError)
+  if (project.isError && !retainedProject(project))
     return (
       <ErrorBlock
         message={storageWarning(project.error) ?? TR.loadFailed}

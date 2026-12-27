@@ -17,7 +17,7 @@ export function ResetPassword({
   user: User;
   own: boolean;
   blocked: boolean;
-  onSave: (password: string) => void;
+  onSave: (password: string) => Promise<boolean | void>;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState(false);
@@ -46,8 +46,10 @@ export function ResetPassword({
       check?.focus();
       return;
     }
-    onSave(field.value);
-    clear();
+    setConfirm(false);
+    void onSave(field.value).then((sent) => {
+      if (sent !== false) clear();
+    });
   };
   return (
     <>

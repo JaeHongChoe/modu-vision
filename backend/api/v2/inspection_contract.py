@@ -213,7 +213,13 @@ class DisplacedPhoto(BaseModel):
     at: str
 
 
+class UncheckedRejects(BaseModel):
+    count: int
+    first: int
+
+
 class InspectionStatus(BaseModel):
+    uncheckedRejects: UncheckedRejects | None = None
     appliedRegion: AppliedInspectionRegion | None = None
     model_config = ConfigDict(extra="allow")
     id: str
@@ -316,4 +322,5 @@ class InspectionCopy(BaseModel):
 
 
 class InspectionList(BaseModel):
+    unreadable: list[str] = []
     items: list[InspectionStatus]

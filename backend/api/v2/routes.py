@@ -467,7 +467,7 @@ def project_start_check(project_id: str, request: Request) -> StartCheck:
 
 
 @router.get("/projects/{project_id}", responses=output.json_response(output.ProjectResponse), openapi_extra=policy('read'))
-def get_project(project_id: str, request: Request, response: Response):
+def get_project(project_id: str, request: Request, response: Response, latestInputs: bool = False):
     project = _project(request)
     preview = request.headers.get("x-mv-approval-preview") == "1"
     if not preview:
@@ -478,7 +478,12 @@ def get_project(project_id: str, request: Request, response: Response):
     with store.project_lock(project):
         state = store.preview_state(project) if preview else store.read_state(project)
         view = _project_view(_project(request), state, getattr(request.state, "team_actor", None), request=request)
-        view["inputChanges"] = model_manifests.changes(project, state, view["activeModelId"] or view["latestModelId"])
+        used = view["activeModelId"] or view["latestModelId"]
+        compare = view["latestModelId"] if latestInputs else used
+        view["inputChanges"] = model_manifests.changes(project, state, compare)
+        if compare != used:
+            for change in view["inputChanges"]:
+                change["active"] = change["modelId"] == used
         view["lastTraining"] = training_history.with_retry_settings(
             view["lastTraining"], state["jobs"], view["access"]["actions"])
         response.headers["etag"] = _policy_revision(state)
@@ -797,13 +802,14 @@ def delete_project(project_id: str, request: Request):
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
-        from .project_removal import guard_removal, open_work, write_record
+        from .project_removal import guard_removal, open_work, write_record, ending_holds
+        holds = ending_holds(project, state)
         work = open_work(project)
         if work:
             removed.update(secondChecks=work[0], undecided=work[1])
         with guard_removal(project):
             os.replace(folder, tombstone)
-        write_record(root, project, actor(request), removed, work)
+        write_record(root, project, actor(request), removed, work, holds)
         shutil.rmtree(tombstone, ignore_errors=True)
         leftover = tombstone.exists()
     return {"deleted": project["id"], "name": project["name"], "removed": removed, "recoverable": False,
@@ -2153,22 +2159,31 @@ def _preflight(request, project, body):
         parent, tune = options(project,body.advanced)
         _model(request,project,parent)
         return dict(device="cpu",memory=None,status="cpu",warmStart=parent,epochs=tune.epochs)
-    state, defaults, options, patch = _training_preview(request, project, body)
-    device = defaults.get("getitune_device") or _server_device(request)
-    memory = None
-    checked = (options is not None or project["task"] == "segmentation") and (
-        (options or {}).get("model") != "rfdetr_nano_obb" and not patch
-        and project["task"] != "anomaly" and device.startswith("cuda")
-    )
-    if checked:
-        batch, size = training_options.memory_inputs(project["task"], options or {}, defaults)
-        memory = training_options.memory_estimate(project["task"], batch, size, device)
+    from backend.engine.dense_auto import memory_model
+    from . import training_device
+    from contextlib import nullcontext
+
+    chosen = body.advanced.model if body.advanced else None
+    estimate = project["task"] != "anomaly" and chosen not in training_options.PATCH_MODELS
+    with training_device.memory_snapshot(training_device.preference(request)) if estimate else nullcontext():
+        state, defaults, options, patch = _training_preview(request, project, body)
+        device = defaults.get("getitune_device") or _server_device(request)
+        memory = None
+        if estimate and not patch and device.startswith("cuda") and defaults.get("engine") == "getitune":
+            if body.advanced and _one_button(project, body.advanced):
+                model = memory_model(project["task"], {}, defaults)
+            else:
+                model = memory_model(project["task"], options or {}, defaults)
+            batch, size = training_options.memory_inputs(project["task"], options or {}, defaults)
+            memory = training_options.memory_estimate(project["task"], batch, size, device, model)
     from backend.engine.training_recipes import initialization
     init = initialization(project["task"], options)
-    return dict(**init, device=device, memory=memory, fromNothing=scratch_recipe.facts(state, defaults, options),
+    host = training_device.frozen_memory(state, defaults)
+    return dict(**init, device=device, memory=memory, **({"serverMemory": host} if host else {}), fromNothing=scratch_recipe.facts(state, defaults, options),
                 designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state, options),
-                status=("fits" if memory["fits"] else "insufficient") if memory else
+                status="insufficient" if host and not host["fits"] else
+                       ("fits" if memory["fits"] else "insufficient") if memory else
                        "cpu" if device == "cpu" else "not_estimated")
 
 
@@ -2380,6 +2395,8 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     config = _training_request(request, {**project, "source_dataset_dir": str(source)}, speed, patch=bool(advanced and advanced.model in training_options.PATCH_MODELS),
                                model=(advanced.model or "recipe") if advanced and not _one_button(project, advanced) else None,
                                input_state=state, advanced=advanced)
+    from .training_device import check_frozen_memory
+    check_frozen_memory(state, config.config_overrides or {})
     chosen = sample_recipe.settings(project, state, config, advanced, bool(search_id and state["jobs"][search_id].get("automatic")))
     if chosen is not None:
         training_options.configure(request, project, source, state, chosen, config, validation_only)
@@ -2494,8 +2511,8 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
         elif payload:
             error = str(payload).strip()
         error = error or "학습이 실패했습니다."
-        if "종료 코드 -9" in error and "메모리가 부족" not in error:
-            error = f"{error} | 학습 엔진이 강제 종료되었습니다. 메모리가 부족했을 가능성이 높습니다."
+        from backend.engine.training_exit import explain_exit
+        error = explain_exit(error)
     elif requested:
         # Stopped only once the worker's exit is confirmed and its device reservation released; until then stopping.
         state = "stopped" if confirmed and raw not in ("running", "stopping", "queued", "disconnected") else "stopping"

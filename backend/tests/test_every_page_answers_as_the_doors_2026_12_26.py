@@ -292,7 +292,13 @@ class Watch:
         return row["verdict"], row["reasonCode"]
 
     def view(self):
-        return self.place.api.get(self.run).raise_for_status().json()
+        # A record held longer than a page waits is answered 503 with a time to ask again, and the page asks again.
+        # A test machine whose disk stands still for some seconds gives that answer too.
+        for _ in range(12):
+            told = self.place.api.get(self.run)
+            if told.status_code != 503 or told.json()["code"] != "record_file_in_use":
+                break
+        return told.raise_for_status().json()
 
     def switches(self):
         return [entry["normalChanged"] for entry in self.view().get("modelSwitches") or []]

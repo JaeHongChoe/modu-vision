@@ -126,7 +126,7 @@ test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출
   // 서버의 키 목록: 발급자·마지막 사용(없음)·사용 횟수
   await expect(issued).toContainText('사용한 적 없음');
   await expect(issued).toContainText('0회');
-  await page.getByRole('link', { name: '메일 설정', exact: true }).click();
+  await page.getByRole('link', { name: '통보(메일)', exact: true }).click();
   await expect(page.locator('#alert-mail-title')).toBeFocused();
   await issued.getByRole('button', { name: '회수' }).click();
   await dialogHelp(page, '회수하지 않음', '4-라인-api-키와-장비-연결');
@@ -200,6 +200,12 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(table.locator('tbody tr').first().locator('td').first()).toHaveText(
     /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
   );
+  await expect(page.getByText(/삭제한 검사의 결정 기록도 포함합니다/)).toBeVisible();
+  await page.getByLabel('시작일').fill('2099-01-01');
+  await page.getByRole('button', { name: '조회', exact: true }).click();
+  await expect(
+    page.getByText(/서버 시간대 .* 기준으로 오늘은 \d{4}-\d{2}-\d{2}입니다/),
+  ).toBeVisible();
   // 기간: yyyy-mm-dd만 받는다
   const queryBox = await page.getByRole('searchbox', { name: '검색어' }).boundingBox();
   const whereBox = await page.getByRole('combobox', { name: '찾을 곳' }).boundingBox();
@@ -267,7 +273,7 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await page.getByRole('button', { name: '시험 전송' }).click();
   await expect(page.getByText('시험 전송을 접수했습니다.')).toBeVisible();
   await expect(page.getByText('성공 (HTTP 204)')).toBeVisible({ timeout: 10_000 });
-  await page.getByRole('button', { name: '통보 끄기' }).click();
+  await page.getByRole('button', { name: '통보 끄기', exact: true }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
@@ -294,7 +300,8 @@ test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 �
     'href',
     /\/help\/administrator#/,
   );
-  // 통보 카드의 입력 칸에 초점을 두고 F1: 결정 통보 절이 열린다
+  // 통보 카드의 입력 칸에 초점을 두고 F1: 결정 통보 절이 열린다. 저장된 주소를 읽기 전의 칸은 초점을 받지 않는다.
+  await expect(page.getByLabel('수신 주소')).toBeEnabled();
   await page.getByLabel('수신 주소').focus();
   const opened = context.waitForEvent('page');
   await page.keyboard.press('F1');

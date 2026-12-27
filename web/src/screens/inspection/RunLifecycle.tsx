@@ -1,3 +1,5 @@
+import { useRemovalHolds } from '../../api/lifecycleHooks';
+import { readingHolds, removalWarning } from '../../messages.lifecycle';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -90,6 +92,8 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
   const { archive: archiveRun, remove } = useArchiveActions(projectId, run.id);
   const admin = useProjectManager(projectId);
   const [confirm, setConfirm] = useState(false);
+  const preview = useRemovalHolds();
+  const [reviewCount, setReviewCount] = useState(run.reviewCount);
   const active = isOpenRun(run);
   const info = archive.data;
   const archived = info?.archivedAt ? formatDateTime(info.archivedAt) : null;
@@ -127,10 +131,14 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
             <Button
               size="sm"
               variant="danger"
-              disabled={remove.isPending}
-              onClick={() => setConfirm(true)}
+              disabled={remove.isPending || preview.isPending}
+              onClick={() => {
+                setReviewCount(run.reviewCount);
+                setConfirm(true);
+                preview.mutate({ projectId, run: run.id });
+              }}
             >
-              {M.deleteRun}
+              {preview.isPending ? readingHolds : M.deleteRun}
             </Button>
           )}
         </div>
@@ -153,10 +161,10 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
         </div>
       )}
       <ConfirmDialog
-        open={confirm}
+        open={confirm && !preview.isPending}
         onOpenChange={setConfirm}
         title={M.deleteRunTitle}
-        body={deleteRun.body(run.reviewCount, M.deleteRunBody)}
+        body={deleteRun.body(reviewCount, M.deleteRunBody) + removalWarning(preview.data)}
         keepLabel={M.deleteRunKeep}
         confirmLabel={M.deleteRunConfirm}
         onConfirm={() => remove.mutate()}

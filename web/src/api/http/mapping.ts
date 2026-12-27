@@ -221,6 +221,7 @@ export function summaryFromServer(
               )
             : task,
     statusText,
+    photoCount: p.photoCount,
     ...(p.normalLabelRequired ? { normalLabelRequired: true } : {}),
     ...(p.createdBy ? { createdBy: p.createdBy } : {}),
     ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),

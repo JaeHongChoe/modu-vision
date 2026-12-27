@@ -255,6 +255,7 @@
 | `POST /api/v2/projects/{project_id}/prelabel-jobs` | `start_prelabel` | compute | 필수 | 구성원 | operate | — |
 | `POST /api/v2/projects/{project_id}/queue/reservations/{job_id}/confirm-release` | 직접 사용 | direct | — | 관리자 | admin | 서버 관리자가 학습 종료와 장치 사용 여부를 대조한 뒤 확인 근거를 입력합니다. |
 | `GET /api/v2/projects/{project_id}/reject-safety` | `reject_safety` | read | — | 구성원 | read | — |
+| `GET /api/v2/projects/{project_id}/removal-holds` | 직접 사용 | direct | — | 관리자 | manage | 삭제로 끝나는 합격 보류 건수는 삭제 확인 창에서 직접 확인합니다. |
 | `GET /api/v2/projects/{project_id}/report-jobs/{job_id}` | `report_status` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/report-jobs/{job_id}/{format}` | `download_report` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/restored-state` | 직접 사용 | write | — | 구성원 | manage | 백업에서 복원한 상태는 담당자가 복원 시각을 보고 화면에서 직접 확인합니다. |
@@ -278,6 +279,7 @@
 | `GET /api/v2/projects/{project_id}/review/settings/raise` | 직접 사용 | read | — | 구성원 | manage | 두 사람 확인 비율을 올리기 전에 설정 화면이 이전 판정에 미치는 건수를 보여 줍니다. |
 | `GET /api/v2/projects/{project_id}/smallest-defect` | 직접 사용 | read | — | 구성원 | read | 작업자가 보는 검토 화면이 필요한 배율을 정할 때만 읽습니다. |
 | `PUT /api/v2/projects/{project_id}/smallest-defect` | 직접 사용 | write | — | 구성원 | manage | 찾아야 하는 가장 작은 불량의 크기는 담당자가 프로젝트 설정에서 직접 정합니다. |
+| `GET /api/v2/projects/{project_id}/smallest-defect/model-inputs` | 직접 사용 | read | — | 구성원 | read | 학습된 모델의 입력 크기와 가장 작은 불량을 결과 화면에 표시할 때만 읽습니다. |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs` | `start_embeddings` | write | 필수 | 구성원 | label | — |
 | `GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}` | `embedding_status` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel` | `cancel_embeddings` | write | 필수 | 구성원 | label | — |
@@ -336,5 +338,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 331개 중 도구 182개.
+전체 333개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

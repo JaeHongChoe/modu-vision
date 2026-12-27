@@ -1,6 +1,6 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
-import type { ModelTiming, TrainingFailure } from './generated';
+import type { ModelTiming, ModelUse, TrainingFailure } from './generated';
 import type { SingleReason, TrainingFromNothing } from './types';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
@@ -126,6 +126,7 @@ export interface MetricSummary {
 }
 
 export interface ModelListItem {
+  modelUse?: ModelUse | null;
   filesUnreadable?: boolean | null;
   inputFormatBlocked?: boolean;
   id: string;
@@ -331,6 +332,7 @@ export interface TrainingPreflight {
    * fits: 남은 메모리에 들어간다, insufficient: 들어가지 않는다 (시작하면 서버가 거절한다)
    */
   status: 'cpu' | 'not_estimated' | 'fits' | 'insufficient';
+  serverMemory?: TrainingPreflight['memory'];
   memory: {
     estimatedBytes: number;
     availableBytes: number;

@@ -25,6 +25,7 @@ import {
   type InspectionChoice,
   type InspectionRow,
   type InspectionRowPage,
+  type InspectionRun,
   type InspectionSource,
   type InspectionVerdict,
 } from './inspection';
@@ -753,19 +754,23 @@ export function useCancelTraining(projectId: string) {
 }
 
 /* ---------- 결과 ---------- */
-export function useResults(projectId: string, enabled = true) {
+export function useResults(projectId: string, enabled = true, modelId?: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useQuery({
-    queryKey: keys.results(projectId),
+    queryKey: modelId ? [...keys.results(projectId), 'model', modelId] : keys.results(projectId),
     queryFn: () => {
       let checked = false;
       const checking = (now: boolean) => qc.setQueryData(keys.resultsChecking(projectId), now);
       return api
-        .getResults(projectId, () => {
-          checked = true;
-          checking(true);
-        })
+        .getResults(
+          projectId,
+          () => {
+            checked = true;
+            checking(true);
+          },
+          modelId,
+        )
         .finally(() => {
           checking(false);
           if (!checked) return;
@@ -818,9 +823,10 @@ export function useResolveWrongPhoto(projectId: string) {
   });
 }
 
-export function useTestSamples(projectId: string) {
+export function useTestSamples(projectId: string, enabled = true) {
   const api = useApi();
   return useQuery({
+    enabled,
     queryKey: keys.samples(projectId),
     queryFn: () => api.listTestSamples(projectId),
   });
@@ -912,19 +918,58 @@ export function useInspectionFolders(projectId: string) {
 export function shareInspectionData(old: unknown, fresh: unknown) {
   // 종류 이름은 임의의 문자열이다. 일반 객체에 값을 대입해 복제하면 __proto__ 키가 사라진다.
   const runs = Array.isArray(fresh) ? fresh : [fresh];
-  if (runs.some((run) => run?.counts && Object.hasOwn(run.counts, '__proto__'))) return fresh;
+  if (runs.some((run) => run?.counts && Object.hasOwn(run.counts, '__proto__'))) {
+    return JSON.stringify(old) === JSON.stringify(fresh) ? old : fresh;
+  }
   return replaceEqualDeep(old, fresh);
 }
 
-export function useInspections(projectId: string, archive: InspectionArchiveFilter = 'available') {
+type InspectionHistory = { items: InspectionRun[]; unreadable: string[] };
+
+export function shareInspectionHistory(old: unknown, fresh: unknown) {
+  // 선택한 목록에도 같은 함수가 적용된다.
+  if (Array.isArray(fresh)) return shareInspectionData(old, fresh);
+  const previous = old as InspectionHistory | undefined;
+  const next = fresh as InspectionHistory;
+  const items = shareInspectionData(previous?.items, next.items);
+  const unreadable = replaceEqualDeep(previous?.unreadable, next.unreadable);
+  return previous && items === previous.items && unreadable === previous.unreadable
+    ? previous
+    : { items, unreadable };
+}
+
+function useInspectionHistory<T>(
+  projectId: string,
+  archive: InspectionArchiveFilter,
+  select: (history: InspectionHistory) => T,
+) {
   const api = useApi();
   return useQuery({
-    queryKey: [...keys.inspections(projectId), archive],
-    queryFn: () => api.listInspections(projectId, archive),
-    structuralSharing: shareInspectionData,
+    queryKey: [...keys.inspections(projectId), archive, 'history'],
+    queryFn: async () => {
+      const unreadable: string[] = [];
+      const items = await api.listInspections(projectId, archive, (ids) => unreadable.push(...ids));
+      return { items, unreadable };
+    },
+    structuralSharing: shareInspectionHistory,
+    select,
     refetchInterval: (q) =>
-      storageWarning(q.state.error) || q.state.data?.some(isOpenRun) ? 1000 : 30_000,
+      storageWarning(q.state.error) || q.state.data?.items.some(isOpenRun) ? 1000 : 30_000,
   });
+}
+
+const inspectionItems = (history: InspectionHistory) => history.items;
+const unreadableNumbers = (history: InspectionHistory) => history.unreadable;
+
+export function useInspections(projectId: string, archive: InspectionArchiveFilter = 'available') {
+  return useInspectionHistory(projectId, archive, inspectionItems);
+}
+
+export function useUnreadableInspections(
+  projectId: string,
+  archive: InspectionArchiveFilter = 'available',
+) {
+  return useInspectionHistory(projectId, archive, unreadableNumbers).data ?? [];
 }
 
 /** 판정 기준을 바꾼 다른 화면의 작업을 확인한 뒤에만 다시 시작하도록 관련 자료를 함께 읽는다. */
@@ -1390,11 +1435,12 @@ export function useDescribeModel(projectId: string) {
 }
 
 /** 운영 모델 지정 이력. 프로젝트의 모든 역할(검사자 포함)이 읽는다. */
-export function useDesignations(projectId: string) {
+export function useDesignations(projectId: string, enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: keys.designations(projectId),
     queryFn: () => api.listDesignations(projectId),
+    enabled,
   });
 }
 

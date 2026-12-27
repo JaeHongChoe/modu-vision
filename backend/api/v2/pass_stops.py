@@ -543,13 +543,18 @@ def _answered(stops, photo):
     return record, decision_records.held_by_answer(record, stops.state) if record else None
 
 
+def unlinked_holds(db, deleted):
+    return [(run, pid) for run, pid in db.execute(
+        "select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
+
+
 def _unlinked_reject(stops, given):
     """A reject that nobody can say the photo of could be about this very part."""
     def found():
         from . import inspection
 
         deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
-        return [(run, pid) for run, pid in stops.ledger.execute("select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
+        return unlinked_holds(stops.ledger, deleted)
 
     others = [photo for photo in stops.once("unlinked", found) if photo != given.photo]
     return record_recovery.UNLINKED if others else None

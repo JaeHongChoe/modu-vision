@@ -510,7 +510,14 @@ export class FakeTraining {
           id: i.id,
           displayName: this.nameOf(projectId, i.id),
           model: i.model,
-          speed: i.speed,
+          speed:
+            i.searchId &&
+            r.searches.get(i.searchId)?.job.automatic &&
+            r.searches.get(i.searchId)?.job.selectedModelId === i.id
+              ? r.searches.get(i.searchId)?.job.maxRuns === 4
+                ? 'precise'
+                : 'normal'
+              : i.speed,
           createdAt: i.createdAt,
           splitDigest: i.splitDigest,
           warmStart: i.warmStart,
@@ -574,15 +581,16 @@ export class FakeTraining {
       return { device: 'cuda:0', status: 'not_estimated', memory: null };
     const batch = adv?.batchSize ?? 8;
     const size = adv?.inputSize ?? 224;
-    const estimatedBytes = 2 * GIB + batch * size * size * 7000;
-    const availableBytes = 24 * GIB;
+    // Two example server replies. The measured model table belongs to the engine.
+    const estimatedBytes = (batch >= 24 && size >= 320 ? 11 : 3) * GIB;
+    const availableBytes = 8 * GIB;
     const limitBytes = Math.floor((availableBytes * 4) / 5);
-    const fits = !(batch >= 24 && size >= 320) && estimatedBytes <= limitBytes;
+    const fits = estimatedBytes <= limitBytes;
     return {
       device: 'cuda:0',
       status: fits ? 'fits' : 'insufficient',
       memory: {
-        estimatedBytes: fits ? estimatedBytes : Math.max(estimatedBytes, limitBytes + GIB),
+        estimatedBytes,
         availableBytes,
         limitBytes,
         fits,
@@ -727,9 +735,9 @@ export class FakeTraining {
   }
 
   /** 사용할 모델(지정한 모델, 없으면 가장 최근 학습)이 실험용 패치 모델인가 */
-  isPatch(projectId: string): boolean {
+  isPatch(projectId: string, requested?: string): boolean {
     const r = this.rec(projectId);
-    const id = r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
+    const id = requested ?? r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
     return Boolean(r.items.find((i) => i.id === id)?.model?.startsWith('patch_'));
   }
 
@@ -739,9 +747,9 @@ export class FakeTraining {
   }
 
   /** 사용할 모델이 회전 박스 모델인가 */
-  isOriented(projectId: string): boolean {
+  isOriented(projectId: string, requested?: string): boolean {
     const r = this.rec(projectId);
-    const id = r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
+    const id = requested ?? r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
     const model = r.items.find((i) => i.id === id)?.model;
     return model === 'oriented_yolox_tiny' || model === 'rfdetr_nano_obb';
   }
@@ -759,7 +767,7 @@ export class FakeTraining {
         friendlyMessage('invalid_training_option', message),
       );
     };
-    if ((adv.batchSize ?? 0) >= 24 && (adv.inputSize ?? 224) >= 320)
+    if (this.preflight(adv).status === 'insufficient')
       refuse('GPU 메모리 여유가 부족합니다. 배치 또는 입력 크기를 줄이세요.');
     if (adv.warmStart) {
       const prev = this.rec(projectId).items.find((i) => i.id === adv.warmStart);

@@ -1,15 +1,19 @@
+import { useRemovalHolds } from '../api/lifecycleHooks';
+import { FEW_PHOTOS } from '../domain/resultOutcome';
+import { readingHolds, removalWarning } from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
 import { FilesChangedLine, operatingStopped } from './operation/FilesChangedNotice';
 import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
+import { HomeReadFailure, RowPicture } from './HomeReading';
 import { permission, roles } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
 import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
-import { ExpertAnswers } from './access/ExpertAnswers';
+import { ExpertAnswers, useExpertAnswers } from './access/ExpertAnswers';
 import { TodayQueue, useQueueRows } from './access/TodayQueue';
 import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
@@ -35,7 +39,7 @@ import {
   type ReviewEntry,
   type TaskKind,
 } from '../api';
-import { Button, LinkButton } from '../components/Button';
+import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
@@ -92,6 +96,13 @@ export function StartScreen() {
   const hasSummary = Boolean(site?.getHome);
   const queue = useHome(projects.data);
   const reviewQueue = useQueueRows(access ? (projects.data ?? []) : []);
+  const answers = useExpertAnswers(projects.data ?? []);
+  const readFailed = projects.isError || queue.failed || answers.isError;
+  const combined =
+    readFailed &&
+    reviewQueue.failed &&
+    !reviewQueue.loaded &&
+    reviewQueue.missing.every((item) => !item.noPhoto && !item.checking);
   const hasProjects = (projects.data?.length ?? 0) > 0;
   const account = useAccount();
   const teamSettings = Boolean(useCapabilities().teamSettings);
@@ -157,30 +168,14 @@ export function StartScreen() {
       {firstPage && createAt !== 'top' && (
         <FirstProjects projects={firstPage} pending={opening || pending} />
       )}
-      {projects.isError && (
-        <div className="row small" role="alert">
-          <span className="form-error">{projects.data ? H.resume.stale : H.resume.failed}</span>
-          <LinkButton disabled={projects.isFetching} onClick={() => void projects.refetch()}>
-            {H.resume.retry}
-          </LinkButton>
-        </div>
-      )}
-      {queue.failed && hasSummary && (
-        <div className="warn row between" role="alert">
-          <div>
-            <b>{queue.unreachable ? H.summaryUnreachable : H.summaryFailed}</b>
-            <p>{H.summaryCaution}</p>
-          </div>
-          <Button size="sm" onClick={queue.retry}>
-            {H.retrySummary}
-          </Button>
-        </div>
-      )}
-      {queue.failed && !hasSummary && (
-        <div className="row small" role="alert">
-          <span className="form-error">{H.review.failed}</span>
-          <LinkButton onClick={queue.retry}>{H.retrySummary}</LinkButton>
-        </div>
+      {readFailed && (
+        <HomeReadFailure
+          projects={projects}
+          queue={queue}
+          answers={answers}
+          hasSummary={hasSummary}
+          reviews={combined ? reviewQueue : null}
+        />
       )}
       {projects.data?.map((project) =>
         project.unlinkedInspections ? (
@@ -249,31 +244,36 @@ export function StartScreen() {
           entries={queue.entries}
         />
       )}
-      {access ? (
-        <TodayQueue
-          queue={reviewQueue}
-          inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
-          {...(queue.summarized
-            ? { held: queue.held, uncounted: queue.uncounted }
-            : hasSummary && queue.failed
-              ? { held: null }
-              : {})}
-          primary={passRows.length === 0}
-        />
-      ) : (
-        queue.entries.length > 0 && (
-          <ReviewBlock
-            entries={queue.entries}
-            {...(queue.summarized ? { held: queue.held } : {})}
-          />
-        )
-      )}
-      <ExpertAnswers projects={projects.data ?? []} />
+      {access
+        ? !combined && (
+            <TodayQueue
+              queue={reviewQueue}
+              inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
+              {...(queue.summarized
+                ? { held: queue.held, uncounted: queue.uncounted }
+                : hasSummary && queue.failed
+                  ? { held: null }
+                  : {})}
+              primary={passRows.length === 0}
+            />
+          )
+        : queue.entries.length > 0 && (
+            <ReviewBlock
+              entries={queue.entries}
+              {...(queue.summarized ? { held: queue.held } : {})}
+            />
+          )}
+      <ExpertAnswers answers={answers} />
       <TrainingAlerts projects={projects.data ?? []} readOnly />
-      {projects.isPending && (
-        <p className="muted small" role="status">
-          {common.loading}
-        </p>
+      {projects.isPending && !firstPage && (
+        <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
+          <div className="home-head">
+            <h2 id="home-resume">{H.resume.title}</h2>
+          </div>
+          <p className="muted small" role="status">
+            {common.loading}
+          </p>
+        </section>
       )}
       {hasProjects && (
         <ResumeBlock
@@ -466,7 +466,7 @@ function FieldNoticeLine({
       role="status"
     >
       <p>
-        {E.notice[n.kind](name)}
+        {E.notice[n.kind](name, n.missSource)}
         {n.basis && E.notice.openedBasis(n.basis.defects, n.basis.misses)}
         {when && <span className="muted">{E.notice.at(when)}</span>}{' '}
         <Link className="link" to={evidencePath(shown.projectId)}>
@@ -651,13 +651,6 @@ function PassFlag({
   );
 }
 
-/** 이어하기 줄의 작은 사진. 받지 못하면 사진이 없는 프로젝트와 같은 빈 칸을 남긴다. */
-function RowPicture({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return <img src={url} alt="" className="fill-cover" onError={() => setFailed(true)} />;
-}
-
 /* ---------- 이어하기 ---------- */
 type Next = HomeState['next'];
 
@@ -700,6 +693,7 @@ function ResumeBlock({
   const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
+  const preview = useRemovalHolds();
   // 확인 창을 연 뒤 담당자나 프로젝트 이름이 바뀔 수 있다. 권한을 되찾아도 이전 요청은 되살리지 않는다.
   if (renaming && !everything.some((p) => p.id === renaming.id && canTrain(p))) setRenaming(null);
   if (
@@ -734,6 +728,12 @@ function ResumeBlock({
     p.task !== 'reading' &&
     p.task !== 'enhancement';
   const action = (p: ProjectSummary) => (unread(p) ? H.resume.openProject : nextStep(p, next).text);
+  const fewPhotos = (p: ProjectSummary) =>
+    p.photoCount &&
+    p.photoCount < FEW_PHOTOS &&
+    [H.resume.action.train_model, H.resume.next.train].some((text) => action(p) === text)
+      ? `사진이 ${p.photoCount}장뿐입니다. 학습 후 평가할 사진이 부족할 수 있습니다.`
+      : null;
   const shown = searching
     ? matchingProjects(everything, query)
     : resumeRows(everything, listed, all, RECENT_SHOWN);
@@ -817,6 +817,7 @@ function ResumeBlock({
                         (unconfirmed(r) || held.get(r.id) === null) && H.passUnknown,
                         !summaryFailed && waiting.has(r.id) && inspection.waitingState,
                         action(r),
+                        fewPhotos(r),
                       ]
                         .filter(Boolean)
                         .join('. '),
@@ -853,6 +854,7 @@ function ResumeBlock({
                           </PassFlag>
                         )}
                       </span>
+                      {fewPhotos(r) && <span className="small warn-text">{fewPhotos(r)}</span>}
                     </span>
                     <span className="next">
                       {!summaryFailed && waiting.has(r.id) && (
@@ -867,7 +869,14 @@ function ResumeBlock({
                   {caps.projectManagement &&
                     (!r.access || r.access.actions.includes('operate')) && (
                       <MenuButton
-                        label={<span aria-hidden="true">{H.resume.manage}</span>}
+                        disabled={preview.isPending}
+                        label={
+                          deleting?.id === r.id && preview.isPending ? (
+                            <span role="status">{readingHolds}</span>
+                          ) : (
+                            <span aria-hidden="true">{H.resume.manage}</span>
+                          )
+                        }
                         ariaLabel={H.resume.more(r.name)}
                         items={[
                           {
@@ -889,7 +898,10 @@ function ResumeBlock({
                                 {
                                   id: 'delete',
                                   label: M.delete,
-                                  onSelect: () => setDeleting({ id: r.id, name: r.name }),
+                                  onSelect: () => {
+                                    setDeleting({ id: r.id, name: r.name });
+                                    preview.mutate({ projectId: r.id });
+                                  },
                                 },
                               ]
                             : []),
@@ -915,12 +927,12 @@ function ResumeBlock({
         )}
       </Card>
       <ConfirmDialog
-        open={deleting !== null}
+        open={deleting !== null && !preview.isPending}
         onOpenChange={(open) => {
           if (!open) setDeleting(null);
         }}
         title={M.deleteTitle(deleting?.name ?? '')}
-        body={M.deleteBody}
+        body={M.deleteBody + removalWarning(preview.data)}
         keepLabel={common.cancel}
         confirmLabel={M.deleteConfirm}
         onConfirm={() => {
@@ -1063,7 +1075,7 @@ function CreateBlock({
       {(task === 'location' || task === 'segmentation') && (
         <PretrainedCreateWarning task={task === 'location' ? 'detection' : 'segmentation'} />
       )}
-      {task === 'location' && <LocationNotice />}
+      {task === 'location' && <LocationNotice creating />}
     </div>
   );
 

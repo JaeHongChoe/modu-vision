@@ -39,9 +39,9 @@ export const rejectRefit = {
 export const pretrainedOnServer = {
   state: {
     approved: '승인된 파일 있음',
-    unapproved: '파일은 있으나 승인 전',
-    missing: '승인된 파일 없음',
-    invalid: '설치된 파일이 승인 대상과 다름',
+    unapproved: '승인 대기',
+    missing: '설치되지 않음',
+    invalid: '해시 불일치',
     disabled: '서버 설정에서 사용 안 함',
   },
   title: '운영 검사에는 승인된 사전 학습 파일이 필요합니다',

@@ -8,7 +8,7 @@ test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ pag
   page.on('pageerror', (e) => errors.push(e.message));
 
   // 1. 시작
-  await page.goto('/?fake=fast');
+  await page.goto('/?fake=fast&record=ending-holds');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
   // 프로젝트 이름 바꾸기와 삭제 (삭제는 영구 삭제를 분명히 말한다).
   // 프로젝트가 다섯 개 이하라서 이어하기에 모두 나온다 (접힘 없음).
@@ -27,6 +27,7 @@ test('샘플로 시작해서 검사 실행까지 끝까지 간다', async ({ pag
   await expect(page.getByRole('alertdialog')).toContainText(
     '영구적으로 삭제되며 복구할 수 없습니다',
   );
+  await expect(page.getByRole('alertdialog')).toContainText('같은 사진의 합격을 보류한 기록 3건');
   await page.getByRole('alertdialog').getByRole('button', { name: '영구 삭제' }).click();
   await expect(page.locator('.recent-row', { hasText: '포장 부품' })).toHaveCount(0);
   await page.getByRole('button', { name: '샘플로 시작' }).click();
