@@ -578,6 +578,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     };
   };
   /** 담당자가 읽었다고 기록한 업데이트 알림 (프로젝트) */
+  let noticeRead = 0;
   const acknowledgedNotices = new Set<string>();
   /** 현장 근거 장면 (record=field-evidence) */
   const fieldScene = scene.has('field-evidence');
@@ -1801,6 +1802,15 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       ]);
       // 서버처럼: 양품 12 · 불량 12, 모두 이름표가 있고 양품 이름표가 정해져 있다.
       r.dataset = buildServerSample(r.factory);
+      if (scene.has('move-page')) {
+        const good = r.dataset.labels[0]!;
+        while (good.photoIds.length < 60) {
+          const p = r.factory.make({ kind: 'bolt', seed: good.photoIds.length });
+          r.dataset.photos[p.id] = p;
+          good.photoIds.push(p.id);
+        }
+        for (const photo of Object.values(r.dataset.photos)) photo.revision = 1;
+      }
       r.project.normalLabel = F.labels.good;
       r.project.sample = true;
       return { ...snapshot(r.project), access };
@@ -1888,11 +1898,34 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return { added: added.length, unlabeled: added.length };
     },
 
-    async movePhotos(projectId, photoIds, target, onProgress) {
+    ...(scene.has('move-page') && {
+      async loadBin(projectId: string) {
+        return seenDataset(rec(projectId));
+      },
+    }),
+    async movePhotos(projectId, photoIds, target, onProgress, revisions) {
       const r = rec(projectId);
+      if (scene.has('move-page') && photoIds.some((id) => revisions?.[id] !== 1))
+        throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       onProgress?.(photoIds.length, photoIds.length);
       r.dataset = movePhotos(classification(projectId), photoIds, target);
       touch(projectId, photoIds);
+      // 첫 칸 맨 앞에 들어간 사진 때문에 60번째 사진이 다음 쪽으로 밀린다.
+      if (scene.has('move-page') && target === r.dataset.labels[0]?.id) {
+        const d = r.dataset;
+        const good = d.labels[0]!;
+        good.photoIds.unshift(good.photoIds.pop()!);
+        const photos = { ...d.photos };
+        delete photos[good.photoIds[60]!];
+        return {
+          ...d,
+          photos,
+          labels: [
+            { ...good, count: good.photoIds.length, photoIds: good.photoIds.slice(0, 60) },
+            ...d.labels.slice(1),
+          ],
+        };
+      }
       return seenDataset(r);
     },
 
@@ -2411,8 +2444,68 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       keys.forEach((key) => acknowledgedCopies.add(key));
     },
     async operationsStatus(projectId) {
+      if (scene.has('notice-error')) throw new ApiError('network', '운영 상태를 읽지 못했습니다.');
+      const at = '2026-12-01T05:10:00Z';
+      const read = scene.has('notice-refresh') ? ++noticeRead : 0;
       return {
-        omittedInspectionCount: scene.has('omitted-inspections') ? 2 : 0,
+        omittedInspectionCount: read > 1 ? read : scene.has('omitted-inspections') ? 2 : 0,
+        ...(scene.has('many-rejects') && {
+          unlinkedRejects: {
+            count: 97,
+            items: Array.from({ length: 97 }, (_, i) => ({
+              decisionId: 'sample-' + i,
+              run: 'sample',
+              photoId: i + 1,
+              name: null,
+              why: i % 2 ? ('record' as const) : ('picture' as const),
+              openable: i % 2 === 0,
+              at,
+            })),
+          },
+        }),
+        ...(scene.has('pass-changes') && {
+          passesChanged: Array.from({ length: 3 }, (_, i) => ({
+            change: 'change-' + i,
+            kind: 'setting' as const,
+            at: new Date(Date.parse(at) - i * 3600000).toISOString(),
+            ended: i + 1,
+            standing: 1,
+            lines: 1,
+            notices: 1,
+            items: [{ decisionId: 'sample-' + i, verdict: '재검' as const }],
+          })),
+        }),
+        ...(scene.has('many-notices') && {
+          designationRemoval: '이전 운영 모델 지정을 해제했습니다.',
+          displacedRejects: { count: 1, items: [{ run: 'sample', photoId: 1, name: null, at }] },
+          stopped: {
+            noticeKey: 'sample',
+            projectId,
+            name: null,
+            since: at,
+            reason: 'inspections_unreadable' as const,
+            message: '검사 파일을 확인하십시오.',
+            inspections: ['sample'],
+          },
+          waitingInspections: (['locked', 'full'] as const).map((reason) => ({
+            reason,
+            since: at,
+            message: '저장 상태를 확인하십시오.',
+            inspections: [reason],
+          })),
+          heldNotices: {
+            count: 2,
+            reason: 'project_unreadable' as const,
+            message: '프로젝트 상태를 확인하십시오.',
+          },
+          lineCommissioning: { openedAt: 1796140000, expiresAt: 1796143600 },
+          ...(!acknowledgedNotices.has(projectId) && {
+            unreadNotices: {
+              count: 1,
+              items: [{ deliveryId: 8, channel: 'webhook' as const, foundAt: at }],
+            },
+          }),
+        }),
         activeModelId: training.designations(projectId).activeModelId,
         ...(training.filesChangedAt(projectId)
           ? {
@@ -2420,6 +2513,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               storageIssues: ['model_files_changed' as const],
             }
           : {}),
+        ...(scene.has('late-files-changed') && read > 1 && { modelFilesChangedAt: at }),
         watches: [],
         lineKeys: [],
         ...(scene.has('returned-inherited')
@@ -3186,8 +3280,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       }),
     });
   }
-  const calibration = createFakeCalibration((id) =>
-    records.has(id) ? (training.designations(id).activeModelId ?? null) : null,
+  const calibration = createFakeCalibration(
+    (id) => (records.has(id) ? (training.designations(id).activeModelId ?? null) : null),
+    scene.has('reject-stop'),
   );
   return { ...api, prelabel, site, organize, trainingInsight, calibration };
 }

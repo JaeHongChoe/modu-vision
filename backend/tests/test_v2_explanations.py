@@ -20,6 +20,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from backend.tests.model_fixture import write_model
 from backend.engine import class_activation
 from backend.engine.class_activation import class_map, explain, overlay, tint
 from backend.engine.getitune_runtime import Classifier
@@ -77,9 +78,7 @@ def _store(network, root, classes):
     with torch.inference_mode():
         torch.onnx.export(network, torch.zeros(1, 3, SIZE, SIZE), root / "classifier.onnx", opset_version=17,
                           dynamo=False)
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        engine="frozen_classifier", recipe="frozen_tiny", classes=classes, task="classification",
-        input_size=[SIZE, SIZE], mean=MEAN, std=STD)), encoding="utf-8")
+    write_model(root, "frozen_classifier", recipe="frozen_tiny", classes=classes, input_size=[SIZE, SIZE], mean=MEAN, std=STD)
     return Classifier(root)
 
 
@@ -208,14 +207,11 @@ def test_unsupported_graph_gives_a_reason_not_an_error(tmp_path):
     with torch.inference_mode():
         torch.onnx.export(network, torch.zeros(1, 3, SIZE, SIZE), root / "classifier.onnx", opset_version=17,
                           dynamo=False)
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        engine="frozen_classifier", recipe="frozen_odd", classes=["A", "B"], task="classification",
-        input_size=[SIZE, SIZE], mean=MEAN, std=STD)), encoding="utf-8")
+    write_model(root, "frozen_classifier", recipe="frozen_odd", classes=["A", "B"], input_size=[SIZE, SIZE], mean=MEAN, std=STD)
     image = Image.new("RGB", (SIZE, SIZE), (90, 90, 90))
     outcome = explain(Classifier(root), image)
     assert outcome.grid is None and outcome.reason == "unsupported_model"
-    (root / "model_meta.json").write_text(json.dumps(dict(engine="getitune", classes=["A", "B"],
-                                                          input_size=[SIZE, SIZE], mean=MEAN, std=STD)), encoding="utf-8")
+    write_model(root, classes=["A", "B"], input_size=[SIZE, SIZE], mean=MEAN, std=STD)
     assert explain(Classifier(root), image).reason == "unsupported_model"
 
 

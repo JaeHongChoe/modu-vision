@@ -256,6 +256,14 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   );
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
   const main = page.locator('#main');
+  for (const name of [
+    /자동 합격 예외를 해제/,
+    /목표 미검률을 기본값/,
+    /최소 불량 장수를 30장/,
+    /현장 확인 결과를 다시 세어/,
+  ]) {
+    await main.getByRole('button', { name }).click();
+  }
   await expect(
     main.getByText('이전에 허용한 예외를 해제했습니다.', { exact: false }),
   ).toBeVisible();

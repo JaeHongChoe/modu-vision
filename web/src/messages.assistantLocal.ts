@@ -68,6 +68,9 @@ export const taskRequests = {
   example: (text: string) => `예: ${text}`,
 } as const;
 
+const regionEffect =
+  '영역을 불량으로 확인하면 사진 전체에 대한 불량 의견으로 기록합니다. 합격한 사진은 재검으로 바뀌고 합격 사본이 있으면 회수합니다. 영역을 해제해도 합격으로 돌아가지 않습니다.';
+
 export const assistantLocal = {
   approvalStart: '승인 내용 처음 보기',
   approvalNext: '승인 내용 더 보기',
@@ -340,8 +343,8 @@ export const assistantLocal = {
       '다른 의견으로 기록했습니다. 다른 사람이 확정한 판정은 되돌리지 않았으며 함께 기록에 남았습니다. 사람이 다시 판정해야 합니다.',
     verifyRegion: '사진과 표시된 영역, 변경 내용을 확인했습니다.',
     verifyOriginal: '현장에서 원본과 변경 내용을 확인했습니다.',
-    regionOnly: '이 영역만 기록합니다. 사진 전체의 판정은 바뀌지 않습니다.',
-    regionSaved: '이 영역의 판정을 기록했습니다. 사진 전체의 판정은 바뀌지 않았습니다.',
+    regionOnly: regionEffect,
+    regionSaved: `이 영역의 판정을 기록했습니다. ${regionEffect}`,
     pass: '불량을 놓치지 않도록 사진 전체를 확인한 뒤 합격으로 확정하십시오.',
     inherited: '이전 검사에서 이어받은 판정입니다.',
     trial: '비운영 검사입니다. 자동 합격 근거에는 쓰이지 않습니다.',

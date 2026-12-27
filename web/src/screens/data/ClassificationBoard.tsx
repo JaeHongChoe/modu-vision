@@ -88,6 +88,7 @@ import {
   BIN_FIRST_PAGE,
   nextVisible,
   pruneSelection,
+  reconcileSelection,
   selectRange,
   toggleOne,
 } from '../../domain/selection';
@@ -448,14 +449,7 @@ export function ClassificationBoard({
     );
   }, [showParam, dataset.photos, bins, binOf, setSearch]);
 
-  // 옮기거나 뺀 뒤 사라진 사진은 선택에서 뺀다. 조건이 있는 칸 전체 선택은 사진보다 번호가 먼저 올 수 있으므로
-  // 아직 받지 않은 사진이 아니라, 받아 두었다가 없어진 사진만 뺀다.
-  const seenPhotos = useRef(dataset.photos);
-  useEffect(() => {
-    const before = seenPhotos.current;
-    seenPhotos.current = dataset.photos;
-    setSelected((s) => pruneSelection(s, (id) => id in dataset.photos || !(id in before)));
-  }, [dataset.photos]);
+  const missingSelection = [...selected].some((id) => !binOf.has(id));
 
   useEffect(() => {
     if (!newLabel) return;
@@ -518,6 +512,7 @@ export function ClassificationBoard({
     confirmed = false,
   ) => {
     if (inFlight.current !== null || moving || binLoading || work?.busy) return;
+    if (!advance && ids.some((id) => !binOf.has(id))) return;
     // 크게 보기는 키를 누를 때 보던 사진과 그 판을 그대로 쓴다. 그사이 바뀌었으면 서버가 거절한다.
     const photoOf = (id: string) => (advance?.from.id === id ? advance.from : walk.current(id));
     const real = ids.filter((id) => walk.place(id) !== target);
@@ -778,21 +773,66 @@ export function ClassificationBoard({
   };
 
   /** 칸에서 n장까지 보이게 한다. 받아 둔 것보다 많으면 서버에서 더 받는다. */
-  const showUpTo = (key: string, count: number | 'all', loaded: number, total: number) => {
-    const want = count === 'all' ? total : count;
-    if (want > loaded && filtered && organize?.loadBin) {
-      organize.loadBin(key, count);
-      setVisible((v) => ({ ...v, [key]: want }));
-    } else if (want > loaded)
-      loadBin.mutate(
-        { bin: key, count },
-        {
-          onSuccess: () => setVisible((v) => ({ ...v, [key]: want })),
-          onError: (err) => toast(err instanceof ApiError ? err.message : common.loadFailedTitle),
-        },
-      );
-    else setVisible((v) => ({ ...v, [key]: want }));
-  };
+  const readBin = loadBin.mutate;
+  const filteredRead = filtered ? organize?.loadBin : undefined;
+  const showUpTo = useCallback(
+    (key: string, count: number | 'all', loaded: number, total: number) => {
+      const want = count === 'all' ? total : count;
+      if (want > loaded && filteredRead) {
+        filteredRead(key, count);
+        setVisible((v) => ({ ...v, [key]: want }));
+      } else if (want > loaded)
+        readBin(
+          { bin: key, count },
+          {
+            onSuccess: () => setVisible((v) => ({ ...v, [key]: want })),
+            onError: (err) => toast(err instanceof ApiError ? err.message : common.loadFailedTitle),
+          },
+        );
+      else setVisible((v) => ({ ...v, [key]: want }));
+    },
+    [filteredRead, readBin, toast],
+  );
+
+  const selectedBins = useRef<ReadonlyMap<string, string>>(new Map());
+  const checking = useRef<string | null>(null);
+  const reading = binLoading || moving !== null;
+  useEffect(() => {
+    // 더 읽기나 칸 전체 선택이 끝나도 부모 화면은 한 번 더 이전 쪽을 그릴 수 있다. 새 사진을 받은 뒤 판단한다.
+    if (!filtered && !reading) {
+      const latest = qc.getQueryData<Dataset>(keys.dataset(projectId));
+      if (latest?.kind === 'classification' && latest.photos !== dataset.photos) return;
+    }
+    const next = reconcileSelection(
+      selected,
+      selectedBins.current,
+      binOf,
+      bins,
+      reading ? 'loading' : { checked: checking.current },
+    );
+    selectedBins.current = next.places;
+    if (!reading) checking.current = null;
+    if (next.selected !== selected) {
+      setSelected(next.selected);
+      return;
+    }
+    const bin = next.read && bins.find((b) => b.key === next.read);
+    if (bin) {
+      checking.current = bin.key;
+      showUpTo(bin.key, nextVisible(bin.ids.length, bin.total), bin.ids.length, bin.total);
+    }
+  }, [
+    selected,
+    binOf,
+    bins,
+    reading,
+    showUpTo,
+    filtered,
+    qc,
+    projectId,
+    dataset.photos,
+    loadBin.submittedAt,
+  ]);
 
   const onWarningAction = (a: WarningAction) => {
     if (a.kind === 'dedupe') setReviewDuplicates(true);
@@ -825,7 +865,7 @@ export function ClassificationBoard({
   );
   const total = totalPhotoCount(dataset);
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
-  const busy = moving !== null || waiting !== null || blocked;
+  const busy = moving !== null || waiting !== null || blocked || missingSelection;
 
   /** 남의 사진은 관리 권한이 있어야 제외할 수 있다 (서버 access.can_delete_photo와 같다) */
   const excludable = manage || [...selected].every((id) => dataset.photos[id]?.canDelete);
@@ -1673,7 +1713,7 @@ export function ClassificationBoard({
           const n = selected.size;
           remove.mutate([...selected], {
             onSuccess: () => {
-              setSelected(new Set());
+              setSelected((s) => pruneSelection(s, (id) => !selected.has(id)));
               toast(M.removed(n));
             },
             onError: (err) => toast(err instanceof ApiError ? err.message : M.removeFailed),

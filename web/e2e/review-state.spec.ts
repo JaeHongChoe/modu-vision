@@ -404,6 +404,7 @@ test('운영 현황은 사진을 알 수 없는 불합격 기록마다 해결 �
   const notice = page.getByRole('group', {
     name: '어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격을 내보내지 않습니다',
   });
+  await notice.getByText('확인할 불합격 기록', { exact: true }).click();
   const rows = notice.getByRole('list', { name: '확인할 불합격 기록' }).getByRole('listitem');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0).getByRole('link', { name: '검사 열기' })).toHaveAttribute(
@@ -411,7 +412,7 @@ test('운영 현황은 사진을 알 수 없는 불합격 기록마다 해결 �
     '/p/recent-screw/operate/inspect/7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b',
   );
   await expect(rows.nth(1).getByRole('link')).toHaveCount(0);
-  await expect(rows.nth(1)).toContainText('이 검사의 백업 복원을 요청하십시오.');
+  await expect(notice).toContainText('이 검사의 백업 복원을 요청하십시오.');
   await expect(rows.nth(2).getByRole('link', { name: '다시 판정' })).toHaveAttribute(
     'href',
     '/p/recent-screw/operate/inspect/line/line-0f3a',
@@ -423,6 +424,9 @@ test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하
   page,
 }) => {
   await page.goto('/p/recent-screw/operate?fake=fast&record=line-pass-withdrawn');
+  const toggles = page.locator('#op-notices .op-notice-toggle');
+  await expect(toggles).toHaveCount(5);
+  for (const toggle of await toggles.all()) await toggle.click();
   const line = page.getByRole('group', { name: '라인에 합격으로 답한 부품을 확인하십시오' });
   await expect(line).toContainText('라인에 합격으로 답한 사진 2장의 근거가 된 사람의 판정이');
   await expect(line).toContainText('집계에서는 합격이 아닌 재검으로 셉니다.');
@@ -444,13 +448,13 @@ test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하
   );
   // 업데이트가 이전 버전의 라인 합격을 어떻게 처리했는지 수로 알린다
   const upgraded = page
-    .locator('.warn')
+    .locator('.op-notice-row')
     .filter({ hasText: '이전 버전의 라인 합격을 다시 확인했습니다' });
   await expect(upgraded).toContainText('재검으로 바꾼 기록 1건, 원래 판정을 확인할 수 없어');
   await expect(upgraded).toContainText('그대로 유지한 기록 14건입니다.');
   // 되돌린 확정이 기록에 남지 않은 이전 버전의 기록은 합격으로 세지 않고 수로 알린다
   const legacy = page
-    .locator('.warn')
+    .locator('.op-notice-row')
     .filter({ hasText: '이전 버전의 판정 기록 일부를 재검으로 보았습니다' });
   await expect(legacy).toContainText('검사 사진 2장과 라인 기록 1건은');
   await expect(legacy).toContainText('합격으로 세지 않습니다.');
@@ -471,7 +475,7 @@ test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하
   await expect(singles.nth(0)).toContainText('part-000702.png · 부품 번호 P-000702');
   await expect(single).toContainText('그 밖에 20건이 더 있습니다.');
   const pending = page
-    .locator('.warn')
+    .locator('.op-notice-row')
     .filter({ hasText: '바뀐 판정을 아직 반영하지 못한 검사가 있습니다' });
   await expect(pending).toContainText('이어받은 판정 2건을 해당 검사에 아직 반영하지 못했습니다.');
   await expect(pending).toContainText('반영을 마칠 때까지 해당 검사는 열리지 않습니다.');

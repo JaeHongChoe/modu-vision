@@ -334,6 +334,7 @@ async def _admitted_lifespan(app: FastAPI):
     from backend.api.v2 import evaluation_newness, inspection_writes
     if hasattr(app.state, "inspection_shutdown") and app.state.inspection_shutdown.is_set():
         inspection_writes.start(app)  # a second lifespan needs a fresh admission gate
+    index_fill = None
     try:
         # Startup may partially recover workers before a failure or supervisor
         # EOF. Cleanup must also run when the suspended lifespan is finalized
@@ -367,6 +368,8 @@ async def _admitted_lifespan(app: FastAPI):
             # The first start after an update reads the stored evaluations of a project once more.
             from backend.api.v2 import missed_evidence
             missed_evidence.start_reading(app)
+            from backend.api.v2 import operation_trends
+            index_fill = operation_trends.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
         from backend.engine.worker_preflight import sweep_stale_runs
@@ -383,6 +386,8 @@ async def _admitted_lifespan(app: FastAPI):
             # are in a moment to end, so nothing of this service touches a store after it has stopped.
             for worker in getattr(app.state, "inspection_threads", ()):
                 worker.join(max(0, until - time.monotonic()))
+            if index_fill is not None:
+                index_fill.join()  # Never report a stopped service with an index transaction still in flight.
             app.state.inspection_threads = []
             # Repeats still to be returned stay queued in the ledger and are returned at the next start.
             from backend.api.v2 import carried

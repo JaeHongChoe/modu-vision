@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import (
     designation, model_binding, model_manifests, model_timing, routes, segmentation, store, training_options)
 from backend.api.v2.errors import ApiV2Error
@@ -57,8 +58,8 @@ def designated(trainings, monkeypatch, task, *, identity=True, won_a_search=True
     assert not (root / "model_meta.json").exists()   # what is made here is removed at the end
     with as_if_trained(project, model):
         try:
-            (root / "model_meta.json").write_text(json.dumps(dict(classes=["background", "pit"])), encoding="utf-8")
-            (root / "model.onnx").write_bytes(b"the trained numbers")
+            if task == "segmentation":
+                write_model(root, task, classes=["background", "pit"])
             (root / "validation-only.json").write_text("[]", encoding="utf-8")
             if task == "anomaly":
                 source = json.dumps(str(AnomalyEvaluation.source(root)))

@@ -19,6 +19,8 @@ import { operation } from '../../messages.operation';
 import { ReviewFigure } from './RoutingForecast';
 import { result2 as M } from '../../messages.result2';
 
+import { labelChanged, labelRequired } from '../../messages.evalcharts';
+
 const D = M.decision;
 
 export interface MissedFigure {
@@ -85,6 +87,13 @@ export function DecisionStrip({
   const modelId = project.activeModelId ?? project.latestModelId ?? null;
   const query = useRoutingForecast(project.id, modelId);
   const forecast = query.isError ? null : query.data;
+  const reason = forecast ? forecast.holdReason : holdReason;
+  const labelNotice =
+    project.normalLabelRequired || reason === 'normal_label_required'
+      ? labelRequired
+      : reason === 'normal_label_changed'
+        ? labelChanged
+        : null;
   const checking = query.isFetching || query.isError;
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
@@ -167,10 +176,11 @@ export function DecisionStrip({
                           ? D.verdictWhyNoDefects
                           : hasErrors && verdict === 'ready'
                             ? classReview.reviewed
-                            : verdict === 'held' &&
-                                neverOpens(forecast ? forecast.holdReason : holdReason)
-                              ? D.verdictWhyNeverOpens
-                              : D.verdictWhy[verdict]}
+                            : verdict === 'held' && labelNotice
+                              ? labelNotice
+                              : verdict === 'held' && neverOpens(reason)
+                                ? D.verdictWhyNeverOpens
+                                : D.verdictWhy[verdict]}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">

@@ -193,7 +193,7 @@ export function stricterOrEqual(p: ThresholdPreview, t: number, ref: number): bo
 }
 
 export type SaveBlock =
-  'training_cutoff' | 'review_all_normal' | 'permission' | 'same' | 'looser' | 'more_missed';
+  NonNullable<ThresholdPreview['fixedReason']> | 'permission' | 'same' | 'looser' | 'more_missed';
 
 /**
  * 이 값으로 저장할 수 있는가. 이 화면은 합격을 쉽게 만드는 저장을 하지 않는다:

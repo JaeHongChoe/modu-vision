@@ -22,6 +22,7 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { SynthesisRecordView } from '../result/SynthesisRecord';
 import { ModelDescriptionForm } from './ModelDescriptionForm';
+import { useFieldLimit } from '../operation/useFieldLimit';
 import { useModelDescriptions, type ModelEditor } from './useModelDescriptions';
 import {
   comparisonIds,
@@ -117,6 +118,7 @@ export function ModelsPanel({
   const filterHint = useId();
   const all = models.data?.items ?? [];
   const active = models.data?.activeModelId ?? null;
+  const limit = useFieldLimit(project, active);
   // 목록을 연 뒤 다른 사람이 다시 학습하거나 지정해도 비교할 두 모델은 바꾸지 않습니다.
   const [entry] = useState(() => ({
     active: project.activeModelId,
@@ -305,6 +307,7 @@ export function ModelsPanel({
   return (
     <section aria-labelledby="adv-models" className="stack">
       <h2 id="adv-models">{M.sectionModels}</h2>
+      {limit && !operatingStopped(project) && <p className="small warn-text">{limit}</p>}
       {Object.entries(models.data?.pendingCleanup ?? {}).map(([modelId, deletedAt]) => (
         <PendingModelCleanup
           key={modelId + deletedAt}

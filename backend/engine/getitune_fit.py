@@ -328,7 +328,8 @@ def fit(path, work):
             # The detection recipe divides the rate by 10 when validation mAP stalls.
             observed["finalLearningRate"] = trainer.optimizers[0].param_groups[0]["lr"]
             observed["validation_metrics"] = {str(key): float(value) for key, value in trainer.callback_metrics.items()
-                                              if str(key).startswith("val/") and torch.is_tensor(value) and value.numel() == 1}
+                                              if str(key).startswith("val/") and torch.is_tensor(value)
+                                              and value.numel() == 1 and torch.isfinite(value)}
             if pl_module.device.type == "cuda":
                 observed["peak_reserved_bytes"] = torch.cuda.max_memory_reserved(pl_module.device)
 

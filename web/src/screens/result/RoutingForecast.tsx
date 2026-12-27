@@ -68,11 +68,16 @@ export function ReviewFigure({
             </span>
           )}
         </span>
-      ) : f?.holdReason === 'normal_label_changed' ||
+      ) : f?.holdReason === 'normal_label_required' ||
+        f?.holdReason === 'normal_label_changed' ||
         f?.regionHold === 'inspection_region_normal_changed' ? (
         <>
           <strong className="decision-num">{M.deferred}</strong>
-          <span className="decision-sub">{M.normalChanged}</span>
+          <span className="decision-sub">
+            {f.holdReason === 'normal_label_required'
+              ? E.summary.held.normal_label_required
+              : M.normalChanged}
+          </span>
         </>
       ) : f?.regionMismatch || f?.regionHold ? (
         <>
@@ -181,7 +186,7 @@ export function ForecastView({
     unavailable && f.holdReason === 'overdue_audit'
       ? E.field.deletedOverdue
       : routingHold(f.holdReason);
-  if (f.holdReason === 'normal_label_changed')
+  if (f.holdReason === 'normal_label_changed' || f.holdReason === 'normal_label_required')
     return variant === 'summary' ? null : (
       <p className="routing-forecast" data-testid="routing-forecast">
         {holdNotice}

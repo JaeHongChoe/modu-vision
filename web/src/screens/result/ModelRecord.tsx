@@ -355,7 +355,7 @@ export function summaryOf(e: Reevaluation): string {
   const m = e.metrics;
   if (!m || !m.total) return M.noneLeft;
   if (m.missed != null || m.falseRejects != null)
-    return M.resultInspection(m.missed, m.falseRejects, m.review);
+    return M.resultInspection(m.missed, m.falseRejects, m.review, m.missUnavailable);
   if (m.correct == null && m.wrong == null) return M.unknown;
   return M.resultCorrect(m.correct ?? m.total - (m.wrong ?? 0), m.total);
 }

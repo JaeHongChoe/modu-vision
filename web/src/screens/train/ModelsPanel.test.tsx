@@ -49,3 +49,31 @@ it('파일을 읽을 수 없는 모델에만 결과 화면과 같은 안내를 �
   expect(second).not.toContain(result.filesUnreadable);
   expect(second).toContain('운영 모델로 지정…');
 });
+
+it('운영 모델이 합격 기준을 정하지 못했으면 모델 목록에도 사유를 알린다', () => {
+  const project = {
+    id: 'p',
+    task: 'goodbad',
+    activeModelId: 'm',
+    passEvidence: { modelId: 'm', reason: 'more_than_two_labels' },
+  } as Project;
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiProvider api={{ site: {} } as Api}>
+        <MemoryRouter>
+          <ModelsPanel
+            project={project}
+            models={
+              {
+                data: { items: [], activeModelId: 'm' },
+                isSuccess: true,
+              } as unknown as UseQueryResult<ModelList>
+            }
+            catalogue={undefined}
+          />
+        </MemoryRouter>
+      </ApiProvider>
+    </QueryClientProvider>,
+  );
+  expect(html).toContain('이 버전에서는 합격 후보를 모두 사람이 확인합니다');
+});

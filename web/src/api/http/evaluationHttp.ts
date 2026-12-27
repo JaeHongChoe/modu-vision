@@ -39,6 +39,16 @@ export function settledResults<T>(
 }
 
 export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {
+  const m = e.metrics;
+  // 다시 평가 때의 사진별 놓침 기록을 쓴다. 이후 바뀔 수 있는 프로젝트의 양품 이름표로 판단하지 않는다.
+  const calls = m?.photos;
+  const inspection = m?.missed == null && m?.falseRejects != null && calls?.length === m.total;
+  const missUnavailable =
+    inspection && calls?.length && m.wrong != null && calls.every((row) => row.missed === null)
+      ? 'normal_label_changed'
+      : inspection && m.defects === 0 && calls?.every((row) => row.missed === false)
+        ? 'no_defects'
+        : null;
   return {
     id: e.id,
     modelId: e.modelId,
@@ -54,6 +64,7 @@ export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {
     recordedMisses: e.recordedMisses ?? null,
     metrics: e.metrics
       ? {
+          ...(missUnavailable ? { missUnavailable } : {}),
           total: e.metrics.total ?? null,
           ...(e.metrics.failed != null ? { failed: e.metrics.failed } : {}),
           correct: e.metrics.correct ?? null,

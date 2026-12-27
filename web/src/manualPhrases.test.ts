@@ -52,7 +52,7 @@ const FROM_SERVER: Record<string, string> = {
   '첫 확인자의 이름과 의견 표시 여부': 'backend/api/v2/decision_records.py',
   '표시하지 않음': 'backend/api/v2/review_claims.py',
   '표시했거나 확인할 수 없음': 'backend/api/v2/review_claims.py',
-  '판정 당시 검사 영역': 'backend/api/v2/inspection.py',
+  '판정 당시 검사 영역(현재: …)': 'backend/api/v2/inspection.py',
   '지금 합격으로 내보내지 않는 이유': 'backend/api/v2/pass_stops.py',
   '같은 사진에 합격이 아니라는 사람의 판정이 있습니다.': 'backend/api/v2/pass_stops.py',
   '등록 해제한 폴더의 합격 사본': 'backend/api/v2/alert_mail.py',

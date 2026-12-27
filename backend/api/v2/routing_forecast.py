@@ -101,7 +101,7 @@ class RoutingForecast(BaseModel):
     modelId: str
     held: bool
     holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
-                        "normal_label_changed", "redesignation_confirmation_required", "trained_from_nothing",
+                        "normal_label_required", "normal_label_changed", "redesignation_confirmation_required", "trained_from_nothing",
                         "model_without_pass_cutoff", "more_than_two_labels"] | None = None
     """A stop or prerequisite that a successful stored comparison cannot clear."""
     remedy: Literal["fast_classifier"] | None = None
@@ -241,6 +241,8 @@ def forecast(request, project, model_id, seen=None):
                         if reason in reasons), None)
     if not hold_reason and designation.would_reenter(state, model_id) and applied.get("mode") != "sorting":
         hold_reason = field_evidence.REENTRY_REASON
+    if hold_reason == "normal_label_changed" and state.get("normalLabelRequired"):
+        hold_reason = "normal_label_required"
     if hold_reason:
         held = True
         out.update(held=True, holdReason=hold_reason, remedy=cutoff_remedy(hold_reason, state))

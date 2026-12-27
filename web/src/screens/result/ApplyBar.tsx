@@ -14,6 +14,7 @@ import { operation } from '../../messages.operation';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region } from '../../messages.region';
 import { result2 as R2 } from '../../messages.result2';
+import { labelChanged, labelRequired } from '../../messages.evalcharts';
 import { classReview } from '../../messages.routing';
 
 /** 결과 화면의 운영 준비와 다음 작업. */
@@ -137,6 +138,12 @@ export function ApplyBar({
         <h2 id="operating-preparation" tabIndex={-1}>
           {M.title}
         </h2>
+        {!sorting &&
+        (project?.normalLabelRequired || forecast.data?.holdReason === 'normal_label_required') ? (
+          <p className="small">{labelRequired}</p>
+        ) : !sorting && forecast.data?.holdReason === 'normal_label_changed' ? (
+          <p className="small">{labelChanged}</p>
+        ) : null}
         {checking || changed ? (
           <p className="small" data-testid="readiness-region">
             {project?.activeModelId && <>{AB.current} · </>}

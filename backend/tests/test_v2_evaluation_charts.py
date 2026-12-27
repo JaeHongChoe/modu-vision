@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import routes, store, verdict
 from backend.tests.stored_answers import classified, lost_box
@@ -25,10 +26,10 @@ def seeded(server, monkeypatch):
     app, api = server
     original = routes._model
 
-    def lookup(request, project, model_id, *, kind=None):
+    def lookup(request, project, model_id, *, kind=None, require_files=True):
         if model_id == MODEL:
             return routes.require_model_kind(project, model_id, kind=kind)
-        return original(request, project, model_id, kind=kind)
+        return original(request, project, model_id, kind=kind, require_files=require_files)
 
     monkeypatch.setattr(routes, "_model", lookup)
 
@@ -47,9 +48,7 @@ CLASSIFICATION_ROWS = [  # truth, prediction, confidence
 
 def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
     root = Path(project["models_dir"]) / MODEL
-    root.mkdir(parents=True)
-    (root / "classifier.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps(meta))
+    write_model(root, **meta)
     (root / "validation_scores.json").write_text(json.dumps([list(r) for r in scores]))
     source = store.photos_dir(project)
     files = [str(source / f"{truth}/photo-{i}.png") for i, (truth, _, _) in enumerate(scores)]
@@ -390,13 +389,13 @@ def test_missing_normal_label_and_scores_are_named(seeded):
     seed_classifier(project, {"classes": ["NG", "OK"]})
     meta = Path(project["models_dir"]) / MODEL / "model_meta.json"
     # Sorting by kind: no class is normal by name and the project names none.
-    meta.write_text(json.dumps({"classes": ["볼트", "너트"]}))
+    write_model(meta.parent, classes=["볼트", "너트"])
     with store.transaction(project) as state:
         state["normal_label"] = None
     body = charts(api, project_id)
     assert body["preview"] is None and body["previewUnavailable"] == "no_normal_label"
     assert body["confusion"] is not None
-    meta.write_text(json.dumps({"classes": ["NG", "OK"]}))
+    write_model(meta.parent)
     with store.transaction(project) as state:
         state["normal_label"] = "OK"
     (Path(project["models_dir"]) / MODEL / "validation_scores.json").unlink()
@@ -425,8 +424,7 @@ def seed_detector(project, scores=DETECTION_SCORES):
     defects = sum(defective for defective, _, _ in scores)
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
-    (root / "detector.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps({"classes": ["scratch"], "confidence": .5}))
+    write_model(root, "detection")
     box = [1, 1, 5, 5, 0]
     rows = [[f"/x/{i}.png", [box] if defective else [], "val", PIDS[i], f"plate-{i}.png"]
             for i, (defective, _, _) in enumerate(scores)]
@@ -564,3 +562,31 @@ def test_search_does_not_keep_a_zero_from_an_unreadable_detector(seeded):
     (Path(project["models_dir"]) / MODEL / "detection_evaluation.json").write_text("{")
     assert search_jobs._candidate_view(row, project)["validation"] is None
     assert row["validation"]["falseRejects"] == 0
+
+
+def test_preview_names_the_model_when_the_project_has_a_good_label(seeded):
+    _, api, project_of = seeded
+    pid = create(api, "새 양품", "classification")
+    project = project_of(pid)
+    seed_classifier(project, {"classes": ["NG", "OK"]})
+    with store.transaction(project) as state:
+        state.update(labels=["NG", "OK", "새 양품"], normal_label="새 양품")
+    assert charts(api, pid)["previewUnavailable"] == "normal_label_changed"
+
+
+@pytest.mark.parametrize("gate", [None, {"normalClass": "NG", "cutoff": .95}])
+def test_preview_fixed_for_a_foreign_good_label(seeded, gate):
+    _, api, project_of = seeded
+    pid = create(api, "학습 기록", "classification")
+    seed_classifier(project_of(pid), {"classes": ["NG", "OK"], **({"passGate": gate} if gate else {})})
+    preview = charts(api, pid)["preview"]
+    assert not preview["adjustable"] and preview["fixedReason"] == "normal_label_changed"
+
+
+def test_preview_review_share_is_still_named(seeded):
+    _, api, project_of = seeded
+    pid = create(api, "모두 재검", "classification")
+    project = project_of(pid)
+    seed_classifier(project, {"classes": ["NG", "OK"], "targetReviewShare": 1})
+    without_a_good_label(project)
+    assert charts(api, pid)["preview"]["fixedReason"] == "review_all_normal"

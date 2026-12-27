@@ -989,6 +989,9 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
         finally:
             if source == "watch":
                 api.post(run + "/cancel").raise_for_status()
+                while api.get(run).json()["state"] not in ("completed", "aborted", "failed"):   # the next case opens this folder
+                    assert time.monotonic() < deadline + 20, api.get(run).json()
+                    time.sleep(.05)
     assert changed == [True]
     assert verdict == expected
     if change == "none" and expected == "합격":

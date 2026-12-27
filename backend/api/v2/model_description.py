@@ -77,6 +77,25 @@ def _safe(value, depth=0):
     return not isinstance(value, float) or math.isfinite(value)
 
 
+def _known(value, depth=0):
+    if isinstance(value, dict) and depth < 64:
+        return {key: _known(item, depth + 1) for key, item in value.items()}
+    if isinstance(value, list) and depth < 64:
+        return [_known(item, depth + 1) for item in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+def _earlier(data):
+    """The same description with what is not known left empty.
+
+    Earlier trainings wrote NaN for a measurement that could not be made (no defect among the validation photos), and
+    checkpoints null for class names nobody recorded. The engine reads neither. The fields of ``FORM`` stay as strict."""
+    if not isinstance(data, dict):
+        return {}
+    return {key: value if key in FORM.fields else _known(value) for key, value in data.items()
+            if key != "classes" or value is not None}
+
+
 def _fits(data, name, graph):
     if not data or not _safe(data) or not FORM.fits(data):
         return False
@@ -140,7 +159,7 @@ def _checked(path, graph, *, include_inputs=False):
         data = results._content(path)
     except results.Damaged:
         raise Unread() from None
-    if not _fits(data, path.name, graph):
+    if not _fits(data, path.name, graph) and not _fits(data := _earlier(data), path.name, graph):
         raise Unread()
     if not include_inputs:
         data.pop("paths", None)

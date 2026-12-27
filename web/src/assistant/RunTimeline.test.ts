@@ -1745,7 +1745,16 @@ it('판정할 영역의 위치와 현재 확인 상태가 없으면 실행할 �
   };
   const html = roleChange('review_region', target);
   expect(html).toContain('영역 2 / 9 · 불량으로 확인함 → 해제함');
-  expect(html).toContain('사진 전체의 판정은 바뀌지 않습니다.');
+  expect(html).toContain('해제해도 합격으로 돌아가지 않습니다');
+  const confirm = roleChange('review_region', {
+    ...target,
+    decision: 'confirm',
+    review: { ...storedPhoto, region: { ...region, previous: 'dismiss' } },
+  });
+  expect(confirm).toContain('사진 전체에 대한 불량 의견');
+  expect(confirm).toContain('재검');
+  expect(confirm).toContain('합격 사본');
+  expect(confirm).toContain('해제해도 합격으로 돌아가지 않습니다');
   expect(html).toContain('사진과 표시된 영역');
   const timeline = foldEvents(emptyTimeline(), [
     { type: 'approval', requestId: 'check', text: '영역', tool: 'review_region', target },

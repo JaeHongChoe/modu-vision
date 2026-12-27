@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import line_keys, routes, watch
 from backend.engine import inspection_session as sessions
 from backend.engine.getitune_runtime import Classifier
@@ -48,9 +49,8 @@ def model(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "_model", lambda *_: {})
     monkeypatch.setattr(routes, "_field_policy", lambda *_: dict(
         effectiveThreshold=.8, effectiveDefectThreshold=.8, reviewAllNormal=False))
-    (tmp_path / "model_meta.json").write_text(json.dumps(dict(
-        classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3,
-        passGate=dict(cutoff=.8, normalClass="OK"))))   # the class it learned as the good one
+    write_model(tmp_path, input_size=[32, 32], mean=[0] * 3, std=[1] * 3,
+                passGate=dict(cutoff=.8, normalClass="OK"))
     path = tmp_path / "classifier.onnx"
     path.write_bytes(graph([0, 9]).SerializeToString())
     return path
@@ -516,7 +516,7 @@ def test_report_distinguishes_rate_refusals(bench, tmp_path, capsys):
 def test_carry_across_upgrade(tmp_path, monkeypatch):
     from backend.api.v2 import carried, decision_records, inspection_evidence as evidence
 
-    (tmp_path / "classifier.onnx").write_bytes(b"fixed graph")
+    write_model(tmp_path)
     # File digests from cd6d49c2c. All other files, versions, policies and result fields stay fixed.
     original = {
         "inspection_session.py": "60646c3f6384cad72bb9e407070f6f1dcdac9b318c1527acccaf93231c825d83",

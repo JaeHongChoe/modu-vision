@@ -341,6 +341,9 @@ const evidenceRate = new Intl.NumberFormat('ko-KR', {
 const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
 
 export const overview = {
+  omittedTitle: '상태를 계산하지 못해 목록에서 제외한 검사가 있습니다',
+  noticeKinds: (count: number) => `운영 알림 ${num(count)}종`,
+  noticeCount: (count: number) => `${num(count)}건`,
   omittedInspections: (count: number) =>
     `검사 ${num(count)}건의 상태를 계산하지 못해 목록에서 제외했습니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.`,
   title: '운영 현황',
@@ -538,6 +541,7 @@ export const overview = {
     newSamplesDeadline: (h: number) =>
       `선정 후 ${ko(h)}시간입니다. 이미 뽑힌 표본에는 선정 당시의 기한이 적용됩니다.`,
     model: '운영 모델',
+    noModel: '지정하지 않음',
     designated: (at: string, who: string) => `· ${at}에 ${who} 지정`,
     history: '지정 이력 보기',
     autoPass: '자동 합격',
@@ -794,6 +798,7 @@ export const overview = {
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
   upgradeNotices: {
+    openAll: '업데이트 알림을 모두 펼치면 한 번에 확인을 기록할 수 있습니다.',
     acknowledge: '위 알림을 확인했습니다',
     askManager: '알림은 담당자나 서버 관리자가 확인했다고 기록할 때까지 남습니다.',
     failed: '확인 기록을 저장하지 못했습니다. 다시 시도하십시오.',
@@ -836,12 +841,17 @@ export const overview = {
     body: (count: number) =>
       `저장된 기록이 손상되었거나 없어져 불합격 기록 ${num(count)}건을 해당 사진과 연결할 수 없습니다. 같은 부품이 합격으로 나갈 수 있으므로, 아래 기록을 모두 해결할 때까지 이 프로젝트의 합격은 재검으로 표시하고 알림과 사본에서도 합격으로 내보내지 않습니다.`,
     listLabel: '확인할 불합격 기록',
+    previous: '이전',
+    next: '다음',
+    range: (start: number, end: number, total: number) =>
+      `목록 ${num(total)}건 중 ${num(start)}–${num(end)}건`,
     item: (name: string | null, run: string | null, photoId: number | null) =>
       `${name ?? '이름을 알 수 없는 사진'}${run ? ` · 검사 ${formatShortId(run)}` : ' · 라인 기록'}${photoId ? ` · 사진 ${num(photoId)}번` : ''}`,
     why: {
       picture: '원본 사진을 확인할 수 없음',
       record: '결정 기록과 검사 파일을 읽을 수 없음',
       line: '라인 결정 기록을 읽을 수 없음',
+      lineLost: '라인 결정 기록을 읽을 수 없고 다시 판정할 수 없음',
       moved: '사진 번호에 다른 사진이 저장되어 있음',
     },
     todo: {
@@ -875,6 +885,12 @@ export const overview = {
   },
   /** 업그레이드나 설정 변경 한 번으로 여러 기록의 합격이 바뀐 경우 (passesChanged) */
   passesChanged: {
+    mixed: '업그레이드와 프로젝트 설정에 따라 합격이 바뀐 기록이 있습니다',
+    source: { upgrade: '업그레이드', setting: '프로젝트 설정' },
+    summary: (ended: number, standing: number) =>
+      [ended && `합격 → 재검 ${num(ended)}건`, standing && `재검 → 합격 ${num(standing)}건`]
+        .filter(Boolean)
+        .join(' · '),
     title: (upgrade: boolean) =>
       upgrade
         ? '업그레이드한 기준으로 합격이 바뀐 기록이 있습니다'
@@ -1148,6 +1164,7 @@ export const overview = {
   deliveryFailures: {
     title: '운영 알림 전송 실패',
     /** 프로젝트 설정을 읽지 못해 보내지도 고치지도 않고 기다리는 합격 통보 */
+    heldTitle: '보류한 합격 통보',
     heldNotices: (n: number) => `보류한 합격 통보 ${ko(n)}건`,
     retried: '운영 알림 전송 실패 후 재전송',
     retrying: '웹훅 재전송 대기',

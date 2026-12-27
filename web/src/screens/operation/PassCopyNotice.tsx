@@ -71,6 +71,18 @@ export const passCopyTitle = (issues: PassCopyIssues) =>
                   : issues.notCompared
                     ? M.titleNotCompared
                     : M.titleWaiting;
+export const passCopyCount = (issues: PassCopyIssues) =>
+  issues.missing +
+  issues.waiting +
+  (issues.released ?? 0) +
+  (issues.unconfirmed ?? 0) +
+  (issues.unclear ?? 0) +
+  (issues.found ?? 0) +
+  (issues.elsewhere ?? 0) +
+  (issues.foreign ?? 0) +
+  (issues.replaced ?? 0) +
+  (issues.unlisted ?? 0);
+
 /** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
 const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
 /** 사진 한 장의 사본이 다시 만들어지고 다시 거둬질 수 있고, 한 사본에 확인할 일이 둘일 수 있다 */
@@ -88,9 +100,11 @@ const keyOf = (item: PassCopyIssue) =>
 export function PassCopyNotice({
   project,
   issues,
+  hideTitle = false,
   onChanged,
 }: {
   project: Project;
+  hideTitle?: boolean;
   issues: PassCopyIssues;
   onChanged: () => unknown;
 }) {
@@ -178,23 +192,14 @@ export function PassCopyNotice({
   const foreign = issues.foreign ?? 0;
   const replaced = issues.replaced ?? 0;
   const unlisted = issues.unlisted ?? 0;
-  const forPerson =
-    issues.missing +
-    released +
-    unsure +
-    unclear +
-    found +
-    elsewhere +
-    foreign +
-    replaced +
-    unlisted;
+  const forPerson = passCopyCount(issues) - issues.waiting;
   const notCompared = issues.notCompared;
   const shown = forPerson + issues.waiting;
   const unread = issues.settingsUnreadSince;
   const title = passCopyTitle(issues);
   return (
     <div className="warn" role="group" aria-label={title}>
-      <b>{title}</b>
+      {!hideTitle && <b>{title}</b>}
       {(issues.inPassFolder ?? 0) > 0 && <p>{M.inPassFolder(issues.inPassFolder ?? 0)}</p>}
       {unread && <p>{M.unread(operationStamp(unread, clock?.timeZone ?? 'UTC'))}</p>}
       {released > 0 && <p>{M.released(released)}</p>}

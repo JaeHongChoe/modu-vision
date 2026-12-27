@@ -1,5 +1,6 @@
 import copy
 import pytest
+from backend.tests.model_fixture import write_model
 from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import server
 from backend.api.v2.inspection_evidence import inherit
@@ -147,7 +148,7 @@ def register_test_models(app, pid, *models):
         for model in models:
             store.add_job(state, model, "training", last_state="done")
             folder = Path(project["models_dir"]) / model
-            folder.mkdir(parents=True, exist_ok=True)
+            write_model(folder, "detection")
             (folder / "detector.onnx").write_text(model, encoding="utf-8")
 
 

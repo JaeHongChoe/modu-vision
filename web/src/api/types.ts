@@ -913,6 +913,7 @@ export interface Reevaluation {
   recordedMisses?: RecordedMisses | null;
   /** 평가할 사진이 남지 않았으면 null */
   metrics: {
+    missUnavailable?: 'normal_label_changed' | 'no_defects';
     total: number | null;
     failed?: number | null;
     correct?: number | null;

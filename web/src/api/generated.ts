@@ -1541,7 +1541,7 @@ export type EnhancementVerdictCounts = {
 export type EvaluationCharts = {
   modelId: string;
   preview: ThresholdPreview | null;
-  previewUnavailable: "unsupported_task" | "unsupported_model" | "no_normal_label" | "no_validation_scores" | "results_unreadable" | null;
+  previewUnavailable: "unsupported_task" | "unsupported_model" | "no_normal_label" | "normal_label_changed" | "no_validation_scores" | "results_unreadable" | null;
   confusion: ConfusionPhotos | null;
   photos: {
     [key: string]: PhotoRef;
@@ -5264,7 +5264,7 @@ export type RoutedCounts = {
 export type RoutingForecast = {
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
+  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
   remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
@@ -5821,7 +5821,7 @@ export type ThresholdPreview = {
   currentDefectThreshold: number | null;
   source: "server" | "project" | "training" | "calibration";
   adjustable: boolean;
-  fixedReason: "training_cutoff" | "review_all_normal" | null;
+  fixedReason: "training_cutoff" | "review_all_normal" | "normal_label_changed" | null;
   automaticPassHeld: boolean;
   automaticRejectHeld?: boolean;
   previousRegion?: boolean;

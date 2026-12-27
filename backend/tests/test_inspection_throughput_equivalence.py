@@ -1,7 +1,6 @@
 """Check independent sessions, anomaly overlay bytes, watch intake, line admission and durable writes."""
 from concurrent.futures import ThreadPoolExecutor
 import io
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -15,6 +14,7 @@ import pytest
 onnx = pytest.importorskip("onnx")
 from onnx import TensorProto, helper  # noqa: E402
 
+from backend.tests.model_fixture import write_model
 from backend.engine import inspection_session  # noqa: E402
 
 
@@ -101,8 +101,7 @@ def classifier_model(tmp_path):
     root = tmp_path / "models" / "classifier"
     root.mkdir(parents=True)
     (root / "classifier.onnx").write_bytes(classifier_graph())
-    (root / "model_meta.json").write_text(json.dumps(
-        {"classes": ["NG", "OK"], "input_size": [32, 32], "mean": [.5, .5, .5], "std": [.25, .25, .25]}))
+    write_model(root, input_size=[32, 32], mean=[.5] * 3, std=[.25] * 3)
     return root
 
 
@@ -110,7 +109,7 @@ def patch_model(tmp_path):
     root = tmp_path / "models" / "patch"
     root.mkdir(parents=True)
     (root / "patch.onnx").write_bytes(patch_graph(32))
-    (root / "model_meta.json").write_text(json.dumps({"patchSize": 32, "stride": 24, "threshold": .52}))
+    write_model(root, "patch", patchSize=32, stride=24, threshold=.52)
     return root
 
 
@@ -198,7 +197,7 @@ def test_anomaly_results_and_overlay_files_are_unchanged_without_the_second_enco
     root = tmp_path / "models" / "anomaly"
     root.mkdir(parents=True)
     (root / "patchcore.onnx").write_bytes(anomaly_graph(32))
-    (root / "patchcore-input.json").write_text(json.dumps({"tileSize": 32, "overlap": 8, "inputMode": "combined"}))
+    write_model(root, "anomaly", tileSize=32, overlap=8, inputMode="combined")
     cache = tmp_path / "thumbnails"
     monkeypatch.setattr(image_cache, "THUMBNAIL_CACHE_DIR", cache)
     project = dict(id="0123abcd", task="anomaly", project_dir=str(tmp_path / "project"))

@@ -128,3 +128,22 @@ def test_comparison_names_the_holdout_before_opening_it(product_session):  # noq
     rid, card = request("같은 모델을 다시 비교하십시오.", models)
     assert "이미" in " ".join(card["target"]["writeChange"]["lines"])
     respond(client, rid, "approval", card, approve=False)
+
+
+def test_a_long_run_of_blanks_costs_no_more_than_its_length():
+    """S3-3과 같은 형태의 정규식입니다. 사용자의 말을 이벤트 루프에서 대조하므로 비용이 길이에 비례해야 합니다."""
+    import time
+
+    from backend.assistant import comparison_preview, project_creation
+
+    words = {word: [word + " " * 3900 + "x"] for word in ("검증", "시험", "미검률", "팀 전체", "기본 역할")}
+    words["따옴표"] = ["‘" * 3900]
+    access = dict(projectName="검사", mode="team", previousMode="assigned", defaultRole=None, nextDefaultRole="viewer")
+    started = time.thread_time()
+    for said in words.values():
+        assert not comparison_preview.requests_validation(said)
+        assert project_creation.prepare(dict(name="검사", missRateTarget=.02), said).get("missRateTarget") is None
+        with pytest.raises(HTTPException):
+            project_creation.require_access_request("set_access", access, said)
+    assert time.thread_time() - started < .1
+    assert comparison_preview.requests_validation(["검증" + " " * 3900 + "사진만 비교하십시오."])

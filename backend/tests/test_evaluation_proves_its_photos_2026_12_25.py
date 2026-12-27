@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import detection, inspection_region, model_manifests, prelabel, routes, segmentation, store
 from backend.api.v2 import training_options
@@ -109,7 +110,11 @@ def trainings(tmp_path_factory):
             job = started.json()["id"]
             ended = wait(api, pid, job)
             assert ended["state"] == "failed" and "종료 코드 3" in ended["error"], ended
-        made[task, region] = opened(folder, pid), job
+        project = opened(folder, pid)
+        if task == "anomaly":
+            root = Path(project["models_dir"]) / job
+            write_model(root, task, **json.loads((root / "patchcore-input.json").read_bytes()))
+        made[task, region] = project, job
         return made[task, region]
 
     yield make

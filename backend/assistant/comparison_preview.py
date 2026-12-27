@@ -11,11 +11,13 @@ ERRORS = {NOT_COMPARABLE: "assistant_not_comparable", VALIDATION_ONLY: "assistan
 
 def requests_validation(words):
     """Do not substitute a test-set comparison for a request to use only validation data."""
+    from .project_creation import plain
+
     return any(re.search(
         r"검증(?:용)?\s*(?:사진|데이터|자료|세트|묶음|성적|결과|점수)?(?:만|으로|로|끼리|\s*기준)|"
         r"(?:시험|테스트)(?:용)?\s*(?:사진|자료|데이터|세트)?(?:을|를|은|는)?\s*(?:사용하지|쓰지|빼고|제외|열지|없이)|"
         r"\b(?:validation[- ]only|only (?:the )?validation|(?:on|using|use) (?:the )?validation|without (?:the )?test)\b",
-        message, re.IGNORECASE,
+        plain(message), re.IGNORECASE,
     ) for message in words)
 
 

@@ -6,9 +6,15 @@ then read from at most 35,136 small rows per model instead of the JSON bodies, a
 server's time zone. The comparison is a record of what people decided; it never changes, and is
 never a reason to change, the automatic pass rule.
 """
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 import json
+import logging
+from pathlib import Path
 import re
+import sqlite3
+import threading
+import time
 from typing import Literal
 from unicodedata import normalize
 
@@ -327,13 +333,108 @@ FILL_SECONDS = 4.0
 # Pause after each chunk, longer than SQLite's longest busy-retry sleep (100 ms), so a line
 # decision waiting for the write lock always gets it before the next chunk starts.
 FILL_PAUSE = 0.12
+RESCAN_SECONDS = 5
+
+
+def _fill_step(folder, stop, finished):
+    """One turn. Hold the deletion lock only for this step, never for the pause or another project."""
+    from . import carried, pass_stops, unstarted
+
+    directory = folder / "v2"
+    file = directory / decision_records.FILE
+    manifest = folder / "project.json"
+    if (folder.name.startswith(".") or folder.is_symlink() or directory.is_symlink() or file.is_symlink()
+            or not file.is_file()):
+        return
+    info = file.stat()
+    identity = info.st_dev, info.st_ino
+    if finished.get(folder) == identity:
+        return
+    lock = store.project_lock(dict(project_dir=folder))
+    if not lock.acquire(timeout=.02):
+        return
+    try:
+        # A delete or an archive publication may have taken place since the directory listing.
+        if (stop.is_set() or folder.is_symlink() or directory.is_symlink() or file.is_symlink()
+                or manifest.is_symlink() or not manifest.is_file() or (directory / "state.json").is_symlink()
+                or not store.is_v2_project(folder) or not file.is_file() or unstarted.held(folder)):
+            return
+        project = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(project, dict) or not project.get("id") or not project.get("task"):
+            return
+        project["project_dir"] = str(folder)
+        if pass_stops.starting(project) or carried.checking(project) is not None:
+            return
+        # Even attaching the ledger can wait for a lock. Yield to the next project promptly.
+        with closing(sqlite3.connect(":memory:", timeout=.2)) as db:
+            decision_records.attach(db, directory)
+            if stop.is_set():
+                return
+            changes = db.total_changes
+            if prepare(db, budget=0, directory=directory) is None:
+                finished[folder] = identity
+                # An index already complete at startup took no write lock and needs no pause.
+                return True if db.total_changes != changes else None
+            return False
+    finally:
+        lock.release()
+
+
+def start_filling(app):
+    """Visit each unfinished ledger once per round. Keep discovering projects even after the last round."""
+    stop = app.state.inspection_shutdown
+    root = Path(app.state.project_dir).resolve()
+
+    def run():
+        finished, retry = {}, {}
+        pending = []
+        rescan = 0
+        while not stop.is_set():
+            if time.monotonic() >= rescan:
+                try:
+                    pending = sorted(root.iterdir())
+                except OSError:
+                    logging.getLogger(__name__).exception("Could not list projects for decision indexing")
+                    stop.wait(RESCAN_SECONDS)
+                    continue
+                for previous in (finished, retry):
+                    for gone in previous.keys() - pending:
+                        del previous[gone]
+                rescan = time.monotonic() + RESCAN_SECONDS
+            folders, pending = pending, []
+            for folder in folders:
+                if stop.is_set():
+                    return
+                after, delay = retry.get(folder, (0, 0))
+                if time.monotonic() < after:
+                    continue
+                try:
+                    done = _fill_step(folder, stop, finished)
+                except Exception:
+                    if not delay:
+                        logging.getLogger(__name__).exception("Could not index decisions for %s", folder.name)
+                    delay = min(300, delay * 2 or RESCAN_SECONDS)
+                    retry[folder] = time.monotonic() + delay, delay
+                else:
+                    if done is not None:
+                        retry.pop(folder, None)
+                        if not done:
+                            pending.append(folder)
+                        # A zero budget returns before prepare's inter-chunk pause.
+                        stop.wait(FILL_PAUSE)
+            if not pending:
+                stop.wait(max(0, rescan - time.monotonic()))
+
+    thread = threading.Thread(target=run, name="DecisionIndexFill", daemon=True)
+    thread.start()
+    decision_records.background(app, thread)
+    return thread
 
 
 def prepare(db, budget=None, *, directory=None):
     """Add facts for records written before this module kept them, in short write transactions
     so line decisions are never held up. Returns None when every record is counted, otherwise
     (counted, total) after spending at most about `budget` seconds."""
-    import time
     modes = {}
     state = db.execute("select last, done from mes.trend_ready where id=?", (FILL_REVISION,)).fetchone()
     if state and state[1]:

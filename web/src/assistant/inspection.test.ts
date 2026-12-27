@@ -600,8 +600,13 @@ it.each(['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'
       '/p/' + P + '/operate/' + (line ? 'records' : 'inspect/' + runId),
     );
     if (line) expect(describeStep(step, labels).lines[0]).toContain('되돌렸습니다');
-    if (tool === 'review_region')
-      expect(describeStep(step, labels).lines[0]).toContain('사진 전체의 판정은 바뀌지 않았습니다');
+    if (tool === 'review_region') {
+      const saved = describeStep(step, labels).lines.join(' ');
+      expect(saved).toContain('사진 전체에 대한 불량 의견');
+      expect(saved).toContain('재검');
+      expect(saved).toContain('합격 사본');
+      expect(saved).toContain('해제해도 합격으로 돌아가지 않습니다');
+    }
   },
 );
 
