@@ -204,7 +204,9 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(update.getByRole('alert')).toContainText('사내 계정 연결 여부를 확인하십시오.');
     await expect(update).not.toContainText('사내 계정 연결을 해제했습니다.');
     await reload.click();
-    await expect(update).toContainText('변경을 다시 요청하지 않았습니다.');
+    await expect(page.getByRole('status').filter({ hasText: person })).toContainText(
+      '변경을 다시 요청하지 않았습니다.',
+    );
     await expect(row).toContainText('연결: ' + person);
     expect(intercepted).toBe(2);
 
