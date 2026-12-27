@@ -19,9 +19,11 @@ describe('thresholdPercent', () => {
     expect(thresholdPercent(0.9976)).toBe('99.76%');
     expect(thresholdPercent(0.99999)).toBe('99.999%');
     expect(thresholdPercent(0.9999999)).toBe('99.99999%');
+    expect(thresholdPercent(0.9999999999999999)).toBe('99.99999999999999%');
   });
   it('never writes a threshold above zero as 0%', () => {
     expect(thresholdPercent(0.00004)).toBe('0.004%');
+    expect(thresholdPercent(1e-11)).toBe('0.000000001%');
   });
   it('keeps whole and short values short', () => {
     expect(thresholdPercent(0.5)).toBe('50%');

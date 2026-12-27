@@ -3,6 +3,7 @@ import { ApiError, useProject, useDesignations, type DesignationEntry } from '..
 import { differentNormalRole, type ApprovalBasis } from '../../api/designation';
 import type { TaskKind } from '../../api/types';
 import { thresholdPercent } from '../../domain/thresholdText';
+import { ErrorBlock } from '../../components/StateMessage';
 import { Button } from '../../components/Button';
 import { Pill } from '../../components/Tag';
 import { formatDateTime, formatStampSeconds } from '../../domain/format';
@@ -50,9 +51,10 @@ export function DesignationHistory({
         </p>
       )}
       {history.isError && (
-        <p className="form-error" role="alert">
-          {history.error instanceof ApiError ? history.error.message : M.history.failed}
-        </p>
+        <ErrorBlock
+          message={history.error instanceof ApiError ? history.error.message : M.history.failed}
+          onRetry={() => void history.refetch()}
+        />
       )}
       {history.data && items.length === 0 && <p className="small muted">{M.history.empty}</p>}
       {items.length > 0 && (
@@ -191,6 +193,9 @@ function Basis({ basis, task }: { basis: ApprovalBasis; task?: TaskKind }) {
       <br />
       {facts ? (
         <>
+          {facts.misclassifiedDefects != null && (
+            <>{M.dialog.wrongGoodCount(facts.misclassifiedDefects)} · </>
+          )}
           {history.approvedPhotos(facts.split, facts.defects, facts.missed)}
           {facts.missedLocations != null && copy.located(facts.missedLocations)}
         </>
@@ -219,6 +224,7 @@ function Row({
   const roleChanged = differentNormalRole(e.training);
   const trained = e.training?.evaluation;
   const validationMissed = e.training?.validationMissed;
+  const threshold = e.training?.passThreshold;
   const unknownMode = classification && !e.classificationMode && !e.validation;
   const criterion = e.passCriterion && (
     <div>
@@ -256,12 +262,21 @@ function Row({
               {M.dialog.roleThen} · {M.dialog.normal(e.training?.normal ?? [])}
             </div>
             <div>
+              {trained?.misclassifiedDefects != null && (
+                <>{M.dialog.wrongGoodCount(trained.misclassifiedDefects)} · </>
+              )}
               {trained ? M.dialog.splitMissed(trained.split, trained.missed) : M.history.noFacts}
             </div>
           </>
         )}
+        {threshold != null && <div>{M.dialog.passCutoff(thresholdPercent(threshold))}</div>}
         {validationMissed != null && trained?.split !== 'val' && (
-          <div>{M.dialog.splitMissed('val', validationMissed)}</div>
+          <div>
+            {e.training?.validationMisclassifiedDefects != null && (
+              <>{M.dialog.wrongGoodCount(e.training.validationMisclassifiedDefects)} · </>
+            )}
+            {M.dialog.splitMissed('val', validationMissed)}
+          </div>
         )}
         {roleChanged && (
           <div>

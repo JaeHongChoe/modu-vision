@@ -145,3 +145,37 @@ def test_a_shared_inspection_gpu_stays_open_for_training(monkeypatch, tmp_path):
     assert gpu_pool.claim(ResourceLeases(tmp_path / "dedicated"), "job", spec)[1] == "no_free_gpu"
     monkeypatch.setenv("MODU_PATCH_ORT_SHARED", "1")
     assert gpu_pool.claim(ResourceLeases(tmp_path / "shared"), "job", spec)[0]["selector"] == "0"
+
+
+def test_probe_rejects_reduced_precision(monkeypatch):
+    fake_ort(monkeypatch, drift=0.0002)
+    gpus(monkeypatch, ["RTX A"])
+    assert device.probe({})["reason"] == "mismatch"
+
+
+def test_continuing_fallback_and_recovery(tmp_path, monkeypatch):
+    monkeypatch.setenv("MV_DATA", str(tmp_path))
+    monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
+    monkeypatch.delenv("MODU_PATCH_ORT_DEVICE", raising=False)
+    cpu = dict(device="cpu", checkedAt="first", reason="no_gpu")
+    device.write(tmp_path, cpu)
+    assert device.fallback() is None
+    device.write(tmp_path, dict(device="cuda:0", reason="gpu"))
+    device.write(tmp_path, cpu)
+    device.write(tmp_path, dict(cpu, checkedAt="second"))
+    assert device.fallback()["since"] == "first"
+    assert device.FIX["no_gpu"] in device.fallback()["message"]
+    monkeypatch.setenv("MV_INSPECTION_DEVICE", "cpu")
+    assert device.fallback() is None
+    monkeypatch.delenv("MV_INSPECTION_DEVICE")
+    device.write(tmp_path, dict(device="cuda:0", reason="gpu"))
+    assert device.fallback() is None
+    monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", "cuda:0")
+    monkeypatch.setattr(device, "_cpu_graphs", {})
+    device.judged("one", ["CPUExecutionProvider"])
+    first = device.fallback()
+    device.judged("two", ["CUDAExecutionProvider"])
+    device.judged("one", ["CPUExecutionProvider"])
+    assert first and device.fallback() == first
+    device.judged("one", ["CUDAExecutionProvider"])
+    assert device.fallback() is None

@@ -74,7 +74,11 @@ def claim(pool, job, resources):
             if (os.getenv("MODU_PATCH_ORT_DEVICE") == f"cuda:{logical}" and os.getenv("MODU_PATCH_ORT_SHARED") != "1") \
                     or gpu["externalProcess"] or gpu["heldBy"]:
                 continue
-            if gpu["freeMiB"] * 1024**2 < resources["estimatedBytes"]:
+            free = gpu["freeMiB"] * 1024**2
+            if resources.get("applyMemoryLimit"):
+                from .dense_auto import memory_limit
+                free = memory_limit(free)
+            if free < resources["estimatedBytes"]:
                 reason = "insufficient_gpu_memory"
                 continue
             if not pool._available(db, "local-compute", str(idx), 0, False):

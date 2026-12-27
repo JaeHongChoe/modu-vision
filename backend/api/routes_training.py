@@ -324,6 +324,9 @@ def _write_job_receipt(record: JobRecord) -> None:
         "loss_history": record.loss_history,
         "error": record.error,
     }
+    device = _worker_device(record)
+    if device:
+        receipt["device"] = device
     if record.source_dataset_path and record.dataset_fingerprint:
         receipt["source_dataset_path"] = record.source_dataset_path
         receipt["dataset_fingerprint"] = record.dataset_fingerprint
@@ -373,6 +376,7 @@ class TrainingJobManager:
         self.local_execution = local_execution
         self._lock = threading.Lock()
         self._jobs: Dict[str, JobRecord] = {}
+        self._observers = {}
         self._active_job_id: Optional[str] = None
         # Local jobs waiting for the device: their launch arguments, in arrival order (the ledger holds the queue).
         self._local_waiting: Dict[str, Dict[str, Any]] = {}
@@ -382,6 +386,28 @@ class TrainingJobManager:
         # Set by a normal quit: waiting jobs stay queued in the ledger for the next start instead of being claimed now.
         self._shutdown = threading.Event()
         self._maintenance: Optional[threading.Thread] = None
+
+    def observe_training(self, job_id, callback):
+        """Bind the project after handoff. Read once as well, in case the worker already ended."""
+        with self._lock:
+            self._observers[job_id] = callback
+        self._notify_project(job_id)
+
+    def _notify_project(self, job_id):
+        # Never hold the manager lock while taking a project lock. A callback reads the
+        # latest state under that lock, so late notifications cannot reverse a terminal one.
+        with self._lock:
+            callback = self._observers.get(job_id)
+        if callback:
+            try:
+                ended = callback()
+            except Exception:
+                logger.exception("Could not update the project training record for %s", job_id)
+                return
+            if ended:
+                with self._lock:
+                    if self._observers.get(job_id) is callback:
+                        del self._observers[job_id]
 
     def _heartbeat(self, record):
         stop = threading.Event()
@@ -479,6 +505,7 @@ class TrainingJobManager:
                     _release_reservation(leases, record.job_id, record.status, record.ledger)
                 if record.ledger is not None:
                     record.ledger.finished(record.status, record.error)
+                self._notify_project(record.job_id)
         record.thread = threading.Thread(target=monitor, daemon=True, name=f'LocalReconnect-{record.job_id}')
         record.thread.start()
 
@@ -718,6 +745,7 @@ class TrainingJobManager:
                         _release_reservation(self._leases, job_id, record.status, record.ledger)
                     if record.ledger is not None:
                         record.ledger.finished(record.status, record.error)
+                    self._notify_project(job_id)
                     logger.info("Background training thread finished for job %s", job_id)
                     self._dispatch_local_queue()
 
@@ -743,9 +771,17 @@ class TrainingJobManager:
             default_size = {"classification": 224, "detection": 640, "anomaly": 256}.get(launch["task"], 1024)
             size = advanced.get("patchSize") or advanced.get("inputSize") or opts.get("input_size") or default_size
             batch = advanced.get("batchSize") or opts.get("batch_size") or 4
-            factor = 12000 if launch["task"] == "segmentation" else 7000
-            resources.update(estimatedBytes=2 * 1024**3 + int(batch) * int(size)**2 * factor,
-                             pinned=opts.get("pinned_gpu"))
+            from backend.engine.dense_auto import memory_model, training_memory_bytes
+            task = launch["task"]
+            model = memory_model(task, advanced, opts)
+            if task == "anomaly" or (model or "").startswith("patch_"):
+                # These recipes have no preflight measurement. Preserve their existing reservation.
+                factor = 12000 if task == "segmentation" else 7000
+                estimate = 2 * 1024**3 + int(batch) * int(size)**2 * factor
+            else:
+                estimate = training_memory_bytes(model, int(batch), int(size), task)
+                resources["applyMemoryLimit"] = True
+            resources.update(estimatedBytes=estimate, pinned=opts.get("pinned_gpu"))
         ledger.waiting_for_device(resources, priority, budget)
         if self._local_watcher is None or not self._local_watcher.is_alive():
             def watch():
@@ -801,6 +837,7 @@ class TrainingJobManager:
                 self._jobs[lease.job_id] = waiting_record
             _release_reservation(self._leases, lease.job_id, "failed", link)
             link.finished("failed", waiting_record.error)
+        self._notify_project(lease.job_id)
 
     def abort_job(self, job_id: str) -> bool:
         queued_record = None
@@ -829,8 +866,10 @@ class TrainingJobManager:
 
         if queued_record is not None:
             _write_job_receipt(queued_record)
+            self._notify_project(job_id)
             return True
 
+        self._notify_project(job_id)
         logger.info("Aborting job %s...", job_id)
         return True
 
@@ -963,6 +1002,11 @@ def _ledger_maintenance_tick(manager: TrainingJobManager, store: JobStore) -> bo
             recover_local_jobs(manager)  # observe its workers first, then reconcile and sweep
         else:
             JobScheduler(store, manager._leases).sweep_orphaned_reservations()
+            with manager._lock:
+                retry = [jid for jid in manager._observers if (record := manager._jobs.get(jid))
+                         and record.status not in (*manager.ACTIVE_STATES, "queued")]
+            for jid in retry:
+                manager._notify_project(jid)
     except _LEDGER_ERRORS as exc:
         logger.warning("Job ledger maintenance failed: %s", exc)
     return True
@@ -1939,7 +1983,8 @@ def _completed_receipt_record(job_id: str, request: Request) -> Optional[JobReco
         metadata_path = expected / 'model_meta.json'
         if metadata_path.is_symlink() or not metadata_path.is_file():
             return None
-        metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
+        from backend.api.v2 import model_description
+        metadata = model_description.optional(metadata_path)
         if (not isinstance(metadata, dict) or metadata.get('task') != task
                 or not isinstance(metadata.get('checkpoint_sha256'), str)
                 or metadata['checkpoint_sha256'] != _file_hash(checkpoint)):
@@ -1990,16 +2035,37 @@ def _completed_receipt_record(job_id: str, request: Request) -> Optional[JobReco
         return None
 
 
+_DEVICE_NAME = re.compile(r'cpu|mps|cuda(?::[0-9]+)?')
+
+
+def _worker_device(record) -> Optional[str]:
+    """The device the training itself reported when it started, for every model family; None until it has."""
+    if record.trainer is not None:  # trained inside this process
+        value = str(getattr(record.trainer, 'device', None))
+    else:
+        from backend.engine.file_replace import read_text
+        try:
+            status = json.loads(read_text(Path(record.output_dir) / 'status.json'))
+        except (ValueError, OSError, RecursionError):
+            return None
+        value = status.get('device') if isinstance(status, dict) and status.get('job_id') == record.job_id else None
+    return value if isinstance(value, str) and _DEVICE_NAME.fullmatch(value) else None
+
+
 def _job_device_name(record):
     if record.remote_device_name:return record.remote_device_name
-    if record.status!='completed':return (record.launch_spec or {}).get('device')
+    if record.status != 'completed':
+        spec = record.launch_spec
+        value = _worker_device(record) or (spec.get('device') if isinstance(spec, dict) else None)
+        return value if isinstance(value, str) and _DEVICE_NAME.fullmatch(value) else None
     try:
         output=Path(record.output_dir)
         receipt=json.loads((output/'job_receipt.json').read_text(encoding='utf-8'))
-        metadata=json.loads((output/'model_meta.json').read_text(encoding='utf-8'))
-        value=receipt.get('device') or metadata.get('device')
-        return value if isinstance(value,str) and re.fullmatch(r'cpu|mps|cuda(?::[0-9]+)?',value) else None
-    except (ValueError,OSError,TypeError):return None
+        from backend.api.v2 import model_description
+        metadata = model_description.optional(output / 'model_meta.json')
+        value=receipt.get('device') or metadata.get('device') or _worker_device(record)
+        return value if isinstance(value,str) and _DEVICE_NAME.fullmatch(value) else None
+    except (ValueError,OSError,TypeError,AttributeError,RecursionError):return None
 
 @router.get("/status")
 def get_training_status(job_id: Optional[str] = Query(None), request: Request = None):
