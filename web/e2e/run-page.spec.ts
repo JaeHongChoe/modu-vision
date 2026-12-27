@@ -976,6 +976,7 @@ test('없는 검사는 두 역할이 같은 문장과 목록으로 가는 단추
   for (const role of ['admin', 'inspector']) {
     await openFaultApp(page, `/p/recent-screw/operate/inspect/run-none?fake=fast&role=${role}`);
     const block = page.getByRole('alert').filter({ hasText: '불러오지 못했습니다' });
+    await expect(page.getByRole('heading', { name: '검사 번호 run-no' })).toBeVisible();
     await expect(block).toContainText('이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오.');
     await expect(block.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
     await block.getByRole('link', { name: '검사 목록', exact: true }).click();

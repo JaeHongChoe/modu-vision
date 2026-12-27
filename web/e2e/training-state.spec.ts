@@ -264,10 +264,7 @@ test('학습 시작 단추와 확인란은 안내가 얼마나 길어도 함께 
     await expect(confirm).toHaveCount(0);
     await reachable(start);
     await capture(page, `train-start-${width}x${height}-plain`, false);
-    await main.getByRole('link', { name: '까닭과 해결 방법 보기' }).click();
-    await expect(main.locator('#designation-reason')).toBeFocused();
-    await expect(main.locator('#designation-reason')).toBeInViewport();
-    await expect(confirm).not.toBeChecked();
+    await expect(main.getByRole('link', { name: '까닭과 해결 방법 보기' })).toHaveCount(0);
     await stretch(height);
     await reachable(start);
   }

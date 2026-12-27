@@ -281,7 +281,7 @@ for (const role of [
         const card = person
           .locator('details')
           .filter({ has: person.locator('summary').filter({ hasText: '라인 연동' }) });
-        await card.locator('summary').click();
+        await card.locator(':scope > summary').click();
         await expect(card.getByRole('table').first()).toBeVisible();
         await expect(card).not.toContainText('관리 화면에서');
         await expect(card.getByRole('heading', { name: '통보(메일)', exact: true })).toBeVisible();
@@ -603,7 +603,7 @@ test('라인 연동에서 열던 프로젝트를 관리 화면으로 넘기고 �
   const card = page
     .locator('details')
     .filter({ has: page.locator('summary').filter({ hasText: '라인 연동' }) });
-  await card.locator('summary').click();
+  await card.locator(':scope > summary').click();
   await expect(card.getByRole('alert')).toContainText('라인 연동 상태를 읽지 못했습니다.');
   await expect(card.getByRole('table')).toHaveCount(0);
   await page.unroute(path);

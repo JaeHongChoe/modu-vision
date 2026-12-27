@@ -100,7 +100,7 @@ export const firstLogin = {
 /** 역할에 따라 줄인 오늘 화면 */
 export const limitedHome = {
   noCreate:
-    '이 계정은 검사자·라벨러·보기 전용 역할만 받아 새 검사를 만들지 않습니다. 새 프로젝트가 필요하면 담당자나 관리자에게 요청하십시오.',
+    '이 계정은 검사자·라벨러·보기 전용 역할만 받아 프로젝트를 만들 수 없습니다. 새 프로젝트가 필요하면 담당자나 관리자에게 요청하십시오.',
   /** 단일 사용자 설치: 맡기 없이 바로 확인한다 */
   start: '확인 시작',
   startAria: (kind: string, project: string) =>

@@ -7,8 +7,8 @@ import { operatePath } from './operation/paths';
 import { FilesChangedLine, operatingStopped } from './operation/FilesChangedNotice';
 import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
-import { question } from '../messages.secondlabel';
-import { permission, roles, queue as queueText } from '../messages.access';
+import { HomeReadFailure, RowPicture } from './HomeReading';
+import { permission, roles } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
 import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
@@ -18,7 +18,7 @@ import { TodayQueue, useQueueRows } from './access/TodayQueue';
 import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
 import type { FieldNotice } from '../domain/fieldNotice';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -169,26 +169,13 @@ export function StartScreen() {
         <FirstProjects projects={firstPage} pending={opening || pending} />
       )}
       {readFailed && (
-        <div className="warn row between" role="alert">
-          <div>
-            <b>{queue.unreachable ? H.summaryUnreachable : H.readFailed}</b>
-            {projects.isError && <p>{projects.data ? H.resume.stale : H.resume.failed}</p>}
-            {queue.failed && <p>{hasSummary ? H.summaryCaution : H.review.failed}</p>}
-            {combined && <p>{queueText.allFailed}</p>}
-            {answers.isError && <p>{question.failed}</p>}
-          </div>
-          <Button
-            size="sm"
-            onClick={() => {
-              if (projects.isError) void projects.refetch();
-              if (queue.failed) queue.retry();
-              if (combined) reviewQueue.retry();
-              if (answers.isError) void answers.refetch();
-            }}
-          >
-            {H.retrySummary}
-          </Button>
-        </div>
+        <HomeReadFailure
+          projects={projects}
+          queue={queue}
+          answers={answers}
+          hasSummary={hasSummary}
+          reviews={combined ? reviewQueue : null}
+        />
       )}
       {projects.data?.map((project) =>
         project.unlinkedInspections ? (
@@ -662,18 +649,6 @@ function PassFlag({
       {children}
     </span>
   );
-}
-
-/** 이어하기 줄의 작은 사진. 받지 못하면 사진이 없는 프로젝트와 같은 빈 칸을 남긴다. */
-function RowPicture({ url }: { url: string }) {
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (attempt !== 1) return;
-    const timer = window.setTimeout(() => setAttempt(2), 3000);
-    return () => window.clearTimeout(timer);
-  }, [attempt]);
-  if (attempt === 1 || attempt > 2) return null;
-  return <img src={url} alt="" className="fill-cover" onError={() => setAttempt(attempt + 1)} />;
 }
 
 /* ---------- 이어하기 ---------- */

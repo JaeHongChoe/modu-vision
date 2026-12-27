@@ -1248,14 +1248,14 @@ test('프로젝트 목록을 못 읽은 첫 안내는 역할을 단정하지 않
     await expect(
       member.getByText('프로젝트 목록을 불러오지 못했습니다.', { exact: true }),
     ).toBeVisible();
-    const retry = member.getByRole('button', { name: '프로젝트 목록 다시 읽기', exact: true });
+    const retry = member.getByRole('button', { name: '다시 읽기', exact: true });
     await expect(retry).toBeEnabled();
     const alert = member.getByRole('alert').filter({ has: retry });
     const today = member.getByRole('heading', { name: '오늘', level: 1 });
     await expect
       .poll(async () => {
         const [message, title] = await Promise.all([alert.boundingBox(), today.boundingBox()]);
-        return message && title ? title.y - message.y - message.height : -1;
+        return message && title ? message.y - title.y - title.height : -1;
       })
       .toBeGreaterThanOrEqual(16);
 

@@ -165,3 +165,32 @@ test('오늘의 첫 안내와 목록 자리를 먼저 잡고 연결이 끊기면
   await expect(page.locator('.home [role=alert]')).toHaveCount(0);
   await expect(page.locator('#home-create')).toBeVisible();
 });
+
+test('사전 학습 파일의 네 상태에 맞는 조치를 한 곳에서 안내한다', async ({ page }) => {
+  await login(page);
+  const path = '**/server/pretrained';
+  for (const [state, title, action] of [
+    ['missing', '설치되지 않음', '원본 파일을 등록하십시오'],
+    ['invalid', '해시 불일치', '원본 파일을 올려 바꾸십시오'],
+    ['unapproved', '승인 대기', '승인 근거를 기록한 뒤 승인하십시오'],
+    ['disabled', '쓰지 않도록 설정되어 있습니다', '서버 실행 설정에서 사전 학습을 켜십시오'],
+  ] as const) {
+    await page.route(path, async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const enabled = state !== 'disabled';
+      const items = data.items.map((item: object) => ({
+        ...item,
+        state: enabled ? state : 'invalid',
+      }));
+      await route.fulfill({ response, json: { ...data, enabled, items } });
+    });
+    await page.reload();
+    await page.locator('.taskcard', { hasText: '불량 위치 검출' }).click();
+    const notice = page.getByTestId('pretrained-create-warning');
+    await expect(notice).toContainText(title);
+    await expect(notice).toContainText(action);
+    await expect(page.locator('#main').getByText(title, { exact: false })).toHaveCount(1);
+    await page.unroute(path);
+  }
+});

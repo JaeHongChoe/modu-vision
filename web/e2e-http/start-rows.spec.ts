@@ -98,6 +98,7 @@ test('작은 사진을 받지 못한 줄에는 깨진 그림 대신 빈 사진 �
     (url) => url.pathname === new URL(cover, 'http://localhost').pathname,
     (route) => {
       refused++;
+      if (refused > 1) return route.continue();
       return route.fulfill({ status: 503, json: { code: 'project_unavailable' } });
     },
   );
@@ -107,4 +108,34 @@ test('작은 사진을 받지 못한 줄에는 깨진 그림 대신 빈 사진 �
   const left = await broken.locator('.mini').boundingBox();
   expect([left?.width, left?.height]).toEqual([size?.width, size?.height]);
   await look(page, 'start-no-picture');
+  await expect(broken.locator('.mini img')).toBeVisible({ timeout: 8000 });
+  await expect
+    .poll(() => picture.evaluate((el: HTMLImageElement) => el.naturalWidth))
+    .toBeGreaterThan(0);
+  expect(refused).toBe(2);
+});
+
+test('프로젝트 파일을 잠시 읽지 못해도 열린 설정은 유지하고 다시 시도한다', async ({ page }) => {
+  const name = '읽기 복구 ' + Date.now().toString(36);
+  const { id } = await api<{ id: string }>('/projects', { name, task: 'classification' });
+  await page.goto(`/p/${id}/settings`);
+  const heading = page.getByRole('heading', { level: 1, name: '프로젝트 설정' });
+  await expect(heading).toBeVisible();
+  const original = await heading.elementHandle();
+  const path = `**/api/v2/projects/${id}`;
+  const message = '지금은 프로젝트 파일을 읽을 수 없습니다. 삭제된 내용은 없습니다.';
+  await page.route(path, (route) =>
+    route.fulfill({ status: 503, json: { code: 'project_file_unavailable', message } }),
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  const warning = page.getByRole('alert').filter({ hasText: message });
+  await expect(warning).toBeVisible();
+  expect(await original.evaluate((element) => element.isConnected)).toBe(true);
+  await page.unroute(path);
+  await warning.getByRole('button', { name: '다시 시도' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(heading).toBeVisible();
 });

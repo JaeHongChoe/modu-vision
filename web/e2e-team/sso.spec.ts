@@ -89,7 +89,7 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(page.getByText('서버 관리자가 되지 않습니다.', { exact: false })).toBeVisible();
     // 비어 있는 성공 응답을 승인으로 볼 수 없다. 신청은 그대로 남고 조회만 다시 한다.
     let intercepted = 0;
-    const update = page.locator('.team-user-update');
+    const update = row.locator('.team-user-update');
     const reload = update.getByRole('button', { name: '목록 새로 고침' });
     await page.route(
       '**/api/session/users/*',
@@ -105,7 +105,9 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(update).not.toContainText('저장했습니다.');
     await expect(row.getByRole('button', { name: '승인', exact: true })).toBeDisabled();
     await reload.click();
-    await expect(update).toContainText('변경을 다시 요청하지 않았습니다.');
+    await expect(page.getByRole('status').filter({ hasText: person })).toContainText(
+      '변경을 다시 요청하지 않았습니다.',
+    );
     await expect(row).toContainText('승인 대기 (사내 계정 신청)');
     expect(intercepted).toBe(1);
 

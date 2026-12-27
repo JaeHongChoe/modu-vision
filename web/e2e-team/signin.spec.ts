@@ -1092,7 +1092,8 @@ test('로그인 확인에 실패하면 사용자 추가와 변경을 보내지 �
   const form = page.locator('.team-add');
   await form.locator('#new-user').fill('trial-' + randomBytes(5).toString('hex'));
   const password = form.locator('#new-password');
-  await password.fill('T1!' + randomBytes(15).toString('hex'));
+  const temporary = 'T1!' + randomBytes(15).toString('hex');
+  await password.fill(temporary);
   let writes = 0;
   await page.route('**/api/session/users**', (route) => {
     if (route.request().method() === 'GET') return route.continue();
@@ -1117,7 +1118,7 @@ test('로그인 확인에 실패하면 사용자 추가와 변경을 보내지 �
     await form.getByRole('button', { name: '사용자 추가', exact: true }).click();
     await expect(page.locator('.team-user-update')).toContainText(note);
     await expect(display).toHaveValue('보존할 이름');
-    await expect(password).toHaveValue(/.{12,}/);
+    expect((await password.inputValue()) === temporary).toBe(true);
   }
   failure = 'other';
   await row.getByRole('button', { name: '이름 저장' }).click();

@@ -138,6 +138,7 @@ export function ProjectSettings() {
         <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />
       </>
     );
+  if (!project.data) return <LoadingBlock />;
   if (!manage)
     return (
       <section className="screen page-md">

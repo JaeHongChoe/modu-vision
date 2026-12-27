@@ -499,7 +499,7 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
     await page.goto(path);
     if (path.endsWith('line-keys')) {
       await page.getByRole('combobox').selectOption(id);
-      await expect(page.getByRole('button', { name: '통보 끄기' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: '통보 끄기', exact: true })).toBeDisabled();
     }
     const retry = page
       .getByRole('button', { name: '다시 시도' })

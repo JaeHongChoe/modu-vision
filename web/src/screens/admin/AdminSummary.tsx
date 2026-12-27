@@ -17,6 +17,7 @@ import { backups as B, summary as M } from '../../messages.adminSetup';
 import { operatePath } from '../operation/paths';
 import { CertificateNotice } from './CertificateNotice';
 import { restoreFacts } from './restoreFacts';
+import { AlertProjects } from './AlertProjects';
 import { alertLinks, type SummaryLine } from './summaryLinks';
 
 type Tone = 'ok' | 'warn' | 'info';
@@ -183,24 +184,9 @@ function SummaryTile({ tile, children }: { tile: Tile; children: ReactNode }): R
 
 /** 한 줄: 할 일이면 그 일을 하는 칸으로 가는 링크, 프로젝트를 골라야 하면 같은 타일의 목록을 여는 단추 */
 function Line({ line }: { line: SummaryLine }) {
-  const [expanded, setExpanded] = useState(false);
   if (typeof line === 'string') return line;
   if ('targets' in line && line.targets)
-    return (
-      <>
-        <LinkButton aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {line.text}
-        </LinkButton>
-        {expanded &&
-          line.targets.map((target) => (
-            <span key={target.to} className="row">
-              <Link className="link" to={target.to}>
-                {M.alerts.open(target.name)}
-              </Link>
-            </span>
-          ))}
-      </>
-    );
+    return <AlertProjects text={line.text} targets={line.targets} />;
   if ('to' in line)
     return (
       <Link className="link" to={line.to}>

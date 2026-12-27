@@ -46,9 +46,9 @@ export function ResetPassword({
       check?.focus();
       return;
     }
+    setConfirm(false);
     void onSave(field.value).then((sent) => {
-      if (sent === false) setConfirm(false);
-      else clear();
+      if (sent !== false) clear();
     });
   };
   return (
