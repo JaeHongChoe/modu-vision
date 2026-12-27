@@ -3371,8 +3371,11 @@ def _files_for_answer(project, model_id):
     try:
         return model_binding.load(project, model_id)
     except (OSError, ValueError) as exc:
-        logging.getLogger(__name__).exception("Prediction failed for model %s", model_id)
-        raise ApiV2Error(502, "engine_error", "모델이 이 사진을 판정하지 못했습니다. 다른 사진으로 다시 시도하십시오.") from exc
+        # No photo was looked at yet: another photo does not help here.
+        logging.getLogger(__name__).exception("The files of model %s could not be read for a photo", model_id)
+        why = str(exc) if isinstance(exc, model_files.Linked) else "모델 파일을 읽을 수 없습니다."
+        raise ApiV2Error(502, "model_files_unreadable",
+                         f"{why} 사진은 판정하지 않았습니다. 서버 관리자에게 이 모델의 파일을 확인하도록 요청하십시오.") from exc
 
 
 def _photo_state(project, model_id, entry):

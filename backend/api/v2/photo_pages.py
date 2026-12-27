@@ -484,7 +484,7 @@ def append(db, project, state, counts):
     prior = {}
     seen = set()
     for label, ids in sorted(per_label.items(), key=lambda it: it[0] or ""):
-        ids.sort()
+        ids = store.draw_order(photos, ids)
         random.Random(f"{store.SPLIT_SEED}:{label}").shuffle(ids)
         for pid in ids:
             photo = photos[pid]

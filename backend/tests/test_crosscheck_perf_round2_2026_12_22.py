@@ -185,10 +185,12 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
     release = threading.Event()
     monkeypatch.setattr(line, "evaluate", lambda *_: release.wait(30) and dict(REJECT))
     try:
-        assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
+        # Long enough that judging has begun: the time counts from the arrival, before the photo is read.
+        # A retry names the same time, or it would be another request under the same key.
+        assert station.send("a", timeout=2, key="retry")["reasons"] == ["timeout"]
         line_flights._evaluation["started"] -= line_flights.STUCK_SECONDS + 1
         assert line_flights.stuck()
-        assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
+        assert station.send("a", timeout=2, key="retry")["reasons"] == ["timeout"]
         require(station.stopped(), "last photo refreshed by retry, still shown as running")
     finally:
         release.set()

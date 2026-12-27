@@ -274,7 +274,8 @@ def test_single_photo_engine_error_is_private(server, monkeypatch, caplog):
 
     monkeypatch.setattr(model_binding, "load", broken)
     response = api.post(base + "/models/model/predict", files=dict(file=("new.png", png(), "image/png")))
-    assert response.status_code == 502 and response.json()["code"] == "engine_error"
+    assert response.status_code == 502 and response.json()["code"] == "model_files_unreadable"
+    assert "다른 사진" not in response.json()["message"]   # no photo was looked at
     assert "weights.bin" not in response.text and "weights.bin" in caplog.text
 
 

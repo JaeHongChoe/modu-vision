@@ -328,20 +328,23 @@ test('이름표가 셋인 모델의 결과 화면은 보류의 까닭으로 이�
   await heldBy(page, id, await train(id, {}), 'more_than_two_labels');
 });
 
+// 사진 48장으로 처음부터 학습한다. 학습률이 0.01이면 이 나누기에서 배우지 못하고 끝난다(종료 코드 23).
+const FROM_NOTHING = {
+  model: 'efficientnet_b0',
+  pretrained: false,
+  inputSize: 128,
+  batchSize: 4,
+  learningRate: 0.003,
+  epochs: 30,
+  patience: 30,
+  seed: 7,
+};
+
 test('처음부터 학습한 모델의 결과 화면은 보류의 까닭으로 없는 파일을 말한다', async ({ page }) => {
   test.setTimeout(1_200_000);
   const id = await project('처음부터 학습한 결과', ['양품', '긁힘']);
   const model = await train(id, {
-    advanced: {
-      model: 'efficientnet_b0',
-      pretrained: false,
-      inputSize: 128,
-      batchSize: 4,
-      learningRate: 0.01,
-      epochs: 30,
-      patience: 30,
-      seed: 7,
-    },
+    advanced: FROM_NOTHING,
   });
   await heldBy(page, id, model, 'trained_from_nothing');
 });
@@ -350,16 +353,7 @@ test('학습 뒤 새 불량 사진이 생기면 결과 화면에서 다시 학�
   test.setTimeout(1_200_000);
   const id = await project('학습 뒤 새 불량', ['양품', '긁힘']);
   const model = await train(id, {
-    advanced: {
-      model: 'efficientnet_b0',
-      pretrained: false,
-      inputSize: 128,
-      batchSize: 4,
-      learningRate: 0.01,
-      epochs: 30,
-      patience: 30,
-      seed: 7,
-    },
+    advanced: FROM_NOTHING,
   });
   await upload(id, [
     { name: 'new.png', path: '찍힘/new.png', buffer: png(64, () => [40, 90, 160]) },
