@@ -98,7 +98,10 @@ async function quality(page: Page) {
 async function worker(page: Page) {
   await page.goto(`${WEB}/p/recent-screw/operate/inspect?fake=fast`);
   const folder = page.getByRole('radio', { name: '서버 폴더' });
-  if (await folder.count()) await folder.check({ force: true });
+  if (await folder.count()) {
+    await folder.check({ force: true });
+    await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  }
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page
     .getByRole('heading', { level: 1, name: /확인할 사진이 남아/ })

@@ -46,7 +46,7 @@ export function photoRenditions(photo: Photo): Renditions {
   if (known) {
     // 작은 사진은 원본이 곧 바탕이다 (줄인 사진을 따로 받지 않는다).
     if (longSide !== undefined && longSide <= PREVIEW) return { base: known.url };
-    return { base: `${root}/preview?size=${PREVIEW}`, baseLongSide: PREVIEW, detail };
+    return { base: `${root}/preview?size=${PREVIEW}&colour=444`, baseLongSide: PREVIEW, detail };
   }
   const base = photo.preview ?? photo.url;
   return { base, baseLongSide: sizeParam(base) ?? PREVIEW, detail };

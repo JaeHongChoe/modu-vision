@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import image_cache, inspection
+from . import image_cache, inspection, routes, shown
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 from .original_input import INPUT_GUIDANCE, stored_issue
@@ -133,9 +133,8 @@ def _render(root, item, overlay):
             if key in _rendered:
                 return _rendered[key]
         if overlay:
-            plain = {k: v for k, v in item.items() if k not in ("boxes", "regions")}
             width, height = _size(root, item)
-            data = inspection.render_image(root, plain, max(width, height), True)
+            data = inspection.render_image(root, item, max(width, height), True, outlines=False)
             with Image.open(io.BytesIO(data)) as painted:
                 image = painted.convert("RGB")
         else:
@@ -155,7 +154,7 @@ def _render(root, item, overlay):
 
 def _jpeg(image, quality=90):
     out = io.BytesIO()
-    image.save(out, "JPEG", quality=quality)
+    image.save(out, "JPEG", quality=quality, subsampling=0)
     return out.getvalue()
 
 
@@ -187,8 +186,9 @@ def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request,
         image.thumbnail((BASE, BASE))
         return _jpeg(image)
 
-    key = f"inspection-view/{project_id}/{jid}/{pid}-base-{int(overlay)}"
-    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=_headers())
+    key = f"inspection-view-444/{project_id}/{jid}/{pid}-base-{int(overlay)}"
+    return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
+                                image_cache.cached(key, render))
 
 
 @router.get(
@@ -223,7 +223,7 @@ def inspection_photo_tile(
             tile = tile.reduce(2 ** level)
         return _jpeg(tile)
 
-    key = f"inspection-view/{project_id}/{jid}/{pid}-{level}-{col}-{row}-{int(overlay)}"
+    key = f"inspection-view-444/{project_id}/{jid}/{pid}-{level}-{col}-{row}-{int(overlay)}"
     return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=_headers())
 
 

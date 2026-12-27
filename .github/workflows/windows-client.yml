@@ -1,0 +1,93 @@
+# A person at a Windows PC opens the team server that runs on Linux (docs/manual/windows-clients.md). One hosted Windows
+# machine holds both: the server inside a Linux system (WSL2, Ubuntu 22.04), Edge and Chrome on the Windows side, and the
+# port between them. By hand, or on a push to a gate branch or to the snapshot branch of the work tree that wrote it.
+# Pictures of the screens are never kept: the checks read fonts, boxes and texts, and print numbers.
+# The logs are public: every step that runs Playwright goes through scripts/ci/redact.mjs, which blanks sessions and
+# passwords. Playwright writes the cookies of a failed request into its message.
+name: Windows browser against the Linux server
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: ['ci/gate-*', 'ci/w-ft-winclient-1']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-client-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-client:
+    name: Windows browser, ${{ matrix.part }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two machines with a server each: the parts do not depend on each other.
+        part: [first hour and screens, team specs]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Test runner on the Windows side (the browsers are the ones of the PC)
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: The server on Linux, installed as the manual says
+        run: ./scripts/ci/windows-client/prepare.ps1
+      - name: The one port of the firewall
+        if: matrix.part == 'first hour and screens'
+        run: ./scripts/ci/windows-client/firewall.ps1
+      - name: Before the certificate is trusted
+        if: matrix.part == 'first hour and screens'
+        working-directory: web
+        run: node ../scripts/ci/redact.mjs npx playwright test -c playwright.windows.config.ts --project='untrusted-*' --reporter=list
+      - name: Windows trusts the certificate
+        run: ./scripts/ci/windows-client/trust.ps1
+      - name: The first hour of a person in Edge and in Chrome
+        if: matrix.part == 'first hour and screens'
+        working-directory: web
+        run: node ../scripts/ci/redact.mjs npx playwright test -c playwright.windows.config.ts --project='first-hour-*' --reporter=list
+      - name: Specs of the team server, as they are, from Windows
+        if: matrix.part == 'team specs'
+        working-directory: web
+        env:
+          # These specs also ask the server from Node, which has a list of authorities of its own.
+          NODE_OPTIONS: --use-system-ca
+        run: node ../scripts/ci/redact.mjs npx playwright test -c playwright.windows.config.ts --project='team-*' --reporter=list
+      - name: Windows reads the saved CSV files
+        if: ${{ !cancelled() && matrix.part == 'first hour and screens' }}
+        shell: powershell
+        run: ./scripts/ci/windows-client/read_csv.ps1
+      - name: The same pages in a browser on Linux
+        if: ${{ !cancelled() && matrix.part == 'first hour and screens' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:WSL_UTF8 = '1'
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $out = '/mnt/' + $env:MV_WINCLIENT_OUT.Substring(0, 1).ToLower() + ($env:MV_WINCLIENT_OUT.Substring(2) -replace '\\', '/')
+          node scripts/ci/redact.mjs wsl.exe -d team -u root -- bash /opt/linux_screens.sh $env:MV_TEAM_URL $out root
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node scripts/ci/redact.mjs wsl.exe -d team -u inspector -- bash /opt/linux_screens.sh $env:MV_TEAM_URL $out measure
+          exit $LASTEXITCODE
+      - name: Every page at two screen sizes and three display scales
+        if: ${{ !cancelled() && matrix.part == 'first hour and screens' }}
+        working-directory: web
+        run: node ../scripts/ci/redact.mjs npx playwright test -c playwright.windows.config.ts --project='screens-*' --workers=3 --reporter=line
+      - name: What differs from Linux
+        if: ${{ !cancelled() && matrix.part == 'first hour and screens' }}
+        working-directory: web
+        run: node e2e-windows/compare.mjs $env:MV_WINCLIENT_OUT
+      - name: Windows no longer trusts a certificate that was removed
+        if: ${{ !cancelled() && matrix.part == 'first hour and screens' }}
+        run: ./scripts/ci/windows-client/untrust.ps1

@@ -19,6 +19,10 @@
 .op-first-step details[open] {
   flex-basis: 100%;
 }
+/* 자동 불합격 중지 알림: 모자란 사진 수는 단추 위에 한 줄로 선다 */
+.warn .acts > .refit-needs {
+  flex-basis: 100%;
+}
 .op-first-step p {
   margin-block: var(--s-2);
 }
@@ -122,4 +126,98 @@
     grid-column: 1 / -1;
     grid-row: 2;
   }
+}
+/* 운영 현황의 변화 감지: 상태 하나, 작은 막대그림, 다음 할 일 */
+.drift-watch-state {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+.drift-watch-state p {
+  margin: 0;
+  flex: 1 1 20rem;
+}
+.drift-chart {
+  margin: 0;
+  max-width: 420px;
+}
+.drift-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--s-2);
+}
+.drift-chart svg {
+  display: block;
+  width: 100%;
+  height: 72px;
+}
+.drift-bar {
+  fill: var(--accent);
+}
+.drift-watch-state[data-state='held'] ~ .drift-chart .drift-bar {
+  fill: var(--fail);
+}
+.drift-watch-state[data-state='caution'] ~ .drift-chart .drift-bar {
+  fill: var(--review);
+}
+.drift-watch-state[data-state='held'] ~ .drift-chart .drift-key.recent {
+  background: var(--fail);
+}
+.drift-watch-state[data-state='caution'] ~ .drift-chart .drift-key.recent {
+  background: var(--review);
+}
+.drift-ref {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+.drift-axis {
+  stroke: var(--line-strong);
+}
+.drift-ends {
+  display: flex;
+  justify-content: space-between;
+}
+.drift-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.drift-key {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+}
+.drift-key.recent {
+  background: var(--accent);
+}
+.drift-key.reference {
+  border-top: 2px dashed var(--text);
+  height: 0;
+}
+.drift-next p {
+  margin: 0 0 var(--s-2);
+}
+.drift-release {
+  max-width: 560px;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.drift-details table {
+  margin-bottom: var(--s-3);
+}
+
+/* 중지한 검사가 판정하지 않은 사진의 이름: 100개도 한 화면에서 훑는다 */
+.unjudged-names {
+  columns: 16rem;
+  margin: 0;
+  padding-left: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.unjudged-names li {
+  overflow-wrap: anywhere;
 }

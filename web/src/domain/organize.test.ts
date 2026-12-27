@@ -135,6 +135,7 @@ describe('이름표 상태·가져온 날짜·사람 조건', () => {
 describe('조건에 맞는 사진만 남긴 데이터', () => {
   const ds: ClassificationDataset = {
     kind: 'classification',
+    settingsRevision: null,
     photos: { a: photo('a'), b: { ...photo('b'), duplicateOf: 'a' } },
     labels: [
       { id: 'l:양품', name: '양품', photoIds: ['a'], count: 500 },

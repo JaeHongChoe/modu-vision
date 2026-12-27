@@ -19,6 +19,10 @@ const cleanup = (at?: string) => (at === undefined ? '' : `?cleanupOf=${enc(at)}
 
 export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
   return {
+    removalHolds: (p, run) =>
+      http.get<import('../generated').RejectHolds | null>(
+        `${base(p)}/removal-holds${run ? `?run=${enc(run)}` : ''}`,
+      ),
     deleteModel: (p, m, at) =>
       http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${cleanup(at)}`),
     getInspectionArchive: (p, r) =>
@@ -52,7 +56,9 @@ export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
       http.post<ReportJob>(
         target.kind === 'model'
           ? `${base(p)}/models/${enc(target.modelId)}/reports`
-          : `${base(p)}/inspections/${enc(target.runId)}/reports`,
+          : target.kind === 'evaluation'
+            ? `${base(p)}/evaluation-sheets/${enc(target.sheetId)}/reports`
+            : `${base(p)}/inspections/${enc(target.runId)}/reports`,
       ),
     getReport: (p, j) => http.get<ReportJob>(`${base(p)}/report-jobs/${enc(j)}`),
     async downloadReport(p, j, format) {

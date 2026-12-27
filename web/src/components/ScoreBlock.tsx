@@ -5,7 +5,8 @@ import { evalCharts as EC } from '../messages.evalcharts';
 
 /**
  * 결과의 큰 숫자와, 있으면 그 바로 아래 혼동 행렬.
- * 점수가 null이면(검증 사진을 모델 선택에도 썼을 때) 시험 성적처럼 보이지 않도록 정답 수만 보여 준다.
+ * 큰 숫자는 놓친 불량이고 과검출이 다음이다. 정답 수와 정확도는 그 아래에 작게 둔다.
+ * 양품과 불량을 가르지 않는 모델은 정답 수를 보여 준다. 정확도는 큰 숫자로 쓰지 않는다.
  * onCell이 있으면 사진이 있는 칸을 눌러 그 칸의 사진을 연다 (openable이 true인 칸만).
  */
 export function ScoreBlock({
@@ -19,16 +20,35 @@ export function ScoreBlock({
   onCell?: (truth: number, predicted: number) => void;
   openable?: (truth: number, predicted: number) => boolean;
 }) {
-  const { score, tally, confusion } = R;
+  const { score, tally, confusion, outcome: o } = R;
+  if (!o && !tally && !confusion) return null;
+  const second = o
+    ? [
+        o.goods > 0 && o.overcalls !== null && M.outcome.overcalls(o.goods, o.overcalls),
+        tally && M.outcome.correct(tally.correct, tally.total),
+        score !== null && M.outcome.accuracy(score),
+      ]
+    : [score !== null && M.outcome.accuracy(score)];
   return (
     <div className="score">
       <span className="num">
-        {score !== null ? `${score}%` : tally ? `${tally.correct} / ${tally.total}` : '–'}
+        {o
+          ? o.defects > 0
+            ? `${o.missed} / ${o.defects}`
+            : M.outcome.unmeasured
+          : tally
+            ? `${tally.correct} / ${tally.total}`
+            : '–'}
       </span>
       <span className="cap">
         {scope && <>{scope} · </>}
-        {score !== null ? M.accuracyCaption : M.tallyCaption}
+        {o
+          ? o.defects > 0
+            ? M.outcome.missedCaption
+            : M.outcome.noDefectCaption
+          : M.tallyCaption(R.cohort)}
       </span>
+      {second.some(Boolean) && <span className="cap">{second.filter(Boolean).join(' · ')}</span>}
       {confusion && (
         <div className="table-scroll">
           <table className="cm">

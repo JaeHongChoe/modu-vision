@@ -602,7 +602,7 @@ test('프로젝트 목록 연결이 끊긴 동안은 라인 설정을 숨기고 
   await expect(page.getByRole('alert')).toContainText('프로젝트 목록을 불러오지 못했습니다.');
   await expect(page.getByRole('button', { name: '키 발급' })).toHaveCount(0);
   await expect(page.getByText(/프로젝트가 없습니다/)).toHaveCount(0);
-  await page.unroute(pattern);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: '다시 시도', exact: true }).click();
   await expect(page.getByRole('combobox')).toHaveValue(id);
   await expect(page.locator('#webhook-title')).toBeFocused();
@@ -643,8 +643,7 @@ test('운영 모델 목록이 끊겨도 중지와 전송 상태를 독립적으�
   await expect(reload).toHaveCount(1);
   const retry = page.getByRole('button', { name: '다시 시도', exact: true }).or(reload);
   await expect(retry).toHaveCount(4);
-  await page.unroute(pattern);
-  await page.unroute(models);
+  await page.unrouteAll({ behavior: 'wait' });
   for (let n = 4; n > 0; n--) {
     await retry.first().click();
     await expect(retry).toHaveCount(n - 1);

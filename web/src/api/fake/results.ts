@@ -7,8 +7,11 @@ import type {
   WrongAction,
   WrongPhoto,
 } from '../types';
+import { accuracyText, outcomeHeadline, resultMetrics } from '../../domain/resultOutcome';
+import { binaryEvaluation } from './binaryEvaluation';
 import { fake as F } from './messages';
 import { photoDataUrl, type PhotoSpec, type PlateDefect } from './photoArt';
+import { fakeExplanationUrl } from './explanation';
 
 const photo = (id: string, spec: PhotoSpec, file = `${id}.jpg`): Photo => ({
   id,
@@ -52,98 +55,60 @@ export function buildResults(
         actions: s.actions,
       };
       if (s.suspectLabel) w.suspectLabel = true;
+      // 분류 모델이 본 곳: 둘째 사진은 지도가 없는 경우(이유만 보인다)를 보인다.
+      if (task === 'goodbad' || task === 'kinds')
+        w.explanationUrl = fakeExplanationUrl(id, i !== 1);
       const done = resolved[id];
       if (done) w.resolution = done;
       return w;
     });
 
-  if (task === 'goodbad' && open) {
-    const G = F.results.goodbad;
-    const O = F.results.goodbadOpen;
-    return {
-      score: 99,
-      headline: { before: G.headline(160, 159), highlight: '', after: '' },
-      facts: [
-        { tone: 'ok', text: O.facts[0] },
-        { tone: 'bad', text: O.facts[1] },
-      ],
-      advice: O.advice,
-      wrong: make([
-        {
-          spec: { kind: 'bolt', defect: 'shadow', seed: 336 },
-          truth: { label: F.labels.good, tone: 'ok' },
-          ai: { label: F.labels.bad, tone: 'bad' },
-          confidence: 72,
-          reason: G.wrongs[1].reason,
-          marks: [],
-          actions: [similar(G.wrongs[1].action)],
-        },
-      ]),
-      metrics: [
-        { value: '99%', ...G.metrics[0] },
-        { value: '100%', ...G.metrics[1] },
-        { value: '98%', ...G.metrics[2] },
-      ],
-      confusion: {
-        labels: [F.labels.good, F.labels.bad],
-        cells: [
-          [99, 1],
-          [0, 60],
-        ],
-      },
-    };
-  }
-
   if (task === 'goodbad') {
     const G = F.results.goodbad;
+    const { total, correct, defects, misses, overcalls, wrong, labels, counts } =
+      binaryEvaluation(open);
+    const detected = defects - misses;
+    const outcome = { defects, missed: misses, errors: null, goods: total - defects, overcalls };
+    const score = accuracyText({ correct, total, usedForSelection: false });
     return {
-      score: 95,
-      headline: { before: G.headline(40, 38), highlight: '', after: '' },
+      score,
+      cohort: 'test',
+      tally: { correct, total },
+      outcome,
+      headline: { before: outcomeHeadline('시험', outcome), highlight: '', after: '' },
       facts: [
-        { tone: 'ok', text: G.facts[0] },
-        { tone: 'bad', text: G.facts[1] },
-        { tone: 'bad', text: G.facts[2] },
+        { tone: 'ok', text: G.detected(defects, detected) },
+        ...(misses ? [{ tone: 'bad' as const, text: G.missed(misses) }] : []),
+        { tone: 'bad', text: G.overcalls(total - defects, overcalls) },
       ],
-      advice: G.advice,
-      wrong: make([
-        {
-          spec: { kind: 'bolt', defect: 'fine', seed: 331 },
-          truth: { label: F.labels.bad, tone: 'bad' },
-          ai: { label: F.labels.good, tone: 'ok' },
-          confidence: 61,
-          reason: G.wrongs[0].reason,
-          marks: [{ shape: 'ellipse', x: 39, y: 38, w: 22, h: 24, tone: 'bad', dashed: true }],
-          actions: [{ action: 'relabel', label: '이름표 바꾸기' }],
-        },
-        {
-          spec: { kind: 'bolt', defect: 'shadow', seed: 336 },
-          truth: { label: F.labels.good, tone: 'ok' },
-          ai: { label: F.labels.bad, tone: 'bad' },
-          confidence: 72,
-          reason: G.wrongs[1].reason,
-          marks: [],
-          actions: [similar(G.wrongs[1].action)],
-        },
-      ]),
-      metrics: [
-        { value: '95%', ...G.metrics[0] },
-        { value: '86%', ...G.metrics[1] },
-        { value: '86%', ...G.metrics[2] },
-      ],
-      confusion: {
-        labels: [F.labels.good, F.labels.bad],
-        cells: [
-          [32, 1],
-          [1, 6],
-        ],
-      },
+      advice: open ? F.results.goodbadOpen.advice : G.advice,
+      wrong: make(
+        wrong.map(({ spec, truth, predicted, score, defective }) => ({
+          spec,
+          truth: { label: truth, tone: defective ? 'bad' : 'ok' },
+          ai: { label: predicted, tone: defective ? 'ok' : 'bad' },
+          confidence: Math.round(100 * score),
+          reason: G.wrongs[defective ? 0 : 1].reason,
+          marks: defective
+            ? [{ shape: 'ellipse', x: 39, y: 38, w: 22, h: 24, tone: 'bad', dashed: true }]
+            : [],
+          actions: defective
+            ? [{ action: 'relabel', label: '이름표 바꾸기' }]
+            : [similar(G.wrongs[1].action)],
+        })),
+      ),
+      metrics: resultMetrics('시험', { correct, total }, score, outcome),
+      confusion: { labels, cells: counts },
     };
   }
 
   if (task === 'kinds') {
     const K = F.results.kinds;
     return {
-      score: 93,
+      // 검증 사진은 모델을 고르는 데도 썼으므로 어느 칸에도 비율을 적지 않는다
+      score: null,
+      cohort: 'val',
+      tally: { correct: 42, total: 45 },
       headline: { before: K.headline(45, 42), highlight: '', after: '' },
       facts: [
         { tone: 'ok', text: K.facts[0] },
@@ -180,9 +145,9 @@ export function buildResults(
         },
       ]),
       metrics: [
-        { value: '93%', ...K.metrics[0] },
-        { value: '50%', ...K.metrics[1] },
-        { value: '98%', ...K.metrics[2] },
+        { value: '42 / 45', ...K.metrics[0] },
+        { value: '2 / 4', ...K.metrics[1] },
+        { value: '40 / 41', ...K.metrics[2] },
       ],
       confusion: {
         labels: [F.labels.bolt, F.labels.nut, F.labels.washer],
@@ -197,7 +162,8 @@ export function buildResults(
 
   const L = F.results.location;
   return {
-    score: 89,
+    score: null,
+    cohort: 'val',
     headline: { before: L.headline, highlight: '', after: '' },
     facts: [
       { tone: 'ok', text: L.facts[0] },
@@ -226,9 +192,8 @@ export function buildResults(
       },
     ]),
     metrics: [
-      { value: '89%', ...L.metrics[0] },
-      { value: '89%', ...L.metrics[1] },
-      { value: '0.71', ...L.metrics[2] },
+      { value: '8 / 9', ...L.metrics[0] },
+      { value: '8 / 9', ...L.metrics[1] },
     ],
     metricsNote: L.metricsNote,
   };
