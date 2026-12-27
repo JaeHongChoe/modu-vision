@@ -144,8 +144,16 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
         client, base, project = two(task)
         if not weights and task in ("anomaly", "segmentation"):
             # A bound engine must have an identity, even when the network response is a stand-in.
-            name = "patchcore.onnx" if task == "anomaly" else "segmenter.onnx"
-            (Path(project["models_dir"]) / WHOLE / name).unlink()
+            # Leave only scores and provenance. A declared but missing ONNX graph fails before binding.
+            root = Path(project["models_dir"]) / WHOLE
+            if task == "anomaly":
+                (root / "patchcore.onnx").unlink()
+                (root / "patchcore-input.json").unlink()
+            else:
+                (root / "segmenter.onnx").unlink()
+                path = root / "model_meta.json"
+                meta = json.loads(path.read_text())
+                path.write_text(json.dumps({k: meta[k] for k in ("classes", "initialWeightsSha256", "pretrained")}))
         change(project, dict(fieldAuditPercent=0, secondCheckPercent=0))
         if task == "anomaly":
             assessed = anomaly.assessment

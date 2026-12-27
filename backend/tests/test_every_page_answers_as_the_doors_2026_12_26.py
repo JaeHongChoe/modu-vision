@@ -184,14 +184,18 @@ def test_stored_answers_and_answers_of_now_are_compared_by_one_rule(site, monkey
 
 # ---------------------------------------------------------------- the model report and the forecast (R375)
 
-def as_patch_model(place, good):
-    """The files that a patch training leaves; its engine is asked by nobody here."""
+def train_for_report(place, kind):
+    if kind == "patch":
+        place.move(CRACK)  # Patch classification learns a single defect class.
+    place.train(**line_for(OLD))
+    if kind != "patch":
+        return
     root = Path(place.project["models_dir"]) / MODEL
     (root / "classifier.onnx").rename(root / "patch.onnx")
-    write_model(root, "patch", classes=[good, SCRATCH], normalClasses=[good], patchSize=64, stride=64)
+    write_model(root, "patch", classes=[OLD, CRACK], normalClasses=[OLD], patchSize=64, stride=64)
     rows = []
     for photo in place.state()["photos"].values():
-        defect = photo["label"] != good
+        defect = photo["label"] != OLD
         rows.append(dict(name=photo["file"], truth=photo["label"], prediction=photo["label"], split="test", confidence=.99,
                          score=.99 if defect else .01, defective=defect, candidates=[],
                          verdict="NG" if defect else "REVIEW", verdictAtThreshold="NG" if defect else "OK"))
@@ -219,9 +223,7 @@ def report_rows(place):
 @pytest.mark.parametrize("kind", ["patch", "classifier"])
 def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkeypatch, kind):  # noqa: F811
     place = site(OLD)
-    place.train(**line_for(OLD))
-    if kind == "patch":
-        as_patch_model(place, OLD)
+    train_for_report(place, kind)
     asked = lambda: report_rows(place)  # noqa: E731
     assert "NG" in {row["verdict"] for row in asked()[4]}
     assert forecast(place)["evaluation"]["rejected"] == 44
@@ -241,9 +243,7 @@ def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkey
 @pytest.mark.parametrize("kind", ["patch", "classifier"])
 def test_the_report_and_the_forecast_of_a_project_without_a_good_label(site, kind):  # noqa: F811
     place = site(OLD)
-    place.train(**line_for(OLD))
-    if kind == "patch":
-        as_patch_model(place, OLD)
+    train_for_report(place, kind)
     ask(place)
     *_, rows, known = report_rows(place)
     assert known and len(rows) == 50 and {(row["verdict"], row["reason"]) for row in rows} == {REQUIRED}
