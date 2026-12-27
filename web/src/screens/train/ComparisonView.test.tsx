@@ -1,3 +1,4 @@
+import { StaticRouter } from 'react-router-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type {
@@ -52,31 +53,33 @@ const item = (id: string, displayName: string) =>
 
 function draw(models: ReturnType<typeof model>[], extra: Partial<ModelComparison> = {}) {
   const html = renderToStaticMarkup(
-    <ComparisonView
-      project={{ id: 'p', task: 'goodbad' } as unknown as Project}
-      comparison={{
-        split: 'test',
-        splitDigest: 'd',
-        usedForSelection: false,
-        usedForPassPolicy: false,
-        total: 13,
-        photoIdsHash: 'same',
-        rankingAllowed: true,
-        photos,
-        models,
-        ...extra,
-      }}
-      items={[
-        item('job_aaaaaa', '첫 모델'),
-        item('job_bbbbbb', '둘째 모델'),
-        item('job_cccccc', '셋째 모델'),
-      ]}
-      catalogue={undefined}
-      activeModelId={null}
-      onDesignate={() => {}}
-      onReady={() => {}}
-      onClose={() => {}}
-    />,
+    <StaticRouter location="/p/p/operate/model">
+      <ComparisonView
+        project={{ id: 'p', task: 'goodbad' } as unknown as Project}
+        comparison={{
+          split: 'test',
+          splitDigest: 'd',
+          usedForSelection: false,
+          usedForPassPolicy: false,
+          total: 13,
+          photoIdsHash: 'same',
+          rankingAllowed: true,
+          photos,
+          models,
+          ...extra,
+        }}
+        items={[
+          item('job_aaaaaa', '첫 모델'),
+          item('job_bbbbbb', '둘째 모델'),
+          item('job_cccccc', '셋째 모델'),
+        ]}
+        catalogue={undefined}
+        activeModelId={null}
+        onDesignate={() => {}}
+        onReady={() => {}}
+        onClose={() => {}}
+      />
+    </StaticRouter>,
   );
   const table = /<table class="data-table comparison-summary">[\s\S]*?<\/table>/.exec(html)![0];
   const text = (part: string) => part.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');

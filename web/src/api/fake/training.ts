@@ -735,9 +735,9 @@ export class FakeTraining {
   }
 
   /** 사용할 모델(지정한 모델, 없으면 가장 최근 학습)이 실험용 패치 모델인가 */
-  isPatch(projectId: string): boolean {
+  isPatch(projectId: string, requested?: string): boolean {
     const r = this.rec(projectId);
-    const id = r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
+    const id = requested ?? r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
     return Boolean(r.items.find((i) => i.id === id)?.model?.startsWith('patch_'));
   }
 
@@ -747,9 +747,9 @@ export class FakeTraining {
   }
 
   /** 사용할 모델이 회전 박스 모델인가 */
-  isOriented(projectId: string): boolean {
+  isOriented(projectId: string, requested?: string): boolean {
     const r = this.rec(projectId);
-    const id = r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
+    const id = requested ?? r.active ?? r.items.find((i) => i.searchId === null)?.id ?? null;
     const model = r.items.find((i) => i.id === id)?.model;
     return model === 'oriented_yolox_tiny' || model === 'rfdetr_nano_obb';
   }

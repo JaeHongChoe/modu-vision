@@ -209,7 +209,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     total: number;
     usedForSelection: boolean;
     mistakes: unknown[];
-    evaluationFacts: { defects: number; missed: number } | null;
+    evaluationFacts: { defects: number; missed: number; misclassifiedDefects?: number } | null;
   }>(`/projects/${projectId}/models/${project.latestModelId}/results`);
   expect(ev.total).toBeGreaterThan(0);
   const h1 = page.getByRole('heading', { level: 1 });
@@ -226,7 +226,11 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   const bound = modelUse?.bound;
   const facts = ev.evaluationFacts;
   if (bound && facts?.missed === 0 && facts.defects === modelUse?.defects)
-    await expect(score.locator('.num .score-bound')).toContainText(bound);
+    await expect(
+      score
+        .locator(facts.misclassifiedDefects ? '.cap' : '.num .score-bound')
+        .filter({ hasText: bound }),
+    ).toHaveCount(1);
   expect((await score.textContent())?.replace(bound ?? '', '')).not.toContain('%');
   await expect(score).toContainText(`${ev.correct} / ${ev.total}`);
   if (ev.usedForSelection)

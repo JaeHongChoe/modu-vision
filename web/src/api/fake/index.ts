@@ -328,6 +328,7 @@ interface ProjectRecord {
 
 interface JobRecord {
   id: string;
+  sourceId?: string;
   projectId: string;
   startedAt: number;
   cancelled: boolean;
@@ -1004,7 +1005,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     if (d.kind !== 'detection') throw new ApiError('wrong-task', F.taskNotFound.noBoxes);
     return d;
   };
-  const inputChangesOf = (id: string): Project['inputChanges'] => {
+  const inputChangesOf = (id: string, latest = false): Project['inputChanges'] => {
     const e = edits.get(id);
     const out: NonNullable<Project['inputChanges']> = [];
     const running = [...jobs.values()].find((j) => j.projectId === id && !j.finalized);
@@ -1018,7 +1019,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         edited: e.sinceRun.size,
         count: e.sinceRun.size,
       });
-    const used = training.activeOf(id) ?? training.latest(id);
+    const used = (latest ? null : training.activeOf(id)) ?? training.latest(id);
     if (used && e && e.sinceModel.size > 0)
       out.push({
         modelId: used,
@@ -1251,6 +1252,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       ...(waiting ? { waitReason: 'no_free_gpu' } : {}),
       ...(preparation ? { preparation } : {}),
       id: j.id,
+      sourceId: j.sourceId,
       projectId: j.projectId,
       status,
       stage: waiting ? 1 : stage,
@@ -1300,7 +1302,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         const adv = pendingModel.get(j.id) ?? null;
         // 서버처럼 두 이름표 분류의 기본은 빠른 분류(동결 특징): 이어 학습 가중치가 없고 걸린 시간을 기록한다.
         if (p.task === 'goodbad' && !adv)
-          training.add(
+          j.sourceId = training.add(
             j.projectId,
             'frozen_resnet18',
             'fast',
@@ -1313,13 +1315,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             false,
           );
         else
-          training.add(
+          j.sourceId = training.add(
             j.projectId,
             adv?.model ?? fakeCatalogue(p.task).default,
             'fast',
             adv,
             !adv?.pretrained,
           );
+        snap.sourceId = j.sourceId;
       }
       e.sinceRun = null;
     }
@@ -2152,14 +2155,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return jobSnapshot(j);
     },
 
-    async getResults(projectId, onWait) {
+    async getResults(projectId, onWait, requested) {
       if (opts.slow) await sleep(600);
       if (opts.record?.includes('results-checking')) {
         onWait?.('evaluating');
         await sleep(3000);
       }
       const r = rec(projectId);
-      if (training.isPatch(projectId))
+      if (training.isPatch(projectId, requested))
         return {
           patch: fakePatchResults(
             r.project.task,
@@ -2228,7 +2231,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       if (evidence) results.passEvidence = evidence;
       if (opts.record?.includes('region-lost')) results.regionLostInTraining = true;
       if (opts.record?.includes('uncompared')) results.designatedUncompared = true;
-      return training.isOriented(projectId) ? fakeOrientedResults(results) : results;
+      return training.isOriented(projectId, requested) ? fakeOrientedResults(results) : results;
     },
 
     async resolveWrongPhoto(projectId, wrongId, action: WrongAction) {
@@ -2780,8 +2783,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         }),
       };
     },
-    async getInputChanges(projectId) {
-      return inputChangesOf(projectId) ?? [];
+    async getInputChanges(projectId, latest) {
+      return inputChangesOf(projectId, latest) ?? [];
     },
     evaluations: {
       async list(projectId, modelId) {

@@ -7,7 +7,7 @@ import { evalCharts as EC } from '../messages.evalcharts';
 
 /**
  * 결과의 큰 숫자와, 있으면 그 바로 아래 혼동 행렬.
- * 큰 숫자는 놓친 불량이고 과검출이 다음이다. 정답 수와 정확도는 그 아래에 작게 둔다.
+ * 불량을 양품으로 분류했으면 그 수를 크게 쓰고, 판정 기준에서 놓친 수를 구분한다. 정답 수와 정확도는 그 아래에 작게 둔다.
  * 양품과 불량을 가르지 않는 모델은 정답 수를 보여 준다. 정확도는 큰 숫자로 쓰지 않는다.
  * onCell이 있으면 사진이 있는 칸을 눌러 그 칸의 사진을 연다 (openable이 true인 칸만).
  */
@@ -26,17 +26,23 @@ export function ScoreBlock({
 }) {
   const { score, tally, confusion, outcome: o } = R;
   if (!o && !tally && !confusion) return null;
-  const errors = o && R.evaluationFacts?.misclassifiedDefects;
+  const errors = o?.errors;
+  const bound = o && o.missed === 0 && o.defects === modelUse?.defects && modelUse.bound;
   const second = o
     ? [
         errors ? classReview.criterion + ' ' + o.missed + '장' : null,
+        errors && bound,
         o.goods > 0 && o.overcalls !== null && M.outcome.overcalls(o.goods, o.overcalls),
         tally && M.outcome.correct(tally.correct, tally.total),
         score !== null && M.outcome.accuracy(score),
       ]
     : [score !== null && M.outcome.accuracy(score)];
   return (
-    <div className="score" data-zero-misses={o && o.defects > 0 && o.missed === 0}>
+    <div
+      className="score"
+      data-zero-misses={o && o.defects > 0 && o.missed === 0}
+      data-class-errors={!!errors}
+    >
       <span className="num">
         {o
           ? o.defects > 0
@@ -45,9 +51,7 @@ export function ScoreBlock({
           : tally
             ? `${tally.correct} / ${tally.total}`
             : '–'}
-        {o && o.missed === 0 && o.defects === modelUse?.defects && modelUse.bound && (
-          <span className="score-bound"> · {modelUse.bound}</span>
-        )}
+        {!errors && bound && <span className="score-bound"> · {bound}</span>}
       </span>
       <span className="cap">
         {scope && <>{scope} · </>}

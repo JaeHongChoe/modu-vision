@@ -1,3 +1,4 @@
+import { useNamedModel } from './useResultModel';
 import { usePersonName } from '../TeamSession';
 import {
   ApiError,
@@ -94,6 +95,7 @@ export function TrainingHistoryNote({
   model: Pick<ModelListItem, 'id' | 'manifestDigest' | 'legacyModel'>;
   history: ReturnType<typeof useTrainingHistory>;
 }) {
+  const pinned = useNamedModel();
   const { changed, latest, failed, changesFailed } = history;
   if (!history.known || isLegacyModel(model) || (!changed && !latest && !failed && !changesFailed))
     return null;
@@ -117,7 +119,7 @@ export function TrainingHistoryNote({
       )}
       {changesFailed && <span>{M.changesFailed}</span>}
       <ReloadHistory history={history} />
-      {(latest || (!failed && !changesFailed)) && (
+      {!pinned && (latest || (!failed && !changesFailed)) && (
         <a href={`#${recordTarget(model.id)}`} className="link">
           {latest ? M.reviewDetails : M.checkRecord}
         </a>

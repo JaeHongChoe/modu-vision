@@ -16,7 +16,7 @@ export function useTrainingAction(project?: Project) {
   const latest = project?.latestModelId;
   const active = project?.activeModelId;
   const different = !!latest && !!active && latest !== active;
-  const models = useModels(id, different);
+  const models = useModels(id, !!latest);
   const history = useDesignations(id, different);
   // 프로젝트의 기본 비교 대상은 운영 모델이다. 학습 화면에서만 최근 학습 자료와 대조한다.
   const inputs = useQuery({
@@ -36,5 +36,9 @@ export function useTrainingAction(project?: Project) {
   const designated = !!history.data?.items.some(
     (h) => h.modelId === latest || h.previousModelId === latest,
   );
-  return { ...trainingAction(change, newer, designated), newResult: newer && !designated };
+  return {
+    ...trainingAction(change, newer, designated),
+    newResult: newer && !designated,
+    compare: different || (models.data?.items.length ?? 0) > 1,
+  };
 }

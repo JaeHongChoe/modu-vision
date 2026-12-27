@@ -16,11 +16,11 @@ import { WarningBox } from '../../components/Warning';
 import { numberedModelTitle } from '../../domain/modelNames';
 import { unreportedTestCount, usableModel } from '../../domain/training';
 import { operation as O } from '../../messages.operation';
-import { result as M, train, training } from '../../messages';
+import { result as M, server, train, training } from '../../messages';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { AnomalyReview } from './AnomalyReview';
-import { DeletedResult } from './DeletedModel';
+import { SavedEvaluation } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
 import { ModelReading } from './ModelReading';
 import { ModelNotices } from './ModelNotices';
@@ -57,7 +57,8 @@ function Designate({
           keepLabel={H.cancel}
           confirmLabel={H.preview}
           onOpenChange={(open) => {
-            if (!open) setStep(null);
+            // 확인을 누른 뒤에도 첫 창의 닫힘 알림이 옵니다. 이어서 연 지정 창은 유지합니다.
+            if (!open) setStep((current) => (current === 'confirm' ? null : current));
           }}
           onConfirm={() => setStep('preview')}
         />
@@ -103,7 +104,18 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
     modelFilesChangedAt: null,
   };
   if (error instanceof ApiError && error.code === 'model_deleted')
-    return <DeletedResult project={project} modelId={modelId} />;
+    return (
+      <section className="screen stack">
+        <h1>{M.deletedModel.history}</h1>
+        <p>{error.message}</p>
+        <SavedEvaluation projectId={project.id} modelId={modelId} />
+        {project.activeModelId && (
+          <Link className="link" to={`/p/${project.id}/result`}>
+            {train.activeResult}
+          </Link>
+        )}
+      </section>
+    );
   if (
     data?.inputFormatBlocked ||
     item?.inputFormatBlocked ||
@@ -118,6 +130,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
     results.isPending
   )
     return <LoadingBlock text={checking ? M.checking : M.loading} />;
+  const empty = data?.tally?.total === 0;
   const partial = !!data?.unreadResults?.includes('training');
   const failed = error || !data || item?.filesUnreadable || !item || models.isError;
   return (
@@ -144,7 +157,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
                 모델 목록
               </Link>
             )}
-            {!failed && !active && item && usableModel(item) && canDesignate && (
+            {!failed && !empty && !active && item && usableModel(item) && canDesignate && (
               <Designate projectId={project.id} item={item} refresh={() => void models.refetch()} />
             )}
           </div>
@@ -165,6 +178,16 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
               void results.refetch();
             }}
           />
+        ) : empty ? (
+          <section className="screen stack">
+            <h1>{server.noEvaluation}</h1>
+            <p>시험이나 검증에 쓸 사진을 추가한 뒤 다시 학습하십시오.</p>
+            {operate && (
+              <Link className="link" to={`/p/${project.id}/data`}>
+                사진과 이름표
+              </Link>
+            )}
+          </section>
         ) : (
           <>
             <ModelNotices project={active ? project : scoped} results={data} />

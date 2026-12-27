@@ -1,5 +1,6 @@
 """Two stored answers to the same test photos, without an engine run."""
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -19,6 +20,7 @@ def pair(directory, changed=False):
     write_model(root, classes=["OK", "NG"], passGate=dict(cutoff=.6, normalClass="OK"))
     (root / "validation_scores.json").write_text(json.dumps([["OK", "OK", .99], ["NG", "NG", .99]]))
     with store.transaction(project) as state:
+        state["jobs"][MODEL]["speed"] = "precise"
         older = deepcopy(state["jobs"][MODEL])
         older["created_at"] -= 60
         saved = older["evaluation"]
@@ -30,8 +32,14 @@ def pair(directory, changed=False):
         state["activeModelId"] = PEER
         if changed:
             from backend.api.v2 import model_manifests
-            first = next(iter(state["photos"]))
-            state["photos"]["p_" + "f" * 32] = dict(state["photos"][first], name="added.png")
+            from backend.tests.test_api_v2 import png
+            data = png(dot=300)
+            added = dict(next(iter(state["photos"].values())), file="added.png", name="added.png",
+                         sha256=hashlib.sha256(data).hexdigest(), split="train", added_at=5000.)
+            path = store.photo_path(project, added)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            state["photos"]["p_" + "f" * 32] = added
             # Only the operating model has seen the additional photo.
             older["manifestDigest"] = model_manifests.freeze(project, state, {})
     return dict(pid=pid, active=PEER, latest=MODEL, photo=row["photoId"])

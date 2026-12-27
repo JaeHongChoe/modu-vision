@@ -73,7 +73,9 @@ export function ResultModelLine({ project }: { project: Project }) {
       {shown.speed && T.speedWord[shown.speed] && (
         <span> · 학습 강도 {T.speedWord[shown.speed]}</span>
       )}
-      <ModelReading projectId={project.id} modelId={shownId} task={project.task} />
+      <span className="result-reading">
+        <ModelReading projectId={project.id} modelId={shownId} task={project.task} />
+      </span>
       {shown.learningCheckFailed && (
         <span className="warn-text">
           <br />

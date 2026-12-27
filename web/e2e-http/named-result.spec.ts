@@ -38,6 +38,7 @@ for (const [width, height] of [
     const strip = page.getByTestId('decision-strip');
     await expect(page).toHaveURL(path + '/result/model/' + latest);
     await expect(line).toContainText('운영 모델이 아닙니다');
+    await expect(line).toContainText('학습 강도 꼼꼼하게');
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await expect(wrong).toBeVisible();
     await expect(page.locator('.usebar, .tester')).toHaveCount(0);
@@ -80,6 +81,13 @@ for (const [width, height] of [
     await expect(wrong).toBeVisible();
     await expect(designate).toHaveCount(0);
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
+    await line.getByRole('link', { name: '모델 목록' }).click();
+    const storedLink = page.getByRole('link', { name: '이 모델 결과 보기' }).first();
+    await expect(storedLink).toHaveAttribute('href', path + '/result/model/' + active);
+    await expect(page.getByText(/사진을 256×256/).first()).toBeVisible();
+    await expect(page.locator('.model-table')).toContainText('꼼꼼하게');
+    await storedLink.scrollIntoViewIfNeeded();
+    await capture('models');
     await page.route('**' + project, async (route) => {
       const response = await route.fetch();
       const data = await response.json();
@@ -106,6 +114,34 @@ for (const [width, height] of [
     await page.reload();
     await expect(page.locator('.screen')).toContainText(/삭제|지웠/);
     await expect(strip).toHaveCount(0);
+    await expect(page.locator('.screen')).toContainText('11장');
     await capture('deleted');
+    const endpoint = '**/models/' + active + '/results*';
+    await page.route(endpoint, (route) =>
+      route.fulfill({
+        json: { modelId: active, split: 'test', total: 0, correct: 0, mistakes: [] },
+      }),
+    );
+    await page.reload();
+    await expect(page.getByRole('heading', { name: '평가할 사진이 없습니다' })).toBeVisible();
+    await expect(strip).toHaveCount(0);
+    await capture('empty');
+    await page.route(endpoint, (route) =>
+      route.fulfill({ status: 409, json: { code: 'model_stale' } }),
+    );
+    await page.reload();
+    await expect(page.getByText(/학습 후 사진이 바뀌어 결과를 다시 계산/)).toBeVisible();
+    await expect(strip).toHaveCount(0);
+    await capture('stale');
+    await page.route(endpoint, (route) =>
+      route.fulfill({
+        status: 409,
+        json: { code: 'model_not_ready', details: { filesUnreadable: true } },
+      }),
+    );
+    await page.reload();
+    await expect(page.getByText(/모델 파일을 읽을 수 없습니다/)).toBeVisible();
+    await expect(strip).toHaveCount(0);
+    await capture('unreadable');
   });
 }

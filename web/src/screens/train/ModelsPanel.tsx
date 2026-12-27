@@ -500,9 +500,12 @@ function NameCell({
           title
         )}
       </span>
-      <ModelFact>{M.modelNumber(modelNumber(item.id))}</ModelFact>{' '}
+      <ModelFact>{M.modelNumber(modelNumber(item.id))}</ModelFact>
+      {item.speed && M.speedWord[item.speed] && (
+        <ModelFact>{`학습 강도 ${M.speedWord[item.speed]}`}</ModelFact>
+      )}{' '}
       <Link
-        className="link small"
+        className="link small model-result-link"
         to={`/p/${projectId}/result/model/${encodeURIComponent(item.id)}`}
       >
         {designated ? '운영 모델 결과 보기' : '이 모델 결과 보기'}
@@ -541,7 +544,6 @@ function NameCell({
         </p>
       )}
       {item.note && <span className="small muted note-line">{item.note}</span>}
-      {item.speed && <ModelFact>{M.speedWord[item.speed] ?? item.speed}</ModelFact>}
       {typeof item.trainingOptions?.trainingSeconds === 'number' && (
         <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
       )}
@@ -817,7 +819,6 @@ function Recorded({
   inUse,
 }: {
   projectId: string;
-  task: Project['task'];
   item: ModelListItem;
   catalogue: CatalogueModel[] | undefined;
   support: boolean;

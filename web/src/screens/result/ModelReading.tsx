@@ -1,3 +1,4 @@
+import { josa } from '../../domain/josa';
 import { useQuery } from '@tanstack/react-query';
 import { useApi, type Project } from '../../api';
 import type { ModelInputSize } from '../../api/generated';
@@ -15,7 +16,7 @@ export function inputSentence(task: Project['task'], record: ModelInputSize) {
   if (record.combined) return `사진 전체와 각 부분을 ${size} 크기로 보고 ${action}.`;
   if (record.tile) return `사진을 나누어 각 부분을 ${size} 크기로 보고 ${action}.`;
   return record.reduces
-    ? `사진을 ${size}로 줄여 ${action}.`
+    ? `사진을 ${josa(size, '으로/로')} 줄여 ${action}.`
     : `사진을 ${size} 크기로 맞춰 ${action}.`;
 }
 

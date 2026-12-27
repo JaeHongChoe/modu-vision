@@ -52,6 +52,11 @@ export function ResultScreen() {
   if (moved && project.isPending) return <LoadingBlock text={M.loading} />;
   if (project.data && moved && !(enhancement && sub === 'package')) return <MovedTo to={moved} />;
   const selected = /^model\/([^/]+)$/.exec(sub)?.[1];
+  if (selected && project.data?.task === 'enhancement')
+    return <EnhancementResult project={project.data} requestedId={selected} />;
+  if (selected && project.data?.task === 'reading')
+    return <ReadingResult project={project.data} requestedId={selected} />;
+  if (selected && project.isPending) return <LoadingBlock text={M.loading} />;
   if (selected)
     return (
       <NamedResult key={projectId + '/' + selected} projectId={projectId} modelId={selected} />

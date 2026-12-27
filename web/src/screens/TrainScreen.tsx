@@ -452,9 +452,8 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   );
   const hasModel = hasTrainedModel(project.data);
   const { activeModelId, latestModelId } = project.data;
-  const differentModel = Boolean(activeModelId && latestModelId && activeModelId !== latestModelId);
   const compareLatest =
-    differentModel && (project.data.access?.actions.includes('operate') ?? true);
+    action.compare && (project.data.access?.actions.includes('operate') ?? true);
   const retrainFirst = action.primary === 'retrain';
   const viewResult = action.newResult
     ? '새 모델 결과 보기'
