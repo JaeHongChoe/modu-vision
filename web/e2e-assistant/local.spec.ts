@@ -21,6 +21,11 @@ async function signIn(browser: Browser, user: 'admin' | 'member', width = 1440) 
     ignoreHTTPSErrors: true,
     viewport: { width, height: width >= 1900 ? 1080 : 768 },
   });
+  // 패널은 스스로 열리지 않는다. 이 시험의 사람은 도우미를 열어 두고 쓰던 사람이다 (시험 도중에 접으면 그 선택을 따른다).
+  await ctx.addInitScript(() => {
+    if (localStorage.getItem('mv-assistant-open') === null)
+      localStorage.setItem('mv-assistant-open', '1');
+  });
   const page = await ctx.newPage();
   await page.goto('/');
   await page.getByLabel('로그인 아이디').fill(user);
@@ -667,10 +672,10 @@ test('도우미 설정이 바뀌면 이전 창에서 저장, 연결 시험과 �
     await expect(second.getByText('설정을 저장했습니다.', { exact: true })).toBeVisible();
     await expectBlocked('PUT', () => save(page).click());
     await expect(steps).not.toHaveValue(initial);
-    await expect(key(page)).not.toHaveValue('');
+    await expect.poll(async () => (await key(page).inputValue()) === '').toBe(false);
     await reload();
     await expect(steps).toHaveValue(initial);
-    await expect(key(page)).toHaveValue('');
+    await expect.poll(async () => (await key(page).inputValue()) === '').toBe(true);
     await expect(allow(page)).not.toBeChecked();
     await expect(model(page)).toHaveValue('stub-tools');
 

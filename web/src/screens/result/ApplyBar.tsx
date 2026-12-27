@@ -9,11 +9,13 @@ import { inspectionNeedsPretrained, weak as W } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import type { ValidationFacts } from '../../api/generated';
 import type { DenseReading } from '../../domain/denseReading';
-import { inspectionBlock } from '../../domain/nextStep';
+import { improveFirst, inspectionBlock } from '../../domain/nextStep';
 import { operation } from '../../messages.operation';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region } from '../../messages.region';
 import { result2 as R2 } from '../../messages.result2';
+import { labelChanged, labelRequired } from '../../messages.evalcharts';
+import { classReview } from '../../messages.routing';
 
 /** 결과 화면의 운영 준비와 다음 작업. */
 export function ApplyBar({
@@ -55,6 +57,7 @@ export function ApplyBar({
   const changed = !sorting && (forecast.data?.regionMismatch || forecast.data?.regionHold);
   const measured = forecast.data?.regionEvaluation;
   const hold = forecast.data?.regionHold;
+  const errors = evaluationFacts?.misclassifiedDefects;
   const missedSome = checking
     ? false
     : changed
@@ -62,6 +65,14 @@ export function ApplyBar({
       : missed !== undefined && missed > 0;
   const block = inspectionBlock(reading);
   const forbidden = block !== null;
+  const improving = improveFirst({
+    designated: Boolean(project?.activeModelId),
+    forbidden,
+    quiet,
+    missed: missedSome,
+    recordedMissed: missed !== undefined && missed > 0,
+    checking,
+  });
   const needsPretrained = usePretrainedNeedsText(inspectionNeedsPretrained);
   const lead = forbidden
     ? block === 'pretrainedFile'
@@ -75,18 +86,20 @@ export function ApplyBar({
           ? hold
             ? region.status.hold[hold]
             : region.status.checkPass
-          : missedSome
-            ? AB.missedShort(missed!, unit)
-            : unverified
-              ? AB.unverifiedLead
-              : held
-                ? AB.heldLead
-                : missed === 0
-                  ? AB.cleanLead
-                  : M.readyLead;
+          : errors && missed === 0
+            ? classReview.reviewed
+            : missedSome
+              ? AB.missedShort(missed!, unit)
+              : unverified
+                ? AB.unverifiedLead
+                : held
+                  ? AB.heldLead
+                  : missed === 0
+                    ? AB.cleanLead
+                    : M.readyLead;
   const inspect = (
     <Button
-      variant={missedSome || quiet ? 'default' : 'primary'}
+      variant={missedSome || improving || quiet ? 'default' : 'primary'}
       size="big"
       disabled={!caps.inspection}
       onClick={() => navigate(`/p/${projectId}/operate/inspect`)}
@@ -101,7 +114,11 @@ export function ApplyBar({
     </Button>
   );
   const retrain = (
-    <Button variant="primary" size="big" onClick={() => navigate(`/p/${projectId}/data`)}>
+    <Button
+      variant={quiet ? 'default' : 'primary'}
+      size="big"
+      onClick={() => navigate(`/p/${projectId}/data`)}
+    >
       {AB.addAndRetrain}
     </Button>
   );
@@ -121,6 +138,12 @@ export function ApplyBar({
         <h2 id="operating-preparation" tabIndex={-1}>
           {M.title}
         </h2>
+        {!sorting &&
+        (project?.normalLabelRequired || forecast.data?.holdReason === 'normal_label_required') ? (
+          <p className="small">{labelRequired}</p>
+        ) : !sorting && forecast.data?.holdReason === 'normal_label_changed' ? (
+          <p className="small">{labelChanged}</p>
+        ) : null}
         {checking || changed ? (
           <p className="small" data-testid="readiness-region">
             {project?.activeModelId && <>{AB.current} · </>}
@@ -141,18 +164,25 @@ export function ApplyBar({
         ) : (
           !sorting &&
           evaluationFacts !== undefined && (
-            <p className="small">
-              {evaluationFacts ? AB.missedFigure(evaluationFacts.missed) : AB.missedUnmeasured}
-              {/* 검출·분할: 위치를 찾지 못한 불량 사진은 다른 이름의 둘째 수로 따로 보인다 */}
-              {evaluationFacts?.missedLocations != null && (
-                <>
-                  {' · '}
-                  <span data-testid="missed-locations">
-                    {MC.locationsPhotos(evaluationFacts.missedLocations)}
-                  </span>
-                </>
+            <>
+              {errors != null && (
+                <strong className={errors ? 'warn-text' : undefined}>
+                  {classReview.count(errors)}
+                </strong>
               )}
-            </p>
+              <p className="small">
+                {evaluationFacts ? AB.missedFigure(evaluationFacts.missed) : AB.missedUnmeasured}
+                {/* 검출·분할: 위치를 찾지 못한 불량 사진은 다른 이름의 둘째 수로 따로 보인다 */}
+                {evaluationFacts?.missedLocations != null && (
+                  <>
+                    {' · '}
+                    <span data-testid="missed-locations">
+                      {MC.locationsPhotos(evaluationFacts.missedLocations)}
+                    </span>
+                  </>
+                )}
+              </p>
+            </>
           )
         )}
         {!checking && !changed && !!evaluationFacts?.missedLocations && (
@@ -175,12 +205,12 @@ export function ApplyBar({
                 ) : (
                   improve
                 )
-              ) : missedSome && !quiet ? (
+              ) : improving ? (
                 retrain
               ) : (
                 inspect
               ),
-              secondary: !forbidden && missedSome && !quiet ? inspect : null,
+              secondary: improving ? inspect : null,
             }}
           />
         )}

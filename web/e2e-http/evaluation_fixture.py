@@ -7,10 +7,13 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import routes, store
+from backend.api.v2 import routes, store, task_availability
 from backend.main import create_app
+from backend.tests.stored_answers import classified, found_or_lost, lost_box
 
 MODEL = "job_browser_saved_evaluation"
+PEER = "job_92dc0d"
+SECOND = "job_2f9c41ab"
 
 
 def allow_saved_model():
@@ -18,27 +21,27 @@ def allow_saved_model():
     original = routes._model
 
     def lookup(request, project, model_id, *, kind=None):
-        if model_id == MODEL:
+        if model_id in (MODEL, PEER, SECOND):
             return routes.require_model_kind(project, model_id, kind=kind)
         return original(request, project, model_id, kind=kind)
 
     routes._model = lookup
 
 
-def evaluation(method, cohort):
+def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
     misses = int(cohort in ("missed", "legacy"))
-    result = dict(modelId=MODEL, split="val", total=2, correct=2-misses, mistakes=[], usedForSelection=True)
+    result = dict(modelId=model, split="val", total=2, correct=2-misses, mistakes=[], usedForSelection=True)
     if method in ("binary", "classes"):
         labels = ["OK", "NG"] if method == "binary" else ["OK", "scratch", "crack"]
         cells = [[0] * len(labels) for _ in labels]
         cells[0][0], cells[1][0], cells[1][1] = 2-defects, misses, defects-misses
-        result["confusion"] = dict(labels=labels, cells=cells)
-        return result
+        return dict(result, **classified(labels, cells, "val"))
     if method == "detection":
-        return dict(result, totalPhotos=2, defectivePhotos=defects,
-                    photosWithMatchedDefect=defects-misses, perClass={})
-    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i else .2 if misses else .8,
+        return dict(result, totalPhotos=2, defectivePhotos=defects, mistakes=[lost_box("photo-0")] * misses,
+                    photosWithMatchedDefect=defects-misses,
+                    perClass={"scratch": dict(found=defects-misses, missed=misses, false=0)})
+    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i or not defects else .2 if misses else .8,
                  defective=bool(defects and not i), label="defect" if defects and not i else "good",
                  verdict="REVIEW", verdictAtThreshold="OK" if i or misses or not defects else "NG",
                  perClass={}, missedRegions=[], falseRegions=[], originalUrl=None, heatmapUrl=None, polygons=[])
@@ -47,36 +50,53 @@ def evaluation(method, cohort):
         # The approval gate checks the target counts of every validation photo,
         # including explicit zeroes on good photos, and the recorded split sizes.
         for row in rows:
-            target = row["defective"]
-            row["perClass"] = {"scratch": dict(found=int(target and not misses), missed=int(target and misses), false=0)}
-            if not target:
-                row["score"] = .1
+            row.update(found_or_lost(row["defective"], misses))
         return dict(result, photos=rows, threshold=.5, splitCounts={"val": len(rows), "test": 0},
                     validationRecall={"photo": {"total": defects, "hit": defects-misses}},
-                    perClass={}, passEvidence=dict(allowAutomaticPass=False,
+                    perClass={"scratch": dict(found=defects-misses, missed=misses, false=0, pixelIoU=None)}, passEvidence=dict(allowAutomaticPass=False,
                         defectiveValidationPhotos=defects, falsePasses=misses,
                         zeroMissUpper95AtFixedThreshold=None))
     counts = dict(good=2-defects, defects=defects, missedDefects=misses, flaggedGood=0, processingFailures=0)
-    return dict(result, threshold=.5, photos=rows, independent=counts, calibrationAtThreshold=counts,
+    return dict(result, threshold=.5, photos=rows, independent=dict.fromkeys(counts, 0), calibrationAtThreshold=counts,
                 calibration=dict(counts, threshold=.5, warning=None),
-                independentParts=dict(counts, missRateUpper95=None), reason=None, autoOkOverride=None)
+                independentParts=dict(dict.fromkeys(counts, 0), missRateUpper95=None), reason=None, autoOkOverride=None)
 
 
-def seed(project_dir, method):
+def seed(project_dir, method, second=False):
+    # The saved evaluation replaces training, so the optional anomaly engine is not needed to make the project.
+    task_availability.anomaly_installed = lambda: True
     app = create_app(project_dir=project_dir)
     task = "classification" if method in ("binary", "classes") else method
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     ids = {}
     for cohort in ("missed", "zero", "unmeasured", "legacy"):
         variant = {"binary": "goodbad", "classes": "kinds"}.get(method)
-        response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
-                                                     "task": task, "variant": variant})
-        response.raise_for_status()
+        # The running server may open the new project first: a project's lock holds inside one process, so one of the two
+        # is answered 409 project_changed, and a creation can be asked for again.
+        for _ in range(5):
+            response = api.post("/api/v2/projects", json={"name": f"평가 기록 {method} {cohort} {uuid4().hex[:8]}",
+                                                         "task": task, "variant": variant})
+            if response.status_code != 409 or "project_changed" not in response.text:
+                break
+        assert response.status_code == 201, (response.status_code, response.text)
         project_id = response.json()["id"]
         folder, = Path(project_dir).glob(f"*-{project_id}")
         project = _load_project_unfenced(folder)
+        if second and method in ("detection", "segmentation"):
+            # A second finished model with the same saved evaluation, for tests that change the operating model.
+            from backend.tests.test_operating_model import seed_approved_dense_fixture
+            second_dir = Path(project["models_dir"]) / SECOND
+            second_dir.mkdir(parents=True)
+            (second_dir / "best_model.pt").write_bytes(b"stand-in weights of the second model")
+            seed_approved_dense_fixture(project, SECOND, Path(project_dir).parent / "fixture-weights")
+            with store.transaction(project) as state:
+                store.add_job(state, SECOND, "training", last_state="done",
+                              frozenResults=evaluation(method, cohort, SECOND))
         model_dir = Path(project["models_dir"]) / MODEL
         model_dir.mkdir(parents=True)
+        if method not in ("binary", "classes"):
+            # Never opened, but a designation names the files it accepts and refuses a model without any.
+            (model_dir / "best_model.pt").write_bytes(b"stand-in weights")
         if method in ("detection", "segmentation"):
             from backend.tests.test_operating_model import seed_approved_dense_fixture
             seed_approved_dense_fixture(project, MODEL, Path(project_dir).parent / "fixture-weights")
@@ -84,15 +104,22 @@ def seed(project_dir, method):
         if method in ("binary", "classes"):
             # Policy reads the saved classes and validation scores without running inference.
             (model_dir / "classifier.onnx").touch()
-            (model_dir / "model_meta.json").write_text(json.dumps({"classes": result["confusion"]["labels"]}))
-            (model_dir / "validation_scores.json").write_text(json.dumps([["OK", "OK", .95], ["NG", "OK", 1.]]))
+            (model_dir / "model_meta.json").write_text(json.dumps({
+                "classes": result["confusion"]["labels"], "passGate": {"cutoff": .6, "normalClass": "OK"}}))
+            # Replay the same cohort as the saved confusion matrix at the active criterion.
+            scores = [["OK", "OK", .95], ["NG", "OK", 1.]]
+            if cohort == "zero":
+                scores[1] = ["NG", "NG", .95]
+            elif cohort == "unmeasured":
+                scores[1] = ["OK", "OK", .91]
+            (model_dir / "validation_scores.json").write_text(json.dumps(scores))
         if method == "anomaly":
             (model_dir / "patchcore-input.json").write_text(json.dumps({"anomalyPolicyVersion": 3}))
             (model_dir / "anomaly-results.json").write_text(json.dumps(result["photos"]), encoding="utf-8")
         key = "resultSummary" if cohort == "legacy" else "frozenResults"
         with store.transaction(project) as state:
             if method in ("binary", "classes"):
-                state["normal_label"] = "OK"
+                state.update(normal_label="OK", labels=list(result["confusion"]["labels"]))
             if method == "anomaly":
                 state["review_threshold"] = result["threshold"]
             summary = {key: result}
@@ -140,27 +167,77 @@ def upgrade_normal_roles(project_dir):
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     for key, labels in [("legacy", ("OK", "NG", "양품")), ("zero", ("OK", "NG"))]:
         pid = ids[key]
-        imported(api, pid, labels=labels, per_label=3)
         folder, = Path(project_dir).glob(f"*-{pid}")
         project = _load_project_unfenced(folder)
+        with store.transaction(project) as state:
+            state["labels"] = list(labels)  # The labels of its photos are older than the evaluation that names them.
+        imported(api, pid, labels=labels, per_label=3)
         with store.transaction(project) as state:
             for field in ("explicit_roles", "normalRevision", "normalLabelCleared", designation.HISTORY):
                 state.pop(field, None)
             state.update(activeModelId=MODEL, normal_label=None, normal_aliases=[])
         designation.migrate(project)
         assert not designation.migrate(project)
-    api.close()
-    return dict(pending=ids["legacy"], recorded=ids["zero"])
-
-
-def legacy_reason(project_dir, project_id):
-    """The current API refuses invisible reasons. Recreate one only on the synthetic model."""
-    folder, = Path(project_dir).glob(f"*-{project_id}")
+    reread = ids["missed"]
+    imported(api, reread, labels=("OK", "NG"), per_label=6, root="")
+    folder, = Path(project_dir).glob(f"*-{reread}")
     project = _load_project_unfenced(folder)
     with store.transaction(project) as state:
-        exception = state["autoPassException"]
-        assert state["activeModelId"] == exception["modelId"] == MODEL and exception["enabled"]
-        exception["reason"] = exception["writtenReason"] = "\u200b"
+        state.update(activeModelId=MODEL, labels=["NG"], explicit_roles=True)
+    good = next(p for p in state["photos"].values() if p["label"] == "OK")
+    store.photo_path(project, good).parent.rename(store.photos_dir(project) / "변경")
+    api.post(f"/api/v2/projects/{reread}/photos/reindex").raise_for_status()
+    assert store.read_state(project)["normalLabelRequired"]
+    api.close()
+    return dict(pending=ids["legacy"], recorded=ids["zero"], reread=reread)
+
+
+def seed_unread_results(project_dir, method="binary"):
+    """One stored row is damaged: how many defects the model passed is unknown."""
+    pid = seed(project_dir, method)["zero" if method in ("anomaly", "segmentation") else "missed"]
+    folder, = Path(project_dir).glob(f"*-{pid}")
+    project = _load_project_unfenced(folder)
+    with store.edit_job(project, MODEL) as entry:
+        if method == "anomaly":  # The page still shows the defect of the test that it can read as detected.
+            result = entry["frozenResults"]
+            photos = result["photos"]
+            photos += [dict(photos[0], photoId="test-0", name="test-0.png", split="test"), None]
+            result["independent"] = dict(result["independent"], defects=1)
+            (Path(project["models_dir"]) / MODEL / "anomaly-results.json").write_text(json.dumps(photos), encoding="utf-8")
+        elif method == "segmentation":
+            entry["frozenResults"]["photos"].append(None)
+        else:
+            entry["frozenResults"]["mistakes"] = [None]
+    return pid
+
+
+def seed_unread_detector(project_dir, damage):
+    """A detector that found every defect, or all but two (``missed``). One part of its stored results is damaged after the
+    first look at them."""
+    from backend.tests.stored_result_models import finish, pictures
+    from backend.tests.test_api_v2 import create
+
+    app = create_app(project_dir=project_dir)
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    pid = create(api, f"읽을 수 없는 평가 {damage} {uuid4().hex[:8]}", "detection")
+    folder, = Path(project_dir).glob(f"*-{pid}")
+    project = _load_project_unfenced(folder)
+    finish(project, "detection", MODEL, pictures(project, "detection"), 2 if damage == "missed" else 0,
+           Path(project_dir).parent / "fixture-weights", None)
+    allow_saved_model()
+    api.get(f"/api/v2/projects/{pid}/models/{MODEL}/results").raise_for_status()
+    api.close()
+    with store.edit_job(project, MODEL) as entry:
+        if damage in ("list", "missed"):  # The file of the detector is whole, its frozen copy is not.
+            entry["frozenResults"]["mistakes"] = [None]
+        elif damage == "classes":
+            entry["frozenResults"]["perClass"] = 5
+        elif damage == "later":
+            entry["evaluations"] = [5]
+    if damage == "file":
+        path = Path(project["models_dir"]) / MODEL / "detection_evaluation.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), perClass=5)), encoding="utf-8")
+    return pid
 
 
 if __name__ == "__main__":
@@ -168,7 +245,9 @@ if __name__ == "__main__":
         print(json.dumps(upgrade_normal_roles(sys.argv[1])))
     elif sys.argv[2] == "prior-approval":
         print(seed_prior_approval(sys.argv[1]))
-    elif sys.argv[2] == "legacy-reason":
-        legacy_reason(sys.argv[1], sys.argv[3])
+    elif sys.argv[2] == "unread-detector":
+        print(seed_unread_detector(*sys.argv[1:2], *sys.argv[3:]))
+    elif sys.argv[2] == "unread-results":
+        print(seed_unread_results(sys.argv[1], *sys.argv[3:]))
     else:
-        print(json.dumps(seed(sys.argv[1], sys.argv[2])))
+        print(json.dumps(seed(sys.argv[1], sys.argv[2], "--second" in sys.argv)))

@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import image_cache, inspection
+from . import image_cache, inspection, routes, shown
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 from .original_input import INPUT_GUIDANCE, stored_issue
@@ -188,7 +188,8 @@ def inspection_photo_base(project_id: str, jid: str, pid: int, request: Request,
         return _jpeg(image)
 
     key = f"inspection-view/{project_id}/{jid}/{pid}-base-{int(overlay)}"
-    return Response(image_cache.cached(key, render), media_type="image/jpeg", headers=_headers())
+    return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
+                                image_cache.cached(key, render))
 
 
 @router.get(

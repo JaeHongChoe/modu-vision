@@ -75,7 +75,9 @@ def test_unknown_accounts_do_not_grow_failure_ledger(team):
         with pytest.raises(ValueError):
             app.state.accounts.login(name, "not a password")
     with app.state.accounts._db() as db:
-        assert db.execute("select count(*) from failures").fetchone()[0] == 0
+        # Names that are not accounts share one row, so varying the name cannot grow the table.
+        rows = db.execute("select username from login_failures").fetchall()
+    assert [row["username"] for row in rows] == [""]
 
 
 def test_account_and_assistant_lists_obey_page_limits(team):

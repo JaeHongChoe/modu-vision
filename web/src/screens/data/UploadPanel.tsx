@@ -4,6 +4,7 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { RichText } from '../../components/RichText';
 import { formatBytes } from '../../domain/format';
 import { upload as M } from '../../messages';
+import { recorded as recordedMiss } from '../../messages.labelRequests';
 import { photoWork as W } from '../../messages.photowork';
 import type { Uploader } from './useUpload';
 import { FileRows } from './FileRows';
@@ -12,9 +13,12 @@ import { FileRows } from './FileRows';
 export function UploadPanel({
   uploader,
   allowance = true,
+  inDrop = false,
   labelFilesHint,
 }: {
   uploader: Uploader;
+  /** 사진이 없을 때에는 진행 상태를 큰 사진 추가 칸에 표시한다. */
+  inDrop?: boolean;
   /** 건너뛴 파일에 박스 파일(JSON·XML·TXT)이 있을 때 건너뜀 목록 위에 보일 안내 (불량 위치 검출) */
   labelFilesHint?: string;
   /** false: 남은 허용량 줄은 화면의 사진 추가 칸이 직접 보인다 (머리에 줄을 하나 더 쌓지 않는다) */
@@ -25,7 +29,7 @@ export function UploadPanel({
   if (state.phase === 'running') {
     const { done, total, bytesDone, bytesTotal, current, failed, phase } = state.progress;
     const fraction = bytesTotal ? (bytesDone ?? 0) / bytesTotal : total ? done / total : 0;
-    return (
+    const progress = (
       <div className="upload" role="region" aria-label={M.regionLabel}>
         <div className="upload-head">
           <b>{state.cancelling ? M.cancelling : M.running}</b>
@@ -56,6 +60,7 @@ export function UploadPanel({
         <p className="small muted">{M.keepOpen}</p>
       </div>
     );
+    return inDrop ? <div className="drop">{progress}</div> : progress;
   }
   // 올리기 전에는 이 계정의 남은 허용량을 한 줄로 보인다 (제한이 없으면 아무것도 없다).
   if (state.phase !== 'finished') return quota;
@@ -64,7 +69,9 @@ export function UploadPanel({
   const skipped = result.skippedLines ?? [];
   // 폴더 이름을 이름표로 쓰지 않은 경우만 알린다 (이름표와 같은 이름이면 늘 하던 대로다)
   const lone = result.loneFolder?.asLabel === false ? result.loneFolder : undefined;
-  if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone) return quota;
+  const recorded = result.recordedDefects ?? 0;
+  if (!result.cancelled && failed.length === 0 && skipped.length === 0 && !lone && !recorded)
+    return quota;
   const close = (
     <Button size="sm" onClick={uploader.dismiss}>
       {M.dismiss}
@@ -80,6 +87,7 @@ export function UploadPanel({
           <b>{M.cancelledTitle}</b> {M.cancelledBody(result.added)}
         </p>
       )}
+      {recorded > 0 && <p className="upload-lone">{recordedMiss.imported(recorded)}</p>}
       {lone && result.added > 0 && (
         <p className="upload-lone">{W.import.loneFolder(lone.name, result.added)}</p>
       )}

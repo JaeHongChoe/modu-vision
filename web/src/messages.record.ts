@@ -46,9 +46,12 @@ function photoChanges(change: Changes) {
 }
 
 export const record = {
+  learningCheckFailed:
+    '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
   /* 결과·모델 목록의 기록 한 줄 */
   frozen: '숫자는 학습할 때 고정한 사진과 이름표로 낸 값입니다.',
-  legacy: '학습 자료 기록이 없는 이전 모델입니다. 숫자는 학습 당시 값이며 다시 평가할 수 없습니다.',
+  legacy:
+    '학습 자료 기록이 없는 이전 모델입니다. 평가한 사진이 학습 때의 사진인지 비교할 수 없었습니다. 숫자는 학습 당시 값이며 다시 평가할 수 없습니다.',
   legacyTag: '자료 기록 없음',
   legacyTagNote:
     '이 모델은 학습할 때의 사진·이름표 기록이 없어 비교하거나 다시 평가할 수 없습니다.',
@@ -110,9 +113,18 @@ export const record = {
   unknown: '평가 결과를 확인할 수 없습니다.',
   noneLeft: '평가할 사진이 남지 않았습니다',
   resultCorrect: (correct: number, total: number) => `정답 ${num(correct)} / ${num(total)}장`,
-  resultInspection: (missed?: number | null, rejects?: number | null, review?: number | null) =>
+  resultInspection: (
+    missed?: number | null,
+    rejects?: number | null,
+    review?: number | null,
+    reason?: 'normal_label_changed' | 'no_defects',
+  ) =>
     `놓친 불량 ${counted(missed)} · 과검출 ${counted(rejects)} · 재검 ${counted(review)}` +
-    (missed == null ? ' · 시험 사진의 불량 이름표를 확인하십시오.' : ''),
+    (reason === 'normal_label_changed'
+      ? ' · 평가 당시의 양품 이름표가 모델의 학습 기록과 일치하지 않습니다. 현재 양품 이름표로 다시 학습하십시오.'
+      : reason === 'no_defects'
+        ? ' · 시험 사진의 불량 이름표를 확인하십시오.'
+        : ''),
 
   /** 판정 기준을 학습 뒤에 바꿨을 때: 결과 표는 학습 때 기준, 새 판정·검사는 지금 기준 */
   thresholdFrozen: (training: string, current: string) =>
