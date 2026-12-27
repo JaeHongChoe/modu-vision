@@ -2,7 +2,7 @@ import { Fragment, useId, useRef, useState } from 'react';
 import { registrationHelps } from '../domain/denseReading';
 import { candidateTitle } from '../domain/training';
 import { trainingRunNumber } from '../domain/modelNames';
-import { usePretrainedNeedsText } from './PretrainedPath';
+import { usePretrainedNeedsText, usePretrainedOnServer } from './PretrainedPath';
 import { inspectionNeedsPretrained } from '../messages.weak';
 import { Link, useNavigate } from 'react-router-dom';
 import { common, train, training, result } from '../messages';
@@ -20,12 +20,13 @@ import {
   type TrainingRun,
 } from '../api';
 import { formatClock, formatDateTime } from '../domain/format';
-import { failureReason, serverSentence } from '../domain/trainingFailure';
+import { failureReason, learnedNothingNext, serverSentence } from '../domain/trainingFailure';
 import { LOCATION_PHOTOS_PER_KIND, trainingState as S } from '../messages.trainingState';
 import { result2 } from '../messages.result2';
 import { usePersonName } from '../screens/TeamSession';
 import { Card } from './Card';
 import { pretrainedPath as P } from '../messages.adminSetup';
+import { pretrainedOnServer as onServer } from '../messages.smallrows';
 import { Fold } from './Fold';
 import { SavedEvaluation } from '../screens/result/DeletedModel';
 import { TrainingPages } from './TrainingPages';
@@ -105,15 +106,18 @@ export function FailureReason({
   const admin = useCanAdminister();
   const cause = S.causes[failure?.code ?? 'unknown'];
   const own = failure?.code === 'unknown' ? serverSentence(failure.detail) : null;
-  const next = own
-    ? S.serverReasonNext(own, admin)
-    : synthesis && (!failure || failure.code === 'unknown')
-      ? S.history.checkSynthesis
-      : dataBlocked && (!failure || failure.code === 'unknown')
-        ? S.checkDataFirst
-        : admin
-          ? cause.admin
-          : cause.member;
+  const learned = learnedNothingNext(failure, admin);
+  const next = learned
+    ? learned
+    : own
+      ? S.serverReasonNext(own, admin)
+      : synthesis && (!failure || failure.code === 'unknown')
+        ? S.history.checkSynthesis
+        : dataBlocked && (!failure || failure.code === 'unknown')
+          ? S.checkDataFirst
+          : admin
+            ? cause.admin
+            : cause.member;
   return (
     <div className="stack-sm training-cause">
       <p>
@@ -124,7 +128,8 @@ export function FailureReason({
           <b>{S.nextLabel}</b> {next}
         </p>
       )}
-      <FailureDetail detail={failure?.detail} />
+      {/* 배운 것이 없는 학습은 위의 두 줄이 서버가 보낸 전부다 */}
+      {!learned && <FailureDetail detail={failure?.detail} />}
     </div>
   );
 }
@@ -175,12 +180,13 @@ export function DeviceProblemNote({
   link?: boolean;
 }) {
   const admin = useCanAdminister();
+  const engine = device.state === 'engine_missing';
   return (
     <div className="warn device-note" role="alert">
-      <b>{S.device.title}</b>
+      <b>{engine ? S.device.engineTitle : S.device.title}</b>
       <p>{device.message}</p>
-      <p>{admin ? device.action : S.device.member}</p>
-      {admin && (
+      <p>{admin ? device.action : engine ? S.device.engineMember : S.device.member}</p>
+      {admin && !engine && (
         <>
           <p className="small muted">
             {S.device.configured(device.preference, device.visibleDevices)}
@@ -201,8 +207,11 @@ export function DeviceProblemNote({
 /** 사전 학습 파일 없이 처음부터 학습하는 검출·영역 분할: 그 사실과 관리자의 다음 할 일 */
 export function PretrainedMissingNote({
   reason,
+  detection = false,
 }: {
   reason: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled';
+  /** 불량 위치 검출: 파일 없이 학습한 모델을 재 본 결과도 말한다 */
+  detection?: boolean;
 }) {
   const admin = useCanAdminister();
   const advice = usePretrainedNeedsText(inspectionNeedsPretrained, reason);
@@ -212,6 +221,7 @@ export function PretrainedMissingNote({
       <p>
         {S.pretrained[reason]} {advice}
       </p>
+      {detection && <p>{S.pretrained.detection}</p>}
       {admin && registrationHelps(reason) && (
         <div className="acts">
           <Link className="btn sm" to="/admin/pretrained">
@@ -230,13 +240,23 @@ export function LocationNotice({ counts }: { counts?: { label: string; count: nu
   const short = counts?.filter((item) => item.count < LOCATION_PHOTOS_PER_KIND) ?? [];
   const shortKinds = short.length;
   const shortLine = short.map(({ label, count }) => S.location.count(label, count)).join(' · ');
+  const file = usePretrainedOnServer('detection');
+  const lacksFile = file !== null && file !== 'approved';
   return (
     <div className="warn info location-notice" role="note">
       <b>{S.location.title}</b>
       <dl className="notice-figures">
-        <div>
+        <div className={lacksFile ? 'is-short' : undefined}>
           <dt>{L.figurePretrained}</dt>
-          <dd>{L.figurePretrainedValue}</dd>
+          <dd>
+            {L.figurePretrainedValue}
+            {/* 모자란 상태의 span에는 `.notice-figures .is-short`가 색을 준다 */}
+            {file === 'approved' ? (
+              <div className="small">{onServer.state.approved}</div>
+            ) : (
+              file && <span className="small">{onServer.state[file]}</span>
+            )}
+          </dd>
         </div>
         <div className={shortKinds ? 'is-short' : undefined}>
           <dt>{L.figurePhotos}</dt>
@@ -261,6 +281,8 @@ export function LocationNotice({ counts }: { counts?: { label: string; count: nu
             {S.location.photos}
             {shortKinds ? ` ${S.location.perKind(shortKinds)}` : ''}
           </li>
+          <li>{S.location.boards}</li>
+          <li>{S.location.oneLabel}</li>
           {shortKinds > 3 && <li>{shortLine}</li>}
           {shortKinds > 0 && <li>{S.location.countHint}</li>}
           <li>{S.location.guard}</li>
@@ -321,18 +343,31 @@ function FailedCandidates({ projectId, run }: { projectId: string; run: Training
 }
 
 /** 프로젝트의 학습 기록: 시작 시각, 종류, 결과, 걸린 시간, 시작한 사람 */
-export function TrainingHistory({ projectId }: { projectId: string }) {
-  const history = useTrainingHistory(projectId);
+export function TrainingHistory({
+  projectId,
+  hidden = false,
+}: {
+  projectId: string;
+  hidden?: boolean;
+}) {
+  const history = useTrainingHistory(projectId, !hidden);
   const [expanded, setExpanded] = useState<string | null>(null);
   const panelId = useId();
   const [summary, setSummary] = useState<string | null>(null);
   const summaryId = useId();
+  const [advice, setAdvice] = useState<string | null>(null);
+  const adviceId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const person = usePersonName();
   if (!history.data && !history.isLoading && !history.isError && !history.newer) return null;
   const runs = history.data ?? [];
   return (
-    <Card pad className="stack-sm training-history" aria-labelledby="training-history">
+    <Card
+      pad
+      className="stack-sm training-history"
+      aria-labelledby="training-history"
+      style={hidden ? { display: 'none' } : undefined}
+    >
       <h2 id="training-history" className="h4" ref={heading} tabIndex={-1}>
         {S.history.title}
       </h2>
@@ -384,6 +419,20 @@ export function TrainingHistory({ projectId }: { projectId: string }) {
                       {run.state === 'failed' && run.failure && (
                         <span className="muted"> {failureReason(run.failure)}</span>
                       )}
+                      {/* 좁은 칸에는 원인만 둔다 (S359). 후보가 있는 학습은 아래의 후보 목록이 할 일을 보인다. */}
+                      {run.state === 'failed' && run.failure && !run.failedCandidates && (
+                        <div>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={advice === run.id}
+                            aria-controls={advice === run.id ? adviceId : undefined}
+                            onClick={() => setAdvice(advice === run.id ? null : run.id)}
+                          >
+                            {advice === run.id ? S.history.hideNext : S.history.showNext}
+                          </Button>
+                        </div>
+                      )}
                       {run.state === 'done' && run.failedCandidates ? (
                         <span className="muted">
                           {' '}
@@ -417,6 +466,19 @@ export function TrainingHistory({ projectId }: { projectId: string }) {
                       <td colSpan={5} className="history-candidates">
                         <div role="region" id={summaryId} aria-label={result.deletedModel.history}>
                           <SavedEvaluation projectId={projectId} modelId={run.deletedModelId} />
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  {advice === run.id && run.failure && (
+                    <tr>
+                      <td colSpan={5} className="history-candidates">
+                        <div
+                          id={adviceId}
+                          role="region"
+                          aria-label={S.history.nextOf(trainingRunNumber(run.id))}
+                        >
+                          <FailureReason failure={run.failure} />
                         </div>
                       </td>
                     </tr>

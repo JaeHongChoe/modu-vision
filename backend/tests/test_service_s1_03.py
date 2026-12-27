@@ -380,9 +380,19 @@ def test_a_stop_that_wins_the_claim_race_ends_the_claim_and_frees_the_device(har
         return lease
 
     monkeypatch.setattr(JobScheduler, 'claim_job', claim_then_stop)
+    manager = harness['manager']
+    watcher = manager._local_watcher
+    assert watcher is not None, 'the second job waits for the device'
+    running, = [record.thread for record in manager.list_jobs() if record.job_id == first]
     harness['release'].set()
     store = routes_training.job_ledger()
-    assert published.wait(10), 'abort publication and fenced lease release must finish'
+    # The second job is claimed by the first job's thread as it ends (it dispatches the queue) or by the queue
+    # watcher, which returns once nothing waits. Wait for both to end, not for a time: on a loaded machine the
+    # first job's ending alone can outlast any fixed wait. The bound only keeps a hang from stalling the run.
+    for thread in (running, watcher):
+        thread.join(120)
+        assert not thread.is_alive(), f'{thread.name} did not end'
+    assert published.is_set(), 'abort publication and fenced lease release must finish'
     assert store.get(second).state == 'aborted'
     assert harness['calls'] == [first], 'the stopped job never launched'
     assert second not in [row['job_id'] for row in harness['manager']._leases.list()], 'its reservation is freed'

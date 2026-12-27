@@ -22,6 +22,8 @@ import { modelTitle } from '../../domain/modelNames';
 import { trends } from '../../messages.trends';
 import { lengthWarning } from '../../messages.input';
 import { line as L } from '../../messages.line';
+import { lineExample } from '../../messages.sfAdmin';
+import { Fold } from '../../components/Fold';
 import { ProjectPicker } from './ProjectPicker';
 import { LoadingBlock } from '../../components/StateMessage';
 import { useSettingsAnchor } from './useSettingsAnchor';
@@ -294,7 +296,8 @@ export function ProjectLineKeys({
             </label>
             <textarea
               id={groupId + '-new-key'}
-              rows={2}
+              rows={1}
+              wrap={issueNotice ? 'soft' : 'off'}
               className="input admin-evidence line-key-input"
               ref={nameInput}
               value={name}
@@ -665,7 +668,8 @@ export function ProjectLineKeys({
               <textarea
                 id={groupId + '-edit-key'}
                 ref={editInput}
-                rows={2}
+                rows={1}
+                wrap={editNotice ? 'soft' : 'off'}
                 aria-invalid={editNotice ? true : undefined}
                 aria-describedby={
                   editNotice ? groupId + '-edit ' + groupId + '-target' : groupId + '-target'
@@ -807,49 +811,54 @@ function Examples({ projectId }: { projectId: string }) {
           </Link>
         </div>
       )}
-      {!server && <p className="warn small">{L.keys.exampleAddress}</p>}
-      <div className="small">
-        <p>{L.keys.examplesLead}</p>
-        <ul>
-          <li>{L.keys.requestId}</li>
-          <li>{L.keys.partId}</li>
-        </ul>
-      </div>
-      <p className="small">
-        {L.keys.failClosed}{' '}
-        <a
-          className="link"
-          href={helpPath('administrator', '라인-판정-재전송')}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {L.keys.retryGuide}
-        </a>
-      </p>
-      <div className="row">
-        <Button
-          size="sm"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? L.keys.fold : L.keys.expand}
-        </Button>
-        <Button size="sm" aria-controls={id} onClick={selectCode}>
-          {L.keys.select}
-        </Button>
-      </div>
-      <pre
-        id={id}
-        ref={example}
-        className="code-block line-example"
-        data-expanded={expanded}
-        tabIndex={0}
-        aria-label={L.keys.examplesTitle}
-      >
-        {L.examples.python(server, projectId, current?.id || 'operating')}
-      </pre>
-      <p className="small muted">{L.keys.limits}</p>
+      <Fold summary={lineExample.fold}>
+        <div className="stack">
+          {!server && <p className="warn small">{L.keys.exampleAddress}</p>}
+          <div className="small">
+            <p>{L.keys.examplesLead}</p>
+            <ul>
+              <li>{L.keys.requestId}</li>
+              <li>{L.keys.partId}</li>
+            </ul>
+          </div>
+          <p className="small">
+            {L.keys.failClosed}{' '}
+            <a
+              className="link"
+              href={helpPath('administrator', '라인-판정-재전송')}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {L.keys.retryGuide}
+            </a>
+          </p>
+          <div className="row">
+            <Button
+              size="sm"
+              aria-expanded={expanded}
+              aria-controls={id}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? L.keys.fold : L.keys.expand}
+            </Button>
+            <Button size="sm" aria-controls={id} onClick={selectCode}>
+              {L.keys.select}
+            </Button>
+          </div>
+          <pre
+            id={id}
+            ref={example}
+            className="code-block line-example"
+            data-expanded={expanded}
+            tabIndex={0}
+            aria-label={L.keys.examplesTitle}
+          >
+            {L.examples.python(server, projectId, current?.id || 'operating')}
+          </pre>
+          <p className="small">{L.keys.connectionAdvice}</p>
+          <p className="small muted">{L.keys.limits}</p>
+        </div>
+      </Fold>
     </Card>
   );
 }

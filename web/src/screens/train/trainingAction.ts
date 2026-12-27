@@ -1,0 +1,40 @@
+import { useQuery } from '@tanstack/react-query';
+import { useApi, useModels, useDesignations, type Project, type InputChange } from '../../api';
+
+export function trainingAction(
+  changes: Pick<InputChange, 'count' | 'added'> | undefined,
+  newer: boolean,
+  designated: boolean,
+) {
+  if (changes?.count) return { primary: 'retrain', added: changes.added } as const;
+  return { primary: newer && !designated ? 'new' : 'result', added: 0 } as const;
+}
+
+export function useTrainingAction(project?: Project) {
+  const api = useApi();
+  const id = project?.id ?? '';
+  const latest = project?.latestModelId;
+  const active = project?.activeModelId;
+  const different = !!latest && !!active && latest !== active;
+  const models = useModels(id, different);
+  const history = useDesignations(id, different);
+  // 프로젝트의 기본 비교 대상은 운영 모델이다. 학습 화면에서만 최근 학습 자료와 대조한다.
+  const inputs = useQuery({
+    queryKey: ['inputChanges', id, 'latest', latest, project?.settingsRevision],
+    queryFn: () => api.getInputChanges!(id, true),
+    enabled: different && !!api.getInputChanges,
+    staleTime: 0,
+  });
+  const change = (different ? inputs.data : project?.inputChanges)?.find(
+    (c) => !c.running && c.modelId === latest,
+  );
+  const time = (modelId?: string | null) =>
+    models.data?.items.find((m) => m.id === modelId)?.createdAt;
+  const a = time(active);
+  const b = time(latest);
+  const newer = different && (a == null || b == null || b > a);
+  const designated = !!history.data?.items.some(
+    (h) => h.modelId === latest || h.previousModelId === latest,
+  );
+  return { ...trainingAction(change, newer, designated), newResult: newer && !designated };
+}
