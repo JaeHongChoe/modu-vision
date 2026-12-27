@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from './late';
 import { join } from 'node:path';
 import type { EvaluationCharts } from '../src/api/generated';
 import { thresholdPercent } from '../src/domain/thresholdText';

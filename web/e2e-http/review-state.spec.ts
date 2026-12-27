@@ -1,7 +1,7 @@
 import { fieldCapture } from './field-capture';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { partImage } from './images';
 import {
   api,

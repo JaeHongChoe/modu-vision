@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -79,7 +79,9 @@ test('다른 담당자가 프로젝트를 열어도 해제한 양품 이름표�
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeFolder(work, 4));
-    await expect(normal(page)).toHaveValue('정상', { timeout: 60_000 });
+    await expect(normal(page)).toBeEnabled({ timeout: 60_000 });
+    await normal(page).selectOption('정상');
+    await expect.poll(saved).toBe('정상');
     await normal(page).selectOption('');
     await expect.poll(saved).toBeNull();
 
@@ -148,7 +150,10 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeFolder(work, 6));
-    await expect(normal(page)).toHaveValue('정상', { timeout: 60_000 });
+    await expect(normal(page)).toBeEnabled({ timeout: 60_000 });
+    await normal(page).selectOption('정상');
+    await expect(normal(page)).toHaveValue('정상');
+    await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toHaveCount(0);
     await page.getByRole('button', { name: 'p0-1.png', exact: true }).click();
     await selbar(page).getByRole('button', { name: '→ 불량' }).click();
     await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 1장')).toBeVisible();
@@ -197,7 +202,7 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     await expect(rejection).toContainText('반려 전 이름표: 불량');
     await expect(rejection).toContainText('왼쪽의 자국은 원래 있는 구멍입니다.');
     await expect(rejection).toBeInViewport();
-    await expect(photo.getByText('전문가 확인 요청', { exact: true })).toBeVisible();
+    await expect(photo.locator('summary', { hasText: '전문가 확인 요청' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('.claim-bar .lq-rejection')).toContainText(
       '반려 사유: 불량이 아닌 곳 표시',
@@ -231,10 +236,10 @@ test('같은 사진에서 첫 전문가 확인을 마쳐도 뒤에 들어온 다
     const filename = (await thumb.getAttribute('aria-label'))!;
     await thumb.dblclick();
     const lightbox = page.locator('.lightbox');
-    await lightbox.getByText('전문가 확인 요청', { exact: true }).click();
+    await lightbox.locator('summary', { hasText: '전문가 확인 요청' }).click();
     const reason = lightbox.getByLabel('확인이 필요한 이유');
     await reason.fill('구멍 가장자리에 긁힘이 있습니까?');
-    await lightbox.getByRole('button', { name: '확인 요청' }).click();
+    await lightbox.getByRole('button', { name: '전문가 확인 요청' }).click();
     await expect(lightbox).toContainText('담당자에게 확인을 요청했습니다.');
     await page.keyboard.press('Escape');
     await page.goto('/');
@@ -251,8 +256,8 @@ test('같은 사진에서 첫 전문가 확인을 마쳐도 뒤에 들어온 다
       reason: '지름을 확인하십시오.',
     });
     expect(another.status).toBe(200);
-    await task.getByLabel('의견', { exact: true }).fill('긁힘 없음');
-    await task.getByRole('button', { name: '확인 완료' }).click();
+    await task.getByLabel('답 (필수)').fill('긁힘 없음');
+    await task.getByRole('button', { name: '답 보내기' }).click();
     await expect(start).toBeVisible();
     const remaining = await queue();
     expect(remaining).toHaveLength(1);
@@ -260,8 +265,13 @@ test('같은 사진에서 첫 전문가 확인을 마쳐도 뒤에 들어온 다
     expect(remaining[0].id).not.toBe(first.id);
     await start.click();
     await expect(task).toContainText('지름을 확인하십시오.');
-    await expect(task.getByLabel('의견', { exact: true })).toHaveValue('');
-    await task.getByRole('button', { name: '확인 완료' }).click();
+    await expect(task.getByLabel('답 (필수)')).toHaveValue('');
+    // 앞 질문의 답은 다음 질문의 답이 아니다. 답을 적지 않으면 보내지 않는다.
+    await task.getByRole('button', { name: '답 보내기' }).click();
+    await expect(task.getByRole('alert')).toHaveText('답을 두 글자 이상 적으십시오.');
+    expect(await queue()).toHaveLength(1);
+    await task.getByLabel('답 (필수)').fill('3 mm');
+    await task.getByRole('button', { name: '답 보내기' }).click();
     await expect(page.getByRole('heading', { name: '오늘', exact: true })).toBeVisible();
     expect(await queue()).toEqual([]);
   } finally {
@@ -802,7 +812,9 @@ test('보기 전용은 분할과 실험용 모델의 평가를 다시 읽고 원
     };
     await retry('**/models/' + first + '/results*');
     await expect(scores).toContainText(/검증|불량 영역/);
-    const second = await train({ advanced: { model: 'patch_resnet18', epochs: 1 } });
+    const second = await train({
+      advanced: { model: 'patch_resnet18', epochs: 8, patchSize: 128, stride: 64, seed: 2 },
+    });
     expect(second).not.toBe(first);
     await retry('**/projects/' + id + '/models*');
     const saved = (await send(reader, path + '/models/' + second + '/results')).value;

@@ -9,7 +9,9 @@ import type { TaskKind } from '../api/types';
 import { anomaly as A } from '../messages';
 import { anomalyBand } from './anomaly';
 import { reviewFlow as RF } from '../messages.review';
+import { reviewLeft as RL } from '../messages.reviewleft';
 import { carryNotice, watchHistory } from '../messages.inspect';
+import { sameLabel } from './searchText';
 import { scorePercentText } from './thresholdText';
 import {
   isAuditSample,
@@ -51,7 +53,7 @@ export function modelOpinion(
     };
   const conf = typeof row.confidence === 'number' ? row.confidence : null;
   if ((task === 'goodbad' || task === 'kinds') && row.prediction && normalLabel) {
-    const good = row.prediction === normalLabel;
+    const good = sameLabel(row.prediction, normalLabel);
     return {
       lean: good ? 'good' : 'defect',
       line: RF.opinion.classified(good, conf === null ? null : scorePercentText(conf)),
@@ -138,6 +140,8 @@ export function passConfirmation(
   normal: string | null,
   { key, label }: PassButton = RF.passButton,
 ) {
+  const ownDefects = row.regionDecisions?.filter((r) => r.ownDefect && r.defectStands).length ?? 0;
+  if (ownDefects) return RF.passArmedRecheck(RL.ownDefect(ownDefects), key, label);
   if (row.returnedForDisagreement || row.needsReview || row.reason === 'legacy_model_inputs')
     return RF.passArmedRecheck(recheckReason(row) ?? carryNotice.unknownReason, key, label);
   if (row.handoutStop) return RF.passArmedRecheck(row.handoutStop.message, key, label);

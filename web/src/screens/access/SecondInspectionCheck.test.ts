@@ -4,10 +4,12 @@ import { limitedHome } from '../../messages.team';
 import { queue } from '../../messages.access';
 import { firstDecision, openingRun, target } from './TodayQueue';
 import {
+  answerAct,
   isInspectionCheck,
   nextCheck,
   checkCount,
   recordsPass,
+  recordsReject,
   reopenItems,
 } from './SecondInspectionCheck';
 import { secondCheck } from '../../messages.inspect';
@@ -53,6 +55,19 @@ describe('두 사람 확인의 답', () => {
     expect(recordsPass({ decision: 'OK', sorting: true }, 'agree')).toBe(false);
     for (const choice of ['NG', 'disagree'] as const)
       expect(recordsPass({ decision: 'OK' }, choice)).toBe(false);
+  });
+  it('동의는 기록하는 판정의 일이고, 다른 의견은 늘 한 가지 일이다', () => {
+    const pass = { decision: 'OK' };
+    const reject = { decision: 'NG' };
+    expect(answerAct(pass, 'agree')).toBe(answerAct({ decision: undefined }, 'OK'));
+    expect(answerAct(reject, 'agree')).toBe(answerAct({ decision: undefined }, 'NG'));
+    expect(answerAct(pass, 'agree')).not.toBe(answerAct(reject, 'agree'));
+    expect(answerAct(pass, 'disagree')).toBe('dispute');
+    expect(answerAct(reject, 'disagree')).toBe('dispute');
+    // 종류를 고르는 검사: 종류의 이름이 OK여도 합격과 섞이지 않는다
+    const kind = (decision: string) => answerAct({ decision, sorting: true }, 'agree');
+    expect(kind('긁힘')).not.toBe(kind('찍힘'));
+    expect(kind('OK')).not.toBe('OK');
   });
   it('방금 기록한 답은 사진 번호와 본인의 답만 말한다', () => {
     const lines = (['OK', 'NG', 'agree', 'disagree'] as const).map((choice) =>
@@ -154,4 +169,19 @@ describe('다음 두 사람 확인', () => {
   it('남은 것이 없으면 없다', () => {
     expect(nextCheck([item('a')], 'a')).toBeUndefined();
   });
+});
+
+it('불합격만 기록하는 답: 직접 고른 불합격, 첫 불합격에 대한 동의, 첫 합격에 대한 다른 의견', () => {
+  const ng = item('a', { decision: 'NG' });
+  const ok = item('b', { decision: 'OK' });
+  expect(recordsReject(ng, 'NG')).toBe(true);
+  expect(recordsReject(ok, 'NG')).toBe(true);
+  expect(recordsReject(ng, 'agree')).toBe(true);
+  expect(recordsReject(ok, 'disagree')).toBe(true);
+  // 합격을 기록하거나 첫 불합격을 거두는 답은 사진 칸 전체가 보여야 받는다
+  expect(recordsReject(ok, 'OK')).toBe(false);
+  expect(recordsReject(ok, 'agree')).toBe(false);
+  expect(recordsReject(ng, 'disagree')).toBe(false);
+  // 종류를 고르는 검사에서는 동의와 다른 의견을 불합격으로 보지 않는다
+  expect(recordsReject(item('c', { decision: 'NG', sorting: true }), 'agree')).toBe(false);
 });

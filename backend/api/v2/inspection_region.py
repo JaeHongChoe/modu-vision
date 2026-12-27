@@ -343,7 +343,7 @@ def evaluation_answers(task, state, source=None):
     # A recorded miss counts as a defect even if its label has the good role today.
     defective |= {pid for pid, photo in photos.items() if photo.get("recordedMiss")}
     return EvaluationAnswers(task, source, frozenset(photos), frozenset(defective),
-                             frozenset(name.casefold() for name in good))
+                             frozenset(store.label_key(name) for name in good))
 
 
 @lru_cache(maxsize=256)
@@ -380,7 +380,7 @@ def evaluated(project, model_id, entry=None):
     found = {}
     digests = [entry.get("manifestDigest")] + [
         e.get("manifestDigest") for e in (entry.get("evaluations") or []) if isinstance(e, dict)
-    ]
+    ] if isinstance(entry.get("evaluations") or [], list) else [entry.get("manifestDigest")]
     if not entry.get("manifestDigest"):
         found[geometry.WHOLE_PHOTO] = 0
     for digest in digests:
@@ -435,7 +435,7 @@ def _scored(project, item, metrics, answers=None):
                 label = row.get("prediction")
                 if not isinstance(label, str) or not label or not 0 <= score <= 1:
                     return False
-                predicted_good |= label.casefold() in answers.good
+                predicted_good |= store.label_key(label) in answers.good
             missed = row["photoId"] in answers.defective and predicted_good
             if row.get("missed") is not missed:
                 return False
@@ -445,13 +445,15 @@ def _scored(project, item, metrics, answers=None):
 
 
 def history_record(project, item):
-    """Do not repeat a legacy zero unsupported by the frozen answers. Leave the audit row intact."""
+    """Hide unsupported zeros and counts measured under another good label. Leave the audit row intact."""
     scores = item.get("metrics") or {}
-    if scores.get("missed") != 0 or project["task"] not in SUPPORTED:
+    if project["task"] not in SUPPORTED or (project["task"] != "classification" and scores.get("missed") != 0):
         return item
     fact = _manifest_region(str(Path(project["project_dir"]).resolve()), item.get("manifestDigest"))
     answers = fact[2] if fact and len(fact) > 2 else None
-    if not fact or (answers and not answers.defective):
+    changed = (answers and answers.task == "classification"
+               and _normal_changed(store.without_photos(*store.metadata(project)), answers))
+    if changed or (scores.get("missed") == 0 and (not fact or (answers and not answers.defective))):
         return dict(item, rankingAllowed=False, metrics=dict(scores, missed=None))
     return item
 
@@ -466,18 +468,23 @@ def _normal_changed(state, answers):
         return True
     # Older reassessments did not store a revision. A rename preserves the old spelling as
     # an alias. Dropping it, assigning the role elsewhere or choosing sorting changes the rule.
-    names = store.normal_names(dict(state, photos={}))
+    names = store.normal_names(state)
     if names is None:
         return bool(answers.good)
     if names:
-        return not answers.good or not answers.good.issubset(name.casefold() for name in names)
+        return not answers.good or not answers.good.issubset(store.label_key(name) for name in names)
     return False  # Legacy projects without explicit roles use the model's original classes.
 
 
-def assessment(project, state, entry):
+def assessment(project, state, entry, model_id=None):
     """Only an intact, complete evaluation of the current region can release a region hold."""
     if not isinstance(entry, dict) or entry.get("deletedAt"):
         return None, INCOMPLETE
+    if model_id is not None:
+        from . import stored_results
+        entry = stored_results.row(project, model_id, entry)
+        if "evaluations" in entry.damaged:
+            return None, INCOMPLETE
     target = digest_of(state.get(KEY))
     directory = str(Path(project["project_dir"]).resolve())
     original = _manifest_region(directory, entry["manifestDigest"]) if entry.get("manifestDigest") else (
@@ -505,7 +512,8 @@ def assessment(project, state, entry):
                        **{key: scores.get(key) if _count(scores.get(key), item["evaluated"]) else None
                           for key in ("missed", "falseRejects", "review")})
         answers = applied[2] if len(applied) > 2 else None
-        if _normal_changed(state, answers):
+        current = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
+        if _normal_changed(current, answers):
             # The previous measurements remain in history. With no normal class, only a
             # historical comparison can be shown and it can never authorize a pass.
             historical = store.explicit_roles(state) and not state.get("normal_label")
@@ -532,7 +540,7 @@ def pass_context(project, model_id, state):
         return {}
     try:
         entry = store.job_entry(project, model_id)
-        summary, reason = assessment(project, state, entry)
+        summary, reason = assessment(project, state, entry, model_id)
     except (ApiV2Error, OSError, ValueError, sqlite3.DatabaseError):
         summary, reason = None, INCOMPLETE
     if not state.get(KEY) and not reason:
@@ -554,7 +562,8 @@ def check_approval(project, model_id, state, expected_revision):
         from .verdict import own_good_class, project_normal_classes
         runtime = classifier(model_id, Path(project["models_dir"]))
         if runtime is not None:
-            normal = project_normal_classes(runtime.metadata["classes"], dict(state, photos=state.get("photos", {})))
+            current = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
+            normal = project_normal_classes(runtime.metadata["classes"], current)
             if not own_good_class(state, normal, runtime.metadata):
                 raise ApiV2Error(409, "normal_label_changed",
                                  "양품 이름표가 학습 당시와 다릅니다. 이름표를 확인하거나 다시 학습하십시오.")
@@ -648,7 +657,7 @@ def package_record(project, model_id):
     region = current(state)
     # A corrected answer can reveal a miss even on the original, unmasked whole photo.
     entry = store.job_entry(project, model_id)
-    summary, reason = assessment(project, state, entry)
+    summary, reason = assessment(project, state, entry, model_id)
     if not reason and geometry.is_whole(region) and same_as_training(project, model_id, state):
         return None
     rule = geometry.canonical(region)
@@ -876,7 +885,7 @@ def _model_status(request, project, state, model_id):
         return dict(modelId=model_id, evaluated=False, evaluatedRevisions=[], canReevaluate=False,
                     passesHeld=True, approvalBlockedBy=_blocked(state, INCOMPLETE))
     found = evaluated(project, model_id, entry)
-    summary, reason = assessment(project, state, entry)
+    summary, reason = assessment(project, state, entry, model_id)
     ok = digest_of(state.get(KEY)) in found and reason not in (INCOMPLETE, NORMAL_CHANGED) and (
         not summary or summary["evaluated"] > 0)
     name = _model_name(request, project, model_id, entry)
@@ -1012,5 +1021,5 @@ def inspection_region_preview(project_id: str, photo_id: str, request: Request, 
     image = geometry.mask_image(image, region)
     image.thumbnail((edge, edge))
     out = io.BytesIO()
-    image.save(out, "JPEG", quality=92)
+    image.save(out, "JPEG", quality=92, subsampling=0)
     return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})

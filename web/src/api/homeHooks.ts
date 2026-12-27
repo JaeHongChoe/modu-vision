@@ -48,12 +48,15 @@ export interface HomeState {
   next: Map<string, { action: NextAction; latestRunId: string | null; trial?: boolean }>;
   held: PassHolds;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
+  losses: HomeProject[];
   /** 판정별 복사 폴더가 확인되지 않아 사본이 기다리는 프로젝트 (담당자와 관리자에게만) */
   copyHolds: {
     projectId: string;
     name: string;
     reason: NonNullable<HomeProject['copyFolderHold']>;
   }[];
+  /** 서버가 이번에 세지 못한 프로젝트. 남은 일과 자동 합격 상태를 모른다 (없음이 아니다) */
+  uncounted: Pick<HomeProject, 'projectId' | 'name'>[];
   passAuthority: Map<string, NonNullable<HomeProject['passAuthority']>>;
   passReasons: Map<string, string>;
   /** 결과를 지금 저장할 수 없어 기다리는 검사가 있는 프로젝트 */
@@ -115,7 +118,7 @@ function useProjectChanges(current: HomeOverview | undefined, updatedAt: number)
     const byId = new Map(projects.map((p) => [p.id, p]));
     const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
     const changed =
-      current.items.length !== projects.length ||
+      current.items.length + (current.uncounted?.length ?? 0) !== projects.length ||
       current.items.some((item) => {
         const row = byId.get(item.projectId);
         if (!row || row.name !== item.name) return true;
@@ -187,6 +190,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const passReasons: HomeState['passReasons'] = new Map();
   const held = new Map<string, boolean | null>();
   const rejectStops: HomeState['rejectStops'] = [];
+  const losses: HomeProject[] = [];
   const copyHolds: HomeState['copyHolds'] = [];
   const notices: HomeState['notices'] = [];
   const waiting: HomeState['waiting'] = new Set();
@@ -217,6 +221,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       else if (typeof item.automaticPassHeld === 'boolean')
         held.set(item.projectId, item.automaticPassHeld);
       if (item.automaticRejectHeld) rejectStops.push(item);
+      if (item.ledgerLoss) losses.push(item);
       if (item.copyFolderHold)
         copyHolds.push({
           projectId: item.projectId,
@@ -250,7 +255,9 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       next,
       held,
       rejectStops,
+      losses,
       copyHolds,
+      uncounted: current?.uncounted ?? [],
       passAuthority,
       passReasons,
       waiting,
@@ -287,7 +294,9 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     next,
     held,
     rejectStops,
+    losses,
     copyHolds,
+    uncounted: [],
     passAuthority,
     passReasons,
     waiting,

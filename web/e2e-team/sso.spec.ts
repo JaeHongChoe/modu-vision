@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from './late';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 

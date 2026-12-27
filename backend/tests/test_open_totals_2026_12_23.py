@@ -252,6 +252,6 @@ def test_a_record_without_a_model_number_does_not_close_the_list(three, name, ro
     table = api.get(base + "/decisions?format=csv")
     assert table.status_code == 200 and len(list(csv.reader(io.StringIO(table.text)))) == 4
     assert len(api.get(base + "/decisions?format=jsonl").raise_for_status().text.splitlines()) == 3
-    # The search leaves out a record it cannot place (``operation_trends``); it does not fail on it.
+    # The search finds it too, as the list and the files do.
     found = api.get(base + "/decision-search?q=.png").raise_for_status().json()["items"]
-    assert len(found) == (3 if missing else 2)
+    assert len(found) == 3

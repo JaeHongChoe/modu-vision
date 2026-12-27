@@ -15,10 +15,10 @@ from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import (
     alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights,
-    line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
+    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import server_certificate, watch
+from . import server_certificate, stored_values, watch
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -376,7 +376,14 @@ class HeldNotices(BaseModel):
     message: str
 
 
+class LedgerLoss(BaseModel):
+    foundAt: str
+    hadAddress: bool
+    missingSince: str | None = None
+
+
 class OperationsStatus(BaseModel):
+    ledgerLoss: LedgerLoss | None = None
     activeModelId: str | None
     watches: list[InputSource]
     lineKeys: list[InputSource]
@@ -419,6 +426,7 @@ class OperationsStatus(BaseModel):
     passesChanged: list[PassesChanged] = Field(default_factory=list)
     # The project cannot be started or read (nothing else is known then but ``passCopyIssues``), or an inspection cannot.
     stopped: unstarted.StoppedProject | None = None
+    omittedInspectionCount: int = 0
     # Inspections that cannot store their results for now and go on by themselves.
     waitingInspections: list[unstarted.WaitingInspections] = Field(default_factory=list)
 
@@ -475,7 +483,7 @@ def _watch_source(project, root, active, default, now):
     # Whether a run watches a folder never changes: a folder inspection is skipped before the job ledger is
     # asked about it.
     with inspection.connection(root) as db:
-        if not json.loads(db.execute("select spec from run").fetchone()[0]).get("watch"):
+        if not stored_values.run_spec(db).get("watch"):
             return None
     try:
         state = inspection.registered_job(project, root.name)["state"]
@@ -484,7 +492,7 @@ def _watch_source(project, root, active, default, now):
     if state not in ("accepted", "running", "interrupted", "failed"):
         return None
     with inspection.connection(root) as db:  # read after the ledger state, as before
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         options = spec.get("watch")
         error = inspection.watch_error(db)
         paused = db.execute("select paused from watch_state").fetchone()[0]
@@ -597,6 +605,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
+    result["ledgerLoss"] = ledger_mark.read(store.v2_dir(project)).get("loss")
     model = result["activeModelId"]
     criterion, result["passCriterionRevision"] = designation.reviewed_criterion(project, state, model)
     minimum = criterion["minimumDefects"]
@@ -629,6 +638,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
     if unstarted.unreadable_inspections(project):
         result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
+    result["omittedInspectionCount"] = unstarted.omitted_count(project)
     result["waitingInspections"] = unstarted.waiting(project)
     if hasattr(request.app.state, "team_accounts"):
         from .lifecycle import backup_timer_enabled
@@ -725,6 +735,27 @@ def acknowledge_pass_copies(project_id: str, request: Request, body: PassCopyAck
     return PassCopyAcknowledged(acknowledged=len(items), at=at)
 
 
+@router.post("/operations-status/ledger-loss/acknowledge", openapi_extra=policy("direct", LedgerLoss))
+def acknowledge_ledger_loss(project_id: str, request: Request, body: LedgerLoss) -> UpgradeNoticesAcknowledged:
+    """Acknowledge only the incident the manager saw. Commit the audit before removing the warning."""
+    from . import access
+
+    project = routes._project(request)
+    directory = store.v2_dir(project)
+    with store.project_lock(project), ledger_mark.lock(directory):
+        mark = ledger_mark.read(directory)
+        loss = mark.get("loss")
+        if not loss or loss != body.model_dump(exclude_none=True):
+            raise ApiV2Error(409, "ledger_loss_changed", "판정 기록 유실 알림이 바뀌었습니다. 운영 현황을 다시 확인하십시오.")
+        with store.transaction(project) as state:
+            if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
+                raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["manage"])
+            access.audit(state, request, "ledger_loss_acknowledged", **loss)
+        del mark["loss"]
+        ledger_mark.save(directory, mark)
+    return UpgradeNoticesAcknowledged(acknowledged=1)
+
+
 UPGRADE_NOTICES = ("exceptionWithdrawal", "missTargetReset", "minimumReset")
 
 
@@ -793,6 +824,7 @@ STORAGE_MESSAGES = {
 
 
 def storage_issues(root, now):
+    from backend import backup_schedule
     from .lifecycle import backup_finished_at, capacity
 
     issues = []
@@ -800,20 +832,25 @@ def storage_issues(root, now):
     if free < minimum:
         issues.append("low_disk_space")
 
-    try:
-        max_age = int(os.environ.get("MODU_BACKUP_MAX_AGE_SECONDS", "0"))
-    except ValueError:
-        max_age = 0
-    marker = root / "backups" / "last-scheduled-failure"
-    try:
-        failed_at = marker.stat().st_mtime if not marker.parent.is_symlink() and not marker.is_symlink() else None
-    except (FileNotFoundError, NotADirectoryError):
-        failed_at = None
-    if max_age > 0 or failed_at is not None:
+    max_age = backup_schedule.alert_age(root) or 0
+    failed_at, _ = backup_schedule.failure(root)
+    schedule = backup_schedule.recent(root) if backup_schedule.team_data(root) else backup_schedule.Schedule("unknown")
+    cut = backup_schedule.cut_short(root, schedule)
+    if max_age > 0 or failed_at is not None or cut:
         finished = backup_finished_at(root)
         success = finished.timestamp() if finished is not None else None
-        if failed_at is not None and (success is None or failed_at > success):
+        if success is not None and success > now + backup_schedule.CLOCK_SLACK:
+            # Stamped before the clock was set back. It would hide every missing backup until that time comes.
+            success = None
+        if cut or failed_at is not None and (success is None or failed_at > success):
             issues.append("backup_failed")
+        if success is None:
+            # A new installation has no backup yet: install-service recorded when its schedule began.
+            try:
+                started = (root / "backups" / "schedule-started").lstat().st_mtime
+                success = started if started <= now else None
+            except OSError:
+                pass
         if max_age > 0 and (success is None or now - success >= max_age):
             issues.append("backup_overdue")
     return issues

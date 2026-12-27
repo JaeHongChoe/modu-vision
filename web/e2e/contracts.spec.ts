@@ -1,3 +1,4 @@
+import { captureLabelPage } from './label-page';
 import { expect, test, type Page } from '@playwright/test';
 import { designate } from './designate';
 
@@ -111,7 +112,7 @@ test('현재 이름표로 다시 평가: 처음 결과는 그대로 두고 기�
   await expect(history.getByRole('row').nth(1)).toContainText('뺀 사진: 파일이 바뀜 1');
   // 학습 당시 숫자(제목)는 바뀌지 않는다
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '시험 사진 40장 중 38장 정답',
+    '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
 });
 
@@ -275,9 +276,16 @@ test('작은 결함용 타일은 기본 끔이고, 켜면 정직한 안내와 �
 
 test('허용량에 닿으면 언제 풀리는지 말한다', async ({ page }) => {
   await page.goto('/p/recent-parts/data?fake=fast');
-  await expect(page.locator('.allowance-line')).toContainText(
+  await expect(page.locator('#dropzone .allowance-line')).toHaveCount(0);
+  await expect(page.locator('aside.side .allowance-line')).toContainText(
     '최근 24시간 기준으로 더 올릴 수 있는 파일 760개',
   );
+  await captureLabelPage(page, 'balance', page.locator('aside.side .allowance-line'));
+  await page.goto('/p/recent-bracket/data?fake=fast');
+  const side = page.locator('.detside .allowance-line');
+  await expect(side).toContainText('더 올릴 수 있는 파일');
+  await expect(page.locator('.data-screen > .allowance-line')).toHaveCount(0);
+  await captureLabelPage(page, 'balance-box', side);
   await page.goto('/p/recent-parts/data?fake=fast&record=upload-quota');
   await expect(page.locator('.allowance-line.out')).toContainText('올린 파일 수나 용량');
   await page.getByRole('button', { name: '폴더 선택', exact: true }).first().click();

@@ -1,9 +1,10 @@
-import { expect, test } from '@playwright/test';
-import { grayTiff, partImage, png } from './images';
+import { expect, test } from './late';
+import { colourImage, grayTiff, partImage, png } from './images';
 import {
   api,
   call,
   confirmScratchStart,
+  expectLedgerName,
   resultWhileMoving,
   trainFast,
   until,
@@ -11,7 +12,7 @@ import {
 } from './site-helpers';
 import { expectNoRawIds } from '../e2e/rawIds';
 import { confirmKey } from '../e2e/confirm';
-import type { InspectionPage } from '../src/api/generated';
+import type { InspectionPage, OperationsStatus } from '../src/api/generated';
 
 // 진짜 백엔드에서 학습 직후에는 운영 모델이 없고 화면과 서버 모두 실시간 검사를 막는다.
 // 경고가 있는 모델은 사유를 적어야 지정되고 그 기록이 이력에 남는다.
@@ -55,12 +56,22 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.goto(`/p/${id}/operate`);
   await expect(page.getByRole('alert')).toContainText('모델 목록을 불러오지 못했습니다.');
   await page.unroute(modelList);
-  // 운영 현황: 운영 모델이 없으면 다음 할 일 하나만 말한다
+  // 운영 모델이 없을 때도 서버의 저장 공간·백업 경고는 상태 영역에 함께 남는다.
+  const statusRead = page.waitForResponse(`**/projects/${id}/operations-status`);
   await page.goto(`/p/${id}/operate`);
+  const status: OperationsStatus = await (await statusRead).json();
+  expect(status.activeModelId).toBeNull();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
-  await expect(page.getByText('운영 모델을 지정하면 운영을 시작합니다')).toBeVisible();
-  await expect(page.getByRole('button', { name: '결과 확인으로' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '상태' })).toHaveCount(0);
+  const guide = page
+    .getByRole('status')
+    .filter({ hasText: '운영 모델을 지정하면 운영을 시작합니다' });
+  await expect(guide.getByRole('button', { name: '결과 확인으로' })).toBeVisible();
+  const issues = status.storageIssues ?? [];
+  const state = page.getByRole('region', { name: '상태', exact: true });
+  await expect(state).toHaveCount(issues.length ? 1 : 0);
+  await expect(state.getByRole('status')).toHaveCount(issues.length);
+  if (issues.includes('backup_overdue'))
+    await expect(state).toContainText('예정된 시간 안에 백업이 완료되지 않았습니다.');
 
   // 화면: 실시간 검사 시작 화면이 이유와 할 일을 말하고 시작 단추를 막는다
   await page.goto(`/p/${id}/operate/inspect`);
@@ -268,7 +279,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   const downloading = page.waitForEvent('download');
   await csv.click();
   expect((await downloading).suggestedFilename()).toMatch(/\.csv$/i);
-  await expect(report).toContainText('CSV 파일을 내려받았습니다.');
+  await expect(report).toContainText('CSV 파일 내려받기를 시작했습니다.');
   await note.getByRole('button', { name: '검사 영향 확인' }).click();
   await expect(
     page.getByText(/보정 전후의 불량 오분류와 과검출을 비교할 수 없습니다/),
@@ -364,7 +375,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.route(list, (route) => route.abort('connectionreset'));
   await page.reload();
   await expect(page.getByRole('region', { name: '지금 할 일' })).toContainText(
-    '남은 재검과 실시간 검사 상태를 확인할 수 없습니다',
+    '확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다',
   );
   await expect(page.getByRole('region', { name: '입력' })).toContainText(
     '실시간 검사가 실행 중인지 확인할 수 없습니다.',
@@ -557,7 +568,11 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   );
   await expect(review.locator('.decide-saved')).toHaveCount(0);
   await page.clock.resume();
-  await expect(review.getByText(/원본은 4,096 × 256픽셀입니다/)).toBeVisible();
+  // 가장 작은 불량의 크기를 모르는 프로젝트의 큰 사진: 줄어 보인다고 한 번 말하고 표시를 남긴다.
+  await expect(review.locator('.sight-note')).toContainText(
+    /사진이 화면에 맞게 \d+(\.\d)?%로 줄어 보입니다\. 작은 불량은 확대해야 보입니다\./,
+  );
+  await expect(review.locator('.sight-mark')).toHaveText(/^축소 표시/);
   const preview = review.getByRole('link', {
     name: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
     exact: true,
@@ -635,13 +650,16 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
+  const ledger = await downloaded;
+  const filename = ledger.suggestedFilename();
+  expectLedgerName(filename, projectName, 'csv', true);
   const chunks: Buffer[] = [];
-  for await (const part of await (await downloaded).createReadStream()) chunks.push(part);
+  for await (const part of await ledger.createReadStream()) chunks.push(part);
   const content = Buffer.concat(chunks).toString();
   expect(content).toContain('부품 번호');
   expect(content).toContain('넓은.png');
   expect(content).not.toContain('손상.png');
-  await expect(page.getByText('내려받기를 시작했습니다. decisions.csv (1건)')).toBeVisible();
+  await expect(page.getByText(`내려받기를 시작했습니다. ${filename} (1건)`)).toBeVisible();
   // 종류 확정 한 장, 불합격 마감 한 장, 다른 세 장을 빠짐없이 세되 종류 확정을 합격으로 세지 않는다.
   await page.goto(`/p/${id}/operate/drift`);
   await expect(
@@ -829,15 +847,15 @@ test('후보의 지정 검토와 비교가 별도 시험 사진을 사용하기 
 }) => {
   test.setTimeout(2_700_000);
   const { id } = await api<{ id: string }>('/projects', {
-    name: '별도 시험 확인',
+    name: '별도 시험 확인 (여러 후보)',
     task: 'classification',
   });
   await upload(
     id,
-    Array.from({ length: 120 }, (_, i) => ({
+    Array.from({ length: 320 }, (_, i) => ({
       name: i + '.png',
-      path: (i < 60 ? '양품' : '불량') + '/' + i + '.png',
-      buffer: partImage(i + 100, i >= 60),
+      path: (i < 160 ? '양품' : '불량') + '/' + i + '.png',
+      buffer: colourImage(i + 100, i >= 160),
     })),
   );
   const base = '/projects/' + id;

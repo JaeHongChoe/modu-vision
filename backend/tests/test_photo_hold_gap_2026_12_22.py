@@ -32,6 +32,8 @@ from PIL import Image, ImageDraw
 import onnx  # a requirement of the server: without it these tests must fail, not be skipped
 from onnx import TensorProto, helper, numpy_helper
 
+from backend.tests.model_fixture import write_model
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import anomaly, decision_records as ledger, drift, drift_watch as watch  # noqa: E402
 from backend.api.v2 import drift_reference as reference, field_evidence as field, inspection, line_keys, routes, store  # noqa: E402
 from backend.tests.test_api_v2 import create, server  # noqa: E402,F401  (fixture)
@@ -83,9 +85,8 @@ def red_mark_classifier(root):
     body = helper.make_graph(nodes, "red-mark", [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 32, 32])],
                              [helper.make_tensor_value_info("logits", TensorProto.FLOAT, [1, 2])], tensors)
     onnx.save(helper.make_model(body, opset_imports=[helper.make_opsetid("", 17)], ir_version=8), root / "classifier.onnx")
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        engine="frozen_classifier", task="classification", classes=["OK", "NG"], input_size=[32, 32],
-        mean=[0] * 3, std=[1] * 3, passGate=dict(cutoff=.8, normalClass="OK"))), encoding="utf-8")
+    write_model(root, "frozen_classifier", classes=["OK", "NG"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3,
+                passGate=dict(cutoff=.8, normalClass="OK"))
 
 
 def drift_reference_of_disc(root):
@@ -112,7 +113,7 @@ def operating(app, api, monkeypatch):
     base = f"/api/v2/projects/{pid}"
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     project = project_of(app, pid)
     root = Path(project["models_dir"]) / MODEL
     red_mark_classifier(root)

@@ -148,3 +148,17 @@ def test_a_photo_nobody_judged_is_no_pass_by_evidence_that_cannot_be_read(review
     with inspection.connection(inspection.home(project) / run_id(run)) as db:
         facts = json.loads(db.execute("select details from evidence").fetchone()[0])
         assert inspection_evidence.interpreted(json.dumps(facts))[1] and not facts["needsReview"]
+
+
+@pytest.mark.parametrize("how", ["a list", "no identity of the picture", "no fingerprint"])
+def test_the_first_read_of_a_reject_after_evidence_damage(reviewers, how):
+    api, other, base, project = reviewers
+    run, summary = inspect(api, base, PART)
+    decide(other, run, summary, 1, "NG", 0, visibleMs=700).raise_for_status()
+    assert carried.idle(30)
+    spoil(project, run, how)
+    first = api.get(run + "/photos").raise_for_status().json()["items"][0]
+    # rowVerdict shows a re-check before any decision when needsReview is set.
+    assert first["decision"] == "NG" and not first["needsReview"]
+    assert ledger(api, base)[f"{run_id(run)}-1"]["verdict"] == "불합격"
+    assert words(api, base, run) == ["불합격"]

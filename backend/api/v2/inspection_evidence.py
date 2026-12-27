@@ -11,6 +11,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from . import stored_values
+
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
@@ -35,8 +37,9 @@ def runtime_identity(root, held=None):
                "getitune_detection", "patchcore_runtime", "segmentation_runtime", "segmentation_geometry", "patchcore_tiles", "getitune_portable"]
     from backend.engine import model_files
     with model_files.using(held):
-        settings = model_files.stored(root / "model_meta.json")
-    if settings is not None and json.loads(settings).get("enhancement"):
+        from . import model_description
+        settings = model_description.file(root / "model_meta.json")
+    if settings.get("enhancement"):
         modules.extend(["enhancement_assets", "enhancement_runtime", "enhancement_portable"])
     if ("orientation.onnx" in held) if held is not None else (root/"orientation.onnx").is_file():
         modules.append("oriented_portable")
@@ -238,7 +241,7 @@ def _earlier(previous, created, trial):
 
     out = []
     with connection(previous) as db:
-        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         when = spec.get("createdAt") or ""
         if when >= created:
             return out
@@ -281,7 +284,7 @@ def _earlier(previous, created, trial):
                 if sorting and row["decision"] == "NG":
                     # A human closure of an unreadable photo is a reject, not a category called NG.
                     result = db.execute("select result from photos where id=?", (row["id"],)).fetchone()[0]
-                    sorting = not failed(json.loads(result or "{}"))
+                    sorting = not failed(stored_values.photo(json.loads(result or "{}")))
                     if sorting and facts.get("inputIssue") and db.execute(
                             "select 1 from sqlite_master where name='decision_notes'").fetchone():
                         sorting = not db.execute("""select 1 from decision_notes where pid=? and revision=(

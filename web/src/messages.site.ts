@@ -366,11 +366,15 @@ export const exchange = {
     task === 'classification'
       ? '사진은 이름표 칸에 들어갔습니다. 이 창을 닫으면 사진과 이름표 화면에서 볼 수 있습니다.'
       : '사진과 이름표가 프로젝트에 저장되었습니다. 이 창을 닫으면 사진과 이름표 화면에서 볼 수 있습니다.',
+  photosOnlySaved:
+    '사진을 프로젝트에 저장했습니다. 이름표 붙이기를 눌러 사진마다 이름표를 붙이십시오.',
   appliedLabels: '들어간 이름표',
   appliedReviewed: '확인한 이름표로 들어갔습니다. 바로 학습에 쓰입니다.',
   appliedUnreviewed: '아직 확인하지 않은 이름표입니다. 사진마다 확인해야 학습에 쓰입니다.',
   appliedAgain:
     '같은 자료를 다시 가져오려면 폴더를 다시 고르고 미리보기부터 하십시오. 중복 사진은 기본적으로 건너뜁니다. 이 화면의 가져오기 단추는 다시 누를 수 없습니다.',
+  toLabels: '이름표 붙이기',
+  toConfirm: '이름표 확인하기',
   another: '다른 자료 가져오기',
   skippedFiles: (n: number) => `가져오지 않은 파일 ${num(n)}개`,
   empty_pick: '파일을 먼저 고르십시오.',

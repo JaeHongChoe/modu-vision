@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import decision_records, field_evidence, routes, store
 from backend.engine import patch_runtime, pass_cutoff
 from backend.engine.getitune_runtime import Classifier
@@ -63,14 +64,14 @@ def place(site, monkeypatch):  # noqa: F811
 def the_name_of_a_defect_becomes_good(place):
     """Through the API alone, for a model that was trained while the project had no good label."""
     label = place.base + "/labels"
-    place.api.patch(place.base, json=dict(normalLabel=None)).raise_for_status()
+    save_good_label(place.api, place.base, None).raise_for_status()
     place.train(passGate=None)
     place.move(CRACK)
     place.api.delete(label, params=dict(label=SCRATCH)).raise_for_status()
     place.api.post(label, json=dict(name=SCRATCH)).raise_for_status()
     good = [row["id"] for row in photos(place.api, place.project["id"])["items"] if row["label"] == OLD]
     move_photos(place.api, place.project["id"], good, SCRATCH).raise_for_status()
-    place.api.patch(place.base, json=dict(normalLabel=SCRATCH)).raise_for_status()
+    save_good_label(place.api, place.base, SCRATCH).raise_for_status()
 
 
 def test_the_rejects_of_other_defects_open_no_pass_for_an_old_defect_class(place, monkeypatch):

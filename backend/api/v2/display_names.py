@@ -1,11 +1,10 @@
 """Readable defaults for saved models and inspection runs, including old records."""
 from datetime import datetime, timezone
-import json
 import re
 from pathlib import Path
 
 from backend.engine.checkpoint_paths import trusted_job_dir
-from . import store
+from . import store, stored_results
 
 # A downloaded file or a detached copy must not look like a production disposition.
 TRIAL_NOTICE = "비운영 검사 · 현장 판정 아님"
@@ -139,7 +138,7 @@ def model_reference(project, model_id, *, entry=None, zone=None):
     if entry.get("deletedAt"):
         # A deleted model need not have a metadata file. Recreate its automatic
         # name from the saved recipe so the hour still follows the site zone.
-        options = (entry.get("resultSummary") or {}).get("trainingOptions") or {}
+        options = stored_results.summary(entry).get("trainingOptions") or {}
         saved_model = options.get("model") if isinstance(options, dict) else None
         recipe = entry.get("recipe") or (saved_model if isinstance(saved_model, str) else None)
         return model_name(project["task"], entry, recipe, zone=zone)
@@ -147,12 +146,9 @@ def model_reference(project, model_id, *, entry=None, zone=None):
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
     if root:
         for filename in ("model_meta.json", "patchcore-input.json"):
-            meta = root / filename
-            if meta.is_symlink():
-                continue
             try:
-                saved = json.loads(meta.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+                saved = stored_results.described(project, model_id, filename)
+            except stored_results.Unread:
                 continue
             recipe = saved.get("recipe") or saved.get("backbone") or saved.get("model")
             if recipe:

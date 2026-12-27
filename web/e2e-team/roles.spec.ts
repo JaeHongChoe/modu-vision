@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { randomBytes } from 'node:crypto';
 import { permission } from '../src/messages.access';
 
@@ -171,7 +171,7 @@ for (const role of [
       }
       if (role === 'viewer' || role === 'labeller') {
         const screen = person.locator('.op-overview');
-        await expect(screen).toContainText('검사 기록과 남은 재검 수를 볼 수 있습니다.');
+        await expect(screen).toContainText('검사 기록과 확인 대기 장수를 볼 수 있습니다.');
         await expect(screen).not.toContainText('재검할 사진을 확인할 수 있습니다');
         expect(effective.actions).toContain('read');
         expect(effective.actions).not.toContain('inspect');

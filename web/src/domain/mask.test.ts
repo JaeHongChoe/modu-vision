@@ -6,6 +6,7 @@ import {
   comparisonTruth,
   countAreas,
   emptyRaster,
+  sameAreas,
   paletteAfter,
   pixelsPerClass,
   rasterToRgba,
@@ -228,4 +229,15 @@ describe('칠한 영역의 수', () => {
     expect(count(4, ['1122', '1122'])).toBe(2);
     expect(count(3, ['121', '121'])).toBe(3);
   });
+});
+
+it('종류 순서만 바뀐 영역은 같고 같은 넓이도 위치나 종류가 다르면 바뀐 것이다', () => {
+  const a = emptyRaster(2, 1);
+  const b = emptyRaster(2, 1);
+  a.data[0] = 1;
+  b.data[0] = 2;
+  expect(sameAreas(a, ['점'], b, ['선', '점'])).toBe(true);
+  expect(sameAreas(a, ['점'], b, ['점', '선'])).toBe(false);
+  b.data.set([0, 1]);
+  expect(sameAreas(a, ['점'], b, ['점'])).toBe(false);
 });

@@ -9,11 +9,12 @@ import { inspectionNeedsPretrained, weak as W } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import type { ValidationFacts } from '../../api/generated';
 import type { DenseReading } from '../../domain/denseReading';
-import { inspectionBlock } from '../../domain/nextStep';
+import { improveFirst, inspectionBlock } from '../../domain/nextStep';
 import { operation } from '../../messages.operation';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region } from '../../messages.region';
 import { result2 as R2 } from '../../messages.result2';
+import { labelChanged, labelRequired } from '../../messages.evalcharts';
 import { classReview } from '../../messages.routing';
 
 /** 결과 화면의 운영 준비와 다음 작업. */
@@ -64,6 +65,14 @@ export function ApplyBar({
       : missed !== undefined && missed > 0;
   const block = inspectionBlock(reading);
   const forbidden = block !== null;
+  const improving = improveFirst({
+    designated: Boolean(project?.activeModelId),
+    forbidden,
+    quiet,
+    missed: missedSome,
+    recordedMissed: missed !== undefined && missed > 0,
+    checking,
+  });
   const needsPretrained = usePretrainedNeedsText(inspectionNeedsPretrained);
   const lead = forbidden
     ? block === 'pretrainedFile'
@@ -90,7 +99,7 @@ export function ApplyBar({
                     : M.readyLead;
   const inspect = (
     <Button
-      variant={missedSome || quiet ? 'default' : 'primary'}
+      variant={missedSome || improving || quiet ? 'default' : 'primary'}
       size="big"
       disabled={!caps.inspection}
       onClick={() => navigate(`/p/${projectId}/operate/inspect`)}
@@ -105,7 +114,11 @@ export function ApplyBar({
     </Button>
   );
   const retrain = (
-    <Button variant="primary" size="big" onClick={() => navigate(`/p/${projectId}/data`)}>
+    <Button
+      variant={quiet ? 'default' : 'primary'}
+      size="big"
+      onClick={() => navigate(`/p/${projectId}/data`)}
+    >
       {AB.addAndRetrain}
     </Button>
   );
@@ -125,6 +138,12 @@ export function ApplyBar({
         <h2 id="operating-preparation" tabIndex={-1}>
           {M.title}
         </h2>
+        {!sorting &&
+        (project?.normalLabelRequired || forecast.data?.holdReason === 'normal_label_required') ? (
+          <p className="small">{labelRequired}</p>
+        ) : !sorting && forecast.data?.holdReason === 'normal_label_changed' ? (
+          <p className="small">{labelChanged}</p>
+        ) : null}
         {checking || changed ? (
           <p className="small" data-testid="readiness-region">
             {project?.activeModelId && <>{AB.current} · </>}
@@ -186,12 +205,12 @@ export function ApplyBar({
                 ) : (
                   improve
                 )
-              ) : missedSome && !quiet ? (
+              ) : improving ? (
                 retrain
               ) : (
                 inspect
               ),
-              secondary: !forbidden && missedSome && !quiet ? inspect : null,
+              secondary: improving ? inspect : null,
             }}
           />
         )}

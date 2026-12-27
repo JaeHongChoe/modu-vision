@@ -303,6 +303,7 @@ export function createHttpSite(
       // 라인 결정의 알림은 저장된 라인 사진을 연다 (GET /projects/{id}/line-decisions/{lineDecisionId}/photo).
       // 쪽을 읽는 사이에 멈춘 프로젝트가 다시 시작하면 뒤의 프로젝트가 한 자리씩 밀려 다음 쪽에 또 온다. 한 번씩만 모은다.
       const projects = new Map<string, HomeSummary['items'][number]>();
+      const uncounted = new Map<string, NonNullable<HomeSummary['uncounted']>[number]>();
       let storageWarning: HomeSummary['storageWarning'] = null;
       let trainingDevice: HomeSummary['trainingDevice'] = null;
       // 멈춘 프로젝트의 알림은 그 프로젝트를 지나간 쪽부터 뒤의 모든 쪽에 오고, 읽을 수 없는 검사의 알림은 그 프로젝트가
@@ -310,15 +311,19 @@ export function createHttpSite(
       const stopped = new Map<string, NonNullable<HomeSummary['stoppedProjects']>[number]>();
       for await (const page of http.pages<HomeSummary>(
         '/home',
-        (p) => p.items.length,
+        // 세지 못한 프로젝트도 이 쪽의 자리를 차지한다. 빼고 세면 다음 쪽을 읽지 않는다.
+        (p) => p.places ?? p.items.length + (p.uncounted?.length ?? 0),
         500,
         signal,
       )) {
         for (const item of page.items) projects.set(item.projectId, item);
+        for (const project of page.uncounted ?? []) uncounted.set(project.projectId, project);
         storageWarning ??= page.storageWarning;
         trainingDevice ??= page.trainingDevice;
         for (const notice of page.stoppedProjects ?? []) stopped.set(notice.noticeKey, notice);
       }
+      // 한 쪽에서 세고 다른 쪽에서 세지 못한 프로젝트는 센 것으로 한 번만 준다.
+      const unread = [...uncounted.values()].filter((p) => !projects.has(p.projectId));
       const items = [...projects.values()].map((item) => {
         const n = item.latestFieldNotice as { lineDecisionId?: unknown } | null | undefined;
         return n && typeof n.lineDecisionId === 'string' && n.lineDecisionId
@@ -337,6 +342,7 @@ export function createHttpSite(
         items,
         trainingDevice: trainingDevice ?? null,
         storageWarning: storageWarning ?? null,
+        ...(unread.length > 0 && { uncounted: unread }),
         ...(stopped.size > 0 && { stoppedProjects: [...stopped.values()] }),
       };
     },

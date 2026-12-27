@@ -15,6 +15,7 @@ reading the others again:
 Nothing here is read when it is not there, or was made for another date of a model's return: the caller counts anew then."""
 import hashlib
 import json
+from datetime import datetime
 
 STREAMS = {"unsampled": 0, "audit": 1}   # any other one is reviewed like a sample, without its clock
 ADDED = ("missed", "unsampledConfirmations", "unsampledGood", "unsampledDefects", "auditBundles", "auditMissed", "auditPending",
@@ -74,6 +75,52 @@ def drop(db, key):
     if found := db.execute("select rule from mes.field_tallies where key=?", (key,)).fetchone():
         for table in TABLES:
             db.execute(f"delete from mes.{table} where rule=?", found)
+
+
+def confirmation_time(changed):
+    """The progress window has an exact boundary, including offsets and fractions of a second."""
+    try:
+        return datetime.fromisoformat(changed).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def confirmed_parts(db, key, since, received=0):
+    """Recent first confirmations of distinct parts, or None if the records must be read.
+
+    The unit decides whether the part is caught. Only the date comes from the views:
+    the first confirmed defect, not the last change to any photo of the unit.
+    """
+    from . import field_evidence
+
+    if db.execute("""select count(*) from mes.sqlite_master
+                     where name in ('field_tallies','field_tally_rows','field_tally_units')""").fetchone()[0] != 3:
+        return None
+    rule = db.execute("select rule,since from mes.field_tallies where key=?", (key,)).fetchone()
+    if not rule or (rule[1] or 0) != received:
+        return None
+    rule_id = rule[0]
+    # SQLite returns the id of the minimum place. Only an audit keeps its assignment time
+    # in the tally, so get the first photo's actual timestamp from that one record.
+    identifier, _ = db.execute("""select id,min(place) from mes.field_tally_rows
+                                       where rule=?""", (rule_id,)).fetchone()
+    if identifier is None:
+        return None
+    row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+    if not row or (first := field_evidence.assigned(json.loads(row[0])).get("assignedAt")) is None:
+        return None
+    db.create_function("confirmation_time", 1, confirmation_time, deterministic=True)
+    # The same units as _totals: never a unit with an excluded view, or a catch beyond
+    # the first pending unit. old is always zero when this rule has no reentry date.
+    count, = db.execute("""select count(*) from (
+        select u.unit from mes.field_tally_units u join mes.field_tally_rows r on r.unit=u.unit
+        where u.rule=? and u.caught=1 and u.old=0
+          and u.place < coalesce((select min(place) from mes.field_tally_units
+                                  where rule=? and pending=1 and old=0),x'ff')
+          and r.counted=1 and r.defect=1
+        group by u.unit having min(confirmation_time(r.changed))>=?
+    )""", (rule_id, rule_id, since)).fetchone()
+    return count, first
 
 
 def build(db, key, since, rows):

@@ -228,7 +228,8 @@ test('범위를 벗어난 값은 보내지 않고, 서버가 GPU 메모리를 �
   await start.click();
   const refusal = advanced(page).getByRole('alert').filter({ hasText: '시작 전 점검 결과' });
   await expect(refusal).toContainText('GPU 메모리가 모자랍니다');
-  await expect(refusal).toContainText('예상 사용량');
+  await expect(refusal).toContainText('예상 사용량은 11.0 GiB');
+  await expect(refusal).toContainText('가용 메모리 8.0 GiB의 80%인 한도 6.4 GiB');
   await expect(refusal).toContainText('다시 점검하십시오');
   expect(started).toBe(0);
   // 학습은 시작되지 않았고 설정은 그대로다 (구역을 옮겨도 입력이 남는다)
@@ -243,6 +244,9 @@ test('범위를 벗어난 값은 보내지 않고, 서버가 GPU 메모리를 �
   await expect(refusal).toHaveCount(0);
   await advanced(page).getByRole('button', { name: '시작 전 점검' }).click();
   await expect(advanced(page).getByText(/GPU 메모리에 들어갑니다/)).toBeVisible();
+  await expect(advanced(page)).toContainText(
+    '예상 사용량은 3.0 GiB, 가용 메모리는 8.0 GiB, 한도는 6.4 GiB',
+  );
   await expect(advanced(page)).toContainText('실제 사용량은 다를 수 있습니다.');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('고급 학습');
   await start.click();

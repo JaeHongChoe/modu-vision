@@ -1,8 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { partImage } from './images';
 import {
   api,
   call,
+  expectLedgerName,
   requirePassCandidates,
   trainFast,
   until,
@@ -147,14 +148,17 @@ test('결정 기록에서 고른 판정은 표와 주소, 내려받은 파일에
 
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
+  const ledger = await downloaded;
+  const filename = ledger.suggestedFilename();
+  expectLedgerName(filename, '판정별 기록', 'csv', true);
   const chunks: Buffer[] = [];
-  for await (const part of await (await downloaded).createReadStream()) chunks.push(part);
+  for await (const part of await ledger.createReadStream()) chunks.push(part);
   const [head, ...lines] = csvRows(Buffer.concat(chunks).toString());
   const column = head!.indexOf('판정');
   expect(column).toBeGreaterThan(-1);
   expect(lines).toHaveLength(expected.length);
   expect(new Set(lines.map((line) => line[column]))).toEqual(new Set([chosen]));
-  const started = `내려받기를 시작했습니다. decisions.csv · ${expected.length}건`;
+  const started = `내려받기를 시작했습니다. ${filename} · ${expected.length}건`;
   await expect(page.locator('#main').getByText(started)).toBeVisible();
 
   // 주소를 다시 열어도 같은 조건이다. 해제하면 주소에서도 사라진다.

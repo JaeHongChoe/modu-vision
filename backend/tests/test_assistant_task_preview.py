@@ -28,7 +28,8 @@ SCALE = {"name": "두 배 확대", "method": "bicubic"}
     ("detection", "set_recipe", {"body": {"recipe": SCALE}}, "recipe_size"),
     ("segmentation", "audit_enhancement", {"model_id": "m", "body": SCALE}, "recipe_size"),
 ])
-def test_unavailable_operation_stops_before_approval(session, monkeypatch, task, tool, options, reason):  # noqa: F811
+def test_unavailable_operation_stops_before_approval(session, monkeypatch, installed_optional_task_engines,  # noqa: F811
+                                                     task, tool, options, reason):
     monkeypatch.delenv("MODU_ENHANCEMENT_PYTHON", raising=False)
     _, client = session
     project = client.post(API, json={"name": "작업 대상", "task": task}).json()["id"]

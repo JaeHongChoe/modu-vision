@@ -746,9 +746,17 @@ class TrainingJobManager:
             default_size = {"classification": 224, "detection": 640, "anomaly": 256}.get(launch["task"], 1024)
             size = advanced.get("patchSize") or advanced.get("inputSize") or opts.get("input_size") or default_size
             batch = advanced.get("batchSize") or opts.get("batch_size") or 4
-            factor = 12000 if launch["task"] == "segmentation" else 7000
-            resources.update(estimatedBytes=2 * 1024**3 + int(batch) * int(size)**2 * factor,
-                             pinned=opts.get("pinned_gpu"))
+            from backend.engine.dense_auto import memory_model, training_memory_bytes
+            task = launch["task"]
+            model = memory_model(task, advanced, opts)
+            if task == "anomaly" or (model or "").startswith("patch_"):
+                # These recipes have no preflight measurement. Preserve their existing reservation.
+                factor = 12000 if task == "segmentation" else 7000
+                estimate = 2 * 1024**3 + int(batch) * int(size)**2 * factor
+            else:
+                estimate = training_memory_bytes(model, int(batch), int(size), task)
+                resources["applyMemoryLimit"] = True
+            resources.update(estimatedBytes=estimate, pinned=opts.get("pinned_gpu"))
         ledger.waiting_for_device(resources, priority, budget)
         if self._local_watcher is None or not self._local_watcher.is_alive():
             def watch():
@@ -1942,7 +1950,8 @@ def _completed_receipt_record(job_id: str, request: Request) -> Optional[JobReco
         metadata_path = expected / 'model_meta.json'
         if metadata_path.is_symlink() or not metadata_path.is_file():
             return None
-        metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
+        from backend.api.v2 import model_description
+        metadata = model_description.optional(metadata_path)
         if (not isinstance(metadata, dict) or metadata.get('task') != task
                 or not isinstance(metadata.get('checkpoint_sha256'), str)
                 or metadata['checkpoint_sha256'] != _file_hash(checkpoint)):
@@ -2019,7 +2028,8 @@ def _job_device_name(record):
     try:
         output=Path(record.output_dir)
         receipt=json.loads((output/'job_receipt.json').read_text(encoding='utf-8'))
-        metadata=json.loads((output/'model_meta.json').read_text(encoding='utf-8')) if (output/'model_meta.json').is_file() else {}
+        from backend.api.v2 import model_description
+        metadata = model_description.optional(output / 'model_meta.json')
         value=receipt.get('device') or metadata.get('device') or _worker_device(record)
         return value if isinstance(value,str) and _DEVICE_NAME.fullmatch(value) else None
     except (ValueError,OSError,TypeError,AttributeError,RecursionError):return None

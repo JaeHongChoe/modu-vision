@@ -865,7 +865,7 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
 
     def publish():
         item = {"modelId": "current", "verdict": "합격",
-                "policy": {"passCriterion": {"facts": {"defects": 30, "missed": 0}}}}
+                "policy": {"passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}}}
         line_inference.record_line(project, item,
                                    region_revision=None, wait_limit=None, deadline=None, answering=False)
         return item
@@ -914,7 +914,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
     monkeypatch.setattr(inspection.routes, "_model", lambda *_, **kw: {})
     monkeypatch.setattr(inspection, "Detector", lambda *_: object())
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *_: "fixture")
-    admitted = dict(reviewThreshold=.5, passCriterion=dict(facts=dict(defects=30, missed=0)))
+    admitted = dict(reviewThreshold=.5, passCriterion=dict(rule="stored_evaluation", facts=dict(defects=30, missed=0)))
     monkeypatch.setattr(inspection, "run_policy", lambda *_: admitted)
     if change == "rule":
         monkeypatch.setattr(inspection.routes, "_evaluate", lambda *_: dict(validationScores=[], defaultThreshold=.5))
@@ -989,6 +989,9 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
         finally:
             if source == "watch":
                 api.post(run + "/cancel").raise_for_status()
+                while api.get(run).json()["state"] not in ("completed", "aborted", "failed"):   # the next case opens this folder
+                    assert time.monotonic() < deadline + 20, api.get(run).json()
+                    time.sleep(.05)
     assert changed == [True]
     assert verdict == expected
     if change == "none" and expected == "합격":

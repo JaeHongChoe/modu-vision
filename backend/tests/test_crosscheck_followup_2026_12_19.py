@@ -80,7 +80,7 @@ def test_an_inspection_undo_does_not_bring_back_a_pass_the_pass_invariant_does_n
     # Photo 2 as an earlier version stored it: passed under a manager's exception.
     with closing_connection(inspection.home(project) / run_id(run) / "run.sqlite") as db:
         result = json.loads(db.execute("select result from photos where id=2").fetchone()[0])
-        result["passCriterion"] = dict(result.get("passCriterion") or {}, rule="manager_exception")
+        result["passCriterion"] = dict(result.get("passCriterion") or {}, rule="manager_exception", reason="저장 평가 확인")
         db.execute("update photos set result=? where id=2", (json.dumps(result),))
         db.commit()
     for pid in (1, 2):

@@ -23,8 +23,10 @@ OWN_EVALUATION = "detection_evaluation.json"   # at the threshold of the model i
 
 class Detector:
     files = None  # model_files.ModelFiles once bound
+    cancelled = None  # the event of a training that may stop while its model is evaluated
 
     def __init__(self, project, model_id):
+        from backend.api.v2 import model_description
         models = Path(project["models_dir"]).resolve()
         root = trusted_job_dir(model_id, project_models_dir=models)
         if root is None or root.parent != models:
@@ -34,7 +36,7 @@ class Detector:
                 raise ValueError("모델 파일을 확인하십시오.")
         self.root = root
         self.project = project
-        self.meta = model_files.settings(root / "model_meta.json")
+        self.meta = model_description.file(root / "model_meta.json", required=True)
 
     @property
     def overflow_score(self):
@@ -52,8 +54,9 @@ class Detector:
 
     def load_files(self, files):
         """Judge from these bytes only: the settings and every session are taken from them now."""
+        from backend.api.v2 import model_description
         from .enhancement_runtime import from_files
-        self.meta = files.json("model_meta.json")
+        self.meta = model_description.bound(files)
         self.session = files.session("detector.onnx")
         if "orientation.onnx" in files:
             self.orientation = files.session("orientation.onnx")
@@ -87,6 +90,12 @@ class Detector:
             from .oriented_portable import refine
             refine(image, boxes, self.orientation, direction_only=bool(self.meta.get("directionHead")))
         return boxes
+
+    def evaluation_file(self, override=None):
+        """Where the evaluation at this cut-off is kept."""
+        from backend.api.v2.verdict import detection_threshold
+        changed = detection_threshold(self.meta, override) != detection_threshold(self.meta)
+        return self.root / ("detection_evaluation_override.json" if changed else "detection_evaluation.json")
 
     def saved_evaluation(self, override=None, *, finish=False):
         """The evaluation at the model's own threshold is a file of the model and belongs to its identity: it is
@@ -197,6 +206,8 @@ class Detector:
         for name, truth, split, pid, display in rows:
             if split != "val":
                 continue
+            if self.cancelled is not None and self.cancelled.is_set():
+                raise InterruptedError("The training was cancelled during its evaluation.")
             path = Path(name).resolve()
             if not path.is_relative_to(
                 (Path(self.project["project_dir"]) / "v2").resolve()

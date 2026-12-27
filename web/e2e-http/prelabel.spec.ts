@@ -1,5 +1,5 @@
 import { capture } from '../e2e-support/assist';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { api, call, seedDetection, shot, trainFast, until } from './site-helpers';
 
 type Calibration = {

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './late';
 import { api, call, fixture } from './site-helpers';
 
 // 진짜 백엔드: 사람에게 보낸 라인 사진을 다시 열고, 확정한 사진을 이름표 후보로 보내고,

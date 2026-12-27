@@ -277,9 +277,9 @@ def test_an_unmeasured_held_out_defect_keeps_the_stored_evaluation_unknown(tmp_p
     monkeypatch.setattr(store, "job_entry", lambda project, model_id: {})
     monkeypatch.setattr(training_options, "_saved_results", lambda project, folder, entry: saved)
     project = {"task": "anomaly", "models_dir": str(tmp_path)}
-    assert designation.stored_pass_facts(project, {}, "m")["defects"] == 60
+    assert designation.stored_pass_facts(project, {"photos": {}}, "m")["defects"] == 60
     saved["photos"] = saved["photos"] + _anomaly_rows("test", 0, unscored=1)
-    assert designation.stored_pass_facts(project, {}, "m") is None
+    assert designation.stored_pass_facts(project, {"photos": {}}, "m") is None
 
 
 def test_the_operating_evidence_view_reports_a_held_pass_criterion_as_held():
@@ -893,11 +893,11 @@ def test_a_photo_scored_after_a_learned_enhancement_never_passes_automatically(t
     import json
 
     from backend.api.v2 import routes
-    from backend.engine.enhancement_runtime import LEARNED
+    from backend.api.v2.enhancement_options import EnhancementRecipe
+    from backend.tests.model_fixture import write_model
 
-    spec = dict(method=sorted(LEARNED)[0])
-    (tmp_path / "m").mkdir()
-    (tmp_path / "m" / "model_meta.json").write_text(json.dumps(dict(enhancement=spec)), encoding="utf-8")
+    spec = EnhancementRecipe(name="화질 개선", method="realesrnet").resolved()
+    write_model(tmp_path / "m", "detection", enhancement=spec)
     monkeypatch.setattr(routes, "require_original_bytes", lambda data: None)
     monkeypatch.setattr(routes, "require_model_kind", lambda *_, **__: dict(enhancement=spec))
     monkeypatch.setattr(routes.inspection_region, "prepare", lambda project, data, state: (data, None))

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { api, detectionImage, upload } from './site-helpers';
 import type { SmartProposal } from '../src/api/generated';
 

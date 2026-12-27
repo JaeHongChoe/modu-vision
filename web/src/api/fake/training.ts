@@ -521,6 +521,7 @@ export class FakeTraining {
           searchId: i.searchId,
           // 후보 시험이 만든 모델은 검증 사진으로만 평가한 기록이다.
           validationOnly: i.searchId !== null || !!saved,
+          learningCheckFailed: this.scene.has('unchecked') && i.id === r.items[0]?.id,
           // 학습할 때 고정한 자료의 기록. 시작 화면 예시 모델은 legacy 장면에서 기록 없는 이전 모델이다.
           ...(this.legacy && this.seeded.has(i.id)
             ? { legacyModel: true, manifestDigest: null }
@@ -573,15 +574,16 @@ export class FakeTraining {
       return { device: 'cuda:0', status: 'not_estimated', memory: null };
     const batch = adv?.batchSize ?? 8;
     const size = adv?.inputSize ?? 224;
-    const estimatedBytes = 2 * GIB + batch * size * size * 7000;
-    const availableBytes = 24 * GIB;
+    // Two example server replies. The measured model table belongs to the engine.
+    const estimatedBytes = (batch >= 24 && size >= 320 ? 11 : 3) * GIB;
+    const availableBytes = 8 * GIB;
     const limitBytes = Math.floor((availableBytes * 4) / 5);
-    const fits = !(batch >= 24 && size >= 320) && estimatedBytes <= limitBytes;
+    const fits = estimatedBytes <= limitBytes;
     return {
       device: 'cuda:0',
       status: fits ? 'fits' : 'insufficient',
       memory: {
-        estimatedBytes: fits ? estimatedBytes : Math.max(estimatedBytes, limitBytes + GIB),
+        estimatedBytes,
         availableBytes,
         limitBytes,
         fits,
@@ -758,7 +760,7 @@ export class FakeTraining {
         friendlyMessage('invalid_training_option', message),
       );
     };
-    if ((adv.batchSize ?? 0) >= 24 && (adv.inputSize ?? 224) >= 320)
+    if (this.preflight(adv).status === 'insufficient')
       refuse('GPU 메모리 여유가 부족합니다. 배치 또는 입력 크기를 줄이세요.');
     if (adv.warmStart) {
       const prev = this.rec(projectId).items.find((i) => i.id === adv.warmStart);

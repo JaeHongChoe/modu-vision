@@ -364,6 +364,7 @@ def confirmed_without_a_defect(api, name, photos):
 def test_a_waiting_name_is_a_mark_until_a_person_chooses_to_replace_it(server, task, waiting):  # noqa: F811
     app, api = server
     project = create(api, f"기다리는 이름 {task}", task)
+    api.post(f"/api/v2/projects/{project}/labels", json={"name": "긁힘"}).raise_for_status()
     add_photos(api, project, [("돌아온 사진.png", png(dot=150))])
     with store.transaction(record(app, project)) as state:
         next(iter(state["photos"].values())).update(waiting)

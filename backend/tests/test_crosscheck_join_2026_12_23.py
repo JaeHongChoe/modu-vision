@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
 from backend.api.v2 import inspection, store
@@ -360,7 +361,7 @@ def test_25_photos_and_archive(reviewers, monkeypatch):
         monkeypatch.setattr(report_tables, "display_zone", lambda request: timezone.utc)
         tables = report_tables.make_inspection(req, project, inspection.home(project) / run_id(run),
                                                datetime.now(timezone.utc))
-        assert dict(tables[0].rows)["현재 재검"] == 25 - rejects
+        assert dict(tables[0].rows)["확인 대기"] == 25 - rejects
 
     compare(3)
     vote(other, base, run, "OK")
@@ -373,7 +374,7 @@ def test_sorting_and_second_check(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import stand_in
 
     api, _, base, _ = reviewers
-    api.patch(base, json={"normalLabel": None}).raise_for_status()
+    save_good_label(api, base, None).raise_for_status()
     stand_in(monkeypatch, lambda name: dict(prediction="OK", confidence=.99, verdict=None))
     percent(api, base, 100)
     run = upload(api, base, ["part.png"])

@@ -2,6 +2,8 @@ import type { SegmentationDataset } from '../api';
 import { describe, expect, it } from 'vitest';
 import {
   classificationReadiness,
+  asksNormalLabel,
+  fewestPhotos,
   synthesisEntry,
   classificationWarnings,
   labelImbalance,
@@ -42,6 +44,16 @@ describe('classificationReadiness', () => {
   it('이름표가 없는 사진은 세지 않는다', () => {
     const ds = smallDataset();
     expect(classificationReadiness(ds).ready).toBe(false); // 불량 2장, 양품 3장
+  });
+});
+
+describe('fewestPhotos', () => {
+  it('기준보다 적은 이름표 가운데 가장 적은 것을 찾고, 빈 이름표와 충분한 이름표는 넘긴다', () => {
+    const least = (counts: Record<string, number>) =>
+      fewestPhotos(datasetWithCounts(counts), 40)?.name ?? null;
+    expect(least({ 양품: 80, 긁힘: 39, 찍힘: 24 })).toBe('찍힘');
+    expect(least({ 양품: 40, 불량: 40 })).toBeNull();
+    expect(least({ 양품: 80, 불량: 0 })).toBeNull();
   });
 });
 
@@ -184,5 +196,29 @@ describe('양품만 있는 경우의 합성 학습 안내', () => {
         synthesisEntry(project, { ...ds, readiness: { ...ds.readiness, ...changes } }),
       ).toBeNull();
     }
+  });
+});
+
+describe('학습 전에 양품 이름표 묻기', () => {
+  const project = { task: 'goodbad' as const, normalLabel: null };
+  const fresh = { declined: false };
+  it('이름표가 두 개 이상이면 양품처럼 보이는 이름이 있어도 묻는다', () => {
+    expect(asksNormalLabel(project, ['원형', '긁힘'], fresh)).toBe(true);
+    expect(asksNormalLabel(project, ['양품', 'OK', '긁힘'], fresh)).toBe(true);
+    expect(asksNormalLabel(project, ['원형'], fresh)).toBe(false);
+    expect(asksNormalLabel(project, ['양품', '긁힘'], fresh)).toBe(true);
+  });
+  it('답했거나 종류 분류이거나 이미 학습했으면 묻지 않는다', () => {
+    const labels = ['원형', '긁힘'];
+    expect(asksNormalLabel(project, labels, { declined: true })).toBe(false);
+    for (const change of [
+      { normalLabel: '원형' },
+      { task: 'kinds' as const },
+      { latestModelId: 'm1' },
+      { activeModelId: 'm1' },
+      { normalLabelRequired: true },
+      { legacyNormalLabels: [] },
+    ])
+      expect(asksNormalLabel({ ...project, ...change }, labels, fresh)).toBe(false);
   });
 });

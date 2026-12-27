@@ -245,6 +245,9 @@ def canonical_body(name, args):
     if name in {"review_inspection", "confirm_line"}:
         # Only the person approving the decision supplies the elapsed time.
         values.pop("visibleMs", None)
+    elif name in {"patch_project", "patch_photo", "bulk_move"}:
+        # The number of missed defects is what a person confirms after reading it on the page (R145, R148).
+        values.pop("unsettledMisses", None)
     elif name == "review_prelabel":
         from backend.api.v2.prelabel import PrelabelReview
 

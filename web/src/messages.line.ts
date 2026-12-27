@@ -27,7 +27,11 @@ export const webhookRefusal = {
 
 export const lineErrors: Record<string, Err> = {
   not_watching: '실시간 검사가 아닙니다.',
-  overlapping_folders: '입력 폴더와 결과를 복사할 폴더가 겹칩니다. 서로 다른 폴더를 고르십시오.',
+  // 이미 등록한 다른 폴더와 겹치면 서버가 그 이름을 알려 준다
+  overlapping_folders: (server: string) =>
+    server.includes('이미 등록한')
+      ? server
+      : '입력 폴더와 결과를 복사할 폴더가 겹칩니다. 서로 다른 폴더를 고르십시오.',
   // 서버는 저장할 때 수신 주소의 실제 접속 대역을 확인한다 (security-review.md "웹훅의 내부망 접근")
   invalid_url: (server: string) =>
     server.includes('허용 목록')
@@ -460,6 +464,7 @@ export const line = {
     pausedBody:
       '새 사진을 판정하지 않습니다. 대기 수는 마지막으로 폴더를 확인했을 때의 값입니다. 일시 정지 중에 들어온 파일은 다시 시작하면 확인합니다.',
     stopConfirmTitle: '실시간 검사를 중지하시겠습니까?',
+    stopQueued: (n: number) => `검사 대기 중인 파일 ${num(n)}개는 판정하지 않습니다.`,
     stopConfirmBody:
       '새 사진을 더 이상 판정하지 않습니다. 마지막 폴더 확인 뒤에 들어온 파일은 대기 수에 포함되지 않습니다. 판정과 재검 기록은 중지한 뒤에도 확인할 수 있습니다.',
     stopKeep: '계속 지켜봄',

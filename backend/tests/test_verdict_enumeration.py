@@ -613,7 +613,7 @@ def _line_item(kind, names=None):
 
 def _line_kind(kind):
     item = dict(decisionId="L", source="api", project="p", time="t0", modelId="model", name="part.png",
-                overrideHistory=[], regions=[], policy={})
+                overrideHistory=[], regions=[], policy=dict(automaticPassSuspended=False))
     if kind == "model_pass":
         return dict(item, verdict="합격", reasons=["OK"])
     if kind == "repeat_pass":
@@ -1373,8 +1373,16 @@ def _restart(project, *, upgrade=False, locked=(), service=False):
             check = carried.start_check(project, stop=lambda: False)
             if check is not None:
                 check.join()
+        elif locked:
+            # The comparison stays owed while the file is held, and the project answers nobody until it is made.
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                carried.ensure(project)
+            assert not carried.ready(project)
         else:
             carried.ensure(project)
+    if locked and not service:   # the file is free again
+        carried.ensure(project)
+        assert carried.ready(project)
 
 
 def _stored_equals_rebuild(project, run):

@@ -1,5 +1,6 @@
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
+import { TrainingTimeNote } from './TrainingTimeNote';
 import { region } from '../../messages.region';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { permission } from '../../messages.access';
@@ -7,7 +8,8 @@ import { ReportButton, ResultReports } from '../result/ReportButton';
 import { usePersonName } from '../TeamSession';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewAssignment } from './ReviewAssignment';
-import { ExpertSlot, type EditorPhoto, type ExpertHost } from './ExpertSlot';
+import { AskedPhotoGuard } from './AskedPhotoGuard';
+import { ExpertSlot, type EditorPhoto, type ExpertHost, type RemovedMarksSeen } from './ExpertSlot';
 import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
 import { secondCheck as SC } from '../../messages.inspect';
@@ -43,6 +45,8 @@ import { CarryMarker } from '../inspection/CarryPanel';
 import { AppliedRegion, ReviewedRegion } from '../inspection/InspectionRegionNotice';
 import { WatchHistory } from '../inspection/WatchHistory';
 import { LinkedReadNotice, RunReadError, RunReadNotice } from '../inspection/RunReadError';
+import { disconnected, Unsaved, useUnsavedDecisions } from '../inspection/unsaved';
+import { UnsavedNotice } from '../inspection/UnsavedNotice';
 import { keepsPage } from '../inspection/keepRead';
 import { RowReason, RowThumb } from '../inspection/RowParts';
 import { RunStatus } from '../inspection/RunStatus';
@@ -60,6 +64,7 @@ import { watchHistory } from '../../messages.inspect';
 import { reviewFlow, runStart as RS } from '../../messages.review';
 import {
   decisionStatus,
+  heldPassCount,
   isPending,
   reviewReason,
   runReviewLead,
@@ -92,17 +97,19 @@ import { resultList } from '../../messages.sfRun';
 import './inspector-results.css';
 
 export function ProjectRoute({ children }: { children: ReactNode }) {
-  const { key, state } = useLocation();
+  const { key, state, pathname } = useLocation();
+  const { projectId = '' } = useParams();
   const item = (state as { assignment?: QueueItem } | null)?.assignment;
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const [host, attach] = useState<ExpertHost | null>(null);
   const [editorPhoto, report] = useState<EditorPhoto | null>(null);
+  const [marks, reportMarks] = useState<RemovedMarksSeen | null>(null);
   const slot =
     (item?.kind === 'expert' ||
       item?.kind === 'correction' ||
       (item?.kind === 'photo' && item.rejection)) &&
     item.photoId
-      ? { kind: item.kind, photoId: item.photoId, attach, report }
+      ? { kind: item.kind, photoId: item.photoId, attach, report, reportMarks }
       : null;
   return (
     <ExpertSlot.Provider value={slot}>
@@ -111,10 +118,23 @@ export function ProjectRoute({ children }: { children: ReactNode }) {
         labelReady={readyFor === key}
         expertHost={slot ? host : null}
         editorPhoto={slot ? editorPhoto : null}
+        marks={slot ? marks : null}
       />
-      <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
+      <AskedPhotoGuard projectId={projectId}>
+        {pathname.includes('/operate/inspect/') ? (
+          <DecisionPage key={pathname}>
+            <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
+          </DecisionPage>
+        ) : (
+          <WorkingPage onLabelReady={setReadyFor}>{children}</WorkingPage>
+        )}
+      </AskedPhotoGuard>
     </ExpertSlot.Provider>
   );
+}
+function DecisionPage({ children }: { children: ReactNode }) {
+  const value = useUnsavedDecisions();
+  return <Unsaved.Provider value={value}>{children}</Unsaved.Provider>;
 }
 function WorkingPage({
   children,
@@ -134,7 +154,8 @@ function WorkingPage({
     assignment?: QueueItem;
   } | null;
   const labelQuality = Boolean(useApi().labelQuality);
-  if (p.error) {
+  const keptRun = path[1] === 'inspect' && path[2] && !['watch', 'line'].includes(path[2]);
+  if (p.error && !(keptRun && p.data && disconnected(p.error))) {
     const warning = training && storageWarning(p.error);
     if (!warning) return <ErrorBlock message={p.error.message} onRetry={() => void p.refetch()} />;
     // 진행 중인 작업은 프로젝트를 다시 읽을 때도 조회합니다. 먼저 연 학습 화면은
@@ -304,6 +325,7 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
   if (data.anomaly) return <ReadOnlyAnomaly project={project} facts={data.anomaly} />;
   return (
     <>
+      <TrainingTimeNote project={project} />
       <p className="lead">
         {data.headline.before}
         <strong>{data.headline.highlight}</strong>
@@ -528,7 +550,13 @@ export function InspectionDetail({ project, runId }: { project: Project; runId: 
   if (!q.data) return <LoadingBlock />;
   return (
     <>
-      {q.error && <RunReadNotice error={q.error} onRetry={retry} />}
+      {q.error && (
+        <RunReadNotice
+          error={q.error}
+          onRetry={retry}
+          readOnly={!project.access?.actions.includes('inspect')}
+        />
+      )}
       <Rows project={project} run={q.data} read={q.isFetchedAfterMount} />
     </>
   );
@@ -568,11 +596,11 @@ function ClaimedInspection({
   const readOnly = project.access && !project.access.actions.includes('inspect');
   return (
     <>
-      <LinkedReadNotice error={error} onRetry={retry} />
+      <LinkedReadNotice error={error} onRetry={retry} readOnly={!!readOnly} />
       {readOnly ? (
         <ReadOnlyInspectionPhoto project={project} run={run.data} row={row} />
       ) : (
-        <ClaimedReview project={project} run={run.data} claimed={row} />
+        <ClaimedReview project={project} run={run.data} claimed={row} readError={q.error} />
       )}
     </>
   );
@@ -705,10 +733,12 @@ function ClaimedReview({
   project,
   run,
   claimed,
+  readError,
 }: {
   project: Project;
   run: InspectionRun;
   claimed: InspectionRow;
+  readError: unknown;
 }) {
   const navigate = useNavigate();
   // 검사 화면의 한 장씩 확인과 같은 순서 (분류·이상 영역은 불량 가능성이 높은 사진부터)
@@ -781,6 +811,7 @@ function ClaimedReview({
         run={run}
         rows={rows}
         startId={claimed.id}
+        linkedError={readError}
         prepended={prepended}
         listLabel={filter === 'attention' ? inspection.filterAttention : inspection.filterAll}
         assignment={item ? <ReviewAssignment onPhoto /> : null}
@@ -861,6 +892,9 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         {!!run.othersRejectCount && (
           <p className="small">{inspection.heldReject(run.othersRejectCount)}</p>
         )}
+        {heldPassCount(run) > 0 && (
+          <p className="small">{inspection.heldPass(heldPassCount(run))}</p>
+        )}
         {isOpenRun(run) && run.waitsForFile && <WaitingNotice waits={run.waitsForFile} />}
       </div>
       <div className="row">
@@ -878,6 +912,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         <strong>{inspection.needsAttention(run.reviewCount)}</strong>
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
       </div>
+      {inspect && <UnsavedNotice open={setActive} />}
       {run.trial && <p className="small">{operation.trial.note}</p>}
       {!!run.displacedRejects?.length && (
         <DisplacedRejectNotice

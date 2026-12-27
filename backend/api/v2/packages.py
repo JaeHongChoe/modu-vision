@@ -16,7 +16,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from . import acceleration, calibration, designation, evaluation_jobs, inspection_region, model_kind
 from . import response_models as output
-from . import routes, store, verdict
+from . import routes, store, stored_results, verdict
 from .display_names import TASK_NAMES, TRIAL_NOTICE, display_zone, model_number, model_reference, task_title
 from .errors import ApiV2Error
 from .package_privacy import portable_metadata, write_graph
@@ -234,6 +234,9 @@ def metadata(project, model_id):
     if (root/"patch.onnx").is_file():
         from .patch_family import read
         meta = read(root, "model_meta.json")
+        if not (meta.get("pretrained_source") or meta.get("recipe")):
+            from . import model_description
+            raise model_description.Unread()
         source = meta.get("pretrained_source") or (
             "https://huggingface.co/timm/" + meta["recipe"].removeprefix("patch_") + ".a1_in1k"
         )
@@ -250,7 +253,8 @@ def metadata(project, model_id):
         return root / "patch.onnx", meta
     if task == "anomaly":
         root, rows, facts = routes._anomaly_data(project, model_id, state)
-        cfg = json.loads((root / "patchcore-input.json").read_text(encoding="utf-8"))
+        from . import model_description
+        cfg = model_description.anomaly_input(project, model_id)
         meta = {
             k: cfg[k]
             for k in ("tileSize", "overlap", "backbone", "pretrained", "grayscale", "inputMode",
@@ -292,6 +296,7 @@ def metadata(project, model_id):
 
             roles = _evaluation_class_semantics(meta, task)["roles"]
             normal = verdict.project_normal_classes(meta["classes"], state, roles)
+            stored_results.require(project, model_id, "validation_scores.json")
             selected = routes._validation_policy(model, state) or {}
             operating.update(
                 normal=sorted(normal),
@@ -310,7 +315,7 @@ def metadata(project, model_id):
             from . import segmentation
 
             root = segmentation.model_root(project, model_id)
-            meta = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+            meta = stored_results.described(project, model_id, "model_meta.json")
             filename = "segmenter.onnx"
             facts = segmentation.results(project, model_id, state)
             operating.update(threshold=facts["threshold"])

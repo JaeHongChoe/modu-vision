@@ -19,6 +19,7 @@ import logging
 import os
 import secrets
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -48,6 +49,7 @@ httpx.Client.__init__ = _compat_httpx_init
 
 from backend.api.routes_automation import router as automation_router
 from backend.automation.catalog import is_catalog_metadata
+from backend.product_version import VERSION
 from backend.api.routes_annotation import router as annotation_router
 from backend.api.routes_compute import router as compute_router
 from backend.api.routes_dataset import router as dataset_router
@@ -106,7 +108,6 @@ from backend.utils.error_catalog import (
 
 logger = logging.getLogger("vision_ai_studio.daemon")
 
-VERSION = "0.1.0"
 
 from backend.contracts.context import (
     ArtifactRef, ArtifactRegistration, ContextRegistry, current_project_context,
@@ -179,6 +180,10 @@ class ProjectContextMiddleware:
                     from starlette.concurrency import run_in_threadpool
                     try:
                         seen = await run_in_threadpool(visible, project, state['team_actor'])
+                    except sqlite3.OperationalError as exc:
+                        # This access check runs outside FastAPI's exception middleware.
+                        response = await self.project_app.exception_handlers[sqlite3.OperationalError](Request(scope), exc)
+                        return await response(scope, receive, send)
                     except ApiV2Error:
                         seen = True  # its settings cannot be read: access.enforce answers with the reason
                     if not seen:
@@ -324,12 +329,17 @@ async def lifespan(app: FastAPI):
         async with _admitted_lifespan(app):yield
 
 
+INSPECTION_SHUTDOWN_SECONDS = 5
 
 
 @asynccontextmanager
 async def _admitted_lifespan(app: FastAPI):
     """Lifespan context manager orchestrating clean startup and shutdown sequences."""
     from backend.api.routes_workers import stop_for_shutdown as stop_worker_preflight
+    from backend.api.v2 import evaluation_newness, inspection_writes
+    if hasattr(app.state, "inspection_shutdown") and app.state.inspection_shutdown.is_set():
+        inspection_writes.start(app)  # a second lifespan needs a fresh admission gate
+    index_fill = None
     try:
         # Startup may partially recover workers before a failure or supervisor
         # EOF. Cleanup must also run when the suspended lifespan is finalized
@@ -340,16 +350,19 @@ async def _admitted_lifespan(app: FastAPI):
         recover_local_jobs(training_job_manager)
         from backend.api.v2 import prelabel, search_jobs
         app.state.search_shutdown = False
-        search_jobs.recover(app)
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
             from backend.api.v2 import designation, inspection_retention, line_originals
-            # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
+            # Before any search or watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
+            search_jobs.recover(app)
             inspection.recover_watches(app)
             inspection_retention.start(app)
             line_originals.start(app)
+            evaluation_newness.start_reader(app)
+            from backend.api.v2 import server_care
+            server_care.recover(app)
             inspection.decision_records.dispatch(app)
             # Away from the delivery loop: a busy inspection or an output folder that does not answer
             # must not hold up the alerts.
@@ -357,6 +370,11 @@ async def _admitted_lifespan(app: FastAPI):
             # Photos stored without a pixel hash get one, so copies of them are recognized by pixels too.
             from backend.api.v2 import duplicate_labels
             duplicate_labels.start_filling(app)
+            # The first start after an update reads the stored evaluations of a project once more.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.start_reading(app)
+            from backend.api.v2 import operation_trends
+            index_fill = operation_trends.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
         from backend.engine.worker_preflight import sweep_stale_runs
@@ -365,13 +383,16 @@ async def _admitted_lifespan(app: FastAPI):
         logger.info("Vision AI Studio backend daemon initialized (v%s).", VERSION)
         yield
     finally:
-        if hasattr(app.state, "inspection_shutdown"):
-            app.state.inspection_shutdown.set()
+        if hasattr(app.state, "inspection_writes"):
+            until = time.monotonic() + INSPECTION_SHUTDOWN_SECONDS
+            app.state.inspection_writes.close(until)
+            evaluation_newness.stop_reader(app)
             # The delivery, mail, retention and follow-up loops open project stores. Give the pass they
             # are in a moment to end, so nothing of this service touches a store after it has stopped.
-            until = time.monotonic() + 5
             for worker in getattr(app.state, "inspection_threads", ()):
                 worker.join(max(0, until - time.monotonic()))
+            if index_fill is not None:
+                index_fill.join()  # Never report a stopped service with an index transaction still in flight.
             app.state.inspection_threads = []
             # Repeats still to be returned stay queued in the ledger and are returned at the next start.
             from backend.api.v2 import carried
@@ -447,7 +468,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     # Store project base directory in app state
     p_dir = Path(project_dir) if project_dir else (ROOT_DIR / "projects")
     p_dir.mkdir(parents=True, exist_ok=True)
-    app.state.inspection_shutdown = threading.Event()
+    from backend.api.v2 import inspection_writes
+    inspection_writes.start(app)
     app.state.project_dir = p_dir
     from backend.api.v2.inspection_folders import validate_startup
     validate_startup(app)
@@ -461,10 +483,10 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     app.state.accounts=AccountStore(Path(shared_auth_dir)/'accounts.sqlite') if shared_auth_dir else None
     from backend.engine.migration_guard import ProjectMaintenanceMiddleware
     from backend.api.v2.evaluation_jobs import PageRequests
-    app.add_middleware(PageRequests)
     app.add_middleware(ProjectMaintenanceMiddleware, project_app=app)
     app.add_middleware(ProjectStorageScopeMiddleware, project_app=app)
     app.add_middleware(ProjectContextMiddleware, project_app=app)
+    app.add_middleware(PageRequests)  # include the first team access check in the reading budget
     if app.state.accounts is not None:
         from backend.api.shared_authorization import SharedAuthorizationMiddleware
         app.add_middleware(SharedAuthorizationMiddleware,project_app=app)

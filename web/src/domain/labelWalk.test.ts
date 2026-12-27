@@ -69,6 +69,11 @@ describe('이전과 다음', () => {
     ]);
   });
 
+  it('마지막 사진이 칸에서 빠지고 다음 쪽이 오면 그 사진 뒤로 잇는다', () => {
+    expect(viewOrder(['a', 'b'], ['a', 'c'], new Set(['b']))).toEqual(['a', 'b', 'c']);
+    expect(viewOrder(['b'], ['c'], new Set(['b']))).toEqual(['b', 'c']);
+  });
+
   it('바뀐 것이 없으면 같은 목록이다', () => {
     const before = ['a', 'b'];
     expect(viewOrder(before, ['a', 'b'], new Set())).toBe(before);

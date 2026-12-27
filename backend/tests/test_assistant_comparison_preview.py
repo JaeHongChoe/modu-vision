@@ -6,7 +6,8 @@ from fastapi import HTTPException
 from backend.api.v2 import model_manifests, store
 from backend.assistant.comparison_preview import NOT_COMPARABLE, preview_comparison
 from backend.assistant.tool_help import PROVIDER_NAMES
-from backend.tests.test_api_v2 import imported, wait as wait_job
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
+from backend.tests.test_api_v2 import wait as wait_job
 from backend.tests.test_assistant_product_journeys import API, product_session, respond, start_journey  # noqa: F401
 from backend.tests.test_team_assistant import session, wait  # noqa: F401
 
@@ -54,10 +55,12 @@ def test_parent_reader_uses_childs_recorded_test_cohort(recorded):
 
 def test_comparison_names_the_holdout_before_opening_it(product_session):  # noqa: F811
     _, client = product_session
-    project = client.post(API, json={"name": "비교", "task": "classification", "normalLabel": "양품"}).json()["id"]
+    project = client.post(API, json={"name": "비교", "task": "classification", "normalLabel": "OK"}).json()["id"]
     base = f"{API}/{project}"
-    imported(client, project, labels=("양품", "불량"), per_label=16)
-    search = client.post(base + "/training", json={"speed": "fast", "candidateBudget": 2})
+    imported_learnable(client, project)
+    # Named: from nothing the automatic training has one candidate, and a comparison needs two models (R283).
+    search = client.post(base + "/training/search", json=dict(maxRuns=2, candidates=[
+        dict(SMALL_RECIPE, augmentation=augmentation) for augmentation in ("none", "standard")]))
     search.raise_for_status()
     ranked = wait_job(client, project, search.json()["id"])
     assert ranked["state"] == "done" and ranked["split"] == "val"
@@ -125,3 +128,22 @@ def test_comparison_names_the_holdout_before_opening_it(product_session):  # noq
     rid, card = request("같은 모델을 다시 비교하십시오.", models)
     assert "이미" in " ".join(card["target"]["writeChange"]["lines"])
     respond(client, rid, "approval", card, approve=False)
+
+
+def test_a_long_run_of_blanks_costs_no_more_than_its_length():
+    """S3-3과 같은 형태의 정규식입니다. 사용자의 말을 이벤트 루프에서 대조하므로 비용이 길이에 비례해야 합니다."""
+    import time
+
+    from backend.assistant import comparison_preview, project_creation
+
+    words = {word: [word + " " * 3900 + "x"] for word in ("검증", "시험", "미검률", "팀 전체", "기본 역할")}
+    words["따옴표"] = ["‘" * 3900]
+    access = dict(projectName="검사", mode="team", previousMode="assigned", defaultRole=None, nextDefaultRole="viewer")
+    started = time.thread_time()
+    for said in words.values():
+        assert not comparison_preview.requests_validation(said)
+        assert project_creation.prepare(dict(name="검사", missRateTarget=.02), said).get("missRateTarget") is None
+        with pytest.raises(HTTPException):
+            project_creation.require_access_request("set_access", access, said)
+    assert time.thread_time() - started < .1
+    assert comparison_preview.requests_validation(["검증" + " " * 3900 + "사진만 비교하십시오."])

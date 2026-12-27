@@ -13,6 +13,9 @@ def read(root, filename):
     path = root / filename
     if root.is_symlink() or root.parent.is_symlink() or path.is_symlink():
         raise ApiV2Error(409, "model_not_ready", "모델 기록을 확인하십시오.")
+    if filename == "model_meta.json":
+        from . import model_description
+        return model_description.file(path, required=True)
     return model_files.settings(path)
 
 
@@ -56,17 +59,17 @@ def evaluation_photos(project, digest, result):
                 continue  # Never scored by the engine; a later photo may have the same name.
             key = (photo.get("label"), photo.get("file"))
             by_label[key] = pid if key not in by_label else None
-    rows = []
-    for row in result["photos"]:
+
+    def found(row):
         pid = row.get("photoId") or by_label.get((row.get("truth"), row["name"]))
         source = photos.get(pid)
         if not source or source.get("file") != row["name"] or (
             project["task"] == "classification" and source.get("label") != row.get("truth")
         ):
-            rows.append(dict(row, photoId=None))
-            continue
-        rows.append(dict(row, photoId=pid, width=source.get("width"), height=source.get("height")))
-    return dict(result, photos=rows)
+            return dict(row, photoId=None)
+        return dict(row, photoId=pid, width=source.get("width"), height=source.get("height"))
+
+    return dict(result, **{key: list(map(found, result[key])) for key in ("photos", "mistakes") if result.get(key)})
 
 
 def _test_is_open(project, root, model_id):
@@ -106,8 +109,10 @@ def _write(root, rows):
 
 def results(project, model_id):
     from . import evaluation_jobs
+    from . import stored_results
     from .training_options import split_digest
 
+    stored_results.require(project, model_id, "patch-results.json")
     root = Path(project["models_dir"]) / model_id
     evaluation_jobs.evaluated(project, model_id, "test",
                               lambda: None if _test_is_open(project, root, model_id) else True,
@@ -135,17 +140,12 @@ def results(project, model_id):
             ]
             for t in labels
         ]
-        mistakes = []
-        for row in photos:
-            if row["truth"] != row["prediction"]:
-                pid = job.get("photos", {}).get(row["truth"] + "/" + row["name"])
-                mistakes.append(
-                    dict(
-                        **row,
-                        photoId=pid,
-                        summary=f"정답 {row['truth']}, 예측 {row['prediction']}",
-                    )
-                )
+        photos = evaluation_photos(project, job["manifestDigest"], dict(photos=photos))["photos"]
+        mistakes = [
+            dict(row, summary=f"정답 {row['truth']}, 예측 {row['prediction']}")
+            for row in photos
+            if row["truth"] != row["prediction"]
+        ]
         extra.update(
             confusion=dict(labels=labels, cells=cells),
             correct=sum(cells[i][i] for i in range(len(labels))),

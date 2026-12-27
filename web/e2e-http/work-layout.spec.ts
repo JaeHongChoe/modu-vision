@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './late';
 import { partImage, png, writeSegmentationSet } from './images';
 import { api, backend, seedDetection, token, trainFast, until, upload } from './site-helpers';
 

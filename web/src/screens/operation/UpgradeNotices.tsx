@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useApi, type Project } from '../../api';
 import type { OperationsStatus } from '../../api/generated';
@@ -11,7 +12,7 @@ import { overview as M } from '../../messages.operation';
  * 업데이트가 끈 자동 합격 설정, 되돌린 목표 미검률, 올린 최소 불량 장수의 알림과, 내용이 손상되어 보내지 못한 통보.
  * 담당자나 관리자가 읽었다고 기록할 때까지 운영 모델이 바뀌어도 남는다.
  */
-export function UpgradeNotices({
+export function UpgradeAcknowledgement({
   project,
   status,
   onChanged,
@@ -30,17 +31,42 @@ export function UpgradeNotices({
       ),
     onSettled: () => onChanged(),
   });
+  const unread = status?.unreadNotices;
+  return (
+    <div className="row">
+      {canAcknowledge ? (
+        <Button
+          size="sm"
+          disabled={acknowledge.isPending}
+          onClick={() => acknowledge.mutate(unread?.items ?? [])}
+        >
+          {M.upgradeNotices.acknowledge}
+        </Button>
+      ) : (
+        <p className="small muted">{M.upgradeNotices.askManager}</p>
+      )}
+      {acknowledge.isError && (
+        <span className="form-error" role="alert">
+          {M.upgradeNotices.failed}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function upgradeNotices(status: OperationsStatus | undefined) {
   const withdrawal = status?.exceptionWithdrawal;
   const target = status?.missTargetReset;
   const minimum = status?.minimumReset;
   const unread = status?.unreadNotices;
-  if (!withdrawal && !target && !minimum && !unread) return null;
-  return (
-    <>
-      {withdrawal && (
+  return {
+    withdrawal: withdrawal && {
+      title: M.exceptionWithdrawn.title,
+      count: withdrawal.releasesWithdrawn || 1,
+      render: (compact: boolean) => (
         <WarningBox
           tone="warn"
-          title={M.exceptionWithdrawn.title}
+          title={compact ? '' : M.exceptionWithdrawn.title}
           body={[
             withdrawal.message,
             M.exceptionWithdrawn.releases(withdrawal.releasesWithdrawn ?? 0),
@@ -49,11 +75,15 @@ export function UpgradeNotices({
             .filter(Boolean)
             .join(' ')}
         />
-      )}
-      {target && (
+      ),
+    },
+    target: target && {
+      title: M.missTargetReset.title,
+      count: 1,
+      render: (compact: boolean) => (
         <WarningBox
           tone="warn"
-          title={M.missTargetReset.title}
+          title={compact ? '' : M.missTargetReset.title}
           body={[
             target.message,
             M.missTargetReset.values(rateText(target.previousTarget), rateText(target.target)),
@@ -62,11 +92,15 @@ export function UpgradeNotices({
             .filter(Boolean)
             .join(' ')}
         />
-      )}
-      {minimum && (
+      ),
+    },
+    minimum: minimum && {
+      title: M.minimumReset.title,
+      count: 1,
+      render: (compact: boolean) => (
         <WarningBox
           tone="warn"
-          title={M.minimumReset.title}
+          title={compact ? '' : M.minimumReset.title}
           body={[
             minimum.message,
             M.minimumReset.values(minimum.previousMinimum, minimum.minimum),
@@ -75,10 +109,14 @@ export function UpgradeNotices({
             .filter(Boolean)
             .join(' ')}
         />
-      )}
-      {unread && (
+      ),
+    },
+    unread: unread && {
+      title: M.unreadNotices.title,
+      count: unread.count,
+      render: (compact: boolean) => (
         <div className="warn" role="group" aria-label={M.unreadNotices.title}>
-          <b>{M.unreadNotices.title}</b>
+          {!compact && <b>{M.unreadNotices.title}</b>}
           <p>{M.unreadNotices.body(unread.count)}</p>
           <ul aria-label={M.unreadNotices.listLabel}>
             {unread.items.map((n) => (
@@ -100,25 +138,20 @@ export function UpgradeNotices({
             <p className="small">{M.unreadNotices.more(unread.count - unread.items.length)}</p>
           )}
         </div>
-      )}
-      <div className="row">
-        {canAcknowledge ? (
-          <Button
-            size="sm"
-            disabled={acknowledge.isPending}
-            onClick={() => acknowledge.mutate(unread?.items ?? [])}
-          >
-            {M.upgradeNotices.acknowledge}
-          </Button>
-        ) : (
-          <p className="small muted">{M.upgradeNotices.askManager}</p>
-        )}
-        {acknowledge.isError && (
-          <span className="form-error" role="alert">
-            {M.upgradeNotices.failed}
-          </span>
-        )}
-      </div>
+      ),
+    },
+  };
+}
+
+export function UpgradeNotices(props: Parameters<typeof UpgradeAcknowledgement>[0]) {
+  const items = Object.entries(upgradeNotices(props.status)).filter(([, item]) => item);
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map(([key, item]) => (
+        <Fragment key={key}>{item?.render(false)}</Fragment>
+      ))}
+      <UpgradeAcknowledgement {...props} />
     </>
   );
 }

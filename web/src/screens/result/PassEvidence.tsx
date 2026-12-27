@@ -2,13 +2,14 @@ import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ApiError, useAnomalyChange, useProject, type Project } from '../../api';
-import type { PassEvidence } from '../../api/passEvidence';
+import type { CutoffRemedy, PassEvidence } from '../../api/passEvidence';
 import type { SuspensionReason } from '../../api/anomaly';
 import { Button } from '../../components/Button';
 import { TypedConfirmDialog } from '../../components/Dialogs';
 import { ProgressBar } from '../../components/ProgressBar';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { RoutingForecastBlock } from './RoutingForecast';
+import { PassProgressDetails, PassProgressLine } from './PassProgress';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import {
@@ -23,10 +24,10 @@ import {
   percentText,
   type EvidenceState,
 } from '../../domain/passEvidence';
-import { evidence as M, evidenceTime } from '../../messages.evidence';
+import { evidence as M, evidenceTime, holdAdvice } from '../../messages.evidence';
 import { home } from '../../messages.home';
 import { overview } from '../../messages.operation';
-import { holdAction, storedFirst } from '../../domain/nextStep';
+import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
 import { useFieldNotice } from '../../api/homeHooks';
 
@@ -99,6 +100,7 @@ export function evidenceSummary(
   if (
     !e.passCriterion ||
     e.reason === 'normal_label_changed' ||
+    e.reason === 'label_added_after_training' ||
     e.reason?.startsWith('inspection_region_')
   )
     return summary;
@@ -219,6 +221,9 @@ export function PassEvidencePanel({
         </div>
       )}
 
+      <PassProgressLine forecast={forecast.data} />
+      {open && <PassProgressDetails forecast={forecast.data} />}
+
       {canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
           projectId={project.id}
@@ -242,7 +247,11 @@ export function PassEvidencePanel({
             <Link
               className="btn primary sm"
               to={`/p/${project.id}/${ACTION[action].path}`}
-              title={ACTION[action].after}
+              title={
+                e.reason === 'label_added_after_training'
+                  ? holdAdvice(e.reason)
+                  : ACTION[action].after
+              }
             >
               {ACTION[action].label}
             </Link>
@@ -352,7 +361,7 @@ function EvidenceDetails({
         e.reason &&
         !(designationBlocked && e.reason === 'scratch_initialization') &&
         state !== 'open' &&
-        state !== 'unverified' && <p>{M.reason[e.reason] ?? M.reason.other}</p>
+        state !== 'unverified' && <p>{holdAdvice(e.reason, e.remedy)}</p>
       )}
       <ReentryDetails evidence={e} />
       {ff && (
@@ -648,7 +657,8 @@ function ProjectHeldFromDetail({
 }
 
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string): string {
+export function refusalReason(reason: string, remedy?: CutoffRemedy): string {
+  if (neverOpens(reason)) return `${M.summary.held[reason]} ${holdAdvice(reason, remedy)}`;
   const refusal = M.actions.releaseRefused;
   if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];
   const why = Object.hasOwn(M.reason, reason) ? M.reason[reason] : null;
@@ -686,7 +696,7 @@ export function AutoPassRelease({ project }: { project: Project }) {
     state === 'held' && !reasonOk && e.reason !== null
       ? project.task === 'anomaly'
         ? M.actions.noException
-        : refusalReason(e.reason)
+        : refusalReason(e.reason, e.remedy)
       : null;
   const revision =
     e.releaseRevision ??

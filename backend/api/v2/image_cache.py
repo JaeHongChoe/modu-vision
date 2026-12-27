@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from backend.api.routes_dataset import THUMBNAIL_CACHE_DIR
+from .inspection_writes import prediction_write
 
 
 def cached(key, render):
@@ -20,6 +21,11 @@ def cached(key, render):
 
 
 def write(path, data):
+    with prediction_write():
+        _write(path, data)
+
+
+def _write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as file:
         temporary = Path(file.name)

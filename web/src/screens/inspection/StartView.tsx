@@ -1,5 +1,6 @@
+import { sbStart } from '../../messages.sbStart';
 import { watchHistory } from '../../messages.inspect';
-import { storageWarning } from '../../api/errors';
+import { recordWarning } from '../../api/errors';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
@@ -82,13 +83,14 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const admin = useCanAdminister();
   const { chosen, select: setFolder, missing: removed } = useFolderChoice(choices);
   const source = useInputFolder(project.id, folders.data, kind === 'folder' ? chosen : '');
-  const listingStorage = storageWarning(listing.error);
+  const listingStorage = recordWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
-  const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;
+  const storage = hasModel ? (recordWarning(runs.error) ?? listingStorage) : null;
   const retryStorage = () => {
-    if (storageWarning(runs.error)) void runs.refetch();
+    if (recordWarning(runs.error)) void runs.refetch();
     if (filter !== 'available' && listingStorage) void listing.refetch();
   };
+  const initialReadFailed = hasModel && filter === 'available' && listing.isError && !storage;
   const active =
     !runs.isError &&
     (runs.data ?? []).find(
@@ -156,6 +158,9 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 
       {/* 시작을 막는 저장소 오류와 진행 중인 검사는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
       {!model.blocked && storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
+      {initialReadFailed && (
+        <ErrorBlock message={M.runsFailed} onRetry={() => void listing.refetch()} />
+      )}
       {!model.blocked && hasModel && active && (
         <WarningBox
           tone="info"
@@ -291,7 +296,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
                       </FolderSelect>
                       <InputFolderPath folder={source} />
                       <span className="hint">{M.folderNote}</span>
-                      {!source.refused && <span className="hint">{M.folderOnce}</span>}
+                      <span className="hint">{M.folderOnce}</span>
                     </div>
                   )}
                 </div>
@@ -384,6 +389,11 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
           <div className="footbar sticky start-bar">
             <div>
               <InputFolderAnswer folder={source} />
+              {kind === 'upload' && !reading && !files.length && !gatePending && !forbidden && (
+                <p className="small" role="status">
+                  {sbStart.choosePhotos}
+                </p>
+              )}
               {!project.activeModelId && !gatePending && !forbidden && (
                 <p className="small">
                   <Pill tone="warn">{O.trial.tag}</Pill> {O.trial.before}
@@ -434,7 +444,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         </div>
         <p className="small muted">{M.archiveFilterNote[filter]}</p>
         {listing.isLoading && <LoadingBlock />}
-        {listing.isError && (!storage || !listingStorage) && (
+        {listing.isError && !initialReadFailed && (!storage || !listingStorage) && (
           <ErrorBlock
             message={listingStorage ?? M.runsFailed}
             onRetry={() => void listing.refetch()}

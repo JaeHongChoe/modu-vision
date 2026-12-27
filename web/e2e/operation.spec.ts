@@ -180,9 +180,12 @@ test('운영 모델이 없으면 현황은 다음 할 일 하나를 말한다', 
     .getByRole('button', { name: '운영', exact: true })
     .click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
-  await expect(page.locator('#main').getByRole('status')).toContainText(
-    '운영 모델을 지정하면 운영을 시작합니다',
-  );
+  await expect(
+    page
+      .locator('#main')
+      .getByRole('status')
+      .filter({ hasText: '운영 모델을 지정하면 운영을 시작합니다' }),
+  ).toBeVisible();
   await expect(page.getByRole('heading', { name: '상태' })).toHaveCount(0);
   await page.getByRole('button', { name: '결과 확인으로' }).click();
   await expect(page).toHaveURL(/\/result$/);
@@ -256,6 +259,14 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   );
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
   const main = page.locator('#main');
+  for (const name of [
+    /자동 합격 예외를 해제/,
+    /목표 미검률을 기본값/,
+    /최소 불량 장수를 30장/,
+    /현장 확인 결과를 다시 세어/,
+  ]) {
+    await main.getByRole('button', { name }).click();
+  }
   await expect(
     main.getByText('이전에 허용한 예외를 해제했습니다.', { exact: false }),
   ).toBeVisible();
@@ -293,4 +304,15 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
     0,
   );
   await expect(main.getByText('현장 확인 결과를 다시 세어 자동 합격을 닫았습니다')).toBeVisible();
+});
+
+test('운영 현황에 상태 계산 오류로 빠진 검사 수와 복원하지 말라는 안내가 보인다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&record=omitted-inspections');
+  await expect(
+    page.getByText(
+      '검사 2건의 상태를 계산하지 못해 목록에서 제외했습니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.',
+    ),
+  ).toBeVisible();
 });

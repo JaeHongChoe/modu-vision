@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { randomBytes } from 'node:crypto';
 
 // 사람과 역할: 역할 변경의 되돌리기와, 자신의 담당자 권한을 내려놓은 사람에게 보이는 결과.

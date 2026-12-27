@@ -100,6 +100,27 @@ def seed(app, api):
     return pid, project, store.v2_dir(project), decision_records
 
 
+@pytest.mark.parametrize("odd", ([1], "held", dict(config=1), dict(key="no model"), dict(key='["m"]', stream="held"),
+                                 {name: value for name, value in drawn(key='["m"]', config=dict(modelId="m")).items()
+                                  if name != "wouldPass"}))
+@pytest.mark.parametrize("source", ("run", "watch"))
+def test_a_reject_with_an_odd_sample_assignment_stays_in_the_failed_count(server, source, odd):
+    """An assignment nobody can interpret is no evidence, and no reason to leave a person's reject out of the yield."""
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    reject = decided(dict(line("run-1", "불합격", human="NG"), source=source, fieldAssignment=odd))
+    passed = decided(dict(line("run-2", "합격", human="OK"), source=source,
+                        fieldAssignment=drawn(key='["m"]', config=dict(modelId="m"), automaticPass=False)))
+    assert trends.fact(reject)["final"] == "F" and trends.fact(reject)["routed"] == 1
+    with ledger.connection(directory) as db:
+        for item in (reject, passed):
+            put(ledger, db, item)
+        rows = db.execute("select id, final from mes.trend_facts order by id").fetchall()
+        failed, good = db.execute("select sum(fail), sum(pass) from mes.trend_totals").fetchone()
+    assert [tuple(row) for row in rows] == [("run-1", "F"), ("run-2", "P")]
+    assert (failed, good) == (1, 1)
+
+
 def test_daily_review_workload_uses_local_operating_days_and_excludes_trials(server):
     from backend.api.v2.routing_forecast import daily_volume
 
@@ -306,6 +327,31 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
     assert api.get(f"/api/v2/projects/{pid}/operation-trends?days=367").status_code == 422
 
 
+def test_a_miss_of_the_model_before_stays_in_the_report_after_another_is_designated(server):
+    app, api = server
+    pid, _, directory, ledger = seed(app, api)
+    url = f"/api/v2/projects/{pid}/operation-trends?days=7"
+    records = [
+        decided(line("own", "합격", human="OK", when=at(1))),
+        decided(line("missed", "불합격", human="NG", when=at(1), model="before")),
+        decided(line("good", "합격", human="OK", when=at(1), model="before")),
+        line("open", "재검", when=at(1), model="before"),
+        # Neither held as good by its model, nor in the selected dates, nor of an inspection in operation.
+        decided(line("seen", "불합격", model_verdict="NG", human="NG", when=at(1), model="third")),
+        decided(line("past", "불합격", human="NG", when=at(40), model="before")),
+        decided(line("trial", "불합격", human="NG", when=at(1), model="other", trial=True)),
+    ]
+    with ledger.connection(directory) as db:
+        put(ledger, db, records[0])
+    assert api.get(url).json()["hold"]["earlier"] is None
+    with ledger.connection(directory) as db:
+        for item in records[1:]:
+            put(ledger, db, item)
+    hold = api.get(url).json()["hold"]
+    assert (hold["modelId"], hold["held"], hold["confirmedFail"], hold["misses"]) == ("active", 1, 0, [])
+    assert hold["earlier"] == dict(models=1, held=3, confirmedFail=1)
+
+
 @pytest.mark.parametrize("counted", ("held_ok", "held_ng"))
 def test_a_waiting_pass_leaves_the_passed_only_when_it_was_counted_there(server, monkeypatch, counted):
     """A held photo whose pass waits for a second person is open. A rule that already counts it as a miss (a defect
@@ -426,7 +472,7 @@ def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_
     with trends.store.transaction(project) as state:
         state["archivedInspections"] = {jid: {"at": at()} for jid in (run, watch, saved)}
     before = report()
-    assert before["openDeletedReviews"] == before["deletedPending"] == before["hold"]["deletedOpen"] == 0
+    assert before["openDeletedReviews"] == before["deletedPending"] == before["deletedPhotos"] == before["hold"]["deletedOpen"] == 0
     assert before["totals"]["pending"] == 5 and before["hold"]["open"] == 3
     assert all(miss["imageUrl"] and not miss["inspectionDeleted"] for miss in before["hold"]["misses"])
     with trends.store.transaction(project) as state:
@@ -437,6 +483,7 @@ def test_deleted_inspections_retain_totals_but_identify_unavailable_reviews_and_
         assert after["totals"] == before["totals"] and after["days"] == before["days"]
         assert after["openLineReviews"] == 1
         assert after["deletedPending"] == 3 and after["openDeletedReviews"] == 4
+        assert after["deletedPhotos"] == 4  # of the seven; not the trial photo, nor the one before these dates
         assert after["hold"]["open"] == 3 and after["hold"]["deletedOpen"] == 1
         assert after["hold"]["confirmedFail"] == 2
         misses = {miss["decisionId"]: miss for miss in after["hold"]["misses"]}
@@ -950,3 +997,19 @@ def test_a_damaged_field_cannot_make_the_ledger_unreadable_or_hide_a_rejection(s
     assert result["uncertainRecords"] == 1
     assert result["totals"]["failed"] == result["failedPhotos"] == 1
     assert result["openLineReviews"] is None
+
+
+def test_an_unclear_answer_still_holds_the_pass_in_trends_and_deleted_inspections(tmp_path):
+    from backend.api.v2 import decision_records as ledger
+
+    # Switching off two-person checks cannot clear a kept answer that does not match.
+    state = dict(secondCheckPercent=0, reviewResults={"second/inspection/run-1/90": None})
+    row = decided(dict(line("run-1", "합격", human="OK"), source="run", runId="run", rowId=1))
+    assert ledger.pass_held(row, {}) is None
+    assert ledger.pass_held(row, state)
+    with ledger.connection(tmp_path) as db:
+        db.execute("insert or replace into mes.trend_ready values(?, 0, 1)", (trends.FILL_REVISION,))
+        ledger.save(db, row)
+        assert not list(trends._waiting_passes(db, {}, "1", ()))
+        assert [held["id"] for held in trends._waiting_passes(db, state, "1", ())] == ["run-1"]
+        assert trends._deleted_reviews(db, {"run"}, "2000", "2100", "active", state)[:2] == (1, 1)

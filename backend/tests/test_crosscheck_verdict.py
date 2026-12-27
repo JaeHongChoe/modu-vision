@@ -17,7 +17,7 @@ import pytest
 
 from backend.api.v2 import inspection, store
 from backend.tests.photo_shown import look
-from backend.tests.test_api_v2 import create, imported, png, server, train  # noqa: F401  (fixture)
+from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -45,7 +45,7 @@ def goodbad(app, api, name, *, designated=True):
     base = f"/api/v2/projects/{pid}"
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     project = project_of(app, pid)
     with store.transaction(project) as state:
         store.add_job(state, "model", "training", last_state="done")
@@ -335,7 +335,7 @@ def test_change_during_a_running_inspection_stops_later_passes(server, monkeypat
         elif change == "target":
             api.patch(base, json={"missRateTarget": .01}).raise_for_status()
         elif change == "normal":
-            api.patch(base, json={"normalLabel": "NG"}).raise_for_status()
+            save_good_label(api, base, "NG").raise_for_status()
         elif change == "revoke":
             allow_exception(api, base, False).raise_for_status()
         else:
@@ -427,7 +427,7 @@ def test_sorting_project_with_a_class_named_ok_reports_no_pass(server, monkeypat
     base = f"/api/v2/projects/{pid}"
     for label in ("OK", "NG"):
         api.post(base + "/labels", json={"name": label}).raise_for_status()
-    api.patch(base, json={"normalLabel": None}).raise_for_status()  # the manager: no label means good here
+    save_good_label(api, base, None).raise_for_status()  # the manager: no label means good here
     project = project_of(app, pid)
     with store.transaction(project) as state:
         store.add_job(state, "model", "training", last_state="done")

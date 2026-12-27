@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { confirmScratchStart, fixture } from './site-helpers';
 
 async function seed() {

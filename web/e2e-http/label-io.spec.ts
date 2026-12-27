@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './late';
 import { openTool } from '../e2e/home';
 import { listZip, readEntry } from '../src/domain/zip';
 import { api, backend, call, detectionImage, token, upload } from './site-helpers';
@@ -189,6 +189,8 @@ test('이미 있는 사진에 이름표를 넣고, 확인된 불량 없음과 �
       { cls: '찍힘', x: 10, y: 12, w: 20, h: 9 },
     ]);
     expect(named.get(photos[2]!.name)!.reviewed).toBe(false);
+    await done.getByRole('button', { name: '다음: 학습' }).click();
+    await expect(page).toHaveURL(/\/train$/);
   } finally {
     source.remove();
   }

@@ -1,5 +1,5 @@
 import { request as send } from 'node:http';
-import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from './late';
 import { largePng } from './images';
 import { api, backend, seedDetection, token, trainFast, until, upload } from './site-helpers';
 

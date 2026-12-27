@@ -195,7 +195,8 @@ def expected(project, state, identifiers):
 
         def passes(settings):
             stops, modes = pass_stops.Stops(project, settings, db), {}
-            return [one(record_recovery.readable(body), settings, stops, modes) for *_, body in rows]
+            with stops.originals():
+                return [one(record_recovery.readable(body), settings, stops, modes) for *_, body in rows]
 
         def one(item, *given):
             try:
@@ -366,20 +367,21 @@ def _differing(directory, db, rows):
         except (decision_records.CannotTell, ApiV2Error, sqlite3.Error, OSError, ValueError):
             return None
     stops, modes, found = pass_stops.Stops(project, state, db), {}, {}
-    for identifier, verdict, sure, oid, body in rows:
-        if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
-            continue   # the newest notice is on its way and will say what stands then
-        item = record_recovery.readable(body)
-        try:
-            passes = item is not None and _passes(directory, item, state, stops, modes)
-        except (ApiV2Error, sqlite3.Error, OSError):
-            continue
-        except decision_records.ODD:
-            passes, item = False, None
-        _named(directory, identifier, body is not None and item is None)
-        # (What was told can be damaged itself: then nobody knows it, and it is told again.)
-        if passes is not None and (passes != (verdict in PASS) or not sure or verdict not in KNOWN):
-            found[identifier] = passes
+    with stops.originals():
+        for identifier, verdict, sure, oid, body in rows:
+            if oid is not None and db.execute("select 1 from mes.outbox where id=?", (oid,)).fetchone():
+                continue   # the newest notice is on its way and will say what stands then
+            item = record_recovery.readable(body)
+            try:
+                passes = item is not None and _passes(directory, item, state, stops, modes)
+            except (ApiV2Error, sqlite3.Error, OSError):
+                continue
+            except decision_records.ODD:
+                passes, item = False, None
+            _named(directory, identifier, body is not None and item is None)
+            # (What was told can be damaged itself: then nobody knows it, and it is told again.)
+            if passes is not None and (passes != (verdict in PASS) or not sure or verdict not in KNOWN):
+                found[identifier] = passes
     return found
 
 

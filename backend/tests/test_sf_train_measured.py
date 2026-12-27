@@ -1,19 +1,19 @@
 """The model list may show a time this server recorded for the same kind of model, also from another project (S48)."""
-import json
 import os
 from pathlib import Path
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import model_timing
+from backend.tests.test_api_v2 import anomaly_engine_installed
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 
-def keep(project, model, kind, median, *, at="2026-12-20T00:00:00Z", name="model_meta.json", stamp=1000):
+def keep(project, model, kind, median, *, at="2026-12-20T00:00:00Z", stamp=1000):
     """A trained model's folder with the record of its training and its measured time."""
     folder = Path(project["models_dir"]) / model
-    folder.mkdir(parents=True)
-    (folder / name).write_text(json.dumps(kind), encoding="utf-8")
+    write_model(folder, project["task"], **kind)
     record = model_timing.summarize(model, [median / 1000] * 3, [(1280, 960)] * 3, source="measurement", warmup=2,
                                     input_size=[640, 640], actor="kim", load=0.1)
     model_timing._write(folder, dict(record, measuredAt=at))
@@ -79,11 +79,12 @@ def test_the_own_project_comes_first_then_other_projects_of_the_task_the_person_
 
 def test_an_anomaly_model_is_named_by_its_own_record_and_a_broken_folder_is_left_out(site):
     create, _, times, _ = site
-    mine = create("이상 부품", "anomaly")
-    keep(mine, "job_bank", {"backbone": "resnet18.a1_in1k", "rows": []}, 61.0, name="patchcore-input.json")
-    broken = keep(mine, "job_broken", {}, 70.0, name="patchcore-input.json")
+    with anomaly_engine_installed():
+        mine = create("이상 부품", "anomaly")
+    keep(mine, "job_bank", {"backbone": "resnet18.a1_in1k", "rows": []}, 61.0)
+    broken = keep(mine, "job_broken", {}, 70.0)
     (broken / "patchcore-input.json").write_text("[", encoding="utf-8")
-    unnamed = keep(mine, "job_record", {"backbone": "resnet34.a1_in1k"}, 70.0, name="patchcore-input.json")
+    unnamed = keep(mine, "job_record", {"backbone": "resnet34.a1_in1k"}, 70.0)
     (unnamed / model_timing.FILE).write_text("{}", encoding="utf-8")
     assert {k: t["medianMs"] for k, t in times(mine).json()["measuredTimes"].items()} == {"resnet18.a1_in1k": 61.0}
 

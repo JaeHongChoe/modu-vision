@@ -1,3 +1,4 @@
+import { captureLabelPage } from './label-page';
 import { resultInspection } from './result-actions';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { designate } from './designate';
@@ -104,7 +105,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
       page.getByRole('status').filter({ hasText: /합격으로 확정해 서버에 기록했습니다/ }),
     ).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(counts).toContainText('재검 대기 7장');
+    await expect(counts).toContainText('확인 대기 7장');
     const decided = page.locator('table.run-table tbody tr', {
       hasText: '합격으로 확정 · 시험 사용자',
     });
@@ -128,7 +129,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await review.getByLabel('처리 불가 사유').fill('파일이 손상되어 다시 받습니다.');
     await close.click();
     await page.keyboard.press('Escape');
-    await expect(counts).toContainText('재검 대기 6장');
+    await expect(counts).toContainText('확인 대기 6장');
   });
 
   test('다른 곳에서 검사 기준이 바뀌었으면 확정하지 않고 이유를 알린 뒤 최신 상태를 읽는다', async ({
@@ -143,7 +144,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
       page.getByText(/판정 기준이 다른 곳에서 바뀌어 확정을 기록하지 않았습니다/).first(),
     ).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(counts).toContainText('재검 대기 8장');
+    await expect(counts).toContainText('확인 대기 8장');
     // 최신 기준으로 다시 확정하면 기록된다
     await page
       .getByRole('button', { name: '확인 시작' })
@@ -360,12 +361,23 @@ test.describe('영역 분할: 예측 마스크와 이름표 내보내기', () =>
     await expect(png).toBeDisabled();
     await expect(page.getByText(/확인하지 않은 사진은 내보낼 수 없습니다/)).toBeVisible();
     // 불량 없음으로 확인하면 내려받을 수 있다
-    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+    const start = await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return performance.now();
+    });
+    await page.waitForFunction((at) => performance.now() - at >= 400, start);
     await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
     await page.getByRole('button', { name: '이전' }).click();
     await expect(png).toBeEnabled();
     const [pngDownload] = await Promise.all([page.waitForEvent('download'), png.click()]);
     expect(pngDownload.suggestedFilename()).toMatch(/\.mask\.png$/);
+    await expect(page.locator('.toast')).toContainText('파일 내려받기를 시작했습니다.');
+    await captureLabelPage(page, 'export');
+    const side = page.locator('.detside .allowance-line');
+    await expect(side).toContainText('더 올릴 수 있는 파일');
+    await expect(page.locator('.data-screen > .allowance-line')).toHaveCount(0);
+    await captureLabelPage(page, 'balance-mask', side);
     const [jsonDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: 'LabelMe JSON' }).click(),
@@ -502,10 +514,15 @@ test.describe('실험용 패치 모델', () => {
 
     // 찾은 영역(후보) 표시를 끄면 서버가 겹침 없이 그린 원본 사진 그대로 보인다
     const image = review.locator('.review-image img').first();
-    const withOverlay = await image.getAttribute('src');
+    const bare = await image.getAttribute('src');
+    await expect(review.locator('.zs-paint')).toHaveCount(0);
+    const paint = review.getByRole('checkbox', { name: '기준 이상 영역에 색 표시' });
+    await paint.check();
+    await expect(review.locator('.zs-paint')).toBeVisible();
+    await paint.uncheck();
     await review.getByRole('checkbox', { name: '찾은 영역 표시' }).uncheck();
-    await expect(review.getByText(/원본 사진 그대로 보입니다/)).toBeVisible();
-    await expect.poll(async () => image.getAttribute('src')).not.toBe(withOverlay);
+    await expect(review.locator('.zs-paint, .zs-outlines')).toHaveCount(0);
+    expect(await image.getAttribute('src')).toBe(bare);
     await expect(
       review.getByRole('link', { name: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)', exact: true }),
     ).toBeVisible();

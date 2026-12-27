@@ -83,6 +83,8 @@ health() {
 
 "$root/controller" start
 health "$old"
+# This installation has no service environment file; a backup refuses unless that is said.
+export MODU_SERVICE_ENV=/dev/null
 git show "$new:deploy/upgrade" > "$root/upgrade"
 chmod 700 "$root/upgrade"
 set +e

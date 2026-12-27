@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-from . import moves, routes, store
+from . import label_names, moves, routes, store
 from .errors import ApiV2Error
 
 MANIFEST = "photos.json"
@@ -403,7 +403,7 @@ def _relabel(project, state, labels):
             normal = store.normal_label(state)
             if normal and not known and store.label_key(normal) == store.label_key(label):
                 label = normal  # The project named its good label before its first photo had one.
-            store.label_taken(state, label)
+            label_names.add(project, state, [label], source="file")
             known.add(label)
         if photo["label"] == label:
             continue

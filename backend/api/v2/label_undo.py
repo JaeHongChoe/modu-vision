@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from . import access, legacy_inputs, moves, photo_pages, routes, store
-from .label_requests import refuse_label
+from .label_requests import identity, refuse_label, refuse_open
 from .response_models import PhotosMoved
 
 router = APIRouter()
@@ -78,7 +78,10 @@ def _remembered(project, revisions, actor):
 def _present(state, name, renames):
     """The name a kind has today, when it was renamed after the move."""
     for old, new in (state.get("labelRenames") or [])[renames:]:
-        name = new if name == old else name
+        if name is not None and name == old:
+            if new is None:
+                return name  # The caller skips a label that is no longer listed.
+            name = new
     return name
 
 
@@ -103,8 +106,8 @@ def undo_label_move(project_id: str, request: Request, body: UndoLabelMove) -> d
             access.check_photo_claim(request, state, pid)
             legacy_inputs.require_readable(photo)
             restore[pid] = dict(before, label=earlier)
+        refuse_open(state, restore, identity(request))
         for label in {before["label"] for before in restore.values()}:
-            store.label_by_photo(state, label)
             # The rule that needs a second person holds for an undo too: a recorded miss does not become good here.
             refuse_label(project, state, [pid for pid, before in restore.items() if before["label"] == label], label)
         if restore:

@@ -395,6 +395,8 @@ def test_trial_proposals_keep_their_origin_and_compare_before_a_pass_hold(server
         db.execute("create table photos(id integer primary key,name text,result text,decision text,reviewer text,reviewedAt text)")
         db.execute("insert into photos values(1,'trial.png',?,'OK','operator','2026-01-02')",
                    (json.dumps({"verdict": "REVIEW", "heldModelGood": True}),))
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(dict(mode="inspection", trial=True, classes=["NG", "OK"])),))
     with decision_records.connection(store.v2_dir(project)) as db:
         decision_records.save(db, dict(decisionId=did, time="2026-01-01", source="run", name="trial.png",
                                        photoHash=digest, trial=True, modelVerdict="REVIEW", modelWouldPass=True,

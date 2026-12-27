@@ -12,8 +12,9 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import model_manifests, store
+from backend.api.v2 import model_manifests, routes, store
 from backend.main import create_app
 
 from .evaluation_fixture import MODEL, PEER
@@ -35,10 +36,10 @@ def project_of(project_dir, project_id):
     return _load_project_unfenced(folder)
 
 
-def classification(api, project_dir, caught=False, *, held_out=False, paired=False, legacy=False):
+def classification(api, project_dir, caught=False, *, held_out=False, paired=False, legacy=False, suffix=""):
     from backend.tests.test_api_v2 import folder_drop
 
-    response = api.post("/api/v2/projects", json={"name": f"판정 기준 분류 {uuid4().hex[:8]}",
+    response = api.post("/api/v2/projects", json={"name": f"판정 기준 분류 {uuid4().hex[:8]}{suffix}",
                                                  "task": "classification", "variant": "goodbad"})
     response.raise_for_status()
     project_id = response.json()["id"]
@@ -70,20 +71,17 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
     labels = ["NG", "OK"]
     cells = [[sum(1 for r in rows if r[0] == t and r[1] == p) for p in labels] for t in labels]
     root = Path(project["models_dir"]) / MODEL
-    root.mkdir(parents=True)
-    (root / "classifier.onnx").touch()
     # As a training of now writes it: without it such a model passes nothing. The line lies above both defects that it calls good.
     meta = {"classes": labels, "passGate": {"cutoff": .8739 if held_out else .7401, "normalClass": "OK"}}
     if held_out:
         rows[-2][2], rows[-1][2] = .92, .53
-    (root / "model_meta.json").write_text(json.dumps(meta))
+    write_model(root, **meta)
     (root / "validation_scores.json").write_text(json.dumps(rows))
     (root / "getitune-input.json").write_text(json.dumps({"rows": val}))
     correct = sum(cells[i][i] for i in range(len(labels)))
-    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, mistakes=[], usedForSelection=True,
+    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, usedForSelection=True,
                   confusion=dict(labels=labels, cells=cells))
     if held_out:
-        from backend.api.v2 import routes
         test = []
         for item in predictions:
             label = item["truth"]
@@ -93,10 +91,11 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
             test.append(dict(item, photoId=photo["id"], name=photo["file"]))
         test[-2]["confidence"], test[-1]["confidence"] = .94, .53
         predictions = test
-        result.update(split="test", usedForSelection=False, mistakes=[
-            dict(row, photo=routes._photo_view(project, state, row["photoId"]),
-                 summary=f"정답 {row['truth']}, 모델 판정 {row['prediction']} (확신도 {row['confidence']:.0%})")
-            for row in test if row["truth"] != row["prediction"]])
+        result.update(split="test", usedForSelection=False)
+    result["mistakes"] = [
+        dict(row, photo=routes._photo_view(project, state, row["photoId"]),
+             summary=f"정답 {row['truth']}, 모델 판정 {row['prediction']} (확신도 {row['confidence']:.0%})")
+        for row in predictions if row["truth"] != row["prediction"]]
     with store.transaction(project) as current:
         current["normal_label"] = "OK"
         # The forecast replays the current inspection policy on these exact validation photos.
@@ -109,6 +108,7 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
                       frozenResults=result, splitCounts=dict(val=len(val), test=len(test_ids), train=0),
                       evaluation=dict(split=result["split"], usedForSelection=not held_out,
                                       total=len(rows), correct=correct, predictionRows=predictions,
+                                      mistakes=result["mistakes"],
                                       confusion=dict(labels=labels, cells=cells)))
         if paired:
             # Identical saved answers should still expose mistakes when neither verdict differs.
@@ -126,6 +126,8 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
 
 
 def detection(api, project_dir, limited=False):
+    from backend.tests.stored_answers import lost_box
+
     scores = list(DETECTION)
     if limited:
         scores[0] = (True, .82, .70)
@@ -135,22 +137,22 @@ def detection(api, project_dir, limited=False):
     project = project_of(project_dir, project_id)
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
-    (root / "detector.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps({"classes": ["scratch"], "confidence": .5}))
+    write_model(root, "detection")
     box = [1, 1, 5, 5, 0]
-    rows = [[f"plate-{i}.png", [box] if defective else [], "val", "", f"plate-{i}.png"]
+    rows = [[f"plate-{i}.png", [box] if defective else [], "val", f"plate-{i}", f"plate-{i}.png"]
             for i, (defective, _, _) in enumerate(DETECTION)]
     (root / "getitune-input.json").write_text(json.dumps({"rows": rows}))
     defects = sum(1 for d, _, _ in DETECTION if d)
     found = sum(1 for d, s, _ in DETECTION if d and s is not None and s >= .5)
     per_class = {"scratch": dict(found=found, missed=defects - found, false=0)}
+    mistakes = [lost_box(f"plate-{i}") for i, (d, s, _) in enumerate(DETECTION) if d and (s is None or s < .5)]
     (root / "detection_evaluation.json").write_text(json.dumps(dict(
-        split="val", usedForSelection=True, perClass=per_class, mistakes=[], boxLimit=1 if limited else 100,
+        split="val", usedForSelection=True, perClass=per_class, mistakes=mistakes, boxLimit=1 if limited else 100,
         truncatedPhotos=int(limited), countsComplete=not limited,
         defectivePhotos=defects, validationScores=[list(r) for r in scores],
         photosWithMatchedDefect=found, totalPhotos=len(DETECTION), inclusiveCutoff=True, confidenceThreshold=.5,
         defaultThreshold=.5, iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00")))
-    result = dict(modelId=MODEL, split="val", total=len(DETECTION), correct=len(DETECTION), mistakes=[],
+    result = dict(modelId=MODEL, split="val", total=len(DETECTION), correct=len(DETECTION), mistakes=mistakes,
                   usedForSelection=True, totalPhotos=len(DETECTION), defectivePhotos=defects,
                   photosWithMatchedDefect=found, perClass=per_class)
     with store.transaction(project) as current:
@@ -158,10 +160,12 @@ def detection(api, project_dir, limited=False):
     return project_id
 
 
-def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=False):
+def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=False, caught=False):
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
+        if caught:
+            return dict(classification=classification(api, project_dir, True))
         if held_out:
             return dict(classification=classification(api, project_dir, held_out=True, paired=paired, legacy=legacy))
         return dict(classification=classification(api, project_dir), detection=detection(api, project_dir, limited))
@@ -171,4 +175,5 @@ def seed(project_dir, *, limited=False, held_out=False, paired=False, legacy=Fal
 
 if __name__ == "__main__":
     print(json.dumps(seed(sys.argv[1], limited='--limit' in sys.argv[2:], held_out='--test' in sys.argv[2:],
-                          paired='--paired' in sys.argv[2:], legacy='--legacy' in sys.argv[2:])))
+                          paired='--paired' in sys.argv[2:], legacy='--legacy' in sys.argv[2:],
+                          caught='--caught' in sys.argv[2:])))

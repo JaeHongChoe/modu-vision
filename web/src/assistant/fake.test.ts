@@ -43,7 +43,11 @@ describe('가짜 도우미 (화면 시험용)', () => {
       expect(charts.confusion!.cells.map((row) => row.map((c) => c.count))).toEqual(cells);
       expect(charts.preview!.photos).toHaveLength(total);
       expect(result.wrong).toHaveLength(total - correct);
-      expect(result.headline.before).toBe(`시험 사진 ${total}장 중 ${correct}장 정답`);
+      expect(result.tally).toEqual({ correct, total });
+      const defects = cells[1]![0]! + cells[1]![1]!;
+      expect(result.headline.before).toBe(
+        `시험 불량 ${defects}장 중 ${missed}장 놓침 · 양품 ${total - defects}장 중 ${cells[0]![1]}장 과검출`,
+      );
       expect(evaluation).toMatchObject({
         photos: total,
         review: counts.review,

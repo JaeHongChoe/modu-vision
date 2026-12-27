@@ -5,6 +5,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+from . import record_wait
 from . import legacy_inputs, review_claims, store
 
 SCHEMA = """
@@ -141,7 +142,7 @@ def connection(project):
         with preview_connection(project) as db:
             yield db
         return
-    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=WAIT_SECONDS)
+    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=record_wait.seconds(store.v2_dir(project), WAIT_SECONDS))
     try:
         create(db, project)
         legacy_inputs.ensure_index(db, project)
@@ -237,6 +238,25 @@ def replace(db, project, state, *, first=False):
     write_metadata(db, project, state, first=first)
 
 
+def _label_names(state, counts):
+    return {*state.get("labels", []), *(counts.get("labels") or {})}
+
+
+def _stamp_labels(db, state, counts):
+    """Count every creation, renaming and deletion of a label. The names alone are not enough: after three renamings
+    two labels can have exchanged their names, and an answer about the names would then mean other photos."""
+    row = db.execute("SELECT body,counts FROM meta").fetchone()
+    if row is None:
+        return
+    before = json.loads(row[0])
+    # The stored number is never lowered by a caller that writes an older copy of the state.
+    number = max(before.get("labelRevision", 0), state.get("labelRevision", 0))
+    if _label_names(before, json.loads(row[1])) != _label_names(state, counts):
+        number += 1
+    if number:
+        state["labelRevision"] = number
+
+
 def write_metadata(db, project, state, *, first=False):
     """``first``: the catalogue of a project of an earlier version is made. Its good label is looked at by ``designation.migrate``."""
     from .routes import _counts, _duplicates
@@ -246,7 +266,7 @@ def write_metadata(db, project, state, *, first=False):
         # folder that is read again) ends the role as well.
         store.end_missing_role(project, state, store.all_labels(state),
                                lambda: any(job.get("kind") == "training" for job in state["jobs"].values()))
-    review_claims.reconcile_label_claims(db, state)
+    review_claims.reconcile_label_claims(db, state, project["task"])
     from .label_requests import settle
     settle(db, state)
     counts = _counts(state, project)
@@ -258,7 +278,8 @@ def write_metadata(db, project, state, *, first=False):
     counts["_label_splits"] = bins
     from .label_order import keep; keep(db, state, counts)
     counts["_duplicates"] = len(_duplicates(state))
-    meta = {k: v for k, v in state.items() if k not in ("photos", "jobs")}
+    _stamp_labels(db, state, counts)
+    meta = {k: v for k, v in state.items() if k not in ("photos", "jobs", "photoLabels")}
     state[REVISION] = next_revision(db, meta)
     if not db.execute("UPDATE meta SET body=?,counts=? WHERE id=1", (json.dumps(meta), json.dumps(counts))).rowcount:
         db.execute("INSERT INTO meta VALUES(1,?,?)", (json.dumps(meta), json.dumps(counts)))
@@ -303,6 +324,12 @@ def records(db, table, where=""):
         pid: json.loads(body)
         for pid, body in db.execute(f"SELECT id,{payload} FROM {table} {where}")
     }
+
+
+def finished_trainings(db):
+    """What the settings revision reads of the jobs, without loading their results (counts are read often)."""
+    return {jid: dict(kind="training", last_state="done") for jid, in db.execute(
+        "SELECT id FROM jobs WHERE json_extract(body,'$.kind')='training' AND json_extract(body,'$.last_state')='done'")}
 
 
 def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=(), order="added"):
@@ -457,7 +484,7 @@ def append(db, project, state, counts):
     prior = {}
     seen = set()
     for label, ids in sorted(per_label.items(), key=lambda it: it[0] or ""):
-        ids.sort()
+        ids = store.draw_order(photos, ids)
         random.Random(f"{store.SPLIT_SEED}:{label}").shuffle(ids)
         for pid in ids:
             photo = photos[pid]
@@ -523,6 +550,7 @@ def append(db, project, state, counts):
     from .photo_tags import record_capture
     record_capture(db, project, photos)
     insert_jobs(db, jobs)
+    _stamp_labels(db, state, counts)
     db.execute(
         "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))
     )

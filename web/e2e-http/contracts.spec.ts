@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { partImage } from './images';
 import type { ManifestEvaluation, PhotoResponse } from '../src/api/generated';
 import {

@@ -27,7 +27,7 @@ def record_pass(project, identifier, data, name="part.png", **fields):
     fields = {**_judged_by(project), **fields}
     item = dict(decisionId=identifier, source="api", project=project["id"], time=datetime.now(timezone.utc).isoformat(),
                 modelId=store.metadata(project)[0].get("activeModelId"), modelVersion=None, policyVersion=None, name=name,
-                photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], policy={}, regions=[], reasons=["OK"],
+                photoHash=hashlib.sha256(data).hexdigest(), overrideHistory=[], regions=[], reasons=["OK"], policy=dict(automaticPassSuspended=False),
                 verdict="합격", fieldScoreValid=True, modelVerdict="OK", **fields)
     allowed = dict(rule="stored_evaluation", reason=None, minimumDefects=0, facts=None, ruleRevision=0,
                    exceptionEnabled=False, exceptionReason=None)

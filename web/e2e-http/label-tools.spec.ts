@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page, type Locator } from '@playwright/test';
+import { expect, test, type Page, type Locator } from './late';
 import { api, upload } from './site-helpers';
 import { png } from './images';
 import { blobPhoto, padPhoto, photosOf, SIDE } from './label-photos';

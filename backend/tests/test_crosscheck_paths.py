@@ -30,7 +30,7 @@ from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa
 from backend.tests.test_crosscheck_verdict import (
     DESIGNATED, allow_exception, decide, disagree, goodbad, held_pass, model_pass, passed, project_of, rows, stand_in,
     terminal, upload)
-from backend.tests.test_getitune_journey import daemon, trained  # noqa: F401  (fixture)
+from backend.tests.test_getitune_journey import daemon, trained, unlearned_is_kept  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
@@ -1013,7 +1013,8 @@ def good_only(api, pid, base):
 
 
 @pytest.mark.parametrize("task,prepare", [("detection", boxes), ("segmentation", masks), ("anomaly", good_only)])
-def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(daemon, task, prepare):  # noqa: F811
+def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decision(
+        unlearned_is_kept, daemon, task, prepare):  # noqa: F811
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
         pytest.skip("MODU_GETITUNE_PYTHON is not configured with the isolated engine interpreter")
     if task == "anomaly" and not (Path(os.environ.get("MODU_ANOMALY_PYTHON", "")).is_file()
@@ -1081,10 +1082,11 @@ def test_real_model_passes_nothing_by_itself_and_repeats_only_a_standing_decisio
 # ------------------------------------------------------------------ line: the answer names the part it is for
 
 @pytest.mark.parametrize("task", ["classification", "detection", "anomaly"])
-def test_a_line_answer_names_the_part_stored_for_the_request_key_in_every_kind_of_project(team, task):  # noqa: F811
+def test_a_line_answer_names_the_part_stored_for_the_request_key_in_every_kind_of_project(team, task, monkeypatch):  # noqa: F811
     """Also where there is no sampling policy and not even a model: the caller compares the part before it
     acts on a pass, so the answer always says which part the server stored for that request key."""
     app, api = team
+    monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
     api.headers.update(login(api, "admin"))
     pid = api.post("/api/v2/projects", json={"name": "부품 번호 " + task, "task": task}).json()["id"]
     base = f"/api/v2/projects/{pid}"

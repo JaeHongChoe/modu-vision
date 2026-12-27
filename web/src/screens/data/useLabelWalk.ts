@@ -68,6 +68,10 @@ export function useLabelWalk(
     stayed: photos.filter((p) => !inBin.has(p.id)).length,
     current,
     place,
+    savedHere: (id: string) => {
+      const own = now?.own.get(id);
+      return own && own.bin === place(id) && own.photo.revision === current(id)?.revision;
+    },
     keyOf: (id: string) => (now ? keyOf(now.keys, id) : null),
     /** 보기를 연 뒤에 생긴 종류 가운데 마지막 */
     newKind: now?.keys.slice(now.opened).at(-1) ?? null,

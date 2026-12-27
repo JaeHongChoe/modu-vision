@@ -89,6 +89,7 @@ function NameField({
         ref={inputRef}
         className={props.className ?? 'input folder-entry'}
         rows={1}
+        wrap={error ? 'soft' : 'off'}
         onKeyDown={submitOnEnter}
         aria-invalid={!!error}
         aria-describedby={error ? id + '-error' : undefined}

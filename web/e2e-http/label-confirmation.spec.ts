@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import type {
   LabelRequestPage,
   ManifestEvaluation,
@@ -24,9 +24,11 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   page.setDefaultTimeout(60_000);
   await page.setViewportSize({ width: 1366, height: 900 });
   // 짧은 학습이 시험 불량을 모두 맞히면 볼 것이 없다. 놓친 불량이 나온 프로젝트로 진행하고, 세 번 안에 나오지 않으면 실패한다.
-  const prepare = async (turn: number) => {
+  // 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른 사진을 쓴다. 아래에서 고른 세 묶음은 모두
+  // 시험 불량 15장 가운데 3장을 놓친 것이다.
+  const prepare = async (set: number) => {
     const { id } = await api<{ id: string }>('/projects', {
-      name: `이름표 확인 요청 ${turn}`,
+      name: `이름표 확인 요청 ${set}`,
       task: 'classification',
       variant: 'goodbad',
     });
@@ -36,17 +38,17 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
       ...Array.from({ length: 160 }, (_, i) => ({
         name: `good-${i}.png`,
         path: `정상/good-${i}.png`,
-        buffer: partImage(5000 + i, false),
+        buffer: partImage(set * 10_000 + 5000 + i, false),
       })),
       ...Array.from({ length: 60 }, (_, i) => ({
         name: `bad-${i}.png`,
         path: `불량/bad-${i}.png`,
-        buffer: partImage(6000 + i, true),
+        buffer: partImage(set * 10_000 + 6000 + i, true),
       })),
       ...Array.from({ length: 40 }, (_, i) => ({
         name: `doubt-${i}.png`,
         path: `불량/doubt-${i}.png`,
-        buffer: partImage(7000 + i, false),
+        buffer: partImage(set * 10_000 + 7000 + i, false),
       })),
     ]);
     // 화면처럼 방금 읽은 설정의 판번호를 함께 보낸다.
@@ -62,9 +64,8 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   };
   const passed = (r: ModelResultsResponse) =>
     (r.mistakes ?? []).filter((m) => m.truth === '불량' && m.prediction === '정상').length;
-  let ready = await prepare(1);
-  for (let again = 0; again < 2 && !passed(ready.recorded); again += 1)
-    ready = await prepare(again + 2);
+  let ready = await prepare(7);
+  for (const set of [9, 11]) if (!passed(ready.recorded)) ready = await prepare(set);
   const { id, base, model, results, recorded } = ready;
 
   await page.goto(`/p/${id}/result`);
@@ -106,14 +107,14 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     await page.goto(`/p/${id}/result`);
   });
 
-  await card.getByRole('button', { name: '확인 요청', exact: true }).click();
-  await expect(dialog.getByRole('heading')).toHaveText('이름표 확인을 다른 사람에게 요청합니다');
+  await card.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
+  await expect(dialog.getByRole('heading')).toHaveText('이름표 확인 요청');
   await expect(dialog).toContainText('모델이 찾지 못한 불량');
   await expect(dialog).toContainText(
     '한 사람이 쓰는 설치에서는 확정할 수 없으며, 팀 서버에서 다른 사람이 확정해야 합니다.',
   );
   await expect(dialog.getByLabel('바꿀 이름표')).toHaveValue('정상');
-  const submit = dialog.getByRole('button', { name: '확인 요청', exact: true });
+  const submit = dialog.getByRole('button', { name: '이름표 확인 요청', exact: true });
   await expect(submit).toBeDisabled();
   await dialog.getByLabel('요청 사유').fill('확대해 보니 긁힘이 아니라 조명 반사');
   await shot(page, 'ask-dialog');
@@ -125,7 +126,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
   await expect(card).toContainText(
     '한 사람이 쓰는 설치에서는 확정할 수 없으며, 팀 서버에서 다른 사람이 확정해야 합니다.',
   );
-  await expect(card.getByRole('button', { name: '확인 요청', exact: true })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: '이름표 확인 요청', exact: true })).toHaveCount(0);
   await shot(page, 'result-open');
 
   await test.step('요청한 사람은 어떤 경로로도 이름표를 바꾸거나 확정하지 못한다', async () => {
@@ -140,7 +141,7 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
     });
     expect(direct).toMatchObject({
       status: 409,
-      body: { code: 'label_confirmation_required', details: { photoIds: [photoId] } },
+      body: { code: 'label_request_open', details: { photoIds: [photoId] } },
     });
     const queue = await api<{ items: { id: string }[] }>(`${base}/review`);
     expect(queue.items.filter((row) => row.id.startsWith('correction/'))).toEqual([]);
@@ -192,7 +193,9 @@ test('놓친 불량은 다른 사람이 확정하기 전까지 원래 이름표�
       .locator('article.wrong')
       .filter({ has: page.locator(`[data-photo="${photoId}"]`) });
     await again.getByRole('button', { name: '요청 취소' }).click();
-    await expect(again.getByRole('button', { name: '확인 요청', exact: true })).toBeVisible();
+    await expect(
+      again.getByRole('button', { name: '이름표 확인 요청', exact: true }),
+    ).toBeVisible();
     await expect(again).toContainText('요청 취소');
   });
 });

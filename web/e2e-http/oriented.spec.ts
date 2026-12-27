@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { listZip } from '../src/domain/zip';
 import { api, barImage, call, shot, until, upload } from './site-helpers';
 import { openTool } from '../e2e/home';
@@ -219,6 +219,10 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     .click();
   await shot(page, 'oriented-4-results');
   const chart = page.getByTestId('threshold-preview');
+  // 놓친 불량이 없는 모델이면 판정 기준이 한 줄로 접혀 있다
+  await expect(chart).toBeAttached();
+  const folded = page.getByTestId('threshold-fold').locator('summary');
+  if (await folded.count()) await folded.click();
   const range = chart.getByRole('slider', { name: '판정 기준' });
   await range.press('End');
   const scores = page.locator('.tp-cost-photos button > span:last-child');

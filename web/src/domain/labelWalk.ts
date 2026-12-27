@@ -56,9 +56,13 @@ export function viewOrder(
     else following.set(last, [...(following.get(last) ?? []), id]);
   }
   if (!following.size && kept.length === before.length) return before;
+  // 마지막 사진에 이름표를 붙여 칸에서 빠져도, 뒤늦게 도착한 다음 쪽은 그 사진 뒤로 잇는다.
+  const tail = following.get(last) ?? [];
+  following.delete(last);
   return [
     ...(following.get(null) ?? []),
     ...kept.flatMap((id) => [id, ...(following.get(id) ?? [])]),
+    ...tail,
   ];
 }
 

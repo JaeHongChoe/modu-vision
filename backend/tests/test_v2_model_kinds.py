@@ -212,7 +212,8 @@ def test_default_segmentation_admission_uses_the_recipe_upper_bound(server, monk
     assert config["input_size"] == max(training_options.SIZES["segmentation"]) == 512
     # On a GPU the one-button segmentation uses the detection step budget (at least 30 epochs).
     assert config["epochs"] >= 30
-    expected = 2 * 1024**3 + config["batch_size"] * config["input_size"]**2 * 12000
+    from backend.engine.dense_auto import training_memory_bytes
+    expected = training_memory_bytes("segnext_t", config["batch_size"], config["input_size"])
     preflight = api.post(base + "/training/preflight", json={}).json()
     assert preflight["status"] == "fits"
     assert preflight["memory"]["estimatedBytes"] == expected < 24 * 1024**3

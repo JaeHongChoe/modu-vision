@@ -1,5 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './late';
 import { randomBytes } from 'node:crypto';
+import { png } from '../e2e-http/images';
 import { detectionImage } from '../e2e-http/site-helpers';
 import { importPhotos, login, secondPerson, send, shot, train } from './two-people';
 
@@ -25,7 +26,36 @@ const samples = (bad: number, doubt: number, good: number) =>
     ...detectionImage(i, i < bad),
     name: `plate-${String(i).padStart(2, '0')}.png`,
     marked: i < bad + doubt,
+    cls: '긁힘',
   }));
+
+/** 사진마다 다른 잡음. 표시 종류와 관계가 없어, 모델이 배경을 보고 보이지 않는 긁힘을 짐작하지 못한다. */
+const noise = (i: number, x: number, y: number) => {
+  let n = Math.imul(i + 1, 73856093) ^ Math.imul(x + 1, 19349663) ^ Math.imul(y + 1, 83492791);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) % 29;
+};
+
+// 분할은 표시 종류별로 사진을 나눈다. 보이는 찍힘 12장과 보이지 않는 긁힘 4장 중
+// 각각 3장과 1장이 시험 몫에 들어간다. 모델은 긁힘 사진에서 양품과 같은 것을 보므로 언제나 놓친다.
+const maskSamples = () =>
+  Array.from({ length: 28 }, (_, i) => {
+    const visible = i < 12;
+    const side = visible ? 36 : 5;
+    const rect = { x: 12 + ((i * 13) % 32), y: 14 + ((i * 11) % 32), w: side, h: side };
+    const buffer = png(96, (x, y) => {
+      if (visible && x >= rect.x && x < rect.x + side && y >= rect.y && y < rect.y + side)
+        return [240, 40, 20];
+      return [20 + noise(i, x, y), 25, 25];
+    });
+    return {
+      name: `plate-${i}.png`,
+      buffer,
+      rect,
+      marked: i < 16,
+      cls: visible ? '찍힘' : '긁힘',
+    };
+  });
 
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y);
@@ -61,7 +91,11 @@ for (const task of ['detection', 'segmentation'] as const)
       expect((await send(page, project + '/labels', 'POST', { name: '긁힘' })).status).toBeLessThan(
         300,
       );
-      const plates = samples(8, 16, 8);
+      if (task === 'segmentation')
+        expect(
+          (await send(page, project + '/labels', 'POST', { name: '찍힘' })).status,
+        ).toBeLessThan(300);
+      const plates = task === 'segmentation' ? maskSamples() : samples(8, 16, 8);
       await importPhotos(
         page,
         id,
@@ -90,7 +124,7 @@ for (const task of ['detection', 'segmentation'] as const)
                   ? [
                       {
                         kind: 'rectangle',
-                        cls: '긁힘',
+                        cls: plate.cls,
                         points: [
                           [x, y],
                           [x + w, y + h],
@@ -107,7 +141,12 @@ for (const task of ['detection', 'segmentation'] as const)
       });
       expect(given.status).toBe(200);
       const model = await train(page, id, {
-        advanced: { epochs: 2, splitRatios: [0.5, 0.25, 0.25] },
+        advanced: {
+          splitRatios: [0.5, 0.25, 0.25],
+          ...(task === 'segmentation'
+            ? { epochs: 20, inputSize: 256, batchSize: 4, augmentation: 'none', seed: 42 }
+            : { epochs: 2 }),
+        },
       });
       const evaluations = `${project}/models/${model}/evaluations`;
       const reevaluate = async () => {
@@ -145,17 +184,22 @@ for (const task of ['detection', 'segmentation'] as const)
           .locator(task === 'detection' ? '.dm-tile' : '.wrong-group.missed .ph-zoom')
           .and(page.locator(pick))
           .first();
+        if (task === 'segmentation') {
+          await expect(page.locator('.wrong-group').first()).toBeVisible();
+          const groups = await page.locator('.wrong-group-head h3').allTextContents();
+          await expect(tile, groups.join(' · ')).toBeVisible();
+        }
         await tile.scrollIntoViewIfNeeded();
         photo = (await tile.getAttribute('data-photo'))!;
         await tile.click();
         const viewer = page.locator('.lightbox');
-        await viewer.getByRole('button', { name: '확인 요청', exact: true }).click();
+        await viewer.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
         const dialog = page.getByRole('alertdialog');
         await expect(dialog).toContainText('모델이 찾지 못한 불량');
         await dialog.getByRole('radio', { name: /불량 표시 고치기/ }).check();
         await dialog.getByLabel('요청 사유').fill('표시가 긁힘에서 벗어나 보임');
         await shot(page, `team-${task}-1-ask`);
-        await dialog.getByRole('button', { name: '확인 요청', exact: true }).click();
+        await dialog.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
         await expect(viewer.locator('.label-request')).toContainText('확인 대기');
         await shot(page, `team-${task}-2-open`);
       });

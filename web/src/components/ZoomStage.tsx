@@ -17,6 +17,7 @@ import {
 import '../styles/zoom.css';
 import * as Z from '../domain/zoom';
 import * as V from '../domain/stageView';
+import { MoveCount } from '../domain/moveCount';
 import {
   blockOf,
   cachedBlock,
@@ -51,6 +52,11 @@ export interface ZoomTiles {
 export interface StageHandle {
   /** 지금 이 순간의 값. 확정을 누른 순간에 읽는다. askedScale을 주지 않으면 needed의 배율로 답한다. */
   values: (askedScale?: number) => V.StageValues;
+  /**
+   * 사람이 사진을 움직이거나 배율을 바꿀 때마다 달라지는 번호 (goTo처럼 화면이 부른 것도 든다). 칸의 크기가 달라지거나
+   * 원본 크기를 알게 되어 사진을 다시 놓은 것은 들지 않는다. 다른 사진 보기의 번호와는 같아지지 않는다.
+   */
+  moves: () => number;
   /** 정한 배율로 간다. 배율은 values()와 같은 뜻이라 브라우저를 50%로 보면 화면에는 두 배로 보인다. 자리(원본 픽셀)를 주면 그 가운데로, 아니면 사진 가운데로. 원본 크기를 모르면 false */
   goTo: (scale: number, area?: V.Box | null) => boolean;
   /** 이 화면에서 마지막으로 쓴 배율과 자리로 간다. 쓴 적이 없으면 false */
@@ -76,6 +82,9 @@ export interface ZoomStageProps {
   initialFrame?: Z.Size & { x: number; y: number };
   /** 바탕 사진. 없으면 children이 사진까지 그린다 (예: 이상 영역 겹침). */
   src?: string;
+  /** 색 표시 사본은 바탕과 원본 조각을 그대로 둔 채 겹친다. */
+  paintSrc?: string;
+  paintTile?: ZoomTiles['url'];
   /** 바탕 사진의 긴 변 픽셀 (줄인 사진이면 원본보다 작다). 모르면 원본과 같다고 본다. */
   baseLongSide?: number;
   /** 원본 해상도 사진: 바탕보다 고운 배율이 되면 위에 겹친다. */
@@ -199,6 +208,8 @@ export function ZoomStage({
   previewOnly,
   initialFrame,
   src,
+  paintSrc,
+  paintTile,
   baseLongSide,
   detailSrc,
   tiles,
@@ -265,7 +276,10 @@ export function ZoomStage({
   avoid.current = stable ? ['bottom-left'] : [];
   /** 다음 부분 보기의 차례. 배율이나 창 크기가 바뀌면 처음부터 다시 나눈다. */
   const tour = useRef<{ stops: V.TourStop[]; at: number; vp: Z.Size } | null>(null);
-  const setView = useCallback((next: Z.View, stop?: V.TourStop) => {
+  const moves = useRef<MoveCount | null>(null);
+  moves.current ??= new MoveCount();
+  /** 사진을 놓는다. 사람이 한 일이 아니라 칸이나 사진의 크기가 달라져 다시 놓을 때만 바로 부른다. */
+  const place = useCallback((next: Z.View, stop?: V.TourStop) => {
     const s = sizeRef.current;
     const box = vpRef.current;
     if (s && box.width > 0) {
@@ -281,6 +295,14 @@ export function ZoomStage({
     const key = rememberRef.current;
     if (key) handedOver = touched.current ? { key, view: next, vp: box } : null;
   }, []);
+  /** 사람이 사진을 움직였거나 배율을 바꿨다 */
+  const setView = useCallback(
+    (next: Z.View, stop?: V.TourStop) => {
+      moves.current?.acted(viewRef.current, next);
+      place(next, stop);
+    },
+    [place],
+  );
 
   /* 보기 창 크기 */
   useLayoutEffect(() => {
@@ -329,7 +351,7 @@ export function ZoomStage({
       // 다른 칸에서 보던 자리: 그 칸의 가운데가 이 칸의 가운데에 오도록 같은 배율로 놓는다.
       const c = Z.toImage(kept.view, { x: kept.vp.width / 2, y: kept.vp.height / 2 });
       touched.current = true;
-      return setView(
+      return place(
         Z.clampView(
           {
             scale: kept.view.scale,
@@ -343,12 +365,12 @@ export function ZoomStage({
     }
     if (!prev && initialFrame) {
       touched.current = true;
-      return setView(Z.frameView(size, vp, initialFrame));
+      return place(Z.frameView(size, vp, initialFrame));
     }
-    if (!touched.current || !prev) return setView(Z.fitView(size, vp));
+    if (!touched.current || !prev) return place(Z.fitView(size, vp));
     if (before && (before.width !== vp.width || before.height !== vp.height)) {
       const c = Z.toImage(prev, { x: before.width / 2, y: before.height / 2 });
-      return setView(
+      return place(
         Z.clampView(
           {
             scale: prev.scale,
@@ -360,9 +382,9 @@ export function ZoomStage({
         ),
       );
     }
-    setView(Z.clampView(prev, size, vp));
+    place(Z.clampView(prev, size, vp));
     // resetKey가 바뀌면 touched가 풀려 맞춤으로 돌아간다.
-  }, [size?.width, size?.height, vp.width, vp.height, resetKey, setView]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [size?.width, size?.height, vp.width, vp.height, resetKey, place]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fit = size && vp.width > 0 ? Z.fitScale(size, vp) : 1;
 
@@ -758,9 +780,14 @@ export function ZoomStage({
   const [tileView, setTileView] = useState<Z.View | null>(null);
   useEffect(() => {
     if (!tiles || !view) return;
+    // 맞춤에서 필요한 원본은 사진이 보이는 즉시 청한다.
+    if (view.scale === fit) {
+      setTileView(view);
+      return;
+    }
     const t = window.setTimeout(() => setTileView(view), 120);
     return () => window.clearTimeout(t);
-  }, [tiles, view]);
+  }, [tiles, view, fit]);
   useEffect(() => setTileView(null), [resetKey]);
   /** 화면에 올린 조각의 상태 (주소별). 조각이 화면에서 빠지면 잊으므로, 다시 필요해지면 다시 받는다. */
   const [tileState, setTileState] = useState<ReadonlyMap<string, 'ready' | 'failed'>>(
@@ -853,6 +880,19 @@ export function ZoomStage({
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const drawn = src === undefined || drawnKey === baseKey;
 
+  /* 요청을 늦추는 120ms 동안에도 지금 화면에 필요한 조각을 기준으로 본다. */
+  const receiving = Boolean(
+    needsDetail &&
+    view &&
+    (tiles
+      ? Z.visibleTiles(
+          view,
+          tiles.grid,
+          vp,
+          Z.tileLevel(view.scale, dpr, tiles.grid.maxLevel),
+        ).some((tile) => tileState.get(tiles.url(tile)) !== 'ready')
+      : detailSrc && detailState !== 'ready'),
+  );
   /* 원본을 보지 못한 상태 */
   const originalNotSeen: V.OriginalNotSeen = !originalSizeKnown
     ? 'size-unknown'
@@ -860,7 +900,9 @@ export function ZoomStage({
       ? 'preview-only'
       : missing
         ? 'not-loaded'
-        : null;
+        : receiving
+          ? 'loading'
+          : null;
 
   /*
    * 본 자리와 시간. 사진이 그려져 있고 그 배율의 해상도까지 받은 동안만 센다. 받지 못한 조각이 보이는 자리에 하나라도
@@ -996,7 +1038,15 @@ export function ZoomStage({
   }, []);
   useImperativeHandle(
     stageRef,
-    () => ({ values, goTo, backToLast, nextPart, fit: toFit, retryOriginal }),
+    () => ({
+      values,
+      moves: () => moves.current!.value,
+      goTo,
+      backToLast,
+      nextPart,
+      fit: toFit,
+      retryOriginal,
+    }),
     [values, goTo, backToLast, nextPart, toFit, retryOriginal],
   );
   const onValuesRef = useRef(onValues);
@@ -1191,6 +1241,7 @@ export function ZoomStage({
             }}
           />
         )}
+        {paintSrc && <Paint key={paintSrc} src={paintSrc} />}
         {detailSrc && (detailState === 'loading' || detailState === 'ready') && (
           <img
             key={detailKey}
@@ -1218,6 +1269,7 @@ export function ZoomStage({
             <TileImage
               key={t.url}
               tile={t}
+              paint={paintTile?.(t)}
               size={size}
               ready={tileReady(t)}
               onDone={onTile}
@@ -1427,15 +1479,31 @@ export function ZoomStage({
   );
 }
 
+function Paint({ src, style }: { src: string; style?: CSSProperties }) {
+  const [ready, setReady] = useState(false);
+  return (
+    <img
+      className="zs-photo zs-paint"
+      src={src}
+      alt=""
+      draggable={false}
+      style={{ ...style, visibility: ready ? 'visible' : 'hidden' }}
+      onLoad={() => setReady(true)}
+    />
+  );
+}
+
 /** 원본 해상도 조각 하나. 화면에서 빠지면 알린다: 다시 올라오면 다시 받아야 보인다. */
 function TileImage({
   tile: t,
+  paint,
   size,
   ready,
   onDone,
   onGone,
 }: {
   tile: Z.Tile & { url: string };
+  paint?: string;
   size: Z.Size;
   ready: boolean;
   onDone: (tile: Z.Tile & { url: string }, ok: boolean) => void;
@@ -1443,24 +1511,28 @@ function TileImage({
 }) {
   const { url } = t;
   useEffect(() => () => onGone(url), [url, onGone]);
+  const style = {
+    left: `${(t.x / size.width) * 100}%`,
+    top: `${(t.y / size.height) * 100}%`,
+    width: `${(t.w / size.width) * 100}%`,
+    height: `${(t.h / size.height) * 100}%`,
+    zIndex: 10 - t.level,
+  };
   return (
-    <img
-      className={['zs-photo', 'zs-tile', ready && 'ready'].filter(Boolean).join(' ')}
-      src={url}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      data-level={t.level}
-      style={{
-        left: `${(t.x / size.width) * 100}%`,
-        top: `${(t.y / size.height) * 100}%`,
-        width: `${(t.w / size.width) * 100}%`,
-        height: `${(t.h / size.height) * 100}%`,
-        zIndex: 10 - t.level,
-      }}
-      onLoad={() => onDone(t, true)}
-      onError={() => onDone(t, false)}
-    />
+    <>
+      <img
+        className={['zs-photo', 'zs-tile', ready && 'ready'].filter(Boolean).join(' ')}
+        src={url}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        data-level={t.level}
+        style={style}
+        onLoad={() => onDone(t, true)}
+        onError={() => onDone(t, false)}
+      />
+      {paint && ready && <Paint key={paint} src={paint} style={style} />}
+    </>
   );
 }
 
@@ -1529,6 +1601,12 @@ function Readout({
     <>
       <span
         className="zs-coord"
+        // 사진의 어디를 가리켜도 폭이 같다: 좌표의 자릿수가 바뀔 때 막대의 줄이 바뀌지 않는다
+        style={
+          size
+            ? { ['--zs-coord' as string]: `${M.coord(size.width, size.height).length}ch` }
+            : undefined
+        }
         title={
           size ? `${M.coordTitle} · ${M.sizeLine(size.width, size.height)}` : M.previewCoordTitle
         }

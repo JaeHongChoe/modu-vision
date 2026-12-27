@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { api, confirmScratchStart, seedDetection } from './site-helpers';
 
 test('첫 검출 학습 전에 시험 사진을 따로 둘 수 있고 비워 둔 칸을 0으로 보내지 않는다', async ({

@@ -1,7 +1,8 @@
+import { OperationalNotices } from './OperationalNotices';
+import { OperatingPill } from './FilesChangedNotice';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
-import { ModelInputHold } from '../result/ModelInputHold';
 import { NormalLabelLink, PassSettings } from './PassSettings';
 import {
   pretrainingBlocks,
@@ -12,13 +13,14 @@ import { region } from '../../messages.region';
 import { markerWait, reviewQueue, runStateText, waitsToStore } from '../../domain/inspection';
 import { stoppedRun } from '../../messages.inspect';
 import { FormError } from '../../components/FormError';
+import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId } from 'react';
+import { Fragment, useId, useRef } from 'react';
+import { useFitHeight } from '../data/useFitHeight';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
-import { RejectSafetyNotice } from './RejectSafetyNotice';
 import { DriftWatchCard } from './DriftWatch';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
@@ -30,7 +32,6 @@ import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAl
 import { lineChangeUnconfirmed } from '../../api/line';
 import { inspectionWork, unprocessedCount } from './inspectionWork';
 import { UnprocessedRuns } from './UnprocessedRuns';
-import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ApiError,
@@ -41,6 +42,7 @@ import {
   keys,
   useApi,
   useCanAdminister,
+  useCapabilities,
   useDesignations,
   useInspections,
   useModels,
@@ -55,12 +57,15 @@ import { PageHeading } from '../../components/PageHeading';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
-import { formatDateTime, formatRunName, formatUnix } from '../../domain/format';
+import { formatDateTime, formatRunName, formatShortId, formatUnix } from '../../domain/format';
 import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
+import { offersFirstInspection } from '../../domain/nextStep';
 import { evidence as E } from '../../messages.evidence';
 import { home } from '../../messages.home';
+import { deletedInspection } from '../../messages.deleted';
+import { countScope } from '../../messages.counts';
 import { area as A, operation as O, overview as M } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import type { OperationsStatus } from '../../api/generated';
@@ -74,19 +79,13 @@ import { reviewEntryState } from '../inspection/useReviewEntry';
 import { TONE, evidencePath, evidenceSummary } from '../result/PassEvidence';
 import { helpPath } from '../help/manual';
 import { useAccount, usePersonName } from '../TeamSession';
+import { useFieldLimit } from './useFieldLimit';
 import { PassCriterionCard } from './PassCriterionCard';
-import { PassCopyNotice } from './PassCopyNotice';
-import { LineOriginalsNotice } from './LineOriginalsNotice';
-import { DisplacedRejectNotice, WaitingNotice } from './RecordNotices';
-import { StoppedNotice } from './StoppedNotice';
-import { UpgradeNotices } from './UpgradeNotices';
-import { FilesChangedNotice, OperatingPill } from './FilesChangedNotice';
 import { criterionConflict, readableCriterion } from './criterion';
 import { operatePath } from './paths';
-import { DeliveryFailures } from './DeliveryFailures';
-import { FailedMailAlerts } from './FailedMailAlerts';
 import { useToday, type TodayState } from './useToday';
 import { useReviewUpdates } from './useReviewUpdates';
+import { useOperatingModel } from './useOperatingModel';
 import { useOverviewTrends } from '../../api/trendsHooks';
 import { LineResponseLink } from './LineResponseScreen';
 import { fieldSample, supportsOpenSummary } from './evidenceSample';
@@ -107,6 +106,7 @@ export function OperationOverview({ project }: { project: Project }) {
   const models = useModels(project.id);
   const items = models.data?.items ?? [];
   const activeId = models.data?.activeModelId ?? null;
+  const operating = useOperatingModel(project.id, activeId);
   const updates = useReviewUpdates(project.id, activeId !== null);
   const trends = useOverviewTrends(project.id);
   const uncertain =
@@ -164,6 +164,7 @@ export function OperationOverview({ project }: { project: Project }) {
         key={project.id}
         project={project}
         modelId={status.data.activeModelId}
+        operating={operating}
         criterion={status.data.passCriterion}
         revision={status.data.passCriterionRevision}
         stale={status.isError || updates.isError}
@@ -229,21 +230,26 @@ export function OperationOverview({ project }: { project: Project }) {
     </>
   );
   // 운영 모델이 없다는 안내를 첫 화면에 두도록 다른 운영 알림과 따로 놓는다. key가 있어 화면 상태가 바뀌어도 이어진다.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  // 알림 아래의 간격과 지금 할 일의 제목, 첫 동작까지 남긴다.
+  useFitHeight(noticeRef, { reserve: 184, min: 120, floorRatio: 0 });
   const notices = (
-    <div
-      key={project.id}
-      id={OPERATION_ANCHORS.notices}
-      className="op-notices"
-      role="group"
-      aria-label={overviewAnchors.notices}
-      tabIndex={-1}
-    >
-      <OperationalNotices
-        project={project}
-        status={status}
-        activeId={models.isSuccess && !changed ? activeId : undefined}
-        held={models.isSuccess && !changed && !activeId && latest?.inputFormatBlocked}
-      />
+    <div key={project.id} className="op-notice-frame">
+      <div
+        ref={noticeRef}
+        id={OPERATION_ANCHORS.notices}
+        className="op-notices"
+        role="group"
+        aria-label={overviewAnchors.notices}
+        tabIndex={-1}
+      >
+        <OperationalNotices
+          project={project}
+          status={status}
+          activeId={models.isSuccess && !changed ? activeId : undefined}
+          held={models.isSuccess && !changed && !activeId && latest?.inputFormatBlocked}
+        />
+      </div>
     </div>
   );
   if (models.isLoading)
@@ -309,6 +315,11 @@ export function OperationOverview({ project }: { project: Project }) {
               </Button>
             )}
             {pretrainedMissing && registrationHelps(cause) && <PretrainedAdminLink button />}
+            <FirstInspection
+              project={project}
+              operate={operate}
+              pretrainingBlocked={pretrainingBlocks(latest)}
+            />
           </WarningBox>
         </div>
       )}
@@ -342,6 +353,28 @@ export function OperationOverview({ project }: { project: Project }) {
         </>
       )}
     </section>
+  );
+}
+
+/** 지정 전에도 할 수 있는 폴더 검사(비운영 검사)로 바로 간다. 검사할 수 없거나 아직 모르면 아무것도 두지 않는다. */
+function FirstInspection({
+  project,
+  operate,
+  pretrainingBlocked,
+}: {
+  project: Project;
+  operate: boolean;
+  pretrainingBlocked: boolean;
+}) {
+  const navigate = useNavigate();
+  const caps = useCapabilities();
+  const gate = useModelGate(project);
+  if (!caps.inspection || !offersFirstInspection(gate, { operate, pretrainingBlocked }))
+    return null;
+  return (
+    <Button size="sm" onClick={() => navigate(operatePath(project.id, 'inspect'))}>
+      {M.todo.startInspection}
+    </Button>
   );
 }
 
@@ -664,305 +697,6 @@ function InputWarnings({
   );
 }
 
-function OperationalNotices({
-  held,
-  project,
-  activeId,
-  status,
-}: {
-  project: Project;
-  activeId: string | null | undefined;
-  held?: boolean;
-  status: UseQueryResult<OperationsStatus>;
-}) {
-  const api = useApi();
-  const copy = M.deliveryFailures;
-  const retry = useMutation({
-    mutationFn: (id: number) => api.retryOperationalAlert(project.id, id),
-    onSettled: () => status.refetch(),
-  });
-  const current = status.isSuccess ? status.data : undefined;
-  const alerts = current?.failedAlerts ?? [];
-  const admin = project.access?.actions.includes('admin') ?? true;
-  return (
-    <>
-      <RejectSafetyNotice
-        projectId={project.id}
-        {...(activeId !== undefined && { activeModelId: activeId })}
-        activeRejectStop={status.isSuccess ? status.data.activeRejectStop : null}
-        canDesignate={project.access?.canDesignate ?? true}
-      />
-      {status.isLoading && (
-        <p className="small muted" aria-live="polite">
-          {M.statusLoading}
-        </p>
-      )}
-      {status.isError && (
-        <ReadFailure
-          error={status.error}
-          message={M.statusFailed}
-          retryLabel={M.reloadStatus}
-          onRetry={() => void status.refetch()}
-        />
-      )}
-      {held ? (
-        <ModelInputHold project={project} retirement={current?.designationRemoval} />
-      ) : (
-        current?.designationRemoval && (
-          <WarningBox
-            tone="warn"
-            title={copy.types.designation_removed}
-            body={current.designationRemoval}
-          />
-        )
-      )}
-      <FilesChangedNotice
-        project={{ ...project, activeModelId: activeId }}
-        changedAt={current?.modelFilesChangedAt}
-        onClose={() => void status.refetch()}
-      />
-      {current?.unlinkedRejects && (
-        <UnlinkedRejectNotice projectId={project.id} rejects={current.unlinkedRejects} />
-      )}
-      {current?.displacedRejects && (
-        <DisplacedRejectNotice projectId={project.id} {...current.displacedRejects} closedAccount />
-      )}
-      <UpgradeNotices project={project} status={current} onChanged={() => status.refetch()} />
-      {current?.lineCommissioning && (
-        <WarningBox
-          tone="info"
-          title={M.lineCommissioning.title}
-          body={M.lineCommissioning.body(
-            current.lineCommissioning.keyName ?? null,
-            formatUnix(current.lineCommissioning.expiresAt),
-          )}
-        />
-      )}
-      {current?.fieldEvidenceRecount && (
-        <WarningBox
-          tone="warn"
-          title={M.fieldRecount.title}
-          body={[
-            current.fieldEvidenceRecount.message,
-            M.fieldRecount.units(current.fieldEvidenceRecount.units),
-          ].join(' ')}
-        />
-      )}
-      {current?.returnedInheritedDecisions && (
-        <WarningBox
-          tone="warn"
-          title={M.returnedInherited.title}
-          body={M.returnedInherited.body(
-            current.returnedInheritedDecisions.count,
-            formatDateTime(current.returnedInheritedDecisions.at) || null,
-          )}
-        >
-          <Link className="link" to={`/p/${project.id}/operate/inspect`}>
-            {M.returnedInherited.link}
-          </Link>
-        </WarningBox>
-      )}
-      {current?.pendingInheritedReturns ? (
-        <WarningBox
-          tone="warn"
-          title={M.pendingReturns.title}
-          body={M.pendingReturns.body(current.pendingInheritedReturns)}
-        />
-      ) : null}
-      {current?.upgradedLinePasses && (
-        <WarningBox
-          tone="warn"
-          title={M.upgradedLine.title}
-          body={M.upgradedLine.body(
-            current.upgradedLinePasses.withdrawn,
-            current.upgradedLinePasses.unverified,
-            current.upgradedLinePasses.tracked,
-            formatDateTime(current.upgradedLinePasses.at ?? null) || null,
-          )}
-        />
-      )}
-      {current?.legacyHistoryHeld && (
-        <WarningBox
-          tone="warn"
-          title={M.legacyHistory.title}
-          body={M.legacyHistory.body(
-            current.legacyHistoryHeld.photos,
-            current.legacyHistoryHeld.lines,
-            formatDateTime(current.legacyHistoryHeld.at ?? null) || null,
-          )}
-        >
-          <Link className="link" to={`/p/${project.id}/operate/inspect`}>
-            {M.legacyHistory.link}
-          </Link>
-        </WarningBox>
-      )}
-      {current?.passesChanged?.map((c) => (
-        <div
-          className="warn"
-          role="group"
-          key={c.change}
-          aria-label={M.passesChanged.title(c.kind === 'upgrade')}
-        >
-          <b>{M.passesChanged.title(c.kind === 'upgrade')}</b>
-          <p>
-            {M.passesChanged.body(
-              c.ended,
-              c.standing,
-              c.lines,
-              formatDateTime(c.at) || null,
-              c.kind === 'upgrade' ? undefined : (c.notices ?? null),
-            )}{' '}
-            {c.kind === 'upgrade' ? M.passesChanged.upgradeNote : M.passesChanged.settingNote}
-          </p>
-          <details className="adv">
-            <summary>{M.passesChanged.listLabel}</summary>
-            <ul aria-label={M.passesChanged.listLabel}>
-              {c.items.map((item) => (
-                <li key={item.decisionId}>
-                  {M.passesChanged.item(item.name ?? null, item.partId ?? null, item.verdict)}
-                </li>
-              ))}
-            </ul>
-          </details>
-          <Link
-            className="link"
-            to={`/p/${project.id}/operate/records?change=${encodeURIComponent(c.change)}`}
-          >
-            {M.passesChanged.all(c.ended + c.standing)}
-          </Link>
-        </div>
-      ))}
-      {current?.singlePersonLinePasses && (
-        <div className="warn" role="group" aria-label={M.singleLine.title}>
-          <b>{M.singleLine.title}</b>
-          <p>
-            {M.singleLine.body(
-              current.singlePersonLinePasses.count,
-              formatDateTime(current.singlePersonLinePasses.at ?? null) || null,
-            )}
-          </p>
-          <ul aria-label={M.singleLine.listLabel}>
-            {current.singlePersonLinePasses.items.map((item) => (
-              <li key={item.decisionId}>
-                {M.singleLine.item(
-                  item.name ?? null,
-                  item.partId ?? null,
-                  item.reviewer ?? null,
-                  formatDateTime(item.at ?? null) || null,
-                )}
-              </li>
-            ))}
-          </ul>
-          {current.singlePersonLinePasses.count > current.singlePersonLinePasses.items.length && (
-            <p className="small">
-              {M.singleLine.more(
-                current.singlePersonLinePasses.count - current.singlePersonLinePasses.items.length,
-              )}
-            </p>
-          )}
-        </div>
-      )}
-      {current?.withdrawnLinePasses && (
-        <div className="warn" role="group" aria-label={M.withdrawnLine.title}>
-          <b>{M.withdrawnLine.title}</b>
-          <p>{M.withdrawnLine.body(current.withdrawnLinePasses.count)}</p>
-          <ul aria-label={M.withdrawnLine.listLabel}>
-            {current.withdrawnLinePasses.items.map((item) => (
-              <li key={item.decisionId}>
-                {item.reason && <b>{M.withdrawnLine.reasons[item.reason] ?? item.reason}</b>}
-                {item.reason && ' · '}
-                {M.withdrawnLine.item(
-                  item.name ?? null,
-                  item.partId ?? null,
-                  formatDateTime(item.at ?? null) || null,
-                )}{' '}
-                {item.reviewable === false && (
-                  <span className="small">{M.withdrawnLine.noPhoto} </span>
-                )}
-                <Link
-                  className="link"
-                  to={operatePath(
-                    project.id,
-                    `inspect/line/${encodeURIComponent(item.decisionId)}`,
-                  )}
-                >
-                  {M.withdrawnLine.link}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {current.withdrawnLinePasses.count > current.withdrawnLinePasses.items.length && (
-            <p className="small">
-              {M.withdrawnLine.more(
-                current.withdrawnLinePasses.count - current.withdrawnLinePasses.items.length,
-              )}
-            </p>
-          )}
-        </div>
-      )}
-      {current?.upgradedPassCopies && (
-        <WarningBox
-          tone={
-            current.upgradedPassCopies.missing + current.upgradedPassCopies.waiting > 0
-              ? 'warn'
-              : 'info'
-          }
-          title={M.upgradedCopies.title}
-          body={M.upgradedCopies.body(
-            current.upgradedPassCopies,
-            formatDateTime(current.upgradedPassCopies.at) || null,
-          )}
-        />
-      )}
-      {current?.stopped && <StoppedNotice stopped={current.stopped} />}
-      {current?.waitingInspections?.map((waits) => (
-        <WaitingNotice key={waits.reason} waits={waits} inspections={waits.inspections} />
-      ))}
-      {current?.passCopyIssues && (
-        <PassCopyNotice
-          project={project}
-          issues={current.passCopyIssues}
-          onChanged={() => status.refetch()}
-        />
-      )}
-      <LineOriginalsNotice projectId={project.id} admin={admin} />
-      {current?.backupScheduleRequired && (
-        <WarningBox
-          tone="warn"
-          title={M.backupSchedule.title}
-          body={admin ? M.backupSchedule.admin : M.backupSchedule.body}
-        >
-          {admin && (
-            <Link className="link" to="/admin/storage#backup-title">
-              {M.backupSchedule.link}
-            </Link>
-          )}
-        </WarningBox>
-      )}
-      {status.data?.heldNotices && (
-        <WarningBox
-          tone="warn"
-          title={M.deliveryFailures.heldNotices(status.data.heldNotices.count)}
-          body={status.data.heldNotices.message}
-        />
-      )}
-      <DeliveryFailures
-        projectId={project.id}
-        admin={admin}
-        channel="webhook"
-        items={alerts}
-        retrying={
-          status.data?.webhookBlocked ? status.data.heldAlerts : status.data?.retryingAlerts
-        }
-        blocked={status.data?.webhookBlocked ? 'webhook' : null}
-        unavailable={status.isError}
-        retry={retry}
-      />
-      <FailedMailAlerts project={project} />
-    </>
-  );
-}
-
 /** ① 지금 할 일. 검사 목록의 사진, 라인 요청과 표본 묶음은 단위가 다르다. */
 function Todo({
   project,
@@ -1039,7 +773,9 @@ function Todo({
       </h2>
       {field?.deletedReview && (
         <p className="small" role="status">
-          {E.field.deletedReview}
+          {field.deletedSecondChecks
+            ? deletedInspection.secondChecks(field.deletedSecondChecks)
+            : E.field.deletedReview}
         </p>
       )}
       {runs.isError ? (
@@ -1061,7 +797,7 @@ function Todo({
           <div>
             <p className="op-big">{M.todo.review(total)}</p>
             <p className="small muted">
-              {M.todo.reviewRuns(openCount)}
+              {M.todo.reviewRuns(openCount)} · {countScope.inspections}
               {first.pendingFieldReview && <> · {M.todo.archivedReview}</>}
             </p>
             {waiting > 0 && (
@@ -1262,6 +998,9 @@ function Todo({
                   <span className="small muted">{M.todo.lineScope}</span>
                 </p>
                 <p className="small muted">{M.todo.lineDetails}</p>
+                {line.total > 0 && line.total !== lineCount && (
+                  <p className="small muted">{countScope.lineAll}</p>
+                )}
                 <p className="small">{M.todo.lineHold}</p>
               </div>
             ) : (
@@ -1349,6 +1088,7 @@ function Status({
       : recordedModelName(saved?.modelDisplayName, id);
     return title === number ? title : `${title} (${number})`;
   };
+  const limit = useFieldLimit(project, activeId);
   const e = project.passEvidence;
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
@@ -1421,7 +1161,7 @@ function Status({
             ))}
           <dt>{M.state.model}</dt>
           <dd>
-            <b>{activeId ? modelName(activeId) : M.noOperating.title}</b>{' '}
+            <b>{activeId ? modelName(activeId) : M.state.noModel}</b>{' '}
             {stopped && <OperatingPill stopped />}{' '}
             {entry && (
               <span className="muted">
@@ -1451,7 +1191,11 @@ function Status({
               <>
                 <dt>{M.state.autoPass}</dt>
                 <dd>
-                  {project.passState === 'unknown' ? (
+                  {limit ? (
+                    <>
+                      <Pill tone="warn">{E.state.held}</Pill> {limit}
+                    </>
+                  ) : project.passState === 'unknown' ? (
                     <span className="pass-flag unknown">{home.passUnknown}</span>
                   ) : project.passState === 'held' ? (
                     <>
@@ -1528,7 +1272,7 @@ function Status({
                         )}
                       </>
                     ) : (
-                      evidenceSummary(e, person)
+                      (limit ?? evidenceSummary(e, person))
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">
@@ -1797,20 +1541,21 @@ function TodayFigures({
         <div className="warn small" role="status">
           <p>{M.today.unreadable(c.unreadable!.length)}</p>
           <ul aria-label={M.today.unreadableList}>
-            {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => (
-              <li key={id}>
-                {id}{' '}
-                <Link
-                  className="link"
-                  to={operatePath(
-                    projectId,
-                    `inspect/${encodeURIComponent(id.slice(0, id.lastIndexOf('-')))}`,
-                  )}
-                >
-                  {M.passCopy.link}
-                </Link>
-              </li>
-            ))}
+            {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => {
+              const cut = id.lastIndexOf('-');
+              const run = cut > 0 ? id.slice(0, cut) : id;
+              return (
+                <li key={id}>
+                  <span title={id}>{formatShortId(run) + id.slice(run.length)}</span>{' '}
+                  <Link
+                    className="link"
+                    to={operatePath(projectId, `inspect/${encodeURIComponent(run)}`)}
+                  >
+                    {M.passCopy.link}
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
           {c.unreadable!.length > UNREADABLE_SHOWN && (
             <p>{M.passCopy.more(c.unreadable!.length - UNREADABLE_SHOWN)}</p>

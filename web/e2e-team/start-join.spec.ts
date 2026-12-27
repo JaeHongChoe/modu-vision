@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { startJoin } from '../src/messages.sfStart';
@@ -80,6 +80,9 @@ test('프로젝트가 없는 팀원에게는 역할을 요청할 사람을 알�
         await person.screenshot({ path: join(dir, `start-join-${width}.png`) });
       }
   } finally {
+    // 화면은 목록을 다시 읽는다. 시험이 끝날 때 가던 요청은 이 시험의 실패가 아니다.
+    for (const open of [page, ...context.pages()])
+      await open.unrouteAll({ behavior: 'ignoreErrors' });
     await context.close();
   }
 });

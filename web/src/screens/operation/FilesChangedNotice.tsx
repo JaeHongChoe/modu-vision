@@ -27,7 +27,7 @@ export function OperatingPill({ stopped }: { stopped: boolean }) {
 }
 
 /** 바뀐 때와 결과, 다시 지정하는 단추. 지정할 수 없는 사람에게는 요청할 사람을 알린다. */
-export function FilesChangedNotice({
+export function useFilesChangedNotice({
   project,
   changedAt = project.modelFilesChangedAt,
   onClose,
@@ -40,31 +40,41 @@ export function FilesChangedNotice({
   const canDesignate = project.access?.canDesignate ?? true;
   if (!changedAt || !project.activeModelId) return null;
   const when = formatDateTime(changedAt);
-  return (
-    <div role="status" data-testid="files-changed">
-      <WarningBox
-        tone="warn"
-        title={when ? `${F.title} · ${when}` : F.title}
-        body={`${F.effect} ${canDesignate ? F.act : F.ask}`}
-      >
-        {canDesignate && (
-          <Button size="sm" onClick={() => setOpen(true)}>
-            {M.designateAgain}
-          </Button>
-        )}
-      </WarningBox>
-      <DesignateDialog
-        projectId={project.id}
-        modelId={open ? project.activeModelId : null}
-        onClose={() => {
-          setOpen(false);
-          onClose?.();
-        }}
-      />
-    </div>
+  const title = when ? `${F.title} · ${when}` : F.title;
+  const action = canDesignate && (
+    <Button size="sm" onClick={() => setOpen(true)}>
+      {M.designateAgain}
+    </Button>
   );
+  return {
+    title,
+    count: 1,
+    action,
+    render: (compact: boolean) => (
+      <div role="status" data-testid="files-changed">
+        <WarningBox
+          tone="warn"
+          title={compact ? '' : title}
+          body={`${F.effect} ${canDesignate ? F.act : F.ask}`}
+        >
+          {!compact && action}
+        </WarningBox>
+        <DesignateDialog
+          projectId={project.id}
+          modelId={open ? (project.activeModelId ?? null) : null}
+          onClose={() => {
+            setOpen(false);
+            onClose?.();
+          }}
+        />
+      </div>
+    ),
+  };
 }
 
+export function FilesChangedNotice(props: Parameters<typeof useFilesChangedNotice>[0]) {
+  return useFilesChangedNotice(props)?.render(false) ?? null;
+}
 /** 오늘 화면의 한 줄: 다시 지정하는 화면으로 간다. */
 export function FilesChangedLine({ project }: { project: Operating & { name: string } }) {
   return (

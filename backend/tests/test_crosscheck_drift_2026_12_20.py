@@ -2,10 +2,12 @@
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import drift, drift_reference as reference, drift_watch as watch, field_evidence as field
 from backend.api.v2 import designation, inspection, routes, store
@@ -70,10 +72,9 @@ def fixed_draw(monkeypatch):
 
 def verified_classifier(project, monkeypatch):
     from backend.engine import getitune_runtime
-    from backend.tests.test_operating_model import stand_in_weights
     stored_allowance(monkeypatch)
-    stand_in_weights(project, "model", "classifier.onnx")
-    model = SimpleNamespace(metadata={"classes": ["OK", "NG"], "passGate": {"cutoff": .8, "normalClass": "OK"}}, predict=lambda im: ("OK", .99))
+    meta = write_model(Path(project["models_dir"]) / "model", classes=["OK", "NG"], passGate=dict(cutoff=.8, normalClass="OK"))
+    model = SimpleNamespace(metadata=meta, predict=lambda im: ("OK", .99))
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     monkeypatch.setattr(getitune_runtime, "classifier", lambda *args: model)
     monkeypatch.setattr(inspection, "classifier", lambda *args: model)

@@ -238,6 +238,10 @@ export const lifecycle = {
     model: '모델 결과 보고서',
     inspection: '현장 검사 보고서',
     trial: '비운영 검사 보고서 · 현장 판정 아님',
+    evaluation: '품목 평가표 보고서',
+    evaluationScope:
+      '저장한 평가표의 수치와 사진별 구분을 그대로 담습니다. 뒤에 바뀐 판정은 반영하지 않습니다.',
+    evaluationXlsx: 'XLSX에는 평가한 사진의 전체 목록이 들어 있습니다.',
     trialScope:
       '시험에 사용한 기준과 사진별 결과, 변경 이력을 담습니다. 출하 근거로 사용하지 마십시오.',
     creating:
@@ -265,7 +269,7 @@ export const lifecycle = {
     failed: '보고서를 만들지 못했습니다.',
     interrupted: '서버가 다시 시작되어 보고서 작업이 중단되었습니다. 다시 만드십시오.',
     again: '다시 만들기',
-    downloaded: (name: string) => `${name} 파일을 내려받았습니다.`,
+    downloaded: (name: string) => `${name} 파일 내려받기를 시작했습니다.`,
     modelScope:
       '모델 보고서는 시험 사진과 모델 선택에도 쓴 검증 사진을 구분하고, 판정 기준은 만든 시점의 값을 씁니다.',
     inspectionScope:

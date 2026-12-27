@@ -12,6 +12,8 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from backend.api.v2 import stored_values
+
 DECISIONS = {"review_inspection", "undo_inspection", "review_region", "confirm_line"}
 UNAVAILABLE = "판정 대상이나 변경할 내용을 확인할 수 없습니다. 검사 번호와 사진, 판정 내용을 확인한 뒤 다시 요청하십시오."
 CHANGED = "판정이나 검사 기준이 바뀌어 적용하지 않았습니다. 최신 기록을 확인한 뒤 다시 요청하십시오."
@@ -77,7 +79,7 @@ def request_decision(name, args, target, body):
         return {"revision": _number(args.get("revision"), 1),
                 "policyRevision": _hex(args.get("policyRevision"), 64)}
     schema = {"review_inspection": Review, "review_region": RegionDecision, "confirm_line": LineConfirmation}[name]
-    _require(body.keys() <= schema.model_fields.keys())
+    _require(body.keys() <= schema.model_fields.keys() and "seen" not in body)   # what a page alone can say
     try:
         fields = schema.model_validate(body, strict=True).model_dump()
     except ValidationError:
@@ -191,7 +193,8 @@ def _line_after(db, item, target, actor, state, project):
 def _from_line(raw, target, user=None, db=None, state=None, project=None, blind=None):
     from backend.api.v2 import line_inference
 
-    item = json.loads(raw) if raw else {}
+    item = stored_values.record(json.loads(raw)) if raw else {}
+    _require(target["verdict"] != "OK" or not stored_values.marks(item), stored_values.MESSAGE)
     actor = (user or {}).get("username", "process-token")
     # Whether somebody's pass waits on it or nobody decided: the same answer, or the refusal itself would tell.
     undecided = item.get("humanVerdict") is None and (item.get("lineSecondCheck") or {}).get("first") != actor
@@ -273,7 +276,7 @@ def _inspection_after(db, project, state, target, recipe, spec, actor, *, decisi
     return meta, out, waits
 
 
-def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None):
+def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None, root=None):
     """``plain``: this account, when somebody's pass waits for the second person and they are not told so
     (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
     it is shown to them; the route records the decision as their second opinion (``review_queue.second_in_review``)."""
@@ -283,10 +286,12 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     row = inspection.photo(db, pid)
     evidence = inspection.carry.read(db, pid) or {}
     revision = inspection.decision_revision(db, row)
-    spec = json.loads(db.execute("select spec from run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     policy = inspection.policy_revision(jid, spec)
     # An older photo from a live input can belong to a different model.
     recipe = inspection.photo_recipe(db, spec, pid)
+    stored_values.apply_photo(row, recipe)
+    _require(target.get("decision") != "OK" or row.get("reason") != stored_values.UNREADABLE, stored_values.MESSAGE)
     if plain:
         row = dict(row, verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
         evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
@@ -300,7 +305,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     _require(recipe.get("mode") in ("sorting", "inspection"))
     if name != "review_inspection" or target["decision"] != "NG" and not sorting:
         # No card for what the route refuses (``change_decision``): the tool answers with its reason.
-        inspection.require_readable(db, pid)
+        inspection.require_readable(db, root or Path(jid), pid)
     if class_prediction:
         _require(initial in recipe["classes"])
     else:
@@ -421,7 +426,7 @@ def decision_preview(core, user, name, target):
                     decision_records.attach(db, directory)
                     db.execute("begin")
                     reader = access.blind_reader(project, state, user)
-                    waits = (json.loads(db.execute("select spec from run").fetchone()[0]).get("mode") != "sorting"
+                    waits = (stored_values.run_spec(db).get("mode") != "sorting"
                              and bool(review_claims.hidden_checks(db, state, target["jid"], reader, [target["pid"]])))
                     # Whoever is told that a first opinion waits (everybody of a reject, a manager who holds the check of a
                     # pass too) gives theirs in the second check.
@@ -431,7 +436,7 @@ def decision_preview(core, user, name, target):
                         # Also the refusal of an unchanged answer would tell what the first person said.
                         raise HTTPException(409, HIDDEN)
                     view = _from_inspection(db, target, name, project, user, state,
-                                            reader if unseen else None)
+                                            reader if unseen else None, root)
                     raw = _snapshot(db, ident)
                     if hidden:
                         # The card shows the verdict every reader gets, not that the first person said something.
@@ -475,7 +480,7 @@ def guard_save(name, target, options):
         if _digest(raw) != target["recordDigest"]:
             raise ApiV2Error(412, "revision_changed", CHANGED)
         if name == "review_region":
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             if inspection.policy_revision(target["jid"], spec) != view["policyRevision"]:
                 raise ApiV2Error(412, "revision_changed", CHANGED)
         try:

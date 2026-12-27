@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { api } from './site-helpers';
 
 // 업그레이드 확인 안내: 서버가 이전 검사 기록을 다시 읽는 동안 그 프로젝트의 요청은 503 upgrade_check_running으로 답한다.

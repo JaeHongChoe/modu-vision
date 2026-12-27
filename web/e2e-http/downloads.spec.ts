@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { partImage } from './images';
-import { api, call, fixture, trainFast, until, upload } from './site-helpers';
+import { api, call, expectLedgerName, fixture, trainFast, until, upload } from './site-helpers';
 
 // 파일로 나가는 것을 서버가 거절하면 그 문장이 단추에 보이고, 큰 파일을 받는 동안 화면이 멈추지 않는다.
 
@@ -53,7 +53,7 @@ async function refusedThenLarge(
   button: ReturnType<Page['getByRole']>,
   filename: string,
   name: string,
-  headers: Record<string, string> = {},
+  projectName?: string,
 ) {
   let refuse = true;
   const line = 'x'.repeat(82);
@@ -64,21 +64,35 @@ async function refusedThenLarge(
       : route.fulfill({
           status: 200,
           contentType: 'text/csv; charset=utf-8',
-          headers: { 'Content-Disposition': `attachment; filename="${filename}"`, ...headers },
+          headers: { 'Content-Disposition': `attachment; filename="${filename}"` },
           body: large,
         }),
   );
   await button.scrollIntoViewIfNeeded();
   await button.click();
   const said = page.getByRole('alert').filter({ hasText: REFUSED.message });
-  await expect(said).toBeInViewport();
+  await expect(said).toBeVisible();
+  // 안내는 누른 단추 아래, 창 안에 있어야 한다. 아니면 어디에 있었는지 시험 결과에 남긴다.
+  await expect
+    .poll(() =>
+      said.evaluate((line) => {
+        const { top, bottom } = line.getBoundingClientRect();
+        const page = document.documentElement;
+        return top >= 0 && bottom <= innerHeight
+          ? 'in the window'
+          : `${Math.round(top)} to ${Math.round(bottom)} of ${innerHeight}, page at ${Math.round(scrollY)} of ${page.scrollHeight}`;
+      }),
+    )
+    .toBe('in the window');
   await shot(page, `s469-${name}-refused`);
   refuse = false;
   const pause = await longestPause(page, async () => {
     const received = page.waitForEvent('download');
     await button.click();
     const file = await received;
-    expect(file.suggestedFilename()).toBe(filename);
+    const ext = filename.slice(filename.lastIndexOf('.') + 1);
+    if (projectName) expectLedgerName(file.suggestedFilename(), projectName, ext);
+    else expect(file.suggestedFilename()).toBe(filename);
     expect((await readFile(await file.path())).length).toBe(large.length);
   });
   console.log(
@@ -94,6 +108,7 @@ test('결정 기록 파일 둘: 거절한 이유와 큰 파일', async ({ page }
   const { project } = JSON.parse(await fixture('calibration_fixture')) as { project: string };
   await page.goto(`/p/${project}/operate/records`);
   await expect(page.locator('.decision-table tbody tr').first()).toBeVisible();
+  const projectName = (await api<{ name: string }>(`/projects/${project}`)).name;
   for (const [name, file] of [
     ['CSV로 내려받기', 'decisions.csv'],
     ['JSON 줄로 내려받기', 'decisions.jsonl'],
@@ -104,6 +119,7 @@ test('결정 기록 파일 둘: 거절한 이유와 큰 파일', async ({ page }
       page.getByRole('button', { name }),
       file,
       file.replace('.', '-'),
+      projectName,
     );
     await page.unrouteAll();
   }

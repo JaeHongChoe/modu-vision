@@ -264,6 +264,6 @@ test('예시 프로젝트 요약은 결과와 같은 시험 장수와 재검 예
   await dock.getByLabel('도우미에게 요청').fill('현재 프로젝트를 요약해 주십시오.');
   await dock.getByRole('button', { name: '보내기', exact: true }).click();
   const summary = dock.locator('.tl-card.final');
-  await expect(summary).toContainText('시험 사진 40장 중 38장 정답');
+  await expect(summary).toContainText('시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출');
   await expect(summary).toContainText('시험 사진 40장 중 재검 34장');
 });

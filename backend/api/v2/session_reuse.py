@@ -160,7 +160,7 @@ def check(project, model_id):
         return None  # an older model format without a portable graph: its engine opens the file for every photo
     model_files.bind(kept, files)
     shown, refused = stateless_graph.shown(kept, files)
-    normal = acceleration._normal(kept, dict(store.metadata(project)[0], photos={}))
+    normal = acceleration._normal(kept, store.without_photos(*store.metadata(project)))
     kinds = {pid: acceleration.is_defect(project, photo, normal) for pid, photo in photos.items()}
     chosen = [(pid, data) for pid in _chosen(kinds) if (data := acceleration._read(project, photos[pid])) is not None]
     pictures = [data for _, data in chosen]

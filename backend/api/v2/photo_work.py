@@ -30,7 +30,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
-from . import access, moves, photo_approval, photo_pages, photo_tags, store
+from . import access, missed_evidence, moves, photo_approval, photo_pages, photo_tags, store
 from .errors import ApiV2Error, not_found
 from .original_input import INPUT_GUIDANCE, stored_issue
 
@@ -336,7 +336,8 @@ def _exclude(request, project, selection):
                 if source.is_file():
                     moves.record_exclusion(project, pid, source, target)
                     os.replace(source, target)
-                rows.append((pid, now, who, json.dumps(photo)))
+                saved = dict(photo, renames=len(state.get("labelRenames") or ()))
+                rows.append((pid, now, who, json.dumps(saved)))
                 if source.parent not in (store.unlabeled_dir(project), store.photos_dir(project)):
                     folders.add(source.parent)
             if project["task"] == "classification":
@@ -360,12 +361,13 @@ def _restore_record(project, state, photo) -> list[str]:
     (never dropped: the annotation comes back whole). Returns the labels or classes listed again."""
     task = project["task"]
     added = []
+    from . import label_names
+    photo.update(missed_evidence.renamed(state, photo))
+    photo.pop("renames", None)
     if task == "classification" and photo.get("label") is not None:
-        label = store.find_label(state, photo["label"])
-        if label is None:
-            label = photo["label"]
+        label = store.canonical_label(state, photo["label"])
+        if label not in store.all_labels(state):
             state.setdefault("labels", []).append(label)
-            store.label_taken(state, label)
             added.append(label)
         photo["label"] = label
         photo["storageFolder"] = store.class_folder(label)
@@ -376,6 +378,7 @@ def _restore_record(project, state, photo) -> list[str]:
         for cls in sorted(c for c in used if c and c not in classes):
             classes.append(cls)
             added.append(cls)
+    label_names.add(project, state, added, source="restore")
     photo["revision"] = photo.get("revision", 0) + 1
     return added
 
@@ -412,6 +415,8 @@ def _restore(request, project, ids):
         require_quiet(request, project)
         added: list[str] = []
         names: dict[Path, set] = {}
+        from . import label_requests
+        waiting = label_requests.standing(state, found)
         with moves.journaled(project):
             for pid in ids:
                 photo = found[pid]
@@ -429,6 +434,7 @@ def _restore(request, project, ids):
                     moves.record_exclusion(project, pid, source, target, restoring=True)
                     os.replace(source, target)
                 state["photos"][pid] = photo
+            label_requests.follow(state, waiting)
             commit(project, state, lambda db: db.execute(
                 f"DELETE FROM excluded_photos WHERE id IN ({marks})", ids))
     return dict(restored=ids, labelsAdded=added)

@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const NOTE = '이 표시는 모델이 본 곳이며, 불량의 위치가 아닙니다.';
 
-/** 샘플로 시작해 학습을 마친 결과 화면까지 (시험 사진 40장 중 38장 정답) */
+/** 샘플로 시작해 학습을 마친 결과 화면까지 (시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출) */
 async function sampleResult(page: Page) {
   await page.goto('/?fake=fast');
   await page.getByRole('button', { name: '샘플로 시작' }).click();
@@ -14,7 +14,7 @@ async function sampleResult(page: Page) {
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '시험 사진 40장 중 38장 정답',
+    '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
 }
 
@@ -62,13 +62,14 @@ test.describe('모델이 본 곳', () => {
     await expect(dialog.getByRole('img', { name: '모델이 본 곳' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
-      '시험 사진 40장 중 38장 정답',
+      '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
     );
   });
 
-  test('재검 화면: 크게 보는 사진에 처음부터 켜져 있고, 끄고 켜도 사진 번호와 확정 단추가 그대로다', async ({
+  test('재검 화면: 사진마다 처음에는 꺼져 있고, 끄고 켜도 사진 번호와 확정 단추가 그대로다', async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
@@ -88,12 +89,16 @@ test.describe('모델이 본 곳', () => {
     await expect(heading).toContainText('No. 10');
 
     const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-    await expect(toggle).toBeChecked();
-    await expect(review.getByText(NOTE)).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    await expect(review.locator('.explanation-layer')).toHaveCount(0);
+    await toggle.check();
+    await expect(review.getByText(NOTE)).toBeInViewport({ ratio: 1 });
     const layer = review.locator('.review-image img.explanation-layer');
     await expect(layer).toBeVisible();
     const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
     await expect(pass).toBeEnabled();
+    if (process.env.SB_SHOTS)
+      await page.screenshot({ path: process.env.SB_SHOTS + '/map-1366.png' });
     const verdict = await review.locator('.review-verdict').innerText();
 
     await toggle.uncheck();

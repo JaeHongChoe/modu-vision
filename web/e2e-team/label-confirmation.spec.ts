@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { randomBytes } from 'node:crypto';
 import { partImage } from '../e2e-http/images';
 import { importPhotos, login, saveGoodLabel, secondPerson, send, shot, train } from './two-people';
@@ -24,9 +24,10 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
   second.on('pageerror', (e) => errors.push(e.message));
 
   try {
-    // 시험 몫과 판정 기준은 사진 번호에 따라 달라져, 드물게 모델이 모든 사진을 불량으로 판정한다.
-    // 놓친 불량이 두 장 이상 나온 프로젝트로 진행하고, 세 번 안에 나오지 않으면 실패한다.
-    const prepare = async () => {
+    // 드물게 모델이 모든 사진을 불량으로 판정한다. 놓친 불량이 두 장 이상 나온 프로젝트로 진행하고, 세 번 안에 나오지
+    // 않으면 실패한다. 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른 사진을 쓴다. 아래에서 고른
+    // 세 묶음은 모두 시험 불량 여섯 장을 놓친 것이다.
+    const prepare = async (set: number) => {
       const name = '확인 요청 시험 ' + randomBytes(3).toString('hex');
       const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
       expect(created.status).toBe(201);
@@ -35,7 +36,7 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       const images = (prefix: string, n: number, seed: number, defect: boolean) =>
         Array.from({ length: n }, (_, i) => ({
           name: `${prefix}-${i}.png`,
-          data: partImage(seed + i, defect),
+          data: partImage(set * 10_000 + seed + i, defect),
         }));
       // 불량 폴더에 정상과 같은 모양을 섞어 모델이 놓친 불량으로 나오게 한다.
       await importPhotos(page, id, images('good', 120, 5000, false), '정상');
@@ -57,8 +58,8 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
     };
     const passed = (ready: Awaited<ReturnType<typeof prepare>>) =>
       ready.recorded.mistakes.filter((m: { truth?: string }) => m.truth === '불량').length;
-    let ready = await prepare();
-    for (let again = 0; again < 2 && passed(ready) < 2; again += 1) ready = await prepare();
+    let ready = await prepare(1);
+    for (const set of [2, 4]) if (passed(ready) < 2) ready = await prepare(set);
     const { name, id, project, model, results, recorded } = ready;
 
     await page.goto(`/p/${id}/result`);
@@ -70,10 +71,10 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
     for (const [i, reason] of ['조명 반사로 보임', '긁힘이 보이지 않음'].entries()) {
       const card = missed.nth(i);
       asked.push((await card.locator('[data-photo]').getAttribute('data-photo'))!);
-      await card.getByRole('button', { name: '확인 요청', exact: true }).click();
+      await card.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
       await expect(dialog.getByLabel('바꿀 이름표')).toHaveValue('정상');
       await dialog.getByLabel('요청 사유').fill(reason);
-      await dialog.getByRole('button', { name: '확인 요청', exact: true }).click();
+      await dialog.getByRole('button', { name: '이름표 확인 요청', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect(card).toContainText('확인 대기');
     }
@@ -121,6 +122,12 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       const agree = bar.getByRole('button', { name: '변경 확정', exact: true });
       await expect(agree).toBeEnabled();
       await shot(second, 'team-decide');
+      // 불량을 양품으로 바꾸는 확정은 사유가 있어야 한다
+      await agree.click();
+      await expect(bar.getByRole('alert')).toContainText(
+        '불량을 양품으로 바꾸는 사유를 두 글자 이상 적으십시오.',
+      );
+      await bar.getByLabel('의견 (필수)').fill('확대하여 보니 반사광임');
       await agree.click();
       await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
     });
@@ -152,7 +159,9 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
         .filter({ has: page.locator(`[data-photo="${changed.photoId}"]`) });
       await expect(done.locator('.label-request')).toContainText('변경 확정');
       await expect(done).toContainText(`확인: ${username}`);
-      await expect(done.getByRole('button', { name: '확인 요청', exact: true })).toHaveCount(0);
+      await expect(done.getByRole('button', { name: '이름표 확인 요청', exact: true })).toHaveCount(
+        0,
+      );
       await done.scrollIntoViewIfNeeded();
       await shot(page, 'team-result-decided');
       expect((await send(page, results)).value.mistakes).toEqual(recorded.mistakes);

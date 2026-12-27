@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import decision_records, field_evidence, inspection, model_binding, routes, store
 from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png
@@ -185,7 +186,7 @@ def test_an_automatic_pass_permission_that_was_withdrawn_leaves_the_answer(plant
 
     def allowed(*args, **more):
         spec = frozen(*args, **more)
-        return dict(spec, policyState=dict(spec["policyState"], autoOkOverride=dict(modelId="model")))
+        return dict(spec, policyState=dict(spec["policyState"], autoOkOverride=dict(modelId="model", reason="miss_bound_exceeded")))
 
     monkeypatch.setattr(inspection, "freeze_policy", allowed)
     run = inspected(plant)
@@ -217,12 +218,12 @@ def test_a_picture_that_looks_like_a_capture_fault_keeps_the_answer_of_the_model
 
 @pytest.mark.parametrize("said, good", [("OK", True), ("NG", False), ("REVIEW", False)])
 def test_a_learned_enhancement_keeps_the_answer_of_the_model(plant, monkeypatch, said, good):   # noqa: F811
-    from backend.engine.enhancement_runtime import LEARNED
+    from backend.api.v2.enhancement_options import EnhancementRecipe
 
-    spec = dict(method=next(iter(LEARNED)))
+    spec = EnhancementRecipe(name="화질 개선", method="realesrnet").resolved()
     monkeypatch.setattr(routes, "require_original_bytes", lambda *_: None)
     monkeypatch.setattr(routes, "require_model_kind", lambda *_: dict(enhancement=spec))
-    monkeypatch.setattr(routes.model_files, "stored", lambda *_: json.dumps(dict(enhancement=spec)))
+    write_model(weights(plant.project).parent, enhancement=spec)
     monkeypatch.setattr(routes, "_predict_model", lambda *_, **__: dict(prediction="OK", confidence=.9, verdict=said, heldModelGood=False))
     result = routes._predict_photo(None, plant.project, "model", png(), "a.png", policy_state={}, runtime=None, audit=False)
     assert (result["verdict"], result["reason"]) == ("REVIEW", "learned_enhancement_requires_review")

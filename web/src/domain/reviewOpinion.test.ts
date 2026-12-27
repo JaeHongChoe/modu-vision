@@ -67,7 +67,7 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     ],
     [
       { returnedFor: 'record_unmatched', decisionRevision: 3 },
-      '판정 기록에 해석할 수 없는 항목이 있거나 두 사람 확인을 대조할 수 없어 합격으로 두지 않습니다.',
+      '판정 기록을 확인할 수 없어 합격으로 두지 않습니다.',
     ],
     [
       { returnedFor: 'source_decision_waiting' },
@@ -187,8 +187,8 @@ describe('모델 판단과 합격 확정의 안전 규칙', () => {
     // 도움말은 코드의 규칙(passNeedsConfirm 등)과 같은 말을 한다: 양품 판단은 한 번, 나머지는 안내 뒤 한 번 더
     expect(reviewFlow.keys(true)).toContain('모델이 양품으로 본 사진은 한 번');
     expect(reviewFlow.keys(true)).toContain('0.4초');
-    expect(reviewFlow.keys(true)).toContain('O 찾은 영역 표시');
-    expect(reviewFlow.keys(false)).not.toContain('O 찾은 영역 표시');
+    expect(reviewFlow.keys(true)).toContain('O 모델 표시 숨기기·복원');
+    expect(reviewFlow.keys(false)).not.toContain('O 모델 표시 숨기기·복원');
     expect(reviewFlow.keys(false)).toContain('안내가 뜬 뒤 한 번 더');
     expect(shortcuts.reviewBinary(true).find(([key]) => key === 'P')?.[1]).toContain(
       '안내가 뜬 뒤 한 번 더',

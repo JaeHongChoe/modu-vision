@@ -134,24 +134,25 @@ test('한 장씩 확인에서 거꾸로 이동한 초점을 고정한 확정 단
   await page.getByRole('button', { name: /^9번 / }).click();
   const side = page.locator('.review-side');
   const overlay = side.getByRole('checkbox', { name: '찾은 영역 표시' });
-  const decisions = side.locator('.review-decide');
+  const decisions = side.locator('.decide-buttons');
   await expect(side.locator('.decide-btn.pass')).toBeEnabled();
   await overlay.focus();
   await page.keyboard.press('Tab');
   await expect(overlay).not.toBeFocused();
-  // 스크롤 여백 바로 아래에 놓인 표시 설정도 위쪽 고정 단추에 가려지면 안 된다.
+  // 스크롤되는 설명의 아래 끝에 걸친 표시 설정도 그 아래의 확정 단추에 가려지면 안 된다.
   await overlay.evaluate((input) => {
-    const panel = input.closest('.review-side')!;
-    const inset = parseFloat(getComputedStyle(panel).scrollPaddingTop);
-    panel.scrollTop +=
-      input.getBoundingClientRect().top - panel.getBoundingClientRect().top - inset - 1;
+    const panel = input.closest('.review-info')!;
+    panel.scrollTop += input.getBoundingClientRect().top - panel.getBoundingClientRect().bottom + 4;
   });
   await page.keyboard.press('Shift+Tab');
   await expect(overlay).toBeFocused();
   await expect(decisions).toBeInViewport({ ratio: 1 });
   const bar = (await decisions.boundingBox())!;
-  expect((await overlay.boundingBox())!.y).toBeGreaterThan(bar.y + bar.height);
-  expect(bar.y).toBeLessThanOrEqual((await side.boundingBox())!.y + 2);
+  const box = (await overlay.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+  // 확정 단추는 옆 칸의 아래 끝에 있다 (칸의 안쪽 여백만큼 떨어져서)
+  const card = (await side.boundingBox())!;
+  expect(bar.y + bar.height).toBeGreaterThan(card.y + card.height - 26);
   await expect(overlay).toBeInViewport({ ratio: 1 });
 });
 
@@ -212,7 +213,7 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await selected.first().click();
   await expect(page.locator('.review-side .name')).toHaveText(firstChosen);
   await expect(page.locator('.review-nav [aria-live]')).toHaveText(`1 / ${count}`);
-  await expect(page.locator('.review-remaining')).not.toHaveText('남은 재검 없음');
+  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
   await expect(page.locator('.review-opinion')).not.toContainText('이전 검사에서 사람이');
   const status = page.locator('.decide-status');
   await expect(status).toContainText('이전 검사에서 사람이 확정한 판정 · 불합격');
@@ -261,7 +262,8 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await firstDismiss.focus();
   await expect(firstDismiss).toBeInViewport({ ratio: 1 });
   const decisionBox = (await decisions.boundingBox())!;
-  expect((await firstDismiss.boundingBox())!.y).toBeGreaterThan(decisionBox.y + decisionBox.height);
+  const dismissBox = (await firstDismiss.boundingBox())!;
+  expect(dismissBox.y + dismissBox.height).toBeLessThanOrEqual(decisionBox.y);
   await expect(focus).toHaveAttribute('x', '114');
   await expect(focus).toHaveCSS('stroke-width', '3px');
   await expect(page.locator('.zs-outlines > g').last()).toHaveAttribute('data-highlighted', '1');
@@ -402,6 +404,7 @@ test('운영 현황은 사진을 알 수 없는 불합격 기록마다 해결 �
   const notice = page.getByRole('group', {
     name: '어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격을 내보내지 않습니다',
   });
+  await notice.getByText('확인할 불합격 기록', { exact: true }).click();
   const rows = notice.getByRole('list', { name: '확인할 불합격 기록' }).getByRole('listitem');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0).getByRole('link', { name: '검사 열기' })).toHaveAttribute(
@@ -409,7 +412,7 @@ test('운영 현황은 사진을 알 수 없는 불합격 기록마다 해결 �
     '/p/recent-screw/operate/inspect/7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b',
   );
   await expect(rows.nth(1).getByRole('link')).toHaveCount(0);
-  await expect(rows.nth(1)).toContainText('이 검사의 백업 복원을 요청하십시오.');
+  await expect(notice).toContainText('이 검사의 백업 복원을 요청하십시오.');
   await expect(rows.nth(2).getByRole('link', { name: '다시 판정' })).toHaveAttribute(
     'href',
     '/p/recent-screw/operate/inspect/line/line-0f3a',
@@ -421,6 +424,9 @@ test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하
   page,
 }) => {
   await page.goto('/p/recent-screw/operate?fake=fast&record=line-pass-withdrawn');
+  const toggles = page.locator('#op-notices .op-notice-toggle');
+  await expect(toggles).toHaveCount(5);
+  for (const toggle of await toggles.all()) await toggle.click();
   const line = page.getByRole('group', { name: '라인에 합격으로 답한 부품을 확인하십시오' });
   await expect(line).toContainText('라인에 합격으로 답한 사진 2장의 근거가 된 사람의 판정이');
   await expect(line).toContainText('집계에서는 합격이 아닌 재검으로 셉니다.');
@@ -442,13 +448,13 @@ test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하
   );
   // 업데이트가 이전 버전의 라인 합격을 어떻게 처리했는지 수로 알린다
   const upgraded = page
-    .locator('.warn')
+    .locator('.op-notice-row')
     .filter({ hasText: '이전 버전의 라인 합격을 다시 확인했습니다' });
   await expect(upgraded).toContainText('재검으로 바꾼 기록 1건, 원래 판정을 확인할 수 없어');
   await expect(upgraded).toContainText('그대로 유지한 기록 14건입니다.');
   // 되돌린 확정이 기록에 남지 않은 이전 버전의 기록은 합격으로 세지 않고 수로 알린다
   const legacy = page
-    .locator('.warn')
+    .locator('.op-notice-row')
     .filter({ hasText: '이전 버전의 판정 기록 일부를 재검으로 보았습니다' });
   await expect(legacy).toContainText('검사 사진 2장과 라인 기록 1건은');
   await expect(legacy).toContainText('합격으로 세지 않습니다.');
@@ -469,7 +475,7 @@ test('운영 현황은 근거 판정이 바뀐 라인 합격과 아직 반영하
   await expect(singles.nth(0)).toContainText('part-000702.png · 부품 번호 P-000702');
   await expect(single).toContainText('그 밖에 20건이 더 있습니다.');
   const pending = page
-    .locator('.warn')
+    .locator('.op-notice-row')
     .filter({ hasText: '바뀐 판정을 아직 반영하지 못한 검사가 있습니다' });
   await expect(pending).toContainText('이어받은 판정 2건을 해당 검사에 아직 반영하지 못했습니다.');
   await expect(pending).toContainText('반영을 마칠 때까지 해당 검사는 열리지 않습니다.');

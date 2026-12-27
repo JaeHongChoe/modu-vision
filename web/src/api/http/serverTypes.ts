@@ -14,7 +14,14 @@ import type {
 } from '../generated';
 import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
 import type { AnomalyReadiness } from '../anomaly';
-import type { Box, DesignationBlocker, DuplicateConflicts, LargePhotoEstimate } from '../types';
+import type {
+  Box,
+  DesignationBlocker,
+  DuplicateConflicts,
+  LargePhotoEstimate,
+  SingleReason,
+  TrainingFromNothing,
+} from '../types';
 import type { AlignmentVerdict, OrientedMetrics } from '../oriented';
 
 /** /api/v2 의 응답 모양 (docs/rebuild/api-v2.md "계약"과 같다). 화면은 이 타입을 모른다. */
@@ -120,6 +127,8 @@ export interface ServerCountsOnly {
 export interface ServerEstimate {
   conflictingDuplicates?: DuplicateConflicts | null;
   designationBlocker?: DesignationBlocker | null;
+  fromNothing?: TrainingFromNothing | null;
+  singleReason?: SingleReason | null;
   largePhotos?: LargePhotoEstimate | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
@@ -232,7 +241,9 @@ export interface ServerEvaluation {
 }
 
 export interface ServerJudgment {
+  /** 모델은 합격으로 보았으나 자동 합격이 보류된 사진 */
   heldModelGood?: boolean;
+  reason?: string | null;
   modelId: string;
   name: string;
   prediction: string;
@@ -295,7 +306,8 @@ export interface DetectionEvaluation {
   usedForSelection: boolean;
   totalPhotos: number;
   stale?: boolean;
-  perClass: Record<string, { found: number; missed: number; false: number }>;
+  /** 읽을 수 없는 평가에서는 서버가 이 항목을 뺀다 */
+  perClass?: Record<string, { found: number; missed: number; false: number }>;
   family?: string;
   orientedMetrics?: OrientedMetrics;
   /** 학습에 실제로 쓴 설정 (model_meta). pretrained가 false이면 사전 학습 파일 없이 학습했다 */
@@ -328,6 +340,7 @@ export interface DetectionJudgment {
   height: number;
   boxes: EvaluationBox[];
   verdict: 'OK' | 'NG' | 'REVIEW';
+  heldModelGood?: boolean;
   reason?: string | null;
   truncated?: boolean;
   /** 회전 박스 모델만 */

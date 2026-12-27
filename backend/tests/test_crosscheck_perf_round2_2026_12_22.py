@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import acceleration, image_cache, inspection, inspection_region, line_flights, line_keys, routes, store, watch
 from backend.api.v2 import inspection_evidence as evidence, line_inference as line
 from backend.engine import inspection_session as sessions
@@ -60,8 +61,7 @@ def test_external_tensor_in_an_active_run(station, server, monkeypatch):
     root.mkdir(parents=True, exist_ok=True)
     path = root / "classifier.onnx"
     onnx.save_model(graph([0, 9]), path, save_as_external_data=True, location="tensor", size_threshold=0)
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3)))
+    write_model(root, input_size=[32, 32], mean=[0] * 3, std=[1] * 3)
     monkeypatch.setattr(routes, "_model", lambda *a, **kw: {})
     observed = []
     original = evidence.evidence
@@ -148,8 +148,7 @@ def test_line_graph_directory_aba(station, monkeypatch):
     for folder, scores in [(root, [4, 0]), (other, [0, 9])]:
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "classifier.onnx").write_bytes(graph(scores).SerializeToString())
-        (folder / "model_meta.json").write_text(json.dumps(dict(
-            classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3)))
+        write_model(folder, input_size=[32, 32], mean=[0] * 3, std=[1] * 3)
     assert Classifier(root).predict(Image.new("RGB", (32, 32)))[0] == "NG"
     monkeypatch.setattr(routes, "_model", lambda *a, **kw: {})
     monkeypatch.setattr(inspection, "classifier", lambda *_: Classifier(root))
@@ -186,10 +185,12 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
     release = threading.Event()
     monkeypatch.setattr(line, "evaluate", lambda *_: release.wait(30) and dict(REJECT))
     try:
-        assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
+        # Long enough that judging has begun: the time counts from the arrival, before the photo is read.
+        # A retry names the same time, or it would be another request under the same key.
+        assert station.send("a", timeout=2, key="retry")["reasons"] == ["timeout"]
         line_flights._evaluation["started"] -= line_flights.STUCK_SECONDS + 1
         assert line_flights.stuck()
-        assert station.send("a", timeout=.05, key="retry")["reasons"] == ["timeout"]
+        assert station.send("a", timeout=2, key="retry")["reasons"] == ["timeout"]
         require(station.stopped(), "last photo refreshed by retry, still shown as running")
     finally:
         release.set()
@@ -439,7 +440,7 @@ def test_anomaly_border_and_rotation(tmp_path, size, rotation, monkeypatch):
     from backend.tests.test_inspection_throughput_equivalence import anomaly_graph
 
     (tmp_path / "patchcore.onnx").write_bytes(anomaly_graph(32))
-    (tmp_path / "patchcore-input.json").write_text(json.dumps(dict(tileSize=32, overlap=8, inputMode="whole")))
+    write_model(tmp_path, "anomaly", tileSize=32, overlap=8, inputMode="whole")
     pixels = np.random.default_rng(23).integers(0, 256, (size[1], size[0], 3), dtype=np.uint8)
     data = io.BytesIO()
     exif = Image.Exif()
@@ -482,10 +483,8 @@ def test_reload_does_not_mix_detector_and_old_threshold(server, monkeypatch):
         state.update(activeModelId="job_m", review_threshold=None)
     root = Path(project["models_dir"]) / "job_m"
     root.mkdir(parents=True, exist_ok=True)
-    (root / "detector.onnx").write_bytes(b"fixture")
+    write_model(root, "detection", confidence=.6, classes=["NG"])
     (root / "getitune-input.json").write_text("{}")
-    meta = root / "model_meta.json"
-    meta.write_text(json.dumps(dict(confidence=.6, classes=["NG"])))
 
     def fixed_box(self, image, minimum_score):
         self.overflow_score = None
@@ -500,7 +499,7 @@ def test_reload_does_not_mix_detector_and_old_threshold(server, monkeypatch):
     def note(data, recipe, result, identity):
         results.append((result.get("threshold"), result["verdict"], result.get("reason")))
         if len(results) == 1:
-            meta.write_text(json.dumps(dict(confidence=.4, classes=["NG"])))
+            write_model(root, "detection", confidence=.4, classes=["NG"])
         return original(data, recipe, result, identity)
 
     monkeypatch.setattr(evidence, "evidence", note)
@@ -546,8 +545,7 @@ def test_two_projects_do_not_share_model_or_map(tmp_path, monkeypatch):
         root = tmp_path / name / "models" / "job_m"
         root.mkdir(parents=True)
         (root / "classifier.onnx").write_bytes(graph(scores).SerializeToString())
-        (root / "model_meta.json").write_text(json.dumps(dict(
-            classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3)))
+        write_model(root, input_size=[32, 32], mean=[0] * 3, std=[1] * 3)
         models.append(Classifier(root))
         paths.append(image_cache.mask_path(tmp_path / name / "v2", "job_m", "0" * 64))
     assert paths[0] != paths[1]
@@ -586,8 +584,7 @@ def test_stateful_folder_classifier_matches_fresh_sessions(station, server, monk
     root = Path(station.project["models_dir"]) / "job_m"
     root.mkdir(parents=True, exist_ok=True)
     (root / "classifier.onnx").write_bytes(net.SerializeToString())
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        classes=["NG", "OK"], input_size=[32, 32], mean=[0] * 3, std=[1] * 3)))
+    write_model(root, input_size=[32, 32], mean=[0] * 3, std=[1] * 3)
     with store.transaction(station.project) as state:
         store.add_job(state, "job_m", "training", last_state="done")
         state.update(activeModelId="job_m", designationHistory=[dict(modelId="job_m")], normal_label="OK")

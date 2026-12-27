@@ -14,6 +14,10 @@ import type { MaskInfo, MaskStroke } from '../../api/segmentation';
 import type { Photo } from '../../api/types';
 import { Button } from '../../components/Button';
 import { ZoomStage } from '../../components/ZoomStage';
+import { OutsideOutline } from '../../components/OutsideOutline';
+import { traceMask, unionRect, type MaskOutline } from '../../domain/markOutline';
+import { removal as RM } from '../../messages.secondlabel';
+import { useRemovedMarks } from '../access/removedMarks';
 import { useStagePhoto } from '../../components/useStagePhoto';
 import { decodeMask, MaskChanged, maskSource } from '../../components/maskImage';
 import { photoRenditions } from '../../domain/photoRenditions';
@@ -27,6 +31,7 @@ import {
   pixelsPerClass,
   rasterToRgba,
   replay,
+  sameAreas,
   type Raster,
 } from '../../domain/mask';
 import { segmentation as M } from '../../messages';
@@ -73,7 +78,7 @@ export interface MaskCanvasState {
 }
 
 interface Props {
-  stageProps: Pick<ComponentProps<typeof ZoomStage>, 'stageRef' | 'onValues'>;
+  stageProps: Pick<ComponentProps<typeof ZoomStage>, 'stageRef' | 'onValues' | 'needed'>;
   redoAccepted?: (() => void) | undefined;
   undoAccepted?: (() => void) | undefined;
   photo: Photo;
@@ -86,6 +91,7 @@ interface Props {
   disabled: boolean;
   showMask: boolean;
   onShowMask: (visible: boolean) => void;
+  onNewAreas: (id: string, revision: number) => void;
   onState: (s: MaskCanvasState) => void;
   onSave: () => void;
   onMaskChanged: () => void;
@@ -185,10 +191,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     tools,
     classes,
     activeClass,
-    disabled,
+    disabled: held,
     showMask,
     onShowMask,
     onState,
+    onNewAreas,
     onSave,
     onMaskChanged,
     onPickClass,
@@ -246,6 +253,15 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   /** 지금 누르고 있는 동작이 시작되기 전의 도형 점 */
   const beforePress = useRef<[number, number][] | null>(null);
 
+  // 이 사진의 불량 표시를 지우는 요청을 맡았으면 지울 영역으로 확대하고, 칠 대신 바깥 윤곽만 그린다.
+  const [outline, setOutline] = useState<MaskOutline | null>(null);
+  const removed = useRemovedMarks(photo.id, outline && outline.areas);
+  const disabled = held || removed.locked;
+  const claimed = useRef(removed.traced);
+  claimed.current = removed.traced;
+  const outlined = removed.on && strokes.length === 0 && draft.length === 0;
+  const outlineBounds = outline && unionRect(outline.areas);
+
   const renditions = photoRenditions(photo);
   const image = useStagePhoto(photo.id, renditions.base);
   const ready = image.ready && load.state === 'ready' && load.revision === info.revision;
@@ -256,6 +272,10 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   /* ---------- 서버 마스크 읽기 ---------- */
   const [reload, setReload] = useState(0);
   const source = maskSource(info);
+  const loadedPhoto = useRef<string | undefined>(undefined);
+  const repaint = useRef<{ id: string; revision: number } | null>(null);
+  const notifyAreas = useRef(onNewAreas);
+  notifyAreas.current = onNewAreas;
   useEffect(() => {
     let cancelled = false;
     // 사진이나 서버 마스크가 바뀌면 저장 전 획을 버리고 서버 마스크를 새로 읽는다.
@@ -270,7 +290,18 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     decodeMask(source, width, height)
       .then((raster) => {
         if (cancelled) return;
+        if (
+          loadedPhoto.current === photo.id &&
+          work.current &&
+          !sameAreas(work.current, paletteRef.current, raster, serverClasses.current)
+        ) {
+          // 준비됨을 알리기 전에 입력부터 막고, 실제 픽셀을 그린 뒤 다시 잰다.
+          repaint.current = { id: photo.id, revision: info.revision };
+          notifyAreas.current(photo.id, info.revision);
+        }
+        loadedPhoto.current = photo.id;
         base.current = raster;
+        setOutline(claimed.current ? traceMask(raster) : null);
         work.current = { ...raster, data: raster.data.slice() };
         paletteRef.current = serverClasses.current;
         setPalette(serverClasses.current);
@@ -294,7 +325,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     const observer = new ResizeObserver(read);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [width]);
+  }, [width, removed.stageKey]);
 
   /* ---------- 칠하기 ---------- */
   useEffect(() => {
@@ -311,9 +342,14 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         0,
         0,
       );
+      const pending = repaint.current;
+      if (pending) {
+        repaint.current = null;
+        notifyAreas.current(pending.id, pending.revision);
+      }
     });
     return () => cancelAnimationFrame(frame.current);
-  }, [tick, load.state, classes, palette]);
+  }, [tick, load.state, classes, palette, removed.stageKey]);
 
   // 새 도형을 그리기 시작하면 앞서 지운 도형은 잊는다.
   const open = draft.length > 0;
@@ -832,6 +868,9 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
 
       <ZoomStage
         {...stageProps}
+        key={removed.stageKey}
+        initialFrame={removed.frame}
+        toolbarEnd={removed.steps}
         image={{ width, height }}
         src={renditions.base}
         baseLongSide={renditions.baseLongSide}
@@ -840,7 +879,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         name={photo.file}
         mode={tool === 'pan' ? 'view' : 'editor'}
         {...image.stage}
-        rememberKey={tools.viewKey({ width, height })}
+        rememberKey={removed.framed ? undefined : tools.viewKey({ width, height })}
         adjustScope="mask-editor"
         className="mask-view"
         stable
@@ -849,7 +888,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
           warning ??
           (!showMask ? (
             <p className="mask-hint" role="status">
-              {M.maskHidden}
+              {outlined ? RM.hidden : M.maskHidden}
             </p>
           ) : (
             // 도구 안내(다각형·사각형·키보드 십자 표시)만 사진 위에 보인다. 기본 키 안내는 화면 읽기 프로그램에만 읽힌다.
@@ -886,7 +925,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
             width={width}
             height={height}
             className="mask-paint"
-            style={{ opacity: showMask ? opacity / 100 : 0 }}
+            style={{ opacity: showMask && !outlined ? opacity / 100 : 0 }}
           />
           <svg
             className="mask-svg"
@@ -894,6 +933,15 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
             preserveAspectRatio="none"
             aria-hidden="true"
           >
+            {outlined && showMask && outline && outlineBounds && (
+              <OutsideOutline
+                testId="removed-marks"
+                path={outline.path}
+                bounds={outlineBounds}
+                scale={scale}
+                color="var(--mark-amber)"
+              />
+            )}
             {draft.length >= 1 && tool === 'polygon' && !pick && (
               <>
                 <polyline

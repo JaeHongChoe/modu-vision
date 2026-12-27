@@ -60,7 +60,7 @@ export const lineReview = {
     required: '합격으로 확정하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오.',
   },
   list: '대기 목록 보기',
-  listTitle: '라인 재검 대기 목록',
+  listTitle: '라인 확인 대기 목록',
   close: '대기 목록 닫기',
   listHint: '접수한 순서입니다. 다른 사진을 열어도 지금 사진은 재검으로 남습니다.',
   claimHint: '맡은 사진을 넘기려면 먼저 맡기를 해제하십시오.',
@@ -168,15 +168,16 @@ export const reviewFlow = {
   tooEarly: '사진이 화면에 나온 직후의 누름은 받지 않았습니다. 사진을 확인한 뒤 다시 누르십시오.',
   /** 확정 뒤의 분명한 저장 표시 */
   saved: '저장됨',
-  savedNote: '서버에 저장했습니다. 판정을 바꾸려면 먼저 확정을 되돌리십시오.',
-  /** 검사 이력에 해석할 수 없는 항목이 있는 사진: 불합격만 저장되고 되돌릴 수 없다 (서버 rejectOnly) */
+  savedNote: '서버에 저장했습니다. 판정을 확정한 사람이나 관리자만 확정을 되돌릴 수 있습니다.',
+  /** 검사 이력에 해석할 수 없거나 판정 기록과 다른 항목이 있는 사진: 불합격만 저장되고 되돌릴 수 없다 (서버 rejectOnly) */
   rejectOnly: {
     before: '불합격으로 확정하면 이 검사에서 되돌릴 수 없습니다.',
-    after: '검사 이력에 해석할 수 없는 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
+    after:
+      '검사 이력에 해석할 수 없거나 판정 기록과 내용이 다른 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
   },
   noUndo: '서버에 저장했습니다. 이 확정은 되돌릴 수 없습니다.',
   rejectOnlyKeys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
   secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
   secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
@@ -186,9 +187,7 @@ export const reviewFlow = {
   /** 동의한 본인에게만. 다른 사람에게는 누가 동의했는지 말하지 않는다. */
   agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
   overturned: '모델 판단과 다르게 확정',
-  remaining: (n: number) => (n === 0 ? '남은 재검 없음' : `남은 재검 ${num(n)}장`),
-  /** 사람이 할 판정은 끝났지만 목록에는 아직 재검인 사진(두 번째 확인을 기다리는 합격 등)이 있다. */
-  decidedRechecks: (n: number) => `확정할 재검 없음 · 재검 ${num(n)}장`,
+  remaining: (n: number) => (n === 0 ? '확인 대기 없음' : `확인 대기 ${num(n)}장`),
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
   doneTitle: '재검 사진을 모두 확정했습니다',
@@ -202,7 +201,7 @@ export const reviewFlow = {
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 찾은 영역 표시' : ''} · Esc 닫기`,
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 색 표시를 켰거나 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
   machine: (word: string) => `기계 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
@@ -230,6 +229,9 @@ export const reviewFlow = {
 export const runStart = {
   /** 검사 목록의 번호 앞 6자리: 이어받은 판정 문구가 가리키는 번호와 맞춰 볼 수 있다 */
   runIdTitle: (id: string) => `검사 번호 ${id}`,
+  emptyWatch: '재검 대기 중인 사진이 없습니다.',
+  awaitReview: '재검할 사진이 생기면 여기에 확인 시작 단추가 표시됩니다.',
+  watchFailure: '처리 불가 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.',
   startTitle: (n: number, total = n) => recheckPart(n, total),
   startNote: (sorting: boolean, hasProcessingFailure: boolean) => {
     const task = sorting

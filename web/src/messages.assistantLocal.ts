@@ -68,6 +68,9 @@ export const taskRequests = {
   example: (text: string) => `예: ${text}`,
 } as const;
 
+const regionEffect =
+  '영역을 불량으로 확인하면 사진 전체에 대한 불량 의견으로 기록합니다. 합격한 사진은 재검으로 바뀌고 합격 사본이 있으면 회수합니다. 영역을 해제해도 합격으로 돌아가지 않습니다.';
+
 export const assistantLocal = {
   approvalStart: '승인 내용 처음 보기',
   approvalNext: '승인 내용 더 보기',
@@ -210,25 +213,32 @@ export const assistantLocal = {
     multiple:
       '조회한 검사 중 확인이 필요한 검사가 있습니다. 검사별로 기록을 열어 최신 판정과 처리한 사진을 확인하십시오.',
     progress: '사진 처리 진행률',
-    pending: '재검 대기',
+    pending: '확인 대기',
     processingCheck: '처리 확인',
     reviewFirst: '사람이 판정을 확정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
     again: (n: number) => '재검토 필요 ' + num(n) + '장',
-    overlap: '재검토할 사진은 재검 대기에 포함됩니다.',
+    overlap: '재검토할 사진은 확인 대기에 포함됩니다.',
+    /** 첫 사람의 판정은 두 번째 사람이 동의하기 전에는 확정한 판정이 아니다 */
+    secondPending: (n: number) =>
+      '두 사람 확인 대기 ' + num(n) + '장. 두 번째 사람이 동의하기 전에는 확정한 판정이 아닙니다.',
+    secondAtCheck: (n: number) =>
+      '조회할 때 두 사람 확인 대기 ' +
+      num(n) +
+      '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
     checkOverlap:
-      '재검토할 사진이 재검 대기나 미처리 사진에 포함될 수 있습니다. 장수를 더하지 마십시오.',
+      '재검토할 사진이 확인 대기나 미처리 사진에 포함될 수 있습니다. 장수를 더하지 마십시오.',
     unknown:
-      '검사 수량을 확인할 수 없습니다. 검사 기록에서 처리한 사진과 재검 대기를 확인하십시오.',
+      '검사 수량을 확인할 수 없습니다. 검사 기록에서 처리한 사진과 확인 대기를 확인하십시오.',
     check: '검사 기록에서 최신 판정과 확인할 사진을 대조하십시오.',
     unprocessed: (left: string, pending: number | null) =>
       '조회 당시 ' +
       left +
-      (pending ? '과 재검 대기 ' + num(pending) + '장' : '') +
+      (pending ? '과 확인 대기 ' + num(pending) + '장' : '') +
       '이 있었습니다. 검사 기록을 대조한 뒤 판정하지 않은 사진은 다시 검사하십시오.',
     noStatus: '상태 확인 필요',
     atCheck: '조회 당시',
     noneAtCheck: '조회 당시 재검으로 남은 사진이 없습니다.',
-    checkCount: '입력한 사진과 검사 기록을 대조한 뒤 미처리 사진과 재검 대기를 확인하십시오.',
+    checkCount: '입력한 사진과 검사 기록을 대조한 뒤 미처리 사진과 확인 대기를 확인하십시오.',
     checkInput: '검사 대상이 빠지지 않았는지 입력 폴더나 첨부 목록과 대조하십시오.',
     received: '조회됨',
     noReceipt:
@@ -236,7 +246,7 @@ export const assistantLocal = {
     watchUnchecked:
       '실시간 검사 상태를 아직 확인하지 않았습니다. ‘검사 보기’에서 입력 폴더와 감시 상태를 확인하십시오.',
     batchUnchecked:
-      '검사 결과를 아직 확인하지 않았습니다. ‘검사 보기’에서 처리한 장수와 재검 대기를 확인하십시오.',
+      '검사 결과를 아직 확인하지 않았습니다. ‘검사 보기’에서 처리한 장수와 확인 대기를 확인하십시오.',
     unchecked:
       '시작을 요청한 검사 중 상태를 확인하지 않은 검사가 있습니다. 검사별로 기록을 열어 입력 상태와 처리한 장수를 확인하십시오.',
     watchChange: '실시간 검사 상태 변경',
@@ -251,17 +261,17 @@ export const assistantLocal = {
     filesAtCheck: (files: string, pending: number | null, stopped: boolean) =>
       '조회 당시 ' +
       files +
-      (pending ? '와 재검 대기 ' + num(pending) + '장이' : '가') +
+      (pending ? '와 확인 대기 ' + num(pending) + '장이' : '가') +
       ' 있었습니다. ' +
       (stopped
         ? '검사 기록을 대조한 뒤 판정하지 않은 파일은 다시 검사하십시오.'
         : '검사 기록에서 최신 판정을 확인하십시오.'),
     closedAtCheck:
-      '조회할 때는 재검 대기가 없었습니다. 판정은 바뀔 수 있으므로 검사 기록에서 최신 상태를 확인하십시오.',
+      '조회할 때는 확인 대기가 없었습니다. 판정은 바뀔 수 있으므로 검사 기록에서 최신 상태를 확인하십시오.',
     rawNotice: '모델 답변과 검사 기록이 다르면 검사 기록을 우선하십시오.',
     trial: '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
     pendingAtCheck: (n: number) =>
-      '조회할 때 재검 대기 ' + num(n) + '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
+      '조회할 때 확인 대기 ' + num(n) + '장이 있었습니다. 검사 기록에서 최신 판정을 확인하십시오.',
   },
   operation: {
     missing:
@@ -333,8 +343,8 @@ export const assistantLocal = {
       '다른 의견으로 기록했습니다. 다른 사람이 확정한 판정은 되돌리지 않았으며 함께 기록에 남았습니다. 사람이 다시 판정해야 합니다.',
     verifyRegion: '사진과 표시된 영역, 변경 내용을 확인했습니다.',
     verifyOriginal: '현장에서 원본과 변경 내용을 확인했습니다.',
-    regionOnly: '이 영역만 기록합니다. 사진 전체의 판정은 바뀌지 않습니다.',
-    regionSaved: '이 영역의 판정을 기록했습니다. 사진 전체의 판정은 바뀌지 않았습니다.',
+    regionOnly: regionEffect,
+    regionSaved: `이 영역의 판정을 기록했습니다. ${regionEffect}`,
     pass: '불량을 놓치지 않도록 사진 전체를 확인한 뒤 합격으로 확정하십시오.',
     inherited: '이전 검사에서 이어받은 판정입니다.',
     trial: '비운영 검사입니다. 자동 합격 근거에는 쓰이지 않습니다.',

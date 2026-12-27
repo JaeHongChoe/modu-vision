@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { StageHandle } from './ZoomStage';
+import { neededScale } from '../domain/neededScale';
+import { useSmallestDefect } from '../api/smallestDefect';
 import { viewer } from '../messages.viewer';
 import { labelEdit as M } from '../messages.labeledit';
 import { MIN_DWELL_MS } from '../screens/inspection/confirmGate';
@@ -12,18 +14,18 @@ import { personAct, type PersonAct } from './personAct';
  */
 export const QUESTION_READ_MS = 1000;
 
-/** 원본 해상도로 실제로 본 자리가 있어야 한다. 앞 사진에서 이어진 확대 배율은 세지 않는다. */
-export function useSeenAtFull({ photoId, ready }: { photoId: string | undefined; ready: boolean }) {
+/** 필요한 배율로 실제로 본 자리가 있어야 한다. 앞 사진에서 이어진 확대 배율은 세지 않는다. */
+function useSeenAtScale(photoId: string | undefined, ready: boolean, scale: number) {
   const stage = useRef<StageHandle>(null);
   const [seenId, setSeenId] = useState<string>();
   const opened = useRef<number | null>(null);
-  const read = useCallback(() => stage.current?.values(1), []);
+  const read = useCallback(() => stage.current?.values(scale), [scale]);
   const note = useCallback(() => {
     const now = read();
     if (!ready || !photoId || !now) return false;
     // 열린 채로 일부만 보았으면 그 사진에서 다시 확대하거나 전체가 들어온 때부터 센다.
     if (opened.current !== null) {
-      if ((now.scaleBrowserPixels ?? 0) < 1) {
+      if ((now.scaleBrowserPixels ?? 0) < scale) {
         // 처음과 배율이 달라졌다. 다시 확대하기 전에는 처음에 보인 일부를 세지 않는다.
         opened.current = 0;
         return false;
@@ -37,7 +39,7 @@ export function useSeenAtFull({ photoId, ready }: { photoId: string | undefined;
       now.shareSeenAtAskedScale.share > 0;
     setSeenId(seen ? photoId : undefined);
     return seen;
-  }, [photoId, read, ready]);
+  }, [photoId, read, ready, scale]);
   useEffect(() => {
     setSeenId(undefined);
     if (!ready) return;
@@ -46,15 +48,15 @@ export function useSeenAtFull({ photoId, ready }: { photoId: string | undefined;
       if (!live) return;
       const now = read();
       opened.current =
-        now?.enlarged && (now.scaleBrowserPixels ?? 0) >= 1 ? now.scaleBrowserPixels : null;
+        now?.enlarged && (now.scaleBrowserPixels ?? 0) >= scale ? now.scaleBrowserPixels : null;
       note();
     });
     return () => {
       live = false;
     };
-  }, [note, read, ready]);
+  }, [note, read, ready, scale]);
   return {
-    stageProps: { stageRef: stage, onValues: note },
+    stageProps: { stageRef: stage, onValues: note, needed: { scale } },
     seen: ready && seenId !== undefined && seenId === photoId,
     seenNow: note,
     percent: () => {
@@ -63,12 +65,12 @@ export function useSeenAtFull({ photoId, ready }: { photoId: string | undefined;
     },
     partialNow: () => {
       const now = read();
-      return Boolean(now?.enlarged && (now.scaleBrowserPixels ?? 0) >= 1);
+      return Boolean(now?.enlarged && (now.scaleBrowserPixels ?? 0) >= scale);
     },
     // 빠르게 줄였다가 같은 배율로 돌아오면 확대 화면이 같은 값을 다시 알리지 않는다.
     // 단추로 바꾼 직후에도 화면의 실제 배율과 원본을 본 면적을 읽는다.
-    toFull: () => {
-      if (stage.current?.goTo(1)) note();
+    toScale: () => {
+      if (stage.current?.goTo(scale)) note();
     },
     toFit: () => {
       stage.current?.fit();
@@ -86,12 +88,22 @@ export const answers = (act: PersonAct, asked: { by: PersonAct; shownAt: number 
 
 /**
  * 줄여 본 사진을 불량 없음으로 확인할 때 한 번 더 묻는다. 확인하는 단추와 키는 저장하기 직전에 `pass()`를 부르고,
- * true일 때만 저장한다. false이면 `notice`가 이유와 `100%로 보기`를 보인다. 같은 사진에서 사람이 따로 다시 누르면
+ * true일 때만 저장한다. false이면 `notice`가 이유와 `필요한 배율로 보기`를 보인다. 같은 사진에서 사람이 따로 다시 누르면
  * true다: 누르고 있는 키의 되풀이, 두 번 클릭의 둘째 클릭, 물음을 읽기 전의 누름은 답이 아니다(`answers`).
  */
-export function useReducedPhoto(options: Parameters<typeof useSeenAtFull>[0]) {
-  const { photoId } = options;
-  const view = useSeenAtFull(options);
+export function useReducedPhoto(options: {
+  projectId: string;
+  photoId: string | undefined;
+  ready: boolean;
+}) {
+  const { projectId, photoId, ready } = options;
+  const { data } = useSmallestDefect(projectId);
+  const needed = neededScale(data?.pixels ?? null) ?? 1;
+  // 이름표에서 잰 크기는 지금 붙이는 이름표가 정한다. 큰 불량만 표시된 동안 줄여 보게 두면 놓친 작은 불량이 끝내
+  // 재지지 않는다. 그래서 담당자가 찾아야 하는 크기를 정했을 때만 100%보다 줄여도 되고, 잰 크기는 배율을 높이기만 한다.
+  const scale = data?.stated == null ? Math.max(1, needed) : needed;
+  const target = viewer.zoomValue(scale);
+  const view = useSeenAtScale(photoId, ready, scale);
   const [asked, setAsked] = useState<{ id: string; percent: string; partial: boolean } | null>(
     null,
   );
@@ -99,7 +111,7 @@ export function useReducedPhoto(options: Parameters<typeof useSeenAtFull>[0]) {
   useEffect(() => {
     question.current = null;
     setAsked(null);
-  }, [photoId]);
+  }, [photoId, scale]);
   const shown = Boolean(asked && asked.id === photoId && !view.seen);
   useEffect(() => {
     if (shown && question.current) question.current.shownAt ??= performance.now();
@@ -123,18 +135,18 @@ export function useReducedPhoto(options: Parameters<typeof useSeenAtFull>[0]) {
     notice:
       asked && shown ? (
         <div className={`reduced-photo${asked.partial ? ' beside-map' : ''}`} role="alert">
-          <p>{asked.partial ? M.partial : M.reduced(asked.percent)}</p>
+          <p>{asked.partial ? M.partial : M.reduced(asked.percent, target)}</p>
           <Button
             size="sm"
             onClick={() => {
-              if (!asked.partial) return view.toFull();
+              if (!asked.partial) return view.toScale();
               // 사진 전체를 보게 되면 물음은 끝난다. 다시 누르면 그때의 배율로 묻는다.
               view.toFit();
               question.current = null;
               setAsked(null);
             }}
           >
-            {asked.partial ? M.toWhole : M.toFull}
+            {asked.partial ? M.toWhole : M.toScale(target)}
           </Button>
         </div>
       ) : null,
@@ -175,9 +187,13 @@ export function useOneConfirmPerAct({
   const shown = useRef<{ id: string; since: number; renewed?: boolean } | null>(null);
   const spent = useRef<{ by: PersonAct; id: string } | null>(null);
   const said = useRef<{ by: PersonAct; press: number } | null>(null);
-  useEffect(() => {
-    shown.current = null;
-  }, [photoId]);
+  useLayoutEffect(() => {
+    // 분류와 제안은 첫 누름을 바로 받되, 열린 채로 바뀐 표시만 다시 본다.
+    shown.current =
+      (marks === 'label' || marks === 'suggestion') && photoId
+        ? { id: photoId, since: -Infinity }
+        : null;
+  }, [photoId, marks]);
   // 사진을 바꾼 첫 그리기에서는 ready가 앞 사진의 것일 수 있다. 화면이 그려질 때까지 그대로인 때부터 세고, 같은 사진을
   // 보는 동안 다시 읽어도 처음 나온 때를 지킨다.
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import type { ModelResultsResponse } from '../src/api/generated';
 import { partImage } from './images';
 import { api, upload, trainFast } from './site-helpers';

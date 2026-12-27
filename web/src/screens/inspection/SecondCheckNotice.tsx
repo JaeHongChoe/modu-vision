@@ -7,6 +7,7 @@ import { VerdictBadge } from '../../components/VerdictBadge';
 import { decisionStatus, rowVerdict, secondCheckText } from '../../domain/inspection';
 import { common, inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
+import { reviewLeft as RL } from '../../messages.reviewleft';
 import { limited } from '../../messages.access';
 import { runPages } from '../../messages.inspect';
 import { useAccount, usePersonName } from '../TeamSession';
@@ -40,6 +41,13 @@ export function whileRead<T>(
     key[5] === row.decision;
   return same ? last : secondCheckOf(row);
 }
+/** 두 번째 확인을 기다리는 사진의 확정 단추를 누를 수 없는 이유 */
+export const pendingReason = (row: InspectionRow): string =>
+  row.decision !== 'REVIEW'
+    ? RF.savedTeam
+    : row.undoRecords === 'disagreement'
+      ? RL.othersPass
+      : RL.ownPass;
 
 /** 동의만 바뀌면 판정 번호는 그대로다. 한 장씩 확인의 순서를 바꾸지 않고 이 사진만 대조한다. */
 export function CurrentSecondCheck({ projectId, run, row }: Props & { row: InspectionRow }) {
@@ -90,7 +98,7 @@ export function CurrentSecondCheck({ projectId, run, row }: Props & { row: Inspe
       </>
     );
   if (!q.data) return RF.secondChanged;
-  return <SecondCheckState {...q.data} me={me} />;
+  return <SecondCheckState {...q.data} me={me} row={row} />;
 }
 
 /** 두 사람 확인의 지금 상태. own은 읽는 사람의 동의가 이 확정의 근거일 때만 참이며, 이름도 그때만 적는다. */
@@ -99,17 +107,19 @@ export function SecondCheckState({
   basis,
   own,
   me,
+  row,
 }: {
   outcome: InspectionRow['secondCheck'];
   basis: InspectionRow['secondOpinionBasis'];
   own: boolean;
   me: string;
+  row?: InspectionRow;
 }) {
   if (!check) return RF.savedNote;
   return (
     <>
       <strong>{secondCheckText(check, basis)}</strong>
-      {check === 'pending' && <> · {RF.savedTeam}</>}
+      {check === 'pending' && <> · {row ? pendingReason(row) : RF.savedTeam}</>}
       {check === 'agreed' && <> · {own ? RF.agreedOwn(me) : RF.agreedTeam}</>}
       {(check === 'disagreed' || check === 'unmatched') && <> · {M.secondCheckAsk}</>}
     </>

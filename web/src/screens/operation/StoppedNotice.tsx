@@ -13,8 +13,10 @@ const M = overview.stopped;
  */
 export function StoppedNotice({
   stopped,
+  hideTitle = false,
   named = false,
 }: {
+  hideTitle?: boolean;
   stopped: NonNullable<OperationsStatus['stopped']>;
   named?: boolean;
 }) {
@@ -23,7 +25,7 @@ export function StoppedNotice({
   return (
     <WarningBox
       tone="warn"
-      title={named ? `${stopped.name ?? M.unnamed}: ${title}` : title}
+      title={hideTitle ? '' : named ? `${stopped.name ?? M.unnamed}: ${title}` : title}
       body={named && !stopped.name ? `${body} ${unnamedStop}` : body}
     >
       {stopped.inspections.length > 0 && (

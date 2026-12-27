@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { api, detectionImage, seedDetection, trainFast, until } from './site-helpers';
 import { confirmKey } from '../e2e/confirm';
 

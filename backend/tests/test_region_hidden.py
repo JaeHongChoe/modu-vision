@@ -175,6 +175,9 @@ def inspect(operating, source, name, data, root, monkeypatch):
     finally:
         if source == "watch":
             api.post(run + "/cancel").raise_for_status()
+            while api.get(run).json()["state"] not in ("completed", "aborted", "failed"):   # the next case opens this folder
+                assert time.monotonic() < deadline + 20, api.get(run).json()
+                time.sleep(.05)
     return inspection.LABEL[rows[0]["verdict"]], rows[0].get("reason")
 
 
@@ -410,7 +413,7 @@ def test_the_report_says_recheck_for_an_outlived_pass_and_what_was_said(operatin
     assert (row["자동 판정"], row["현재 판정"], row[SAID]) == ("재검", "재검", "합격")
     assert row[STOP] == pass_stops.shown(CHANGED)["message"]
     summary = dict(cells[:2] for t in tables if t.name != "사진별 판정" for cells in t.rows if len(cells) == 2)
-    assert summary["현재 재검"] == 1 and "검사 뒤 영역이 바뀌었습니다" in summary["현재 검사 영역"]
+    assert summary["확인 대기"] == 1 and "검사 뒤 영역이 바뀌었습니다" in summary["현재 검사 영역"]
     # What ``pass_stops`` asks of a line answer.
     record = dict(ledger_row(api, base), verdict="합격")   # as it is kept
     assert inspection_region.outlived_record(record, store.metadata(project)[0]) == CHANGED

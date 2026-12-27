@@ -70,7 +70,7 @@ def _open_work(project, db):
               and decision_records.awaits_second(row, state)):
             waiting += 1   # what its own record does not support waits for a new decision, not for a second person
         elif row.get("verdict") == "합격" and not row.get("sorting") and (
-                decision_records.pass_held(row, state) is not None or stops.reason(row)):
+                decision_records.pass_held(row, state) is not None or stops.reason(row, counting=True)):
             undecided += 1
     return waiting, undecided
 

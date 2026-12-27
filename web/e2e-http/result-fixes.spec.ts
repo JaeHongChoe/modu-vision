@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { join } from 'node:path';
 import { api, fixture } from './site-helpers';
 

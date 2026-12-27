@@ -1,4 +1,4 @@
-import { storageWarning } from '../../api/errors';
+import { recordWarning } from '../../api/errors';
 import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
 import { FolderSelect } from '../../components/FolderSelect';
 import { useState } from 'react';
@@ -145,7 +145,7 @@ export function WatchStartView({ project }: { project: Project }) {
           )}
           {runs.isError && (
             <ErrorBlock
-              message={storageWarning(runs.error) ?? I.runsFailed}
+              message={recordWarning(runs.error) ?? I.runsFailed}
               onRetry={() => void runs.refetch()}
             />
           )}
@@ -181,7 +181,7 @@ export function WatchStartView({ project }: { project: Project }) {
               {folders.isLoading && <LoadingBlock />}
               {folders.isError && (
                 <ErrorBlock
-                  message={storageWarning(folders.error) ?? I.loadFailed}
+                  message={recordWarning(folders.error) ?? I.loadFailed}
                   onRetry={() => void folders.refetch()}
                 />
               )}

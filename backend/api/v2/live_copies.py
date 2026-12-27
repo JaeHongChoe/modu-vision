@@ -108,7 +108,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from . import decision_records, record_recovery, store
+from . import copy_records, decision_records, record_recovery, store, stored_values
 from .errors import ApiV2Error
 
 ALERT = "pass_copy_missing"
@@ -514,11 +514,11 @@ def may_appear(output, opened, rests=None):
         raise PassesChanged()
 
 
-def show(output_fd, folder, stage, snapshot, late, opened, rests):
+def show(output_fd, folder, stage, snapshot, late, opened, rests, publication=None):
     """The one rename that makes a per-verdict copy visible, with the project lock held. ``opened``, ``rests``: ``may_appear``;
     whoever has none says so."""
     def work():
-        with _own(output_fd) as (output,):
+        with _own(output_fd) as (output,), publication or nullcontext():
             may_appear(output, opened, rests)
             os.rename(stage, snapshot, src_dir_fd=output, dst_dir_fd=output)
 
@@ -776,6 +776,7 @@ class StagedCopy:
         self.project, self.db, self.root, self.pid, self.output_fd = project, db, root, pid, output_fd
         self.folder = folder if project is not None else None   # None: no list is kept (a copy that only sorts by class)
         self.opened, self.rests = opened, None
+        self.publication = self.written = None
         self.stage = "." + uuid4().hex
         self.flushed = self.published = self.late = False
         self.label = self.name = None
@@ -859,7 +860,9 @@ class StagedCopy:
     def _appear(self):
         from . import inspection
 
-        with _own(self.output_fd) as (output,), inspection.child_directory(output, self.label) as dest:
+        record = self.publication and self.publication.rename([(f"{self.label}/{self.name}", self.written)])
+        with (_own(self.output_fd) as (output,), inspection.child_directory(output, self.label) as dest,
+              record or nullcontext()):
             may_appear(output, self.opened, self.rests if self.label == PASS else None)
             os.replace(self.stage, self.name, src_dir_fd=output, dst_dir_fd=dest)
 
@@ -895,7 +898,7 @@ def _copies(db, root, pid):
     tables = {row[0] for row in db.execute("select name from main.sqlite_master where type='table'")}
     if not {"snapshots", "export_copies"} & tables:
         return list(found.values())
-    spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     if spec.get("mode") == "sorting":
         return []
     photo = db.execute("select name from main.photos where id=?", (pid,)).fetchone()
@@ -1217,12 +1220,13 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=No
         row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
         body = row[0] if row else None
     try:
-        record = json.loads(body)
+        record = stored_values.record(json.loads(body))
         said, pixels = record.get("verdict"), record.get("pixels")
     except (TypeError, ValueError, AttributeError):
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)
     if said != PASS:
-        return Now(REJECT if said == REJECT else REVIEW, next(reversed(record.get("reasons") or ()), None), pixels=pixels)
+        reason = stored_values.UNREADABLE if stored_values.marks(record) else next(reversed(record["reasons"]), None)
+        return Now(REJECT if said == REJECT else REVIEW, reason, pixels=pixels)
     if project is None or state is None:
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True, pixels=pixels)
     held = decision_records.pass_held(record, state)
@@ -1255,7 +1259,7 @@ def _standing(project, db, root, state, run, pid, *, asker=None):
     if now.label != PASS or root is None:
         return now
     if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone():
-        spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+        spec = stored_values.run_spec(db)
         label = inspection.watch_copy_label(root, db, pid, -1, recipe=inspection.photo_recipe(db, spec, pid), project=project,
                                             asker=asker)
         if label == PASS:
@@ -1686,7 +1690,7 @@ def held_by_upgrade(db, root):
     if not (db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone()
             and db.execute("select 1 from main.sqlite_master where name='run'").fetchone()):
         return 0
-    spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     if not (spec.get("watch") or {}).get("copyTo"):
         return 0
     queued = 0
@@ -1745,7 +1749,7 @@ def _started(root, snapshot=None):
         return None
     try:
         with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
+            spec = stored_values.run_spec(db)
             made = (db.execute("select at from export_copies where snapshot=? limit 1", (snapshot,)).fetchone()
                     if snapshot and db.execute("select 1 from sqlite_master where name='export_copies'").fetchone() else None)
         return datetime.fromisoformat(made[0] if made else spec["createdAt"]).timestamp()
@@ -1946,6 +1950,7 @@ def _into(parent, name, places, target):
                         if folder == PASS:
                             _question.last()
                         os.replace(name, goes, src_dir_fd=source, dst_dir_fd=dest)
+                        copy_records.renamed(place, name, folder, goes)
                         names[place] = goes
                         if (left := _entry(source, name)) and (kept := _entry(dest, name)) and os.path.samestat(left, kept):
                             os.unlink(name, dir_fd=source)  # two names of one file: the rename leaves both
@@ -2001,7 +2006,8 @@ def _move(project, row, known_pass):
     risky = row.get("label") in (None, PASS) or bool(row.get("entering"))
     began = time.monotonic()
     try:
-        with _output(project, row.get("open") or row["folder"]) as opened:
+        with (_output(project, row.get("open") or row["folder"]) as opened,
+              copy_records.moving(project, opened, row.get("snapshot"))):
             fd = output = opened[1]
             if _original(row, opened, output) is False and getattr(opened, "registration", None) not in (
                     None, row.get("registration"), row.get("owner")):
@@ -2207,6 +2213,7 @@ def _replaced(project, row, fd, folder, name, names):
         try:
             free = _other_name(directory, name, PASS)
             os.replace(name, free, src_dir_fd=directory, dst_dir_fd=directory)
+            copy_records.renamed(folder, name, folder, free)
             went = free
             _flush(directory)
         except (OSError, ApiV2Error):   # it is out of the pass folder all the same, and is told under the name it has
@@ -2290,6 +2297,7 @@ def _went_out(project, row, output, fd, name, *, flushed=False):
                 return None
         if goes != name and _same_photo(directory, directory, goes, name):
             os.replace(goes, name, src_dir_fd=directory, dst_dir_fd=directory)   # one file with the bytes of both, as ``_into``
+            copy_records.renamed(folder, goes, folder, name)
             goes, flushed = name, False
         if not flushed:
             try:
@@ -2496,7 +2504,7 @@ def _leave(project, retry):
 @contextmanager
 def _put_in(project, first):
     """The folder that holds the verdict folders these files were put in, or None when it is not known to be that one."""
-    with _output(project, first["open"]) as opened:
+    with _output(project, first["open"]) as opened, copy_records.moving(project, opened, first["snapshot"]):
         fd = output = opened[1]
         if first["snapshot"]:
             try:
@@ -2617,6 +2625,7 @@ def _renamed_out(project, first, ways, given_up):
                             opened[folder] = os.dup(directory)
                     if _entry(opened[folder], goes) is None:   # else somebody has just put a file there: its own move sees to it
                         os.replace(row["name"], goes, src_dir_fd=opened[PASS], dst_dir_fd=opened[folder])
+                        copy_records.renamed(PASS, row["name"], folder, goes)
                         gone.append(row)
                 except FileNotFoundError:
                     pass   # it was taken since
@@ -3414,7 +3423,7 @@ def _watches(project, only=None):
             continue
         try:
             with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
-                spec = json.loads(db.execute("select spec from run").fetchone()[0])
+                spec = stored_values.run_spec(db)
                 folder = (spec.get("watch") or {}).get("copyTo")
                 if not folder or spec.get("mode") == "sorting":
                     continue
@@ -3633,11 +3642,13 @@ def _taken_out(project, directory, first, copy):
 
     def move():
         try:
-            with _output(project, first["open"] or first["folder"]) as opened, inspection.child_directory(opened[1], REVIEW) as dest:
+            with (_output(project, first["open"] or first["folder"]) as opened,
+                  copy_records.moving(project, opened), inspection.child_directory(opened[1], REVIEW) as dest):
                 source = os.open(PASS, _DIRECTORY, dir_fd=opened[1])
                 try:
                     name = _other_name(dest, copy["name"], PASS)
                     os.replace(copy["name"], name, src_dir_fd=source, dst_dir_fd=dest)
+                    copy_records.renamed(PASS, copy["name"], REVIEW, name)
                     _flush(dest, source)
                     return MOVED, name, REVIEW
                 except FileNotFoundError:

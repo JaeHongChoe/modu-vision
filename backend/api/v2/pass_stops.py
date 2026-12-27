@@ -31,7 +31,7 @@ import logging
 import os
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -41,12 +41,13 @@ from typing import Callable
 from backend.engine import model_files
 
 from . import (
-    designation, drift_watch, field_evidence, inspection_region, model_binding, record_recovery, store, verdicts,
+    designation, drift_watch, field_evidence, inspection_region, model_binding, record_recovery, store, stored_values, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
 from .original_input import INPUT_GUIDANCE
 from .errors import ApiV2Error
 
+OPEN_ORIGINALS = 16   # inspections one answer keeps open at a time; it can name a thousand
 BASIS_UNKNOWN = "pass_basis_unknown"   # the record does not keep what it was judged by
 UNREADABLE = "pass_unconfirmed"        # something the question needs cannot be read now
 FIELD = "handoutStop"                  # the field of a listed row: why its pass is not handed out now
@@ -193,6 +194,7 @@ class Stops:
         # What ``_rejected`` found out about the other photos of a picture. It is filled while passes are asked about, so it is
         # no answer to compare at the end (``once``, ``asked_again``).
         self.others = {}
+        self._originals = None
 
     @property
     def unread(self):
@@ -204,20 +206,36 @@ class Stops:
     def heading(self):
         return HEADING_UNREAD if self.unread else HEADING
 
-    def reason(self, record, *, to_line=False):
+    def reason(self, record, *, to_line=False, counting=False):
         """Why the pass of this ledger record is not handed out now, or None: it is, or the record is no pass, or a
         person gave the pass themselves (a stop holds only what rests on the model or repeats an earlier decision).
 
         ``to_line``: the line that sent the photo asks. It gets a person's pass only while nothing changed since the photo
         arrived (``Condition.to_line``). The record then keeps that it was refused (``line_answers.keep_refusal``), and the
         entry ``refused`` says the same at every exit."""
-        if record.get("verdict") != verdicts.LABEL["OK"] or record.get("sorting") or record.get("trial"):
+        if record.get("verdict") == "합격" and (view := stored_values.record(record))["verdict"] != "합격":
+            return stored_values.UNREADABLE if stored_values.marks(view) else next(iter(view["reasons"]), stored_values.UNREADABLE)
+        if record.get("verdict") != verdicts.LABEL["OK"] or record.get("sorting"):
             return None
+        if record.get("trial"):
+            if counting or record.get("source") == "api":
+                return None
+            return self._asked(lambda: self._original_stop(record, required=False))
         if self.unread:
             return UNREADABLE
         if record.get("fieldAssignment") is not None and not field_evidence.complete(record["fieldAssignment"]):
             return UNMATCHED
-        return self._asked(lambda: self._first(self._given(record), to_line))
+
+        def check():
+            if counting:
+                return self._first(self._given(record, kept=False), to_line)
+            with self.originals():
+                given = self._given(record)
+                stop = self._first(given, to_line)
+                if not stop and given.source == PHOTO:
+                    return self._original_stop(record)
+                return stop
+        return self._asked(check)
 
     def odd(self, record):
         """Is it this record alone that keeps ``reason`` from answering, and not the project around it?"""
@@ -227,9 +245,11 @@ class Stops:
             return True
         return False
 
-    def rejected(self, record):
-        """Does a person's word stand against passing the picture of this record, whatever else holds the pass?"""
-        return self._asked(lambda: _rejected(self, self._given(record))) in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
+    def rejected(self, record, *, picture_only=False):
+        """Does a person's word stand against this pass, whatever else holds it? A sheet asks only
+        about the picture. A line pass also answers for a file name that may have been reused."""
+        reason = self._asked(lambda: _rejected(self, self._given(record), picture_only=picture_only))
+        return reason in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
     def _given(self, record, *, kept=True):
         """The pass of a record. A record that waits for its second person, or that its history does not say pass of any more, is shown as
@@ -253,6 +273,8 @@ class Stops:
     def photo(self, recipe, item, details, run, *, waiting):
         """The same for the pass of a photo as its inspection holds it (``recipe``: what it was judged with;
         ``waiting``: it is a person's pass that a second person has still to confirm)."""
+        if stored_values.marks(recipe) or item.get("reason") == stored_values.UNREADABLE:
+            return stored_values.UNREADABLE
         if recipe.get("mode") == "sorting":
             return None
         if recipe.get("trial"):
@@ -349,20 +371,72 @@ class Stops:
         finally:
             self.state, self.ledger, self._known, self._reads, self._ahead = before
 
+    @contextmanager
+    def originals(self):
+        """One read transaction per inspection that this answer asks about, for the last ``OPEN_ORIGINALS`` of them. All
+        are closed before it is left."""
+        if self._originals is not None:
+            yield
+            return
+        self._originals = opened = {}
+        try:
+            yield
+        finally:
+            self._originals = None
+            for db, _ in opened.values():
+                db.close()
+
+    def _original_stop(self, record, *, required=True):
+        from . import inspection
+
+        key = record_recovery.KEY.fullmatch(record["decisionId"])
+        if not key:
+            return stored_values.UNREADABLE if required else None
+        run, pid = key[1], int(key[2])
+        if record.get("runId") not in (None, run):
+            return stored_values.UNREADABLE
+        if run in self.once("deleted", lambda: inspection.deleted_run_ids(self.state)):
+            return None
+        with self.originals():
+            _, spec, item = self._original(run, pid)
+            if stored_values.marks(spec) or stored_values.marks(item) or required and item is None:
+                return stored_values.UNREADABLE
+        return None
+
+    def _original(self, run, pid):
+        from . import inspection
+
+        opened = self._originals
+        if run not in opened:
+            path = store.v2_dir(self.project) / "inspections" / run / "run.sqlite"
+            if "/" in run or "\\" in run or run in (".", "..") or path.parent.is_symlink() or path.is_symlink():
+                raise ValueError("Invalid inspection reference")
+            if not store.run_file(path.parent):
+                return None, None, None
+            db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+            try:
+                db.row_factory = sqlite3.Row
+                db.execute("begin")
+                recipes = inspection.photo_recipes(db, stored_values.run_spec(db))
+            except BaseException:
+                db.close()
+                raise
+            while len(opened) >= OPEN_ORIGINALS:
+                opened.pop(next(iter(opened)))[0].close()
+            opened[run] = db, recipes
+        db, recipe = opened[run]
+        row = db.execute("select result from photos where id=?", (pid,)).fetchone()
+        return db, recipe(pid), stored_values.photo(json.loads(row[0])) if row and row[0] is not None else None
+
     def _kept(self, run, pid):
         from . import inspection
 
-        path = store.v2_dir(self.project) / "inspections" / run / "run.sqlite"
-        if os.path.islink(path) or not store.run_file(path.parent):
-            return None, None
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            db.row_factory = sqlite3.Row
-            spec = json.loads(db.execute("select spec from run").fetchone()[0])
-            row = db.execute("select result from photos where id=?", (pid,)).fetchone()
-            if row is None or row[0] is None:
+        with self.originals():
+            db, spec, item = self._original(run, pid)
+            if item is None:
                 return None, None
             kept = (inspection.carry.read(db, pid) or {}).get("pixels")
-            return basis(inspection.photo_recipe(db, spec, pid), json.loads(row[0])), kept
+            return basis(spec, item), kept
 
 
 def _read_from(stops, model):
@@ -430,6 +504,8 @@ def _inspection(stops, run):
         if run in stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state)):
             return None
         root = store.v2_dir(stops.project) / "inspections" / run
+        if unstarted.unreadable(stops.project, run):
+            return record_recovery.UNAVAILABLE
         if os.path.islink(root / "run.sqlite") or not store.run_file(root) or stops.ledger.execute(
                 "select 1 from mes.unread_runs where run=?", (run,)).fetchone():
             if exc := unstarted.does_not_open(root):
@@ -461,7 +537,9 @@ def _answered(stops, photo):
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*photo),)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
     if record and decision_records.unmatched(record, stops.state):
-        return record, record_recovery.UNMATCHED
+        return record, record_recovery.UNMATCHED   # asked first: a value of its history that nobody can read is this too
+    if record and stored_values.marks(stored_values.record(record)):
+        return record, stored_values.UNREADABLE
     return record, decision_records.held_by_answer(record, stops.state) if record else None
 
 
@@ -604,7 +682,7 @@ def _field(stops, given):
     return stops.once(("field", given.model, json.dumps(given.config, sort_keys=True)), closed)
 
 
-def _rejected(stops, given):
+def _rejected(stops, given, *, picture_only=False):
     """A person's word against passing the same picture, in another inspection or on the line. A person's own pass is
     held for a defect opinion as well, but not for a pass of the same picture that only waits for its second person
     (that says nothing against the part)."""
@@ -617,8 +695,11 @@ def _rejected(stops, given):
         identifier, own = given.record["decisionId"], given.by == OWN
         seen = stops.ledger.execute("select pixels from mes.line_words where id=?", (identifier,)).fetchone()
         stops.pictures.update(seen or ())
-        stops.names.update([given.record.get("name")] if own else ())
-        word = carried.standing(stops.ledger, seen and seen[0], given.record.get("name") if own else None, trial=False,
+        name = None
+        if own and not picture_only:
+            name = given.record.get("name")
+            stops.names.add(name)
+        word = carried.standing(stops.ledger, seen and seen[0], name, trial=False,
                                 sorting=False, line=identifier, state=stops.state if own else None,
                                 catalogue=stops.state, deleted=deleted, known=known)
         return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
@@ -690,17 +771,18 @@ REASONS = {
                      "unsupported_format", "derived_image", "synthetic", "invalid_request_key", "answer_unconfirmed",
                      "same_photo_other_part"), ANSWER),
     **dict.fromkeys((
-        BASIS_UNKNOWN, UNMATCHED, NOT_CARRIED, verdicts.CONFLICT, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
+        BASIS_UNKNOWN, UNMATCHED, stored_values.UNREADABLE, NOT_CARRIED, verdicts.CONFLICT, verdicts.DELETED_REJECT, "changed_evidence", "source_decision_changed",
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
         "region_defect", "unverified_source", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
-        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "anomaly_review_band",
+        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "label_added_after_training",
+        "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
         "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",
         "outside_inspection_region", "independent_defect_missed", "no_independent_defect_check", "calibration_defect_missed",
         "model_evidence_unavailable", "legacy_model_inputs", "legacy_model_reviewed", "engine_error", "training_history_unavailable",
-        "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),
+        "model_not_ready", "inference_busy", "commissioning_closed", "timeout", *INPUT_GUIDANCE), RECORD),
 }
 
 

@@ -36,13 +36,13 @@ import {
   weightNames,
   defaultText,
   settingValue,
-  isMemoryRefusal,
   rangeKind,
   extraSetting,
   buildTiles,
   defaultTiles,
   resizeTiles,
   tileOverlapRange,
+  shortScratch,
   type FormValues,
   type TileDraft,
 } from '../../domain/training';
@@ -59,8 +59,10 @@ import {
 } from './SynthesisTraining';
 import { timing as TM } from '../../messages.timing';
 import { sfTrain as SF } from '../../messages.sfTrain';
+import { rounds as RO } from '../../messages.rounds';
 import '../../styles/curves.css';
 import { RetrySettings } from './RetrySettings';
+import { ShortScratchNote } from './StartChecks';
 
 /** 설정해서 학습 화면의 입력 (다른 구역에 갔다 와도 남도록 화면 위에서 쥔다) */
 export interface SettingsDraft {
@@ -152,10 +154,22 @@ export function SettingsView({
   }, [draft.values, splitFixed]);
 
   const entries = catalogue.data?.models ?? [];
-  const current: CatalogueModel | undefined =
+  const chosen: CatalogueModel | undefined =
     entries.find((m) => m.model === draft.model) ??
     entries.find((m) => m.model === catalogue.data?.default) ??
     entries[0];
+  // 분류 모델을 사전 학습 없이 처음부터 학습하는 설정이면 서버가 정하는 회차도 달라진다.
+  const scratch =
+    chosen && !(chosen.warmStart && draft.warm) && !(pretrained ?? chosen.defaults?.pretrained)
+      ? chosen.fromNothing
+      : null;
+  const current = useMemo(
+    () =>
+      chosen && scratch
+        ? { ...chosen, defaults: { ...chosen.defaults, epochs: scratch.rounds } }
+        : chosen,
+    [chosen, scratch],
+  );
   const focusSplit = useLocation().state?.focusSplit === true && !splitFixed;
   const focused = useRef(false);
   useEffect(() => {
@@ -201,6 +215,9 @@ export function SettingsView({
   if (current?.pretrainedChoices.includes(true) && pretrained !== undefined && !warm)
     options.pretrained = pretrained;
   if (warm) options.warmStart = warm;
+  const short = scratch
+    ? shortScratch(options, scratch, dataset.data, preflight.data?.fromNothing)
+    : null;
   // 작은 결함용 타일: 서버가 이 모델에 타일 범위를 알려 줄 때만 (회전 모델·패치 모델은 없다)
   const tileable =
     Boolean(current?.ranges.tileSize) &&
@@ -431,6 +448,7 @@ export function SettingsView({
                 </Button>
               </WarningBox>
             )}
+            {short && <ShortScratchNote {...short} />}
             {blocked &&
               (onlyGood && candidate ? (
                 <p role="status">{SY.prepareFirst}</p>
@@ -489,11 +507,7 @@ export function SettingsView({
                 <WarningBox
                   tone="warn"
                   title={M.refusedTitle}
-                  body={
-                    isMemoryRefusal(refusal.message)
-                      ? M.refusedMemory
-                      : `${refusal.message} ${M.refusedNote}`
-                  }
+                  body={`${refusal.message} ${M.refusedNote}`}
                 />
               </div>
             )}
@@ -526,26 +540,35 @@ function PreflightResult({
       </div>
     );
   if (!result) return null;
-  const mem = result.memory;
-  const numbers = mem
-    ? ([formatGiB(mem.estimatedBytes), formatGiB(mem.limitBytes)] as const)
-    : null;
-  if (result.status === 'insufficient' && numbers)
+  const numbers = (mem: NonNullable<TrainingPreflight['memory']>) => {
+    const format =
+      !mem.fits && formatGiB(mem.estimatedBytes) === formatGiB(mem.limitBytes)
+        ? (bytes: number) => `${bytes.toLocaleString('ko-KR')} B`
+        : formatGiB;
+    return [
+      format(mem.estimatedBytes),
+      format(mem.availableBytes),
+      format(mem.limitBytes),
+    ] as const;
+  };
+  const gpu = result.memory;
+  const host = result.serverMemory;
+  const text = [
+    gpu
+      ? (gpu.fits ? M.preflightFits : M.preflightInsufficient)(...numbers(gpu))
+      : result.device === 'cpu'
+        ? M.preflightCpu(result.device)
+        : M.preflightNotEstimated,
+    host && M.preflightServer(host.fits, ...numbers(host)),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (result.status === 'insufficient')
     return (
       <div role="alert">
-        <WarningBox
-          tone="warn"
-          title={M.preflightTitle}
-          body={M.preflightInsufficient(...numbers)}
-        />
+        <WarningBox tone="warn" title={M.preflightTitle} body={text} />
       </div>
     );
-  const text =
-    result.status === 'fits' && numbers
-      ? M.preflightFits(...numbers)
-      : result.status === 'cpu'
-        ? M.preflightCpu(result.device)
-        : M.preflightNotEstimated;
   return (
     <div role="status" className="stack" title={M.preflightDevice(result.device)}>
       <h3>{M.preflightTitle}</h3>
@@ -608,6 +631,13 @@ function ModelChoice({
           {isExperimentalModel(m.model) && <Pill tone="warn">{M.experimentalTag}</Pill>}
         </span>
         <span className="small">{M.modelUse(m.typicalUse)}</span>
+        <span className="small" data-testid="pretrained-file">
+          {m.weightLicence.status === 'unused'
+            ? RO.installed.file.unused
+            : m.pretrainedAvailable
+              ? RO.installed.file.yes
+              : RO.installed.file.no}
+        </span>
         {!m.trainable && (
           <span className="small warn-text">
             {m.engineAvailable

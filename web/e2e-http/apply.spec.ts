@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import type { InspectionRow, InspectionRun } from '../src/api/inspection';
 import type { ModelResultsResponse, ModelsResponse, RoutingForecast } from '../src/api/generated';
 import type { SegmentationResults } from '../src/api/segmentation';
@@ -12,7 +12,15 @@ import { listZip, readEntry } from '../src/domain/zip';
 import { writeFolder, writeInspectionPhotos, writeSegmentationSet } from './images';
 import { pretrainedPath } from '../src/messages.adminSetup';
 import { chooseTask } from '../e2e/home';
-import { api, backend, call, confirmScratchStart, resultWhileMoving, token } from './site-helpers';
+import {
+  answerNormal,
+  api,
+  backend,
+  call,
+  confirmScratchStart,
+  resultWhileMoving,
+  token,
+} from './site-helpers';
 import { confirmKey } from '../e2e/confirm';
 
 /** 판정 기준과 보관·보고서는 확인할 사진이 남아 있으면 접혀 있다. 펼쳐서 본다. */
@@ -720,10 +728,11 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  // 모델: 양품/불량 분류 (양품 이름표를 서버가 이름으로 알아본다)
+  // 모델: 양품/불량 분류 (양품 이름표는 제안한 이름을 확인해 저장한다)
   const projectId = await startProject(page, 'e2e 검사', '양품/불량 분류');
   await pickFolder(page, writeFolder(work, 10, ['양품', '불량']));
   await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  await answerNormal(page, '양품');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
@@ -790,7 +799,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await test.step('선택한 서버 폴더가 없어지면 첫 폴더로 바꾸지 않는다', async () => {
     const registry = '/server/inspection-folders';
     const incoming = resolve(inspectIn(), '..', '..', 'folders-e2e', '사라질 입력');
-    mkdirSync(incoming, { recursive: true });
+    writeInspectionPhotos(incoming, 1, false);
     const registeredName = '사라질 입력 ' + '구분해야 하는 이름'.repeat(10) + ' 마지막';
     const folder = await call<{ id: string }>(registry, {
       method: 'POST',
@@ -850,7 +859,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(broken?.reason).toBe('unreadable');
   expect(run.reviewCount).toBeGreaterThanOrEqual(1);
   const counts = page.getByRole('group', { name: '판정별 사진 수' });
-  await expect(counts).toContainText(`재검 대기 ${run.reviewCount}장`);
+  await expect(counts).toContainText(`확인 대기 ${run.reviewCount}장`);
   await expect(counts).toContainText(`${run.counts.OK ?? 0}`);
   // 목록은 재검 → 불합격 → 합격 순서이고 번호는 서버의 사진 번호다
   const first = page.locator('table.run-table tbody tr').first();
@@ -905,11 +914,18 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
       .poll(() => normalImage.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0))
       .toBe(true);
     await page.getByLabel('한 장씩 확인').scrollIntoViewIfNeeded();
-    await expect(page.getByLabel('한 장씩 확인')).not.toContainText('O 찾은 영역 표시');
+    // 분류 사진에는 테두리가 없다. O는 모델이 본 곳을 켜고 끈다.
+    const map = page.getByRole('checkbox', { name: '모델이 본 곳 표시' });
+    await expect(map).not.toBeChecked();
+    await expect(page.getByLabel('한 장씩 확인')).toContainText('O 모델 표시 숨기기·복원');
     await page.keyboard.press('?');
     await expect(page.getByRole('dialog')).toContainText('사진 보기');
-    await expect(page.getByRole('dialog')).not.toContainText('찾은 영역 표시 켜고 끄기');
+    await expect(page.getByRole('dialog')).toContainText('모델 표시 숨기기·복원');
     await page.keyboard.press('Escape');
+    await page.keyboard.press('o');
+    await expect(map).toBeChecked();
+    await page.keyboard.press('o');
+    await expect(map).not.toBeChecked();
     await shot(page, 'inspect-3b-review-normal', false);
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
@@ -979,7 +995,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     }
     const targetId = await selectedId();
     const target = pending.find((row) => row.id === targetId);
-    if (!target) throw new Error(`열린 사진 ${targetId}번이 재검 대기 목록에 없습니다.`);
+    if (!target) throw new Error(`열린 사진 ${targetId}번이 확인 대기 목록에 없습니다.`);
     await expect(
       review1.getByRole('button', { name: '불합격으로 확정', exact: true }),
     ).toBeEnabled();
@@ -1180,7 +1196,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     .filter({ hasText: `검사 번호 ${runId2.slice(0, 6)}` });
   await expect(stoppedRow).toContainText(`처리하지 못한 사진 ${omitted}장`);
   await expect(stoppedRow).toContainText(
-    `남은 재검 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
+    `확인 대기 ${stopped.reviewCount.toLocaleString('ko-KR')}장`,
   );
 
   // 모델 패키지: 서버가 만든 zip을 내려받고, 화면의 내용·규격·이용 안내가 zip 안의 파일과 같다

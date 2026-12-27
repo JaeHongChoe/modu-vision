@@ -6,6 +6,9 @@ import json
 import logging
 import sqlite3
 
+from . import record_wait
+from . import stored_values
+
 _upgrades = ThreadPoolExecutor(max_workers=2, thread_name_prefix="inspection-counts")
 
 
@@ -17,9 +20,9 @@ def ready(db):
     found = {row[0] for row in db.execute("""SELECT name FROM sqlite_master
         WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs','held_copies_checked'))
         OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids',
-                                      'handled_ids','decided_photo_ids'))""")}
+                                      'handled_ids','decided_photo_ids','unreadable_result_ids'))""")}
     # The index of decided photos exists only where the photos table records who decided (``index_decided``).
-    return len(found - {DECIDED_INDEX}) == 8 and (DECIDED_INDEX in found or not decided_columns(db))
+    return len(found - {DECIDED_INDEX}) == 9 and (DECIDED_INDEX in found or not decided_columns(db))
 
 
 # Audit choices must not leak through their relative position, including at a page boundary.
@@ -176,7 +179,7 @@ def _check_old_inputs(db, root):
     if root is not None:
         row = db.execute("SELECT spec FROM run").fetchone() if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='run'").fetchone() else None
-        sorting = bool(row and json.loads(row[0]).get("mode") == "sorting")
+        sorting = bool(row and stored_values.recipe(json.loads(row[0])).get("mode") == "sorting")
         for pid, decision in db.execute("""SELECT id,decision
                 FROM photos WHERE result IS NOT NULL AND json_extract(result,'$.processingError') IS NULL"""):
             issue = stored_issue(root / str(pid))
@@ -194,15 +197,15 @@ def _affected_intervals(db, root):
     catalog = root.parent.parent / "catalog.sqlite"
     if catalog.is_symlink() or not catalog.is_file():
         return
-    with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as project:
+    with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(root.parent.parent, 30))) as project:
         blocked = {mid for mid, in project.execute("SELECT id FROM jobs WHERE json_extract(body,'$.inputFormatBlocked')=1")}
     if not blocked:
         return
-    spec = json.loads(db.execute("SELECT spec FROM run").fetchone()[0])
+    spec = stored_values.run_spec(db)
     start = 1
     if spec.get("watch") and db.execute("SELECT 1 FROM sqlite_master WHERE name='watch_models'").fetchone():
         for last, raw in db.execute("SELECT last_photo,previous_spec FROM watch_models ORDER BY seq"):
-            previous = json.loads(raw)
+            previous = stored_values.recipe(json.loads(raw))
             if previous.get("modelId") in blocked:
                 yield start, last, previous
             start = last + 1
@@ -222,11 +225,29 @@ def _check_old_models(db, root):
                     WHERE id BETWEEN ? AND ? AND result IS NOT NULL AND id NOT IN
                     (SELECT pid FROM evidence WHERE json_extract(details,'$.inputIssue') IS NOT NULL)""",
                     (first, last)):
-                if not failed(json.loads(raw)):
+                if not failed(stored_values.photo(json.loads(raw))):
                     _hold(db, pid, decision, spec.get("mode") == "sorting", modelInputIssue=True)
                     held += 1
     db.execute("""CREATE INDEX invalidated_model_ids ON evidence(pid)
                   WHERE json_extract(details,'$.modelInputIssue')=1""")
+    return held
+
+
+def _check_old_results(db, root):
+    """A result is written whole now. Check earlier files once, leaving the result text alone."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='unreadable_result_ids'").fetchone():
+        return 0
+    held = 0
+    if root is not None:
+        sorting = _table(db, "run") and stored_values.run_spec(db)["mode"] == "sorting"
+        for pid, decision, raw in db.execute("SELECT id, decision, result FROM photos WHERE result IS NOT NULL"):
+            result = stored_values.photo(json.loads(raw))
+            if (result.bad or not sorting and result.get("verdict") is None) and not (
+                    not sorting and result.get("verdict") == "NG" and decision in (None, "NG")):
+                _hold(db, pid, decision, sorting, storedResultIssue=True)
+                held += 1
+    db.execute("""CREATE INDEX unreadable_result_ids ON evidence(pid)
+                  WHERE json_extract(details,'$.storedResultIssue')=1""")
     return held
 
 
@@ -241,7 +262,8 @@ def _create_status_view(db):
                   CASE WHEN blocked OR (errored AND decision!='NG') THEN NULL ELSE decision END AS decision, blocked
              FROM (SELECT p.*, coalesce(json_extract(e.details,'$.needsReview'),0)=1 AS blocked,
                      (json_extract(result,'$.processingError') IS NOT NULL OR json_extract(result,'$.reason') IN
-                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable')) AS errored
+                     ('processing_failed','unreadable','too_large','engine_error','model_evidence_unavailable',
+                     'model_not_ready')) AS errored
                      FROM photos p LEFT JOIN evidence e ON p.id=e.pid))""")
 
 
@@ -266,7 +288,7 @@ def initialize(db, *, legacy_root=None):
                   ON photos(json_extract(result,'$.verdict'),id) WHERE result IS NOT NULL""")
     db.execute("""CREATE INDEX IF NOT EXISTS blocked_photo_ids ON evidence(pid)
                   WHERE json_extract(details,'$.needsReview')=1""")
-    held = _check_old_inputs(db, legacy_root) + _check_old_models(db, legacy_root)
+    held = _check_old_inputs(db, legacy_root) + _check_old_models(db, legacy_root) + _check_old_results(db, legacy_root)
     _create_status_view(db)
     db.execute("""CREATE TABLE status_items(id INTEGER PRIMARY KEY, processed, bucket, pending, blocked)""")
     db.execute("""CREATE TABLE status_counts(processed, bucket, pending, blocked, n INTEGER NOT NULL,
@@ -292,7 +314,7 @@ def initialize(db, *, legacy_root=None):
 
 
 def _connect(root):
-    return closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=rw", uri=True, timeout=30))
+    return closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=rw", uri=True, timeout=record_wait.seconds(root.parent.parent, 30)))
 
 
 def _upgrade(root):
@@ -307,7 +329,7 @@ def _upgrade(root):
         if stored:
             decision_records.attach(db, directory)
         db.execute("BEGIN IMMEDIATE")
-        # This step holds photos itself when one of the two checks of stored inputs has not been made yet.
+        # This step holds photos itself when one of the checks of stored inputs has not been made yet.
         holds = not installed(db) or not inputs_checked(db) or not model_inputs_checked(db)
         if not installed(db):
             held = initialize(db, legacy_root=root)
@@ -315,7 +337,8 @@ def _upgrade(root):
             _index_reject_stop(db)
             _index_handled(db)
             index_decided(db)
-            held = _check_old_inputs(db, root) + _check_old_models(db, root)
+            held = _check_old_inputs(db, root) + _check_old_models(db, root) + _check_old_results(db, root)
+            holds |= bool(held)
         db.execute("CREATE TABLE IF NOT EXISTS withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
         affected = preview_repair.receipts(db, root, stored)
         if stored:

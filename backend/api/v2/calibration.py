@@ -42,7 +42,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
-from . import field_reviews, review_claims, store, verdicts
+from . import field_reviews, review_claims, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .history_entries import UNSUPPORTED_GOOD, supports_good
 
@@ -144,8 +144,6 @@ def _region_unreadable(item):
     if decision_records.sample_unreadable(item):
         return True
     policy = item.get("policy")
-    if policy is not None and not isinstance(policy, dict):
-        return True
     return inspection_region.KEY in (policy or {}) and not isinstance(inspection_region.recorded_digest(item), str)
 
 
@@ -179,22 +177,29 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
     candidates, excluded = {}, set()
     if conflicts is None:
         conflicts = set()
-    for body, in db.execute(f"""select body from mes.decisions
-            where json_extract(body,'$.modelId')=? and json_extract(body,'$.humanVerdict') in ('OK','NG')
+    for did, at, body in db.execute(f"""select id,at,body from mes.decisions
+            where (json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) and json_extract(body,'$.humanVerdict') in ('OK','NG')
             and {_DIRECT} and coalesce(json_extract(body,'$.trial'),0)=0
             and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
             order by at,id""", (model_id,)):
         item = json.loads(body)
+        read = stored_values.record(item)
+        key = read.get("photoHash") or did
+        # Keep the actual event and its time for supersession and second-person
+        # masking. Even an unreadable confirmation is about this picture.
+        unreadable = bool(at is None or not stored_values.named(read) or stored_values.marks(read))
         assignment = field_evidence.assigned(item)
-        prediction, score = item.get("prediction"), item.get("score")
+        prediction, score = read.get("prediction"), read.get("score")
+        if unreadable and (not prediction or score is None or not 0 <= score <= 1):
+            conflicts.add(key)
+            continue
         if verdicts.passed_unproven(item):
             continue  # nothing proves that the photo shows the part the person passed
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
         if not 0 <= score <= 1:
             continue
-        key = item.get("photoHash") or item["decisionId"]
-        unreadable = _region_unreadable(item)
+        unreadable = unreadable or _region_unreadable(read)
         if not unreadable and not _same_region(item, assignment, digest, inspection_region.ever_set(state)):
             excluded.add(key)
             continue

@@ -641,8 +641,32 @@ def report(case):
     if said := _then(case, case.state):
         assert row[pass_stops.RECORDED_HEADING] == said, row
     facts = dict(next(t for t in tables if t.name == "보고서 정보").rows)
-    assert (facts["현재 재검"], row["처리 상태"] == "합격 보류 · 재검 필요") == (int(row["현재 판정"] == REVIEW), bool(stop)), facts
+    assert (facts["확인 대기"], row["처리 상태"] == "합격 보류 · 재검 필요") == (int(row["현재 판정"] == REVIEW), bool(stop)), facts
     return row["현재 판정"], stop
+
+
+def evaluation_sheet(case):
+    """The record as the evaluation sheet counts it: never a confirmed good part while its pass is none now, and among
+    those that wait exactly when every list says re-check. The stored rows name the stop in the words of the lists."""
+    from backend.api.v2 import evaluation_records, evaluation_sheets
+
+    state = store.read_state(case.project)
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        records = evaluation_records.read_records(db, case.project, state, "model")
+    record, = [r for r in records if r["decisionId"] == case.id]
+    assert record["now"] == PASS or record["state"] != "OK", record
+    chosen = [dict(r, trial=None) for r in records]
+    with case.monkeypatch.context() as counted:
+        counted.setattr(evaluation_sheets, "read_records", lambda *_: chosen)
+        counted.setattr(evaluation_sheets, "current_basis", lambda *_: ("model", evaluation_records.criterion_of(
+            dict(reviewThreshold=.5, defectThreshold=.5, normalLabel="good"))))
+        # Every record is one of the selection, whatever a case did to the criterion after it was inspected.
+        start = min(r["arrived"] for r in chosen) - timedelta(seconds=1)
+        counted.setattr(evaluation_sheets, "fixed_at", lambda *_: (start, "designation", True))
+        figures, rows, _ = evaluation_sheets.figures(case.project, state)
+    assert (figures.load.records, figures.load.waiting) == (len(chosen), sum(r["now"] == REVIEW for r in chosen))
+    assert {row["held"] for row in rows} <= {r["held"] for r in chosen}
+    return record["now"], record["held"]
 
 
 def _for_the_assistant(answer):
@@ -684,7 +708,7 @@ def summary_count(case):
 
 HANDING_OUT = (notice, sorted_folder, live_folder, followed_copy)
 SHOWN = (decision_list, search, exported, decision_file, photo_list, photo_rows, inspection_file, report, assistant_photos,
-         assistant_records)
+         assistant_records, evaluation_sheet)
 
 
 def day_count(case):
@@ -848,7 +872,7 @@ def test_the_cards_the_tabs_and_the_files_of_one_inspection_add_up(reviewers, mo
     monkeypatch.setattr(report_tables, "report_person", lambda request: lambda value: value)
     monkeypatch.setattr(report_tables, "display_zone", lambda request: timezone.utc)
     tables = report_tables.make_inspection(request, project, store.v2_dir(project) / "inspections" / run_id(run), datetime.now(timezone.utc))
-    printed = dict(next(t for t in tables if t.name == "보고서 정보").rows)["현재 재검"]
+    printed = dict(next(t for t in tables if t.name == "보고서 정보").rows)["확인 대기"]
     assert (shown.count("REVIEW"), filed.count(REVIEW), printed) == (5, 5, 5)
     counts = {verdict: cards["counts"].get(verdict, 0) for verdict in ("OK", "NG", "REVIEW")}
     assert counts == tabs == dict(OK=0, NG=1, REVIEW=5) and cards["reviewCount"] == 5
@@ -1343,7 +1367,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     """The same for the two other conditions that read the model's folder, as they are and with nothing standing in for
     them: the stored evaluation of the model, and which photos it was trained with (without them no evidence from the
     field counts). The pass stands with both; with either of them gone it does not, so both were asked."""
-    from backend.tests.test_operating_model import stand_in_weights
+    from backend.tests.model_fixture import write_model
 
     case, model = Case(reviewers, monkeypatch), "job_known_by_folder"
     directory, folder = store.v2_dir(case.project), model_binding.folder(case.project, model)
@@ -1357,9 +1381,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     frozen = directory / "family-inputs" / ("anomaly-v2-" + hashlib.sha256(photos).hexdigest())
     frozen.mkdir(parents=True)
     (frozen / "photos.json").write_bytes(photos)
-    stand_in_weights(case.project, model)
-    (folder / "patchcore-input.json").write_text(
-        json.dumps(dict(paths=[str(frozen.resolve() / "good/a.png")])), encoding="utf-8")
+    write_model(folder, "anomaly", paths=[str(frozen.resolve() / "good/a.png")])
     with store.transaction(case.project) as state:
         store.add_job(state, model, "training", last_state="done")
         state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
@@ -1607,7 +1629,7 @@ def test_nothing_reads_a_line_record_before_it_is_compared(start, reviewers, lin
         for path in ("/decisions", "/decision-search", "/operation-trends", "/decision-summary?" + urlencode(
                 dict(start=(day - timedelta(hours=1)).isoformat(), end=(day + timedelta(hours=1)).isoformat()))):
             refused = api.get(base + path)
-            assert (refused.status_code, refused.json()["code"]) == (503, carried.CHECK_FAILED), refused.text
+            assert (refused.status_code, refused.json()["code"]) == (503, "record_file_in_use"), refused.text
         assert line[1]().status_code == 503
         monkeypatch.setattr(carried, "rebuild", rebuild)
         time.sleep(max(0, carried._failed[carried._key(project)][0] - time.monotonic()))   # when it is tried again
@@ -2015,6 +2037,7 @@ WAYS_OUT = {
     "report_tables._standing": (report,),
     # A file is compared once more when it is complete: it asks the same conditions again and gives no verdict itself.
     "leaving.Moment": (inspection_file, exported, decision_file),
+    "evaluation_records.read_records": (evaluation_sheet,),
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
     "line_inference.infer": (line_answer, line_resend),

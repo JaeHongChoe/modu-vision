@@ -42,12 +42,15 @@ def may_confirm(first, actor):
     return two_people(first, actor)
 
 
-def needs_label(photo):
-    """Same completion rule for the queue and its exclusive editing claim."""
-    return not photo.get("reviewed", bool(photo.get("label"))) or bool(photo.get("pendingLabel"))
+def needs_label(photo, task=None):
+    """Same completion rule for the queue and its exclusive editing claim.
+
+    A sorted photo rejected before 2026-12-24 kept ``reviewed`` without a label: it needs one again."""
+    return (not photo.get("reviewed", bool(photo.get("label"))) or bool(photo.get("pendingLabel"))
+            or (task in ("classification", "anomaly") and photo.get("label") is None))
 
 
-def reconcile_label_claims(db, state):
+def reconcile_label_claims(db, state, task=None):
     """End only finished editing claims, in the catalogue transaction that saves the label.
 
     Previously a completed task disappeared from the manager's list but still blocked corrections
@@ -68,7 +71,7 @@ def reconcile_label_claims(db, state):
             else:
                 row = db.execute("SELECT body FROM photos WHERE id=?", (pid,)).fetchone()
                 photo = json.loads(row[0]) if row else None
-            if photo is None or not needs_label(photo):
+            if photo is None or not needs_label(photo, task):
                 del claims[item]
         elif kind == "proposal":
             from .prelabel import batches_for
@@ -798,14 +801,17 @@ def inspection_check_progress(db, state, run_id, *, by_photo=None):
     return counts if any(counts.values()) else None
 
 
-def inspection_check_version(state, run_id):
-    """Changes with every answer and with every one that is taken back. A claim alone does not change the report."""
+def inspection_check_version(state, run_id, reader=None):
+    """Changes with every answer and with every one that is taken back. A claim alone does not change the report.
+    ``reader``: somebody who is not told of a first opinion that waits (``access.blind_reader``). An agreement that was taken
+    back would tell them of one, so it leaves the number of a photo that nobody has decided."""
     results = state.get("reviewResults", {})
     prefix = f"second/inspection/{run_id}-"
     if not isinstance(results, dict):
         return 0
     # An answer taken back counts for both, so that the number never returns to an earlier one.
-    return sum(2 if f"/{UNDONE}/" in key else 1 for key in results if key.startswith(prefix))
+    again = 0 if reader else 2
+    return sum(again if f"/{UNDONE}/" in key else 1 for key in results if key.startswith(prefix))
 
 
 def inspection_claims(state, run_id, username, *, second=False):

@@ -108,6 +108,8 @@ def _verdict(value, entry, graded):
 # ``partChecked`` and its ``note``: a pass given on the part itself, which no request can write on a photo any more
 # (``shown.refuse_part``).
 OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, partChecked=_flag,
+                # What a browser measured (``seen_values``): an object, whose keys no verdict rests on.
+                seen=lambda value, entry, graded: isinstance(value, dict),
                 note=lambda value, entry, graded: isinstance(value, str),
                 reason=lambda value, entry, graded: value is None or says(value))
 ACT_OPTIONAL = dict(target=_target, verdict=_verdict, opinion=_verdict, reason=_text, unverified=_flag, repeatEnded=_flag,
@@ -161,7 +163,7 @@ LINE_OPTIONAL = dict(
     opinion=lambda value: value is None or value in VERDICTS, secondCheck=lambda value: value in ("pending", "agreed", "disagreed"),
     reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
     partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str),
-    visibleMs=lambda value: type(value) is int and value >= 0,
+    visibleMs=lambda value: type(value) is int and value >= 0, seen=lambda value: isinstance(value, dict),
     # With a second opinion: was the first one not displayed to this person until then (``access.unaware``)?
     firstOpinionHidden=lambda value: isinstance(value, bool),
     # After an undo: whose decision stands again, and since when.

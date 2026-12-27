@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.tests.model_fixture import write_model
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import field_evidence, inspection, model_manifests, report_tables, store, training_options
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_crosscheck_paths import until
@@ -17,7 +19,7 @@ from backend.tests.test_crosscheck_verdict import terminal
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa: F401
     CRACK, DOORS, GOOD, MODEL, OLD, SCRATCH, site,
 )
-from backend.tests.test_model_without_the_good_class_2026_12_26 import never_learned, two_names
+from backend.tests.test_model_without_the_good_class_2026_12_26 import earlier_rename, never_learned, two_names
 
 ASKED = ("REVIEW", "normal_label_changed")
 CHANGES = pytest.mark.parametrize("change", [lambda place, patch: never_learned(place, patch, None), lambda place, patch: two_names(place)],
@@ -105,7 +107,7 @@ def test_a_comparison_reads_the_labels_of_the_training(site, monkeypatch, change
     else:
         place.move(CRACK)
         place.api.delete(place.base + "/labels", params=dict(label=SCRATCH)).raise_for_status()
-        place.rename(GOOD, SCRATCH)
+        earlier_rename(place, GOOD, SCRATCH, good=True)
     assert score() == before
     assert calls(before) == {GOOD: {"REVIEW" if record["passGate"] else "OK"}, CRACK: {"NG"}, SCRATCH: {"NG"}} and before["missed"] == 0
 
@@ -132,7 +134,7 @@ def test_a_new_evaluation_without_a_good_label_sends_every_photo_to_a_person(sit
     assert metrics["review"] == metrics["total"] == 50 and set.union(*calls(metrics).values()) == {"REVIEW"}
     assert metrics.get("missed") is None and {row.get("missed") for row in metrics["photos"]} == {None}
     assert report["rankingAllowed"] is False
-    place.api.patch(place.base, json=dict(normalLabel=OLD)).raise_for_status()
+    save_good_label(place.api, place.base, OLD).raise_for_status()
     assert single(place) == ("NG", None)
     report = evaluated(place)
     assert calls(report["metrics"]) == calls(before["metrics"]) and report["rankingAllowed"] is before["rankingAllowed"] is True
@@ -182,15 +184,18 @@ def test_stored_answers_and_answers_of_now_are_compared_by_one_rule(site, monkey
 
 # ---------------------------------------------------------------- the model report and the forecast (R375)
 
-def as_patch_model(place, good):
-    """The files that a patch training leaves; its engine is asked by nobody here."""
+def train_for_report(place, kind):
+    if kind == "patch":
+        place.move(CRACK)  # Patch classification learns a single defect class.
+    place.train(**line_for(OLD))
+    if kind != "patch":
+        return
     root = Path(place.project["models_dir"]) / MODEL
     (root / "classifier.onnx").rename(root / "patch.onnx")
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        classes=[good, SCRATCH, CRACK], normalClasses=[good], threshold=.5, task="classification", patchSize=64, stride=64)), encoding="utf-8")
+    write_model(root, "patch", classes=[OLD, CRACK], normalClasses=[OLD], patchSize=64, stride=64)
     rows = []
     for photo in place.state()["photos"].values():
-        defect = photo["label"] != good
+        defect = photo["label"] != OLD
         rows.append(dict(name=photo["file"], truth=photo["label"], prediction=photo["label"], split="test", confidence=.99,
                          score=.99 if defect else .01, defective=defect, candidates=[],
                          verdict="NG" if defect else "REVIEW", verdictAtThreshold="NG" if defect else "OK"))
@@ -218,9 +223,7 @@ def report_rows(place):
 @pytest.mark.parametrize("kind", ["patch", "classifier"])
 def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkeypatch, kind):  # noqa: F811
     place = site(OLD)
-    place.train(**line_for(OLD))
-    if kind == "patch":
-        as_patch_model(place, OLD)
+    train_for_report(place, kind)
     asked = lambda: report_rows(place)  # noqa: E731
     assert "NG" in {row["verdict"] for row in asked()[4]}
     assert forecast(place)["evaluation"]["rejected"] == 44
@@ -231,7 +234,7 @@ def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkey
     told = forecast(place)
     assert (told["held"], told["holdReason"], told.get("evaluation"), told.get("daily")) == (True, "normal_label_changed", None, None)
     html = report(place)
-    assert "<td>재검</td><td>50</td>" in html
+    assert "<td>평가 사진의 재검</td><td>50</td>" in html
     assert "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다." in html
     # The defects that such a model lets go are not measured, and no 0 says otherwise.
     assert "<td>자동 합격 보류 전 판정에서 합격한 불량 사진</td><td>미측정</td>" in html
@@ -240,16 +243,14 @@ def test_the_report_and_the_forecast_know_that_every_photo_is_asked(site, monkey
 @pytest.mark.parametrize("kind", ["patch", "classifier"])
 def test_the_report_and_the_forecast_of_a_project_without_a_good_label(site, kind):  # noqa: F811
     place = site(OLD)
-    place.train(**line_for(OLD))
-    if kind == "patch":
-        as_patch_model(place, OLD)
+    train_for_report(place, kind)
     ask(place)
     *_, rows, known = report_rows(place)
     assert known and len(rows) == 50 and {(row["verdict"], row["reason"]) for row in rows} == {REQUIRED}
     told = forecast(place)
     assert (told["held"], told.get("evaluation"), told.get("daily")) == (True, None, None)
     html = report(place)
-    assert "<td>재검</td><td>50</td>" in html and "학습 당시와" not in html
+    assert "<td>평가 사진의 재검</td><td>50</td>" in html and "학습 당시와" not in html
     assert "양품 이름표가 정해지지 않아 사람이 판정을 확인합니다." in html
     assert "<td>자동 합격 보류 전 판정에서 합격한 불량 사진</td><td>미측정</td>" in html
 
@@ -267,7 +268,7 @@ def test_a_model_of_an_earlier_format_is_known_by_the_classes_of_its_evaluation(
     assert single(place) == ("NG", None)
     assert "NG" in {row["verdict"] for row in report_rows(place)[4]}
     place.rename(CRACK, "흠집")
-    place.rename(OLD, CRACK)   # the model learned "균열" as a defect: two of its classes are good by their names now
+    earlier_rename(place, OLD, CRACK, good=True)   # the model learned "균열" as a defect: two of its classes are good by their names now
     assert single(place) == ASKED
     assert {(row["verdict"], row["reason"]) for row in report_rows(place)[4]} == {ASKED}
     assert forecast(place).get("evaluation") is None
@@ -319,14 +320,19 @@ def test_a_running_live_inspection_follows_a_rename_to_the_name_of_a_defect_clas
     place = running.place
     assert running.photo() == ("NG", None)
     revision = place.state().get("normalRevision", 0)
-    place.rename(OLD, SCRATCH)   # the model learned "긁힘" as a defect: two of its classes are good by their names now
+    earlier_rename(place, OLD, SCRATCH, good=True)   # the model learned "긁힘" as a defect: two of its classes are good by their names now
     assert place.state().get("normalRevision", 0) == revision
     assert single(place) == ASKED and running.photo() == ASKED
     assert running.switches() == [True]
     place.rename(SCRATCH, OLD)   # taken back: "긁힘" is an earlier name of the good label now, and stays one
     assert single(place) == ASKED and running.photo() == ASKED
-    assert running.switches() == [True, True]
-    place.api.post(place.base + "/labels", json=dict(name=SCRATCH)).raise_for_status()   # a label of its own again
+    # Both classes are still good by name. A rename alone makes no switch (see the next case).
+    assert running.switches() == [True]
+    refused = place.api.post(place.base + "/labels", json=dict(name=SCRATCH))
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_name_used")
+    assert single(place) == ASKED and running.photo() == ASKED
+    with store.transaction(place.project) as state:
+        state["labels"].append(SCRATCH)  # only an earlier version could have made this a label of its own
     assert single(place) == ("NG", None) and running.photo() == ("NG", None)
 
 
@@ -349,7 +355,7 @@ def test_a_photo_that_is_judged_while_the_rename_happens_goes_to_a_person(site, 
 
     def predict(self, image):
         if not renamed:
-            renamed.append(place.rename(OLD, SCRATCH))
+            renamed.append(earlier_rename(place, OLD, SCRATCH, good=True))
         return CRACK, .99
     monkeypatch.setattr(Classifier, "predict", predict)
     sent = place.api.post(model(place) + "/inspections/upload", files=[("files", ("part.png", place.picture(), "image/png"))])
@@ -366,7 +372,8 @@ def test_the_preview_of_the_threshold_holds_what_the_doors_hold(site, monkeypatc
     place = site(GOOD)
     place.train(**record)
     preview = place.api.get(model(place) + "/evaluation-charts").raise_for_status().json()["preview"]
-    assert (preview["adjustable"], preview["fixedReason"]) == ((False, "review_all_normal") if held else (True, None))
+    # A record that names no good class is held for the same reason as one that names another (S498).
+    assert (preview["adjustable"], preview["fixedReason"]) == ((False, "normal_label_changed") if held else (True, None))
     now = next(point for point in preview["sweep"] if point["threshold"] == preview["currentThreshold"])
     assert (now["held"]["review"], now["opened"]["review"]) == (6, 0)   # its six good photos
     assert not held or preview["automaticPassHeld"] is True

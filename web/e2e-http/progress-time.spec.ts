@@ -1,7 +1,7 @@
-import { mkdirSync, rmSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { expect, test, type Page } from './late';
 import { resultInspection } from '../e2e/result-actions';
-import { partImage, writeInspectionPhotos } from './images';
+import { emptyInspectionFolder, partImage, writeInspectionPhotos } from './images';
 import { api, backend, confirmScratchStart, sleep, token, upload } from './site-helpers';
 import type { SearchJob } from '../src/api/training';
 import type { InspectionRun } from '../src/api/inspection';
@@ -84,7 +84,7 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
   test.setTimeout(1_500_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const projectId = await seedGoodBad('e2e 남은 시간', 16);
+  const projectId = await seedGoodBad('e2e 남은 시간 (여러 후보)', 16);
 
   // 1. 자동 학습: 전체 경과·남은 시간, 지금 후보의 시간, 서버에서 이어진다는 안내
   await page.goto(`/p/${projectId}/train`);
@@ -164,8 +164,7 @@ test('자동 학습과 검사: 서버가 잰 지난 시간·남은 시간·처�
   });
 
   // 2. 폴더 검사: 처리 속도와 남은 시간이 진행 줄 아래에 나온다
-  rmSync(inspectIn(), { recursive: true, force: true });
-  mkdirSync(inspectIn(), { recursive: true });
+  emptyInspectionFolder(inspectIn());
   writeInspectionPhotos(inspectIn(), 1500, false);
   await (await resultInspection(page)).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');

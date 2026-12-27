@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from './late';
 import { randomBytes } from 'node:crypto';
 
 // 전용 시험 설치에서만 실행한다 (시험 관리자 MV_TEAM_TEST_PASSWORD). 시험 계정과 프로젝트가 남는다.

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { api, call, seedDetection, sleep, trainFast, until } from './site-helpers';
 
 // 놓친 불량은 화면마다 같은 수(자동 합격 보류 전 판정에서 합격으로 볼 불량 사진)이고, 검출의 위치 수는

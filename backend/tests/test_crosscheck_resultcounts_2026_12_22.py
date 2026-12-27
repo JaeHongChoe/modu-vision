@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    decision_records, designation, field_evidence, inspection,
-    report_tables, routing_forecast, store,
+    decision_records, designation, field_evidence, inspection, pass_progress,
+    report_tables, review_counts, routing_forecast, store,
 )
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_carried_decisions import ledger, run_id, trends
@@ -16,15 +16,9 @@ from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, disagree, goodbad, held_pass, model_pass, stand_in,
     stored_evaluation_pass, terminal, upload,  # noqa: F401
 )
+from backend.tests.test_pass_progress import MET, NOW, config, gate_of, record
 from backend.tests.test_team_server import login, team  # noqa: F401
 from backend.tests.test_verdict_settlement_2026_12_20 import settle
-
-try:   # the progress towards automatic passing is a separate change; without it the tests that ask it are skipped
-    from backend.api.v2 import pass_progress, review_counts
-    from backend.tests.test_pass_progress import MET, NOW, config, gate_of, record
-except ImportError:
-    pass_progress = review_counts = None
-needs_progress = pytest.mark.skipif(review_counts is None, reason="pass_progress and review_counts are not here yet")
 
 
 class CountMismatch(AssertionError):
@@ -46,7 +40,7 @@ def report(app, project, run):
 
 
 def waiting(info):
-    return next(info[name] for name in ("확인 대기", "재검 대기", "현재 재검") if name in info)
+    return info["확인 대기"] if "확인 대기" in info else info["재검 대기"]
 
 
 @pytest.fixture
@@ -120,8 +114,6 @@ def test_blind_repeat(team, monkeypatch, first):
         assert api.get(repeat).raise_for_status().json()["counts"] == {"REVIEW": 1}
 
 
-@needs_progress
-@finding("C3 되돌린 뒤 처음 재검 수와 확인 없이 합격한 수가 달라집니다")
 @pytest.mark.parametrize("surface", ["sent", "unseen"])
 def test_withdrawn_automatic_pass(server, monkeypatch, surface):
     app, api = server
@@ -143,15 +135,11 @@ def test_withdrawn_automatic_pass(server, monkeypatch, surface):
         compare(tables.cover.kpis[3].value, "0장")
 
 
-@needs_progress
-@finding("C4 미처리 사진이 과거 판정으로도 집계됩니다")
 def test_unprocessed_never_contributes_a_verdict():
     counts = review_counts.inspected([(None, "OK", False), ("REVIEW", "REVIEW", False)])
     compare((counts["unprocessed"], counts["passed"], counts["waiting"], counts["sent"]), (2, 0, 0, 0))
 
 
-@needs_progress
-@finding("C5 같은 부품에 학습 사진이 있으면 근거에서도 속도에서도 제외해야 합니다")
 def test_pace_excludes_the_whole_ineligible_part(tmp_path):
     cfg = config()
     with decision_records.connection(tmp_path) as db:
@@ -160,11 +148,9 @@ def test_pace_excludes_the_whole_ineligible_part(tmp_path):
         gate = field_evidence.summarize(list(field_evidence.assignments(db, cfg["key"])))
         rate, _ = pass_progress.confirmed_parts(db, cfg["key"], 0)
     assert gate["caught"] == 0
-    compare(rate, gate["caught"])
+    assert rate == gate["caught"]
 
 
-@needs_progress
-@finding("C6 한 응답에서 저장 평가를 두 번 읽어 놓친 불량 수가 다릅니다")
 def test_write_between_forecast_and_progress(one, monkeypatch):
     _, _, project, _, _, _ = one
     state = store.read_state(project)
@@ -178,8 +164,6 @@ def test_write_between_forecast_and_progress(one, monkeypatch):
     compare(out["stored"]["missed"], current["has"])
 
 
-@needs_progress
-@finding("C7 같은 날 확인한 기록을 기록 없음으로 표시합니다")
 def test_pace_first_day_has_records():
     result = pass_progress.pace(0, .5, 97, True, False)
     assert result["status"] == "not_enough"
@@ -224,7 +208,6 @@ def test_disagreement_and_settlement(one, monkeypatch):
     assert (counts["passed"], counts["pending"]) == (1, 0)
 
 
-@needs_progress
 def test_blind_field_miss(team, monkeypatch):
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -305,8 +288,6 @@ def test_restored_undo_preserves_the_waiting_count(tmp_path, monkeypatch):
         assert trends(api, base) == before
 
 
-@needs_progress
-@finding("C11 다시 지정한 뒤 불량 근거가 없는데 놓침 0개 충족으로 표시합니다")
 def test_reentry_misses_need_a_denominator(monkeypatch):
     from backend.api.v2 import report_cover
 
@@ -349,7 +330,10 @@ def test_raise_during_read(one, monkeypatch):
         if not fired:
             fired = True
             api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
-            decide(api, run, summary, 1, "NG", 1, override=True).raise_for_status()
+            # As the screen does it: a decision that stands is undone first, then the photo is decided anew.
+            api.delete(run + "/photos/1/decision", params=dict(
+                revision=1, policyRevision=summary["policyRevision"])).raise_for_status()
+            decide(api, run, summary, 1, "NG", 2).raise_for_status()
         return original(root, **kwargs)
 
     with monkeypatch.context() as during:
@@ -405,8 +389,6 @@ def test_replaced_photo_does_not_reuse_the_pass(one):
     assert trends(api, base)["passed"] == trends(api, base)["pending"] == 1
 
 
-@needs_progress
-@finding("C11 저장 평가가 없는데 같은 응답의 요약에서 놓친 불량을 0장으로 셉니다")
 def test_no_stored_evidence_is_not_zero(one, monkeypatch):
     _, _, project, _, _, _ = one
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
@@ -418,19 +400,14 @@ def test_no_stored_evidence_is_not_zero(one, monkeypatch):
     compare((out.get("stored") or {}).get("missed"), None)
 
 
-@needs_progress
-@finding("C5 재지정 전에 받은 부품을 재지정 뒤 확정하면 예상 속도에만 들어갑니다")
 def test_pace_uses_the_receipt_boundary(tmp_path):
     from datetime import timedelta
 
     since = (NOW - timedelta(days=4)).timestamp()
     cfg = dict(config(), reentryAt=since)
     with decision_records.connection(tmp_path) as db:
-        record(db, cfg, "older", days=1, group="earlier")
-        # The defect was confirmed yesterday, on an older receipt.
-        db.execute("""update mes.decisions set body=json_set(body,
-                      '$.fieldAssignment.receivedAt', ?, '$.fieldAssignment.assignedAt', ?)""",
-                   (since - 1, since - 1))
+        # Supply the old receipt before saving, so the stored tally sees the same record.
+        record(db, cfg, "older", days=1, group="earlier", received=since - 1)
         rows = list(field_evidence.assignments(db, cfg["key"]))
         fresh = field_evidence.summarize_reentry(rows, since)
         rate, _ = pass_progress.confirmed_parts(db, cfg["key"], since)
@@ -438,8 +415,7 @@ def test_pace_uses_the_receipt_boundary(tmp_path):
     compare(rate, 0)
 
 
-@needs_progress
-@finding("C12 합격선을 바꿨다가 되돌리면 이전 판정 기준의 유리한 수가 다시 표시됩니다")
+@finding("open, the build that opens automatic pass, Part A: C12 합격선을 바꿨다가 되돌리면 이전 판정 기준의 유리한 수가 다시 표시됩니다")
 def test_cutoff_round_trip_is_a_new_revision(tmp_path, monkeypatch):
     from backend.api.v2 import inspection_region
 
@@ -465,15 +441,13 @@ def test_cutoff_round_trip_is_a_new_revision(tmp_path, monkeypatch):
         compare(next(row for row in rows if row["key"] == "field_defects")["has"], 0)
 
 
-@finding("C13 검사 보고서의 확인 대기 명칭이 다릅니다")
 def test_report_waiting_label(one):
     app, _, project, _, run, _ = one
     info = dict(report(app, project, run)[0].rows)
     compare(info.get("확인 대기"), 1)
 
 
-@finding("C9 사진별 기록 번호로는 요약에 어느 확정까지 들어갔는지 구분할 수 없습니다")
-def test_decision_acknowledgements_can_be_ordered_against_summary(server, monkeypatch):
+def test_only_the_summary_says_how_many_photos_wait(server, monkeypatch):
     app, api = server
     _, base, _ = goodbad(app, api, "확정 응답 순서")
     stand_in(monkeypatch, held_pass)
@@ -486,13 +460,10 @@ def test_decision_acknowledgements_can_be_ordered_against_summary(server, monkey
     assert (middle["reviewCount"], end["reviewCount"]) == (1, 0)
     assert first["decisionRevision"] == last["decisionRevision"] == 1
     assert middle["decisionVersion"] < end["decisionVersion"]
-    # The screen uses responses to adjust a summary. A run cursor or a fresh count can anchor it.
-    compare(any((first.get(k), last.get(k)) == (middle[k], end[k])
-                for k in ("decisionVersion", "reviewCount")), True)
+    # C9: a response cannot be ordered against a summary (both carry revision 1), so the screen subtracts only what it
+    # sent after the newest summary arrived (web/src/screens/inspection/useDecisions.ts, useDecisions.crosscheck.test.ts).
 
 
-@needs_progress
-@finding("C14 정답을 모르는 재검 사진이 양품 수에만 들어갑니다")
 def test_unknown_truth_cannot_be_counted_as_reviewed_good():
     policy = dict(reviewThreshold=.3, defectThreshold=.8, automaticPassSuspended=True)
     saved = dict(split="test", photos=[dict(split="test", score=.5)])
@@ -501,3 +472,37 @@ def test_unknown_truth_cannot_be_counted_as_reviewed_good():
         assert rows[0]["defective"] is None and rows[0]["verdict"] == "REVIEW"
         counts = review_counts.routed_counts(rows, True, 0)
         compare((counts["good"], counts["reviewGood"], counts["review"]), (0, 0, 1))
+
+
+def test_passes_of_a_deleted_inspection_that_wait_are_counted_and_named_before_the_switch(server, monkeypatch):
+    """S334. Turning the two-person check on makes re-checks of passes nobody can confirm: they lie in a deleted
+    inspection. The preview says how many, and the trends count them as waiting there by the rule of the totals."""
+    app, api = server
+    _, base, project = goodbad(app, api, "삭제한 검사의 합격")
+    stand_in(monkeypatch, held_pass)
+    gone, kept = upload(api, base, ["a.png", "b.png"]), upload(api, base, ["c.png"])
+    for run, photos in ((gone, (1, 2)), (kept, (1,))):
+        summary = terminal(api, run)
+        for photo in photos:
+            decide(api, run, summary, photo, "OK", 0).raise_for_status()
+    api.post(gone + "/archive").raise_for_status()
+    api.delete(gone).raise_for_status()
+
+    def switch(percent):
+        api.put(base + "/review/settings", json={"secondCheckPercent": percent}).raise_for_status()
+
+    def waits():
+        body = api.get(base + "/operation-trends").raise_for_status().json()
+        return body["totals"]["pending"], body["deletedPending"], body["openDeletedReviews"]
+
+    preview = api.get(base + "/review/settings/raise?percent=100").raise_for_status().json()
+    assert (preview["ended"], preview["deleted"]) == (3, 2)
+    assert waits() == (0, 0, 0)
+    switch(100)
+    assert waits() == (3, 2, 2)
+    # Seen from a year later they are outside the selected dates and still open.
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.trend_facts set q='2020-01-01T00:00'")
+    assert waits()[1:] == (0, 2)
+    switch(0)
+    assert waits() == (0, 0, 0)

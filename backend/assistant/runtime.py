@@ -17,7 +17,7 @@ from backend.api.v2 import approval_revision, line_keys, photo_approval, photo_t
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.api.v2.errors import ApiV2Error, storage_full
-from backend.api.v2.store import clean_label
+from backend.api.v2.store import clean_label, named
 
 from .catalogue import catalogue
 from .photo_edits import (
@@ -251,6 +251,10 @@ def standing_verdicts(shown, rows):
 
 def reject(status=409, detail="현재 요청을 수행할 수 없습니다."):
     raise HTTPException(status, detail)
+
+
+class GoodLabelUnread(HTTPException):
+    """The good label stays. The sentence of the route says which evaluation is not read yet and what to do about it."""
 
 
 def server_message(response):
@@ -1158,6 +1162,8 @@ class Runtime:
                 reject(412, WEBHOOK_CHANGED)
             if name == "configure" and response.status_code == 422:
                 reject(422, WEBHOOK_INVALID)
+            if response.status_code == 409 and response.json().get("code") == "good_label_unread":
+                raise GoodLabelUnread(409, server_message(response))
             if response.status_code == 403:
                 reject(403, response.json().get("message", self.permission_detail(r, name)))
             if response.status_code == 412:
@@ -1580,10 +1586,11 @@ class Runtime:
                 except ApiV2Error:
                     reject(422, NORMAL_LABEL_MISSING)
                 # Show the spelling used by the route, including labels beyond the provider's summary.
-                found = next((n for n in r["project_labels"] if n.casefold() == label.casefold()), None)
+                found = named(r["project_labels"], label)
                 if found is None:
                     reject(422, NORMAL_LABEL_MISSING)
                 target["normalLabel"] = found
+                await self.write_target(r, name, dict(args, body={"normalLabel": found}))
             previous = {key: value for key, value in r["project_settings"].items() if key in target}
             return {"previousProject": previous}
         if name in {"import_staged_labels", "import_labels_folder"}:
@@ -1993,6 +2000,8 @@ class Runtime:
             extra = {}
             if isinstance(exc, RevisionError):
                 extra["reason"] = exc.code
+            elif isinstance(exc, GoodLabelUnread):
+                extra["reason"] = "assistant_good_label_unread"
             elif status == 507:
                 extra["reason"] = "disk_nearly_full"
             elif status == 412 and detail == DESTINATION_CHANGED:

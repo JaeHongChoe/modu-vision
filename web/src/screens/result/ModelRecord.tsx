@@ -17,6 +17,7 @@ import { formatStampSeconds } from '../../domain/format';
 import type { LabelChanges } from '../../api/labelRequests';
 import { changes as LC, recorded as RM } from '../../messages.labelRequests';
 import { record as M } from '../../messages.record';
+import { result as R } from '../../messages';
 
 /** 기록 없는 이전 모델: 서버가 legacyModel이라 했거나 학습 자료 기록(manifestDigest)이 없다. */
 export const isLegacyModel = (m: Pick<ModelListItem, 'legacyModel' | 'manifestDigest'>) =>
@@ -146,10 +147,15 @@ export function ModelRecord({
   const { known, changed, items, failed, latest, changesFailed } = history;
   const target = compact ? undefined : recordTarget(model.id);
   const run = useReevaluate(projectId, model.id);
+  // 결과 화면은 같은 사실을 맨 위에서 알린다
+  const unread = compact && !!model.unreadResults?.length && (
+    <p className="small warn-text">{R.unreadRow(model.unreadResults)}</p>
+  );
   if (!known) return null;
   if (isLegacyModel(model))
     return (
       <div className="model-record">
+        {unread}
         <p className="small muted">{M.legacy}</p>
       </div>
     );
@@ -159,6 +165,7 @@ export function ModelRecord({
       id={!latest ? target : undefined}
       tabIndex={target && !latest ? -1 : undefined}
     >
+      {unread}
       {(!compact || changed || changesFailed) && (
         <p className="small muted">
           {compact ? '' : M.frozen}
@@ -348,7 +355,7 @@ export function summaryOf(e: Reevaluation): string {
   const m = e.metrics;
   if (!m || !m.total) return M.noneLeft;
   if (m.missed != null || m.falseRejects != null)
-    return M.resultInspection(m.missed, m.falseRejects, m.review);
+    return M.resultInspection(m.missed, m.falseRejects, m.review, m.missUnavailable);
   if (m.correct == null && m.wrong == null) return M.unknown;
   return M.resultCorrect(m.correct ?? m.total - (m.wrong ?? 0), m.total);
 }

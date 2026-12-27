@@ -432,12 +432,13 @@ export function tourStops(image: Size, viewport: Size, scale: number): TourStop[
 
 /**
  * 원본을 보지 못한 이유. null이면 막힌 것이 없다(확대하지 않아 원본을 청하지 않은 것은 여기에 들지 않는다).
+ * - loading: 현재 배율에서 보이는 부분의 원본을 아직 다 받지 못했다
  * - not-loaded: 확대했지만 원본 해상도(조각 또는 원본 사진)를 받지 못한 적이 있다. 다른 사진을 열거나, 받지 못한
  *   바로 그 부분이 모두 올 때까지 남는다
  * - size-unknown: 원본 크기를 받지 못했다. 배율은 미리 보기의 것이다
  * - preview-only: 이 화면에는 미리 보기만 제공된다
  */
-export type OriginalNotSeen = null | 'not-loaded' | 'size-unknown' | 'preview-only';
+export type OriginalNotSeen = null | 'loading' | 'not-loaded' | 'size-unknown' | 'preview-only';
 
 export interface StageValues {
   /**

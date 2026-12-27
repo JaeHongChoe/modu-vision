@@ -2,14 +2,23 @@
  * 서버(/api/v2) 값 → 화면 계약(types.ts) 값. 순수 함수만 둔다 (시험 대상).
  * 서버에 없는 사실은 만들지 않는다: 문장은 서버가 준 숫자와 이름으로만 짓는다.
  */
-import type { CorrectionTarget } from '../generated';
+import type { CorrectionTarget, ValidationFacts } from '../generated';
+import { overview } from '../../messages.operation';
 import { result, server as M } from '../../messages';
 import { trainingState as S } from '../../messages.trainingState';
 import { trainingsAhead } from '../trainingWait';
 import { sfTrain } from '../../messages.sfTrain';
 import { passEvidenceFromOperating, passEvidenceFromPolicy } from '../passEvidence';
+import { heldReason } from '../../domain/heldReason';
 import { confidencePercent } from '../../domain/num';
 import { roundFraction } from '../../domain/progress';
+import {
+  accuracyText,
+  FEW_PHOTOS,
+  outcomeHeadline,
+  outcomeOf,
+  resultMetrics,
+} from '../../domain/resultOutcome';
 import { modelInputBlocked, setupTask } from '../../domain/tasks';
 import { UNLABELED } from '../../domain/dataset';
 import type {
@@ -158,6 +167,9 @@ export function summaryFromServer(
   } else if (modelInputBlocked(p)) {
     statusText = result.inputHold.title;
     badge = { tone: 'warn', text: result.inputHold.tag };
+  } else if (p.normalLabelRequired) {
+    statusText = overview.normalRequired.title;
+    badge = { tone: 'warn', text: M.status.resumeBadge };
   } else if (p.lastTraining?.state === 'failed') {
     // 새 학습이 실패했으면 이전 모델이 있어도 "모델 완성"이라 하지 않는다.
     statusText = S.status.failed(made);
@@ -203,11 +215,13 @@ export function summaryFromServer(
                   task,
                   normalLabel: p.normalLabel,
                   normalLabelCleared: !!p.normalLabelCleared,
+                  normalLabelRequired: !!p.normalLabelRequired,
                 },
                 p.labels.length,
               )
             : task,
     statusText,
+    ...(p.normalLabelRequired ? { normalLabelRequired: true } : {}),
     ...(p.createdBy ? { createdBy: p.createdBy } : {}),
     ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),
     badge,
@@ -302,6 +316,7 @@ export function datasetFromServer(
     unlabeled,
     unlabeledCount: Math.max(counts.unlabeled, unlabeled.length),
     ...(duplicateCount === undefined ? {} : { duplicateCount }),
+    settingsRevision: null,
   };
 }
 
@@ -443,7 +458,6 @@ export function skippedLines(skipped: readonly { name: string; reason: string }[
 }
 
 /* ---------- 결과 ---------- */
-const pct = (n: number, d: number): number => (d > 0 ? Math.round((n / d) * 100) : 0);
 const splitWord = M.splitWord;
 
 /** 정답 줄마다 한 문장. 맞힌 수와 어느 이름표로 잘못 봤는지만 말한다. */
@@ -478,7 +492,7 @@ export function resultAdvice(
   if (e.stale) parts.push(M.staleAdvice);
   if (e.usedForSelection) parts.push(M.usedForSelection(splitWord(e.split)));
   else parts.push(M.heldOut);
-  if (e.total > 0 && e.total < 20) parts.push(M.fewSamples(e.total));
+  if (e.total > 0 && e.total < FEW_PHOTOS) parts.push(M.fewSamples(e.total));
   parts.push(e.wrong > 0 ? M.nextWithWrong : M.nextNoWrong);
   return parts.join(' ');
 }
@@ -543,8 +557,11 @@ export function resultsFromServer(
   urlOf: (p: ServerPhoto) => string,
   resolved: Readonly<Record<string, string>> = {},
   canExport = false,
+  facts?: ValidationFacts | null,
 ): Results {
   const word = splitWord(e.split);
+  const outcome = outcomeOf(e.split, e.total, facts);
+  const accuracy = accuracyText(e);
   const explained = new Map((e.explanationPhotos ?? []).map((p) => [p.photoId, p.explanationUrl]));
   const wrong = e.mistakes.map((m) => {
     const w = wrongFromMistake(
@@ -558,7 +575,7 @@ export function resultsFromServer(
     return w;
   });
   const empty = e.total === 0;
-  const facts = e.confusion
+  const lines = e.confusion
     ? confusionFacts(e.confusion)
     : empty
       ? []
@@ -569,27 +586,23 @@ export function resultsFromServer(
           },
         ];
   const out: Results = {
-    // 같은 사진으로 모델도 골랐다면 시험 점수처럼 보이는 100점 만점 숫자를 만들지 않는다.
-    score: e.usedForSelection || empty ? null : pct(e.correct, e.total),
+    score: accuracy,
+    cohort: e.split,
+    ...(outcome && !empty ? { outcome } : {}),
     tally: { correct: e.correct, total: e.total },
     ...(e.stale ? { stale: true } : {}),
     headline: empty
       ? { before: M.noEvaluation, highlight: '', after: '' }
-      : { before: M.headline(word, e.total, e.correct), highlight: '', after: '' },
-    facts,
+      : {
+          before: outcome ? outcomeHeadline(word, outcome) : M.headline(word, e.total, e.correct),
+          highlight: '',
+          after: '',
+        },
+    facts: lines,
     advice: resultAdvice({ ...e, wrong: e.mistakes.length, stale: e.stale ?? false }),
     wrong,
     metrics: [
-      {
-        value: `${pct(e.correct, e.total)}%`,
-        description: M.metricAccuracy(word),
-        term: M.metricAccuracyTerm,
-      },
-      {
-        value: `${e.correct} / ${e.total}`,
-        description: M.metricCorrectDesc,
-        term: M.metricCorrectTerm,
-      },
+      ...resultMetrics(word, e, accuracy, outcome),
       {
         value: e.usedForSelection ? M.metricSelectionValue.yes : M.metricSelectionValue.no,
         description: M.metricSelectionDesc,
@@ -638,7 +651,13 @@ export function judgmentFromServer(
       verdict: M.judgeVerdictReview,
       tone: 'recheck',
       confidence,
-      reason: `${base} ${j.heldModelGood ? M.judgeHeld : M.judgeReview}`,
+      reason: [
+        base,
+        j.heldModelGood ? M.judgeHeld : null,
+        heldReason(j.reason) || (j.heldModelGood ? null : M.judgeReview),
+      ]
+        .filter(Boolean)
+        .join(' '),
       seconds,
     };
   const text = j.verdict === 'OK' ? M.judgeVerdictOk : M.judgeVerdictBad;

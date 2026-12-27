@@ -1,11 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './late';
 import type { ModelList } from '../src/api/training';
 import type { MeasuredTimes, ModelTimingStatus } from '../src/api/trainingInsight';
-import { writeFolder } from './images';
-import { confirmScratchStart, resultWhileMoving } from './site-helpers';
+import { inspectScreen } from './sb-screen';
+import { colourImage, writeFolder } from './images';
+import { answerNormal, confirmScratchStart, resultWhileMoving } from './site-helpers';
 
 /**
  * 진짜 백엔드의 학습 대기와 처리 시간 표시 (화면 고침 T2).
@@ -49,20 +50,23 @@ async function project(page: Page, name: string, seed: number) {
   const id = /\/p\/([^/]+)\//.exec(page.url())?.[1] as string;
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '폴더 선택' }).click();
-  await (await chooser).setFiles(writeFolder(work, 10, ['정상', '불량'], false, seed));
-  await expect(page.getByText(/사진 20장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+  await (
+    await chooser
+  ).setFiles(writeFolder(work, 160, ['정상', '불량'], false, seed, colourImage));
+  await expect(page.getByText(/사진 320장을 가져왔습니다/)).toBeVisible({ timeout: 120_000 });
+  await answerNormal(page, '정상');
   await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
   return id;
 }
 
-/** 사전 학습 파일 없이도 서버의 CPU로 학습하는 모델. 1회차만 학습한다. */
+/** 사전 학습 파일 없이도 서버의 CPU로 학습하는 모델. 배운 것이 없으면 모델이 남지 않으므로 5회차를 학습한다. */
 const card = (page: Page) => page.locator('.model-card[title*="efficientnet_b0"]');
 async function trainOnce(page: Page) {
   const main = page.locator('#main');
   await confirmScratchStart(page);
   await card(page).click();
   await main.getByText('학습 설정 바꾸기').click();
-  await main.getByLabel('최대 회차').fill('1');
+  await main.getByLabel('최대 회차').fill('5');
   await main.getByLabel('입력 크기', { exact: true }).selectOption('128');
   await main.getByLabel('한 번에 보는 사진 수').fill('4');
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
@@ -136,6 +140,9 @@ test('다른 프로젝트에서 잰 처리 시간, 앞선 학습의 수, 확인 
   await expect(main.getByText(/이 서버의 앞선 학습 2건 다음 순서로 대기 중입니다/)).toBeVisible();
   await expect(main.getByText(/끝나기까지 약 14분 걸릴 것으로/)).toBeVisible();
   await expect(main.getByText('30초에서 몇 분 안에 끝납니다')).toHaveCount(0);
+  await expect(main.locator('.wait-note')).toContainText('앞선 학습 2건 다음 순서');
+  await expect(main).not.toContainText('앞선 작업이 장치를 사용 중일 수 있습니다');
+  await inspectScreen(page, 'waiting');
   await capture(page, 'waiting-http');
   change = { state: 'running', stage: 'training', device: null };
   await expect(main.getByText('이 학습이 사용하는 장치를 확인하고 있습니다.')).toBeVisible();

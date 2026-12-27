@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { randomBytes } from 'node:crypto';
 
 // 팀 서버의 관리 요약, 백업 기록, 사전 학습 파일 화면과 구성원의 읽기 전용 경계.

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { partImage, writeSegmentationSet } from './images';
@@ -343,7 +343,7 @@ for (const task of ['classification', 'segmentation'] as const) {
       (p) => p.lastTraining?.state === 'failed' || p.lastTraining?.state === 'done',
       360_000,
     );
-    expect(saved.lastTraining?.state).toBe('done');
+    expect(saved.lastTraining?.state, JSON.stringify(saved.lastTraining)).toBe('done');
     expect(saved.activeModelId).toBeNull();
     const result = await api<{
       synthesisCounts: { realDefectPhotos: number; syntheticDefects: number };

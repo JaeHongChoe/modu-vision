@@ -8,6 +8,7 @@ import unicodedata
 
 import pytest
 
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import store
 from backend.tests.test_a_good_role_without_its_label_ends_2026_12_26 import HELD
 from backend.tests.test_api_v2 import move_photos, photos
@@ -49,8 +50,15 @@ def test_the_rename_of_a_label_that_looks_like_the_good_one_ends_the_role(site, 
 def test_a_person_names_the_good_label_again(site, monkeypatch):  # noqa: F811
     place = recorded_in_other_letters(site)
     place.rename(APART, GOOD)
-    place.api.patch(place.base, json=dict(normalLabel=GOOD)).raise_for_status()
-    place.move(COMPOSED)
+    save_good_label(place.api, place.base, GOOD).raise_for_status()
+    before = place.state()
+    refused = move_photos(place.api, place.project["id"], [row["id"] for row in place.scratches()], COMPOSED)
+    assert (refused.status_code, refused.json()["code"]) == (409, "label_name_used")
+    assert place.state()["photos"] == before["photos"]
+    with store.transaction(place.project) as state:  # Made with an earlier version.
+        for photo in state["photos"].values():
+            if photo["label"] == SCRATCH:
+                photo.update(storageFolder=store.photo_folder(photo), label=COMPOSED)
     place.train()
     assert said(place, monkeypatch, GOOD, COMPOSED) == {GOOD: dict.fromkeys(DOORS, "OK"), COMPOSED: dict.fromkeys(DOORS, "NG")}
 
@@ -85,11 +93,17 @@ def test_an_earlier_name_ends_when_a_defect_has_it_by_the_case_comparison(site, 
     place = site(IOTA)
     place.rename(IOTA, GOOD)
     assert place.state()["normal_aliases"] == [IOTA]
-    place.move(FOLDED)
     if left_by_an_earlier_version:
         with store.transaction(place.project) as state:
-            state["normal_aliases"] = [IOTA]
+            for photo in state["photos"].values():
+                if photo["label"] == SCRATCH:
+                    photo.update(storageFolder=store.photo_folder(photo), label=FOLDED)
         place.restart()
-    assert place.state()["normal_aliases"] == []
+        assert place.state()["normal_aliases"] == []
+    else:
+        reply = move_photos(place.api, place.project["id"], [row["id"] for row in place.scratches()], FOLDED)
+        assert (reply.status_code, reply.json()["code"]) == (409, "label_name_used")
+        assert place.state()["normal_aliases"] == [IOTA]
+        return
     place.train()
     assert said(place, monkeypatch, GOOD, FOLDED) == {GOOD: dict.fromkeys(DOORS, "OK"), FOLDED: dict.fromkeys(DOORS, "NG")}

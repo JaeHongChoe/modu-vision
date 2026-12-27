@@ -27,9 +27,10 @@ def put_back(place):
     """The folder goes and comes back as another copy, as from an archive."""
     until(lambda: not inspection._workers, 60)
     folder = Path(place.project["project_dir"])
-    archive = folder.parent.parent / "archive"
+    archive, copy = (folder.parent.parent / name for name in ("archive", "copy"))
     folder.rename(archive)   # in one step: a thread of the server can still write a file there
-    shutil.copytree(archive, folder, symlinks=True)
+    shutil.copytree(archive, copy, symlinks=True)
+    copy.rename(folder)      # in one step too: a thread that opens the store of half a project makes a new one in it
     shutil.rmtree(archive, ignore_errors=True)
 
 
@@ -106,9 +107,13 @@ def test_the_first_request_finds_the_project_repaired(place, first, answer):
 
 def test_the_page_of_the_assistant_shows_the_repaired_project(place):
     """Its reading writes nothing; the repair comes before it, and the revision that it shows still holds afterwards."""
-    ask = lambda: place.api.get(place.base, headers={"x-mv-approval-preview": "1"}).raise_for_status().headers["etag"]  # noqa: E731
-    with approval_revision.scope("start_inspection", {}, preview=True):
-        shown = ask()
+    def ask():
+        # Both times as the assistant asks: outside its scope the revision also counts the history of the settings.
+        with approval_revision.scope("start_inspection", {}, preview=True):
+            answer = place.api.get(place.base, headers={"x-mv-approval-preview": "1"})
+        return answer.raise_for_status().headers["etag"]
+
+    shown = ask()
     assert place.state()["normal_aliases"] == []
     place.api.get(place.base).raise_for_status()
     assert ask() == shown

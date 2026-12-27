@@ -109,6 +109,28 @@ try {
     Stop-Service ModuCollector
     $status = Get-Content -LiteralPath "$cfg\state\collector-status.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($status.camera -ne 'down') { throw 'Collector shutdown did not flush status.' }
+    # Installing again keeps the configuration and the key, and says so. Replacing them needs the switch.
+    $kept = @{}
+    foreach ($file in 'site.toml','camera.toml','key.env','camera.env') { $kept[$file] = [IO.File]::ReadAllText("$cfg\$file", $utf8) }
+    foreach ($round in 'keep','replace') {
+        & "$windows\uninstall.ps1"
+        $again = "$dest $round"
+        if (Test-Path -LiteralPath $again) { throw 'Expected an unused installation folder.' }
+        $said = & "$windows\install.ps1" -Python $Python -Wheels $Wheels -Destination $again `
+            -ReplaceConfiguration:($round -eq 'replace') 6>&1 | Out-String
+        foreach ($file in $kept.Keys) {
+            $same = [IO.File]::ReadAllText("$cfg\$file", $utf8) -ceq $kept[$file]
+            if ($round -eq 'keep' -and (!$same -or !$said.Contains("$cfg\$file"))) { throw "Did not keep $file" }
+            if ($round -eq 'replace') {
+                $old = @(Get-ChildItem -LiteralPath $cfg -Filter "$file.before-*")
+                if ($old.Count -ne 1 -or [IO.File]::ReadAllText($old[0].FullName, $utf8) -cne $kept[$file]) {
+                    throw "Lost the previous $file"
+                }
+                if (@((Get-Acl -LiteralPath $old[0].FullName).Access).Count -ne 2) { throw "Others can read the previous $file" }
+            }
+        }
+        if ($round -eq 'replace' -and (Get-Item -LiteralPath "$cfg\key.env").Length) { throw 'Did not replace key.env' }
+    }
 } finally {
     & "$windows\uninstall.ps1"
 }

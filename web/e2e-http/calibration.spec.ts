@@ -1,9 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Calibration, RoutingForecast } from '../src/api/generated';
 import { partImage } from './images';
-import { api, call, fixture, trainFast, upload } from './site-helpers';
+import { api, call, expectLedgerName, fixture, trainFast, upload } from './site-helpers';
 
 // 진짜 백엔드의 첫날 기준 맞춤: 사람이 확인한 현장 사진 270장(calibration_fixture)으로 맞춘 기준을 보고,
 // 사유와 함께 적용하고, 지정 이력에서 확인하고, 되돌린다. 확인 없이 불합격되는 양품은 줄고, 합격 후보가 되는 불량은 0장이다.
@@ -51,7 +51,8 @@ test('결정 기록에서 연결이 끊겨도 같은 순서와 쪽으로 다시 
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
   const saved = await pending;
-  expect(saved.suggestedFilename()).toBe('decisions.csv');
+  const { name } = await api<{ name: string }>(`/projects/${project}`);
+  expectLedgerName(saved.suggestedFilename(), name, 'csv');
   const csv = (await readFile(await saved.path(), 'utf8')).trim().split(/\r?\n/);
   expect(csv).toHaveLength(271);
   expect(csv[1]).toContain('line-0269.png');
@@ -661,7 +662,11 @@ test('삭제한 검사의 근거가 남으면 확인할 수 없는 사진 대신
   const evidence = page.locator('#pass-evidence');
   await expect(evidence).toContainText('관리자와 삭제 전 백업');
   await evidence.getByRole('button', { name: /근거 보기/ }).click();
-  await expect(evidence.getByTestId('routing-forecast')).toContainText('삭제한 검사로 집계 보류');
+  const counted = evidence.locator('[data-condition="field_defects"]');
+  await expect(counted).toContainText('집계 보류');
+  await expect(counted).toContainText('삭제한 검사에 확인하지 않은 사진이 있어');
+  // 셀 수 없는 수를 0개로 적지 않는다.
+  await expect(counted.getByText('0개', { exact: true })).toHaveCount(0);
   await expect(evidence.getByRole('link', { name: '앞선 검사 확인' })).toHaveCount(0);
   await expect(evidence).not.toContainText('앞선 합격 후보의 재검을 끝내십시오');
 });

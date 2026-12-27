@@ -4,18 +4,20 @@ than one of them passes nothing by any (R368).
 The project was set up to say 합격 and 불합격. After such a change of the good label the operating model gave no verdict at
 all: nothing passed, no defect was rejected, no photo was in a list, and no page said why. Now each photo goes to a person,
 at every door and with one reason. Stand-ins as in ``test_earlier_good_name_by_a_photo_2026_12_26``, whose site this uses."""
-import json
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import decision_records, designation, field_evidence, inspection, routes, store
 from backend.engine import patch_runtime
 from backend.engine.class_semantics import class_semantics_record
-from backend.engine.enhancement_runtime import LEARNED
+from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import move_photos, photos
 from backend.tests.test_crosscheck_paths import until
@@ -42,13 +44,29 @@ def everywhere(verdict, reason=None):
 
 
 def choose(place, label):
-    place.api.patch(place.base, json=dict(normalLabel=label)).raise_for_status()
+    save_good_label(place.api, place.base, label).raise_for_status()
 
 
 def name_taken(place, monkeypatch, name):
     """A label of today takes the earlier name of the good label, on the road of every new label."""
     place.rename(OLD, GOOD)
-    renamed(place, name)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        renamed(place, name)
+    assert error.value.response.json()["code"] == "label_name_used"
+    earlier_rename(place, SCRATCH, name)
+    assert designation.migrate(place.project)
+
+
+def earlier_rename(place, old, new, *, good=False):
+    """What an older version wrote before the name was reserved at the door."""
+    with store.transaction(place.project) as state:
+        for photo in state["photos"].values():
+            if photo["label"] == old:
+                photo.update(storageFolder=store.photo_folder(photo), label=new)
+        state["labels"] = [new if name == old else name for name in state["labels"]]
+        state.setdefault("labelRenames", []).append([old, new])
+        if good:
+            state.update(normal_label=new, normal_aliases=[old])
 
 
 def found_at_a_start(place, monkeypatch, name):
@@ -85,7 +103,10 @@ def two_names(place):
     """The model learned "긁힘" as a defect. That label goes, and then the good label gets its name."""
     place.move(CRACK)
     place.api.delete(place.base + "/labels", params=dict(label=SCRATCH)).raise_for_status()
-    place.rename(OLD, SCRATCH)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        place.rename(OLD, SCRATCH)
+    assert error.value.response.json()["code"] == "label_name_used"
+    earlier_rename(place, OLD, SCRATCH, good=True)
 
 
 def defect_name_becomes_good(place, monkeypatch, record):
@@ -106,6 +127,9 @@ def defect_had_an_earlier_name(place, monkeypatch, record, *, gone):
             place.api.delete(place.base + "/labels", params=dict(label=OLD))   # a label that stood on photos only is gone already
         else:
             place.rename(OLD, "흠집")
+        # Only a project that did not yet log that act still has two candidates after the repair.
+        with store.transaction(place.project) as state:
+            state["labelRenames"] = [[OLD, GOOD]]
     place.restart()
     return GOOD, OLD
 
@@ -130,7 +154,14 @@ def test_a_model_with_two_good_classes_passes_nothing(site, monkeypatch, change,
     place = site(OLD)
     names = change(place, monkeypatch, record)
     state = place.state()
-    assert set(names) <= set(store.normal_names(state)) and state["activeModelId"] == MODEL
+    assert state["activeModelId"] == MODEL
+    if change is name_still_taken:
+        # Before the repair the reader already excludes the defect. Neither record authorizes the remaining class.
+        assert state["normal_aliases"] == [OLD] and store.normal_names(state) == [GOOD]
+        assert answers(place, monkeypatch, *names, CRACK) == {
+            GOOD: everywhere(*ASKED), OLD: everywhere("NG"), CRACK: everywhere("NG")}
+        return
+    assert set(names) <= set(store.normal_names(state))
     seen = len(place.runs)
     assert answers(place, monkeypatch, *names, CRACK) == dict.fromkeys([*names, CRACK], everywhere(*ASKED))
     assert {place.api.get(run).json()["mode"] for run in place.runs[seen:]} == {"inspection"}
@@ -157,7 +188,8 @@ def test_what_a_person_finds_on_such_a_photo_is_no_evidence_for_the_model(site, 
             sums = [field_evidence.summarize(field_evidence.assignments(db, key)) for key in keys]
         return sum(row["caught"] for row in sums), sum(row["missed"] for row in sums)
     assert found_by_a_person() == (0, 0)
-    renamed(place, OLD)   # "Fine" is a label of today: the model has one good class
+    earlier_rename(place, "흠집", OLD)   # the defect takes back the name that the model learned; an unknown one would hold it
+    assert designation.migrate(place.project)   # "Fine" is a label of today: the model has one good class
     assert store.normal_names(place.state()) == [GOOD]
     assert found_by_a_person() == (0, 1)   # the same answer of the model on such a part is a miss
 
@@ -167,11 +199,11 @@ def test_a_project_without_a_good_label_counts_its_good_classes_as_before(site, 
     place = site("good")
     place.train()
     path = Path(place.project["models_dir"]) / MODEL / "model_meta.json"
-    path.write_text(json.dumps(dict(classes=["good", "ok", CRACK])), encoding="utf-8")
+    write_model(path.parent, classes=["good", "ok", CRACK])
     with store.transaction(place.project) as state:
         for key in ("normal_label", "explicit_roles", "variant"):
             state.pop(key, None)
-    waits = dict(everywhere("REVIEW", "pass_candidate_held"), single=("OK", None))   # so before R368 too
+    waits = everywhere("REVIEW", "pass_candidate_held")   # The single photo now asks the same question.
     assert answers(place, monkeypatch, "good", "ok", CRACK) == {"good": waits, "ok": waits, CRACK: everywhere("NG")}
 
 
@@ -211,9 +243,9 @@ def test_the_other_kinds_of_classifier_give_the_same_reason(site, monkeypatch, k
         model = patch_runtime.Runtime(None, meta)
         monkeypatch.setattr(patch_runtime.Runtime, "predict", lambda self, source: dict(prediction=CRACK, confidence=.99, verdict="NG"))
     else:
-        spec = dict(method=sorted(LEARNED)[0])
+        spec = EnhancementRecipe(name="화질 개선", method="realesrnet").resolved()
         path = Path(place.project["models_dir"]) / MODEL / "model_meta.json"
-        path.write_text(json.dumps(dict(meta, enhancement=spec)), encoding="utf-8")
+        write_model(path.parent, enhancement=spec, **meta)
         with store.edit_job(place.project, MODEL) as entry:
             entry["enhancement"] = spec
         model = SimpleNamespace(metadata=meta, files=None, root=path.parent, predict=lambda image: (CRACK, .99), validation_scores=lambda: None)
@@ -362,3 +394,13 @@ def test_an_inspection_that_started_before_the_change_keeps_its_reason(site, mon
     run = f"{place.base}/inspections/{sent.raise_for_status().json()['id']}"
     assert terminal(place.api, run)["mode"] == "inspection"
     assert [(row["verdict"], row["reasonCode"]) for row in place.api.get(run + "/photos").json()["items"]] == [ASKED, ASKED]
+
+
+@pytest.mark.parametrize("confidence", [.99, 1.])
+def test_an_open_policy_cannot_override_the_wrong_recorded_class(site, monkeypatch, confidence):  # noqa: F811
+    place = site(OLD)
+    name_still_taken(place, monkeypatch, lambda label: dict(passGate=dict(cutoff=.5, normalClass=label)))
+    monkeypatch.setattr(Classifier, "predict", lambda self, image: (GOOD, confidence))
+    monkeypatch.setattr(routes, "_field_policy", lambda *_: dict(effectiveThreshold=1., reviewAllNormal=False))
+    answer = routes._predict_from(None, place.project, MODEL, place.picture(), "part.png", policy_state=place.state(), runtime=None)
+    assert (answer["verdict"], answer["reason"]) == ASKED

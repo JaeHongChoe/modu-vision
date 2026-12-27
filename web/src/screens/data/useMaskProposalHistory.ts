@@ -73,6 +73,7 @@ export function useMaskProposalHistory(
     }
   };
   return {
+    savedHere: (id: string, revision: number) => histories.current.get(id)?.revision === revision,
     before: async () => {
       if (info) pending.current = await snapshot(info);
     },

@@ -126,16 +126,24 @@ class Many:
         assert not self.passes(self.run) and not self.passes(again)
 
     def goods(self):
-        """One other person calls every photo good, looking again as often as they are told to."""
+        """One other person calls every photo good, looking again as often as they are told to. Returns the cases of which no
+        good can be stored: an undo or a disagreement whose decision is gone from the record names nothing that came before it,
+        so nobody can read it (``photo_history.action``)."""
+        refused = []
         for pid in range(1, len(self.cases) + 1):
             for _ in range(3):
-                if answer(self.o.client, self.run, "OK", pid).is_success:
+                told = answer(self.o.client, self.run, "OK", pid)
+                if told.is_success:
+                    break
+                if told.json()["code"] == "record_unmatched":
+                    refused.append(self.cases[pid - 1])
                     break
                 time.sleep(1.2)
                 assert carried.idle(30)
             else:
                 raise AssertionError(("refused three times", self.cases[pid - 1]))
         assert carried.idle(30)
+        return refused
 
 
 def no_index(many):
@@ -143,6 +151,9 @@ def no_index(many):
         for table in ("photo_decisions", "photo_disputes"):
             db.execute(f"delete from mes.{table} where run=?", (many.o.name,))
         db.execute("update mes.carry_runs set mark=null where run=?", (many.o.name,))
+
+
+NAMES_NOTHING = ("reject, back, reject", "first gone", "nothing")   # its undo is left, and what it took back is not
 
 
 def at_the_start(older, index):  # noqa: F811
@@ -158,7 +169,7 @@ def at_the_start(older, index):  # noqa: F811
     older.plant.restarted(between)
     assert carried.idle(30)
     many.held()
-    many.goods()
+    assert many.goods() == [NAMES_NOTHING]
     many.held()
 
 
@@ -177,7 +188,7 @@ def test_nor_when_the_next_person_is_the_first_to_meet_the_older_file(older, mon
         many.said()
         many.damage(1)
         many.back()
-        many.goods()
+        assert many.goods() == ([case] if case == NAMES_NOTHING else [])
         assert not many.passes(many.run) and not many.passes(many.sent(f"again{at}")), case
 
 

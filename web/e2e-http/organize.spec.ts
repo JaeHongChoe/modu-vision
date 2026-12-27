@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { api, detectionImage, seedDetection, upload } from './site-helpers';
 import { blobPhoto } from './label-photos';
 

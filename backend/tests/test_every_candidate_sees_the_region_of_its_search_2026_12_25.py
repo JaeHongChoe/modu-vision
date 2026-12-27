@@ -77,6 +77,11 @@ def searched(tmp_path, monkeypatch, task, way, *, region=True, settle=lambda pro
     app.state.device_preference = "cpu"
     for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
         monkeypatch.setenv(engine, str(stopping_engine(tmp_path)))
+    # Where a server switches the pretrained files off, the further candidates would start from nothing and are left out.
+    monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+    if task == "anomaly":
+        # create() covers project creation only. Each candidate also checks the stand-in engine at launch.
+        monkeypatch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
     monkeypatch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
     shown, score.asked = search_jobs.child_view, []
 

@@ -97,7 +97,8 @@ def seal_legacy_photo(project, photo):
 def freeze(project, state, options, *, edit_baseline=None):
     snapshot = {key: state[key] for key in ("photos", "labels", "normal_label", "normal_aliases", "explicit_roles",
                 "review_threshold", "missRateTarget", "targetReviewShare", "customSplit", "enhancementRecipe", "fieldHoldout",
-                "directionEnabled", "variant", "autoOkOverride", "passRuleRevision", "fieldFrozenAt") if key in state}
+                "directionEnabled", "variant", "autoOkOverride", "passRuleRevision", "fieldFrozenAt", "labelRenames")
+                if key in state}
     from .inspection_region import APPLIED, applied, place_photo
     if applied(state):
         snapshot[APPLIED] = applied(state)
@@ -185,7 +186,10 @@ def frozen_difference(project, photo, path, region, *, upright=False):
     from .inspection_region import geometry, masked_photo
 
     if not upright and (not region or not geometry.has_mask(region)):
-        return None if store.sha256_file(path) == photo["sha256"] else "photo"
+        try:
+            return None if store.sha256_file(path) == photo["sha256"] else "photo"
+        except OSError:
+            return "photo"
     # Painting again takes tens of milliseconds a photo: the answer is kept while this server runs, until the manifest
     # names another photo or region, the folder is another one, or one of the two files is not the same file any more.
     source = object_path(project, photo["sha256"])
@@ -415,18 +419,46 @@ def referenced(state):
             continue
         if not job.get("deletedAt") and job.get("manifestDigest"):
             yield job["manifestDigest"]
-            yield from (e["manifestDigest"] for e in job.get("evaluations", []))
+            # A later evaluation that cannot be read names no input. ``collect`` keeps every input of such a model.
+            yield from (digest for digest in _evaluation_inputs(job) if digest)
+
+
+def _evaluation_inputs(job):
+    """The input of each later evaluation of a model, None for one that cannot be read."""
+    evaluations = job.get("evaluations") or []
+    for item in evaluations if isinstance(evaluations, list) else [None]:
+        digest = item.get("manifestDigest") if isinstance(item, dict) else None
+        yield digest if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) else None
+
+
+def _inputs_of_unread(project, state):
+    """Every input that a model was evaluated on later, if one of these evaluations does not say which one it used."""
+    root = store.v2_dir(project) / "manifests"
+    unread = {job["manifestDigest"] for job in state["jobs"].values() if job.get("manifestDigest") and not job.get("deletedAt")
+              and any(not digest or not (root / digest).is_dir() for digest in _evaluation_inputs(job))}
+    if not unread:
+        return
+    for folder in root.glob("*"):
+        try:
+            source = read(project, folder.name)["options"].get("evaluationOf")
+        except (ApiV2Error, OSError, AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if source in unread:
+            yield folder.name
 
 
 def collect(project, state, protected_source=None):
     """Only called under the project lock, after deletion has committed."""
     if pinned(project) or any(j.get("preparing") and j.get("last_state") in ("queued","running","stopping") for j in state["jobs"].values()):
         return  # Snapshot and its objects are pinned until preparation settles.
-    keep = set(referenced(state))
+    later = {digest for job in state["jobs"].values() for digest in _evaluation_inputs(job)}
+    keep = {*referenced(state), *_inputs_of_unread(project, state)}
     from .missed_evidence import hashes
     recorded = hashes(project)
     live = {p["sha256"] for p in state["photos"].values()} | (recorded or set())
     for digest in keep:
+        if digest in later and not directory(project, digest).is_dir():
+            continue  # A damaged evaluation. Its photos are those of the training, which is kept.
         live.update(p["sha256"] for p in read(project, digest)["state"]["photos"].values())
     root = store.v2_dir(project)
     sources = {job.get("frozenSource") for job in state["jobs"].values() if not job.get("deletedAt")}

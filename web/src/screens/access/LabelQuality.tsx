@@ -15,6 +15,7 @@ import { formatDateTime } from '../../domain/format';
 import { scoreText, wholeImageLabel } from '../../domain/labelAgreement';
 import { page as M, reasons as REASONS, stats as S } from '../../messages.labelQuality';
 import { list as LR } from '../../messages.labelRequests';
+import { extra as X, imported as IM } from '../../messages.secondlabel';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
 import { className, DefectBook } from './DefectBook';
@@ -259,9 +260,21 @@ function Agreement({ projectId, data }: { projectId: string; data: LabelQualityV
                 {data.recent.map((r) => (
                   <tr key={r.item}>
                     <th scope="row" className="lq-file">
-                      {r.photoName ?? r.photoId}
+                      {r.photoAvailable === false ? (
+                        (r.photoName ?? r.photoId)
+                      ) : (
+                        <Link
+                          to={`/p/${encodeURIComponent(projectId)}/data?photo=${encodeURIComponent(r.photoId)}`}
+                        >
+                          {r.photoName ?? r.photoId}
+                        </Link>
+                      )}
                     </th>
-                    <td>{person(r.firstReviewer) || S.none}</td>
+                    <td>
+                      {r.imported
+                        ? IM.by(person(r.firstReviewer))
+                        : person(r.firstReviewer) || S.none}
+                    </td>
                     <td>{person(r.secondReviewer)}</td>
                     <td className="num">
                       <Pill tone={r.below ? 'bad' : 'ok'}>{scoreText(r.overall, r.threshold)}</Pill>
@@ -277,6 +290,11 @@ function Agreement({ projectId, data }: { projectId: string; data: LabelQualityV
                         <span className="small muted">
                           {' '}
                           · {r.reasons.map((c) => REASONS[c].name).join(', ')}
+                        </span>
+                      ) : null}
+                      {r.extraMarks && r.secondOnly ? (
+                        <span className="lq-note small">
+                          {X.recorded[r.extraMarks](r.secondOnly)}
                         </span>
                       ) : null}
                       {r.note ? <span className="lq-note small">{r.note}</span> : null}
@@ -449,7 +467,12 @@ function People({
                 {data.people.map((p) => (
                   <tr key={p.person}>
                     <th scope="row">{person(p.person)}</th>
-                    <td className="num">{num(p.confirmed)}</td>
+                    <td className="num">
+                      {num(p.confirmed)}
+                      {(p.imported ?? 0) > 0 && (
+                        <div className="small muted">{IM.count(p.imported ?? 0)}</div>
+                      )}
+                    </td>
                     <td className="num">{num(p.confirmedRecent)}</td>
                     <td className="num">{num(p.labels)}</td>
                     <td className="num">{num(p.secondChecks)}</td>

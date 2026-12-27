@@ -23,15 +23,17 @@ type Displaced = Omit<
  */
 export function WaitingNotice({
   waits,
+  hideTitle = false,
   inspections = [],
 }: {
+  hideTitle?: boolean;
   waits: Waits;
   inspections?: readonly string[];
 }) {
   return (
     <WarningBox
       tone="warn"
-      title={W.title[waits.reason]}
+      title={hideTitle ? '' : W.title[waits.reason]}
       body={overview.stopped.body(waits.message, formatDateTime(waits.since) || null)}
     >
       {inspections.length > 0 && (
@@ -44,10 +46,12 @@ export function WaitingNotice({
 /** 사람이 불합격으로 판정한 사진의 번호에 이제 다른 사진이 있다. 불합격은 유지되며, 어느 검사의 어느 사진인지 적는다. */
 export function DisplacedRejectNotice({
   projectId,
+  hideTitle = false,
   count,
   items,
   closedAccount = false,
 }: {
+  hideTitle?: boolean;
   projectId: string;
   count: number;
   items: readonly Displaced[];
@@ -56,7 +60,7 @@ export function DisplacedRejectNotice({
 }) {
   return (
     <div className="warn" role="group" aria-label={D.title}>
-      <b>{D.title}</b>
+      {!hideTitle && <b>{D.title}</b>}
       <p>{closedAccount ? `${D.body(count)} ${D.closedAccount}` : D.body(count)}</p>
       <ul aria-label={D.listLabel}>
         {items.map((item) => (

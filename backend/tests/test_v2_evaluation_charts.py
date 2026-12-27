@@ -10,8 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import routes, store, verdict
+from backend.tests.stored_answers import classified, lost_box
 from backend.tests.test_api_v2 import create, no_server_paths, server  # noqa: F401
 
 MODEL = "job_charts_fixture"
@@ -24,10 +26,10 @@ def seeded(server, monkeypatch):
     app, api = server
     original = routes._model
 
-    def lookup(request, project, model_id, *, kind=None):
+    def lookup(request, project, model_id, *, kind=None, require_files=True):
         if model_id == MODEL:
             return routes.require_model_kind(project, model_id, kind=kind)
-        return original(request, project, model_id, kind=kind)
+        return original(request, project, model_id, kind=kind, require_files=require_files)
 
     monkeypatch.setattr(routes, "_model", lookup)
 
@@ -46,9 +48,7 @@ CLASSIFICATION_ROWS = [  # truth, prediction, confidence
 
 def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
     root = Path(project["models_dir"]) / MODEL
-    root.mkdir(parents=True)
-    (root / "classifier.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps(meta))
+    write_model(root, **meta)
     (root / "validation_scores.json").write_text(json.dumps([list(r) for r in scores]))
     source = store.photos_dir(project)
     files = [str(source / f"{truth}/photo-{i}.png") for i, (truth, _, _) in enumerate(scores)]
@@ -61,6 +61,7 @@ def seed_classifier(project, meta, scores=CLASSIFICATION_ROWS):
         store.add_job(state, MODEL, "training", last_state="done", frozenSource=str(source),
                       photos={f"{truth}/photo-{i}.png": PIDS[i] for i, (truth, _, _) in enumerate(scores)},
                       evaluation=dict(split="test", predictionRows=prediction_rows,
+                                      mistakes=[row for row in prediction_rows if row["truth"] != row["prediction"]],
                                       confusion=dict(labels=["NG", "OK"], cells=[[2, 1], [1, 3]])))
 
 
@@ -94,12 +95,11 @@ def test_classification_pre_hold_counts_are_shared_across_surfaces(seeded):
     with store.transaction(project) as state:
         entry = state["jobs"][MODEL]
         entry["splitCounts"] = dict(train=12, val=4, test=4)
-        entry["evaluation"] = dict(split="test", total=4, correct=2, usedForSelection=False,
-                                    confusion=dict(labels=["NG", "OK"], cells=[[1, 2], [0, 1]]),
+        entry["evaluation"] = dict(classified(["NG", "OK"], [[1, 2], [0, 1]]), usedForSelection=False,
                                     predictionRows=[dict(photoId=PIDS[10+i], name=f"test-{i}.png", truth=t,
                                                          prediction=p, confidence=c) for i, (t, p, c) in enumerate(test)])
         entry["frozenResults"] = dict(modelId=MODEL, split="test", total=4, correct=2,
-                                      confusion=entry["evaluation"]["confusion"], mistakes=[],
+                                      confusion=entry["evaluation"]["confusion"], mistakes=entry["evaluation"]["mistakes"],
                                       validationPolicy=dict(counts=dict(missed=0)))
         store.add_job(state, "search", "search", last_state="done",
                       candidates=[dict(jobId=MODEL, validation=dict(total=4, wrong=2, missed=2))])
@@ -389,13 +389,13 @@ def test_missing_normal_label_and_scores_are_named(seeded):
     seed_classifier(project, {"classes": ["NG", "OK"]})
     meta = Path(project["models_dir"]) / MODEL / "model_meta.json"
     # Sorting by kind: no class is normal by name and the project names none.
-    meta.write_text(json.dumps({"classes": ["볼트", "너트"]}))
+    write_model(meta.parent, classes=["볼트", "너트"])
     with store.transaction(project) as state:
         state["normal_label"] = None
     body = charts(api, project_id)
     assert body["preview"] is None and body["previewUnavailable"] == "no_normal_label"
     assert body["confusion"] is not None
-    meta.write_text(json.dumps({"classes": ["NG", "OK"]}))
+    write_model(meta.parent)
     with store.transaction(project) as state:
         state["normal_label"] = "OK"
     (Path(project["models_dir"]) / MODEL / "validation_scores.json").unlink()
@@ -420,18 +420,20 @@ DETECTION_SCORES = [[True, .80, None], [True, .37, None], [False, .45, None], [F
 
 
 def seed_detector(project, scores=DETECTION_SCORES):
+    """A detector whose stored evaluation tells the same in its scores, its counts and its rows. One defect was not found."""
+    defects = sum(defective for defective, _, _ in scores)
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
-    (root / "detector.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps({"classes": ["scratch"], "confidence": .5}))
+    write_model(root, "detection")
     box = [1, 1, 5, 5, 0]
     rows = [[f"/x/{i}.png", [box] if defective else [], "val", PIDS[i], f"plate-{i}.png"]
             for i, (defective, _, _) in enumerate(scores)]
     (root / "getitune-input.json").write_text(json.dumps({"rows": [["/x/t.png", [box], "train", PIDS[7], "t.png"], *rows]}))
     (root / "detection_evaluation.json").write_text(json.dumps(dict(
-        split="val", usedForSelection=True, perClass={"scratch": dict(found=1, missed=1, false=0)}, mistakes=[],
-        boxLimit=100, truncatedPhotos=0, countsComplete=True, defectivePhotos=2, validationScores=scores,
-        photosWithMatchedDefect=1, totalPhotos=4, inclusiveCutoff=True, confidenceThreshold=.5, defaultThreshold=.5,
+        split="val", usedForSelection=True, perClass={"scratch": dict(found=defects - 1, missed=1, false=0)},
+        mistakes=[lost_box(next(row[3] for row in rows if row[1]))],
+        boxLimit=100, truncatedPhotos=0, countsComplete=True, defectivePhotos=defects, validationScores=scores,
+        photosWithMatchedDefect=defects - 1, totalPhotos=len(scores), inclusiveCutoff=True, confidenceThreshold=.5, defaultThreshold=.5,
         iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00")))
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
@@ -547,3 +549,44 @@ def test_web_fixture_is_the_servers_answer(seeded):
     if os.environ.get("MV_WRITE_PREVIEW_FIXTURE") == "1":
         FIXTURE.write_text(text, encoding="utf-8")
     assert json.loads(FIXTURE.read_text(encoding="utf-8")) == json.loads(text)
+
+
+def test_search_does_not_keep_a_zero_from_an_unreadable_detector(seeded):
+    from backend.api.v2 import search_jobs
+
+    _, api, project_of = seeded
+    project = project_of(create(api, "검출 후보", "detection"))
+    seed_detector(project)
+    row = dict(jobId=MODEL, validation=dict(total=len(DETECTION_SCORES), falseRejects=0, missed=1))
+    assert search_jobs._candidate_view(row, project)["validation"] == row["validation"]
+    (Path(project["models_dir"]) / MODEL / "detection_evaluation.json").write_text("{")
+    assert search_jobs._candidate_view(row, project)["validation"] is None
+    assert row["validation"]["falseRejects"] == 0
+
+
+def test_preview_names_the_model_when_the_project_has_a_good_label(seeded):
+    _, api, project_of = seeded
+    pid = create(api, "새 양품", "classification")
+    project = project_of(pid)
+    seed_classifier(project, {"classes": ["NG", "OK"]})
+    with store.transaction(project) as state:
+        state.update(labels=["NG", "OK", "새 양품"], normal_label="새 양품")
+    assert charts(api, pid)["previewUnavailable"] == "normal_label_changed"
+
+
+@pytest.mark.parametrize("gate", [None, {"normalClass": "NG", "cutoff": .95}])
+def test_preview_fixed_for_a_foreign_good_label(seeded, gate):
+    _, api, project_of = seeded
+    pid = create(api, "학습 기록", "classification")
+    seed_classifier(project_of(pid), {"classes": ["NG", "OK"], **({"passGate": gate} if gate else {})})
+    preview = charts(api, pid)["preview"]
+    assert not preview["adjustable"] and preview["fixedReason"] == "normal_label_changed"
+
+
+def test_preview_review_share_is_still_named(seeded):
+    _, api, project_of = seeded
+    pid = create(api, "모두 재검", "classification")
+    project = project_of(pid)
+    seed_classifier(project, {"classes": ["NG", "OK"], "targetReviewShare": 1})
+    without_a_good_label(project)
+    assert charts(api, pid)["preview"]["fixedReason"] == "review_all_normal"

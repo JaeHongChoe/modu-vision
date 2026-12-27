@@ -35,7 +35,7 @@ import {
   type MappingRow,
   type MappingRows,
 } from '../../domain/exchange';
-import { server, upload } from '../../messages';
+import { board, server, upload } from '../../messages';
 import { selectedFolder } from '../../domain/uploadPlan';
 import { formatBytes } from '../../domain/format';
 import { exchange as M } from '../../messages.site';
@@ -69,6 +69,7 @@ type ExchangeProps = {
   task: TaskKind;
   mode: ExchangeMode;
   initial: LabelFolder | null;
+  onNext: (train: boolean) => void;
   onPhotosOnly: (files: File[]) => void;
   /** 가져오기를 마쳤다. 사진 가장자리에서 자른 도형 수를 이름표 보드 첫 줄에 다시 보이게 넘긴다 */
   onApplied?: (clipped: number) => void;
@@ -80,7 +81,15 @@ export function LabelExchange(props: ExchangeProps) {
   return <Exchange {...props} />;
 }
 
-function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: ExchangeProps) {
+function Exchange({
+  projectId,
+  task,
+  mode,
+  initial,
+  onPhotosOnly,
+  onApplied,
+  onNext,
+}: ExchangeProps) {
   const formats = formatsFor(task);
   const folders = useInspectionFolders(projectId);
   const preview = usePreviewLabels(projectId);
@@ -101,7 +110,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   const project = useProject(projectId).data;
   const uploads = useAllowances().data?.uploads;
   const directionEnabled = Boolean(project?.directionEnabled);
-  const canCancel = project?.access?.actions.includes('operate') ?? true;
+  const canOperate = project?.access?.actions.includes('operate') ?? true;
   const [files, setFiles] = useState<File[]>(initial?.files ?? []);
   const fromPhotoPicker = initial !== null && files.length > 0;
   const [emptyFolder, setEmptyFolder] = useState(false);
@@ -266,7 +275,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   };
 
   const requestCancel = () => {
-    if (!canCancel || cancelRef.current) return;
+    if (!canOperate || cancelRef.current) return;
     cancelRef.current = true;
     setCancelRequested(true);
     // 작업 번호를 받기 전에는 여기서 멈춘다. 그 뒤에는 서버가 취소나 등록 완료를 확인할 때까지 기다린다.
@@ -319,6 +328,10 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
   const appliedReviewed = report?.preview.reviewedPhotos;
   const skippedDuplicates =
     report?.options.duplicatePolicy === 'skip' ? report.preview.duplicatePhotos.length : 0;
+  const appliedLabels = appliedMatched ?? Object.keys(report?.preview.labelsPerClass ?? {}).length;
+  // 학습에는 확인한 이름표만 쓰인다. 확인 전인 이름표만 들어왔으면 다음 할 일은 확인이다.
+  const toTraining =
+    canOperate && (appliedReviewed ?? (report?.options.reviewed ? appliedLabels : 0)) > 0;
   const startOver = () => chooseSource([]);
 
   return (
@@ -489,7 +502,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                 </label>
               </fieldset>
 
-              {!report && !canCancel && <p className="small muted">{M.cannotCancel}</p>}
+              {!report && !canOperate && <p className="small muted">{M.cannotCancel}</p>}
               {!report && (
                 <div className="row">
                   <Button
@@ -768,7 +781,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
                   {(p.authorsKept ?? 0) > 0 && ` ${O.authorsKept(p.authorsKept ?? 0)}`}
                 </p>
               )}
-              {!canCancel && eligible > 0 && <p className="small muted">{M.cannotCancel}</p>}
+              {!canOperate && eligible > 0 && <p className="small muted">{M.cannotCancel}</p>}
               <div className="row">
                 <Button
                   variant={changed ? 'primary' : 'default'}
@@ -808,7 +821,7 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
           {importer.isPending && (
             <div role="status" className="exchange-progress">
               <p>{cancelRequested ? M.cancelling : M.importing}</p>
-              {canCancel && (
+              {canOperate && (
                 <div className="row">
                   <Button size="sm" disabled={cancelRequested} onClick={requestCancel}>
                     {M.cancel}
@@ -855,7 +868,11 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               {!!applied.value.recordedDefects && (
                 <p>{recordedMiss.imported(applied.value.recordedDefects)}</p>
               )}
-              <p className="small">{M.appliedWhere(applyTask(task))}</p>
+              <p className="small">
+                {appliedMatched === 0 && !attached
+                  ? M.photosOnlySaved
+                  : M.appliedWhere(applyTask(task))}
+              </p>
               {report && Object.keys(report.preview.labelsPerClass).length > 0 && (
                 <div>
                   <span className="flabel">{M.appliedLabels}</span>
@@ -895,6 +912,9 @@ function Exchange({ projectId, task, mode, initial, onPhotosOnly, onApplied }: E
               )}
               <p className="small muted">{O.appliedAgain}</p>
               <div className="row">
+                <Button variant="primary" onClick={() => onNext(toTraining)}>
+                  {toTraining ? board.next : appliedLabels > 0 ? M.toConfirm : M.toLabels}
+                </Button>
                 <Button onClick={startOver}>{M.another}</Button>
               </div>
             </section>

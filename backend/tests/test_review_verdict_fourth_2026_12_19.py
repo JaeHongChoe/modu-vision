@@ -84,9 +84,14 @@ def test_rv4_1_an_inspection_the_start_check_cannot_read_keeps_its_rejects_in_fo
     restart(project, version=carried.VERSION - 1)
     with closing(sqlite3.connect(inspection.home(project) / run_id(first) / "run.sqlite", timeout=1)) as other:
         other.execute("begin exclusive")
-        carried.ensure(project)
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            carried.ensure(project)
+        assert not carried.ready(project)
+        assert index_rows(project, "photo_decisions", f"run='{run_id(first)}'") == rejects
         other.rollback()
-    # The file is readable again. The same picture is inspected again in the same service run.
+    # The next comparison succeeds in the same service run. The earlier reject still stands.
+    carried.ensure(project)
+    assert carried.ready(project)
     later = upload(api, base, ["part.png"])
     terminal(api, later)
     assert passed(api, later) == 0, photo(api, later)

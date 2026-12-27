@@ -119,7 +119,7 @@ class Assessment:
 def read(project, state, model_id, entry, *, recorded_roles=None):
     """A shared read model for results, the model list, designation and reports."""
     from backend.engine.getitune_runtime import classifier
-    from . import routes
+    from . import routes, stored_results
 
     if project["task"] != "classification" or entry.get("inputFormatBlocked") or entry.get("deletedAt"):
         return None
@@ -128,12 +128,19 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
         return None
     if recorded_roles is not None:
         from . import store
+        # The recorded role belongs to the labels and history from the same snapshot.
         state = dict(state, normal_label=recorded_roles.get("normal_label"),
                      explicit_roles=store.explicit_roles(recorded_roles),
-                     normal_aliases=recorded_roles.get("normal_aliases", []))
+                     normalLabelRequired=bool(recorded_roles.get("normalLabelRequired")),
+                     normal_aliases=recorded_roles.get("normal_aliases", []),
+                     labelRenames=recorded_roles.get("labelRenames", []),
+                     namesOfOthers=recorded_roles.get("namesOfOthers", []),
+                     labels=store.all_labels(recorded_roles), photos={})
     normal = verdict.project_normal_classes(model.metadata["classes"], state)
     if not normal:
         return None
+    stored_results.require(project, model_id, "validation_scores.json")
+    entry = stored_results.row(project, model_id, entry)
     rows = model.validation_scores()
     if rows is None:
         return None

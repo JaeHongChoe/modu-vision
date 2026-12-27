@@ -29,8 +29,21 @@ const project = {
 } as unknown as Project;
 
 /** 서버에서 읽은 값을 미리 넣고 한 번 그린다. 정적 렌더링은 요청을 보내지 않는다. */
-function render({ active = null as string | null, trial = 0, inspected = 0 } = {}) {
+function render({
+  active = null as string | null,
+  limit = '',
+  trial = 0,
+  inspected = 0,
+  alert = false,
+  unreadable = [] as string[],
+} = {}) {
   const cache = new QueryClient();
+  if (limit)
+    cache.setQueryData(['results', 'p1', 'routing-forecast', 'm1'], {
+      modelId: 'm1',
+      held: true,
+      progress: { conditions: [{ key: 'training_basis', state: 'blocked', reason: limit }] },
+    });
   cache.setQueryData(['operation-day', 'p1'], DAY);
   cache.setQueryData(keys.models('p1'), {
     items: [{ id: 'm1', projectId: 'p1', createdAt: DAY.now }],
@@ -38,7 +51,9 @@ function render({ active = null as string | null, trial = 0, inspected = 0 } = {
   });
   cache.setQueryData(['operations-status', 'p1'], {
     activeModelId: active,
+    ...(limit ? { passCriterion: { minimumDefects: 30, rule: 'held' } } : {}),
     failedAlerts: [],
+    storageIssues: alert ? ['backup_failed'] : [],
     lineKeys: [],
     watches: [],
     lineCommissioning: { keyName: null, expiresAt: 1_798_000_000 },
@@ -54,6 +69,7 @@ function render({ active = null as string | null, trial = 0, inspected = 0 } = {
       trial,
       lineLast: null,
       lastByRun: new Map(),
+      unreadable,
     },
     day: DAY.day,
     timeZone: DAY.timeZone,
@@ -67,7 +83,7 @@ function render({ active = null as string | null, trial = 0, inspected = 0 } = {
     <ApiProvider api={api}>
       <QueryClientProvider client={cache}>
         <StaticRouter location="/p/p1/operate">
-          <OperationOverview project={{ ...project, activeModelId: active }} />
+          <OperationOverview project={{ ...project, task: 'goodbad', activeModelId: active }} />
         </StaticRouter>
       </QueryClientProvider>
     </ApiProvider>,
@@ -75,6 +91,30 @@ function render({ active = null as string | null, trial = 0, inspected = 0 } = {
 }
 
 describe('운영 현황', () => {
+  it.each([
+    ['no_field_gate', '다시 학습하십시오'],
+    ['more_than_two_labels', '이 버전에서는 합격 후보를 모두 사람이 확인합니다'],
+  ])('현황과 자동 합격 기준에서 현장 확인으로 풀리지 않는 사유를 알린다 (%s)', (limit, note) => {
+    const html = render({ active: 'm1', limit });
+    expect(html.split(note)).toHaveLength(3);
+  });
+
+  it('오늘 읽지 못한 판정은 짧은 검사 번호와 사진 번호를 보이고 전체 번호로 연결합니다', () => {
+    const run = 'abcdef0123456789abcdef0123456789';
+    const html = render({ active: 'm1', inspected: 2, unreadable: [`${run}-7`, `${run}-12`] });
+    for (const photo of [7, 12]) {
+      expect(html).toContain(`<span title="${run}-${photo}">abcdef-${photo}</span>`);
+    }
+    expect(html).toContain(`href="/p/p1/operate/inspect/${run}"`);
+  });
+
+  it('알림으로 상태가 보일 때 운영 모델을 지정하지 않았음을 표시합니다', () => {
+    const html = render({ alert: true });
+    expect(html).toContain(M.alerts.storage.backup_failed);
+    expect(html).toContain(`<dt>${M.state.model}</dt><dd><b>지정하지 않음</b>`);
+    expect(html).toContain(M.noOperating.title);
+  });
+
   it('운영 모델이 없다는 안내가 다른 운영 알림보다 먼저 나옵니다', () => {
     const html = render();
     const missing = html.indexOf(M.noOperating.title);

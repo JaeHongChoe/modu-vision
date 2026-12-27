@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { api, upload } from './site-helpers';

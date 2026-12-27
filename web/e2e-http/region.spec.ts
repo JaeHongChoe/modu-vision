@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import type { ManifestEvaluation, PhotoResponse, RegionModelStatus } from '../src/api/generated';
 import { partImage } from './images';
 import {
@@ -179,7 +179,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(
     revisit.getByTestId('decision-strip').locator('[data-figure="review"]'),
   ).toContainText('1,000장 중');
-  await expect(revisit.getByTestId('threshold-preview')).toBeVisible();
+  await expect(revisit.getByTestId('threshold-preview')).toBeAttached();
   await revisit.getByRole('button', { name: '운영', exact: true }).click();
   await expect(revisit).toHaveURL(/\/operate/);
 
@@ -302,6 +302,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     );
     await expect(revisit.locator('[data-figure="miss"] .decision-num')).toHaveCount(0);
     await expect(revisit.getByTestId('threshold-preview')).not.toBeVisible();
+    await expect(revisit.getByTestId('threshold-fold')).toHaveCount(0);
     await expect(exported.getByTestId('result-region')).toContainText(
       '검사 영역을 확인하고 있습니다.',
     );

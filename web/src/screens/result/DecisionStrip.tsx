@@ -7,6 +7,7 @@ import { percentText } from '../../domain/passEvidence';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { EvaluationMisses } from '../../components/EvaluationMisses';
 import { Button } from '../../components/Button';
+import { neverOpens } from '../../domain/nextStep';
 import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
 import { missCounts as C } from '../../messages';
 import { classReview } from '../../messages.routing';
@@ -17,6 +18,9 @@ import { operatePath } from '../operation/paths';
 import { operation } from '../../messages.operation';
 import { ReviewFigure } from './RoutingForecast';
 import { result2 as M } from '../../messages.result2';
+
+import { routingHold } from '../../messages.evidence';
+import { labelChanged, labelRequired } from '../../messages.evalcharts';
 
 const D = M.decision;
 
@@ -44,6 +48,7 @@ export interface MissedFigure {
 export function DecisionStrip({
   project,
   verdict,
+  holdReason,
   missed,
   errorsLink,
   reviewFallback,
@@ -54,6 +59,8 @@ export function DecisionStrip({
 }: {
   project: Project;
   verdict: DecisionVerdict;
+  /** 화면이 이미 아는 보류의 까닭. 예상량이 아직 오지 않았거나 받지 못해도 다른 까닭을 말하지 않는다 */
+  holdReason?: string | null;
   missed: MissedFigure | null;
   errorsLink?: string;
   /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델: 이유를 불량을 찾는 비율이 아니라 그 사실로 말한다 */
@@ -81,6 +88,15 @@ export function DecisionStrip({
   const modelId = project.activeModelId ?? project.latestModelId ?? null;
   const query = useRoutingForecast(project.id, modelId);
   const forecast = query.isError ? null : query.data;
+  const reason = forecast ? forecast.holdReason : holdReason;
+  const labelNotice =
+    project.normalLabelRequired || reason === 'normal_label_required'
+      ? labelRequired
+      : reason === 'normal_label_changed'
+        ? labelChanged
+        : reason === 'label_added_after_training'
+          ? routingHold(reason)
+          : null;
   const checking = query.isFetching || query.isError;
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
@@ -163,7 +179,11 @@ export function DecisionStrip({
                           ? D.verdictWhyNoDefects
                           : hasErrors && verdict === 'ready'
                             ? classReview.reviewed
-                            : D.verdictWhy[verdict]}
+                            : verdict === 'held' && labelNotice
+                              ? labelNotice
+                              : verdict === 'held' && neverOpens(reason)
+                                ? D.verdictWhyNeverOpens
+                                : D.verdictWhy[verdict]}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">

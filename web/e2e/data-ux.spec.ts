@@ -12,6 +12,25 @@ async function sample(page: Page) {
 
 const selbar = (page: Page) => page.getByRole('region', { name: '선택한 사진' });
 
+test('이동 뒤 다음 쪽으로 밀린 선택 사진을 다시 보이고 이어서 옮긴다', async ({ page }) => {
+  await page.goto('/?fake=fast&record=move-page');
+  await page.getByRole('button', { name: '샘플로 시작' }).click();
+  const good = page.locator('#bin-L1 button.thumb');
+  const bad = page.locator('#bin-L2 button.thumb');
+  await expect(good).toHaveCount(60);
+  const id = await good.last().getAttribute('data-photo');
+  await good.last().click();
+  await bad.first().click();
+  await selbar(page).getByRole('button', { name: '→ 양품' }).click();
+  const chosen = page.locator(`[data-photo="${id}"]`);
+  await expect(chosen).toHaveAttribute('aria-pressed', 'true');
+  await expect(good).toHaveCount(61);
+  await expect(selbar(page)).toContainText('1장 선택');
+  await selbar(page).getByRole('button', { name: '→ 불량' }).click();
+  await expect(page.locator(`#bin-L2 [data-photo="${id}"]`)).toBeVisible();
+  await expect(selbar(page)).toHaveCount(0);
+});
+
 test('Shift로 범위를 고르고, 칸 전체를 고르고 풀 수 있다', async ({ page }) => {
   await sample(page);
   const good = page.locator('[id^="bin-"]', { has: page.locator('.tag', { hasText: /^양품$/ }) });
@@ -128,4 +147,16 @@ test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 이름
   await expect(dups).toBeVisible();
   await expect(dups.getByRole('listitem')).toHaveCount(2);
   await expect(dups.getByRole('listitem').first()).toContainText('양품');
+});
+
+test('양품 이름표는 화면에 보인 이름표의 번호와 함께 저장한다', async ({ page }) => {
+  // 가짜 어댑터도 실제 서버처럼 번호가 없거나 달라진 저장을 거절한다. 번호를 빠뜨리면 첫 저장부터 실패한다.
+  await sample(page);
+  const normal = page.getByLabel('양품 이름표', { exact: true });
+  await expect(normal).toHaveValue('양품');
+  for (const label of ['', '불량', '양품']) {
+    await normal.selectOption(label);
+    await expect(normal).toHaveValue(label);
+    await expect(normal).toBeEnabled();
+  }
 });

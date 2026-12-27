@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .response_models import LabelMeDocument, MaskChanged, json_response
 
 from backend.assistant.catalogue import policy
-from . import mask_strokes, store
+from . import mask_strokes, missed_evidence, store, stored_results
 from .errors import ApiV2Error, not_available, not_found
 
 router = APIRouter()
@@ -200,6 +200,8 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             _refuse_while_busy(request, project, "마스크를 수정", photo_edit=True)
             from .access import check_photo_claim
             check_photo_claim(request, state, photo_id)
+            from .label_requests import identity, refuse_open
+            refuse_open(state, [photo_id], identity(request))
             photo = _photo(project, state, photo_id)
             if photo["revision"] != body.revision:
                 raise ApiV2Error(409, "revision_conflict", "최신 마스크를 다시 여십시오.")
@@ -392,6 +394,8 @@ def model_root(project, model_id):
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
     from .model_manifests import refusing
+    from . import model_description
+    model_description.require(project, model_id)
     from .training_options import finish_evidence
     with refusing():
         finish_evidence(project, root, "segmentation")
@@ -402,14 +406,17 @@ def model_root(project, model_id):
 
 def results(project, model_id, policy_state=None, held=None):
     """``held`` (``model_files.ModelFiles``): take the evaluation and the recipe from the files that judge the photo."""
+    from backend.engine import model_files
+    with model_files.using(held):
+        return _results(project, model_id, policy_state)
+
+
+def _results(project, model_id, policy_state):
     from backend.engine.segmentation_runtime import assessment
     from .detection import signature
 
     root = model_root(project, model_id)
-    def read(name):
-        return held.json(name) if held is not None else json.loads((root / name).read_text(encoding="utf-8"))
-
-    rows = read("segmentation-results.json")
+    rows = stored_results.file(project, model_id, "segmentation-results.json")
     from .image_cache import mask_path
 
     state = store.read_state(project) if policy_state is None else policy_state
@@ -421,7 +428,7 @@ def results(project, model_id, policy_state=None, held=None):
         )
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
-    meta = read("model_meta.json")
+    meta = stored_results.described(project, model_id, "model_meta.json")
     from .localization_gate import policy, segmentation_counts
     gate = policy(project, model_id, state, segmentation_counts(rows))
     return dict(
@@ -442,7 +449,9 @@ def predict(project, model_id, rgb, name, policy_state=None, runtime=None):
     mask, confidence = runtime.run(Image.fromarray(rgb))
     _, regions = components(mask, runtime.meta["classes"], confidence, fingerprint=True)
     files = getattr(runtime, "files", None)
-    facts = results(project, model_id, policy_state, *([files] if files is not None else []))
+    facts = missed_evidence.or_unknown(project, model_id, lambda: results(project, model_id, policy_state, *([files] if files is not None else []))) or dict(
+        threshold=store.review_threshold(store.read_state(project) if policy_state is None else policy_state),
+        passEvidence=dict(allowAutomaticPass=False))
     raw, verdict = decision(
         max((r["confidence"] for r in regions), default=0.0),
         facts["threshold"],

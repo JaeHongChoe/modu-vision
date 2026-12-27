@@ -41,10 +41,11 @@ from backend.api.v2 import segmentation, store, training_options, search_jobs
 from backend.api.v2.errors import ApiV2Error, NotKnownYet, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
-from . import duplicate_labels, field_settings
+from . import duplicate_labels, field_settings, label_names, missed_evidence, stored_results
 from . import training_history, training_curves, model_timing
-from . import inspection_region
+from . import inspection_region, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
+from . import model_description
 from . import approval_revision
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs, model_binding
@@ -93,6 +94,12 @@ class ProjectPatchBody(BaseModel):
     targetReviewShare: Optional[float] = Field(default=None, ge=0., le=1.)
     reviewThreshold: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     fieldSettings: Optional[field_settings.FieldSettingsChange] = None
+
+
+class ConfirmedProjectPatch(ProjectPatchBody):
+    """What a person can add and the assistant cannot: how many photos with a missed defect that is not settled have
+    the label that becomes the good one (``label_requests.refuse_good_class``)."""
+    unsettledMisses: Optional[int] = Field(default=None, ge=0)
 
 
 class LabelBody(BaseModel):
@@ -271,6 +278,14 @@ def _latest_model(state, *, kind="inspection"):
     return max(eligible, default=(None, None))[1]
 
 
+def _unread_policy(state):
+    """The permission by an evaluation that cannot be read: automatic pass stays held, and no number is given."""
+    threshold = store.review_threshold(state)
+    return dict(threshold=threshold, effectiveThreshold=threshold, effectiveDefectThreshold=threshold,
+                reason="model_evidence_unavailable", reviewAllNormal=True,
+                missRateUpper95=None, missRateTarget=store.miss_rate_target(state), autoOkOverride=None)
+
+
 def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
     """Project-level controls describe the operating model or, before designation, the latest selected model.
 
@@ -283,6 +298,8 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         roles["targetReviewShare"] = state.get("targetReviewShare", .10)
     active = active_model(project, state)
     model_id = active or _latest_model(state)
+    if model_id and model_description.unreadable(project, model_id):
+        return dict(roles, automaticPassState="held", validationPolicy=_unread_policy(state))
     if model_id and state["jobs"][model_id].get("inputFormatBlocked"):
         model_id = None
     if project["task"] == "anomaly":
@@ -290,7 +307,8 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         if model_id:
             try:
                 with evaluation_jobs.only_looking():
-                    facts = _anomaly_data(project,model_id)[2]
+                    facts = missed_evidence.or_unknown(project, model_id, lambda: _anomaly_data(project,model_id)[2])
+                    facts = facts or _unread_policy(state)
                 roles.update(reviewThreshold=facts["threshold"],validationPolicy=facts)
             except NotKnownYet as pending:
                 roles["automaticPassState"] = "held" if pending.failed else "unknown"
@@ -310,7 +328,8 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
             from .inspection import classification_mode
             model = classifier(model_id, Path(project["models_dir"]))
             roles["classificationMode"] = classification_mode(project, model_id, state, meta=getattr(model, "metadata", None))
-            policy = _field_policy(project, model_id, model, state)
+            policy = missed_evidence.or_unknown(project, model_id, lambda: _field_policy(project, model_id, model, state),
+                                                _unread_policy(state))
             if policy:
                 roles.update(reviewThreshold=policy["effectiveThreshold"], validationPolicy=policy)
     if project["task"] in ("detection", "segmentation"):
@@ -389,8 +408,11 @@ async def create_project(request: Request):
         store.set_normal_label(state, normal)
         if body.task == "classification":
             state["explicit_roles"] = store.explicit_roles(state) or "normalLabel" in body.model_fields_set
-            if "normalLabel" in body.model_fields_set and normal is None:
-                state["normalLabelCleared"] = True
+            if "normalLabel" in body.model_fields_set:
+                if normal is None:
+                    state["normalLabelCleared"] = True
+                from .access import audit
+                audit(state, request, "policy_target_changed", field="normalLabel", previous=None, value=normal)
         state["review_threshold"] = body.reviewThreshold
         if body.missRateTarget is not None:
             state["missRateTarget"] = body.missRateTarget
@@ -474,6 +496,10 @@ def _policy_revision(state):
     settings = {key: state.get(key) for key in ("normal_label", "normalRevision", "review_threshold",
                                                   "targetReviewShare", "missRateTarget", "autoOkOverride", "activeModelId",
                                                   "autoPassException", "passRuleRevision", inspection_region.KEY)}
+    # Every creation, renaming and deletion of a label (photo_pages). A good-label answer names a label by its text,
+    # so it is only valid for the labels that were on the screen.
+    if state.get("labelRevision"):
+        settings["labelRevision"] = state["labelRevision"]
     # Importing the first label materializes an empty alias list without changing the role.
     settings["normal_aliases"] = state.get("normal_aliases", [])
     settings["explicitRoles"] = store.explicit_roles(state)
@@ -521,7 +547,7 @@ async def patch_project(project_id: str, request: Request, response: Response):
     """``{"name"?, "variant"?}``. ``variant`` is free text the server keeps and returns unchanged (the frontend's
     좋음/나쁨 versus 종류); ``null`` clears it."""
     project = _project(request)
-    body = await _body(request, ProjectPatchBody)
+    body = await _body(request, ConfirmedProjectPatch)
     return await run_in_threadpool(_patch_project, request, project, body, response)
 
 
@@ -541,8 +567,8 @@ def _refuse_looser_than_training(project, state, value):
 
 def _existing_label(state, label):
     store.distinct_labels(store.all_labels(state))
-    found = store.find_label(state, store.clean_label(label))
-    if found is None:
+    found = store.canonical_label(state, store.clean_label(label))
+    if found not in store.all_labels(state):
         raise not_found("이름표")
     return found
 
@@ -558,7 +584,7 @@ def _detection_threshold_previews(request, project, state, threshold):
     root = Path(project["models_dir"]) / model_id
     try:
         if (root / "patch.onnx").is_file():
-            value = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))["threshold"]
+            value = model_description.require(project, model_id)["threshold"]
             return {}, {held: dict(suspendOK=True, threshold=value) for held in (True, False)}
 
         evaluation = _evaluate(request, project, model_id, threshold)
@@ -579,7 +605,7 @@ def _detection_threshold_previews(request, project, state, threshold):
                     for held in (True, False)}
         return counts, previews
     except ApiV2Error as exc:
-        if exc.code != "engine_error":
+        if exc.code not in ("engine_error", "evaluation_not_made"):
             raise
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError):
         pass
@@ -588,9 +614,12 @@ def _detection_threshold_previews(request, project, state, threshold):
                      "모델의 평가 자료와 서버 저장 공간, 쓰기 권한을 확인하십시오.")
 
 
+@missed_evidence.reads_first
 def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", response: Response) -> dict:
     from backend.api import routes_project as projects
+    from . import label_requests
     fields = body.model_fields_set
+    confirmed = getattr(body, "unsettledMisses", None)
     previous_target = None
     with store.project_lock(project):
         from .access import PATCH_MANAGED_FIELDS, audit, require_action, role
@@ -606,11 +635,14 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 raise ApiV2Error(422, "invalid_request", "표본 설정은 자동 합격 목표와 함께 저장하십시오.")
             if not request.headers.get("if-match") or body.fieldSettings.expected is None:
                 raise ApiV2Error(409, "revision_required", "현재 자동 합격 기준을 다시 불러온 뒤 저장하십시오.")
+        reviewed = request.headers.get("x-mv-project-review")
         if fields & {"normalLabel", "reviewThreshold", "targetReviewShare", "missRateTarget"}:
             expected = request.headers.get("if-match")
+            # The assistant's approval names the reviewed project in its own header, checked below.
+            if "normalLabel" in fields and not expected and reviewed is None:
+                raise ApiV2Error(409, "revision_required", "이름표를 다시 불러온 뒤 양품 이름표를 정하십시오.")
             if expected and expected != _policy_revision(store.read_state(project)):
                 raise ApiV2Error(409, "policy_changed", "프로젝트 설정이 변경되었습니다. 다시 확인하십시오.")
-        reviewed = request.headers.get("x-mv-project-review")
         if reviewed is not None:
             current_name = projects._load_project(Path(project["project_dir"]))["name"]
             if reviewed != (current := project_change_revision(approval_revision.revision(store.read_state(project)), current_name)):
@@ -625,12 +657,19 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 raise ApiV2Error(422, "invalid_request", "프로젝트 이름을 입력하십시오.")
             # The project name lives in a separate file. Validate the policy part before
             # replacing it and recheck against the transaction's own state below.
-            if body.normalLabel is not None or (project["task"] == "classification" and body.reviewThreshold is not None):
+            if "normalLabel" in fields or (project["task"] == "classification" and body.reviewThreshold is not None):
                 current = store.read_state(project)
+                if "normalLabel" in fields:
+                    missed_evidence.require_read(project, current)
+                    if body.normalLabel is None:
+                        missed_evidence.require_all_read(project, current)
                 if body.normalLabel is not None:
-                    _existing_label(current, body.normalLabel)
+                    label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed)
                 if project["task"] == "classification" and body.reviewThreshold is not None:
                     _refuse_looser_than_training(project, current, body.reviewThreshold)
+                if body.normalLabel is not None:  # Not after the new name is written: the act may start again.
+                    store.set_normal_label(current, _existing_label(current, body.normalLabel))
+                    missed_evidence.require_read(project, current)
             with projects._project_context_mutation(project) as fresh:
                 if reviewed is not None and current_name != fresh["name"]:
                     raise ApiV2Error(412, "revision_changed", approval_revision.message([approval_revision.NAME[1]]))
@@ -652,15 +691,28 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                     state["variant"] = body.variant
                 if "normalLabel" in fields:
                     from .designation import _actor
+                    previous_role = (state.get("normal_label"), store.explicit_roles(state))
+                    missed_evidence.require_read(project, state)
                     if body.normalLabel is None:
+                        missed_evidence.require_all_read(project, state)
                         store.set_normal_label(state, None, actor=_actor(request))
                         if not state.get("normalRevision"):
                             state["normalLabelCleared"] = True
                     else:
                         # Later the role names an existing label (any case), so a typo is refused, not stored.
-                        store.set_normal_label(state, _existing_label(state, body.normalLabel), actor=_actor(request))
+                        chosen = _existing_label(state, body.normalLabel)
+                        missed = label_requests.refuse_good_class(project, state, chosen, confirmed)
+                        if missed:
+                            audit(state, request, "good_label_with_missed_defects", label=chosen,
+                                  previous=store.normal_label(state), unsettledMisses=len(missed),
+                                  **({"photoIds": missed} if len(missed) <= 100 else {}))
+                        store.set_normal_label(state, chosen, actor=_actor(request))
                         state.pop("normalLabelCleared", None)
                     state["explicit_roles"] = True
+                    if previous_role != (state.get("normal_label"), True):
+                        audit(state, request, "policy_target_changed", field="normalLabel",
+                              previous=previous_role[0], value=state.get("normal_label"))
+                    missed_evidence.require_read(project, state)
                 rule_changed = False
                 for field, default in (("missRateTarget", .05), ("targetReviewShare", .10)):
                     if field in fields:
@@ -682,6 +734,8 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                         rule_changed = True
                         audit(state, request, "policy_target_changed", field="reviewThreshold",
                               previous=state.get("review_threshold"), value=body.reviewThreshold)
+                        from .designation import _actor
+                        store.criterion_event(state, "threshold", _actor(request))
                     state["review_threshold"] = body.reviewThreshold  # null returns to the default
                 if rule_changed:
                     from .designation import _actor
@@ -867,7 +921,8 @@ async def _receive_files(request, project, key, jid, *, handler=None):
                 413, "too_large", "사진과 이름표, 전송 정보를 합친 묶음이 256 MiB를 넘습니다. 이름표와 함께 가져오는 큰 자료는 서버에 등록한 폴더로 가져오십시오.",
                 details={"scope": "upload", "limitBytes": MAX_UPLOAD_BYTES},
             ) from None
-        raise ApiV2Error(422, "invalid_request", f"사진을 읽지 못했습니다: {exc}") from None
+        logging.getLogger(__name__).exception("Could not read uploaded photos")
+        raise ApiV2Error(422, "invalid_request", "사진을 읽지 못했습니다. 사진을 확인한 뒤 다시 시도하십시오.") from exc
     try:
         charge(request, (v for _, v in form.multi_items()))
         files = [item for item in form.getlist("files") if hasattr(item, "read")]
@@ -1006,15 +1061,17 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         frequencies = Counter(display_names)
         known = [*state.get("labels", []), *counts.get("labels", {})]
         labels_seen = (store.distinct_labels(known) if project["task"] == "classification"
-                       else {label.casefold(): label for label in known})
-        label_key = store.label_key if project["task"] == "classification" else str.casefold
+                       else {store.label_key(label): label for label in known})
+        label_key = store.label_key
         batch_files = import_files.BatchFiles(project, jid)
         existing_labels = set(labels_seen)
+        listed = dict(state, labels=known)  # As it was before the first of these photos.
         first_normal = (state.get("normal_label") if project["task"] == "classification"
                         and not known and not state.get("activeModelId") else None)
         folder_names = {}
         from . import missed_evidence
         evidence, recorded_defects = missed_evidence.load(project, state, db), 0
+        returned = set()  # Classes a recorded miss brings back are no new labels.
         try:
             for position, ((relative, _), (label, name, upload)) in enumerate(zip(entries, planned)):
                 receiving.advance(project, jid, "indexing", "indexing")
@@ -1059,13 +1116,12 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                         label = None
                 if label is not None:
                     # A project may declare the normal name before its first import. Keep the folder's
-                    # spelling when it already matches that role under the model's case comparison.
+                    # spelling when it already matches that role under ``store.normal_label``.
                     if (first_normal and label_key(label) == label_key(first_normal)
-                            and label.casefold() != first_normal.casefold()):
+                            and store.role_key(label) != store.role_key(first_normal)):
                         label = first_normal
-                    if label_key(label) not in labels_seen:
-                        store.label_taken(state, label)  # a new label that reuses an old name of the normal label
-                    label = labels_seen.setdefault(label_key(label), label)
+                    seen = labels_seen.setdefault(label_key(label), label)
+                    label = seen if label == seen else label_names.folded(dict(listed, labels=[seen, *known]), label)
                 folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
                 if project["task"] in ("detection","segmentation"):
                     folder = store.photos_dir(project)
@@ -1107,9 +1163,8 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                         missed_evidence.shows_defect(project, state, record, dict(label=label))):
                     # The same picture was recorded as a missed defect. Another copy cannot arrive as a good photo.
                     label = missed_evidence.recorded_label(project, state, record)
-                    if label and label_key(label) not in labels_seen:
-                        store.label_taken(state, label)
                     label = labels_seen.setdefault(label_key(label), label) if label else None
+                    returned.add(label)
                     folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
                     recorded_defects += 1
                 if folder not in folder_names:
@@ -1160,6 +1215,7 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                     if missed_evidence.confirmed(project, photo) and not missed_evidence.shows_defect(
                             project, state, record, photo):
                         missed_evidence.restore_marks(state, record, photo)
+                        returned.update([*(box["cls"] for box in photo["boxes"]), *(photo.get("maskClasses") or [])])
                         recorded_defects += 1
                 added.append(photo_id)
                 received_paths.append(relative.as_posix())
@@ -1174,8 +1230,17 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                     raise ApiV2Error(422, reason, INPUT_GUIDANCE[reason], details={"skipped": skipped})
                 raise ApiV2Error(422, "no_images", "가져올 수 있는 사진이 없습니다. PNG·JPG 같은 이미지 파일을 보내십시오.")
             imported_classes = {*state.get("labels", []), *(p["label"] for p in state["photos"].values() if p["label"])}
-            if project["task"] != "anomaly" and any(label_key(label) not in existing_labels for label in imported_classes):
+            # One that only looks like a label of the project is new too, if it was another label's (``folded``).
+            new_labels = {label for label in imported_classes if label_key(label) not in existing_labels
+                          or label not in known and label_names.folded(listed, label) == label}
+            if project["task"] != "anomaly" and new_labels:
                 _refuse_while_busy(request, project, "이름표를 추가", allow_uploads=True)
+                # A recorded miss may bring its own class back. It cannot reclaim an earlier good name.
+                aliases = {store.role_key(value) for value in state.get("normal_aliases") or ()}
+                restored = {name for name in returned if name and store.role_key(name) not in aliases}
+                label_names.add(project, state, sorted(new_labels - restored), db,
+                                source=None if exchange is not None or forced_label is not None else
+                                "folder" if project["task"] == "classification" else "file")
             receiving.advance(project, jid, "committing", "indexing")
             job_id = jid
             _link_source(request, project)
@@ -1347,13 +1412,16 @@ def list_photos(project_id: str, request: Request, cursor: Optional[str] = None,
 
 
 @router.get("/projects/{project_id}/photos/counts", responses=output.json_response(output.PhotoCountResponse), openapi_extra=policy("read"))
-def photo_counts(project_id: str, request: Request):
+def photo_counts(project_id: str, request: Request, response: Response):
+    """The labels with their photo counts. ``X-Mv-Settings-Revision`` is the settings revision at the same moment:
+    a good-label answer given on these counts carries it, so it cannot reach labels that changed since."""
     project = _project(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
         state, counts = photo_pages.metadata(db)
         if state.get("partitionsPending"):
             photo_pages.finish_partitions(db,project,state)
             _,counts = photo_pages.metadata(db)
+        response.headers["x-mv-settings-revision"] = _policy_revision(dict(state, jobs=photo_pages.finished_trainings(db)))
         counts.pop("_label_splits",None)
         from .label_order import view as board
         return dict(duplicateCount=counts.pop("_duplicates"),counts=board(db, project, photo_pages.view_counts(db, project, counts)),
@@ -1374,10 +1442,10 @@ def photo_thumbnail(project_id: str, photo_id: str, request: Request, size: int 
 @router.get("/projects/{project_id}/photos/{photo_id}/preview", response_class=Response,
             responses={200: {"content": {"image/jpeg": {}}}}, openapi_extra=policy("read"))
 def photo_preview(project_id: str, photo_id: str, request: Request, size: int = 2048):
-    return _preview(request, photo_id, max(32, min(size, 2560)))
+    return _preview(request, photo_id, max(32, min(size, 2560)), full_colour=True)
 
 
-def _preview(request, photo_id, size):
+def _preview(request, photo_id, size, *, full_colour=False):
     project = _project(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
         row = db.execute("SELECT body FROM photos WHERE id=?",(photo_id,)).fetchone()
@@ -1385,7 +1453,8 @@ def _preview(request, photo_id, size):
             raise not_found("사진")
         photo = json.loads(row[0])
         legacy_inputs.require_readable(photo)
-        etag = f'"{photo["sha256"]}-{size}"'
+        version = "photo-v3" if full_colour else "photo-v2"
+        etag = f'"{photo["sha256"]}-{size}{"-444" if full_colour else ""}"'
         headers = {"ETag":etag,"Cache-Control":"private, max-age=3600"}
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304,headers=headers)
@@ -1394,18 +1463,18 @@ def _preview(request, photo_id, size):
             path = model_manifests.preserve(project, photo)
         except FileNotFoundError:
             raise ApiV2Error(409, "photo_integrity", "원본 사진을 찾을 수 없습니다.") from None
-        return Response(cached(f"photo-v2:{photo['sha256']}:{size}", lambda: _cached_jpeg(path,photo["sha256"],size)),media_type="image/jpeg",headers=headers)
+        return Response(cached(f"{version}:{photo['sha256']}:{size}", lambda: _cached_jpeg(path,photo["sha256"],size,full_colour)),media_type="image/jpeg",headers=headers)
 
 
 @lru_cache(maxsize=8)
-def _cached_jpeg(path, digest, size):
+def _cached_jpeg(path, digest, size, full_colour=False):
     from PIL import Image, ImageOps
     try:
         with Image.open(path) as image:
             image = ImageOps.exif_transpose(image).convert("RGB")
             image.thumbnail((size,size))
             out = io.BytesIO()
-            image.save(out,format="JPEG",quality=85)
+            image.save(out, format="JPEG", quality=85, subsampling=0 if full_colour else 2)
             return out.getvalue()
     except (OSError,ValueError):
         raise ApiV2Error(422,"unreadable","사진을 열 수 없습니다.") from None
@@ -1422,7 +1491,10 @@ async def bulk_move(project_id: str, request: Request):
 
 def _record_corrections(request, project, state, ids, label, reason):
     """Keep the reason of an ordinary relabel. A missed defect needs a second person before it becomes good."""
-    from .label_requests import refuse_label
+    from .label_requests import identity, refuse_label, refuse_open
+    if len(ids) > 1:  # names the missed photos first, so that the page can offer to move the others
+        refuse_label(project, state, ids, label)
+    refuse_open(state, ids, identity(request))
     refuse_label(project, state, ids, label)
     from .label_undo import remember; remember(request, project, state, ids, label)
     clean = (reason or "").strip()
@@ -1449,6 +1521,7 @@ def _bulk_move(request, project, body):
         label = store.canonical_label(state, store.clean_label(body.label)) if body.label else None
         if project["task"] == "classification" and label and label not in store.all_labels(state):
             _refuse_while_busy(request, project, "이름표를 추가")
+            label_names.add(project, state, [label])
         if project["task"] == "anomaly" and (label not in ("good","defect",None) or
                 label == "good" and any(state["photos"][pid].get("labelmeShapes") for pid in selected)):
             raise ApiV2Error(422,"invalid_role","위치를 표시한 사진은 불량으로 지정하십시오.")
@@ -1553,6 +1626,8 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
         _refuse_while_busy(request, project, "이름표를 바꿀", photo_edit=True)
         if label and label not in store.all_labels(state):
             _refuse_while_busy(request, project, "이름표를 추가")
+            if project["task"] == "classification":
+                label_names.add(project, state, [label])
         _record_corrections(request, project, state, [photo_id], label, reason)
         store.move_photo(project, state, photo_id, label)
         photo = state["photos"][photo_id]
@@ -1653,8 +1728,8 @@ def _create_label(request: Request, project: dict, name: str) -> dict:
         if store.find_label(state, name) is not None:
             raise ApiV2Error(409, "label_exists", f"같은 이름표가 이미 있습니다: {store.find_label(state, name)}")
         _refuse_while_busy(request, project, "이름표를 만들")
+        label_names.add(project, state, [name])
         state.setdefault("labels", []).append(name)
-        store.label_taken(state, name)
         store.write_state(project, state)
         return {"labels": store.all_labels(state), "counts": _counts(state, project), **_roles(project, state)}
 
@@ -1671,6 +1746,7 @@ async def rename_label(project_id: str, label: str, request: Request):
     return await run_in_threadpool(_rename_label, request, project, label, body.name)
 
 
+@missed_evidence.reads_first
 def _rename_label(request: Request, project: dict, label: str, name: str) -> dict:
     with store.project_lock(project):
         state = store.read_state(project)
@@ -1682,7 +1758,21 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
         other = store.find_label(state, new)
         if other is not None and other != old:
             raise ApiV2Error(409, "label_exists", f"같은 이름표가 이미 있습니다: {other}")
+        label_names.refuse_other(project, state, [new], old)
         _refuse_while_busy(request, project, "이름표 이름을 바꿀")
+        from . import label_requests
+        if project["task"] == "classification" and label_requests.is_good(project, state, dict(label=new)):
+            # A project without a recorded good label reads the role from the name.
+            label_requests.refuse_good_class(project, state, old)
+        waiting = label_requests.standing(state)
+        if store.normal_label(state) == old:  # Its earlier names stay good, so the good label has one name more.
+            # Preview all labels after the move. A photo still at its old path must not make the old name
+            # look occupied and force a second reading of all results inside the commit.
+            after = store.without_photos(state, {"labels": store.all_labels(state)})
+            after["labels"] = [new if label == old else label for label in after["labels"]]
+            after.update(normal_label=new, normal_aliases=store.renamed_aliases(state, old, new),
+                         labelRenames=[*(state.get("labelRenames") or []), [old, new]])
+            missed_evidence.require_read(project, after)
         if new != old:
             state.setdefault("labelRenames", []).append([old, new])
             if project["task"] == "segmentation":
@@ -1704,9 +1794,19 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
                 state["labels"] = [new if n == old else n for n in state["labels"]]
             else:
                 for photo in state["photos"].values():
-                    if photo["label"] == old:
-                        photo["revision"] = photo.get("revision", 0) + 1
+                    # Imported suggestions follow their class without confirming the photo. A field decision is history.
+                    pending = photo.get("pendingLabel")
+                    if (not photo["label"] and photo.get("labelSource") != "field"
+                            and isinstance(pending, str) and store.same_label(pending, old)):
+                        photo["pendingLabel"] = new
+                    elif photo["label"] != old:
+                        continue
+                    photo["revision"] = photo.get("revision", 0) + 1
+                if store.normal_label(state) == old:
+                    from .access import audit
+                    audit(state, request, "policy_target_changed", field="normalLabel", previous=old, value=new)
                 store.rename_label(project, state, old, new)
+            label_requests.follow(state, waiting, (old, new))
         _commit_photos(project, state)
         return {"labels": store.all_labels(state), "counts": _counts(state, project), **_roles(project, state)}
 
@@ -1718,6 +1818,11 @@ def delete_label(project_id: str, label: str, request: Request):
     project = _project(request)
     if project["task"] not in ("detection","segmentation"):
         _classification(project)
+    return _delete_label(request, project, label)
+
+
+@missed_evidence.reads_first
+def _delete_label(request: Request, project: dict, label: str) -> dict:
     with store.project_lock(project):
         state = store.read_state(project)
         _check_approval_revision(request, state)
@@ -1729,20 +1834,27 @@ def delete_label(project_id: str, label: str, request: Request):
             count = sum(name in p.get("defectPixels",{}) for p in state["photos"].values())
         if count:
             raise ApiV2Error(409, "label_not_empty", f"사진이 {count}장 있는 이름표는 지울 수 없습니다. 사진을 먼저 옮기거나 빼십시오.")
-        from . import missed_evidence
+        was_normal = store.normal_label(state) == name or store.leaves_good_role_behind(state, name)
+        if was_normal:  # The role goes with its label.
+            from .access import require_action, role
+            require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
+            missed_evidence.require_read(project, state)
+            missed_evidence.require_all_read(project, state)
         if name in missed_evidence.names_in_use(project, state):
             raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 이름표입니다. "
                              "두 사람이 해당 사진을 확정한 뒤 지울 수 있습니다. 이름은 바꿀 수 있습니다.")
         _refuse_while_busy(request, project, "이름표를 지울")
         # In the spelling of the label, as long as it is there; a label that only looks like it ends the role as well.
-        was_normal = store.normal_label(state) == name or store.leaves_good_role_behind(state, name)
         state["labels"] = [n for n in state.get("labels", []) if n != name]
         if was_normal:
-            from .access import require_action, role
-            require_action(role(state, getattr(request.state, "team_actor", None)), "manage")
+            from .access import audit
             from .designation import _actor
-            store.set_normal_label(state, None, actor=_actor(request))  # the role goes with its label
+            store.set_normal_label(state, None, actor=_actor(request))
             state["explicit_roles"] = True
+            audit(state, request, "policy_target_changed", field="normalLabel", previous=name, value=None)
+        # Another label that looks the same stays another one: the log names it, so that nobody takes it for this one, back.
+        twins = [label for label in store.all_labels(state) if label != name and store.same_label(label, name)]
+        state.setdefault("labelRenames", []).extend([*([twin, twin] for twin in twins), [name, None]])
         store.write_state(project, state)
         return {"labels": store.all_labels(state), "counts": _counts(state, project), **_roles(project, state)}
 
@@ -1775,20 +1887,8 @@ def _getitune_device(request: Request, variable="MODU_GETITUNE_PYTHON", *, code=
     return f"cuda:{index}"
 
 
-def _pretrained(task: str) -> bool:
-    if task in ("detection", "segmentation"):
-        from backend.engine.training_recipes import initialization
-        return initialization(task)["initialization"] == "pretrained"
-    setting = os.environ.get("MODU_GETITUNE_PRETRAINED")
-    if setting is not None:
-        return setting == "1"
-    data = Path(os.environ.get("VISION_AI_STUDIO_USER_DATA_DIR") or Path.home() / ".modu_vision")
-    cache = Path(os.environ.get("PRETRAINED_WEIGHTS_CACHE_DIR") or data / "getitune-weights")
-    filename = "yolox_tiny_8x8.pth" if task == "detection" else "efficientnet_b0-0752-0e386130.pth"
-    return (cache / filename).is_file()
-
-
-def _training_request(request: Request, project: dict, speed: str, patch=False, *, detection_geometry=None, model=None, input_state=None):
+def _training_request(request: Request, project: dict, speed: str, patch=False, *, detection_geometry=None, model=None, input_state=None,
+                      advanced=None):
     from backend.api.routes_training import TrainingStartRequest
     if project.get("task") == "detection" and model == "rfdetr_nano_obb":
         device = _getitune_device(request, "MODU_RFDETR_OBB_PYTHON", code="rfdetr_engine_unavailable")
@@ -1809,14 +1909,17 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
     product_engine = project.get("task") in ("detection","segmentation") or (patch or profile not in ("legacy", "smoke"))
     if (project.get("task") == "classification" and product_engine and not patch
             and (model == "frozen_resnet18" or model is None and training_options.frozen_available())):
-        state = input_state if input_state is not None else store.read_state(project)
-        if any(p.get("label") and not p.get("split") for p in state["photos"].values()):
-            state = {**state, "photos": {pid: dict(p) for pid,p in state["photos"].items()}}
-            store.assign_splits(state)
+        state = scratch_recipe.with_splits(input_state if input_state is not None else store.read_state(project))
         train = [p["label"] for p in state["photos"].values() if p.get("label") and p.get("split") == "train"]
         labels = set(train)
-        eligible = (len(labels) == 2 and len(store.all_labels(state)) == 2
-                    and len(train) <= training_options.FROZEN_BINARY_MAX_TRAIN_PHOTOS)
+        # Two or more labels, each with a training photo. On real boards with three and four labels this model met the
+        # measure in 8 of 18 trainings and the fine-tuned network with its file in 2 of 54
+        # (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 15).
+        # Above the measured size 분류 경량형 is the default, but only with its file: no training the server chooses starts
+        # from nothing while one of these two has its file (R357).
+        other = training_options.starts_from_file("efficientnet_b0")
+        eligible = (len(labels) >= 2 and len(store.all_labels(state)) == len(labels)
+                    and (len(train) <= training_options.FROZEN_MAX_TRAIN_PHOTOS or not other))
         if model == "frozen_resnet18" or (model is None and eligible):
             device = _getitune_device(request, "MODU_ANOMALY_PYTHON")
             from .verdict import project_normal_classes
@@ -1863,9 +1966,16 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
         overrides = {"backbone": "resnet18", "pretrained": False, "image_size": 64, "batch_size": 4,
                      "num_workers": 0, "epochs": 1 if speed == "fast" else 100}
     else:
-        overrides = {"engine": "getitune", "backbone": "efficientnet_b0", "epochs": 5 if speed == "fast" else 25,
-                     "batch_size": 16 if device.startswith("cuda") else 8,
-                     "pretrained": _pretrained("classification")}
+        batch = 16 if device.startswith("cuda") else 8
+        network = model if model in training_options.MODELS["classification"] else training_options.default_network()
+        overrides = {"engine": "getitune", "backbone": network, "epochs": 5 if speed == "fast" else 25,
+                     "batch_size": batch, "pretrained": training_options.starts_from_file(network)}
+        if (project.get("task") == "classification" and not patch
+                and scratch_recipe.from_nothing(overrides["pretrained"], advanced)):
+            state = input_state if input_state is not None else store.read_state(project)
+            speed = "precise"  # one setting, whatever strength arrives
+            photos, labels = scratch_recipe.training_set(state)
+            overrides["epochs"] = scratch_recipe.rounds(photos, (advanced and advanced.batchSize) or batch, labels)
     if product_engine and project.get("task") == "classification":
         from backend.api.v2.verdict import project_normal_classes
         state = input_state if input_state is not None else store.read_state(project)
@@ -1883,14 +1993,22 @@ def _training_request(request: Request, project: dict, speed: str, patch=False, 
 
 PRETRAINED_MESSAGE = ("승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. "
                       "학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.")
+# Measured for detection only: up to 160 photos with boxes on real boards the model found few or none of the defects
+# (docs/rebuild/small-project-without-pretrained-2026-12-24.md, section 12).
+DETECTION_FROM_NOTHING = "파일 없이 학습한 모델은 불량을 거의 찾지 못할 수 있으며, 그 결과로 검출 성능을 판단할 수 없습니다."
 PRETRAINED_REGISTER = "서버 관리자가 관리 → 사전 학습 파일 화면에서 승인한 파일을 등록하면 운영에 지정할 수 있는 모델을 학습할 수 있습니다."
 
 
-def _designation_blocker(initialization):
+def pretrained_message(task):
+    """The rule, and for detection the measured fact beside it."""
+    return f"{PRETRAINED_MESSAGE} {DETECTION_FROM_NOTHING}" if task == "detection" else PRETRAINED_MESSAGE
+
+
+def _designation_blocker(initialization, task):
     """The pre-start check names what an unapproved start costs; the training start demands a confirmation of it."""
     if (initialization or {}).get("initialization") != "scratch":
         return None
-    return dict(code="pretrained_required", message=PRETRAINED_MESSAGE, howToRegister=PRETRAINED_REGISTER)
+    return dict(code="pretrained_required", message=pretrained_message(task), howToRegister=PRETRAINED_REGISTER)
 
 
 def _large_photos(project, state, options=None):
@@ -1900,8 +2018,38 @@ def _large_photos(project, state, options=None):
     return training_cost.estimate(state, options)
 
 
-def _duration_basis(request, project, state, speed):
+def _duration_device(request, project):
+    """What a basic training of this project would run on now (``cpu`` or ``cuda``)."""
+    if project["task"] == "classification" and _training_profile(request) in ("legacy", "smoke"):
+        return durations.device_kind(_server_device(request))
+    from . import training_device
+    return training_device.used(
+        request, "MODU_ANOMALY_PYTHON" if project["task"] == "anomaly" else "MODU_GETITUNE_PYTHON")
+
+
+def _scratch_facts(request, project, state, speed, advanced=None):
+    """What the page says before a one-click classification training that starts from nothing; None for all others.
+    With ``advanced`` the same question about a further candidate of the automatic training."""
+    if project["task"] != "classification":
+        return None
+    state = {**state, "photos": {pid: dict(p) for pid, p in state["photos"].items()}}
+    try:
+        _prepare_split(project, state, None)
+        config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))}, speed,
+                                   input_state=state, advanced=advanced,
+                                   model=(advanced.model or "recipe") if advanced else None)
+    except ApiV2Error:  # no engine or no usable GPU: the page says that instead
+        return None
+    chosen = sample_recipe.settings(project, state, config, advanced, advanced is not None)
+    return scratch_recipe.facts(state, config.config_overrides or {}, chosen and chosen.model_dump(exclude_none=True))
+
+
+def _duration_basis(request, project, state, speed, scratch=None):
     basis = durations.basis(request,project,state,speed,_training_profile(request))
+    if scratch:  # every strength trains alike; times of the shorter trainings from before this rule do not count
+        basis.update(preset="precise", scratchRounds=scratch["rounds"])
+    if sample_recipe.is_sample(project, state):
+        basis["sample"] = True  # its times say nothing about a customer's small project, and the other way round
     if project["task"] in ("detection", "segmentation"):
         from backend.engine.training_recipes import initialization
         basis.update(recipeVersion="dense-defaults-3", initialization=initialization(project["task"])["initialization"])
@@ -1916,27 +2064,32 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     if measuredTimes:  # the settings page asks only for the per-photo times this server recorded for each model kind
         return dict(estimatedSeconds=None, basis=None, measuredTimes=model_timing.measured_times(request, project))
     state = store.read_state(project)
-    basis = _duration_basis(request, project, state, speed)
+    scratch = _scratch_facts(request, project, state, speed)
+    basis = _duration_basis(request, project, state, speed, scratch)
     from backend.engine.training_recipes import initialization
-    from . import review_queue, training_device
+    from . import review_queue, task_availability, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
     device = training_device.problem(request) if project["task"] in ("classification", "detection", "segmentation", "anomaly") else None
-    checks = review_queue.training_label_checks(state, request) if project["task"] in (
+    device = task_availability.engine_problem(project, request) or device
+    from . import automatic_training
+    checks = review_queue.training_label_checks(state, request, project["task"]) if project["task"] in (
         "classification", "anomaly", "detection", "segmentation") else {}
     from . import duplicate_labels
     init = initialization(project["task"])
-    return dict(durations.estimate(request, project_id, basis), **init,
-                trainingDevice=device, **checks, designationBlocker=_designation_blocker(init),
+    return dict(durations.estimate(request, project_id, basis, lambda: _duration_device(request, project)), **init,
+                trainingDevice=device, fromNothing=scratch,
+                singleReason=automatic_training.single_reason(request, project, state), **checks, designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 
 
-def _training_preview(request, project, body, *, preview_split=True):
+def _training_preview(request, project, body, *, preview_split=True, automatic=False):
     if project["task"] == "text_reading":
         raise ApiV2Error(409, "not_available", "문자 읽기는 사전 학습 모델을 구성하십시오.")
     with store.project_lock(project):
         if body.advanced and body.advanced.warmStart:
             require_model_kind(project, body.advanced.warmStart, kind="inspection")
+            model_description.require(project, body.advanced.warmStart)
         state = store.read_state(project)
         legacy_inputs.training_guard(sum(bool(p.get("inputIssue")) for p in state["photos"].values()))
         if project["task"] == "classification":
@@ -1960,16 +2113,21 @@ def _training_preview(request, project, body, *, preview_split=True):
             if body.advanced and body.advanced.model in ("oriented_yolox_tiny", "rfdetr_nano_obb"):
                 detection.require_rotated_labels(p for _,p in photos)
             geometry = detection.training_geometry(p for _, p in photos)
+        from .task_availability import require_engine
+        require_engine(project)
         is_patch = bool(body.advanced and body.advanced.model in training_options.PATCH_MODELS)
         config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))},
                                    body.speed, patch=is_patch, detection_geometry=geometry,
-                                   model=(body.advanced.model or "recipe") if body.advanced else None, input_state=state)
+                                   model=(body.advanced.model or "recipe") if body.advanced else None, input_state=state,
+                                   advanced=body.advanced)
         defaults = config.config_overrides or {}
+        # The same question as at the actual start: the built-in sample fills in the options that nobody chose.
+        chosen = sample_recipe.settings(project, state, config, body.advanced, automatic)
         options = None
-        if body.advanced is not None:
+        if chosen is not None:
             if defaults.get("engine") not in ("getitune", "anomalib"):
                 training_options.invalid("제품 엔진에서만 고급 학습을 사용할 수 있습니다.")
-            options = training_options.resolve(project["task"], body.advanced, defaults,
+            options = training_options.resolve(project["task"], chosen, defaults,
                                                defaults["getitune_device"], enforce_memory=False)
         return state, defaults, options, is_patch
 
@@ -1995,46 +2153,81 @@ def _preflight(request, project, body):
         parent, tune = options(project,body.advanced)
         _model(request,project,parent)
         return dict(device="cpu",memory=None,status="cpu",warmStart=parent,epochs=tune.epochs)
-    state, defaults, options, patch = _training_preview(request, project, body)
-    device = defaults.get("getitune_device") or _server_device(request)
-    memory = None
-    checked = (options is not None or project["task"] == "segmentation") and (
-        (options or {}).get("model") != "rfdetr_nano_obb" and not patch
-        and project["task"] != "anomaly" and device.startswith("cuda")
-    )
-    if checked:
-        batch, size = training_options.memory_inputs(project["task"], options or {}, defaults)
-        memory = training_options.memory_estimate(project["task"], batch, size, device)
+    from backend.engine.dense_auto import memory_model
+    from . import training_device
+    from contextlib import nullcontext
+
+    chosen = body.advanced.model if body.advanced else None
+    estimate = project["task"] != "anomaly" and chosen not in training_options.PATCH_MODELS
+    with training_device.memory_snapshot(training_device.preference(request)) if estimate else nullcontext():
+        state, defaults, options, patch = _training_preview(request, project, body)
+        device = defaults.get("getitune_device") or _server_device(request)
+        memory = None
+        if estimate and not patch and device.startswith("cuda") and defaults.get("engine") == "getitune":
+            if body.advanced and _one_button(project, body.advanced):
+                model = memory_model(project["task"], {}, defaults)
+            else:
+                model = memory_model(project["task"], options or {}, defaults)
+            batch, size = training_options.memory_inputs(project["task"], options or {}, defaults)
+            memory = training_options.memory_estimate(project["task"], batch, size, device, model)
     from backend.engine.training_recipes import initialization
     init = initialization(project["task"], options)
-    return dict(**init, device=device, memory=memory,
-                designationBlocker=_designation_blocker(init),
+    host = training_device.frozen_memory(state, defaults)
+    return dict(**init, device=device, memory=memory, **({"serverMemory": host} if host else {}), fromNothing=scratch_recipe.facts(state, defaults, options),
+                designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state, options),
-                status=("fits" if memory["fits"] else "insufficient") if memory else
+                status="insufficient" if host and not host["fits"] else
+                       ("fits" if memory["fits"] else "insufficient") if memory else
                        "cpu" if device == "cpu" else "not_estimated")
 
 
 @router.post("/projects/{project_id}/training/estimate", responses=output.json_response(output.TrainingEstimateResponse), openapi_extra=policy("read", TrainingBody))
-async def candidate_training_estimate(project_id: str, request: Request, validationOnly: bool = True):
+async def candidate_training_estimate(project_id: str, request: Request, validationOnly: bool = True,
+                                      automaticRuns: int | None = Query(default=None, ge=1, le=4)):
+    """The time of one candidate, or with ``automaticRuns`` of the whole automatic training with that budget."""
     project = _project(request)
     body = await _body(request, TrainingBody)
+    if automaticRuns is not None:
+        return await run_in_threadpool(_automatic_estimate, request, project, automaticRuns)
     return await run_in_threadpool(_candidate_estimate, request, project, body, validationOnly)
 
 
-def _candidate_estimate(request, project, body, validation_only):
+def _candidate_estimate(request, project, body, validation_only, *, automatic=False):
     if project["task"] == "image_enhancement" or body.restoration is not None:
         return dict(estimatedSeconds=None, basis=None)
     if project["task"] == "text_reading":
         from .ocr_learning import options
         options(project,body.advanced)
         return dict(estimatedSeconds=None,basis=None)
-    state, _, options, _ = _training_preview(request, project, body)
-    basis = _duration_basis(request, project, state, body.speed)
-    if options is not None:
+    state, defaults, options, _ = _training_preview(request, project, body, automatic=automatic)
+    scratch = scratch_recipe.facts(state, defaults, options)
+    basis = dict(_duration_basis(request, project, state, body.speed, scratch),
+                 device=durations.device_kind(defaults.get("getitune_device") or _server_device(request)))
+    if body.advanced is not None:  # a one-button run records the sample and rounds, not advanced options
         basis["advanced"] = options
     if validation_only:
         basis["validationOnly"] = True
-    return durations.estimate(request, project["id"], basis)
+    # The form of a search says it at the candidate, as the page of a single training does before its start.
+    return dict(durations.estimate(request, project["id"], basis), **({"fromNothing": scratch} if scratch else {}))
+
+
+def _automatic_estimate(request, project, runs):
+    """The sum over the candidates that an automatic training would run now, or nothing: the first candidate can end
+    in seconds while the next one takes many minutes, so a partial sum would promise too little."""
+    nothing = dict(estimatedSeconds=None, basis=None)
+    if project["task"] not in training_options.MODELS:
+        return nothing
+    from . import automatic_training
+    plans, _ = automatic_training.plan(request, project, runs)
+    total = 0
+    for index, plan in enumerate(plans):
+        speed, candidate, selection = automatic_training.run_settings(runs, len(plans), index, plan)
+        found = _candidate_estimate(request, project, TrainingBody(speed=speed, advanced=candidate), selection,
+                                    automatic=True)
+        if found["estimatedSeconds"] is None:
+            return nothing
+        total += found["estimatedSeconds"]
+    return dict(estimatedSeconds=total, basis=dict(automaticRuns=len(plans)))
 
 
 @router.post("/projects/{project_id}/training", status_code=202, responses=output.json_response(output.JobResponse, 202), openapi_extra=policy('compute', StartTrainingBody))
@@ -2074,9 +2267,9 @@ def _start_gate(request, project, body):
         counts = module.counts(store.read_state(project))
         if not counts["ready"] and not (synthesis and counts["reviewed"] >= 10 and synthesis.targetClass):
             return   # the start itself reports what is missing (not enough photos or masks) first
-        if _designation_blocker(initialization(project["task"], options)) and "pretrained_required" not in body.confirmations:
+        if _designation_blocker(initialization(project["task"], options), project["task"]) and "pretrained_required" not in body.confirmations:
             _training_preview(request, project, body, preview_split=False)
-            raise ApiV2Error(409, "confirmation_required", PRETRAINED_MESSAGE + " " + PRETRAINED_REGISTER,
+            raise ApiV2Error(409, "confirmation_required", pretrained_message(project["task"]) + " " + PRETRAINED_REGISTER,
                              details=dict(required=["pretrained_required"]))
 
 
@@ -2091,9 +2284,9 @@ def search_gate(project, candidates, confirmations):
         counts = (detection if project["task"] == "detection" else segmentation).counts(state)
         if not counts["ready"]:
             return   # the search itself reports what is missing (not enough photos or masks) first
-        if any(_designation_blocker(initialization(project["task"], candidate.model_dump(exclude_none=True)))
+        if any(_designation_blocker(initialization(project["task"], candidate.model_dump(exclude_none=True)), project["task"])
                for candidate in candidates):
-            raise ApiV2Error(409, "confirmation_required", PRETRAINED_MESSAGE + " " + PRETRAINED_REGISTER,
+            raise ApiV2Error(409, "confirmation_required", pretrained_message(project["task"]) + " " + PRETRAINED_REGISTER,
                              details=dict(required=["pretrained_required"]))
 
 
@@ -2135,6 +2328,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     from . import lifecycle, missed_evidence, training_preparation
     if advanced and advanced.warmStart:
         require_model_kind(project, advanced.warmStart, kind="inspection")
+        model_description.require(project, advanced.warmStart)
     lifecycle.check_space(project["project_dir"])
     state = recorded_state
     search_manifest = state["jobs"][search_id].get("manifestDigest") if search_id else None
@@ -2194,9 +2388,12 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
         raise ApiV2Error(409, "import_not_finished", "사진 가져오기가 아직 끝나지 않았습니다.")
     config = _training_request(request, {**project, "source_dataset_dir": str(source)}, speed, patch=bool(advanced and advanced.model in training_options.PATCH_MODELS),
                                model=(advanced.model or "recipe") if advanced and not _one_button(project, advanced) else None,
-                               input_state=state)
-    if advanced is not None:
-        training_options.configure(request, project, source, state, advanced, config, validation_only)
+                               input_state=state, advanced=advanced)
+    from .training_device import check_frozen_memory
+    check_frozen_memory(state, config.config_overrides or {})
+    chosen = sample_recipe.settings(project, state, config, advanced, bool(search_id and state["jobs"][search_id].get("automatic")))
+    if chosen is not None:
+        training_options.configure(request, project, source, state, chosen, config, validation_only)
     elif validation_only:
         config.config_overrides["validation_only"] = True
     if state.get("enhancementRecipe"):
@@ -2206,6 +2403,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     pref = getattr(request.app.state, "device_preference", None) or "auto"
     if pref.startswith("cuda:") and config.config_overrides:
         config.config_overrides["pinned_gpu"] = int(pref.partition(":")[2] or 0)
+    scratch = scratch_recipe.facts(state, config.config_overrides or {}, (config.config_overrides or {}).get("advanced"))
     options = config.model_dump(mode="json", exclude={"dataset_path"})
     if search_id is None:
         lifecycle.enforce_retention(request, project, advanced.warmStart if advanced else None, protected_source=source,exclude_job=child_id)
@@ -2222,6 +2420,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     _link_source(request, project, source)
     from .drift import training_baseline
     baseline = training_baseline(project,state["photos"].values())
+    from .label_quality import imported_label, training_importers
     job_id = child_id
     config._search_child_id = job_id
     config._on_reserved = lambda link: training_preparation.forward_cancel(project, job_id, link.store)
@@ -2240,9 +2439,11 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   splitDigest=training_options.split_digest(state), validationOnly=validation_only, searchId=search_id,
                   recordedMissesLeftOut=len(left_out),
                   splitCounts={k:sum(p.get("split")==k for p in state["photos"].values()) for k in ("train","val","test")},
-                  reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values()
+                  **training_importers(state["photos"].values()),
+                  reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values() if not imported_label(p)
                                      if p.get("split") and p.get("reviewedBy")}),
-                  durationBasis={**_duration_basis(request,project,state,speed), **({"advanced": config.config_overrides["advanced"]} if advanced else {}),
+                  durationBasis={**_duration_basis(request,project,state,speed,scratch),
+                                 "device": durations.device_kind((config.config_overrides or {}).get("getitune_device") or config.device), **({"advanced": config.config_overrides["advanced"]} if advanced else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))
     if state.get("enhancementRecipe"):
@@ -2266,8 +2467,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
             meta.pop("autoOkOverride",None)
         training_preparation.check(project,job_id,"starting")
         pending = store.job_entry(project,job_id)
-        if "requestedSettings" in pending:
-            receipt["requestedSettings"] = pending["requestedSettings"]
+        receipt.update({k: pending[k] for k in ("requestedSettings", "comparison") if k in pending})
         receipt.update(inputReference=pending["inputReference"], preparing=pending["preparing"],
                        last_state="queued",stage="starting")
         db.execute("DELETE FROM jobs WHERE id=?", (job_id,))
@@ -2305,8 +2505,8 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
         elif payload:
             error = str(payload).strip()
         error = error or "학습이 실패했습니다."
-        if "종료 코드 -9" in error and "메모리가 부족" not in error:
-            error = f"{error} | 학습 엔진이 강제 종료되었습니다. 메모리가 부족했을 가능성이 높습니다."
+        from backend.engine.training_exit import explain_exit
+        error = explain_exit(error)
     elif requested:
         # Stopped only once the worker's exit is confirmed and its device reservation released; until then stopping.
         state = "stopped" if confirmed and raw not in ("running", "stopping", "queued", "disconnected") else "stopping"
@@ -2479,6 +2679,14 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
         view.update(state=entry["last_state"], stage=entry["last_state"],
                     error=entry.get("error"), failureCause=entry.get("failureCause"),
                     code=entry.get("code"), cancel=entry.get("cancel"))
+    if entry.get("learnedNothing"):
+        # The engine finished, and the comparison found that the model tells nothing apart (search_jobs.drop_unlearned).
+        view.update(state="failed", stage="failed", error=entry.get("error"))
+        view.pop("modelId", None)
+    held = search_jobs.hold(project, entry, view)
+    kept_state = held["state"] if held["state"] != view["state"] else None  # what the lists read
+    if not search_jobs.works_on(job_id):
+        view = held
     view.update({k:entry[k] for k in ("initialization", "weightFile", "weightsSha256", "initializationWarning") if k in entry})
     view["createdBy"] = entry.get("created_by")
     view["manifestDigest"] = entry.get("manifestDigest")
@@ -2508,9 +2716,10 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
             key=(project["project_dir"], job_id), single_pass=project["task"] == "anomaly")
     cancel = view.get("cancel") or {}
     updated_cancel = cancel.get("requested") and cancel != entry.get("cancel")
-    if not approval_revision.previewing.get() and (entry.get("last_state") != view["state"] or updated_cancel):
+    kept_state = kept_state or view["state"]
+    if not approval_revision.previewing.get() and (entry.get("last_state") != kept_state or updated_cancel):
         with store.edit_job(project,job_id) as current:
-            current["last_state"] = view["state"]
+            current["last_state"] = kept_state
             if updated_cancel:
                 current["cancel"] = cancel
             if view["state"] == "failed" and entry["kind"] == "training":
@@ -2585,7 +2794,9 @@ def cancel_job(project_id: str, job_id: str, request: Request):
             response = search_jobs.cancel(request, project, job_id)
             return visible_job(response, getattr(request.state, "team_actor", None))
         view = _job_view(request, project, job_id, entry)
-    if view["state"] in ("done", "failed"):
+        # A candidate that waits for its comparison has nothing left to stop; its search has.
+        waits = entry.get("comparison") and search_jobs.child_view(request, project, job_id, entry)["state"] == "done"
+    if view["state"] in ("done", "failed") or waits:
         raise ApiV2Error(409, "job_finished", "이미 끝난 작업은 중지할 수 없습니다.")
     if view["state"] in ("stopped", "stopping"):
         return view
@@ -2604,13 +2815,18 @@ def cancel_job(project_id: str, job_id: str, request: Request):
 
 # ---------------------------------------------------------------- models
 
-def _model(request: Request, project: dict, model_id: str, *, kind=None) -> dict:
+def _model(request: Request, project: dict, model_id: str, *, kind=None, require_files=True) -> dict:
     entry = require_model_kind(project, model_id, kind=kind)
     if entry.get("deletedAt"):
         raise ApiV2Error(410, "model_deleted", "저장 파일이 삭제된 모델입니다.")
     view = _job_view(request, project, model_id, entry)
     if view["state"] != "done":
-        raise ApiV2Error(409, "model_not_ready", "학습이 끝난 모델만 쓸 수 있습니다.")
+        raise ApiV2Error(409, "model_not_ready",
+                         "후보 시험이 끝나지 않은 후보입니다. 비교가 끝난 뒤 사용하십시오."
+                         if entry.get("comparison") == "waiting" and view["state"] == "running"
+                         else "학습이 끝난 모델만 쓸 수 있습니다.")
+    if require_files:
+        model_description.require(project, model_id)
     return entry
 
 
@@ -2626,20 +2842,17 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
     model got wrong, by photo id, after such a change. Raises ApiV2Error from the engine."""
     from backend.engine.getitune_runtime import classifier
     if project["task"] == "detection":
-        from backend.engine.getitune_detection import Detector
-        try:
-            with model_manifests.refusing():
-                return Detector(project, model_id).saved_evaluation(override)
-        except (OSError, ValueError, RuntimeError) as exc:
-            raise ApiV2Error(502, "engine_error", str(exc)) from None
+        return stored_results.detector(project, model_id, override)
     model = classifier(model_id, Path(project["models_dir"]))
-    entry = store.job_entry(project, model_id)
+    entry = stored_results.row(project, model_id)
+    if "evaluation" in (entry.damaged or ()):
+        raise stored_results.Unread()  # It is not made again: nobody could say what was damaged.
     search = store.job_entry(project, entry["searchId"]) if model and entry.get("validationOnly") and entry.get("searchId") else {}
     held_out = bool(model and search.get("automatic") and (search.get("selectedModelId") == model_id
                                                            or search.get("last_state") in search_jobs.TERMINAL))
 
     def have():
-        kept = store.job_entry(project, model_id).get("evaluation")
+        kept = _kept_evaluation(project, model_id)
         # A candidate opened while its search was still comparing kept a validation-only evaluation.
         return None if kept and held_out and not kept.get("heldOut") and kept.get("split") == "val" else kept
 
@@ -2650,6 +2863,13 @@ def _evaluate(request: Request, project: dict, model_id: str, override=None) -> 
         return _evaluate_classes(request, project, model_id, model, entry, search, held_out)
 
     return evaluation_jobs.evaluated(project, model_id, "held out" if held_out else "own", have, make)
+
+
+def _kept_evaluation(project, model_id):
+    entry = stored_results.row(project, model_id)
+    if "evaluation" in entry.damaged:
+        raise stored_results.Unread()
+    return entry.get("evaluation")
 
 
 def _evaluate_classes(request, project, model_id, model, entry, search, held_out):
@@ -2675,7 +2895,7 @@ def _evaluate_classes(request, project, model_id, model, entry, search, held_out
             rows = rows_after_a_move(project, model, entry)
             if rows is None:
                 raise ApiV2Error(404, "dataset_changed", "학습 이후 데이터가 바뀌었습니다.")
-        kept = store.job_entry(project, model_id).get("evaluation")
+        kept = _kept_evaluation(project, model_id)
         if kept:
             return kept
         with model_manifests.refusing():
@@ -2721,6 +2941,8 @@ def _evaluate_classes(request, project, model_id, model, entry, search, held_out
 
 def _field_policy(project, model_id, model, state):
     from . import field_evidence
+    if model is not None:
+        stored_results.require(project, model_id, "validation_scores.json")
     facts = _validation_policy(model, state)
     from .verdict import NO_VALID_CUTOFF, OF_TRAINING
     # A comparison reads the model with its own validation: answers that are kept with an evaluation know no field evidence.
@@ -2778,23 +3000,28 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     project = _project(request)
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
         _classification(project)
-    entry = require_model_kind(project, model_id, kind="managed")
+    entry = stored_results.row(project, model_id, require_model_kind(project, model_id, kind="managed"))
     tell_waiting = getattr(request.state, "tell_waiting", True)
     from .display_names import display_zone, model_reference
     name = model_reference(project, model_id, entry=entry, zone=display_zone(request))
     if entry.get("deletedAt"):
         from .lifecycle import pending_model_cleanup
-        summary = entry["resultSummary"]
+        summary = entry.get("resultSummary")
+        if not summary:
+            raise stored_results.Unread()
         if "evaluationFacts" not in summary:
             from .designation import summarize
-            state, _ = store.metadata(project)
-            summary = dict(summary, evaluationFacts=summarize(project, dict(state, photos={}), summary))
+            state = store.without_photos(*store.metadata(project))
+            facts = summarize(project, state, summary)
+            summary = dict(summary, evaluationFacts=missed_evidence.keep_misses(project, state, model_id, entry, facts))
         return {**summary, "modelId":model_id, "deletedAt":entry["deletedAt"], "modelDisplayName":name,
                 "cleanupPending":bool(pending_model_cleanup(project, {model_id: entry})),
                 "manifestDigest":entry.get("manifestDigest"), "legacyModel":not bool(entry.get("manifestDigest"))}
     _model(request, project, model_id, kind="managed")
     project = _project(request)
-    entry = store.job_entry(project, model_id)
+    entry = stored_results.row(project, model_id)
+    if "frozenResults" in (entry.damaged or ()) and not entry["frozenResults"]:
+        raise stored_results.Unread()  # Nothing of it can be shown.
     if entry.get("inputFormatBlocked"):
         # Never run a new evaluation or derive a current operating policy from a held checkpoint.
         if "frozenResults" not in entry:
@@ -2802,49 +3029,62 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         from .designation import summarize
         recorded = entry["frozenResults"]
         trained = model_manifests.model_state(project, model_id)
-        return dict(recorded, modelDisplayName=name, inputFormatBlocked=True,
+        if unread := missed_evidence.unreadable(project, model_id, entry):
+            return dict(recorded, modelId=model_id, modelDisplayName=name, inputFormatBlocked=True,
+                        unreadResults=unread, evaluationFacts=None, operatingEvidence=None)
+        return dict(recorded, modelId=model_id, modelDisplayName=name, inputFormatBlocked=True,
                     evaluationFacts=summarize(project, trained, recorded), operatingEvidence=None)
     if "frozenResults" in entry:
-        result = {**entry["frozenResults"], "modelDisplayName": name}
+        result = {**entry["frozenResults"], "modelId": model_id, "modelDisplayName": name}
         if project["task"] in ("detection", "segmentation") and "pretrainedWeights" not in result:
-            meta = Path(project["models_dir"]) / model_id / "model_meta.json"
-            if meta.is_file() and not meta.is_symlink():
+            if meta := stored_results.described(project, model_id, "model_meta.json"):
                 from backend.engine.training_recipes import recorded_pretrained_status
-                result["pretrainedWeights"] = recorded_pretrained_status(json.loads(meta.read_text(encoding="utf-8")))
+                result["pretrainedWeights"] = recorded_pretrained_status(meta)
     else:
         result = _record_results(request, project, model_id, name, entry)
     if result.get("family") == "patch" and entry.get("manifestDigest") and result.get("photos"):
         from .patch_family import evaluation_photos
         result = evaluation_photos(project, entry["manifestDigest"], result)
+    unread = missed_evidence.unreadable(project, model_id, None)
+    if unread:
+        result = dict(result, unreadResults=unread)
     if project["task"] in ("detection", "segmentation") and not result.get("family") == "patch" and "perClass" in result:
         from .localization_gate import detection_counts, policy, segmentation_counts, validation_recall
         state = store.metadata(project)[0]
-        if project["task"] == "detection" and entry.get("manifestDigest"):
+        if project["task"] == "detection" and entry.get("manifestDigest") and "training" not in unread:
             evaluation = _evaluate(request, project, model_id, state.get("review_threshold"))
             result.update(_detection_results(project, model_id, state, evaluation))
         result = model_manifests.evaluation_labels(project, entry.get("manifestDigest"), result)
-        counts = detection_counts(result) if project["task"] == "detection" else segmentation_counts(result.get("photos", []))
+        if "training" in unread:
+            counts = {}  # Automatic pass stays held, and no number is given.
+        else:
+            counts = detection_counts(result) if project["task"] == "detection" else segmentation_counts(result.get("photos", []))
         if project["task"] == "segmentation":
             from .localization_gate import recall_first_sorting
             result["recallFirstSorting"] = recall_first_sorting(
                 (p["defective"], p["score"]) for p in result.get("photos", [])
                 if p.get("split") == "val" and "score" in p)
         facts = policy(project, model_id, state, counts)
+        if "training" in unread:
+            facts = dict(facts, reason="model_evidence_unavailable", reviewAllNormal=True)
         if state.get("activeModelId") == model_id:
             from . import designation
             criterion = designation.operating_criterion(project, state, model_id)
             facts = designation.describe_field_policy(facts, criterion)
-        result = dict(result, validationRecall=validation_recall(project["task"], result, counts),
+        result = dict(result, validationRecall=(
+                          None if "training" in unread else validation_recall(project["task"], result, counts)),
                       operatingEvidence=_evidence_view(model_id, facts, store.miss_rate_target(state), tell_waiting=tell_waiting),
                       passEvidence=dict(result.get("passEvidence") or {}, allowAutomaticPass=not facts["reviewAllNormal"]))
         result.pop("fieldConfig", None)
     assessment = None
     if project["task"] in ("classification", "anomaly"):
         live = store.read_state(project)
+        # The first results request may just have recorded the held-out predictions.
+        recorded = stored_results.row(project, model_id, live["jobs"][model_id])
         if project["task"] == "classification":
             from . import classification_assessment
-            # The first results request may just have recorded the held-out predictions.
-            assessment = classification_assessment.read(project, live, model_id, live["jobs"][model_id])
+            assessment = missed_evidence.or_unknown(
+                project, model_id, lambda: classification_assessment.read(project, live, model_id, recorded))
             if assessment:
                 result = dict(result, validationPolicy=assessment.policy)
         result = dict(result, operatingEvidence=_operating_evidence(project, model_id, result, live, tell_waiting=tell_waiting))
@@ -2863,10 +3103,9 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             result = dict(result, currentLabels=targets)
     from .designation import needs_pretrained_file, summarize
     state, counts = store.metadata(project)
-    facts_state = dict(state, photos={}, labels=[*state.get("labels", []), *(counts.get("labels") or {})])
+    facts_state = store.without_photos(state, counts)
     if project["task"] == "classification" and result.get("mistakes"):
-        from .missed_evidence import mistake_kinds
-        result = dict(result, mistakes=mistake_kinds(project, entry, facts_state, result["mistakes"]))
+        result = dict(result, mistakes=missed_evidence.mistake_kinds(project, model_id, entry, facts_state, result["mistakes"]))
     if project["task"] in ("detection", "segmentation"):
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id))
     if inspection_region.lost_in_search(project, entry):
@@ -2875,8 +3114,12 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if field_learning.designated_uncompared(project, state, model_id):
         result = dict(result, designatedUncompared=True)
     # A held-out result that cannot be replayed keeps its stored figures (never fewer misses).
-    replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(live["jobs"][model_id]))
-    evaluation = assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result)
+    replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(recorded))
+    evaluation = None if unread else (
+        assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, result))
+    if evaluation and project["task"] == "classification":
+        evaluation = missed_evidence.keep_misses(project, facts_state, model_id, recorded, evaluation,
+                                                 assessment if replayed else None)
     return dict(result, evaluationFacts=evaluation)
 
 
@@ -2896,11 +3139,15 @@ def _operating_evidence(project, model_id, result, state=None, *, tell_waiting=T
         if not (anomaly_task and result.get("photos") and (root / "anomaly-results.json").is_file()
                 and (root / "patchcore-input.json").is_file()):
             return missing
-    if anomaly_task:
-        facts = _anomaly_data(project, model_id, state)[2]
-    else:
+    def read():
+        if anomaly_task:
+            return _anomaly_data(project, model_id, state)[2]
         from backend.engine.getitune_runtime import classifier
-        facts = _field_policy(project, model_id, classifier(model_id, Path(project["models_dir"])), state) or {}
+        return _field_policy(project, model_id, classifier(model_id, Path(project["models_dir"])), state) or {}
+
+    facts = missed_evidence.or_unknown(project, model_id, read)
+    if facts is None:
+        return dict(missing, reason="model_evidence_unavailable")
     if "missRateUpper95" not in facts and not facts.get("onlyGoodCalibration"):
         return missing
     if state.get("activeModelId") == model_id:
@@ -2929,7 +3176,7 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
     return dict(modelId=model_id, status=status, passCriterion=facts.get("passCriterion"), registeredUnits=facts.get("registeredUnits"),
                 verifiedOpenedUnits=facts.get("verifiedOpenedUnits"), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, caught=n-misses,
-                **{key: facts.get(key) for key in ("reason", "missRateUpper95", "additionalZeroMissDefectsNeeded",
+                **{key: facts.get(key) for key in ("reason", "remedy", "missRateUpper95", "additionalZeroMissDefectsNeeded",
                    "autoOkOverride", "onlyGoodCalibration", "targetReviewShare", "validationReviewRanking",
                    "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason")},
                 validationDefects=(facts.get("fieldConfig") or {}).get("validationDefects", n),
@@ -2945,7 +3192,7 @@ def _record_results(request, project, model_id, name, entry):
         result = _legacy_results(project, model_id, folder, entry)
     meta = folder / ("patchcore-input.json" if project["task"] == "anomaly" else "model_meta.json")
     if meta.is_file():
-        saved = json.loads(meta.read_text(encoding="utf-8"))
+        saved = stored_results.described(project, model_id, meta.name)
         result["trainingOptions"] = saved.get("trainingOptions", saved.get("advanced", {}))
         if project["task"] in ("detection", "segmentation"):
             from backend.engine.training_recipes import recorded_pretrained_status
@@ -2978,20 +3225,20 @@ def _record_results(request, project, model_id, name, entry):
 def _legacy_results(project, model_id, folder, entry):
     """Never initiate engine evaluation or infer historic policy from today's catalogue."""
     result = dict(modelId=model_id, task=project["task"])
-    if entry.get("resultSummary"):
-        return {**result, **entry["resultSummary"]}
-    if evaluation := entry.get("evaluation"):
+    if summary := stored_results.summary(entry):
+        return {**result, **summary}
+    if evaluation := stored_results.row(project, model_id, entry).get("evaluation"):
         return {**result, **{k: evaluation[k] for k in (
             "split", "usedForSelection", "correct", "total", "evaluatedAt", "confusion", "mistakes"
         ) if k in evaluation}}
     saved = folder / "detection_evaluation.json"
     if saved.is_file() and not saved.is_symlink():
-        return {**result, **{k: v for k, v in json.loads(saved.read_text(encoding="utf-8")).items()
+        return {**result, **{k: v for k, v in stored_results.file(project, model_id, saved.name).items()
                              if k != "validationScores"}}
     for name in ("patch-results.json", "segmentation-results.json", "anomaly-results.json", "validation-only.json"):
         saved = folder / name
         if saved.is_file() and not saved.is_symlink():
-            result["photos"] = json.loads(saved.read_text(encoding="utf-8"))
+            result["photos"] = stored_results.file(project, model_id, name)
             if name == "segmentation-results.json":
                 from .localization_gate import segmentation_counts, validation_recall
                 result["validationRecall"] = validation_recall("segmentation", result, segmentation_counts(result["photos"]))
@@ -3044,7 +3291,7 @@ def _model_results(request, project, model_id):
     try:
         evaluation = _evaluate(request, project, model_id, state.get("review_threshold"))
     except ApiV2Error as exc:
-        kept = store.job_entry(project,model_id).get("evaluation")
+        kept = stored_results.row(project, model_id).get("evaluation")
         if exc.status != 404 or kept is None:
             if exc.status == 404:  # the engine's "data changed since training", with no kept evaluation
                 raise ApiV2Error(409, "model_stale", exc.message) from None
@@ -3056,23 +3303,24 @@ def _model_results(request, project, model_id):
     duplicates = _duplicates(state)
     mistakes = [{"photo": (_photo_view(project, state, m["photoId"], duplicates)
                            if m.get("photoId") in state["photos"] else None),
-                 **{k: m[k] for k in ("name", "truth", "prediction", "confidence", "summary")}}
-                for m in evaluation["mistakes"]]
+                 **{k: m.get(k) for k in ("name", "truth", "prediction", "confidence", "summary")}}
+                for m in evaluation.get("mistakes") or []]
     from backend.engine.getitune_runtime import classifier
     from .explanations import result_photos
     model = classifier(model_id, Path(project["models_dir"]))
+    if model is not None:
+        stored_results.require(project, model_id, "validation_scores.json")
     policy = _validation_policy(model, state)
     explanation_photos = result_photos(project, model, model_id, state, evaluation=evaluation)
     return {"modelId": model_id, "stale": stale, "validationPolicy": policy,
             **({"explanationPhotos": explanation_photos} if explanation_photos is not None else {}),
-            **{k: evaluation[k] for k in ("split", "usedForSelection", "correct", "total", "evaluatedAt", "confusion")},
+            **{k: evaluation.get(k) for k in ("split", "usedForSelection", "correct", "total", "evaluatedAt", "confusion")},
             "mistakes": mistakes}
 
 
 @router.post("/projects/{project_id}/models/{model_id}/predict", responses=output.json_response(output.PredictionResponse), openapi_extra=policy('upload', upload='file'))
 async def predict(project_id: str, model_id: str, request: Request, explain: bool = False):
     """Multipart with one image in ``file``."""
-    from . import drift_watch
     received_at = time.time()
     project = _project(request)
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
@@ -3080,7 +3328,8 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     try:
         form = await request.form(max_files=2, max_fields=5)
     except Exception as exc:
-        raise ApiV2Error(422, "invalid_request", f"사진을 읽지 못했습니다: {exc}") from None
+        logging.getLogger(__name__).exception("Could not read uploaded photos")
+        raise ApiV2Error(422, "invalid_request", "사진을 읽지 못했습니다. 사진을 확인한 뒤 다시 시도하십시오.") from exc
     try:
         charge(request, (v for _, v in form.multi_items()))
         upload = form.get("file")
@@ -3094,29 +3343,32 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     if len(data) > MAX_FILE_BYTES:
         raise ApiV2Error(413, "too_large", "사진이 너무 큽니다 (50 MiB 이하).")
     started = time.monotonic()
-    # A photo that cannot be judged is refused with its own reason, whatever is known about the model.
-    await run_in_threadpool(require_original_bytes, data)
-    try:
-        files = await run_in_threadpool(_files_for_answer, project, model_id)
-    except model_binding.Changed as exc:
-        # The same answer as in an inspection: a photo for a person, and nothing that this model says about it.
-        return dict(modelId=model_id, name=name, prediction=None, confidence=None, verdict="REVIEW", reason=exc.code,
-                    heldModelGood=False, processingMs=round((time.monotonic() - started) * 1000, 2))
-    with model_files.using(files):
-        result = await run_in_threadpool(_predict, request, project, model_id, data, name)
-    if explain and project["task"] != "image_enhancement":
-        from .explanations import single
+    with store.one_reading():
+        # A photo that cannot be judged is refused with its own reason, whatever is known about the model.
+        await run_in_threadpool(require_original_bytes, data)
+        from . import inspection
+        stamp = await run_in_threadpool(inspection.carry.runtime_stamp, Path(project["models_dir"]) / model_id)
         try:
+            files = await run_in_threadpool(_files_for_answer, project, model_id)
+        except model_binding.Changed as exc:
+            # The same answer as in an inspection: a photo for a person, and nothing that this model says about it.
+            return dict(modelId=model_id, name=name, prediction=None, confidence=None, verdict="REVIEW", reason=exc.code,
+                        heldModelGood=False, processingMs=round((time.monotonic() - started) * 1000, 2))
+        with model_files.using(files):
+            result = await run_in_threadpool(_predict, request, project, model_id, data, name)
+        if explain and project["task"] != "image_enhancement":
+            from .explanations import single
+            try:
+                with model_files.using(files):
+                    preview = await run_in_threadpool(single, project, model_id, data, result.get("prediction"), inline=inline)
+                for key, value in preview.items():
+                    result.setdefault(key, value)
+            except (OSError, ValueError, SyntaxError):
+                logging.getLogger(__name__).exception("Prediction preview unavailable")
+        await run_in_threadpool(inspection_region.recheck, project, result)
+        if project["task"] != "image_enhancement":
             with model_files.using(files):
-                preview = await run_in_threadpool(single, project, model_id, data, result.get("prediction"), inline=inline)
-            for key, value in preview.items():
-                result.setdefault(key, value)
-        except (OSError, ValueError, SyntaxError):
-            logging.getLogger(__name__).exception("Prediction preview unavailable")
-    await run_in_threadpool(inspection_region.recheck, project, result)
-    if result.get("verdict") == "OK" and drift_watch.overlaps(
-            (await run_in_threadpool(store.metadata, project))[0], model_id, received_at):
-        result.update(verdict="REVIEW", reason="drift_hold", heldModelGood=True)
+                result = await run_in_threadpool(inspection.judge_single, project, model_id, result, received_at, files, stamp)
     from .field_evidence import ANSWER
     result.pop(ANSWER, None)   # for the records of an inspection and of a line
     return dict(result, processingMs=round((time.monotonic() - started) * 1000, 2))
@@ -3130,7 +3382,17 @@ def _files_for_answer(project, model_id):
     try:
         return model_binding.load(project, model_id)
     except (OSError, ValueError) as exc:
-        raise ApiV2Error(502, "engine_error", f"판정하지 못했습니다: {exc}") from None
+        # No photo was looked at yet: another photo does not help here.
+        logging.getLogger(__name__).exception("The files of model %s could not be read for a photo", model_id)
+        why = str(exc) if isinstance(exc, model_files.Linked) else "모델 파일을 읽을 수 없습니다."
+        raise ApiV2Error(502, "model_files_unreadable",
+                         f"{why} 사진은 판정하지 않았습니다. 서버 관리자에게 이 모델의 파일을 확인하도록 요청하십시오.") from exc
+
+
+def _photo_state(project, model_id, entry):
+    """The settings of now that judge one photo. No photo and no other model is read for it."""
+    state, counts = store.metadata(project)
+    return dict(store.without_photos(state, counts), jobs={model_id: entry})
 
 
 def _predict(request: Request, project: dict, model_id: str, data: bytes, name: str, *, policy_state=None, runtime=None, audit=False) -> dict:
@@ -3145,10 +3407,12 @@ def _predict_photo(request, project, model_id, data, name, *, policy_state, runt
     entry = require_model_kind(project, model_id)
     spec = entry.get("enhancement")
     if spec:
-        sidecar = model_files.stored(Path(project["models_dir"]) / model_id / "model_meta.json")
-        if sidecar is None or json.loads(sidecar).get("enhancement") != spec:
+        sidecar = model_description.require(project, model_id)
+        if sidecar.get("enhancement") != spec:
             raise ApiV2Error(409, "enhancement_mismatch", "학습에 기록된 화질 개선 레시피를 확인하십시오.")
     try:
+        if policy_state is None:
+            policy_state = _photo_state(project, model_id, entry)
         model_input, region = inspection_region.prepare(project, data, policy_state)
     except inspection_region.READ_ERRORS:
         logging.getLogger(__name__).exception("Inspection region unavailable")
@@ -3180,7 +3444,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     from PIL import Image, ImageOps, UnidentifiedImageError
     from backend.api.routes_evaluation import _evaluation_class_semantics
     from backend.engine.checkpoint_paths import trusted_checkpoint
-    _model(request, project, model_id)
+    with inspection_writes.prediction_write():  # reading the model can update its training receipt
+        _model(request, project, model_id)
     if project["task"] == "image_enhancement":
         from .enhancement import prediction
         return prediction(project, model_id, data, name)
@@ -3204,7 +3469,7 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
         result = patch.predict(io.BytesIO(data))
         digest = save_overlay(Path(project["models_dir"]) / model_id, result)
         from .inspection import lacks_one_good_class
-        if lacks_one_good_class(project, policy_state or store.metadata(project)[0], meta=patch.meta):
+        if lacks_one_good_class(project, policy_state or store.without_photos(*store.metadata(project)), meta=patch.meta):
             result.update(verdict="REVIEW", reason="normal_label_changed", heldModelGood=False)
         return dict(modelId=model_id, name=name, **result,
                     heatmapUrl=_heatmap_url(project, model_id, digest) if digest else None)
@@ -3241,8 +3506,10 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
             reason = "box_limit" if truncated else None
             if verdict == "OK":
                 from .localization_gate import measured_counts, policy
-                gate = policy(project, model_id, state, measured_counts(detector, state.get("review_threshold")))
-                if gate["reviewAllNormal"]:
+                with inspection_writes.prediction_write():  # a changed threshold can require a new evaluation
+                    gate = missed_evidence.or_unknown(project, model_id, lambda: policy(
+                        project, model_id, state, measured_counts(project, model_id, state.get("review_threshold"), detector)))
+                if not gate or gate["reviewAllNormal"]:
                     verdict, reason = "REVIEW", "unverified_empty_detection"
             extra = {}
             if getattr(detector, "meta", {}).get("family") == "oriented":
@@ -3272,7 +3539,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
             prediction = result.predictions.get("predicted_class")
             confidence = result.predictions.get("confidence")
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
-        raise ApiV2Error(502, "engine_error", f"판정하지 못했습니다: {exc}") from None
+        logging.getLogger(__name__).exception("Prediction failed for model %s", model_id)
+        raise ApiV2Error(502, "engine_error", "모델이 이 사진을 판정하지 못했습니다. 다른 사진으로 다시 시도하십시오.") from exc
     classes = [str(name) for name in (metadata.get("classes") or [])]
     roles = (_evaluation_class_semantics({**metadata, "classes": classes}, "classification") or {}).get("roles")
     confidence = _confidence(confidence)
@@ -3282,17 +3550,21 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
     if not rule.one_good_class(state, normal):   # ``inspection.lacks_one_good_class``
         return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
                 "verdict": "REVIEW", "reason": "normal_label_changed", "heldModelGood": False}
-    policy = _field_policy(project, model_id, model, state)
+    own = rule.own_good_class(state, normal, metadata)
+    policy = missed_evidence.or_unknown(project, model_id, lambda: _field_policy(project, model_id, model, state),
+                                        _unread_policy(state))
     threshold = store.review_threshold(state)
     if policy:
         threshold = policy["effectiveThreshold" if prediction in normal else "effectiveDefectThreshold"]
     decision = rule.verdict(prediction, confidence, normal, threshold)
-    held = decision == "OK" and (not policy or policy["reviewAllNormal"])
+    held = decision == "OK" and (not own or not policy or policy["reviewAllNormal"])
+    reason = "normal_label_changed" if prediction in normal and not own else None
     if held:
         decision = "REVIEW"
+        if (policy or {}).get("reason") == "label_added_after_training":
+            reason = policy["reason"]
     return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
-            "verdict": decision, "heldModelGood": held,
-            **({"reason": "normal_label_changed"} if held and not rule.own_good_class(state, normal, metadata) else {})}
+            "verdict": decision, "heldModelGood": held, **({"reason": reason} if reason else {})}
 
 
 @router.put("/projects/{project_id}/photos/{photo_id}/annotation", responses=output.json_response(output.PhotoChanged), openapi_extra=policy('write', detection.Annotation))
@@ -3309,6 +3581,8 @@ def _put_annotation(request, project, photo_id, body):
         _refuse_while_busy(request, project, "박스를 수정", photo_edit=True)
         from .access import check_photo_claim
         check_photo_claim(request, state, photo_id)
+        from .label_requests import identity, refuse_open
+        refuse_open(state, [photo_id], identity(request))
         photo = _photo(project, state, photo_id)
         legacy_inputs.require_readable(photo)
         if not state.get("directionEnabled") and any(b.rotated and b.rotated.direction is not None for b in body.boxes):
@@ -3352,7 +3626,7 @@ def model_photo(project_id: str, model_id: str, photo_id: str, rendition: Litera
             if issue := legacy_inputs.source_issue(project, photo):
                 raise ApiV2Error(422, issue, INPUT_GUIDANCE[issue])
             edge = max(32, min(size or (256 if rendition == "thumbnail" else 2048), 2560))
-            return Response(_cached_jpeg(path, photo["sha256"], edge), media_type="image/jpeg")
+            return Response(_cached_jpeg(path, photo["sha256"], edge, rendition == "preview"), media_type="image/jpeg")
         with Image.open(path) as image:
             require_original(image)
             out = io.BytesIO()
@@ -3386,11 +3660,10 @@ def _anomaly_data(project, model_id, policy_state=None, *, operating=True):
     if root and model_files.bundle(root) is None:
         with model_manifests.refusing():
             training_options.finish_evidence(project, root, "anomaly")
-    text = model_files.stored(root / "anomaly-results.json") if root else None
-    if text is None:
+    rows = stored_results.file(project, model_id, "anomaly-results.json") if root else None
+    if rows is None:
         raise not_found("이상 탐지 모델")
-    rows = json.loads(text)
-    saved = json.loads(model_files.stored(root / "patchcore-input.json") or "{}")
+    saved = stored_results.described(project, model_id, "patchcore-input.json")
     return root, rows, _anomaly_facts(project, model_id, rows, saved, policy_state, operating=operating)
 
 
@@ -3427,7 +3700,7 @@ def _anomaly_results(project, model_id):
             if row["score"] is not None
             else None
         )
-        for polygon in row["polygons"]:
+        for polygon in row.get("polygons") or []:
             polygon["overlaps"] = polygon["score"] >= facts["threshold"]
     return dict(modelId=model_id, photos=rows, **facts)
 
@@ -3437,12 +3710,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
     output = dict(modelId=model_id, name=name, regions=[], score=None, verdict="REVIEW",
                   heatmapUrl=None, threshold=None, reason="model_evidence_unavailable", autoOkOverride=None)
     try:
-        if runtime is None:
+        with model_files.using(getattr(runtime, "files", None)):
             root, _, facts = _anomaly_data(project, model_id, policy_state)
-        else:
-            root, held = runtime.root, runtime.files
-            facts = _anomaly_facts(project, model_id, held.json("anomaly-results.json"),
-                                   held.json("patchcore-input.json"), policy_state)
         output.update(facts)
         from backend.engine.patchcore_runtime import evaluate, render
         from .image_cache import save_encoded_mask
@@ -3467,6 +3736,8 @@ def _anomaly_predict(project, model_id, data, name, policy_state=None, runtime=N
             keep_answer(output)
             # Not a defect measurement, and never a pass: a person looks at the capture.
             output.update(verdict="REVIEW", reason=anomaly.CAPTURE_FAULT, heldModelGood=False, captureFault=fault)
+    except inspection_writes.InspectionStopped:
+        raise
     except Exception:
         logging.getLogger(__name__).exception("PatchCore prediction failed")
         output["processingError"] = "processing_failed"
@@ -3744,6 +4015,7 @@ def _photo_reindex(request, *, preview):
             reindex_changed()
         existing_labels = set(store.all_labels(state))
         by_folder = {store.class_folder(label): label for label in existing_labels}
+        new_labels = {}
         rebuilt = {}
         for path, digest in files.items():
             if path in old and digest == old[path][1]["sha256"]:
@@ -3753,9 +4025,17 @@ def _photo_reindex(request, *, preview):
                 if path.parent not in (store.unlabeled_dir(project), store.photos_dir(project)):
                     if path.parent.parent != store.photos_dir(project) or project["task"] in ("detection","segmentation"):
                         raise ApiV2Error(422, "invalid_layout", "사진 폴더 구조를 확인하십시오.")
-                    label = by_folder.get(path.parent.name) or store.clean_label(path.parent.name)
+                    label = by_folder.get(path.parent.name)
+                    if label is None:
+                        # A folder of a label that is there already, or of one from this run, whatever its spelling.
+                        label = store.canonical_label(state, store.clean_label(path.parent.name))
+                        label = new_labels.get(store.label_key(label), label)
+                        by_folder[path.parent.name] = label
                     if project["task"] == "classification" and label not in existing_labels:
                         _refuse_while_busy(request, project, "이름표를 추가")
+                        label_names.add(project, state, [label], source="stored")
+                        existing_labels.add(label)
+                        new_labels[store.label_key(label)] = label
                 elif path.parent != (store.photos_dir(project) if project["task"] in ("detection","segmentation") else store.unlabeled_dir(project)):
                     raise ApiV2Error(422, "invalid_layout", "사진 폴더 구조를 확인하십시오.")
                 try:
@@ -3770,7 +4050,7 @@ def _photo_reindex(request, *, preview):
                     state.setdefault("replacedPhotos", {})[old[path][0]] = pid
                 photo = dict(label=label, file=path.name, name=path.name, split=None, sha256=digest,
                              added_at=time.time(), width=width, height=height, pixelSha256=pixels)
-                if label and path.parent.name in by_folder:
+                if label and path.parent.name != label:
                     photo["storageFolder"] = path.parent.name
                 if project["task"] in ("detection","segmentation"):
                     photo.update(reviewed=False, boxes=[], revision=0)
@@ -3788,8 +4068,6 @@ def _photo_reindex(request, *, preview):
         state.setdefault("photoTombstones", {}).update(
             {pid: state["photos"][pid]["sha256"] for pid in state["photos"].keys() - rebuilt.keys()}
         )
-        for label in {photo["label"] for photo in rebuilt.values()}:
-            store.label_by_photo(state, label)
         state["photos"] = rebuilt
         verify_storage(project, state, reindex=True)
         # Outside writers do not hold the project lock. Recovery of missing copies can take time.
@@ -3822,6 +4100,8 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         training_options.invalid("복원 모델은 고정된 입력·목표 사진 쌍으로 평가합니다. 현재 이름표로 다시 평가할 수 없습니다.")
     if not job.get("manifestDigest"):
         raise ApiV2Error(409, "model_stale", "기존 모델에는 시험 사진 기록이 없습니다.")
+    if not isinstance(job.get("evaluations", []), list):
+        raise stored_results.Unread()  # There is no list to add the new one to, and the damaged one stays as it is.
     state = inspection_region.for_reevaluation(
         project, model_manifests.model_state(project, model_id), model_id)
     _check_evaluation_region(state, expected_region_revision)
@@ -3868,7 +4148,8 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         state.update(labels=list(dict.fromkeys([*store.all_labels(live), *(p["label"] for p in included.values() if p.get("label"))])),
                      normal_label=store.normal_label(live),
                      normal_aliases=live.get("normal_aliases", []), explicit_roles=store.explicit_roles(live),
-                     normalLabelRequired=bool(live.get("normalLabelRequired")))
+                     normalLabelRequired=bool(live.get("normalLabelRequired")),
+                     labelRenames=live.get("labelRenames", []))
     options = {"evaluationOf": job["manifestDigest"]}
     if project["task"] == "classification":
         options["normalRevision"] = live.get("normalRevision", 0)
@@ -3927,8 +4208,9 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
             openapi_extra=policy("read"))
 def model_evaluations(project_id: str, model_id: str, request: Request):
     project = _project(request)
-    return [inspection_region.history_record(project, item)
-            for item in store.job_entry(project, model_id).get("evaluations", [])]
+    # One that is damaged is left out, and ``unreadResults`` of the model's results says that one is missing.
+    entry = stored_results.row(project, model_id)
+    return [inspection_region.history_record(project, item) for item in entry.get("evaluations") or []]
 
 
 @router.get("/projects/{project_id}/models/{model_id}/evaluations/{evaluation_id}/missed",
@@ -3947,8 +4229,8 @@ def missed_evaluation_photos(project_id: str, model_id: str, evaluation_id: str,
 
 def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *, metric="missed"):
     from . import missed_evidence
-    entry = require_model_kind(project, model_id, kind="managed")
-    records = [e for e in entry.get("evaluations", []) if e.get("id") == evaluation_id]
+    entry = stored_results.row(project, model_id, require_model_kind(project, model_id, kind="managed"))
+    records = [e for e in entry.get("evaluations") or [] if e["id"] == evaluation_id]
     if entry.get("deletedAt") or not records:
         raise not_found("다시 평가한 기록")
     unavailable = ApiV2Error(409, "evaluation_photos_unavailable",
@@ -3998,7 +4280,7 @@ def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *
         items = []
         for row in selected[offset:offset + limit]:
             pid = row["photoId"]
-            photo, original = photos[pid], frozen[pid]
+            photo, original = photos[pid], frozen.get(pid) or {}
             if ((metric == "missed" and pid not in answers.defective)
                     or photo.get("split") != "test" or original.get("split") != "test"
                     or not photo.get("sha256") or original.get("sha256") != photo["sha256"]):
@@ -4007,5 +4289,5 @@ def _missed_evaluation_photos(project, model_id, evaluation_id, offset, limit, *
                               prediction=row.get("prediction"), modelVerdict=row.get("modelVerdict"),
                               verdict=row.get("verdict")))
         return dict(total=total, items=items)
-    except (KeyError, TypeError, AttributeError, OSError, ValueError) as exc:
+    except OSError as exc:  # The input of the training or of the evaluation is gone.
         raise unavailable from exc

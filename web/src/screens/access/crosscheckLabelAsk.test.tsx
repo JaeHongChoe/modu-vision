@@ -65,7 +65,7 @@ it('확인 요청이 501건이면 마지막 한 건까지 읽을 수 있어야 �
 });
 
 it('첫 500건에 없는 확인 대기 사진도 중복 요청을 안내하지 않는다', () => {
-  expect(render(false)).not.toContain('>확인 요청</button>');
+  expect(render(false)).not.toContain('>이름표 확인 요청</button>');
 });
 
 it('첫 500건은 실제로 목록에 표시된다', () => {

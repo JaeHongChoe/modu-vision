@@ -462,7 +462,8 @@ def test_a_hold_that_cannot_be_read_in_time_is_no_pass(own_pass, reviewers, monk
     monkeypatch.setattr(line_inference, "record_line", record)
     answer = infer(api, base, key, png(dot=0), request="slow", timeoutSeconds=3)
     must(held, "the record was not reached")
-    check(answer.status_code == 200 and answer.json()["reasons"] == [line_inference.STOP_UNCONFIRMED]
+    reason = "timeout" if fault == "late" else line_inference.STOP_UNCONFIRMED
+    check(answer.status_code == 200 and answer.json()["reasons"] == [reason]
           and answer.json()["verdict"] == "재검", answer.text)
     check(recorded(project, answer.json())["verdict"] == "재검", recorded(project, answer.json())["verdict"])
     again = infer(api, base, key, png(dot=0), request="slow", timeoutSeconds=3).raise_for_status().json()

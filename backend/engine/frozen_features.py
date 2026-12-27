@@ -43,13 +43,20 @@ class Features(nn.Module):
 
 @torch.inference_mode()
 def extract(model, paths, device):
-    features = []
-    for offset in range(0, len(paths), 8):
-        batch = []
-        for path in paths[offset:offset+8]:
+    # Keep the image buffers independent of the number of photos. Retaining each batch's
+    # NumPy view of a Torch allocation can pin much larger temporary CPU heap regions.
+    images = np.empty((8, 3, 256, 256), dtype=np.float32)
+    mean, std = np.float32(MEAN), np.float32(STD)
+    features = None
+    for offset in range(0, len(paths), len(images)):
+        batch = paths[offset:offset + len(images)]
+        for index, path in enumerate(batch):
             with Image.open(path) as image:
                 resized = image.convert("RGB").resize((256, 256), Image.Resampling.BILINEAR)
                 pixels = np.asarray(resized, dtype=np.float32) / 255
-            batch.append(((pixels - np.float32(MEAN)) / np.float32(STD)).transpose(2, 0, 1))
-        features.append(model(torch.from_numpy(np.stack(batch)).to(device)).cpu().numpy())
-    return np.concatenate(features)
+            images[index] = ((pixels - mean) / std).transpose(2, 0, 1)
+        values = model(torch.from_numpy(images[:len(batch)]).to(device)).cpu().numpy()
+        if features is None:
+            features = np.empty((len(paths), values.shape[1]), dtype=values.dtype)
+        features[offset:offset + len(batch)] = values
+    return features

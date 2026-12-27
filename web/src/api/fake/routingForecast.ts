@@ -74,7 +74,8 @@ export function fakeRoutingForecast(
         : {
             split,
             defects: stored.defects,
-            missed: stored.misses,
+            // 비교한 불량이 없으면 놓침은 0장이 아니라 미측정이다
+            missed: stored.defects ? stored.misses : null,
             missedLocations: saved?.missedLocations,
             minimum: MINIMUM,
             needed: Math.max(0, MINIMUM - stored.defects),

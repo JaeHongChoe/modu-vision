@@ -93,7 +93,7 @@ def photo_now(record):
     word = "REVIEW" if waits else decision or inspection.checked_result(item, details).get("verdict")
     row.update(verdict=SHOWN.get(word, REVIEW), humanVerdict=decision, decisionSourceRun=None if waits else out["sourceRun"])
     if waits:
-        row["carriedDecision"] = None
+        row.update(carriedDecision=None, reasons=["changed_evidence"])   # as the record of a waiting photo is written
     row = decision_records.show_verdict(row, state)
     if waits:
         why = out["returnedFor"] or ("disagreement" if out["disagreedRevision"] else "repeated_pass" if repeats_pass else "held")

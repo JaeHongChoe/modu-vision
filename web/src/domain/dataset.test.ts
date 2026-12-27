@@ -149,9 +149,15 @@ describe('개수와 빈 상태', () => {
   });
 
   it('사진이 하나도 없으면 비어 있다', () => {
-    expect(isEmptyDataset({ kind: 'classification', photos: {}, labels: [], unlabeled: [] })).toBe(
-      true,
-    );
+    expect(
+      isEmptyDataset({
+        kind: 'classification',
+        photos: {},
+        labels: [],
+        unlabeled: [],
+        settingsRevision: null,
+      }),
+    ).toBe(true);
     expect(isEmptyDataset(smallDataset())).toBe(false);
     expect(isEmptyDataset(detectionDataset(0, 0))).toBe(true);
   });
@@ -190,6 +196,7 @@ describe('양품 이름표', () => {
     expect(labelTone(null, '양품', [])).toBeUndefined();
     expect(labelTone('양품', '양품')).toBe('ok');
     expect(labelTone('OK', 'ok')).toBe('ok');
+    expect(labelTone('양품'.normalize('NFD'), '양품')).toBe('ok');
     expect(labelTone('양품', '불량')).toBe('bad');
   });
 });

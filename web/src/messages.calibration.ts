@@ -276,11 +276,13 @@ export const calibration = {
         : '불합격 표본에서 양품 비율이 중지 기준을 넘었습니다.';
     return why + ' 이 모델의 불합격 판정은 기준을 다시 맞출 때까지 모두 재검으로 갑니다.';
   },
-  noticeModel: (active: boolean, model: string) =>
-    active ? `자동 불합격 중지 · 운영 ${model}` : `자동 불합격 중지 · ${model} (운영 모델 아님)`,
+  noticeModel: (active: boolean, model: string, detail = false) =>
+    (detail ? '' : '자동 불합격 중지 · ') +
+    (active ? `운영 ${model}` : `${model} (운영 모델 아님)`),
   noticeView: '기준 맞춤 보기',
   noticeLoading: '자동 불합격 중지 여부를 확인하는 중입니다.',
-  noticeUnknown: (model: string) => `자동 불합격 중지 · 운영 모델 여부 미확인 · ${model}`,
+  noticeUnknown: (model: string, detail = false) =>
+    (detail ? '' : '자동 불합격 중지 · ') + `운영 모델 여부 미확인 · ${model}`,
   noticeFailed: '자동 불합격 중지 여부를 확인하지 못했습니다.',
   noticeTime: (at: string) => `중지 시각 ${at}`,
   noticeTrigger: (samples: number, overturned: number, pending = 0) =>

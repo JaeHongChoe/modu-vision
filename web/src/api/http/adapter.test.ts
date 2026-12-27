@@ -493,12 +493,36 @@ describe('HTTP 어댑터: 프로젝트 관리와 양품 이름표', () => {
       project({ normalLabel: k.includes('PATCH') ? '양품' : null, latestJob: null }),
     );
     const api = createHttpApi({ fetch: s.fetchImpl });
-    expect((await api.setNormalLabel('p1', '양품')).normalLabel).toBe('양품');
-    await api.setNormalLabel('p1', null);
+    expect((await api.setNormalLabel('p1', '양품', '"seen"')).normalLabel).toBe('양품');
+    await api.setNormalLabel('p1', null, '"seen"');
     expect(s.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { normalLabel: '양품' },
       { normalLabel: null },
     ]);
+  });
+  it('확인을 기다리는 사진이 있어 거절되면 두 장수를 나누어 알리고, 확인한 장수를 함께 보낸다', async () => {
+    const s = fakeServer((k) =>
+      k.includes('PATCH')
+        ? new Response(
+            JSON.stringify({
+              code: 'good_label_waiting',
+              message: '확인을 기다리는 사진이 있습니다.',
+              details: { openRequests: 0, unsettledMisses: 3 },
+            }),
+            { status: 409 },
+          )
+        : project({ latestJob: null }),
+    );
+    const api = createHttpApi({ fetch: s.fetchImpl });
+    await expect(api.setNormalLabel('p1', '양품', '"seen"', 2)).rejects.toMatchObject({
+      code: 'good_label_waiting',
+      openRequests: 0,
+      unsettledMisses: 3,
+    });
+    expect(s.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+      normalLabel: '양품',
+      unsettledMisses: 2,
+    });
   });
   it('프로젝트의 normalLabel을 화면 계약으로 옮긴다 (없으면 null)', async () => {
     const withLabel = createHttpApi({

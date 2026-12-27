@@ -1,3 +1,4 @@
+import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
 import { reviewedAfter } from '../../domain/reviewedState';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
@@ -24,6 +25,8 @@ import {
 import { drafts as DM } from '../../messages.assist';
 import { useEditorDataset, useReloadEditedPhoto } from '../../api';
 import { ExpertFlag } from '../access/ExpertFlag';
+import { useAwaitsAnswer } from '../access/useQuestions';
+import { question as Q } from '../../messages.secondlabel';
 import { useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -65,6 +68,8 @@ import { MaskRecoveryNotice } from './MaskRecoveryNotice';
 import { MaskExitGuard } from './MaskExitGuard';
 import { useHoldEditor } from './useOrganize';
 import { useClaimedPhoto } from '../access/ExpertSlot';
+import { useMarksHeld } from '../access/useOpenRequest';
+import { openRequest as OM } from '../../messages.secondlabel';
 import { maskRecovery as R } from '../../messages.editorFrame';
 
 interface Props {
@@ -314,6 +319,7 @@ export function SegmentationEditor({
   const drafts = useLabelDrafts(draftHost);
   const [shownId, setShownId] = useState<string | null>(null);
   const reduced = useReducedPhoto({
+    projectId,
     photoId: photo?.id,
     ready: Boolean(photo) && shownId === photo?.id && !assisting,
   });
@@ -356,6 +362,8 @@ export function SegmentationEditor({
   });
 
   useEditorPhoto(photo?.id, (id) => openRef.current(id));
+  const marksHeld = useMarksHeld(photo?.id);
+  const awaits = useAwaitsAnswer(projectId, photo?.id);
 
   if (!photo || !info) return null;
 
@@ -438,6 +446,7 @@ export function SegmentationEditor({
     goToId(list[Math.max(0, Math.min(list.length - 1, listIndex + d))]?.id);
 
   const markNoDefect = () => {
+    if (marksHeld) return toast(OM.decideFirst);
     if (!showMask) return;
     if (loading) return toast(L.loading);
     if (waiting) return toast(S.noEmptySave(cur + 1));
@@ -449,7 +458,8 @@ export function SegmentationEditor({
       return toast(S.maskPaintedNoDefect);
     if (act.refused() || !reduced.pass()) return;
     act.spend();
-    send(reviewedAfter(info.reviewed, { kind: 'confirm' }), () => {
+    send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
+      if (!mask.reviewed) return;
       toast(board.markedNone(cur + 1));
       const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
       if (next) setPhotoId(next);
@@ -459,6 +469,7 @@ export function SegmentationEditor({
   // 확인한 사진에서는 저장하지 않은 획이 있을 때만 한다 (획을 저장하고 다음 사진으로).
   const reviewable = canvasState.painted && (!info.reviewed || dirty);
   const confirmPhoto = () => {
+    if (marksHeld) return toast(OM.decideFirst);
     // 방금 마친 획은 아직 화면 상태(reviewable)에 없을 수 있다. 편집 영역에 직접 묻는다.
     const pending = canvas.current?.strokes().length ?? 0;
     if (showMask && loading) return toast(L.loading);
@@ -467,7 +478,8 @@ export function SegmentationEditor({
     if (act.refused()) return;
     act.spend();
     send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
-      if (!mask.reviewed || !hasAreas(mask)) return toast(S.emptyMask(cur + 1));
+      if (!hasAreas(mask)) return toast(S.emptyMask(cur + 1));
+      if (!mask.reviewed) return toast(awaits ? Q.savedOpen(cur + 1) : S.emptyMask(cur + 1));
       toast(L.confirmedAreas(cur + 1, paintedKinds(mask)));
       const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
       if (next) setPhotoId(next);
@@ -544,8 +556,9 @@ export function SegmentationEditor({
       recovery.restored();
   };
 
+  // 거절된 저장은 그 사진에서만 말한다. 다시 불러오지 못한 저장은 어느 사진에서나 편집을 막으므로 어디서나 보인다.
   const saveLine =
-    save.isError && !busySaving ? (
+    save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
           {M.saveFailed} {save.error.message}
@@ -760,6 +773,9 @@ export function SegmentationEditor({
               disabled={editBlocked}
               showMask={showMask}
               onShowMask={setShowMask}
+              onNewAreas={(id, revision) => {
+                if (!history.savedHere(id, revision)) changed(id);
+              }}
               onState={onState}
               onSave={() => saveStrokes()}
               onMaskChanged={() => void query.refetch()}
@@ -886,7 +902,7 @@ export function SegmentationEditor({
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={!loading && (editBlocked || !reviewable)}
+                      disabled={marksHeld || (!loading && (editBlocked || !reviewable))}
                       aria-disabled={loading || undefined}
                       onClick={confirmPhoto}
                     >
@@ -901,7 +917,9 @@ export function SegmentationEditor({
                     </Button>
                     <Button
                       size="sm"
-                      disabled={!loading && (editBlocked || dirty || canvasState.painted)}
+                      disabled={
+                        marksHeld || (!loading && (editBlocked || dirty || canvasState.painted))
+                      }
                       aria-disabled={loading || undefined}
                       title={canvasState.painted ? M.noDefect : undefined}
                       onClick={markNoDefect}
@@ -975,6 +993,7 @@ export function SegmentationEditor({
                 <WarningBox key={w.id} tone="warn" title={w.title} body={w.body} />
               ))}
             </div>
+            {!uploading && <AllowanceLine kind="uploads" />}
           </div>
         )}
       </div>
@@ -996,7 +1015,7 @@ export function SegmentationEditor({
                   : (readiness.reason ?? M.ready(done))}
         </span>
         <NextTrainingButton
-          variant={training.operate ? 'primary' : 'default'}
+          variant={training.operate && !training.settings ? 'primary' : 'default'}
           disabled={
             !operate || uploading || locked || pendingHidden || (!readiness.ready && !trySynthesis)
           }

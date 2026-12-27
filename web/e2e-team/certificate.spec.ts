@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './late';
 
 /** 관리 요약의 인증서 안내. 이 시험 서버는 만료일을 읽지 않으므로 답만 바꾸어 본다(날짜 계산은 서버의 단위 시험). */
 const ANSWERS = [

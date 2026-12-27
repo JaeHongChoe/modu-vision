@@ -1,5 +1,5 @@
 /**
- * 로그인 뒤 첫 화면(오늘)의 문구. 남은 재검 → 이어하기 → 새 검사 순서로 읽힌다.
+ * 로그인 뒤 첫 화면(오늘)의 문구. 확인 대기 → 이어하기 → 새 검사 순서로 읽힌다.
  * 검사 유형의 제목은 messages.ts의 `tasks`를 그대로 쓰고, 첫 화면 카드의 한 줄 설명만 여기에 둔다.
  */
 import type { TaskKind } from './api/types';
@@ -11,6 +11,8 @@ export const home = {
   summaryUnreachable: '서버에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
   summaryCaution:
     '이어하기에는 프로젝트의 진행 상태만 반영합니다. 자동 합격 표시가 없으면 합격 허용으로 판단하지 마십시오.',
+  uncounted:
+    '두 사람 확인 설정이나 기록이 바뀌는 중이라 남은 확인 장수와 자동 합격 상태를 읽지 못했습니다. 자동으로 다시 확인합니다.',
   passUnknown: '자동 합격 상태 미확인',
   retrySummary: '오늘 요약 다시 불러오기',
   recent: {
@@ -55,6 +57,7 @@ export const home = {
     /** 프로젝트가 지금 어디까지 왔는지에 따라 다음 할 일 */
     next: {
       view: '다음: 사진과 이름표 보기',
+      normal: '다음: 양품 이름표 확인',
       data: '다음: 사진과 이름표 정리',
       train: '다음: 학습 시작',
       training: '다음: 학습 진행 확인',
@@ -68,7 +71,7 @@ export const home = {
       start_inspection: '다음: 결과 확인 후 검사 시작',
       retrain_model: '다음: 결과 확인 후 다시 학습',
       open_inspection: '다음: 최근 검사 결과 보기',
-      review_inspection: '다음: 남은 재검 확인',
+      review_inspection: '다음: 확인 대기 사진 확인',
     },
     openAria: (name: string, next: string) => `'${name}' 열기. ${next}`,
     manage: '더보기',

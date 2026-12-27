@@ -22,7 +22,7 @@ from backend import line_timing as T
 from backend.api.v2 import line_inference as I, line_response as R, store
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.tests.test_crosscheck_linetime_2026_12_22 import (  # noqa: F401
-    event, reader, request, sample, sink, stop_reason, stopped_resend)
+    as_pass, event, reader, request, sample, sink, stop_reason, stopped_resend)
 from backend.tests.test_line_timing import forget_start, line, reasons  # noqa: F401
 from backend.tests.test_operating_model import _project
 from backend.tests.test_team_server import ORIGIN, team  # noqa: F401
@@ -366,7 +366,7 @@ def test_roles_empty_incomplete_and_resend(line, monkeypatch, recorder, stop_rea
             else:
                 assert empty.status_code in (403, 404)
     valid(line.send(request_key="resend", timeout=None))
-    monkeypatch.setattr(I, "current_answer", lambda p, first, **kw: dict(first, verdict="합격", normalRevision=-1))
+    monkeypatch.setattr(I, "current_answer", lambda p, first, **kw: as_pass(first, normalRevision=99))   # not the project's
     refusal = line.send(request_key="resend", timeout=None)
     reason = stop_reason("normal_label_changed")
     assert stopped_resend(line, refusal, reason)

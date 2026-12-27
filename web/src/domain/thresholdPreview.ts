@@ -193,7 +193,7 @@ export function stricterOrEqual(p: ThresholdPreview, t: number, ref: number): bo
 }
 
 export type SaveBlock =
-  'training_cutoff' | 'review_all_normal' | 'permission' | 'same' | 'looser' | 'more_missed';
+  NonNullable<ThresholdPreview['fixedReason']> | 'permission' | 'same' | 'looser' | 'more_missed';
 
 /**
  * 이 값으로 저장할 수 있는가. 이 화면은 합격을 쉽게 만드는 저장을 하지 않는다:
@@ -226,6 +226,35 @@ export function canReset(p: ThresholdPreview, canManage: boolean): boolean {
   if (p.source !== 'project') return false;
   const block = saveBlock(p, p.selectedThreshold, canManage);
   return block === null || block === 'same';
+}
+
+/** 판단 요약이 보이는 놓친 불량, 양품으로 오분류한 불량, 위치를 찾지 못한 불량 사진의 수 */
+export interface DecidedMisses {
+  missed?: number | null;
+  misclassifiedDefects?: number | null;
+  missedLocations?: number | null;
+}
+
+/**
+ * 결과 화면에서 판정 기준 카드를 접어도 되는가.
+ * 검증과 시험 모두에서 불량으로 재서 놓친 불량이 없고, 기준이 처음 정한 값 그대로이며, 자동 합격이 보류되지 않았을 때만 접는다.
+ * 하나라도 어긋나거나 재지 못했으면(점수 없음, 시험 없음, 시험 불량 0장) 펼친다. 한계는 접힌 카드 안에 숨기지 않는다.
+ * decided는 같은 화면의 판단 요약이 쓰는 평가(시험이 있으면 시험, 없으면 검증)의 수다.
+ */
+export function canFoldPreview(p: ThresholdPreview, decided: DecidedMisses): boolean {
+  if (p.automaticPassHeld || p.photos.some((photo) => !isScore(photo.score))) return false;
+  if (!p.photos.some((photo) => photo.defective)) return false;
+  const now = pointAt(p, p.currentThreshold);
+  const counts = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
+  const measured = measuredPreview(p, p.currentThreshold, counts);
+  if (measured.missed !== 0 || measured.limited > 0) return false;
+  if (!now?.test?.defects || now.test.missed > 0) return false;
+  if (decided.missed !== 0) return false;
+  if ((decided.misclassifiedDefects ?? 0) > 0 || (decided.missedLocations ?? 0) > 0) return false;
+  if (p.photos.some((photo) => photo.defective && judgedNormal(p, photo))) return false;
+  if (p.source === 'project' || p.source === 'calibration') return false;
+  if (p.currentThreshold !== p.selectedThreshold) return false;
+  return !p.fixedReason && !p.automaticRejectHeld;
 }
 
 /* ---------- 분포 칸 ---------- */

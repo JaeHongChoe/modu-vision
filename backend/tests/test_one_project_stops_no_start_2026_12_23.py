@@ -383,14 +383,14 @@ def test_no_pass_leaves_in_any_round_before_the_last_step_of_the_start(plant, mo
 
 def pages_of_home(client, limit):
     """Every page of the first page's answer, read as the client reads it (``web/src/api/http/client.ts``, ``pages``): a
-    page with fewer items than its limit is the last one."""
+    page that used fewer places than its limit is the last one."""
     out, offset = [], 0
     while True:
         page = client.get("/api/v2/home", params=dict(limit=limit, offset=offset)).raise_for_status().json()
         out.append(page)
-        if len(page["items"]) != limit:
+        if page["places"] != limit:
             return out
-        offset += limit
+        offset += page["places"]
 
 
 @pytest.mark.parametrize("damage", ("start", "settings"))

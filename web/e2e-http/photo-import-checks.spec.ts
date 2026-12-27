@@ -1,7 +1,8 @@
+import { captureLabelPage } from '../e2e/label-page';
 import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './late';
 import { writeSegmentationSet } from './images';
 import { api, detectionImage, upload } from './site-helpers';
 
@@ -263,6 +264,13 @@ test('짝이 하나도 없으면 가져오기 전에 크게 알리고, 가져온
       { timeout: 60_000 },
     );
     await expect(done).not.toContainText('확인한 이름표로 들어갔습니다');
+    await expect(done).toContainText('사진을 프로젝트에 저장했습니다.');
+    await expect(done).not.toContainText('사진과 이름표가 프로젝트에 저장되었습니다.');
+    await expect(done.locator('button.primary')).toHaveText('이름표 붙이기');
+    await captureLabelPage(page, 'labels');
+    await done.getByRole('button', { name: '이름표 붙이기' }).click();
+    await expect(done).toHaveCount(0);
+    await expect(page).toHaveURL(/\/data$/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

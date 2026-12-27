@@ -13,6 +13,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from backend.tests.model_fixture import write_model
+from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import detection, inspection_region, model_manifests, prelabel, routes, segmentation, store
 from backend.api.v2 import training_options
 from backend.api.v2.errors import ApiV2Error
@@ -46,7 +48,7 @@ def photos_of(api, pid, task, folder):
         return upload(api, pid, 6)
     if task in ("classification", "patch"):
         imported(api, pid, per_label=12)
-        return api.patch(f"/api/v2/projects/{pid}", json=dict(normalLabel="OK")).raise_for_status()
+        return save_good_label(api, f"/api/v2/projects/{pid}", "OK").raise_for_status()
     files = []
     for number in range(20):
         photo, *beside = sample(number)
@@ -91,6 +93,8 @@ def trainings(tmp_path_factory):
         app.state.device_preference = "cpu"
         for engine in ("MODU_GETITUNE_PYTHON", "MODU_ANOMALY_PYTHON"):
             patch.setenv(engine, str(stopping_engine(folder)))
+        if task == "anomaly":
+            patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
         patch.setattr(training_options, "available", lambda model: True)   # the engine that ends asks for no weights
         patch.setattr(detection, "assign_splits", splits_by_number)   # the masks of segmentation ask it as well
         with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
@@ -106,7 +110,11 @@ def trainings(tmp_path_factory):
             job = started.json()["id"]
             ended = wait(api, pid, job)
             assert ended["state"] == "failed" and "종료 코드 3" in ended["error"], ended
-        made[task, region] = opened(folder, pid), job
+        project = opened(folder, pid)
+        if task == "anomaly":
+            root = Path(project["models_dir"]) / job
+            write_model(root, task, **json.loads((root / "patchcore-input.json").read_bytes()))
+        made[task, region] = project, job
         return made[task, region]
 
     yield make
@@ -504,6 +512,23 @@ def test_the_project_page_opens_beside_an_evaluation_that_is_refused(trainings, 
         stored.unlink(missing_ok=True)
     policy = roles.get("validationPolicy")
     assert policy is None if kind == "anomaly" else policy["reviewAllNormal"]
+
+
+def test_an_inspection_goes_on_beside_an_evaluation_that_is_refused(trainings, monkeypatch):
+    """Nothing shows how much the model misses, so a photo without a finding waits for a person; it is inspected."""
+    reader = EVALUATIONS["detection"]
+    project, model = trainings(reader.task, "no region")
+    root = Path(project["models_dir"]) / model
+    file, *_ = evaluated(project, model, reader, on_its_side=False)
+    monkeypatch.setattr(Detector, "__init__", lambda self, project, _: self.__dict__.update(
+        root=root, project=project, files=None, meta=dict(classes=["pit"], confidence=.5)))
+    monkeypatch.setattr(Detector, "predict", lambda self, image, minimum_score: [])
+    monkeypatch.setattr(Detector, "overflow_score", None)
+    monkeypatch.setattr(routes, "_model", lambda *_, **__: {})
+    with left_as_it_was(file), as_if_trained(project, model):
+        replaced(file, png(shade=9))
+        answer = routes._predict_model(None, project, model, png(), "part.png", runtime=Detector(project, model))
+    assert (answer["verdict"], answer["reason"]) == ("REVIEW", "unverified_empty_detection")
 
 
 @pytest.mark.parametrize("kind", ["detection", "segmentation", "anomaly", "classification"])

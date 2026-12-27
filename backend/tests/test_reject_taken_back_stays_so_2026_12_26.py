@@ -96,7 +96,7 @@ def test_nor_when_a_person_meets_the_older_file_first(older, monkeypatch, name):
     many.everybody()
     monkeypatch.setattr(carried, "RETRY_SECONDS", 600)
     many.back()
-    many.goods()   # the manager looks again: no word stands against the photo any more, so this good ends the wait
+    assert not many.goods()   # the manager looks again: no word stands against the photo any more, so this good ends the wait
     assert many.words()[name][:2] == (PASS, "OK") and None not in many.authors(1)
 
 
@@ -120,8 +120,10 @@ def test_a_damaged_history_of_one_explains_nothing(older, index):  # noqa: F811
             no_index(many)
     older.plant.restarted(between)
     assert carried.idle(30)
-    many.goods()
+    assert many.goods() == ["first gone"]   # what is left names a reject that is gone: only another reject can be stored
     many.held()
+    answer(older.client, many.run, "NG", list(cases).index("first gone") + 1).raise_for_status()
+    assert carried.idle(30) and many.words()["first gone"][:2] == (REJECT, "NG")
 
 
 def test_a_reject_whose_entry_is_gone_is_not_explained_by_the_one_before_it():

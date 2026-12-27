@@ -85,8 +85,15 @@ def test_damaged_daily_record_never_yields_a_partial_total(server, damage):
         row.update(damage)
         db.execute("insert into mes.decisions values(?,?,?)", ("damaged", FIRST, json.dumps(row)))
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
-    assert response.status_code == 409
-    assert response.json()["code"] == "decision_summary_unavailable"
+    if damage.keys() & {"modelId", "trial", "verdict"}:
+        # We can attribute the row to this day. Count the explicit rejection,
+        # otherwise hold the unreadable verdict. Name it in either case.
+        counts = response.raise_for_status().json()
+        assert counts["inspected"] == 2 and counts["unreadable"] == ["damaged"]
+        assert (counts["failed"], counts["waiting"]) == ((0, 1) if "verdict" in damage else (1, 0))
+    else:
+        assert response.status_code == 409
+        assert response.json()["code"] == "decision_summary_unavailable"
 
 
 def history(photo, decision, **more):

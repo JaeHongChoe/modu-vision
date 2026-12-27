@@ -49,6 +49,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   const changed = stale && !save.isPending;
   const blocked = state.isError || !state.data || changed || save.isPending || test.isPending;
   const keepDraft = canKeepDraft(state.error);
+  const refused = save.isError && !changed ? save.variables?.url : null;
   const review = (target: string | null) => {
     if (state.data && !blocked)
       setConfirm({
@@ -144,6 +145,8 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
             <label htmlFor="webhook-url">{L.webhook.url}</label>
             <input
               id="webhook-url"
+              aria-invalid={refused ? true : undefined}
+              aria-describedby={refused ? 'webhook-error' : undefined}
               className="input mono"
               type="url"
               inputMode="url"
@@ -156,6 +159,18 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
                 if (save.isError) save.reset();
               }}
             />
+            {refused && (
+              <div id="webhook-error" role="alert" className="form-error">
+                <b>{refusal.head(refused)}</b>
+                <p>
+                  <DeliveryProblem
+                    error={save.error}
+                    projectId={projectId}
+                    fallback={L.webhook.failed}
+                  />
+                </p>
+              </div>
+            )}
             <span className="hint">{L.webhook.urlHint}</span>
             {state.isError && unsaved && (
               <span className="small warn-text">{deliveryHistory.draft}</span>
@@ -188,9 +203,8 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
           </div>
         </form>
       )}
-      {keepDraft && save.isError && !changed && (
+      {keepDraft && save.isError && !changed && !refused && (
         <div role="alert" className="stack">
-          {save.variables?.url && <b>{refusal.head(save.variables.url)}</b>}
           <p>
             <DeliveryProblem error={save.error} projectId={projectId} fallback={L.webhook.failed} />
           </p>

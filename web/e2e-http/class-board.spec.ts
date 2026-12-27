@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from './late';
+import { waitForMarks } from './label-photos';
 import { api, backend, detectionImage, token, upload } from './site-helpers';
 
 /**
@@ -152,6 +153,74 @@ const STAYED = (name: string) =>
 for (const viewport of SIZES)
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
+
+    test('다음 쪽 읽기가 실패해도 다시 요청하지 않고 지금 사진의 이름표를 받는다', async ({
+      page,
+    }) => {
+      const id = await project('다음 사진 읽기', ['긁힘', '양품'], 61);
+      const sent = countMoves(page);
+      await open(page, id, 0);
+      let failed = 0;
+      let down = true;
+      await page.route(
+        (u) => u.pathname.endsWith(`/projects/${id}/photos`),
+        (route) => {
+          if (!down) return route.continue();
+          failed++;
+          return route.fulfill({ status: 500, json: { message: '사진을 읽지 못했습니다.' } });
+        },
+      );
+      await page.keyboard.press('End');
+      await expect(opened(page)).toHaveText(title(59));
+      const notice = lightbox(page).getByRole('alert');
+      await expect(notice).toContainText('다음 사진을 읽지 못했습니다.');
+      const start = await page.evaluate(() => performance.now());
+      await page.waitForFunction((at) => performance.now() - at >= 2000, start);
+      expect(failed).toBe(1);
+      await expect(notice).toHaveCount(1);
+      await shot(page, 'next-failed');
+      down = false;
+      await page.keyboard.press('1');
+      const line = lightbox(page).locator('.lb-stayed span');
+      await expect(line).toHaveText(/^다음 사진은 → 키로 여십시오[.]/);
+      await expect(notice).toHaveCount(0);
+      expect((await labels(id))[title(59)]).toBe('긁힘');
+      await shot(page, 'next-ready');
+      await page.keyboard.press('2');
+      await expect(line).toContainText('누른 키는 적용하지 않았습니다.');
+      expect(sent.moves).toBe(1);
+      await page.keyboard.press('ArrowRight');
+      await expect(opened(page)).toHaveText(title(60));
+      expect((await labels(id))[title(60)]).toBeNull();
+    });
+
+    test('여러 장을 옮기는 중 양품 이름이 바뀌면 이전 이름을 다시 만들지 않는다', async ({
+      page,
+    }) => {
+      const id = await project('이름표 이동', ['양품', '긁힘'], 3);
+      await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
+      await page.goto(`/p/${id}/data`);
+      for (const n of [0, 1])
+        await page.getByRole('button', { name: title(n), exact: true }).click();
+      const release = await holdNextMove(page);
+      const sent = page.waitForRequest('**/photos/move');
+      await page.getByRole('button', { name: "선택한 2장을 '양품'으로 이동", exact: true }).click();
+      await sent;
+      try {
+        await api(
+          `/projects/${id}/labels?label=${encodeURIComponent('양품')}`,
+          { name: '정상' },
+          'PATCH',
+        );
+      } finally {
+        release();
+      }
+      const message = '‘양품’은 다른 이름표가 쓰던 이름이므로 다른 이름을 입력하십시오.';
+      await expect(page.getByText(message, { exact: false }).first()).toBeInViewport();
+      await expect(page.locator('#normal-label')).toHaveValue('정상');
+      await shot(page, 'refused-move');
+      expect(Object.values(await labels(id))).toEqual([null, null, null]);
+    });
 
     test('크게 보기를 연 채 종류가 생겨도 숫자 키 3은 같은 종류이고 새 키를 알린다', async ({
       page,
@@ -580,6 +649,7 @@ for (const viewport of SIZES)
         await expect(said).toHaveText(
           `${title(n)} · 이어 누른 것이어서 이름표를 더 되돌리지 않았습니다. 하나 더 되돌리려면 단추를 다시 누르십시오.`,
         );
+        await shot(page, 'double-undo');
         const now = await labels(id);
         expect([0, 1, 2].map((i) => now[title(i)])).toEqual(
           [0, 1, 2].map((i) => (i < n ? '긁힘' : null)),
@@ -848,3 +918,27 @@ for (const viewport of SIZES)
       }
     });
   });
+
+test('열린 사진에서 다른 사람이 바꾼 이름표를 본 뒤에만 다시 붙인다', async ({ page }) => {
+  const id = await project('열린 이름표', ['긁힘', '양품', '점'], 1);
+  await open(page, id, 0);
+  await page.keyboard.press('1');
+  await expect(lightbox(page).locator('.lb-stayed')).toBeVisible();
+  const p = (await rows(id))[0]!;
+  await api(`/projects/${id}/photos/move`, {
+    ids: [p.id],
+    label: '양품',
+    revisions: { [p.id]: p.revision },
+  });
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect(lightbox(page).locator('.lb-caption')).toHaveText('양품');
+  await page.keyboard.press('3');
+  await expect(lightbox(page)).toContainText('이름표가 방금 바뀌어');
+  expect((await labels(id))[title(0)]).toBe('양품');
+  await waitForMarks(page);
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await labels(id))[title(0)]).toBe('점');
+});

@@ -21,6 +21,7 @@ import { inspection as M, verdictWord } from '../messages';
 import { overview } from '../messages.operation';
 import type { TaskKind, Verdict } from '../api/types';
 import { reviewFloor } from './segmentation';
+import { sameLabel } from './searchText';
 import { exactThreshold, thresholdPercent } from './thresholdText';
 
 /** 저장 응답이 밀려도 다음 사진을 볼 수 있게 작은 사진만 더 준비합니다.
@@ -222,6 +223,13 @@ export function secondCheckAttention(run: InspectionRun) {
   return Boolean(checks && (checks.pending || checks.disagreed || checks.unmatched));
 }
 
+/**
+ * 합격으로 판정했지만 남아 있는 다른 의견이나 확인할 수 없는 판정 기록 때문에 재검인 사진. 두 사람 확인을 쓰면 같은
+ * 사진을 그 확인의 대기·다른 의견·대조 불가로 알리므로 여기서 다시 세지 않는다.
+ */
+export const heldPassCount = (run: InspectionRun): number =>
+  secondCheckAttention(run) ? 0 : (run.unconfirmedPassCount ?? 0);
+
 export type RunHeadline =
   | 'accepted'
   | 'running'
@@ -229,6 +237,7 @@ export type RunHeadline =
   | 'done'
   | 'secondCheck'
   | 'heldReject'
+  | 'heldPass'
   | 'attention'
   | 'aborted'
   | 'abortedAttention'
@@ -239,7 +248,7 @@ export type RunHeadline =
 
 /**
  * 서버가 모든 사진을 처리하고 사람이 확정한 뒤 두 사람 확인의 대기·다른 의견·대조 불가도 없어야 done.
- * 재검이 남았거나 처리하지 못한 사진이 있으면 끝났다고 말하지 않는다.
+ * 재검이 한 장이라도 남았거나 처리하지 못한 사진이 있으면 누구의 일이든 끝났다고 말하지 않는다.
  */
 export function runHeadline(run: InspectionRun): RunHeadline {
   switch (run.state) {
@@ -260,7 +269,8 @@ export function runHeadline(run: InspectionRun): RunHeadline {
     default:
       if (openReviewCount(run) > 0 || run.processed < run.total) return 'attention';
       if (secondCheckAttention(run)) return 'secondCheck';
-      return run.othersRejectCount ? 'heldReject' : 'done';
+      if (run.othersRejectCount) return 'heldReject';
+      return run.reviewCount > 0 ? 'heldPass' : 'done';
   }
 }
 
@@ -322,12 +332,15 @@ export function reviewReason({
   fieldAssignment,
   decision,
   needsReview,
+  passHoldReason,
 }: InspectionRow) {
   if (fieldAssignment?.percent === 100) {
     if (reason === 'reject_sample') return evidence.audit.rejectAll;
     if (reason === 'audit_sample') return evidence.audit.all;
   }
   if (reason === 'legacy_model_inputs' && decision && !needsReview) return M.withdrawnReviewed;
+  // 합격 기준을 정하지 못하는 모델이 양품으로 본 사진: 근거나 확신도가 모자란다고 말하지 않는다 (S478).
+  if (passHoldReason) return M.reasons[passHoldReason];
   if (reason && Object.hasOwn(M.reasons, reason)) return M.reasons[reason];
   if (reason && reasonCode === reason && reasonMessage?.trim()) return reasonMessage;
   return M.reasonUnknown;
@@ -348,6 +361,13 @@ export const asksDecision = (row: InspectionRow): boolean =>
   isPending(row) ||
   row.settledPassAsks === true ||
   (row.rejectOnly === true && row.decision !== 'NG');
+
+/**
+ * 지금 판정이 재검인가. 두 번째 확인을 기다리는 합격처럼 이미 사람이 판정한 재검도 포함한다. 사진 없이 남아
+ * 처리 완료로 닫은 기록은 판정이 재검이어도 기다리는 것이 없으므로 뺀다.
+ */
+export const isRecheck = (row: InspectionRow, sorting: boolean): boolean =>
+  !row.handled && rowVerdict(row, sorting).tone === 'recheck';
 
 /** 확인 순서는 유지하되 다른 사람이 이미 맡은 사진은 직접 열 때만 보여 준다. */
 export const availableReview = (
@@ -564,6 +584,7 @@ const UNJUDGED = new Set([
   'stopped_without_copy',
   'kept_photo_unused',
   'model_evidence_unavailable',
+  'model_not_ready',
 ]);
 
 const WITHOUT_PHOTO = new Set([
@@ -597,7 +618,7 @@ export const canDecide = (row: InspectionRow): boolean =>
 
 /** 되돌리기를 서버가 받는가. 이전 서버는 알려 주지 않으므로 받는 것으로 둔다. */
 export const canUndo = (row: InspectionRow): boolean =>
-  row.decision !== null && row.undoRecords !== null;
+  !row.handled && row.decision !== null && row.undoRecords !== null;
 
 /** 확정한 판정을 화면 용어로 (OK/NG는 합격/불합격, 종류 분류의 종류 이름은 그대로) */
 export function decisionWord(decision: string, kind = false): string {
@@ -638,7 +659,7 @@ export function suspicion(
   if (task === 'anomaly')
     return typeof row.score === 'number' && Number.isFinite(row.score) ? row.score : null;
   if (task === 'goodbad' && normalLabel && row.prediction && typeof row.confidence === 'number')
-    return row.prediction === normalLabel ? 1 - row.confidence : row.confidence;
+    return sameLabel(row.prediction, normalLabel) ? 1 - row.confidence : row.confidence;
   return null;
 }
 
