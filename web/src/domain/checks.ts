@@ -48,6 +48,12 @@ export function labelImbalance(
   return ratio >= IMBALANCE_RATIO ? { most, least, ratio } : null;
 }
 
+/** 사진이 가장 적은 이름표가 ``enough``장보다 적으면 그 이름표. 사진이 없는 이름표는 다른 안내가 먼저 막는다. */
+export function fewestPhotos(ds: ClassificationDataset, enough: number): Label | null {
+  const least = [...ds.labels].sort((a, b) => labelSize(a) - labelSize(b))[0];
+  return least && labelSize(least) > 0 && labelSize(least) < enough ? least : null;
+}
+
 /** 자동 점검: 중복, 불균형, 적은 이름표, 이름표 없는 사진. 문제가 없으면 "준비 완료" 하나. */
 export function classificationWarnings(
   ds: ClassificationDataset,
@@ -191,6 +197,35 @@ export function synthesisEntry(
   return !project.normalLabel && (!project.access || project.access.actions.includes('manage'))
     ? 'needNormal'
     : null;
+}
+
+/**
+ * 학습 전에 양품 이름표를 물어야 하는가: 양품/불량 분류를 골랐는데 양품이 정해지지 않았고 아직 학습하지 않았을 때.
+ * 이름이 양품처럼 보여도 묻는다. 그 이름은 질문에서 제안할 뿐이다 (NormalQuestion).
+ */
+export function asksNormalLabel(
+  project: Pick<
+    Project,
+    | 'task'
+    | 'normalLabel'
+    | 'normalLabelRequired'
+    | 'legacyNormalLabels'
+    | 'activeModelId'
+    | 'latestModelId'
+  >,
+  labels: readonly string[],
+  answered: { declined: boolean },
+): boolean {
+  return (
+    project.task === 'goodbad' &&
+    labels.length >= 2 &&
+    !project.normalLabel &&
+    !project.normalLabelRequired &&
+    project.legacyNormalLabels == null &&
+    !project.activeModelId &&
+    !project.latestModelId &&
+    !answered.declined
+  );
 }
 
 /** 다음 단계로 갈 수 있는지: 이름표 2개 이상, 모든 이름표에 5장 이상. */

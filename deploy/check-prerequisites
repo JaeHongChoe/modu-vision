@@ -35,6 +35,8 @@ for tool in git openssl curl tar flock awk sha256sum; do
     if command -v "$tool" >/dev/null 2>&1; then ok "$tool"; else fail "$tool이(가) 없습니다. 시스템 관리자에게 설치를 요청하십시오."; fi
 done
 
+deploy/check-addresses || failed=1
+
 if command -v uv >/dev/null 2>&1; then
     ok "uv $(uv --version 2>/dev/null | awk '{print $2}')"
 else
