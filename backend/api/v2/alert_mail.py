@@ -287,6 +287,7 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
               else "사본이 없는 사진마다 한 번 알립니다." if kind == "pass_copy_missing"
               else "근거 판정이 바뀐 라인 합격마다 한 번 알립니다." if kind == "line_pass_withdrawn"
               else "한 번의 변경을 한 통으로 알립니다. 기록마다 따로 보내지 않습니다." if kind == "passes_changed"
+              else "서버 날짜를 기준으로 프로젝트마다 하루에 한 번 알립니다." if kind == "daily_rejections"
               else "같은 상태가 이어지는 동안에는 다시 보내지 않습니다. 상태가 바뀌면 다시 알립니다.",
               f"전송 번호: {delivery_id}", "", "이 메일은 자동으로 발송되었습니다. 회신하지 마십시오."]
     config = mail_transport.settings()

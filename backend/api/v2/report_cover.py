@@ -1122,7 +1122,9 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     processed = sum(p["processed"] for p in photos)
     unprocessed = total - processed
     photos = [p if p["processed"] else dict(p, automatic=None, first=None, final=None, override=None) for p in photos]
-    auto = [p["automatic"] for p in photos]
+    # Both charts follow the verdict at intake, as does the review rate. A held
+    # candidate went to review even when the model itself said OK.
+    auto = [p.get("first", p["automatic"]) for p in photos]
     final = [p["final"] for p in photos]
     auto_passes = [p for p in photos if p.get("first", p["automatic"]) == "OK"]
     misses = sum(p["final"] == "NG" for p in auto_passes)
@@ -1140,7 +1142,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
         Kpi("놓친 불량 정정", f"{misses:,}장" if auto_passes else "자동 합격 없음", "자동 합격을 사람이 불합격으로 고친 사진", "fail" if misses else "muted"),
         Kpi("재검률", percent(sent, processed),
             f"자동 판정 재검 {sent:,}장 / 처리 {processed:,}장 · 확인 대기 {pending:,}장", "review"),
-        Kpi("모델 판단과 다르게 합격", f"{len(opposing):,}장", "자동 불합격을 사람이 합격으로 판정한 사진", "muted"),
+        Kpi("모델 판단과 다르게 합격", f"{len(opposing):,}장", "모델이 불합격으로 본 사진을 사람이 합격으로 판정", "muted"),
         Kpi("확인 없이 자동 합격", f"{unseen:,}장", "사람이 보지 않은 사진의 불량 여부는 알 수 없습니다", "muted"),
     ]
     criterion = stored_values.pass_criterion(policy)
@@ -1172,12 +1174,14 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
                                       for key, name, tone in VERDICT_SEGMENTS[:3]]
                               + [("미처리", sum(v not in ("OK", "NG", "REVIEW") for v in values), "none")],
                               text=f"{len(values):,}장"))
-    held_review = [p for p in photos if p["automatic"] == "REVIEW"]
+    held_review = [p for p, first in zip(photos, auto) if first == "REVIEW"]
+    reversed_rejects = sum(first == "NG" and p["override"] == p["final"] == "OK"
+                           for p, first in zip(photos, auto))
     second_bars = [
-        Bar("확인 후 유지", [("자동 판정 유지", sum(bool(p["override"]) and p["override"] == p["automatic"] == p["final"]
-                                              for p in photos), "accent")]),
+        Bar("확인 후 유지", [("자동 판정 유지", sum(bool(p["override"]) and p["override"] == first == p["final"]
+                                              for p, first in zip(photos, auto)), "accent")]),
         *([Bar("놓친 불량 정정", [("자동 합격 → 불합격", misses, "miss")])] if auto_passes else []),
-        Bar("불합격 → 합격", [("자동 불합격 → 합격", len(opposing), "muted")]),
+        Bar("불합격 → 합격", [("자동 불합격 → 합격", reversed_rejects, "muted")]),
         Bar("재검 → 합격", [("재검 → 합격", sum(p["final"] == "OK" for p in held_review), "pass")]),
         Bar("재검 → 불합격", [("재검 → 불합격", sum(p["final"] == "NG" for p in held_review), "fail")]),
         Bar("확인 대기", [("확인 대기", pending, "review")]),
@@ -1187,8 +1191,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
         Chart("자동 판정과 현재 판정의 구성", "사진 수 (장)", "장", first_bars,
               legend=legend(("합격", "pass"), ("재검", "review"), ("불합격", "fail"), ("미처리", "none"))),
         Chart("사람 확인 결과", "사진 수 (장)", "장", second_bars,
-              legend=legend(("유지", "accent"), ("놓친 불량 정정", "miss"), ("재검 → 합격", "pass"),
-                            ("재검 → 불합격", "fail"), ("확인 대기", "review"), ("확인 없음", "none")),
+              legend=[(bar.label, tone) for bar in second_bars for _, count, tone in bar.segments if count],
               note="자동 판정과 사람이 확정한 판정을 비교합니다. 전체 사진에 독립 정답은 없습니다."),
     ]
     notes = (["시험 결과로 부품의 출하 여부를 결정하지 마십시오. 이 검사에는 독립 정답이 없습니다."]

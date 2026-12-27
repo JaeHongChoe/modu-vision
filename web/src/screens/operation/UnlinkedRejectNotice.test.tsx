@@ -22,13 +22,15 @@ const show = (count: number, ...items: UnlinkedRejects['items']) =>
     </MemoryRouter>,
   );
 
-it('사진을 확인할 수 없는 불합격은 그 검사를 열어 다시 판정하게 한다', () => {
+it('원본이 없는 불합격은 부품 보관과 복원, 삭제 시 보류 해제를 알린다', () => {
   const shown = show(1, reject({}));
   expect(shown).toContain('불합격 기록 1건을 해당 사진과 연결할 수 없습니다');
   expect(shown).toContain('원본 사진을 확인할 수 없음');
   expect(shown).toContain('part.png · 검사 abcdef · 사진 14번');
   expect(shown).toContain('href="/p/p1/operate/inspect/abcdef0123"');
-  expect(shown).toContain('이 사진을 다시 판정하십시오.');
+  expect(shown).not.toContain('이 사진을 다시 판정하십시오.');
+  expect(shown).toContain('부품을 따로 보관하고 서버 관리자에게 원본 사진의 복원을 요청하십시오.');
+  expect(shown).toContain('이 기록에 따른 프로젝트 전체의 합격 보류가 풀리며');
   expect(shown).not.toContain('그 밖에');
 });
 

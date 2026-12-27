@@ -774,6 +774,14 @@ def test_held_passes_opposing_passes_and_trial_signature():
     for text in (rc.html(report), str(report.rows())):
         assert "모델 판단대로였다면 놓쳤을 불량 1장" in text and "자동 합격 없음" in text
         assert "모델 판단과 다르게 합격" in text and "사진 번호 7" in text and "과검출 정정" not in text
+    initial, changes = report.charts
+    assert initial.bars[0].segments[:2] == [("합격", 0, "pass"), ("재검", 1, "review")]
+    assert ("불합격 → 합격", "muted") in changes.legend
+    assert ("재검 → 불합격", "fail") in changes.legend
+    sampled = page(False, held, dict(opposing, first="REVIEW"))
+    assert sampled.kpis[2].value == "1장"  # still against the model, but routed to review
+    assert {bar.label: bar.segments[0][1] for bar in sampled.charts[1].bars} == {
+        "확인 후 유지": 0, "불합격 → 합격": 0, "재검 → 합격": 1, "재검 → 불합격": 1, "확인 대기": 0, "확인 없이 합격": 0}
     older = page(False, held, returned)
     assert older.kpis[0].value == "0장" and "놓쳤을 불량 1장" in rc.html(older)
     trial = page(True, held)

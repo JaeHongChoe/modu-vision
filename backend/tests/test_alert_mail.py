@@ -842,6 +842,10 @@ def test_daily_rejections_include_the_boundary_and_alert_once_even_after_correct
         messages = [json.loads(body)["message"] for body, in db.execute(
             "select body from mes.mail_outbox where json_extract(body,'$.type')='daily_rejections' order by id")]
         assert messages == [f"오늘 검사한 20장 중 {n}장이 불합격입니다. 촬영 조건과 모델을 확인하십시오." for n in (18, 20)]
+    raw = alert_mail.compose(directory, dict(type="daily_rejections", message=messages[0]), 1, [address("quality")])
+    text = message_from_bytes(raw, policy=email_policy.default).get_content()
+    assert messages[0] in text and "프로젝트마다 하루에 한 번" in text
+    assert "상태가 바뀌면 다시 알립니다" not in text
 
 
 def test_only_daily_alert_survives_reopen_and_first_delivery_failure(project, monkeypatch):

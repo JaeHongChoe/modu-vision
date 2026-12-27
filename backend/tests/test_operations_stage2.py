@@ -1164,7 +1164,7 @@ def test_replacing_a_webhook_only_drops_the_confirmed_decisions_and_tests(server
     assert api.put(path, headers=first, json=body).status_code == 412
     with records.connection(directory) as db:
         ids = [db.execute("insert into mes.outbox(body) values(?)", (json.dumps({"type": kind}),)).lastrowid
-               for kind in sorted(records.RETRYABLE_ALERTS)[half::2]]
+               for kind in sorted(records.RETRYABLE_ALERTS)]
     api.post(path + "/test").raise_for_status()
     assert api.get(path).json()["pendingCount"] == len(ids) + 2
     api.put(path, headers=reviewed(), json={"url": None}).raise_for_status()

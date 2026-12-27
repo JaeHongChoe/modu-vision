@@ -1546,11 +1546,13 @@ for (const role of ['manager', 'inspector'] as const)
       await expect(done).toContainText(
         `모델이 불합격으로 본 사진 ${n}장은 사람이 확인하지 않았습니다.`,
       );
+      await expect(done).toHaveClass(/waiting/);
       await link.click();
       await expect(heading(page)).toContainText(`No. ${7 * (6 - n)}`);
       await reject.click();
     }
     await expect(done).toContainText('재검 사진을 모두 확정했습니다');
     await expect(link).toHaveCount(0);
+    await expect(done).not.toHaveClass(/waiting/);
     await expect(done).not.toContainText('사람이 확인하지 않았습니다');
   });

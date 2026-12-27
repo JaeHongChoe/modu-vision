@@ -1072,7 +1072,10 @@ export function ReviewMode({
         !more?.syncError &&
         !undoing &&
         reviewClosing(run, tally, inFlight, events, checkedReject) && (
-          <div className={remaining ? 'review-done waiting' : 'review-done'} role="status">
+          <div
+            className={remaining || unchecked ? 'review-done waiting' : 'review-done'}
+            role="status"
+          >
             <div>
               <b>
                 {remaining
@@ -1084,13 +1087,19 @@ export function ReviewMode({
               {remaining > 0 ? (
                 <ReviewWaits tally={tally} manager={manager} />
               ) : unchecked ? (
-                <Link
-                  className="link"
-                  to={`/p/${project.id}/operate/inspect/${run.id}`}
-                  state={{ review: true, photoId: String(unchecked.first), checkingRejects: true }}
-                >
-                  {RF.checkRejects}
-                </Link>
+                <p>
+                  <Link
+                    className="link"
+                    to={`/p/${project.id}/operate/inspect/${run.id}`}
+                    state={{
+                      review: true,
+                      photoId: String(unchecked.first),
+                      checkingRejects: true,
+                    }}
+                  >
+                    {RF.checkRejects}
+                  </Link>
+                </p>
               ) : (
                 <p className="small">
                   {returnToToday
