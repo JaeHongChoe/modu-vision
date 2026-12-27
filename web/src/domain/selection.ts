@@ -48,6 +48,38 @@ export function pruneSelection(
   return selected;
 }
 
+/** 선택한 사진이 빠지면 원래 칸을 한 쪽만 더 읽는다. 다른 칸으로 옮겨졌거나 다시 읽어도 없으면 뺀다. */
+export function reconcileSelection(
+  selected: ReadonlySet<string>,
+  previous: ReadonlyMap<string, string>,
+  binOf: ReadonlyMap<string, string>,
+  bins: readonly { key: string; ids: readonly string[]; total: number }[],
+  phase: 'loading' | { checked: string | null } = { checked: null },
+) {
+  const partial = new Set(bins.filter((b) => b.ids.length < b.total).map((b) => b.key));
+  const places = new Map<string, string>();
+  let read: string | null = null;
+  for (const id of selected) {
+    const before = previous.get(id);
+    const now = binOf.get(id);
+    if (now !== undefined) {
+      if (before === undefined || before === now) places.set(id, now);
+    } else if (before !== undefined) {
+      if (phase === 'loading') places.set(id, before);
+      else if (partial.has(before) && before !== phase.checked) {
+        places.set(id, before);
+        read ??= before;
+      }
+    }
+  }
+  // 조건으로 칸 전체를 고르면 사진을 받기 전에 번호가 먼저 올 수 있다.
+  const kept = pruneSelection(
+    selected,
+    (id) => places.has(id) || (phase === 'loading' && !previous.has(id)),
+  );
+  return { selected: kept, places, read };
+}
+
 /** 칸에 처음 보이는 사진 수와 "더 보기"마다 늘어나는 수 */
 export const BIN_FIRST_PAGE = 60;
 export const BIN_PAGE = 120;

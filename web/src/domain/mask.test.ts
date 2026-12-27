@@ -4,6 +4,7 @@ import {
   applyStroke,
   classColor,
   comparisonTruth,
+  countAreas,
   emptyRaster,
   paletteAfter,
   pixelsPerClass,
@@ -197,5 +198,34 @@ describe('색', () => {
     const r = emptyRaster(1, 1);
     r.data[0] = 1;
     expect(rasterToRgba(r, ['a'], ['a'], 1, new Set())[3]).toBe(0);
+  });
+});
+
+describe('칠한 영역의 수', () => {
+  const count = (width: number, rows: string[]) =>
+    countAreas({
+      width,
+      height: rows.length,
+      data: Uint8Array.from(rows.join(''), Number),
+    });
+
+  it('빈 마스크는 0곳이다', () => {
+    expect(count(3, ['000', '000'])).toBe(0);
+  });
+
+  it('떨어진 덩어리를 따로, 대각선으로 닿은 픽셀을 함께 센다', () => {
+    expect(count(5, ['11000', '00000', '00011'])).toBe(2);
+    expect(count(4, ['1000', '0100', '0010'])).toBe(1);
+    expect(count(4, ['0010', '0100', '1000'])).toBe(1);
+  });
+
+  it('나중에 이어지는 갈래와 가운데가 빈 고리를 한 곳으로 센다', () => {
+    expect(count(5, ['10101', '10101', '11111'])).toBe(1);
+    expect(count(5, ['11111', '10001', '11111'])).toBe(1);
+  });
+
+  it('닿아 있어도 종류가 다르면 따로 센다', () => {
+    expect(count(4, ['1122', '1122'])).toBe(2);
+    expect(count(3, ['121', '121'])).toBe(3);
   });
 });

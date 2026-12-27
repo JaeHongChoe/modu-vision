@@ -1,10 +1,13 @@
 import type {
   LabelExportFormat,
+  LabelFolderInfo,
   LabelFormat,
   LabelImportOptions,
   LabelPreview,
 } from '../api/exchange';
 import type { TaskKind } from '../api/types';
+import { labelIo as O } from '../messages.labelio';
+import { searchText } from './searchText';
 import { IMAGE_EXTENSIONS, MAX_FILE_BYTES, relativePathOf } from './uploadPlan';
 
 /** 이름표 가져오기를 지원하는 프로젝트 종류 (이상 영역은 서버가 거절한다) */
@@ -80,7 +83,7 @@ export function labelUploadLimits(selected: readonly File[]) {
 /** 첫 꼭짓점이 머리 쪽이라는 규약을 선언할 수 있는 형식 (방향 있음 프로젝트) */
 export const hasHeadCorner = (f: LabelFormat): boolean => f === 'dota' || f === 'yolo_obb';
 
-/** 검출 프로젝트가 내보낼 수 있는 형식. 회전 형식은 모든 박스가 회전 박스여야 한다. */
+/** 검출에서 DOTA와 YOLO OBB만 모든 박스가 회전 박스여야 한다. LabelMe는 두 종류를 함께 기록한다. */
 export function exportFormatsFor(task: TaskKind): LabelExportFormat[] {
   return task === 'location' ? ['coco', 'yolo', 'yolo_obb', 'dota', 'labelme'] : ['coco', 'yolo'];
 }
@@ -94,35 +97,69 @@ export interface MappingRow {
   skip: boolean;
   /** 새 이름. 원래 이름과 같으면 그대로 가져온다. */
   target: string;
+  /** 같게 보이는 다른 철자가 있어 사람이 정해야 하는 행. 빈 칸에서 시작하고, 입력한 이름은 그대로여도 보낸다. */
+  lookalike?: boolean;
+  /** 프로젝트에 없는 이름. 새 종류인지, 있는 종류와 같은지 사람이 정해야 하고, 정한 이름은 그대로여도 보낸다. */
+  unknown?: boolean;
+  /** unknown에서 새 종류를 골랐다: 이름을 고칠 수 있다 */
+  fresh?: boolean;
 }
 
 export type MappingRows = Record<string, MappingRow>;
 
-/** 미리보기에 나온 이름표마다 그대로 가져오는 행을 만든다. */
+/**
+ * 미리보기에 나온 이름표마다 그대로 가져오는 행을 만든다. 처음 나온 철자가 다른 철자와 같게 보이면
+ * (미리보기의 classCollisions에서 다른 이름을 가리키면) 새 이름을 비워 두어 사람이 정하게 한다.
+ */
 export function rowsFromPreview(
-  preview: Pick<LabelPreview, 'labelsPerClass' | 'sourceLabelsPerClass'>,
+  preview: Pick<LabelPreview, 'labelsPerClass' | 'sourceLabelsPerClass'> &
+    Partial<Pick<LabelPreview, 'classCollisions' | 'newLabels'>>,
   prior: MappingRows = {},
 ): MappingRows {
   return Object.fromEntries(
-    Object.keys(preview.sourceLabelsPerClass ?? preview.labelsPerClass).map((name) => [
-      name,
-      (Object.hasOwn(prior, name) ? prior[name] : undefined) ?? { skip: false, target: name },
-    ]),
+    Object.keys(preview.sourceLabelsPerClass ?? preview.labelsPerClass).map((name) => {
+      const other = preview.classCollisions?.[name];
+      const fresh: MappingRow =
+        other !== undefined && other !== name
+          ? { skip: false, target: '', lookalike: true }
+          : preview.newLabels?.includes(name)
+            ? { skip: false, target: '', unknown: true }
+            : { skip: false, target: name };
+      return [name, (Object.hasOwn(prior, name) ? prior[name] : undefined) ?? fresh];
+    }),
   );
 }
 
-/** 서버와 같은 기준으로 앞뒤 공백을 빼고 유니코드 문자 수를 센다. */
+/** 프로젝트에 없는 이름의 선택: 빈 값은 아직 정하지 않음, new는 새 종류, same:이름은 있는 종류 */
+export const kindChoice = (row: MappingRow, kinds: readonly string[]): string =>
+  row.fresh ? 'new' : kinds.includes(row.target) ? `same:${row.target}` : '';
+
+export function chooseKind(row: MappingRow, source: string, choice: string): MappingRow {
+  if (choice === 'new') return { ...row, fresh: true, target: source.trim() };
+  return { ...row, fresh: false, target: choice.startsWith('same:') ? choice.slice(5) : '' };
+}
+
+/** 화면에 공백이 사라지지 않게, 이름표의 빈칸(전각 공백 등 포함)을 가운데점으로 보여 준다. */
+export function visibleSpelling(name: string): string {
+  return name.replace(/\s/gu, '·');
+}
+
+/** 서버와 같은 기준으로 앞뒤 공백을 빼고 유니코드 문자 수를 센다. 아직 정하지 않은 같게 보이는 철자는 오류가 아니다. */
 export function invalidTarget(row: MappingRow): boolean {
   const name = row.target.trim();
-  return !row.skip && (!name || Array.from(name).length > 100 || /[\p{Cc}\p{Cs}]/u.test(name));
+  if (row.skip || ((row.lookalike || (row.unknown && !row.fresh)) && !row.target)) return false;
+  return !name || Array.from(name).length > 100 || /[\p{Cc}\p{Cs}]/u.test(name);
 }
 
 /** 서버 계약의 mapping: 바꾼 것만 담고, 건너뛰기는 null */
 export function mappingOf(rows: MappingRows): Record<string, string | null> {
   const out: Record<string, string | null> = Object.create(null);
   for (const [source, row] of Object.entries(rows)) {
+    const target = row.target.trim();
+    // 앞뒤 공백만 다른 기본값은 보내지 않는다 (서버가 같은 이름으로 정리한다). 같게 보이는 철자는 정한 대로 보낸다.
     if (row.skip) out[source] = null;
-    else if (row.target.trim() && row.target.trim() !== source) out[source] = row.target.trim();
+    else if (target && (row.lookalike || row.unknown || target !== source.trim()))
+      out[source] = target;
   }
   return out;
 }
@@ -131,8 +168,8 @@ export function mappingOf(rows: MappingRows): Record<string, string | null> {
 export function mergedGroups(rows: MappingRows): Record<string, string[]> {
   const groups: Record<string, string[]> = Object.create(null);
   for (const [source, row] of Object.entries(rows)) {
-    if (row.skip) continue;
-    const target = (row.target.trim() || source).toLocaleLowerCase();
+    if (row.skip || (row.unknown && !row.target.trim())) continue;
+    const target = searchText(row.target.trim() || source);
     (groups[target] ??= []).push(source);
   }
   return Object.fromEntries(Object.entries(groups).filter(([, v]) => v.length > 1));
@@ -145,8 +182,28 @@ export function sameOptions(a: LabelImportOptions, b: LabelImportOptions): boole
     a.reviewed === b.reviewed &&
     a.duplicatePolicy === b.duplicatePolicy &&
     Boolean(a.reviewEmpty) === Boolean(b.reviewEmpty) &&
+    Boolean(a.replaceExisting) === Boolean(b.replaceExisting) &&
+    Boolean(a.replaceConfirmed) === Boolean(b.replaceConfirmed) &&
+    Boolean(a.leaveOutFaulty) === Boolean(b.leaveOutFaulty) &&
     Boolean(a.firstCornerAtHead) === Boolean(b.firstCornerAtHead) &&
     JSON.stringify(Object.entries(a.mapping).sort()) ===
       JSON.stringify(Object.entries(b.mapping).sort())
   );
+}
+
+/** 등록 폴더의 선택지. 분류에서는 종류로 쓸 하위 폴더가 있는 폴더가 먼저 온다. */
+export function folderOptions(
+  names: string[],
+  known: LabelFolderInfo[] | undefined,
+): { name: string; text: string }[] {
+  const info = new Map((known ?? []).map((f) => [f.name, f]));
+  const rows = names.map((name) => {
+    const f = info.get(name);
+    if (!f) return { name, text: name, last: 0 };
+    if (f.subfolders === null) return { name, text: O.folderUnread(name), last: 2 };
+    return f.subfolders
+      ? { name, text: O.folderWith(name, f.subfolders, f.more ?? false), last: 0 }
+      : { name, text: f.more ? name : O.folderWithout(name), last: f.more ? 0 : 1 };
+  });
+  return rows.sort((a, b) => a.last - b.last).map(({ name, text }) => ({ name, text }));
 }

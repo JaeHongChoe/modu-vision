@@ -20,6 +20,7 @@ import { inspection } from '../../messages';
 import { runStart } from '../../messages.review';
 import { usePageTitle } from '../../usePageTitle';
 import { lifecycle as M } from '../../messages.lifecycle';
+import { deleteRun } from '../../messages.sfRun';
 import { ReportButton } from '../result/ReportButton';
 
 /** 검사 파일을 다시 열지 않고 삭제 시각과 정리 상태만 표시합니다. */
@@ -155,7 +156,7 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
         open={confirm}
         onOpenChange={setConfirm}
         title={M.deleteRunTitle}
-        body={M.deleteRunBody}
+        body={deleteRun.body(run.reviewCount, M.deleteRunBody)}
         keepLabel={M.deleteRunKeep}
         confirmLabel={M.deleteRunConfirm}
         onConfirm={() => remove.mutate()}

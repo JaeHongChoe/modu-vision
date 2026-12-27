@@ -24,7 +24,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import store
+from . import model_description, store
 from .errors import not_found
 
 LOG = logging.getLogger(__name__)
@@ -199,6 +199,8 @@ def _point(row: dict) -> dict:
 def _json(path: Path) -> dict:
     try:
         if path.is_file() and not path.is_symlink():
+            if path.name == "model_meta.json":
+                return model_description.optional(path)
             value = json.loads(path.read_text(encoding="utf-8"))
             return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
@@ -235,7 +237,8 @@ def _series(request: Request, project: dict, job_id: str, entry: dict, *, candid
         # Accepted but not yet handed to the engine (a search starts each candidate this way): the engine does not
         # know the job yet, so asking it would wrongly report a missing, failed training.
         state = "stopping" if state == "stopping" else "queued"
-    elif not entry.get("deletedAt") and (saved is None or not saved.get("final")) and entry.get("kind") == "training":
+    elif (not entry.get("deletedAt") and (saved is None or not saved.get("final")) and entry.get("kind") == "training"
+          and not entry.get("learnedNothing")):
         try:  # reading the status keeps the newest epochs (observe) and settles the state
             state = routes._training_view(request, project, job_id).get("state") or state
             saved = read(project, job_id)
