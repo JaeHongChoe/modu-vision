@@ -7,28 +7,43 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from backend.engine import training_files
 from backend.engine.checkpoint_paths import trusted_job_dir
+from backend.engine.model_files import stored, using
 
 
 def classifier(job_id, models_dir):
+    from backend.api.v2 import model_description
     root = trusted_job_dir(job_id, project_models_dir=models_dir)
     if root is None or root.parent != models_dir.resolve():
         return None
     meta = root / "model_meta.json"
     if not (root / "classifier.onnx").is_file():
         return None
-    if meta.is_symlink() or not meta.is_file():
-        raise ValueError("ONNX 모델 설정을 읽을 수 없습니다.")
+    if meta.is_symlink():
+        raise model_description.Unread()
     return Classifier(root)
 
 
 class Classifier:
+    files = None  # model_files.ModelFiles once bound
+
     def __init__(self, root):
+        from backend.api.v2 import model_description
         path = root / "classifier.onnx"
         if path.is_symlink() or not path.is_file():
             raise ValueError("ONNX 모델 파일을 찾을 수 없습니다.")
         self.root = root
-        self.metadata = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+        self.metadata = model_description.file(root / "model_meta.json", required=True)
+
+    def load_files(self, files):
+        """Judge from these bytes only: settings, scores and every session are taken from them now."""
+        from backend.api.v2 import model_description
+        from .enhancement_runtime import from_files
+        self.metadata = model_description.bound(files)
+        self.files = files
+        self.session = files.session("classifier.onnx")
+        self.enhancement = from_files(files, self.metadata)
 
     @cached_property
     def session(self):
@@ -40,11 +55,15 @@ class Classifier:
         path = self.root / "classifier-cam.onnx"
         if path.is_symlink() or not path.is_file():
             raise ValueError("판정 근거를 제공하는 분류 모델이 아닙니다.")
-        from .inspection_session import session
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
-        return session(path, options)
+        import hashlib
+        data = path.read_bytes()
+        expected = getattr(self, "map_digests", {}).get(path.name)
+        if expected and hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("표시용 모델 파일이 바뀌었습니다.")
+        return ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
 
     @cached_property
     def enhancement(self):
@@ -58,6 +77,9 @@ class Classifier:
         return classify(self.session, self.metadata, image)
 
     def save_validation_scores(self, rows):
+        from backend.api.v2.model_manifests import prove_inputs
+        prove_inputs(self.root.name, "classification",
+                     [(path, None, Path(path).name) for path, _, split in rows if split == "val"])
         scores = []
         for path, truth, split in rows:
             if split == "val":
@@ -67,17 +89,22 @@ class Classifier:
         (self.root / "validation_scores.json").write_text(json.dumps(scores), encoding="utf-8")
 
     def validation_scores(self):
-        path = self.root / "validation_scores.json"
-        if path.is_symlink() or not path.is_file():
-            return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        with using(self.files):
+            text = stored(self.root / "validation_scores.json")
+        return None if text is None else json.loads(text)
 
-    def evaluate(self, source, *, rows=None):
+    def evaluate(self, source, *, rows=None, project_dir=None):
+        """``rows``: the photos to evaluate, which the caller has compared with the record of the training. Without
+        them the ones of the model's own list, in ``project_dir``."""
+        from backend.api.v2.model_manifests import prove_inputs
         manifest = self.root / "getitune-input.json"
         if rows is None:
             if manifest.is_symlink():
                 raise ValueError("학습 분할 파일을 읽을 수 없습니다.")
-            rows = json.loads(manifest.read_text(encoding="utf-8"))["rows"]
+            recipe = json.loads(manifest.read_text(encoding="utf-8"))
+            split = "test" if any(row[2] == "test" for row in recipe["rows"]) else "val"
+            rows = training_files.recipe(project_dir, recipe, (split,))["rows"]
+            prove_inputs(self.root.name, "classification", [(row[0], None, Path(row[0]).name) for row in rows])
         split = "test" if any(row[2] == "test" for row in rows) else "val"
         source = Path(source).resolve()
         labels = self.metadata["classes"]

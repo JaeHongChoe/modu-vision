@@ -260,12 +260,12 @@ export function AssistantSettingsScreen() {
   };
 
   return (
-    <section className="screen as-screen">
+    <section className="stack admin-page as-screen">
       <div>
         <p className="eyebrow">{A.title}</p>
         <PageHeading>{M.settings.title}</PageHeading>
-        <p className="lead">{L.lead}</p>
       </div>
+      <p className="lead">{L.lead}</p>
 
       {settings.isPending && <LoadingBlock text={L.loading} />}
       {settings.isError && !warning && (

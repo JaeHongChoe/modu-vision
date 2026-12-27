@@ -33,6 +33,7 @@ test('모델 삭제: 사용 중인 모델은 이유와 함께 거절하고 그 �
 test('검사 보관과 삭제: 보관한 뒤에야 삭제할 수 있다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
   await page.locator('details.run-fold > summary').last().click();

@@ -19,8 +19,13 @@
   align-items: center;
   gap: var(--s-2);
 }
-.assistant-toggle.compact {
-  padding-inline: var(--s-2);
+@media (max-width: 900px) {
+  .assistant-toggle.compact {
+    padding-inline: var(--s-2);
+  }
+  .assistant-toggle.compact > span {
+    display: none;
+  }
 }
 .assistant-toggle .dot {
   position: absolute;
@@ -473,6 +478,34 @@
   color: var(--accent);
   font-weight: 600;
 }
+.tl-write-values > summary {
+  scroll-margin-block: var(--s-3);
+}
+.tl-write-values dl {
+  margin: var(--s-2) 0;
+}
+.tl-write-values dl > div {
+  border-top: 1px solid var(--line);
+  padding: var(--s-2) 0;
+  overflow-wrap: anywhere;
+}
+.tl-write-values dt {
+  color: var(--text-2);
+}
+.tl-write-values dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-2);
+  margin: 0;
+}
+.tl-write-values bdi {
+  white-space: pre-wrap;
+  font-weight: 600;
+}
+.tl-write-values strong {
+  color: var(--accent);
+}
 .tl-choices .btn {
   max-width: 100%;
   white-space: normal;
@@ -701,7 +734,12 @@
 }
 
 /* --- 설정 화면 --- */
-.as-screen {
+/* 틀(너비·간격·제목 크기)은 다른 관리 화면과 같고, 입력 칸만 읽기 좋은 폭에서 멈춘다. */
+.as-screen h2,
+.as-form legend {
+  font-size: var(--fs-md);
+}
+.as-form fieldset {
   max-width: 720px;
 }
 .as-form fieldset {
@@ -713,7 +751,6 @@
   gap: var(--s-3);
 }
 .as-form legend {
-  font-size: var(--fs-lg);
   font-weight: 700;
   padding: 0;
   margin-bottom: var(--s-2);
@@ -941,6 +978,12 @@
   grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr));
   gap: var(--s-2);
 }
+/* 낮은 창(1366×768)에서는 사진 세 장까지의 승인 카드가 거절·승인 단추까지 한 화면에 들어오게 세 칸으로 둔다. */
+@media (max-height: 820px) {
+  .ap-target-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
+  }
+}
 .ap-target-list li {
   display: grid;
   gap: var(--s-1);
@@ -957,6 +1000,41 @@
 }
 .ap-target-list .mono {
   overflow-wrap: anywhere;
+}
+.ap-transcript-photo,
+.ap-proposal-photo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ap-transcript-photo img,
+.ap-transcript-photo li > span[role='img'] {
+  aspect-ratio: auto;
+  max-height: 9rem;
+}
+.ap-proposal-mark {
+  position: relative;
+  width: 100%;
+  max-height: 12rem;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+}
+.ap-proposal-mark img,
+.ap-proposal-mark svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: none;
+}
+.ap-proposal-mark polygon {
+  fill: none;
+  stroke: var(--stage);
+  stroke-width: 4;
+  vector-effect: non-scaling-stroke;
+}
+.ap-proposal-mark polygon + polygon {
+  stroke: var(--on-photo);
+  stroke-width: 2;
 }
 .ap-target-list li > span[role='img'] {
   display: grid;
