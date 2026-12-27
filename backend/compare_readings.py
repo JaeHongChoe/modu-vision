@@ -11,6 +11,8 @@ import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 
+from backend.kept_line_photos import kept_photo
+
 
 PREDICTION_FIELDS = (
     "verdict", "verdictAtThreshold", "prediction", "confidence", "score",
@@ -44,15 +46,13 @@ def saved_photos(project):
     if not db_path.is_file() or db_path.is_symlink():
         return
     with readonly(db_path) as db:
-        has_images = db.execute("select 1 from sqlite_master where name='field_images'").fetchone()
         for row, in db.execute("select body from decisions order by at,id"):
             entry = json.loads(row)
             if entry.get("runId"):
                 continue
-            image = db.execute("select data from field_images where digest=?", (entry.get("photoHash"),)
-                               ).fetchone() if has_images else None
+            data = kept_photo(db, entry.get("photoHash"))  # only the photo that was judged
             recorded = {"verdict": entry.get("modelVerdict"), "decision": entry.get("verdict")}
-            yield entry["decisionId"], entry["name"], recorded, entry.get("modelId"), image[0] if image else None
+            yield entry["decisionId"], entry["name"], recorded, entry.get("modelId"), data
 
 
 def changes(recorded, current):

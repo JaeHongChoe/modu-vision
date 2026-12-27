@@ -1,0 +1,172 @@
+import { expect, test, type Page } from '@playwright/test';
+import { join } from 'node:path';
+import { api, fixture } from './site-helpers';
+
+// 지정 창, 모델 비교, 이상 영역 기준의 작은 보완을 진짜 백엔드의 저장한 평가로 확인한다 (학습하지 않는다).
+// MV_CAPTURE_DIR가 있으면 화면을 그 폴더에 남긴다 (저장소 밖).
+
+const shot = async (page: Page, name: string) => {
+  const dir = process.env.MV_CAPTURE_DIR;
+  if (dir) await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' });
+};
+const SIZES = [
+  [1366, 768],
+  [1920, 1080],
+] as const;
+const ACTIVE = 'job_92dc0d';
+
+/** 시험 사진을 따로 두고 저장한 분류 모델 두 개 */
+const pair = async () =>
+  JSON.parse(await fixture('evaluation_charts_fixture', '--test', '--paired'))
+    .classification as string;
+
+/** 칸 안의 글자가 몇 줄인지 */
+const lines = (el: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return new Set([...range.getClientRects()].map((r) => Math.round(r.top / 8))).size;
+};
+
+test('이상 영역의 기준을 자동 값으로 되돌릴 때도 늘어나는 합격 후보를 말하고 묻는다', async ({
+  page,
+}) => {
+  // 불량 시험이 없는 모델: 저장한 기준을 서버가 그대로 쓴다
+  const { unmeasured: id } = JSON.parse(await fixture('evaluation_fixture', 'anomaly')) as {
+    unmeasured: string;
+  };
+  await page.goto(`/p/${id}/result`);
+  await page.getByText('사진별 판정과 판정 기준', { exact: true }).click();
+  const card = page.locator('.threshold-card');
+  const dialog = page.getByRole('alertdialog');
+  const stored = async () =>
+    (await api<{ reviewThreshold: number | null }>(`/projects/${id}`)).reviewThreshold;
+  await card.getByRole('spinbutton').fill('0.15');
+  await card.getByRole('button', { name: '기준 적용' }).click();
+  await expect.poll(stored).toBe(0.15);
+  await expect(dialog).toHaveCount(0);
+
+  const reset = card.getByRole('button', { name: '자동 값으로 되돌리기' });
+  await reset.click();
+  await expect(dialog).toContainText('판정 기준을 자동 값으로 되돌리시겠습니까?');
+  await shot(page, 'reset-1280');
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await stored()).toBe(0.15);
+  await reset.click();
+  await dialog.getByRole('button', { name: '자동 값으로 되돌리기' }).click();
+  await expect.poll(stored).not.toBe(0.15);
+});
+
+test('경고가 없는 지정 창은 사유가 선택이라고 말한다', async ({ page }) => {
+  const id = await pair();
+  // 저장한 평가에는 놓친 불량이 있어 창이 경고한다. 서버가 경고하지 않는 답만 바꿔 넣는다.
+  await page.route('**/designation-preview*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, warning: null, reasonRequired: false } });
+  });
+  await page.goto(`/p/${id}/operate/model`);
+  await page.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
+  const dialog = page.getByRole('alertdialog');
+  const reason = dialog.getByRole('textbox', { name: '지정 사유 (선택)', exact: true });
+  await expect(reason).toBeVisible();
+  await expect(reason).not.toHaveAttribute('required');
+  await reason.scrollIntoViewIfNeeded();
+  await shot(page, 'reason-optional-1280');
+});
+
+for (const [width, height] of SIZES) {
+  test(`지정 창의 줄 이름과 수가 한 자씩 접히지 않는다 (${width})`, async ({ page }) => {
+    const id = await pair();
+    await api(`/projects/${id}/models/${ACTIVE}/active`, { reason: '비교할 운영 모델' }, 'PUT');
+    await page.setViewportSize({ width, height });
+    await page.goto(`/p/${id}/operate/model`);
+    await page.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
+    const dialog = page.getByRole('alertdialog');
+    const table = dialog.locator('.dd-table');
+    await expect(table.locator('thead th')).toHaveCount(3);
+    await expect(dialog.getByTestId('designation-daily')).toBeVisible();
+    await expect(dialog.getByText('재검 예상량을 계산하는 중…')).toHaveCount(0);
+    await shot(page, `designate-${width}`);
+    for (const name of await table.locator('tbody th[scope="row"]').all())
+      expect(await name.evaluate(lines)).toBeLessThanOrEqual(2);
+    // 표는 제 틀을 넘지 않고, 확인할 양은 표 옆에 자리가 없으면 표 아래에 있다
+    const frame = dialog.locator('.dd-figures > .table-scroll');
+    expect(await frame.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    const [a, b] = [
+      (await frame.boundingBox())!,
+      (await dialog.getByTestId('designation-daily').boundingBox())!,
+    ];
+    expect(b.y >= a.y + a.height || b.x >= a.x + a.width).toBe(true);
+    // 내용이 길어도 지정 단추는 처음부터 보인다
+    await expect(
+      dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    // Tab으로 옮긴 초점은 창 아래에 고정한 단추 줄에 가리지 않는다
+    await dialog.getByRole('textbox', { name: '지정 사유 (필수)', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    const fold = dialog.locator('summary').filter({ hasText: '자세히: 바뀌는 것과 판정 기준' });
+    await expect(fold).toBeFocused();
+    await shot(page, `designate-focus-${width}`);
+    const [focused, bar] = [
+      (await fold.boundingBox())!,
+      (await dialog.locator('.modal-acts').boundingBox())!,
+    ];
+    expect(focused.y + focused.height).toBeLessThanOrEqual(bar.y);
+    expect(focused.y).toBeGreaterThanOrEqual((await dialog.boundingBox())!.y);
+  });
+}
+
+// 1000: 1366 화면에서 도우미를 열었을 때 남는 폭
+for (const width of [1000, 1366, 1920])
+  test(`비교 표의 모델 이름은 접히지 않고 넘치는 폭은 표의 틀 안에서 넘어간다 (${width})`, async ({
+    page,
+  }) => {
+    const id = await pair();
+    await page.setViewportSize({ width, height: width === 1920 ? 1080 : 768 });
+    await page.goto(`/p/${id}/operate/model`);
+    const picks = page.getByRole('checkbox', { name: /비교에 넣기/ });
+    await expect(picks).toHaveCount(2);
+    await picks.first().check();
+    await picks.last().check();
+    await page.getByRole('button', { name: '선택한 모델 비교' }).press('Enter');
+    const table = page.locator('.comparison-summary');
+    await table.scrollIntoViewIfNeeded();
+    await shot(page, `compare-${width}`);
+    const wide = await table
+      .locator('tbody th')
+      .first()
+      .evaluate((el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize));
+    expect(wide).toBeGreaterThanOrEqual(13.9);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+  });
+
+for (const [width, height] of SIZES) {
+  test(`비교 묶음이 다르면 고정한 사진의 비교로 가는 길을 보인다 (${width})`, async ({ page }) => {
+    const id = await pair();
+    await page.route(`**/projects/${id}/models`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const item of body.items) item.splitDigest = `group-${item.id}`;
+      await route.fulfill({ response, json: body });
+    });
+    await page.setViewportSize({ width, height });
+    await page.goto(`/p/${id}/operate/model`);
+    const picks = page.getByRole('checkbox', { name: /비교에 넣기/ });
+    await expect(picks).toHaveCount(2);
+    await picks.first().check();
+    await picks.last().check();
+    await expect(page.getByText('비교 묶음이 다른 모델은 함께 비교할 수 없습니다.')).toBeVisible();
+    const way = page.getByTestId('compare-fixed-photos');
+    await expect(way).toContainText('평가 사진을 고정한 뒤 학습한 모델만 나타납니다.');
+    await shot(page, `mixed-${width}`);
+    await way.getByRole('link', { name: '고정한 사진으로 모델 비교' }).click();
+    await expect(page).toHaveURL(new RegExp(`/p/${id}/operate/model/field$`));
+    await expect(page.getByRole('heading', { name: '현장에서 배운 것' })).toBeVisible();
+    await shot(page, `field-${width}`);
+  });
+}

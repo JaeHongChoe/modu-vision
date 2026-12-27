@@ -1,3 +1,4 @@
+import { EvaluationNote } from './StartChecks';
 import type { TrainingPlan } from '../../api';
 import { LinkButton } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
@@ -10,14 +11,19 @@ export function PendingLabelChecks({
   counts: TrainingPlan['labelChecks'];
   onRefresh: () => void;
 }) {
-  if (!counts?.pending) return null;
+  if (!counts) return null;
   return (
-    <WarningBox
-      tone="warn"
-      title={M.pendingLabels(counts.pending)}
-      body={M.pendingLabelDetail(counts.below)}
-    >
-      <LinkButton onClick={onRefresh}>{M.refreshLabels}</LinkButton>
-    </WarningBox>
+    <>
+      <EvaluationNote sample={counts.evaluationSample} />
+      {!!counts.pending && (
+        <WarningBox
+          tone="warn"
+          title={M.pendingLabels(counts.pending)}
+          body={M.pendingLabelDetail(counts.below)}
+        >
+          <LinkButton onClick={onRefresh}>{M.refreshLabels}</LinkButton>
+        </WarningBox>
+      )}
+    </>
   );
 }

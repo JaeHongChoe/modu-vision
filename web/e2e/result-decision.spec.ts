@@ -155,9 +155,9 @@ test('운영 모델 지정 창: 숫자와 한 줄 판정이 먼저, 자세한 �
     .click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('rowheader', { name: '놓친 불량' })).toBeVisible();
-  await expect(dialog.locator('.dd-verdict')).toContainText('양품으로 판정했습니다');
+  await expect(dialog.locator('.dd-verdict')).toContainText('장이 합격 후보입니다');
   await expect(dialog.locator('.dd-verdict')).toContainText(
-    /불량 [\d,]+장을 양품으로 판정했습니다\. 지정하려면 사유를 적으십시오\./,
+    /불량 [\d,]+장이 합격 후보입니다\. 지정하려면 사유를 적으십시오\./,
   );
   expect(
     (await dialog.locator('.dd-verdict').innerText()).match(/지정하려면 사유를 적으십시오/g),

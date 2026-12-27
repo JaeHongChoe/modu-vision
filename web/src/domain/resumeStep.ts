@@ -28,7 +28,17 @@ export function orderTrainingAlerts<T extends Pick<ProjectSummary, 'lastTraining
 
 /** 프로젝트가 어디까지 왔는지에 따른 다음 할 일과 여는 곳. 서버 요약이 있으면 그것을 따른다. */
 export function nextStep(
-  p: Pick<ProjectSummary, 'id' | 'task' | 'access' | 'badge' | 'resumeAt'>,
+  p: Pick<
+    ProjectSummary,
+    | 'id'
+    | 'task'
+    | 'access'
+    | 'badge'
+    | 'resumeAt'
+    | 'normalLabelRequired'
+    | 'latestModelId'
+    | 'activeModelId'
+  >,
   next: HomeState['next'],
 ): { text: string; path: string } {
   const base = `/p/${p.id}`;
@@ -41,14 +51,31 @@ export function nextStep(
   const photos = { text: H.resume.next.view, path: `${base}/data` };
   if (p.badge.text === server.status.trainingBadge && operate)
     return { text: H.resume.next.training, path: `${base}/train` };
+  if (entry?.action === 'start_inspection' && p.normalLabelRequired)
+    return operate && (!p.access || p.access.actions.includes('manage'))
+      ? { text: H.resume.next.normal, path: `${base}/data#normal-label` }
+      : { text: H.resume.next.result, path: `${base}/result` };
   switch (entry?.action) {
     case 'add_photos':
     case 'label_photos':
       return label ? { text: H.resume.action[entry.action], path: photos.path } : photos;
     case 'train_model':
       return operate ? { text: H.resume.action.train_model, path: `${base}/train` } : photos;
+    case 'review_model':
+      if (!operate) return { text: H.resume.next.result, path: `${base}/result` };
+      return {
+        text: H.resume.action.review_model,
+        path:
+          p.activeModelId && p.latestModelId
+            ? `${base}/operate/model?compare=${p.activeModelId},${p.latestModelId}`
+            : `${base}/result`,
+      };
     case 'start_inspection':
     case 'retrain_model':
+      if (entry.latestRunId && operate && p.task !== 'enhancement')
+        return entry.action === 'start_inspection'
+          ? { text: '다음: 검사 시작', path: `${base}/operate/inspect` }
+          : { text: '다음: 다시 학습', path: `${base}/train` };
       return {
         text:
           operate && p.task !== 'enhancement'
@@ -68,4 +95,21 @@ export function nextStep(
       if (!operate && p.resumeAt !== 'result') return photos;
       return { text: H.resume.next[p.resumeAt], path: `${base}/${p.resumeAt}` };
   }
+}
+
+/**
+ * 다음 할 일이 비운영 검사를 여는지. 표시는 그 검사에 관한 것이므로 검사를 여는 줄에만 붙이고,
+ * 운영 모델을 지정한 뒤에는 프로젝트의 상태로 읽히므로 붙이지 않는다.
+ */
+export function opensTrial(
+  p: Parameters<typeof nextStep>[0] & Pick<ProjectSummary, 'activeModelId'>,
+  next: HomeState['next'],
+): boolean {
+  const entry = next.get(p.id);
+  return (
+    !!entry?.trial &&
+    !!entry.latestRunId &&
+    !p.activeModelId &&
+    nextStep(p, next).path.endsWith(`/operate/inspect/${entry.latestRunId}`)
+  );
 }

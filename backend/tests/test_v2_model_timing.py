@@ -145,3 +145,34 @@ def test_unknown_models_and_unsupported_tasks_are_refused(trained):
     _, api, project, _ = trained
     assert api.get(f"/api/v2/projects/{project}/models/job_nope/timing").status_code == 404
     assert api.post(f"/api/v2/projects/{project}/models/job_nope/timing").status_code == 404
+
+
+def test_batch_time_requires_a_continuous_inspection(monkeypatch):
+    monkeypatch.setattr(model_timing, "_SERVER_START", 100)
+    spec = dict(receivedAt=103, trial=True)
+    events = [("submit", 104_000_000_000), ("start", 105_000_000_000), ("complete", 111_000_000_000)]
+    sample = model_timing._batch_time
+    assert sample(spec, events, 4) == dict(photos=4, seconds=8, secondsPerPhoto=2, trial=True)
+    assert sample(spec, events, 0) is None
+    assert sample({}, events, 4) is None
+    assert sample(dict(spec, watch={"mode": "live"}), events, 4) is None
+    assert sample(spec, events[:-1] + [("abort", 111_000_000_000)], 4) is None
+    assert sample(spec, events[:2] + [("pause", 106_000_000_000)] + events[2:], 4) is None
+    monkeypatch.setattr(model_timing, "_SERVER_START", 107)
+    assert sample(spec, events, 4) is None
+
+
+def test_real_completed_inspection_has_a_separate_elapsed_time(trained):
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_inspection_runs import terminal
+
+    _, api, project, model = trained
+    base = f"/api/v2/projects/{project}"
+    url = base + f"/models/{model}"
+    run = api.post(url + "/inspections/upload", files=[
+        ("files", (f"{i}.png", png(), "image/png")) for i in range(3)
+    ]).raise_for_status().json()
+    assert terminal(api, base + "/inspections/" + run["id"])["state"] == "completed"
+    latest = api.get(url + "/timing").raise_for_status().json()["recentInspections"][0]
+    assert latest["photos"] == 3
+    assert latest["secondsPerPhoto"] == latest["seconds"] / 3 > 0
