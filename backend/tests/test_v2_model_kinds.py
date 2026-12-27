@@ -12,6 +12,7 @@ import pytest
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import enhancement, inspection, line_inference, routes, store
 from backend.api.v2.errors import ApiV2Error
+from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import (
     create,
     installed_optional_task_engines,
@@ -83,7 +84,7 @@ def test_inspection_routes_reject_other_models(server, monkeypatch, tmp_path, fo
     recipe = {"method": "denoise", "name": "noise"}
     folder = f"input-{foreign}"
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
-    api.post("/api/v2/server/inspection-folders", json={"name": folder, "input": str(tmp_path)}).raise_for_status()
+    admin_client(api.app).post("/api/v2/server/inspection-folders", json={"name": folder, "input": str(tmp_path)}).raise_for_status()
     cases = [
         ("PUT", path + "/active", {}),
         ("GET", path + "/package", {}),
@@ -251,7 +252,8 @@ def test_schema_exposes_synthesis_parameter_bounds_and_method_metadata(server):
     size = schemas["Synthesis"]["properties"]["size"]["items"]
     assert (size["minimum"], size["maximum"]) == (3, 1024)
     assert {"classes", "createdAt", "folder", "uploadedCount"} <= set(schemas["InspectionStatus"]["required"])
-    assert set(schemas["DiskCategories"]["required"]) == {"photos", "models", "runs", "caches"}
+    assert set(schemas["DiskCategories"]["required"]) == {
+        "photos", "models", "runs", "caches", "linePhotos"}
 
 
 def test_ocr_uses_only_readers_for_transcript_actions(server, installed_optional_task_engines):

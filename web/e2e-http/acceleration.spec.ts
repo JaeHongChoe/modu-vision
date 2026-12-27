@@ -5,15 +5,15 @@ import { expectNoRawIds } from '../e2e/rawIds';
 
 /**
  * 진짜 백엔드의 검사 실행 가속 계약. 서버에 설치된 실행 방식에 따라 결과가 달라지므로 먼저 서버의 상태를 읽고,
- * 설치되지 않은 실행 방식은 확인이 '사용 거절'로 끝나며 적용할 수 없고, 설치된 실행 방식은 합성 사진의
- * 평가 사진에서 동등성을 통과해야만 적용된다는 것을 화면과 서버 양쪽에서 확인한다. 사진은 모두 합성 PNG다.
+ * 설치되지 않은 실행 방식은 확인이 '비교하지 못함'으로 끝나고(기준을 충족하지 못했다고 하지 않는다), 결과가 무엇이든
+ * 서버가 가속 실행을 판정에 적용하지 않는다는 것을 화면과 서버 양쪽에서 확인한다. 사진은 모두 합성 PNG다.
  */
 type Status = {
   supported: boolean;
   unsupportedReason: string | null;
   evaluationPhotos: number;
   runtimes: { id: string; available: boolean; reason: string | null }[];
-  applied: { runtime: string; active: boolean } | null;
+  earlierApproval: { runtime: string } | null;
 };
 type Report = {
   id: string;
@@ -22,7 +22,7 @@ type Report = {
   counts: { compared: number; lenient: number };
 };
 
-test('검사 실행 가속: 동등성 확인을 통과하지 않은 실행 방식은 적용할 수 없다', async ({ page }) => {
+test('검사 실행 가속: 측정만 하고 판정은 기준 실행으로 한다', async ({ page }) => {
   test.setTimeout(900_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -46,7 +46,7 @@ test('검사 실행 가속: 동등성 확인을 통과하지 않은 실행 방�
   expect(designated.status, JSON.stringify(designated.body)).toBe(200);
   const base = `/projects/${id}/models/${model}/acceleration`;
   const status = await api<Status>(base);
-  expect(status.applied).toBeNull();
+  expect(status.earlierApproval).toBeNull();
   expect(status.runtimes.map((r) => r.id).sort()).toEqual(['openvino', 'tensorrt']);
 
   await page.goto(`/p/${id}/operate/model`);
@@ -55,7 +55,7 @@ test('검사 실행 가속: 동등성 확인을 통과하지 않은 실행 방�
   await expect(page.getByRole('region', { name: '현재 실행 방식' })).toContainText(
     '모든 사진을 기준 실행으로 판정합니다.',
   );
-  const table = page.getByRole('table', { name: '이 서버에서 쓸 수 있는 실행 방식' });
+  const table = page.getByRole('table', { name: '이 서버에서 측정할 수 있는 실행 방식' });
   const openvino = status.runtimes.find((r) => r.id === 'openvino')!;
   const row = table.getByRole('row').filter({ hasText: 'OpenVINO' });
   if (!openvino.available) await expect(row).toContainText('서버에 설치되지 않음');
@@ -89,33 +89,28 @@ test('검사 실행 가속: 동등성 확인을 통과하지 않은 실행 방�
   if (!openvino.available) {
     expect(report.state).toBe('refused');
     expect(report.reasons).toEqual(['not_installed']);
-    await expect(result).toContainText('사용 거절');
-    await expect(result).toContainText('가속 실행 프로그램이 서버에 설치되어 있지 않습니다.');
-  }
-  if (report.state !== 'passed') {
-    await expect(result.getByRole('button', { name: /적용/ })).toHaveCount(0);
-    const refused = await call<{ code: string }>(base, {
-      method: 'PUT',
-      json: { runtime: 'openvino', checkId: report.id },
-    });
-    expect(refused.status).toBe(409);
-    expect(refused.body.code).toBe('check_not_passed');
-    expect((await api<Status>(base)).applied).toBeNull();
-  } else {
-    expect(report.counts.lenient).toBe(0);
-    await result.getByRole('button', { name: '이 실행 방식 적용…' }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: '적용', exact: true }).click();
-    await expect(page.getByRole('region', { name: '현재 실행 방식' })).toContainText('OpenVINO');
-    expect((await api<Status>(base)).applied?.active).toBe(true);
-    await page.getByRole('button', { name: '기준 실행으로 되돌리기' }).click();
-    await page
-      .getByRole('alertdialog')
-      .getByRole('button', { name: '되돌리기', exact: true })
-      .click();
-    await expect(page.getByRole('region', { name: '현재 실행 방식' })).toContainText(
-      '모든 사진을 기준 실행으로 판정합니다.',
+    expect(report.counts.compared).toBe(0);
+    await expect(result.locator('.pill')).toHaveText('비교하지 못함');
+    await expect(result).toContainText(
+      '아래 이유로 두 실행을 비교하지 못했습니다. 기준을 충족하는지는 확인되지 않았습니다.',
     );
+    await expect(result.getByRole('listitem')).toHaveText([
+      '가속 실행 프로그램이 서버에 설치되어 있지 않습니다.',
+    ]);
+    await expect(result).not.toContainText('기준 미충족');
   }
+  if (report.state === 'passed') {
+    expect(report.counts.lenient).toBe(0);
+    await expect(result).toContainText('측정 기록이며 판정에는 쓰지 않습니다');
+  }
+  await expect(page.getByRole('button', { name: /적용/ })).toHaveCount(0);
+  const refused = await call<{ code: string }>(base, {
+    method: 'PUT',
+    json: { runtime: 'openvino', checkId: report.id },
+  });
+  expect(refused.status).toBe(409);
+  expect(refused.body.code).toBe('measurement_only');
+  expect((await api<Status>(base)).earlierApproval).toBeNull();
   await expectNoRawIds(page, '검사 실행 가속');
   expect(errors).toEqual([]);
 });

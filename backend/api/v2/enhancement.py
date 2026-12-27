@@ -155,6 +155,9 @@ def set_recipe(project_id: str, request: Request, body: EnhancementSetting):
         spec = resolve(project, body.recipe)[0] if body.recipe else None
         if spec and spec["scale"] != 1 and project["task"] != "classification":
             raise ApiV2Error(422, "enhancement_geometry", "검출과 분할의 전처리는 원본 크기를 유지해야 합니다.")
+        if spec != state.get("enhancementRecipe"):
+            from .designation import _actor
+            store.criterion_event(state, "enhancement", _actor(request))
         state["enhancementRecipe"] = spec
     return dict(recipe=spec)
 
@@ -178,7 +181,7 @@ def data_url(image, *, derived=False):
         preview.save(result, "PNG", pnginfo=info)
         media = "image/png"
     else:
-        preview.save(result, "JPEG", quality=90)
+        preview.save(result, "JPEG", quality=90, subsampling=0)
         media = "image/jpeg"
     return f"data:{media};base64," + base64.b64encode(result.getvalue()).decode("ascii")
 
@@ -201,7 +204,8 @@ def read(project, model_id):
     path = Path(project["models_dir"]) / model_id / "model_meta.json"
     if path.is_symlink() or not path.is_file():
         raise ApiV2Error(409, "model_not_ready", "사진 쌍 복원 모델 파일을 찾을 수 없습니다.")
-    return json.loads(path.read_text(encoding="utf-8"))
+    from . import model_description
+    return model_description.file(path, required=True)
 
 
 def prediction(project, model_id, data, name):

@@ -7,7 +7,7 @@ import { usePersonName } from '../TeamSession';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { record as REC } from '../../messages.record';
 import { ApiError, useAnomalyChange, useJudgePhoto, type Photo, type Project } from '../../api';
-import type { AnomalyPhoto, AnomalyPrediction, AnomalyResults } from '../../api/anomaly';
+import type { AnomalyPhoto, AnomalyResults } from '../../api/anomaly';
 import type { PassEvidence } from '../../api/passEvidence';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -15,12 +15,17 @@ import { ConfirmDialog } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { PageHeading } from '../../components/PageHeading';
+import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
+import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { HeatmapControls, HeatmapImage } from '../../components/HeatmapOverlay';
 import { Tag } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
 import {
+  addedPassPhotos,
+  automaticPassThreshold,
   formatScore,
   fixedAnomalyThreshold,
   scoredAnomalyCounts,
@@ -29,12 +34,14 @@ import {
   missStatement,
   previewAnomalyCounts,
   scoreDigits,
+  scoreRelation,
   thresholdRange,
   moveThreshold,
   thresholdFormatter,
   type AnomalyGroup,
   type ThresholdRange,
 } from '../../domain/anomaly';
+import { heldReason } from '../../domain/heldReason';
 import { TASKS } from '../../domain/tasks';
 import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
@@ -49,11 +56,21 @@ import { ApplyBar } from './ApplyBar';
 import { DecisionStrip, partBound, missedFigure } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { PassEvidencePanel } from './PassEvidence';
+import { sfResult } from '../../messages.sfResult';
 
 const PHOTO_PAGE = 24;
 
 /** 4. 확인하고 쓰기 — 양품 사진으로 이상 영역 찾기. 분류 결과 화면과 같은 배치: 요약 → 사진 → 기준·판정. */
-export function AnomalyReview({ project, facts }: { project: Project; facts: AnomalyResults }) {
+export function AnomalyReview({
+  project,
+  facts,
+  partial = false,
+}: {
+  project: Project;
+  facts: AnomalyResults;
+  /** 저장된 평가의 일부를 읽지 못했다. 수치는 읽은 사진만 센 것이다. */
+  partial?: boolean;
+}) {
   usePageTitle(app.steps.result, project.name);
   const { fmt, digits } = useAnomalyScore(facts);
   // 근거는 지금 목표로 다시 판단한 프로젝트의 값을 쓴다 (같은 모델일 때). 결과의 값은 학습 때 목표의 것이다.
@@ -76,7 +93,12 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
       : facts.evaluationFacts?.defects;
   return (
     <section className="screen anomaly-review">
-      <AnomalySummary project={project} facts={facts} threshold={fmt(facts.threshold)} />
+      <AnomalySummary
+        project={project}
+        facts={facts}
+        threshold={fmt(facts.threshold)}
+        partial={partial}
+      />
       <DecisionStrip
         project={project}
         verdict={decisionVerdict({
@@ -85,6 +107,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
           held,
           noDefects: anomalyDefects === 0,
         })}
+        holdReason={evidence?.reason}
         missed={missedFigure(
           anomalyMissed,
           anomalyDefects,
@@ -112,7 +135,7 @@ export function AnomalyReview({ project, facts }: { project: Project; facts: Ano
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
         <div className="s4-grid">
-          <AnomalyPhotos facts={facts} fmt={fmt} />
+          <AnomalyPhotos projectId={project.id} facts={facts} fmt={fmt} />
           <div className="s4-side">
             <ThresholdCard
               key={`${facts.modelId}:${facts.threshold}`}
@@ -161,10 +184,13 @@ function unverified(facts: AnomalyResults, evidence: PassEvidence | null): boole
 function useAnomalyScore(facts: AnomalyResults) {
   const digits = useMemo(
     () =>
-      scoreDigits([
-        ...facts.photos.map((p) => p.score).filter((s): s is number => s !== null),
-        facts.threshold,
-      ]),
+      scoreDigits(
+        [
+          ...facts.photos.map((p) => p.score).filter((s): s is number => s !== null),
+          facts.threshold,
+        ],
+        [facts.threshold, facts.failThreshold],
+      ),
     [facts],
   );
   return { digits, fmt: (n: number) => formatScore(n, digits) };
@@ -182,18 +208,20 @@ function AnomalySummary({
   facts,
   threshold,
   embedded = false,
+  partial = false,
 }: {
   project: Project;
   facts: AnomalyResults;
   threshold: string;
   embedded?: boolean;
+  partial?: boolean;
 }) {
   const t = scoredAnomalyCounts(facts.independent, facts.photos);
   const caught = t.defects - t.missedDefects;
   const passedGood = t.good - t.flaggedGood;
   const headline =
     t.defects > 0
-      ? M.headline(t.defects, caught)
+      ? (partial ? M.headlinePartial : M.headline)(t.defects, caught)
       : t.good > 0
         ? M.headlineUnverified(t.good)
         : M.headlineNoTest;
@@ -225,10 +253,10 @@ function AnomalySummary({
         {facts.failThreshold !== undefined && <p className="small muted">{M.assessmentLead}</p>}
         <ul className="facts">
           {t.defects > 0 ? (
-            <li className={t.missedDefects > 0 ? 'bad' : 'ok'}>
+            <li className={t.missedDefects > 0 ? 'bad' : partial ? undefined : 'ok'}>
               {t.missedDefects > 0
-                ? M.factMissed(t.defects, t.missedDefects)
-                : M.factMissedNone(t.defects)}
+                ? M.factMissed(t.defects, t.missedDefects, partial)
+                : M.factMissedNone(t.defects, partial)}
             </li>
           ) : (
             <li className="bad">
@@ -236,8 +264,10 @@ function AnomalySummary({
             </li>
           )}
           {t.good > 0 && (
-            <li className={t.flaggedGood > 0 ? 'bad' : 'ok'}>
-              {t.flaggedGood > 0 ? M.factFlagged(t.good, t.flaggedGood) : M.factFlaggedNone(t.good)}
+            <li className={t.flaggedGood > 0 ? 'bad' : partial ? undefined : 'ok'}>
+              {t.flaggedGood > 0
+                ? M.factFlagged(t.good, t.flaggedGood, partial)
+                : M.factFlaggedNone(t.good, partial)}
             </li>
           )}
           {t.processingFailures > 0 && <li>{M.factFailures(t.processingFailures)}</li>}
@@ -416,7 +446,16 @@ function PhotoCounts({ photos }: { photos: AnomalyPhoto[] }) {
   );
 }
 
-function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number) => string }) {
+function AnomalyPhotos({
+  projectId,
+  facts,
+  fmt,
+}: {
+  projectId: string;
+  facts: AnomalyResults;
+  fmt: (n: number) => string;
+}) {
+  const { latest } = useLabelRequests(projectId);
   const groups = groupAnomalyPhotos(facts.photos, facts.threshold);
   const flat = groups.flatMap((g) => g.items);
   const openable = flat.filter((p) => photoOf(p) !== null);
@@ -441,6 +480,7 @@ function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number)
           threshold={facts.threshold}
           startIndex={((index += g.items.length), index - g.items.length)}
           shown={shown}
+          requests={latest}
           onZoom={(p) => {
             const i = openable.indexOf(p);
             if (i >= 0) setZoom(i);
@@ -462,16 +502,23 @@ function AnomalyPhotos({ facts, fmt }: { facts: AnomalyResults; fmt: (n: number)
           onIndex={setZoom}
           onClose={() => setZoom(null)}
           caption={() => <PhotoFacts p={row} fmt={fmt} threshold={facts.threshold} inline />}
-          controls={() =>
-            row.heatmapUrl ? (
-              <HeatmapControls
-                overlay={overlay}
-                opacity={opacity}
-                onOverlay={setOverlay}
-                onOpacity={setOpacity}
+          controls={() => (
+            <>
+              <PhotoLabelRequest
+                projectId={projectId}
+                photoId={row.photoId}
+                mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
               />
-            ) : null
-          }
+              {row.heatmapUrl && (
+                <HeatmapControls
+                  overlay={overlay}
+                  opacity={opacity}
+                  onOverlay={setOverlay}
+                  onOpacity={setOpacity}
+                />
+              )}
+            </>
+          )}
           image={(photo) => (
             <HeatmapImage
               src={photo.preview ?? photo.url}
@@ -500,9 +547,11 @@ function PhotoGroup({
   threshold,
   startIndex,
   shown,
+  requests,
   onZoom,
 }: {
   group: AnomalyGroup;
+  requests: ReadonlyMap<string, LabelRequestView>;
   fmt: (n: number) => string;
   threshold: number;
   startIndex: number;
@@ -527,6 +576,7 @@ function PhotoGroup({
       <div className={compact ? 'anomaly-grid' : 'wrongs'}>
         {visible.map((p) => {
           const photo = photoOf(p);
+          const relation = scoreRelation(p.score, threshold, fmt);
           const thumb = (
             <button
               type="button"
@@ -551,6 +601,7 @@ function PhotoGroup({
                 <span className="muted">
                   {p.score === null ? M.scoreMissing : fmt(p.score)} ·{' '}
                   {p.split === 'test' ? M.splitTest : M.splitVal}
+                  {relation && ` · ${relation}`}
                 </span>
               </figcaption>
             </figure>
@@ -560,6 +611,7 @@ function PhotoGroup({
               <div>
                 <p className="mono name">{p.name}</p>
                 <PhotoFacts p={p} fmt={fmt} threshold={threshold} />
+                <PhotoRequestState request={requests.get(p.photoId)} />
               </div>
             </article>
           );
@@ -610,14 +662,14 @@ function PhotoFacts({
       </VerdictBadge>
     </>
   );
+  const relation = scoreRelation(p.score, threshold, fmt);
   const score =
     p.score === null ? (
       M.scoreMissing
     ) : (
       <span title={M.scoreLine(String(p.score), String(threshold))}>
         {M.scoreLine(fmt(p.score), fmt(threshold))}
-        {fmt(p.score) === fmt(threshold) &&
-          ` · ${p.score === threshold ? M.scoreEqual : M.scoreRounded}`}
+        {relation && ` · ${relation}`}
       </span>
     );
   const split = p.split === 'test' ? M.splitTest : M.splitVal;
@@ -637,126 +689,6 @@ function PhotoFacts({
         {score} · {split}
       </p>
     </>
-  );
-}
-
-function HeatmapControls({
-  overlay,
-  opacity,
-  onOverlay,
-  onOpacity,
-}: {
-  overlay: boolean;
-  opacity: number;
-  onOverlay: (v: boolean) => void;
-  onOpacity: (v: number) => void;
-}) {
-  return (
-    <div className="heatmap-controls">
-      <label className="check">
-        <input type="checkbox" checked={overlay} onChange={(e) => onOverlay(e.target.checked)} />
-        {M.heatmap}
-      </label>
-      <label className="range-field">
-        {M.opacity}
-        <input
-          type="range"
-          min={10}
-          max={100}
-          step={5}
-          value={opacity}
-          disabled={!overlay}
-          onChange={(e) => onOpacity(e.target.valueAsNumber)}
-        />
-        <span className="small muted">{opacity}%</span>
-      </label>
-      <span className="small muted">{M.heatmapHint}</span>
-    </div>
-  );
-}
-
-/** 원본(또는 크게 보기용) 사진 위에 같은 크기의 이상 영역 PNG를 겹친다. 사진 비율을 지켜 두 장이 어긋나지 않는다. */
-function HeatmapImage({
-  src,
-  name,
-  heatmap,
-  opacity,
-  prediction,
-  fill = false,
-  outline = null,
-}: {
-  src: string;
-  name: string;
-  heatmap: string | null;
-  opacity: number;
-  prediction?: AnomalyPrediction;
-  fill?: boolean;
-  /** 크게 보기: 기준 이상 영역의 원본 해상도 경계(축소된 열지도에서 사라지는 작은 영역도 남는다). */
-  outline?: string | null;
-}) {
-  const [ratio, setRatio] = useState<number | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [outlineFailed, setOutlineFailed] = useState<string | null>(null);
-  const { width, height, regions } = prediction ?? {};
-  const r = ratio ?? (width && height ? width / height : 1);
-  return (
-    <div
-      className={fill ? 'heat-frame fill' : 'heat-frame'}
-      style={{ ['--ratio' as string]: String(r) }}
-    >
-      <div className="heat-image">
-        <img
-          src={src}
-          alt={name}
-          draggable={false}
-          onLoad={(e) => setRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
-        />
-        {heatmap && failed !== heatmap && (
-          <img
-            className="heat-overlay"
-            src={heatmap}
-            alt={M.heatmap}
-            style={{ opacity: opacity / 100 }}
-            onError={() => setFailed(heatmap)}
-          />
-        )}
-        {outline && outlineFailed !== outline && (
-          <img
-            className="heat-overlay heat-outline"
-            src={outline}
-            alt=""
-            onError={() => setOutlineFailed(outline)}
-          />
-        )}
-        {heatmap && width && height && regions && (
-          <svg
-            className="heat-overlay"
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            {regions.map(({ x, y, w, h }, i) => (
-              <rect
-                key={i}
-                x={x}
-                y={y}
-                width={w}
-                height={h}
-                fill="none"
-                stroke="#fff"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-          </svg>
-        )}
-        {heatmap && failed === heatmap && (
-          <span className="heatmap-error small" role="status">
-            {M.heatmapFailed}
-          </span>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -790,7 +722,12 @@ function ThresholdCard({
   // 화면의 반올림 표시와 구별해 편집 칸에는 서버 기준의 모든 자릿수를 유지한다.
   const initial = String(current);
   const [draft, setDraft] = useState(initial);
-  useEffect(() => setDraft(initial), [initial, project.settingsRevision]);
+  /** 두 번째 확인을 기다리는 기준. threshold가 null이면 자동 값으로 되돌리기 */
+  const [asked, setAsked] = useState<{ threshold: number | null } | null>(null);
+  useEffect(() => {
+    setDraft(initial);
+    setAsked(null);
+  }, [initial, project.settingsRevision]);
   const value = draft.trim() === '' ? NaN : Number(draft);
   const valid = Number.isFinite(value) && value >= 0 && value <= 1;
   const dirty = valid && value !== current;
@@ -835,9 +772,27 @@ function ThresholdCard({
         onError: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
       },
     );
+  // 합격이 쉬워지는지는 지금 검사가 쓰는 기준과 견준다. 정한 값이 없으면 자동 값이 지금 기준이다.
+  const automatic = automaticPassThreshold(facts);
+  const operating = project.reviewThreshold ?? Math.min(current, automatic ?? current);
+  /** 합격이 쉬워지는 값과 자동 값은 한 번 더 확인한 뒤에 저장한다 */
+  const request = (threshold: number | null) => {
+    if (locked) return;
+    if (threshold !== null && threshold <= operating) submit(threshold);
+    else setAsked({ threshold });
+  };
   return (
     <Card pad className="threshold-card">
       <h2>{M.threshold}</h2>
+      <ConfirmDialog
+        open={asked !== null}
+        onOpenChange={(open) => !open && setAsked(null)}
+        title={asked?.threshold === null ? sfResult.looser.resetTitle : sfResult.looser.title}
+        body={looserText(facts, operating, asked?.threshold ?? automatic, digits)}
+        keepLabel={common.cancel}
+        confirmLabel={asked?.threshold === null ? M.resetAuto : sfResult.looser.accept}
+        onConfirm={() => asked && !locked && submit(asked.threshold)}
+      />
       {banded ? (
         <>
           <p>{describe(fmt)}</p>
@@ -868,7 +823,7 @@ function ThresholdCard({
         className="threshold-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (dirty && !locked) submit(value);
+          if (dirty) request(value);
         }}
       >
         {banded && <h3>{M.previewTitle}</h3>}
@@ -930,11 +885,6 @@ function ThresholdCard({
             <p className="small muted">{M.factFailures(preview.processingFailures)}</p>
           )}
         </div>
-        {!frozen && project.passEvidence?.passCriterion?.exceptionEnabled && (
-          <p className="small" role="note">
-            {common.revokePassException}
-          </p>
-        )}
         <div className="threshold-acts">
           {frozen ? (
             <Button type="button" disabled={draft === initial} onClick={() => setDraft(initial)}>
@@ -946,7 +896,7 @@ function ThresholdCard({
                 {change.isPending ? M.applying : M.apply}
               </Button>
               {(banded || current !== auto) && (
-                <LinkButton disabled={locked} onClick={() => submit(null)}>
+                <LinkButton disabled={locked} onClick={() => request(null)}>
                   {M.resetAuto}
                 </LinkButton>
               )}
@@ -956,6 +906,22 @@ function ThresholdCard({
       </form>
     </Card>
   );
+}
+
+/** 확인 창의 내용: 기준이 어떻게 바뀌고, 저장된 사진 중 합격 후보가 몇 장 늘어나는지 */
+function looserText(facts: AnomalyResults, from: number, to: number | null, digits: number) {
+  const L = sfResult.looser;
+  if (to === null) return L.unknown;
+  const fmt = thresholdFormatter(digits, [from, to]);
+  const added = addedPassPhotos(facts.photos, from, to);
+  return [
+    L.change(fmt(from), fmt(to)),
+    added.photos ? L.more(added.photos, added.total) : L.none(added.total),
+    added.defects ? L.defects(added.defects) : '',
+    to > from ? L.risk : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** 사진별 점수를 한 줄에 점으로: 위는 양품, 아래는 불량. 세로선이 지금 기준이다. */
@@ -1081,9 +1047,8 @@ function AnomalyJudge({ project, fmt }: { project: Project; fmt: (n: number) => 
               prediction.score !== null &&
               prediction.threshold !== null &&
               prediction.score < (prediction.passThreshold ?? prediction.threshold) &&
-              prediction.reason &&
-              prediction.reason !== 'model_evidence_unavailable' && (
-                <p className="small muted">{M.reasons[prediction.reason]}</p>
+              heldReason(prediction.reason) && (
+                <p className="small muted">{heldReason(prediction.reason)}</p>
               )}
             {prediction.autoOkOverride && (
               <p className="small muted">

@@ -19,7 +19,7 @@ import { PageHeading } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
-import { cleanRule, draftProblems, sortReadingOrder } from '../../domain/reading';
+import { cleanRule, draftProblems, readerResultPath, sortReadingOrder } from '../../domain/reading';
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
 import { usePageTitle } from '../../usePageTitle';
@@ -51,6 +51,8 @@ export function ReadingTrain({ project }: { project: Project }) {
   const reference = list.find((p) => p.id === draft.referencePhotoId) ?? null;
   const regions = useMemo(() => sortReadingOrder(draft.regions), [draft.regions]);
   const choice = catalogue.data?.models.find((m) => m.id === 'korean_PP-OCRv5_mobile_rec');
+  const server = catalogue.data?.models.find((m) => m.id === 'PP-OCRv5_server_rec');
+  const selected = draft.recognizer === 'mobile' ? choice : server;
   const engineMissing = catalogue.data
     ? !catalogue.data.models.some((m) => m.engineAvailable)
     : false;
@@ -61,12 +63,24 @@ export function ReadingTrain({ project }: { project: Project }) {
   // 글자 인식도 검출처럼 설치되지 않은 쪽을 표시한다 (서버 인식 파일은 따로 설치한다)
   const recognizers = {
     mobile: choice?.engineAvailable ?? true,
-    server:
-      catalogue.data?.models.some(
-        (m) => m.id !== 'korean_PP-OCRv5_mobile_rec' && m.engineAvailable,
-      ) ?? true,
+    server: server?.engineAvailable ?? true,
   };
+  const engineProblem = catalogue.isPending
+    ? T.engineChecking
+    : catalogue.isError
+      ? T.engineUnknown
+      : engineMissing
+        ? T.engineMissing
+        : !selected?.engineAvailable || !selected.detectors[draft.detector]
+          ? T.pairMissing
+          : '';
   const transcriptChoices = readers.data?.items ?? [];
+  const active = readers.data?.activeModelId;
+  const createdKnown =
+    created &&
+    !readers.isError &&
+    !readers.isFetching &&
+    transcriptChoices.some((reader) => reader.id === created.modelId);
   const useTranscripts = source === 'transcripts' && transcriptModel !== '';
   const problems = draftProblems(
     { ...draft, regions },
@@ -167,9 +181,14 @@ export function ReadingTrain({ project }: { project: Project }) {
       <Card pad className="stack">
         <h2 className="h3">{T.optionsTitle}</h2>
         {catalogue.isPending && <p className="muted">{T.engineChecking}</p>}
-        {engineMissing && (
+        {engineProblem && !catalogue.isPending && (
           <div role="alert">
-            <WarningBox tone="warn" title={M.train.createFailed} body={T.engineMissing} />
+            <WarningBox tone="warn" title={T.engineTitle} body={engineProblem} />
+            {catalogue.isError && (
+              <Button size="sm" onClick={() => void catalogue.refetch()}>
+                {common.retry}
+              </Button>
+            )}
           </div>
         )}
         <div className="field">
@@ -210,9 +229,13 @@ export function ReadingTrain({ project }: { project: Project }) {
           <span className="hint">
             {draft.recognizer === 'mobile' ? T.mobileNote : T.serverNote}
           </span>
-          {choice && !choice.trainable && draft.recognizer === 'mobile' && (
-            <span className="hint">{M.train.tune.unsupported}</span>
+          {!engineProblem && (draft.automatic || draft.recognizer === 'server') && (
+            <span className="hint">{T.tune.unsupported}</span>
           )}
+          {!engineProblem &&
+            !draft.automatic &&
+            draft.recognizer === 'mobile' &&
+            !choice?.trainable && <span className="hint">{T.tune.missing}</span>}
         </div>
         <Fold summary={T.detailTitle} open={draft.automatic || !draft.enhanced}>
           <label className="check">
@@ -342,21 +365,28 @@ export function ReadingTrain({ project }: { project: Project }) {
       )}
 
       {created && (
-        <CreatedReader record={created} onNext={() => navigate(`/p/${project.id}/result`)} />
+        <CreatedReader
+          record={created}
+          active={createdKnown ? active : undefined}
+          onNext={() => navigate(readerResultPath(project.id, created.modelId))}
+        />
       )}
 
       <div className="footbar">
         <span className="why" role="status">
-          {problems.length > 0
-            ? problems.map((p) => T.problems[p]).join(' ')
-            : created
-              ? ''
-              : T.createHint}
+          {engineProblem ||
+            (problems.length > 0
+              ? problems.map((p) => T.problems[p]).join(' ')
+              : created
+                ? ''
+                : active
+                  ? T.keepReader(modelNumber(active))
+                  : T.createHint)}
         </span>
         <Button
           variant="primary"
           size="big"
-          disabled={problems.length > 0 || engineMissing || create.isPending}
+          disabled={problems.length > 0 || Boolean(engineProblem) || create.isPending}
           aria-busy={create.isPending}
           onClick={submit}
         >
@@ -369,15 +399,32 @@ export function ReadingTrain({ project }: { project: Project }) {
   );
 }
 
-function CreatedReader({ record, onNext }: { record: ReaderRecord; onNext: () => void }) {
+function CreatedReader({
+  record,
+  active,
+  onNext,
+}: {
+  record: ReaderRecord;
+  active: string | null | undefined;
+  onNext: () => void;
+}) {
   const C = T.calibration;
+  const id = modelNumber(record.modelId);
   const allOff = record.regions.every((r) => r.threshold === null);
   return (
     <Card pad className="stack" aria-labelledby="created-title">
       <h2 id="created-title" className="h3">
         {T.createdTitle}
       </h2>
-      <p>{T.createdLead}</p>
+      <p role="status">
+        {active === undefined
+          ? T.createdUnknown(id)
+          : active === record.modelId
+            ? T.createdActive(id)
+            : active
+              ? T.createdOther(id, modelNumber(active))
+              : T.createdInactive(id)}
+      </p>
       <h3 className="h4">{C.title}</h3>
       <div className="table-scroll">
         <table className="data-table">
