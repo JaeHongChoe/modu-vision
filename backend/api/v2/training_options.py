@@ -1580,7 +1580,7 @@ def recorded_test_photo_uses(entry):
             openapi_extra=policy("read"))
 def project_models(project_id: str, request: Request, kind: ModelKind | None = None, limit: Limit = 100, offset: Offset = 0):
     """List completed models for warm start, comparison and inspection."""
-    from . import inspection, model_manifests, model_timing, model_use, photo_pages, routes, store
+    from . import inspection, listed_use, model_manifests, model_timing, model_use, photo_pages, routes, store
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     project = routes._project(request)
@@ -1595,6 +1595,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
     if kind not in available_model_kinds(project):
         return dict(items=[], activeModelId=None)
     items = []
+    pending_use = []
     legacy_searches = {}
     search_metrics = {}
     for jid, entry in state["jobs"].items():
@@ -1736,7 +1737,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                                        else 0),
                 **({"unreadResults": stored_results.kinds(entry.damaged)} if entry.damaged else {}),
                 metrics=metrics,
-                modelUse=model_use.listed(request, project, facts_state, folder, entry, assessment, recorded_state, recorded_mode, evaluations),
+                modelUse=model_use.listed(project, facts_state, folder, entry, assessment, recorded_state, recorded_mode, evaluations),
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),
                 testPhotoUses=recorded_test_photo_uses(entry),
@@ -1754,8 +1755,11 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 recipe = json.loads(recipe_file.read_text(encoding="utf-8"))
                 items[-1].update(automatic=recipe.get("automatic"), parent=recipe.get("parent"),
                                  recognizer=recipe.get("recognizer"))
+        if project["task"] in ("detection", "segmentation", "anomaly"):
+            pending_use.append((items[-1], folder, entry))
         if len(items) == limit:
             break
+    listed_use.fill(request, project, facts_state, mark, pending_use)
     from .lifecycle import pending_model_cleanup
     deleted = {mid: entry for mid, entry in ordered
                if entry["kind"] == "training" and entry.get("deletedAt") and job_model_kind(entry) == kind}

@@ -143,3 +143,48 @@ test('적은 사진으로 학습을 시작하기 전에 장수를 밝힌다', as
       await page.screenshot({ path: join(process.env.MV_CAPTURE_DIR, `${width}-start.png`) });
   }
 });
+
+for (const width of [1366, 1920]) {
+  test(`판단을 다시 읽는 동안에도 같은 자리에서 이름표를 바꿀 수 있다 (${width})`, async ({
+    page,
+  }) => {
+    const { too_few: id } = JSON.parse(await fixture('model_use_fixture'));
+    await page.setViewportSize({ width, height: width === 1366 ? 768 : 1080 });
+    await page.goto(`/p/${id}/result`);
+    const strip = page.getByTestId('decision-strip');
+    await expect(strip.locator('[data-verdict]')).toHaveAttribute('data-model-use', 'too_few');
+    const edit = page.getByRole('button', { name: '이름표 바꾸기' });
+    await edit.scrollIntoViewIfNeeded();
+    const before = (await edit.boundingBox())!;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/routing-forecast', async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      const reading = page.waitForRequest('**/routing-forecast');
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+      });
+      await reading;
+      await expect(page.getByTestId('result-region')).toHaveText('검사 영역을 확인하고 있습니다.');
+      await expect(edit).toBeVisible();
+      const after = (await edit.boundingBox())!;
+      // 스크롤 위치는 정수이고 본문의 줄 높이는 소수일 수 있다. 원래 자리에서 직접 누른다.
+      expect(Math.abs(after.y - before.y)).toBeLessThan(1);
+      expect(after).toMatchObject({ x: before.x, width: before.width, height: before.height });
+      const saved = page.waitForRequest(
+        (r) => r.method() === 'PATCH' && r.url().includes('/photos/'),
+      );
+      await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+      expect((await saved).postDataJSON()).toMatchObject({ existingLabelOnly: true });
+    } finally {
+      release();
+    }
+    await expect(page.locator('.wrong.fixed')).toHaveCount(1);
+  });
+}

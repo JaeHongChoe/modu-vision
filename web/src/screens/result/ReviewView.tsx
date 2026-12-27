@@ -157,7 +157,9 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const classErrors = R.evaluationFacts?.misclassifiedDefects;
   const canShowErrors =
     !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
-  const wrongClasses = forecast.data?.modelUse?.wrongClasses ?? model?.modelUse?.wrongClasses ?? [];
+  const labelReview = forecast.labelReview ?? model?.modelUse;
+  const waiting = forecast.labelReview === undefined && !labelReview && forecast.isFetching;
+  const wrongClasses = labelReview?.wrongClasses ?? [];
   const facts = (
     <>
       <ul className="facts">
@@ -307,7 +309,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           <div>
             <WrongList
               wrongClasses={wrongClasses}
-              checking={!sorting && forecast.isFetching}
+              checking={!sorting && waiting}
               missingErrors={!!classErrors && !R.wrong.length}
               partial={R.unreadResults?.includes('training')}
               original={original}
@@ -627,7 +629,7 @@ function WrongList({
             {g.items.map((w) => {
               const i = index++;
               if (i >= shown) return null;
-              const checkLabel = !checking && !wrongClasses.includes(w.truth.label);
+              const checkLabel = !wrongClasses.includes(w.truth.label);
               return (
                 <WrongCard
                   key={w.id}
@@ -639,7 +641,8 @@ function WrongList({
                   showMap={listMaps}
                   index={i}
                   normalLabel={normalLabel}
-                  busy={busy}
+                  checking={checking}
+                  busy={busy || checking}
                   onZoom={() => setZoom(i)}
                   canEdit={checkLabel && canEdit}
                   issue={issue?.id === w.id ? issue.message : undefined}
@@ -717,6 +720,7 @@ function WrongList({
 }
 
 function WrongCard({
+  checking,
   w,
   projectId,
   request,
@@ -731,6 +735,7 @@ function WrongCard({
   onZoom,
   onAction,
 }: {
+  checking: boolean;
   canEdit: boolean;
   issue?: string;
   w: WrongPhoto;
@@ -786,7 +791,10 @@ function WrongCard({
             {issue}
           </p>
         )}
-        <div className="acts">
+        <div
+          className="acts"
+          style={checking && !w.resolution ? { visibility: 'hidden' } : undefined}
+        >
           {w.resolution ? (
             <Pill>{w.resolution}</Pill>
           ) : request?.state === 'open' ? null : (

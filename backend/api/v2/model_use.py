@@ -163,9 +163,9 @@ def display(project, state, model_id, result, policy, rows, known):
                            sample=bool(project.get("project_dir") and sample_owner(project)))
 
 
-def listed(request, project, state, folder, entry, assessment, recorded, mode, evaluations):
+def listed(project, state, folder, entry, assessment, recorded, mode, evaluations):
     """Never start a job, score a new test set or open a sealed cohort to populate a list."""
-    from . import evaluation_jobs, inspection_region, report_tables, store
+    from . import inspection_region, store
     from .errors import ApiV2Error
 
     if entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or mode == "sorting":
@@ -184,20 +184,6 @@ def listed(request, project, state, folder, entry, assessment, recorded, mode, e
             result = dict(saved, validationPolicy=assessment.policy if assessment else None,
                           evaluationFacts=evaluations.get(saved.get("split")))
             return display(project, state, model, result, {}, [], False)
-        if project["task"] in ("detection", "segmentation", "anomaly") and not (folder / "patch-results.json").is_file():
-            from .training_options import _saved_results
-            # Unlike validation_facts for dense models, the anomaly list has never frozen a result on read.
-            with evaluation_jobs.only_looking():
-                saved = None
-                if project["task"] == "anomaly":
-                    # Reading the live policy without saved scores would schedule the held-out evaluation.
-                    if not (folder / "anomaly-results.json").is_file():
-                        return None
-                    saved = _saved_results(project, folder, entry)
-                    if not saved:
-                        return None
-                result = report_tables.model_rows(request, project, model, recorded_result=saved)[0]
-                return result.get("modelUse")
     except (ApiV2Error, OSError, KeyError, TypeError, ValueError):
         return None
     return None
