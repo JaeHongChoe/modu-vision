@@ -9,18 +9,19 @@ from PIL import Image
 
 from backend.engine import training_files
 from backend.engine.checkpoint_paths import trusted_job_dir
-from backend.engine.model_files import settings, stored, using
+from backend.engine.model_files import stored, using
 
 
 def classifier(job_id, models_dir):
+    from backend.api.v2 import model_description
     root = trusted_job_dir(job_id, project_models_dir=models_dir)
     if root is None or root.parent != models_dir.resolve():
         return None
     meta = root / "model_meta.json"
     if not (root / "classifier.onnx").is_file():
         return None
-    if meta.is_symlink() or not meta.is_file():
-        raise ValueError("ONNX 모델 설정을 읽을 수 없습니다.")
+    if meta.is_symlink():
+        raise model_description.Unread()
     return Classifier(root)
 
 
@@ -28,16 +29,18 @@ class Classifier:
     files = None  # model_files.ModelFiles once bound
 
     def __init__(self, root):
+        from backend.api.v2 import model_description
         path = root / "classifier.onnx"
         if path.is_symlink() or not path.is_file():
             raise ValueError("ONNX 모델 파일을 찾을 수 없습니다.")
         self.root = root
-        self.metadata = settings(root / "model_meta.json")
+        self.metadata = model_description.file(root / "model_meta.json", required=True)
 
     def load_files(self, files):
         """Judge from these bytes only: settings, scores and every session are taken from them now."""
+        from backend.api.v2 import model_description
         from .enhancement_runtime import from_files
-        self.metadata = files.json("model_meta.json")
+        self.metadata = model_description.bound(files)
         self.files = files
         self.session = files.session("classifier.onnx")
         self.enhancement = from_files(files, self.metadata)

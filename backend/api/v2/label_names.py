@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from backend.contracts.josa import particle
-from . import store
+from . import model_description, store
 from .errors import ApiV2Error
 
 RESULTS = ("frozenResults", "evaluation", "evaluations", "comparisonScores", "resultSummary")
@@ -206,7 +206,7 @@ def known(project, state, db=None, had=None):
     for model, job in (state["jobs"] or photo_pages.records(db, "jobs")).items():
         _named([job.get(key) for key in RESULTS], found)
         try:
-            _named(json.loads((Path(project["models_dir"]) / model / "model_meta.json").read_text(encoding="utf-8")), found)
+            _named(model_description.optional(Path(project["models_dir"]) / model / "model_meta.json"), found)
         except (KeyError, OSError, ValueError):
             pass  # No model file, or one that no inspection can read either.
     for table in ("missed_truths", "label_requests", "excluded_photos"):
@@ -232,6 +232,10 @@ def proposed(project, state, db, had=None):
                       "FROM photos WHERE json_extract(body,'$.pendingLabel') IS NOT NULL").fetchall()
     found = {name for _, _, source, name in rows
              if (name not in VERDICTS if source == "field" else had is None or store.label_key(name) in had)}
+    # A renamed import waits under its present name, but its earlier names still belong to it.
+    waiting = {name for _, _, source, name in rows if source != "field"}
+    earlier, _, _ = history(state)
+    found.update(old for name in waiting for old in earlier.get(name, ()))
     verdicts = [dict(id=pid, labelSource=source, pendingLabel=name) for pid, _, source, name in rows
                 if source == "field" and name not in found]
     field_learning.annotate_pending(project, state, verdicts, {pid: dict(sha256=digest) for pid, digest, _, _ in rows})

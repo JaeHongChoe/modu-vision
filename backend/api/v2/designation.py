@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, missed_evidence, model_binding, store, stored_results, stored_values
+from . import inspection_region, missed_evidence, model_binding, model_description, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, project_model_kind
@@ -308,7 +308,7 @@ def _end_missing_role(project, meta, db):
 
 def _labels_of_today(meta, db):
     on_photos = [label for label, in db.execute("SELECT DISTINCT label FROM photos WHERE label IS NOT NULL")]
-    return dict.fromkeys([*meta.get("labels", []), *on_photos])
+    return dict.fromkeys([*model_description.catalogue_labels(meta), *on_photos])
 
 
 def _end_taken_names(project, meta, counts):
@@ -686,8 +686,7 @@ def needs_pretrained_file(project, model_id):
     if project["task"] not in ("detection", "segmentation"):
         return False
     from backend.engine.training_recipes import dense_cache
-    from backend.team_upgrade_precheck import records_unapproved_weights
-    return records_unapproved_weights(Path(project["project_dir"]), model_id, dense_cache())
+    return model_description.needs_weights(project, model_id, dense_cache())
 
 
 def held_out_sentence(problem):
@@ -751,6 +750,8 @@ def _preview(request, project, model_id):
     from .training_options import held_out_problem, recorded_test_facts
 
     def facts_for(mid, photos):
+        if mid != model_id and model_description.unreadable(project, mid):
+            return None, None, None, None, True
         try:
             facts = validation_facts(request, project, state, mid, photos)
         except ApiV2Error as exc:
@@ -889,6 +890,7 @@ def designate(request, project, model_id, body: Designation | None):
     from . import drift_reference, drift_watch
     # Like the preview, read the evaluation outside the project lock. A failure only leaves the watch without a reference.
     reference = drift_reference.build(request, project, model_id)
+    model_description.require(project, model_id)
     files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
     with store.transaction(project) as fresh:
         require_designation_owner(request, fresh)

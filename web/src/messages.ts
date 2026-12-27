@@ -111,6 +111,9 @@ export const common = {
   inspectionNotFound: '검사를 찾을 수 없습니다.',
 } as const;
 
+const filesUnreadable =
+  '모델 파일을 읽을 수 없습니다. 이 모델로는 검사할 수 없습니다. 모델을 다시 학습하거나 백업에서 복원하십시오.';
+
 /** 서버 오류 code → 화면 문장. 문장을 정할 수 없는 경우(이름 목록 등)는 서버 문장을 받는 함수로 둔다. */
 export const errors = {
   byCode: {
@@ -145,7 +148,10 @@ export const errors = {
     ambiguous_label: '같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸십시오.',
     label_not_empty:
       '사진이 있는 이름표는 삭제할 수 없습니다. 사진을 다른 이름표로 옮긴 뒤 삭제하십시오.',
-    model_not_ready: '학습을 마친 모델이 없습니다. 먼저 학습을 진행하십시오.',
+    model_not_ready: (_server: string, details?: Record<string, unknown>) =>
+      details?.filesUnreadable
+        ? filesUnreadable
+        : '학습을 마친 모델이 없습니다. 먼저 학습을 진행하십시오.',
     model_stale: '학습 후 사진이 바뀌어 결과를 다시 계산할 수 없습니다. 다시 학습하십시오.',
     dataset_changed: '학습 후 사진이 바뀌었습니다. 다시 학습하십시오.',
     job_finished: '이미 끝난 작업입니다.',
@@ -209,6 +215,10 @@ export const errors = {
     not_available: '이 검사 유형에서는 아직 제공하지 않는 기능입니다.',
     engine_unavailable: '서버에 학습 환경이 준비되어 있지 않습니다. 관리자에게 문의하십시오.',
     engine_error: '모델이 이 사진을 판정하지 못했습니다. 다른 사진으로 다시 시도하십시오.',
+    record_file_in_use:
+      '다른 프로그램이 이 프로젝트의 기록 파일을 사용하고 있어 지금 읽거나 저장할 수 없습니다. 잠시 후 다시 시도하십시오. 계속되면 관리자가 서버에서 이 파일을 사용하는 프로그램을 확인하십시오.',
+    evaluation_not_made:
+      '평가를 완료하지 못했습니다. 이전 평가가 있으면 그대로 유지됩니다. 다시 평가하십시오. 계속되면 관리자가 서버 로그를 확인하십시오.',
     model_description_conflict:
       '다른 곳에서 모델 이름이나 메모를 수정했습니다. 최신 값을 확인하십시오.',
     revision_conflict:
@@ -636,6 +646,7 @@ export const board = {
     }입니다. 틀리면 양품 이름표에서 바꾸십시오.`,
   normalAskManager:
     '양품 이름표가 없어 이대로 학습하면 합격과 불합격을 판정하지 않습니다. 프로젝트 담당자에게 지정을 요청하십시오.',
+  normalReading: '저장된 모델 평가를 읽고 있습니다. 평가가 많으면 시간이 걸릴 수 있습니다.',
   normalSaving: '양품 이름표를 저장하고 있습니다.',
   normalConflict: '다른 곳에서 프로젝트 설정을 변경했습니다. 양품 이름표를 다시 확인하십시오.',
   normalFailed: '양품 이름표를 지정하지 못했습니다.',
@@ -962,6 +973,7 @@ const unreadResults = {
 } as const;
 
 export const result = {
+  filesUnreadable,
   /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
   readableOnly: '읽을 수 있는 사진 기준 · ',
   /** 모델 목록의 펼친 행. 결과 화면은 아래의 긴 문장을 쓴다 */
@@ -2380,7 +2392,7 @@ export const segmentation = {
   exportUnreviewed:
     '확인하지 않은 사진은 내보낼 수 없습니다. 마스크를 저장하거나 불량 없음으로 확인한 뒤 내려받으십시오.',
   exportDirty: '저장하지 않은 획은 내보내지 않습니다. 저장한 뒤 내려받으십시오.',
-  exportDone: (name: string) => `${name} 파일을 내려받았습니다.`,
+  exportDone: (name: string) => `${name} 파일 내려받기를 시작했습니다.`,
   exportFailed: '이름표를 내려받지 못했습니다.',
   lead: "사진을 올린 뒤 사진마다 불량이 있는 영역을 칠하십시오. 불량이 없는 사진은 '불량 없음'으로 확인합니다. 학습하려면 사진을 10장 이상 확인하고 그중 한 장 이상에 불량 영역을 칠해야 합니다.",
   emptyTitle: '사진 폴더를 여기에 끌어다 놓으십시오',
@@ -3018,6 +3030,8 @@ export const inspection = {
     trained_from_nothing:
       '사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.',
     model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.',
+    label_added_after_training:
+      '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.',
     more_than_two_labels:
       '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.',
     field_confirmation: '현장 확인을 위해 사람이 판정합니다.',
@@ -3061,7 +3075,6 @@ export const inspection = {
   sortingOrder: '재검 사진부터 번호 순으로 확인합니다. 사진의 종류를 선택하여 확정하십시오.',
   sortingPrediction: (label: string, score: string | null) =>
     `모델 예측 · ${label}${score ? ` (확신도 ${score})` : ''}`,
-  sortingOverlay: '모델이 참고한 영역 표시',
   sortingPolicy:
     '검사 접수 시점에 기록된 기준입니다. 종류 분류에는 자동 합격 기준을 적용하지 않습니다.',
   sortingTrial: '비운영 검사 기록입니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
@@ -3069,19 +3082,21 @@ export const inspection = {
   reviewPrev: '이전',
   reviewNext: '다음',
   reviewKeys:
-    '← → 이전·다음 · P 합격으로 확정 · F 불합격으로 확정 · Z 방금 확정 되돌리기 · O 찾은 영역 표시 · Esc 목록',
+    '← → 이전·다음 · P 합격으로 확정 · F 불합격으로 확정 · Z 방금 확정 되돌리기 · O 모델 표시 숨기기·복원 · Esc 목록',
   reviewKeysSorting: (digits: string | null, overlay: boolean) =>
     [
       '← → 또는 [ ] 이전·다음',
       digits && `${digits} 종류로 확정`,
       'Z 방금 확정 되돌리기',
-      overlay && 'O 모델이 참고한 영역 표시',
+      overlay && 'O 모델 표시 숨기기·복원',
       'Esc 닫기',
     ]
       .filter(Boolean)
       .join(' · '),
-  overlayOn: '찾은 영역 표시',
-  overlayOff: '표시를 끄면 원본 사진 그대로 보입니다. 원본은 언제든 같은 크기로 볼 수 있습니다.',
+  overlayOn: '찾은 영역 표시(테두리)',
+  paintOn: '기준 이상 영역에 색 표시',
+  paintEmpty: '기준 이상 영역 없음',
+  paintFailed: '색 표시를 불러오지 못했습니다. 껐다가 다시 켜십시오.',
   openPreview: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
   checkSource: '원본 파일을 확인하십시오. 손상된 사진은 다시 촬영하여 새 검사에서 확인하십시오.',
   candidateTitle: '검사할 위치 후보',

@@ -1,3 +1,7 @@
+import { onlineManager } from '@tanstack/react-query';
+import { disconnected, newerVerdict, Unsaved } from './unsaved';
+import { UnsavedNotice } from './UnsavedNotice';
+import { readError } from '../../messages.sfRun';
 import { storageWarning } from '../../api/errors';
 import { CurrentSecondCheck } from './SecondCheckNotice';
 import { ReviewClaim } from './ReviewClaim';
@@ -16,6 +20,8 @@ import {
 import { weak as W } from '../../messages.weak';
 import {
   type ReactNode,
+  useContext,
+  useSyncExternalStore,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -91,6 +97,7 @@ import { ReviewWaits } from './ReviewWaits';
 import { reviewLeft as RL } from '../../messages.reviewleft';
 import { lowWindow as LW } from '../../messages.lowwindow';
 import { photoKey, type ConfirmToken } from './confirmGate';
+import { useReviewMarks } from './useReviewMarks';
 import { useSeenPass } from './useSeenPass';
 import { useReviewSight, type StageSight } from './ReviewSight';
 import { PlaceNote } from './PlaceNote';
@@ -148,7 +155,8 @@ function useKindsPlace(list: string | null, photo: number | undefined) {
 export function ReviewMode({
   project,
   run,
-  rows: loaded,
+  rows: supplied,
+  linkedError,
   startId,
   prepended: startsApart = false,
   ranked = false,
@@ -164,6 +172,7 @@ export function ReviewMode({
   project: Project;
   run: InspectionRun;
   rows: InspectionRow[];
+  linkedError?: unknown;
   startId: number;
   /** 목록에 아직 없는 사진 한 장을 먼저 열었다. */
   prepended?: boolean;
@@ -171,6 +180,8 @@ export function ReviewMode({
   more?: {
     includesPending?: boolean;
     syncError?: Error | null;
+    error?: Error | null;
+    retry?: () => void;
     hasMore: boolean;
     loadMore: () => void;
     total?: number | null;
@@ -192,6 +203,17 @@ export function ReviewMode({
   returnToToday?: boolean;
   onClose: () => void;
 }) {
+  const { failed, forget, lostAt } = useContext(Unsaved);
+  // 목록의 필터를 바꿨거나 아직 읽지 않은 쪽에 있어도 직접 지목한 사진을 연다.
+  const [revisited, setRevisited] = useState<InspectionRow>();
+  const outside = [...failed.values()].map((item) => item.row);
+  if (revisited && !failed.has(revisited.id)) outside.push(revisited);
+  const loaded = outside.length ? [...supplied] : supplied;
+  for (const item of outside) {
+    const i = loaded.findIndex((r) => r.id === item.id);
+    if (i < 0) loaded.push(item);
+    else if (loaded[i]!.decisionRevision < item.decisionRevision) loaded[i] = item;
+  }
   const person = usePersonName();
   const team = useCapabilities().teamSettings;
   const runStatus = reviewRunStatus(run);
@@ -227,7 +249,28 @@ export function ReviewMode({
   });
   const last = currentLast(recorded, rows);
   /** 검사 요약을 받은 시각: 그 뒤에 보낸 확정은 요약의 재검 수에 아직 들어 있지 않다 */
-  const summaryAt = useInspection(project.id, run.id).dataUpdatedAt;
+  const summary = useInspection(project.id, run.id);
+  const summaryAt = summary.dataUpdatedAt;
+  const readLost = disconnected(summary.error) || disconnected(linkedError);
+  const online = useSyncExternalStore(
+    (listen) => onlineManager.subscribe(listen),
+    () => onlineManager.isOnline(),
+    () => true,
+  );
+  const offline =
+    !secondCheck &&
+    (!online ||
+      readLost ||
+      summary.isPaused ||
+      lostAt > summaryAt ||
+      disconnected(more?.error) ||
+      disconnected(more?.syncError));
+  const retryRows = useRef(more);
+  retryRows.current = more;
+  useEffect(() => {
+    const list = retryRows.current;
+    if (!readLost && disconnected(list?.error)) list?.retry?.();
+  }, [readLost, summaryAt]);
   const lastNormal = run.policy?.normalLabel ?? project.normalLabel;
   const periodFor = useMemo(() => watchPeriods(run, lastNormal), [run, lastNormal]);
   /** 합격 확정을 한 번 더 기다리는 사진 번호 (모델이 불량으로 본 사진) */
@@ -253,12 +296,7 @@ export function ReviewMode({
   const pendingPass = usePendingPass(armed);
   const urls = useInspectionUrls(project.id, run.id, '');
   const ask = usePhotoAsk();
-  const [overlay, setOverlay] = useState(true);
   const [highlight, setHighlight] = useState<{ rowId: number; index: number } | null>(null);
-  const toggleOverlay = useCallback(() => {
-    setHighlight(null);
-    setOverlay((v) => !v);
-  }, []);
   const [index, setIndex] = useState(() =>
     Math.max(
       0,
@@ -297,6 +335,17 @@ export function ReviewMode({
   const at = found >= 0 ? found : Math.min(index, Math.max(0, rows.length - 1));
   const listed = rows[at];
   const row = listed ? latestRow(listed, saved) : undefined;
+  // 다른 판정이 새로 들어온 뒤 직접 연 경우에만 안내를 지운다. 필터 밖으로 빠진 사진도 그대로 보인다.
+  const lastOpening = useRef<Step | null>(null);
+  useEffect(() => {
+    if (lastOpening.current === opened || row?.id !== opened.open) return;
+    lastOpening.current = opened;
+    const prior = failed.get(row.id);
+    if (prior && newerVerdict(row, prior)) {
+      setRevisited(row);
+      forget(row.id);
+    } else setRevisited(undefined);
+  }, [opened, row, failed, forget]);
   /** 서버가 불합격만 저장하는 사진. 기다리는 합격에는 동의도 다른 의견도 받지 않으므로 확정 단추(불합격)를 둔다. */
   const rejectOnly = row?.rejectOnly === true;
   const check = rejectOnly && row?.decision !== 'NG' ? undefined : secondCheck;
@@ -317,7 +366,7 @@ export function ReviewMode({
   );
   const otherClaim = !!row && otherClaims.has(row.id);
   const locked = otherClaim || !!more?.syncError;
-  const lastLocked = !!last && (otherClaims.has(last.rowId) || !!more?.syncError);
+  const lastLocked = !!last && (offline || otherClaims.has(last.rowId) || !!more?.syncError);
   const hasMore = more?.hasMore ?? false;
   const position = reviewPosition(at, rows.length, hasMore, more?.total, prepended);
   // 지금 재검인 사진은 누가 무엇을 눌렀든 센다 (reviewTally). 아직 읽지 않은 쪽이 있으면 서버가 센 수를 쓴다.
@@ -361,7 +410,6 @@ export function ReviewMode({
         closeGate.current();
         setImageResult(null);
       }
-      setClosureReason('');
       setHighlight(null);
       setArmed(null);
       setDisputeArmed(null);
@@ -416,14 +464,10 @@ export function ReviewMode({
   // 지나온 대기 사진(예: 처리하지 못해 사유를 적어야 하는 사진)으로 돌아가면 빠르게 누르던 F가 멈춘다.
   const ahead = useCallback(
     (skip: ReadonlySet<number>) => {
-      const next = nextPending(
-        rows,
-        at,
-        otherClaims.size ? new Set([...skip, ...otherClaims]) : skip,
-      );
+      const next = nextPending(rows, at, new Set([...skip, ...otherClaims, ...failed.keys()]));
       return hasMore && next <= at ? -1 : next;
     },
-    [rows, at, hasMore, otherClaims],
+    [rows, at, hasMore, otherClaims, failed],
   );
   const advance = useCallback(
     (decided: number) => {
@@ -478,8 +522,7 @@ export function ReviewMode({
     const count = tiled ? Math.max(6, lookahead) : 2;
     rows.slice(at + 1, at + 1 + count).forEach((r, index) => {
       if (unsupportedPhoto(r)) return;
-      const showOverlay = overlay && !isAuditSample(r) && r.reason !== 'legacy_model_inputs';
-      const src = tiled ? viewUrl(r.id, 'base', showOverlay) : shown(r, showOverlay, urls, ask);
+      const src = tiled ? viewUrl(r.id, 'base', false) : shown(r, false, urls, ask);
       if (index < 2) prepare(src);
       if (tiled)
         void prefetchView(r.id).then((info) => {
@@ -490,7 +533,7 @@ export function ReviewMode({
     return () => {
       active = false;
     };
-  }, [rows, at, urls, ask, overlay, tiled, viewUrl, prefetchView, lookahead]);
+  }, [rows, at, urls, ask, tiled, viewUrl, prefetchView, lookahead]);
 
   const sorting = run.mode === 'sorting';
   // 사진 칸은 남은 화면 높이를 채운다 (1366×768에서도 사진과 확정 단추가 한 화면에 들어온다)
@@ -517,25 +560,39 @@ export function ReviewMode({
       : row?.needsReview && !blind && !independent && !check
         ? previousDecisionLine(row, 'row', sorting)
         : null;
-  const showOverlay = overlay && !blind && !independent;
-  // 모델이 본 곳 (분류): 크게 보는 사진이므로 처음에 켜 둔다. 사진 준비·확정과 따로 겹치는 표시일 뿐이다.
-  const [mapOn, setMapOn] = useState(true);
+  const [mapOn, setMapOn] = useState(false);
   const [mapOpacity, setMapOpacity] = useState(60);
   const mapShown = !check && !blind && !independent && Boolean(row?.explanationUrl);
+  const marks = useReviewMarks(blind || independent ? undefined : row, mapShown, mapOn, setMapOn);
+  const { available: hasOverlay, outlines: showOverlay, painted, toggle, clearPaint } = marks;
+  const toggleOverlay = useCallback(() => {
+    setHighlight(null);
+    toggle();
+  }, [toggle]);
   const map = useExplanation(row?.explanationUrl, mapShown && mapOn);
   const mapUrl = mapShown && mapOn && map.data?.available ? (map.data.mapUrl ?? null) : null;
+  // 원본 크기를 받지 못하면 화면이 테두리를 겹칠 수 없으므로, 서버가 테두리를 그린 사진을 받는다.
   const imageSrc = !row
     ? ''
     : view || (view === undefined && tiled)
-      ? viewUrl(row.id, 'base', showOverlay)
-      : shown(row, showOverlay, urls, ask);
+      ? viewUrl(row.id, 'base', false)
+      : shown(row, view === null && showOverlay ? 'lines' : false, urls, ask);
   const forCurrentImage =
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
   const withoutPhoto = !!row && isWithoutPhoto(row);
+  const priorClosure = row && withoutPhoto ? failed.get(row.id) : undefined;
+  const draft = priorClosure?.revision === row?.decisionRevision ? priorClosure?.note : undefined;
   const imageFailed = Boolean(
     unsupported || withoutPhoto || (forCurrentImage && !imageResult.ready),
   );
+  // 읽기 실패에서 회복한 순간에만 현재 사진을 다시 연다. 사진만 실패하면 수동 재시도를 기다린다.
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline && forCurrentImage && !imageResult.ready)
+      setImageResult(null);
+    wasOffline.current = offline;
+  }, [offline, forCurrentImage, imageResult]);
   const processFailed = !!row && isProcessingFailed(row);
   const unavailable = processFailed || imageFailed;
   const lookedAt = row !== undefined && opened.from !== null && visited.has(row.id);
@@ -545,7 +602,7 @@ export function ReviewMode({
    * 확정이 적용될 사진의 식별 (같은 번호라도 판정 기록이 바뀌면 다른 사진). 되돌리는 동안은 없다: 답이 온 뒤 새로 연
    * 사진처럼 처음부터 잰다. 두 번째 의견의 되돌리기는 기록 번호를 바꾸지 않으므로 번호만으로는 다시 재지 않는다.
    */
-  const rowKey = row && !undoing ? photoKey(row.id, row.decisionRevision) : null;
+  const rowKey = row && !undoing && !offline ? photoKey(row.id, row.decisionRevision) : null;
   /**
    * 확정 보호가 기다리는 화면: 사진이 다 그려졌을 때. 처리하지 못한 사진을 열 수도 없으면 화면에 보이는 것은
    * 그 안내이고 할 수 있는 확정은 사유를 적은 불합격 마감뿐(서버가 합격을 거절한다)이므로, 안내가 보인 때부터 같은 0.4초를 잰다.
@@ -591,19 +648,8 @@ export function ReviewMode({
     setArmed(null);
     if (askedOn.current !== row?.id) setDisputeArmed(null);
     askedOn.current = null;
-    setClosureReason('');
-  }, [locked, row?.id, row?.decisionRevision, run.policyRevision]);
-  const hasOverlay =
-    !blind &&
-    !independent &&
-    Boolean(
-      row &&
-      (row.boxes?.length ||
-        row.regions?.length ||
-        row.candidates?.length ||
-        row.heatmapUrl ||
-        row.overlayUrl),
-    );
+    setClosureReason(draft ?? '');
+  }, [locked, row?.id, row?.decisionRevision, run.policyRevision, draft]);
   const stage = useRef<StageHandle>(null);
   const sight = useReviewSight({
     projectId: project.id,
@@ -617,10 +663,15 @@ export function ReviewMode({
     continues: check ? `check/${project.id}` : undefined,
     retry: photoView.isFetching ? null : () => void photoView.refetch(),
   });
-  const covered = (showOverlay && hasOverlay) || mapUrl !== null;
+  const covered = showOverlay || painted;
   const seenFrom = useMemo(
-    () => ({ stage, smallest: sight.smallest, overlay: covered }),
-    [sight.smallest, covered],
+    () => ({
+      stage,
+      smallest: sight.smallest,
+      overlay: covered,
+      clearPaint: painted ? clearPaint : undefined,
+    }),
+    [sight.smallest, covered, painted, clearPaint],
   );
   const disarm = useCallback(() => setArmed(null), []);
   const {
@@ -719,7 +770,8 @@ export function ReviewMode({
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (
-        t instanceof HTMLInputElement ||
+        (t instanceof HTMLInputElement &&
+          !(t.type === 'checkbox' && t.closest('.review-info') && /^[opf]$/i.test(e.key))) ||
         t instanceof HTMLSelectElement ||
         t instanceof HTMLTextAreaElement ||
         e.altKey
@@ -1036,6 +1088,9 @@ export function ReviewMode({
         <div
           ref={confirmGate.viewport}
           className="review-image"
+          onErrorCapture={(event) => {
+            if ((event.target as Element).classList.contains('zs-paint')) marks.onError();
+          }}
           aria-busy={!imageReady && !imageFailed}
         >
           {unsupported ? (
@@ -1066,6 +1121,13 @@ export function ReviewMode({
               row={row}
               sight={sight.stageProps}
               overlay={showOverlay}
+              paint={
+                painted && !mapShown
+                  ? view
+                    ? viewUrl(row.id, 'base', true)
+                    : shown(row, true, urls, ask)
+                  : undefined
+              }
               highlightedRegion={highlightedRegion}
               view={view}
               tiled={tiled === true}
@@ -1086,6 +1148,12 @@ export function ReviewMode({
           )}
         </div>
         <Card key={row.id} pad className="stack review-side">
+          {!check && <UnsavedNotice open={(id) => openPhoto({ open: id, from: null })} />}
+          {offline && !readLost && (
+            <p className="small warn" role="alert" data-keep-clear="">
+              {readError.disconnected}
+            </p>
+          )}
           <div className="review-info">
             <p className="mono name" title={row.name}>
               {row.name}
@@ -1098,6 +1166,16 @@ export function ReviewMode({
                 <Suspicion score={rank(row)} />
               )}
             </div>
+            {marks.controls}
+            {mapShown && (
+              <ExplanationControls
+                on={mapOn}
+                onChange={setMapOn}
+                opacity={mapOpacity}
+                onOpacity={setMapOpacity}
+                state={map}
+              />
+            )}
             <RecordedVerdict row={row} reason={!rejectOnly} />
             {rejectOnly && row.decision !== 'NG' && (
               <p className="small" role="note">
@@ -1178,24 +1256,6 @@ export function ReviewMode({
               </p>
             )}
             {row.readings && <Readings readings={row.readings} />}
-            {hasOverlay && (
-              <div className="stack">
-                <label className="check small">
-                  <input type="checkbox" checked={overlay} onChange={toggleOverlay} />
-                  {sorting ? M.sortingOverlay : M.overlayOn}
-                </label>
-                {!overlay && <p className="small muted">{M.overlayOff}</p>}
-              </div>
-            )}
-            {mapShown && (
-              <ExplanationControls
-                on={mapOn}
-                onChange={setMapOn}
-                opacity={mapOpacity}
-                onOpacity={setMapOpacity}
-                state={map}
-              />
-            )}
             {imageReady && (
               <PhotoWindowLink href={urls.image(row.id, false, 2560)} name={row.name}>
                 {M.openPreview}
@@ -1419,7 +1479,7 @@ export function ReviewMode({
                       <>
                         <Button
                           size="sm"
-                          disabled={busy || locked || undoWaits}
+                          disabled={busy || offline || locked || undoWaits}
                           aria-describedby={
                             disputeArmed === row.id ? 'dispute-armed-note' : undefined
                           }
@@ -1576,15 +1636,18 @@ export function ReviewMode({
   );
 }
 
-/** 서버가 그린 사진 주소. 표시를 끄면 겹침 없는 사진(원본 그대로, 긴 변 2048 px)이다. */
+/** 서버가 그린 사진 주소. 표시를 끄면 겹침 없는 사진(원본 그대로, 긴 변 2048 px)이다. lines는 색 없이 테두리만 그린다. */
 function shown(
   row: InspectionRow,
-  overlay: boolean,
+  overlay: boolean | 'lines',
   urls: { image: (rowId: number, overlay: boolean, size?: number) => string },
   ask: string,
 ): string {
-  const url = (overlay ? row.overlayPreviewUrl : row.previewUrl) ?? urls.image(row.id, overlay);
-  return photoToCheck(url, ask);
+  const url = (overlay ? row.overlayPreviewUrl : row.previewUrl) ?? urls.image(row.id, !!overlay);
+  return photoToCheck(
+    overlay === 'lines' ? url.replace('overlay=true', 'overlay=true&paint=false') : url,
+    ask,
+  );
 }
 
 function CandidateList({ row }: { row: InspectionRow }) {
@@ -1623,6 +1686,7 @@ function CandidateList({ row }: { row: InspectionRow }) {
 export function ReviewImage({
   row,
   overlay,
+  paint,
   highlightedRegion = null,
   view,
   src,
@@ -1636,6 +1700,7 @@ export function ReviewImage({
   row: InspectionRow;
   sight?: StageSight;
   overlay: boolean;
+  paint?: string;
   /** 사진 위에 겹치는 그림 (모델이 본 곳). 사진을 불러오는 것과 따로 그린다. */
   layer?: ReactNode;
   highlightedRegion?: number | null;
@@ -1662,10 +1727,10 @@ export function ReviewImage({
               tileSize: view.tileSize,
               maxLevel: view.maxLevel,
             },
-            url: (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, overlay),
+            url: (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, false),
           }
         : null,
-    [view, viewUrl, row.id, overlay],
+    [view, viewUrl, row.id],
   );
   if (view === undefined && !tiled) return <div className="review-image-wait" aria-busy="true" />;
   if (!view)
@@ -1675,6 +1740,7 @@ export function ReviewImage({
         {...sight}
         image={null}
         src={src}
+        paintSrc={paint}
         alt={row.name}
         name={row.name}
         resetKey={`${row.id}`}
@@ -1693,6 +1759,10 @@ export function ReviewImage({
       {...sight}
       image={size}
       src={src}
+      paintSrc={paint}
+      paintTile={
+        paint ? (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, true) : undefined
+      }
       baseLongSide={view.baseLongSide}
       tiles={tiles}
       pixels={pixelsFor(viewUrl(row.id, 'base', false), size, {

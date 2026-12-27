@@ -571,6 +571,10 @@ export function useBoxEdits({
       remember(photoId, before);
       historyRevisions.current.set(photoId, revision);
     },
+    ownBoxes: (photoId: string) =>
+      Boolean(edits[photoId]) ||
+      (historyRevisions.current.has(photoId) &&
+        historyRevisions.current.get(photoId) === dataset.annotations[photoId]?.revision),
     boxesOf: (photoId: string): Box[] => edits[photoId]?.boxes ?? serverBoxes(photoId),
     /** 화면의 박스에 대한 확인 상태. 저장하지 못한 확인은 아직 확인이 아니다. */
     reviewedOf: (photoId: string): boolean => {

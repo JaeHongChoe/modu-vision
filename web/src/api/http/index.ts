@@ -1390,6 +1390,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       http.get<PassCopyIssues | null>(
         `/projects/${projectId}/operations-status/pass-copies?offset=${offset}`,
       ),
+    async acknowledgeLedgerLoss(projectId, loss) {
+      await http.post(`/projects/${projectId}/operations-status/ledger-loss/acknowledge`, loss);
+    },
     async acknowledgeUpgradeNotices(projectId, items) {
       await http.post(`/projects/${projectId}/operations-status/upgrade-notices/acknowledge`, {
         items,
@@ -1912,7 +1915,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     inspectionViewUrl(projectId, runId, rowId, part, overlay) {
       const path = part === 'base' ? 'base.jpg' : `${part.level}/${part.col}/${part.row}.jpg`;
       return http.url(
-        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/view/${path}${overlay ? '?overlay=true' : ''}`,
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/view/${path}?colour=444${overlay ? '&overlay=true' : ''}`,
       );
     },
     inspectionCsvUrl(projectId, runId) {

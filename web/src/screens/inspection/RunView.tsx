@@ -107,6 +107,7 @@ import './run-progress.css';
 import { modelTitle } from '../../domain/modelNames';
 import { operation as O } from '../../messages.operation';
 import { useFolderChoice } from './useFolderChoice';
+import { UnsavedNotice } from './UnsavedNotice';
 import { ReviewMode } from './ReviewMode';
 import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { useReviewRows, type useRunRows } from './useRunRows';
@@ -204,11 +205,8 @@ function Run({
   const pendingStart = open > 0;
   const first = list.firstPending;
   const startWait = useStartWait(run, list);
-  // 지켜보는 동안 다른 사람이 마지막 재검을 확정해도 ‘일시 정지’가 누르려던 ‘확인 시작’의 자리로 올라오지 않는다.
-  const [startSeen, setStartSeen] = useState(false);
-  const seen = !!run.watch && active && review === null && (startSeen || pendingStart);
-  if (seen !== startSeen) setStartSeen(seen);
-  const startKept = seen && !pendingStart;
+  // 첫 재검 전과 마지막 확정 뒤에도 감시 중지 단추의 자리를 지킨다.
+  const watching = !!run.watch && active;
   useReviewEntry(list.rows, entryReady(read, startWait, list) ? first : undefined, setReview);
   const openRow = useReviewReturn(review, setReview);
   const [page, setPage] = useState(0);
@@ -317,7 +315,7 @@ function Run({
             </div>
           </div>
         ) : interrupted ? (
-          <p className="warn field-hint" role="alert">
+          <p className="lead run-lead-kept warn-text" role="alert">
             {run.stopReason} {manage ? L.live.interruptedAction : L.live.interruptedAsk}
           </p>
         ) : headline === 'failed' ? (
@@ -397,8 +395,10 @@ function Run({
             <p className="small">{M.heldPass(heldPassCount(run))}</p>
           )}
           {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
-          {pendingStart && (
+          {(pendingStart || watching) && (
             <StartBlock
+              watching={watching}
+              onRevisit={setReview}
               sorting={run.mode === 'sorting'}
               count={open}
               total={run.reviewCount}
@@ -421,25 +421,12 @@ function Run({
               }}
             />
           )}
+          {!pendingStart && <UnsavedNotice open={setReview} />}
           {pendingStart && list.pendingError && !list.includesPending && (
             <ErrorBlock
               message={storageWarning(list.pendingError) ?? M.listFailed}
               onRetry={() => void list.retryPending()}
             />
-          )}
-          {startKept && (
-            <div className="start-kept" aria-hidden="true">
-              <StartBlock
-                sorting={run.mode === 'sorting'}
-                count={0}
-                total={0}
-                allClaimed={false}
-                hasProcessingFailure={list.hasProcessingFailure}
-                disabled
-                loading={false}
-                onStart={() => {}}
-              />
-            </div>
           )}
           {displaced.length > 0 && (
             <DisplacedRejectNotice
@@ -613,6 +600,8 @@ function Run({
 
 /** 확인할 사진이 있으면 맨 위에 둔다: 몇 장이 남았는지와 시작 단추. 보관·보고서·판정 기준은 그 아래 접힘에 있다. */
 function StartBlock({
+  watching,
+  onRevisit,
   allClaimed,
   hasProcessingFailure,
   loading,
@@ -622,6 +611,8 @@ function StartBlock({
   disabled,
   onStart,
 }: {
+  watching: boolean;
+  onRevisit: (id: number) => void;
   allClaimed: boolean;
   hasProcessingFailure: boolean;
   loading: boolean;
@@ -631,6 +622,15 @@ function StartBlock({
   disabled: boolean;
   onStart: () => void;
 }) {
+  if (count === 0)
+    return (
+      <Card pad className="review-start">
+        <div role="status">
+          <h2 className="h3">{RS.emptyWatch}</h2>
+          <p className="small muted">{RS.awaitReview}</p>
+        </div>
+      </Card>
+    );
   return (
     <Card pad className="review-start">
       <div>
@@ -640,9 +640,12 @@ function StartBlock({
             ? M.reviewLoading
             : allClaimed
               ? M.allClaimed
-              : RS.startNote(sorting, hasProcessingFailure)}
+              : watching && hasProcessingFailure
+                ? RS.watchFailure
+                : RS.startNote(sorting, hasProcessingFailure)}
         </p>
       </div>
+      <UnsavedNotice open={onRevisit} />
       <Button variant="primary" disabled={disabled} onClick={onStart}>
         {M.reviewStart}
       </Button>

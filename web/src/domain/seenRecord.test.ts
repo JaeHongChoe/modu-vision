@@ -75,3 +75,18 @@ describe('확대 없이 합격', () => {
     expect(passedWithoutEnlargement(at(0.12, 0), null)).toBeNull();
   });
 });
+
+it('필요한 원본을 받는 중에 확정한 기록을 구분한다', () => {
+  const record = seenRecord({
+    ...base,
+    view: { ...view, originalNotSeen: 'loading' },
+    reasons: ['original'],
+  });
+  expect(record.originalNotSeen).toBe('loading');
+  expect(record.reasons).toEqual(['original']);
+});
+
+it('색을 끄고 합격한 시점의 표시와 그 전에 읽은 사유를 구분한다', () => {
+  const record = seenRecord({ ...base, overlay: false, reasons: ['cover'], betweenPressesMs: 440 });
+  expect(record).toMatchObject({ overlayOn: false, reasons: ['cover'], betweenPressesMs: 440 });
+});

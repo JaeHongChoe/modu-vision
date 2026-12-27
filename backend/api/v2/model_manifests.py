@@ -186,7 +186,10 @@ def frozen_difference(project, photo, path, region, *, upright=False):
     from .inspection_region import geometry, masked_photo
 
     if not upright and (not region or not geometry.has_mask(region)):
-        return None if store.sha256_file(path) == photo["sha256"] else "photo"
+        try:
+            return None if store.sha256_file(path) == photo["sha256"] else "photo"
+        except OSError:
+            return "photo"
     # Painting again takes tens of milliseconds a photo: the answer is kept while this server runs, until the manifest
     # names another photo or region, the folder is another one, or one of the two files is not the same file any more.
     source = object_path(project, photo["sha256"])

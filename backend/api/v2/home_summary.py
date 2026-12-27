@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, evaluation_jobs, inspection, model_binding, photo_pages, review_counts, routes, store
+from . import access, evaluation_jobs, inspection, model_binding, model_description, photo_pages, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
 from . import operations_status, unstarted
 
@@ -72,6 +72,7 @@ class HomeProject(BaseModel):
     awaitingReviewCount: int
     trialReviewCount: int = 0
     waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
+    ledgerLoss: operations_status.LedgerLoss | None = None
     copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
         None, description="for whoever manages the project: copies wait because the output folder they are for is not "
                           "confirmed as the registered one")
@@ -216,7 +217,8 @@ def summarize(project, actor=None):
     model_id = designated or routes._latest_model(state, kind=project_model_kind(project))
     if latest:
         stage, action = "inspection", "review_inspection" if review_run else "open_inspection"
-    elif model_id and state["jobs"][model_id].get("inputFormatBlocked") and not designated:
+    elif model_id and (model_description.unreadable(project, model_id)
+                       or state["jobs"][model_id].get("inputFormatBlocked") and not designated):
         stage, action = "model", "retrain_model"
     elif model_id:
         retrain = should_retrain(project, model_id, approval_missing=needs_pretrained_file(project, model_id))
@@ -279,12 +281,13 @@ def summarize(project, actor=None):
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
-    hold = None
+    hold = loss = None
     if access.role(state, actor) in ("admin", "manager"):
-        from . import live_copies
+        from . import ledger_mark, live_copies
+        loss = ledger_mark.read(store.v2_dir(project)).get("loss")
         why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
         hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
-    return dict(copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
+    return dict(ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
@@ -300,9 +303,11 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     from .carried import CHECK_RUNNING
     # Only projects that started have a place. A summary can go missing after the page is cut.
     places = 0
-    started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"]))
+    started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"], include_busy=False))
     for project in islice(started, offset, offset + limit):
         places += 1
+        if project in getattr(request.state, "left_out", ()):
+            continue   # the access check already reported a busy catalogue
         try:
             # Counts, passes and the next review are not answered from a project whose inspections are still
             # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.

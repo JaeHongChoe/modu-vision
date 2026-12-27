@@ -73,7 +73,7 @@ class ThresholdPreview(BaseModel):
     currentDefectThreshold: float | None
     source: Literal["server", "project", "training", "calibration"]
     adjustable: bool
-    fixedReason: Literal["training_cutoff", "review_all_normal"] | None
+    fixedReason: Literal["training_cutoff", "review_all_normal", "normal_label_changed"] | None
     automaticPassHeld: bool
     automaticRejectHeld: bool = False
     previousRegion: bool = False
@@ -97,7 +97,7 @@ class ConfusionPhotos(BaseModel):
 class EvaluationCharts(BaseModel):
     modelId: str
     preview: ThresholdPreview | None
-    previewUnavailable: Literal["unsupported_task", "unsupported_model", "no_normal_label",
+    previewUnavailable: Literal["unsupported_task", "unsupported_model", "no_normal_label", "normal_label_changed",
                                 "no_validation_scores", "results_unreadable"] | None
     confusion: ConfusionPhotos | None
     photos: dict[str, PhotoRef]
@@ -163,7 +163,7 @@ def _classification(project, model_id, entry, state, photos):
         return None, "unsupported_model"
     normal = verdict.project_normal_classes(model.metadata["classes"], state)
     if not normal:
-        return None, "no_normal_label"
+        return None, "normal_label_changed" if store.normal_label(state) else "no_normal_label"
     stored_results.require(project, model_id, "validation_scores.json")
     rows = model.validation_scores()
     facts = routes._validation_policy(model, state, scores=rows)
@@ -186,7 +186,8 @@ def _classification(project, model_id, entry, state, photos):
         fixed_defect = None  # a saved project threshold applies to both sides (verdict.validation_policy)
         current_defect = float(facts.get("effectiveDefectThreshold", current))
     no_cutoff = gate and facts.get("reason") in verdict.NO_VALID_CUTOFF
-    fixed = ("training_cutoff" if no_cutoff else "review_all_normal" if not gate and facts.get("reviewAllNormal")
+    fixed = ("normal_label_changed" if facts.get("reason") == "normal_label_changed" else
+             "training_cutoff" if no_cutoff else "review_all_normal" if not gate and facts.get("reviewAllNormal")
              else None)
 
     from .classification_assessment import test_rows

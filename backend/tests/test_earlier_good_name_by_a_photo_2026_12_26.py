@@ -13,6 +13,7 @@ import pytest
 import httpx
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, field_evidence, inspection, model_manifests, routes, store, verdict
 from backend.engine.class_semantics import class_semantics_record
 from backend.engine.getitune_runtime import Classifier
@@ -76,9 +77,7 @@ class Site:
         if record["passGate"] is None:
             del record["passGate"]
         root = Path(self.project["models_dir"]) / MODEL
-        root.mkdir(parents=True)
-        (root / "classifier.onnx").touch()
-        (root / "model_meta.json").write_text(json.dumps(dict(classes=classes, **record)), encoding="utf-8")
+        write_model(root, classes=classes, **record)
         (root / "validation-groups.json").write_text(json.dumps(order), encoding="utf-8")
         (root / "validation_scores.json").write_text(json.dumps([(*pair, .99) for pair in pairs]), encoding="utf-8")
         with store.transaction(self.project) as state:

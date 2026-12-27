@@ -2,6 +2,7 @@ import { GoodLabelWaitingNote } from '../access/GoodLabelWaitingNote';
 import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
 import { permission } from '../../messages.access';
+import { useOneConfirmPerAct } from '../../components/useReducedPhoto';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { useLabelOrder } from './useLabelOrder';
 import { useLabelWalk } from './useLabelWalk';
@@ -88,6 +89,7 @@ import {
   BIN_FIRST_PAGE,
   nextVisible,
   pruneSelection,
+  reconcileSelection,
   selectRange,
   toggleOne,
 } from '../../domain/selection';
@@ -251,6 +253,15 @@ export function ClassificationBoard({
   const toast = usePageToast();
   const qc = useQueryClient();
   const { setNormal, saveNormal, revision, declined } = normal;
+  const [readingEvaluations, setReadingEvaluations] = useState(false);
+  useEffect(() => {
+    if (!setNormal.isPending) return;
+    const timer = window.setTimeout(() => setReadingEvaluations(true), 1000);
+    return () => {
+      window.clearTimeout(timer);
+      setReadingEvaluations(false);
+    };
+  }, [setNormal.isPending]);
   /** 이 화면에서 양품을 답했으면 고른 뜻을 학습 단추 옆에 다시 보인다 */
   const [answeredNormal, setAnsweredNormal] = useState(false);
   const wantedNormal = setNormal.variables?.label;
@@ -448,14 +459,7 @@ export function ClassificationBoard({
     );
   }, [showParam, dataset.photos, bins, binOf, setSearch]);
 
-  // 옮기거나 뺀 뒤 사라진 사진은 선택에서 뺀다. 조건이 있는 칸 전체 선택은 사진보다 번호가 먼저 올 수 있으므로
-  // 아직 받지 않은 사진이 아니라, 받아 두었다가 없어진 사진만 뺀다.
-  const seenPhotos = useRef(dataset.photos);
-  useEffect(() => {
-    const before = seenPhotos.current;
-    seenPhotos.current = dataset.photos;
-    setSelected((s) => pruneSelection(s, (id) => id in dataset.photos || !(id in before)));
-  }, [dataset.photos]);
+  const missingSelection = [...selected].some((id) => !binOf.has(id));
 
   useEffect(() => {
     if (!newLabel) return;
@@ -518,6 +522,7 @@ export function ClassificationBoard({
     confirmed = false,
   ) => {
     if (inFlight.current !== null || moving || binLoading || work?.busy) return;
+    if (!advance && ids.some((id) => !binOf.has(id))) return;
     // 크게 보기는 키를 누를 때 보던 사진과 그 판을 그대로 쓴다. 그사이 바뀌었으면 서버가 거절한다.
     const photoOf = (id: string) => (advance?.from.id === id ? advance.from : walk.current(id));
     const real = ids.filter((id) => walk.place(id) !== target);
@@ -708,15 +713,22 @@ export function ClassificationBoard({
     },
     [lastingToast],
   );
+  const labelAct = useOneConfirmPerAct({
+    photoId: zoom?.id,
+    ready: Boolean(zoom),
+    marks: 'label',
+    say: (text) => setNotApplied({ file: (zoom && walk.current(zoom.id))?.file ?? '', text }),
+  });
   const pressLabel = (photo: Photo, label: Label, by: PressedBy) => {
     if (by === 'stray') {
       setNotApplied({ file: photo.file, text: K.strayClick });
       return;
     }
-    if (refusedAtStay(zoom, photo.id, by)) {
+    if (refusedAtStay(zoom, photo.id, by) && zoom?.stayed === walk.place(photo.id)) {
       setNotApplied({ file: photo.file, text: K.keyRefused, stayed: true });
       return;
     }
+    if (labelAct.refused()) return;
     const saving = inFlight.current;
     const answer = pressDuringSave({
       photo: photo.id,
@@ -778,21 +790,66 @@ export function ClassificationBoard({
   };
 
   /** 칸에서 n장까지 보이게 한다. 받아 둔 것보다 많으면 서버에서 더 받는다. */
-  const showUpTo = (key: string, count: number | 'all', loaded: number, total: number) => {
-    const want = count === 'all' ? total : count;
-    if (want > loaded && filtered && organize?.loadBin) {
-      organize.loadBin(key, count);
-      setVisible((v) => ({ ...v, [key]: want }));
-    } else if (want > loaded)
-      loadBin.mutate(
-        { bin: key, count },
-        {
-          onSuccess: () => setVisible((v) => ({ ...v, [key]: want })),
-          onError: (err) => toast(err instanceof ApiError ? err.message : common.loadFailedTitle),
-        },
-      );
-    else setVisible((v) => ({ ...v, [key]: want }));
-  };
+  const readBin = loadBin.mutate;
+  const filteredRead = filtered ? organize?.loadBin : undefined;
+  const showUpTo = useCallback(
+    (key: string, count: number | 'all', loaded: number, total: number) => {
+      const want = count === 'all' ? total : count;
+      if (want > loaded && filteredRead) {
+        filteredRead(key, count);
+        setVisible((v) => ({ ...v, [key]: want }));
+      } else if (want > loaded)
+        readBin(
+          { bin: key, count },
+          {
+            onSuccess: () => setVisible((v) => ({ ...v, [key]: want })),
+            onError: (err) => toast(err instanceof ApiError ? err.message : common.loadFailedTitle),
+          },
+        );
+      else setVisible((v) => ({ ...v, [key]: want }));
+    },
+    [filteredRead, readBin, toast],
+  );
+
+  const selectedBins = useRef<ReadonlyMap<string, string>>(new Map());
+  const checking = useRef<string | null>(null);
+  const reading = binLoading || moving !== null;
+  useEffect(() => {
+    // 더 읽기나 칸 전체 선택이 끝나도 부모 화면은 한 번 더 이전 쪽을 그릴 수 있다. 새 사진을 받은 뒤 판단한다.
+    if (!filtered && !reading) {
+      const latest = qc.getQueryData<Dataset>(keys.dataset(projectId));
+      if (latest?.kind === 'classification' && latest.photos !== dataset.photos) return;
+    }
+    const next = reconcileSelection(
+      selected,
+      selectedBins.current,
+      binOf,
+      bins,
+      reading ? 'loading' : { checked: checking.current },
+    );
+    selectedBins.current = next.places;
+    if (!reading) checking.current = null;
+    if (next.selected !== selected) {
+      setSelected(next.selected);
+      return;
+    }
+    const bin = next.read && bins.find((b) => b.key === next.read);
+    if (bin) {
+      checking.current = bin.key;
+      showUpTo(bin.key, nextVisible(bin.ids.length, bin.total), bin.ids.length, bin.total);
+    }
+  }, [
+    selected,
+    binOf,
+    bins,
+    reading,
+    showUpTo,
+    filtered,
+    qc,
+    projectId,
+    dataset.photos,
+    loadBin.submittedAt,
+  ]);
 
   const onWarningAction = (a: WarningAction) => {
     if (a.kind === 'dedupe') setReviewDuplicates(true);
@@ -825,7 +882,7 @@ export function ClassificationBoard({
   );
   const total = totalPhotoCount(dataset);
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
-  const busy = moving !== null || waiting !== null || blocked;
+  const busy = moving !== null || waiting !== null || blocked || missingSelection;
 
   /** 남의 사진은 관리 권한이 있어야 제외할 수 있다 (서버 access.can_delete_photo와 같다) */
   const excludable = manage || [...selected].every((id) => dataset.photos[id]?.canDelete);
@@ -839,15 +896,22 @@ export function ClassificationBoard({
     if (zoom && zoomIndex < 0 && !moving) setZoom((z) => (z === zoom ? null : z));
   }, [zoom, zoomIndex, moving]);
   /** 크게 보기가 받아 둔 사진의 끝에 가까우면 같은 칸의 다음 쪽을 받는다 (칸과 같은 순서) */
-  const zoomMore = () => {
+  const [failedPage, setFailedPage] = useState<string>();
+  useLayoutEffect(() => setFailedPage(undefined), [zoom?.id]);
+  const pageFailed = Boolean(
+    zoom && failedPage === zoom.id && zoomBin && zoomBin.ids.length < zoomBin.total,
+  );
+  const zoomMore = (retry = false) => {
+    if (pageFailed && !retry) return;
     if (!zoomBin || zoomBin.ids.length >= zoomBin.total || binLoading) return;
+    setFailedPage(undefined);
     const next = Math.min(zoomBin.total, zoomBin.ids.length + BIN_PAGE);
     if (filtered && organize?.loadBin) organize.loadBin(zoomBin.key, next);
     else
       loadBin.mutate(
         { bin: zoomBin.key, count: next },
         {
-          onError: (err) => toast(err instanceof ApiError ? err.message : common.loadFailedTitle),
+          onError: () => setFailedPage(zoom?.id),
         },
       );
   };
@@ -908,8 +972,21 @@ export function ClassificationBoard({
   ];
 
   const zoomed = zoom && zoomPhotos[zoomIndex];
+  const shownLabel = useRef<{ id: string; name: string | undefined } | null>(null);
+  useLayoutEffect(() => {
+    const before = shownLabel.current;
+    const name = zoomed
+      ? (dataset.labels.find((l) => l.id === walk.place(zoomed.id))?.name ?? zoomed.importedLabel)
+      : undefined;
+    shownLabel.current = zoomed ? { id: zoomed.id, name } : null;
+    if (zoomed && before?.id === zoomed.id && before.name !== name && !walk.savedHere(zoomed.id)) {
+      labelAct.changed(zoomed.id);
+      setZoomMessage(null);
+      setNotApplied(null);
+    }
+  }, [zoomed, dataset.labels, walk, labelAct]);
   if (zoomed) seen.current.add(zoomed.id);
-  const mine = zoomed && walk.lastOf(zoomed.id);
+  const mine = zoomed && walk.savedHere(zoomed.id) && walk.lastOf(zoomed.id);
   /** 이 보기에서 이름표를 붙인 사진을 다시 열었을 때의 줄 */
   const stored = mine && {
     file: zoomed.file,
@@ -921,7 +998,7 @@ export function ClassificationBoard({
   const atEnd = mine && zoomIndex === zoomPhotos.length - 1 && complete;
   /** 이름표를 붙인 뒤 머문 사진의 줄. 머문 순간부터 보이고, 다른 숫자 키를 누르면 거절한 까닭이 된다 */
   const stayedLine =
-    zoomed && zoom.stayed !== undefined
+    zoomed && zoom.stayed !== undefined && zoom.stayed === walk.place(zoomed.id)
       ? K.stayed(
           stayReason({
             next: walk.next(zoomed.id),
@@ -1059,7 +1136,6 @@ export function ClassificationBoard({
             <span>
               <b>{M.addMoreTitle}</b>{' '}
               <span className="muted small">{fixedRoles ? A.folderHint : M.addMoreHint}</span>
-              <AllowanceLine kind="uploads" inline />
             </span>
             <Button size="sm" disabled={busy} onClick={() => onPick()}>
               {M.pickFolder}
@@ -1374,6 +1450,11 @@ export function ClassificationBoard({
                   </option>
                 ))}
               </select>
+              {setNormal.isPending && readingEvaluations && (
+                <p className="small" role="status">
+                  {M.normalReading}
+                </p>
+              )}
               <p className="small muted">
                 {legacy
                   ? legacy.length
@@ -1451,6 +1532,7 @@ export function ClassificationBoard({
           ))}
           {!fixedRoles && <p className="small muted">{M.splitNote}</p>}
           <p className="small muted">{M.selectHelp}</p>
+          {!uploading && <AllowanceLine kind="uploads" />}
           {(selected.size > 0 || notice) && <div className="small">{readinessNote}</div>}
         </aside>
       </div>
@@ -1673,7 +1755,7 @@ export function ClassificationBoard({
           const n = selected.size;
           remove.mutate([...selected], {
             onSuccess: () => {
-              setSelected(new Set());
+              setSelected((s) => pruneSelection(s, (id) => !selected.has(id)));
               toast(M.removed(n));
             },
             onError: (err) => toast(err instanceof ApiError ? err.message : M.removeFailed),
@@ -1686,7 +1768,7 @@ export function ClassificationBoard({
           photos={zoomPhotos}
           index={zoomIndex}
           total={zoomBin && zoomBin.total + walk.stayed}
-          onNearEnd={zoomMore}
+          onNearEnd={() => zoomMore()}
           loadingMore={binLoading}
           onIndex={(i) => {
             const p = zoomPhotos[i];
@@ -1698,8 +1780,16 @@ export function ClassificationBoard({
           }}
           onClose={() => setZoom(null)}
           feedback={
-            (zoomMessage || notApplied || waiting || walk.newKind || stored) && (
+            (pageFailed || zoomMessage || notApplied || waiting || walk.newKind || stored) && (
               <>
+                {pageFailed && (
+                  <div className="row" role="alert">
+                    <span className="form-error small">{K.pageFailed}</span>
+                    <Button size="sm" onClick={() => zoomMore(true)}>
+                      {K.retryPage}
+                    </Button>
+                  </div>
+                )}
                 {stored && !zoomMessage && (
                   <p className="small">
                     <bdi>{stored.file}</bdi> · <span>{stored.text}</span>

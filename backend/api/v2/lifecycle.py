@@ -443,7 +443,7 @@ def remove_model(request, project, model_id, *, automatic=False, protected_sourc
         if runs := list(references(project,state,model_id)):
             raise ApiV2Error(409, "model_inspection_reference", "이 모델을 사용한 검사를 먼저 보관하십시오.",
                              details={"inspectionIds":runs})
-        routes._model(request,project,model_id,kind="managed")
+        routes._model(request,project,model_id,kind="managed",require_files=False)
         if not automatic:
             summary = deletion_summary(request, project, model_id)
         row = event(request,"delete_model",modelId=model_id,automatic=automatic)

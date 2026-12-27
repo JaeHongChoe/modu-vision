@@ -63,6 +63,7 @@ const same = (a: CalibrationSetting, b: CalibrationSetting) =>
 
 export function createFakeCalibration(
   activeModel: (projectId: string) => string | null,
+  stopped = false,
 ): CalibrationApi {
   const state = new Map<string, { current: CalibrationSetting; history: CalibrationEntry[] }>();
   const of = (projectId: string) => {
@@ -172,7 +173,22 @@ export function createFakeCalibration(
       record(projectId, modelId, 'rollback', reason, last.before);
       return view(projectId, modelId);
     },
-    async rejectSafety() {
+    async rejectSafety(projectId) {
+      const modelId = activeModel(projectId);
+      if (stopped && modelId)
+        return {
+          items: [
+            {
+              modelId,
+              since: 0,
+              samples: 5,
+              overturned: 3,
+              limit: 0.05,
+              suspended: true,
+              suspendedAt: '2026-12-01T05:10:00Z',
+            },
+          ],
+        };
       return { items: [] };
     },
   };

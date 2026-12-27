@@ -4,6 +4,7 @@ import { classReview, routing } from '../../messages.routing';
 import { evidence as E } from '../../messages.evidence';
 import { evidenceState, isModelStop } from '../../domain/passEvidence';
 import { ReentryDetails } from '../result/PassEvidence';
+import { useFieldLimit } from './useFieldLimit';
 import { fieldSample } from './evidenceSample';
 import { useApi, type Project } from '../../api';
 import type { OperatingModel } from '../../messages.designated';
@@ -160,6 +161,7 @@ export function PassCriterionCard({
   const authority: unknown = project.access?.canDesignate;
   const canChange = authority === true || authority === 1 || (!account && !project.access);
   const Heading = modelId ? 'h3' : 'h2';
+  const limit = useFieldLimit(project, modelId);
   const evidence = project.passEvidence;
   const field = modelId && evidence?.modelId === modelId && evidence.field ? evidence : null;
   const sample = field ? fieldSample(field) : null;
@@ -210,7 +212,8 @@ export function PassCriterionCard({
               </Link>
             </p>
           )}
-          {stopped && (roleChanged || evidence?.reason) && (
+          {limit && !syncing && <p className="small warn-text">{limit}</p>}
+          {!limit && stopped && (roleChanged || evidence?.reason) && (
             <p className="small">
               {roleChanged
                 ? E.reason.normal_label_changed
@@ -222,7 +225,9 @@ export function PassCriterionCard({
           {field && !syncing && (
             <p className="small">
               {stopped && <strong>{copy.currentEvidence} · </strong>}
-              {!stopped && evidenceState(field) === 'held' && <strong>{copy.fieldLabel} </strong>}
+              {!limit && !stopped && evidenceState(field) === 'held' && (
+                <strong>{copy.fieldLabel} </strong>
+              )}
               {sample
                 ? (!field.field?.waitingForReview || sample.defects > 0) &&
                   copy.field(sample.defects, sample.missed, operating)
@@ -275,7 +280,7 @@ export function PassCriterionCard({
                 <p className="small">
                   {sample
                     ? copy.field(sample.defects, sample.missed, operating)
-                    : copy.unknownField}
+                    : (limit ?? copy.unknownField)}
                 </p>
               )}
             </>

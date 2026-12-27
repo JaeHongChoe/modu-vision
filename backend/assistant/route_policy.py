@@ -35,6 +35,7 @@ EXCLUSIONS = {
     "uploaded_preview": "업로드한 검사 사진의 판정 근거 이미지는 브라우저에 직접 표시합니다.",
     "retry_operational_alert": "등록된 수신 주소에 실패한 운영 알림을 다시 보냅니다.",
     "acknowledge_pass_copies": "합격 폴더에 없던 사본은 담당자가 해당 부품을 확인한 뒤 화면에서 직접 확인 내용을 기록합니다.",
+    "acknowledge_ledger_loss": "담당자가 판정 기록 유실과 통보 중단 안내를 화면에서 직접 확인합니다.",
     "acknowledge_upgrade_notices": "업데이트가 끄거나 되돌린 자동 합격 설정은 담당자가 알림을 읽은 뒤 화면에서 직접 확인합니다.",
     "test_webhook": "등록된 외부 주소에 실제 요청을 보냅니다.",
     "set_alert_mail": "메일 알림을 받을 주소는 담당자가 화면에서 직접 정합니다.",

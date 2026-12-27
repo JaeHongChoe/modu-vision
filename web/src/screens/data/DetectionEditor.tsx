@@ -1,3 +1,4 @@
+import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../messages.labeledit';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
 import { useLeftUnconfirmed } from './useLeftUnconfirmed';
@@ -271,7 +272,7 @@ export function DetectionEditor({
   const handPicked = held?.by === 'hand' && held.id === sel ? selectedBox : null;
   const justDrawn = held?.by === 'drawn' && held.id === sel ? selectedBox : null;
   const cls = handPicked?.cls ?? (classes.includes(pickedClass) ? pickedClass : (classes[0] ?? ''));
-  const reduced = useReducedPhoto({ photoId: photo?.id, ready: image.ready });
+  const reduced = useReducedPhoto({ projectId, photoId: photo?.id, ready: image.ready });
   const status = edits.statusFor(photo?.id ?? '');
   const conflict = status.kind === 'error' && status.code === 'revision_conflict';
   const reloadFailed = status.kind === 'error' && status.code === 'annotation_reload_failed';
@@ -292,6 +293,18 @@ export function DetectionEditor({
   useLayoutEffect(() => {
     if (photo?.id && renewals) changed(photo.id);
   }, [changed, photo?.id, renewals]);
+  const shownBoxes = useRef<{ id: string; boxes: Box[] } | null>(null);
+  useLayoutEffect(() => {
+    const before = shownBoxes.current;
+    shownBoxes.current = photo ? { id: photo.id, boxes } : null;
+    if (!photo || before?.id !== photo.id || before.boxes === boxes || edits.ownBoxes(photo.id))
+      return;
+    const own = review.ownBoxes.current;
+    if (own?.id === photo.id && own.revision === dataset.annotations[photo.id]?.revision) return;
+    const marks = (list: Box[]) =>
+      JSON.stringify(list.map(({ cls, x, y, w, h, rotated }) => [cls, x, y, w, h, rotated]));
+    if (marks(before.boxes) !== marks(boxes)) changed(photo.id);
+  });
   confirmRules.current = {
     boxes: () => (photo ? edits.boxesOf(photo.id).length : 0),
     refused: act.refused,
@@ -1439,6 +1452,7 @@ export function DetectionEditor({
                 <WarningBox key={w.id} tone={w.tone} title={w.title} body={w.body} />
               ))}
             </div>
+            {!uploading && <AllowanceLine kind="uploads" />}
           </div>
         )}
       </div>

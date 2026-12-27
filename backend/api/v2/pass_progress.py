@@ -134,8 +134,9 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
     active = state.get("activeModelId") == model_id
     rows = [fact("designated", None if active else "model_not_designated")]
     if project["task"] == "classification":
-        changed = state.get("normalLabelRequired") or gate.get("reason") == "normal_label_changed"
-        rows.append(fact("normal_label", "normal_label_changed" if changed else None))
+        role = ("normal_label_required" if state.get("normalLabelRequired") else
+                "normal_label_changed" if gate.get("reason") == "normal_label_changed" else None)
+        rows.append(fact("normal_label", role))
     rows.append(fact("training_basis", training_basis(project, model_id, applied, gate), blocked=True))
 
     if facts is UNREAD:

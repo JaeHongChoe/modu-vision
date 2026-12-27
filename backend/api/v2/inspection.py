@@ -25,6 +25,7 @@ import uuid
 from typing import Annotated, Literal
 
 from backend.member_allowances import charge
+from . import record_wait
 from .paging import Limit, Offset
 from fastapi import APIRouter, Request, UploadFile, File, Query
 from fastapi.responses import Response, StreamingResponse
@@ -52,7 +53,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
-from . import folder_facts
+from . import folder_facts, model_description
 from .verdict import one_good_class, own_good_class, project_normal_classes
 from . import display_names
 from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
@@ -192,7 +193,7 @@ def receipt(project, jid, *, archives=None, read_only=False):
 
 @contextmanager
 def connection(root, *, timeout=None):
-    db = sqlite3.connect(root / "run.sqlite", timeout=timeout or 30)
+    db = sqlite3.connect(root / "run.sqlite", timeout=record_wait.seconds(root.parent.parent, timeout or 30))
     db.row_factory = sqlite3.Row
     try:
         with db:
@@ -362,8 +363,18 @@ def crossed_pass_rule(state, recipe):
             (recipe.get("policyState") or {}).get("passRuleRevision", 0) != state.get("passRuleRevision", 0))
 
 
+def crossed_learned_labels(state, recipe):
+    """Did a defect label that the model never learned come to a photo, or go from the last one, since the policy was frozen
+    (``label_added_after_training``)? A label that only got another name is the same label by the log: it costs nothing."""
+    from .classification_gate import unlearned_defect
+    if recipe.get("task") != "classification" or recipe.get("mode") == "sorting":
+        return False
+    classes = recipe.get("classes") or ()
+    return unlearned_defect(recipe.get("policyState") or {}, classes) != unlearned_defect(state, classes)
+
+
 def watch_policy_changed(state, recipe):
-    return (crossed_designation(state, recipe) or crossed_normal_role(state, recipe)
+    return (crossed_learned_labels(state, recipe) or crossed_designation(state, recipe) or crossed_normal_role(state, recipe)
             or crossed_good_classes(state, recipe) or crossed_pass_rule(state, recipe) or inspection_region.moved(recipe, state))
 
 
@@ -371,6 +382,7 @@ def open_runtime(project, model):
     """The engine of a model, before its files are bound to it (``model_files.bind``)."""
     from backend.engine.patch_runtime import load
     root = Path(project["models_dir"]) / model
+    model_description.require(project, model)
     runtime = load(root)
     if runtime is None and project["task"] == "classification":
         runtime = classifier(model, Path(project["models_dir"]))
@@ -993,6 +1005,21 @@ def _single_policy(project, model_id, result, received_at, files):
     return result
 
 
+def _watch_failure(root, exc):
+    if isinstance(exc, ApiV2Error):
+        return exc.message
+    if unstarted.passing(exc):
+        return unstarted.STOPPED
+    # The ledger is attached to the inspection connection. SQLite does not always say
+    # which of the two failed (e.g. SQLITE_READONLY_DBMOVED).
+    if isinstance(exc, sqlite3.Error) or isinstance(exc, OSError) and any(
+            path and Path(os.fsdecode(path)).is_relative_to(root.parent.parent)
+            for path in (exc.filename, exc.filename2)):
+        return ("검사 기록이나 프로젝트의 판정 기록을 읽거나 저장하지 못했습니다. "
+                "관리자가 서버의 저장 공간과 기록 파일의 권한을 확인한 뒤 실시간 검사를 다시 시작하십시오.")
+    return "운영 모델을 불러오거나 검사 입력을 읽을 수 없습니다."
+
+
 def work(request, project, root):
     jid = root.name
     writes = request.app.state.inspection_writes
@@ -1238,6 +1265,8 @@ def work(request, project, root):
                 # Admission and shutdown share a lock. A refused photo stays pending for the next start.
                 with store.project_lock(project), writes.store(jid, db):
                     decision_records.begin_run_write(db, root)
+                    if recipe.get("watch"):
+                        carried.require_compared(project)
                     current_state = store.without_photos(*store.metadata(project))
                     if model_binding.stopped(project, recipe["modelId"], current_state):
                         # The stop was recorded after this photo was judged and before its result is stored.
@@ -1381,13 +1410,19 @@ def work(request, project, root):
     except Exception as exc:
         if stopping.is_set():
             return
-        moment = unstarted.passing(exc)   # it is met in every round while it lasts: where the inspection waits, ``wait`` says it
+        comparing = isinstance(exc, ApiV2Error) and exc.code == carried.CHECK_RUNNING
+        moment = comparing or unstarted.passing(exc)   # it is met in every round while it lasts: where the inspection waits, ``wait`` says it
         if not moment:
             logging.exception("Inspection worker failed")
         if not recipe and unread(project, root):
             if moment:
                 unstarted.wait(project, jid, exc)
             _unread.add(root)  # a stop stays open, a live inspection goes on
+            again = True
+            return
+        if (moment and recipe.get("watch") and (comparing or not carried.ready(project))
+                and ledger().get(jid).state == "running"):
+            unstarted.wait(project, jid, exc)
             again = True
             return
         if moment and (recipe.get("watch") and not unstarted.waits(project, jid) or ledger().get(jid).state == "stopping"):
@@ -1406,9 +1441,7 @@ def work(request, project, root):
                     with connection(root) as db:
                         watch_schema(db)
                         db.execute("delete from watch_error")
-                        db.execute("insert into watch_error values(?)", (
-                            exc.message if isinstance(exc, ApiV2Error) else unstarted.STOPPED if moment
-                            else "운영 모델을 불러오거나 검사 입력을 읽을 수 없습니다.",))
+                        db.execute("insert into watch_error values(?)", (_watch_failure(root, exc),))
                 except sqlite3.OperationalError as also:
                     if not (moment and unstarted.passing(also)):
                         raise
@@ -1453,9 +1486,8 @@ def start(request, project, model_id, sources, folder=None, options=None, bundle
 def _classification_roles(project, model_id, state, *, meta=None, labels=()):
     if meta is None:
         root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
-        from backend.engine import model_files
-        text = model_files.stored(root / "model_meta.json") if root else None
-        meta = json.loads(text) if text is not None else {"classes": list(labels)}
+        meta = model_description.require(project, model_id) if root else {}
+        meta = meta or {"classes": list(labels)}
     classes = meta.get("classes", labels)
     roles = _evaluation_class_semantics(meta, "classification")["roles"]
     source = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
@@ -1483,7 +1515,7 @@ def classification_mode(project, model_id, state, *, meta=None):
         return None
     try:
         classes, mode = _classification_plan(project, model_id, state, meta=meta)
-    except (OSError, ValueError, TypeError, AttributeError, StarletteHTTPException):
+    except (model_description.Unread, OSError, ValueError, TypeError, AttributeError, StarletteHTTPException):
         # A damaged or unavailable record must not turn the project page into a sorting claim.
         # Starting an inspection still calls the strict reader and its existing model checks.
         return None
@@ -1504,12 +1536,14 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         goodOnlyStartingMode=state.get("goodOnlyStartingMode", field_evidence.DEFAULT_GOOD_ONLY_MODE),
         secondCheckPercent=review_claims.percent(state),
         photos={},
-        labels=sorted(set(state.get("labels", [])) | set(counts.get("labels", {})),key=str.casefold),
+        labels=sorted(set(model_description.catalogue_labels(state)) | set(counts.get("labels", {})),key=str.casefold),
         normal_aliases=label_names.good_aliases(store.without_photos(state, counts)),
         normalRevision=state.get("normalRevision", 0),
         passRuleRevision=state.get("passRuleRevision", 0),
         explicit_roles=store.explicit_roles(state),
     )
+    if project["task"] == "classification":
+        frozen.update(photoLabels=store.photo_labels(counts), labelRenames=state.get("labelRenames", []))
     if state.get("normalLabelRequired"):
         frozen["normalLabelRequired"] = True
     if others := label_names.of_others(store.without_photos(state, counts)):  # Only there if there are any: evidence is bound to this policy.
@@ -2044,6 +2078,7 @@ def run_policy(project, model_id, state):
 
 def policy_view(project, model_id, state):
     from .localization_gate import current as spatial_policy
+    model_description.require(project, model_id)
 
     entry = store.job_entry(project, model_id)
     if entry.get("searchId") and "jobs" not in state:
@@ -2107,6 +2142,8 @@ def policy_view(project, model_id, state):
     if facts and facts.get("fieldConfig") and not spec:
         field_policy = dict(fieldConfig=dict(facts["fieldConfig"]), fieldReason=facts.get("reason"),
                             verified=facts.get("verified"), reentryEvidence=facts.get("reentryEvidence"))
+    elif (facts or {}).get("reason") == "label_added_after_training":
+        field_policy["fieldReason"] = facts["reason"]
     elif designation.reentry_at(current_state, model_id) is not None:
         suspended = True
         field_policy["fieldReason"] = REENTRY_REASON
@@ -3107,7 +3144,7 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
 )
 def inspection_image(
     project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
-    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False
+    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False, paint: bool = True
 ):
     root = context(request, jid)
     from .photo_tiles import display_item
@@ -3124,14 +3161,37 @@ def inspection_image(
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
     from .image_cache import cached
-    variant = inspection_region.digest_of(region) if region else int(overlay)
-    key = f"inspection-v2/{project_id}/{jid}/{pid}-{size}-{variant}.jpg"
+    # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
+    variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
+    key = f"inspection-v3/{project_id}/{jid}/{pid}-{size}-{variant}.jpg"
     return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
-                                cached(key, lambda: render_image(root, item, size, overlay, region=region)),
+                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint)),
                                 counts=size >= shown.MIN_SIDE and not region)
 
 
-def render_image(root, item, size, overlay, *, region=None):
+def review_mask(mask, item, width, height):
+    """Filter only the inspection copy. The saved PNG also serves the model results."""
+    from PIL import ImageChops
+
+    alpha = mask.getchannel("A")
+    if not item.get("overlayUrl"):
+        # patchcore_runtime.render encodes high scores as (255, green, 0) and the rest as (0, green, 255).
+        alpha = ImageChops.multiply(alpha, mask.getchannel("R"))
+    elif item.get("threshold") is not None:
+        # The segmentation PNG has class colours but no scores. A reduced mask can no longer
+        # separate touching components. Omit ambiguous overlap with a low-scoring region.
+        for box in item.get("regions") or []:
+            if box.get("confidence", 0) >= item["threshold"]:
+                continue
+            x, y = box["x"], box["y"]
+            alpha.paste(0, (round(x * mask.width / width), round(y * mask.height / height),
+                            round((x + box["w"]) * mask.width / width),
+                            round((y + box["h"]) * mask.height / height)))
+    mask.putalpha(alpha)
+    return mask
+
+
+def render_image(root, item, size, overlay, *, region=None, outlines=True, paint=True):
     try:
         with Image.open(root / str(item["id"])) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
@@ -3142,7 +3202,7 @@ def render_image(root, item, size, overlay, *, region=None):
     width, height = image.size
     image.thumbnail((size, size))
     sx, sy = image.width / width, image.height / height
-    if overlay:
+    if overlay and paint:
         overlay_url = item.get("overlayUrl") or item.get("heatmapUrl") or ""
         if "candidates" not in item and overlay_url.startswith("/api/v2/") and re.fullmatch("[a-f0-9]{64}", overlay_url.rsplit("/", 1)[-1]):
             from .image_cache import mask_path, read_intact
@@ -3154,18 +3214,23 @@ def render_image(root, item, size, overlay, *, region=None):
                 if stored is None:
                     raise ApiV2Error(409, "map_changed", "저장한 표시 그림이 바뀌어 보여 줄 수 없습니다. 원본 사진으로 확인하십시오.")
                 with Image.open(io.BytesIO(stored)) as mask:
-                    layer = mask.resize(image.size, Image.Resampling.NEAREST)
+                    layer = review_mask(mask, item, width, height).resize(image.size, Image.Resampling.NEAREST)
                     image.paste(layer, mask=layer)
-        if dense:=item.get("denseScoreMap"):
+        threshold = item.get("threshold")
+        if threshold is not None and (dense := item.get("denseScoreMap")):
             import base64
             from backend.engine.dense_patch import tint
             with Image.open(io.BytesIO(base64.b64decode(dense["png"]))) as grid:
-                tint(image, grid, width, height, dense["cellSize"])
-        elif item.get("scoreMap"):
+                # Stored grid values are rounded to bytes. Do not tint a bin straddling the cutoff.
+                above = grid.point(lambda v: v if (v - 0.5) / 255 >= threshold else 0)
+                tint(image, above, width, height, dense["cellSize"])
+        elif threshold is not None and item.get("scoreMap"):
             from backend.engine.patch_inspection import tint_heatmap
-            tint_heatmap(image, item["scoreMap"], width, height)
+            tint_heatmap(image, [tile for tile in item["scoreMap"] if tile[4] >= threshold], width, height)
+    if overlay and outlines:
         draw = ImageDraw.Draw(image)
-        for box in item.get("boxes", []) + item.get("regions", []):
+        candidates = [dict(c, w=c["width"], h=c["height"]) for c in item.get("candidates") or []]
+        for box in item.get("boxes", []) + item.get("regions", []) + candidates:
             if box.get("rotated"):
                 from backend.engine.oriented_geometry import RotatedBox
                 points = RotatedBox(**box["rotated"]).corners()
@@ -3174,7 +3239,7 @@ def render_image(root, item, size, overlay, *, region=None):
             x, y = box["x"], box["y"]
             draw.rectangle((x*sx, y*sy, (x + box["w"])*sx, (y + box["h"])*sy), outline="red", width=3)
     output = io.BytesIO()
-    image.save(output, "JPEG", quality=92)
+    image.save(output, "JPEG", quality=92, subsampling=0 if overlay or size >= shown.MIN_SIDE else 2)
     return output.getvalue()
 
 
@@ -3467,6 +3532,9 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             raise ApiV2Error(409, "revision_required", "모델 사용이 중지되었습니다. 사진을 다시 확인하십시오.")
         # A repeat whose original changed is taken back first; a decision on what it showed is stale.
         carried.require_not_queued(db, jid, pid)
+        unreadable_result = row.get("reason") == stored_values.UNREADABLE
+        if unreadable_result and decision != "NG":
+            raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
         row = checked_result(row, details or {})
         if unseen:
             row.update(verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
@@ -3474,14 +3542,14 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         if without_photo(row):
             raise ApiV2Error(422, "no_picture", "사진이 없는 기록은 판정할 수 없습니다. 부품을 어떻게 처리했는지 적어 처리 완료로 닫으십시오.")
         if decision is not None:
-            if decision != "NG" and (stored_values.marks(spec) or row.get("reason") == stored_values.UNREADABLE):
+            if decision != "NG" and stored_values.marks(spec):
                 raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
             # A pass of the model that is re-check now is a photo a person has to confirm, like any other.
             # So is a settled pass that waits for one more person's good, for everybody whose good is not in it (J5), and,
             # for everybody, a person's pass whose record cannot be matched.
             if not editable and not override and (previous is not None or row["verdict"] != "REVIEW" and not (
                     row["verdict"] == "OK" and stopped_passes(db, project, jid, spec, [pid], db))) and not (
-                    unread or previous == "OK" and (review_claims.settled_waiting_for(
+                    unread or previous == "OK" and (unreadable_result or review_claims.settled_waiting_for(
                         db, store.metadata(project)[0], jid, [pid], user) or unmatched_pass(db, project, jid, spec, pid))):
                 raise ApiV2Error(409, "already_decided", "확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.")
             if closure_reason and (not failed(row) or decision != "NG" or override):
@@ -3799,7 +3867,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
               f"검토 시각({display_names.zone_label(zone)})", "현재 판정", "재검토 사유"]
     # One SQLite snapshot for all rows, read in bounded chunks.
     with closing(sqlite3.connect((root/"run.sqlite").resolve().as_uri()+"?mode=ro",
-                                 uri=True, check_same_thread=False, timeout=30)) as db, ExitStack() as opened:
+                                 uri=True, check_same_thread=False, timeout=record_wait.seconds(root.parent.parent, 30))) as db, ExitStack() as opened:
         db.row_factory = sqlite3.Row
         moment, mode = None, stored_values.run_spec(db).get("mode")
         if project is not None and mode != "sorting":

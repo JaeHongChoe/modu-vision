@@ -37,6 +37,12 @@ class NotKnownYet(ApiV2Error):
         self.work, self.failed = work, failed
 
 
+def record_in_use():
+    return ApiV2Error(503, "record_file_in_use",
+                      "다른 프로그램이 이 프로젝트의 기록 파일을 사용하고 있어 지금 읽거나 저장할 수 없습니다. "
+                      "잠시 후 다시 시도하십시오. 계속되면 관리자가 서버에서 이 파일을 사용하는 프로그램을 확인하십시오.")
+
+
 def not_found(what: str = "요청한 항목") -> ApiV2Error:
     return ApiV2Error(404, "not_found", f"{josa(what, '을/를')} 이 프로젝트에서 찾을 수 없습니다.")
 
@@ -103,7 +109,8 @@ def install_error_handlers(app) -> None:
         body = {"code": exc.code, "message": exc.message}
         if exc.details is not None:
             body["details"] = exc.details
-        return JSONResponse(body, status_code=exc.status)
+        headers = {"Retry-After": "5"} if exc.code == "record_file_in_use" else None
+        return JSONResponse(body, status_code=exc.status, headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(request: Request, exc: RequestValidationError):
@@ -123,7 +130,10 @@ def install_error_handlers(app) -> None:
         could not grow as an I/O error: that one counts as the same shortage only while the volume is out of room.
         A file that is damaged or does not open is answered with who has to do what (503)."""
         if not _is_v2(request) or not storage_full(exc, getattr(request.app.state, "project_dir", None)):
+            from . import record_wait
             from .unstarted import damage, file_error
+            if _is_v2(request) and record_wait.busy(exc):
+                return await _v2_error(request, record_in_use())
             if _is_v2(request) and isinstance(exc, sqlite3.Error) and damage(exc):
                 logging.getLogger(__name__).error("A stored file cannot be read (%s)", request.url.path, exc_info=exc)
                 return await _v2_error(request, file_error(exc))

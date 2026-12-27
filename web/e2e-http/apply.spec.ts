@@ -914,11 +914,18 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
       .poll(() => normalImage.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0))
       .toBe(true);
     await page.getByLabel('한 장씩 확인').scrollIntoViewIfNeeded();
-    await expect(page.getByLabel('한 장씩 확인')).not.toContainText('O 찾은 영역 표시');
+    // 분류 사진에는 테두리가 없다. O는 모델이 본 곳을 켜고 끈다.
+    const map = page.getByRole('checkbox', { name: '모델이 본 곳 표시' });
+    await expect(map).not.toBeChecked();
+    await expect(page.getByLabel('한 장씩 확인')).toContainText('O 모델 표시 숨기기·복원');
     await page.keyboard.press('?');
     await expect(page.getByRole('dialog')).toContainText('사진 보기');
-    await expect(page.getByRole('dialog')).not.toContainText('찾은 영역 표시 켜고 끄기');
+    await expect(page.getByRole('dialog')).toContainText('모델 표시 숨기기·복원');
     await page.keyboard.press('Escape');
+    await page.keyboard.press('o');
+    await expect(map).toBeChecked();
+    await page.keyboard.press('o');
+    await expect(map).not.toBeChecked();
     await shot(page, 'inspect-3b-review-normal', false);
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });

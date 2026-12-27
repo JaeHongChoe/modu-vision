@@ -113,9 +113,18 @@ export const record = {
   unknown: '평가 결과를 확인할 수 없습니다.',
   noneLeft: '평가할 사진이 남지 않았습니다',
   resultCorrect: (correct: number, total: number) => `정답 ${num(correct)} / ${num(total)}장`,
-  resultInspection: (missed?: number | null, rejects?: number | null, review?: number | null) =>
+  resultInspection: (
+    missed?: number | null,
+    rejects?: number | null,
+    review?: number | null,
+    reason?: 'normal_label_changed' | 'no_defects',
+  ) =>
     `놓친 불량 ${counted(missed)} · 과검출 ${counted(rejects)} · 재검 ${counted(review)}` +
-    (missed == null ? ' · 시험 사진의 불량 이름표를 확인하십시오.' : ''),
+    (reason === 'normal_label_changed'
+      ? ' · 평가 당시의 양품 이름표가 모델의 학습 기록과 일치하지 않습니다. 현재 양품 이름표로 다시 학습하십시오.'
+      : reason === 'no_defects'
+        ? ' · 시험 사진의 불량 이름표를 확인하십시오.'
+        : ''),
 
   /** 판정 기준을 학습 뒤에 바꿨을 때: 결과 표는 학습 때 기준, 새 판정·검사는 지금 기준 */
   thresholdFrozen: (training: string, current: string) =>

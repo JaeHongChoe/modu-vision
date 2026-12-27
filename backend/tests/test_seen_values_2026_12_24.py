@@ -176,3 +176,8 @@ def test_a_recovered_record_keeps_the_values(reviewers):  # noqa: F811
     assert entries and entries[0]["seen"] == SEEN
     with decision_records.connection(store.v2_dir(project)) as db:
         assert db.execute("select count(*) from mes.decisions").fetchone()[0] == 1
+
+
+def test_original_still_arriving():
+    data = dict(SEEN, originalNotSeen="loading", reasons=["original"])
+    assert seen_values.Seen.model_validate(data).model_dump() == data

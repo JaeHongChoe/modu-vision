@@ -193,6 +193,9 @@ async function openLinkedKinds(page: Page, count: number) {
   await expect(page.locator('.decide-btn.kind').first()).toBeEnabled();
 }
 
+// 움직임 보호만 따로 시험한다. 연결이 끊기면 0.4초 뒤에도 모든 판정이 잠긴다.
+const READ_WARNING = { code: 'integrity_pending', message: '검사 기록을 확인하고 있습니다.' };
+
 for (const viewport of [
   { width: 1366, height: 768 },
   { width: 1920, height: 1080 },
@@ -217,7 +220,7 @@ for (const viewport of [
       const decided = () => page.evaluate(() => document.body.dataset.decided ?? '');
       /**
        * 안내의 역할이 바뀌어 그려진 바로 그때, 멈춰 있는 포인터의 자리를 누른다. 손이 떨려 2픽셀 움직인 것으로 한다.
-       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 한 번, 0.8초 뒤에 한 번 누른다. 처음 자리에 있던 단추의
+       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 한 번, 0.5초 뒤에 한 번 누른다. 처음 자리에 있던 단추의
        * 이름을 돌려준다.
        */
       const pressWhen = (
@@ -240,12 +243,10 @@ for (const viewport of [
                 press(at, left + 2, top);
                 const other = document.querySelector(`.decide-btn[aria-label="${next}"]`);
                 if (other) {
-                  const aim = () => {
-                    const box = other.getBoundingClientRect();
-                    press(other, box.x + box.width / 2, box.y + box.height / 2);
-                  };
+                  const box = other.getBoundingClientRect();
+                  const aim = () => press(other, box.x + box.width / 2, box.y + box.height / 2);
                   aim();
-                  setTimeout(aim, 800);
+                  setTimeout(aim, 500);
                 }
                 resolve(at.closest('button')?.getAttribute('aria-label') ?? '');
               };
@@ -256,7 +257,7 @@ for (const viewport of [
 
       const before = await places();
       const photo = await heading(page).innerText();
-      // 아래 줄의 종류를 고르려고 포인터를 올려 둔다. 안내가 나타나면 윗줄의 종류가 그 밑으로 내려온다.
+      // 종류를 고르려고 포인터를 올려 둔다. 안내가 나타나면 사진 칸이 그만큼 줄어 단추는 제자리에 남는다.
       const labels = await kinds.evaluateAll((all) =>
         all.map((b) => b.getAttribute('aria-label')!),
       );
@@ -264,10 +265,11 @@ for (const viewport of [
       await page.mouse.move(...target);
       await page.evaluate((refused) => {
         window.runFaults.refuse = { getInspection: refused };
-      }, UNREACHABLE);
-      // 그 누름은 버린다. 고른 종류로 옮겨 곧바로 누른 것도 버리고, 0.8초 뒤의 누름은 받는다. 칸이 창에 맞춰 다시
-      // 줄어드는 한 프레임 동안 사진이 창을 벗어날 수 있어, 사진이 보인 시간은 그때부터 다시 잰다.
-      expect(await pressWhen('alert', target, labels[2])).toBe(labels[0]);
+      }, READ_WARNING);
+      // 그 누름은 버린다. 고른 종류로 옮겨 곧바로 누른 것도 버리고, 0.5초 뒤의 누름은 받는다.
+      expect(await pressWhen('alert', target, labels[2])).toBe(labels[2]);
+      // 종류가 많은 낮은 창에서는 단추도 줄어든 칸에 맞춰 조금 낮아진다. 그 밖에는 자리와 크기가 그대로다.
+      if (count === 4 || viewport.width === 1920) expect(await places()).toEqual(before);
       await expect.poll(decided).toBe('[종류 3]');
       await expect(heading(page)).not.toHaveText(photo);
       await expect(kinds.first()).toBeEnabled();
@@ -350,7 +352,7 @@ const showNotice = (page: Page, frames?: Point) =>
         dispatchEvent(new Event('offline'));
         dispatchEvent(new Event('online'));
       }),
-    [UNREACHABLE, frames ?? null] as const,
+    [READ_WARNING, frames ?? null] as const,
   );
 
 /** 안내가 처음 그려진 지 `ms`가 될 때까지 기다린다. */
@@ -377,7 +379,7 @@ for (const viewport of WINDOWS)
       const box = (await page.locator(selector).nth(nth).boundingBox())!;
       return [box.x + box.width / 2, box.y + box.height / 2];
     };
-    // 안내가 나타나면 종류 3이 있던 자리에 종류 1이 왔다가, 칸이 창에 맞춰 다시 줄어들면 종류 3이 돌아온다.
+    // 안내가 나타나도 종류 3은 제자리에 있다.
     const kind = await middle('.decide-btn.kind', 2);
     const photo = await middle('.review-image');
     const labels = await page
@@ -402,7 +404,7 @@ for (const viewport of WINDOWS)
       name: string,
       from: Point,
       act: () => Promise<unknown>,
-      { records = '', on = labels[0], late = false, frames = false, before = async () => {} } = {},
+      { records = '', on = labels[2], late = false, frames = false, before = async () => {} } = {},
     ) =>
       test.step(name, async () => {
         for (let tries = 1; ; tries++) {
@@ -414,7 +416,7 @@ for (const viewport of WINDOWS)
           const { at, on: pressed } = await page.evaluate(() => ({ ...document.body.dataset }));
           const inTime = Number(at) < IN_TIME;
           if (late || inTime) {
-            expect(on === labels[0] ? [on, labels[2]] : [on], name).toContain(pressed);
+            expect(pressed, name).toBe(on);
             if (records) await expect.poll(decided, name).toBe(records);
             else await page.waitForTimeout(300);
             expect.soft(await decided(), name).toBe(records);
@@ -463,28 +465,28 @@ for (const viewport of WINDOWS)
     });
     await attempt('안내보다 먼저 누르고 나중에 뗀 포인터', kind, () => mouse.up(), {
       before: () => mouse.down(),
-      on: labels[2]!,
+      records: '[종류 3]',
     });
 
-    // 0.8초가 지난 누름과 자리와 관계없는 누름은 받는다.
+    // 0.5초가 지난 누름과 자리와 관계없는 누름은 받는다.
     await attempt(
-      '종류로 가던 포인터, 0.8초',
+      '종류로 가던 포인터, 0.5초',
       photo,
       async () => {
         await mouse.move(...kind);
-        await afterNotice(page, 800);
+        await afterNotice(page, 500);
         await click();
       },
-      { late: true, records: '[종류 3]', on: labels[2]! },
+      { late: true, records: '[종류 3]' },
     );
     await attempt(
-      '손가락, 0.8초',
+      '손가락, 0.55초',
       photo,
       async () => {
-        await afterNotice(page, 800);
+        await afterNotice(page, 550);
         await tap();
       },
-      { late: true, records: '[종류 3]', on: labels[2]! },
+      { late: true, records: '[종류 3]' },
     );
     await attempt('숫자 키', photo, () => keyboard.press('3'), { records: '[종류 3]', on: '' });
     await attempt('초점이 있는 단추의 Enter', photo, () => keyboard.press('Enter'), {
@@ -577,6 +579,8 @@ interface Control {
   name: string;
   /** 안내와 함께 자리가 바뀌었다 */
   moved: boolean;
+  /** 안내와 같은 부모 안에서 안내보다 뒤에 있다 */
+  below: boolean;
   /** 누름과 click이 화면까지 갔다 */
   taken: boolean;
 }
@@ -600,6 +604,7 @@ const pressEverything = (page: Page) =>
           const nameOf = (e: Element) =>
             (e.getAttribute('aria-label') ?? (e.textContent!.trim() || e.tagName)).slice(0, 40);
           const pressAll = () => {
+            const line = document.querySelector('.run-read-notice')!;
             for (const type of ['pointerdown', 'click'])
               document.addEventListener(type, arrive, true);
             const table = [...before].map(([e, was]) => {
@@ -614,6 +619,10 @@ const pressEverything = (page: Page) =>
                 moved: (['x', 'y', 'width', 'height'] as const).some(
                   (side) => Math.abs(now[side] - was[side]) > 0.5,
                 ),
+                below:
+                  line.parentElement!.contains(e) &&
+                  !line.contains(e) &&
+                  !!(line.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING),
                 taken: arrived > 0,
               };
             });
@@ -653,7 +662,7 @@ const pressEverything = (page: Page) =>
 const ABOVE = '줄보다 앞에 있는 단추';
 for (const viewport of WINDOWS)
   for (const [scene, open] of Object.entries(SCENES))
-    test(`안내와 함께 움직인 단추는 모두 받지 않고 제자리의 단추는 받는다: ${scene}, ${viewport.width}`, async ({
+    test(`안내 아래의 단추는 움직이지 않은 것도 0.4초 동안 받지 않고 그 밖의 단추는 받는다: ${scene}, ${viewport.width}`, async ({
       page,
     }) => {
       await page.setViewportSize(viewport);
@@ -673,23 +682,22 @@ for (const viewport of WINDOWS)
 
       const { first, second, at, gone } = await pressEverything(page);
       expect(gone).toEqual([]);
-      const names = (all: Control[], moved: boolean) =>
-        all.filter((c) => c.moved === moved).map((c) => c.name);
-      const moved = names(first, true);
+      const names = (all: Control[], below: boolean) =>
+        all.filter((c) => c.below === below).map((c) => c.name);
+      const below = names(first, true);
       for (const name of wanted)
         expect(
-          moved.some((m) => m.includes(name)),
+          below.some((m) => m.includes(name)),
           name,
         ).toBe(true);
       expect(names(first, false)).toEqual(expect.arrayContaining([ABOVE, '도우미 접기']));
-      const wrong = (all: Control[]) => all.filter((c) => c.moved === c.taken);
+      expect(first.filter((c) => c.moved && !c.below)).toEqual([]);
+      const wrong = (all: Control[]) => all.filter((c) => c.below === c.taken);
       expect.soft(wrong(first)).toEqual([]);
-      // 칸이 창에 맞춰 다시 줄어들어 단추가 제자리로 돌아와도 0.4초 동안은 받지 않는다.
-      const later = second.map((c, i) => ({ ...c, moved: c.moved || first[i]!.moved }));
-      if (at < IN_TIME) expect.soft(wrong(later)).toEqual([]);
+      if (at < IN_TIME) expect.soft(wrong(second)).toEqual([]);
       const still = names(first, false);
       const description =
-        `움직인 것 ${moved.length}: ${moved.join(', ')} / 제자리 ${still.length}: ${still.join(', ')}` +
+        `안내 아래 ${below.length}: ${below.join(', ')} / 그 밖 ${still.length}: ${still.join(', ')}` +
         ` / 두 번째 누름 ${Math.round(at)} ms`;
       test.info().annotations.push({ type: '누른 단추', description });
     });
@@ -788,8 +796,8 @@ for (const viewport of [
     /** 다음 읽기를 기다리지 않고 바로 읽는다 */
     const retry = () => alert.getByRole('button', { name: '다시 시도' }).click();
 
-    await setRefused(page, { getInspection: UNREACHABLE });
-    await expect(sentence).toContainText(UNREACHABLE.message, { timeout: 20_000 });
+    await setRefused(page, { getInspection: READ_WARNING });
+    await expect(sentence).toContainText(READ_WARNING.message, { timeout: 20_000 });
     const short = await place();
     const oneLine = (await sentence.boundingBox())!.height;
     await setRefused(page, { getInspection: LONG });
@@ -1448,6 +1456,9 @@ for (const from of ['첫 화면', '검사자의 운영 현황'] as const) {
     await expect(page.getByRole('alert').filter({ hasText: KEPT })).toBeVisible();
     const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
     const shown = async () => /No\. (\d+)/.exec(await heading(page).innerText())![1]!;
+    await expect(reject).toBeDisabled();
+    await setRefused(page, {});
+    await page.locator('.run-read-notice button').click();
     await expect(reject).toBeEnabled();
     const first = await shown();
     await reject.click();

@@ -1544,3 +1544,14 @@ test.describe('받지 못한 원본의 안내는 어느 화면에서도 잘리�
       }
     });
 });
+
+test('원본 조각이 오는 동안만 받는 중으로 기록한다', async ({ page }) => {
+  let release!: () => void;
+  const hold = new Promise<void>((done) => (release = done));
+  await openBench(page, undefined, { hold });
+  await page.evaluate(() => window.bench.stage.goTo(1));
+  await expect(page.locator('.zs-tile').first()).toBeAttached();
+  expect((await values(page)).originalNotSeen).toBe('loading');
+  release();
+  await expect.poll(async () => (await values(page)).originalNotSeen).toBeNull();
+});

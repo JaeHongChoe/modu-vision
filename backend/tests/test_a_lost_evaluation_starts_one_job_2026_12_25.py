@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, evaluation_jobs, lifecycle, model_binding, model_manifests, routes, store
 from backend.engine import patchcore_runtime, segmentation_runtime
 from backend.engine.getitune_detection import OWN_EVALUATION, Detector
@@ -20,16 +21,13 @@ from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import (  # noqa: F401  (trainings is a fixture)
     AnomalyEvaluation, as_if_trained, trainings)
 
-GRAPH = dict(detection="detector.onnx", classification="classifier.onnx", anomaly="model.onnx",
-             segmentation="model.onnx")
 CLASSES = dict(classification=["NG", "OK"], segmentation=["background", "pit"])
 
 
 def stand_in(monkeypatch, task, root):
     """A model that finds nothing. Its photos and their comparison are real."""
-    (root / GRAPH[task]).write_bytes(b"the trained numbers")
-    (root / "model_meta.json").write_text(json.dumps(dict(
-        classes=CLASSES.get(task, ["pit"]), confidence=.5, task=task)), encoding="utf-8")
+    if task != "anomaly":
+        write_model(root, task, classes=CLASSES.get(task, ["pit"]))
     monkeypatch.setattr(Detector, "predict", lambda *_, **__: [])
     monkeypatch.setattr(Detector, "overflow_score", None)
     monkeypatch.setattr(Classifier, "predict", lambda *_: ("OK", .9))
@@ -303,7 +301,7 @@ def test_a_failed_evaluation_is_not_started_by_every_look(trainings, monkeypatch
         for _ in range(3):
             assert there.api.get(f"{there.base}/jobs/{there.model}").status_code == 200
             charts = there.api.get(f"{there.base}/models/{there.model}/evaluation-charts")
-            assert (charts.status_code, charts.json()["code"]) == (502, "engine_error"), charts.text
+            assert (charts.status_code, charts.json()["code"]) == (502, "evaluation_not_made"), charts.text
             assert there.api.get(there.base).status_code == 200
         assert first.status_code in (202, 502) and len(jobs) == 1
         monkeypatch.setattr(evaluation_jobs, "ASKED_AGAIN_SECONDS", .5)

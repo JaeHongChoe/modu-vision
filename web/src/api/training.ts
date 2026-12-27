@@ -126,6 +126,7 @@ export interface MetricSummary {
 }
 
 export interface ModelListItem {
+  filesUnreadable?: boolean | null;
   inputFormatBlocked?: boolean;
   id: string;
   /** 서버가 지은 표시 이름(사용자가 붙인 이름 우선, 기본은 레시피 이름과 학습 시각). 이전 서버는 없다. */
@@ -322,6 +323,7 @@ export interface SearchInput {
 
 /** 학습 시작 전 점검 (POST /training/preflight). 메모리를 예약하거나 학습 작업을 만들지 않는다. */
 export interface TrainingPreflight {
+  fromNothing?: TrainingFromNothing | null;
   initializationWarning?: string | null;
   device: string;
   /**

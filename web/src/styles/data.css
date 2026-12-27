@@ -741,6 +741,10 @@
   width: 100%;
 }
 .boxlist {
+  /* 채택할 때마다 아래의 도구가 밀리지 않게 목록 안에서 스크롤한다. */
+  height: 9rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   list-style: none;
   margin: var(--s-2) 0 0;
   padding: 0;
@@ -847,12 +851,6 @@
   color: var(--text);
   font-size: var(--fs-sm);
 }
-/* 사진 추가 칸 안의 허용량 줄 (분류 화면): 힌트 아래 한 줄 */
-.drop-row span.allowance-line {
-  display: block;
-  margin: var(--s-1) 0 0;
-}
-
 /* 이름표 가져오기: 진행 문장은 서랍을 어디까지 내렸든 서랍 아래쪽에 보인다 */
 .exchange .exchange-progress {
   position: sticky;

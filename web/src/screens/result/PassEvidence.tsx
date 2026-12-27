@@ -100,6 +100,7 @@ export function evidenceSummary(
   if (
     !e.passCriterion ||
     e.reason === 'normal_label_changed' ||
+    e.reason === 'label_added_after_training' ||
     e.reason?.startsWith('inspection_region_')
   )
     return summary;
@@ -246,7 +247,11 @@ export function PassEvidencePanel({
             <Link
               className="btn primary sm"
               to={`/p/${project.id}/${ACTION[action].path}`}
-              title={ACTION[action].after}
+              title={
+                e.reason === 'label_added_after_training'
+                  ? holdAdvice(e.reason)
+                  : ACTION[action].after
+              }
             >
               {ACTION[action].label}
             </Link>

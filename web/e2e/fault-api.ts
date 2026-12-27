@@ -4,7 +4,14 @@ import { createFakeApi as create, type FakeOptions } from '../src/api/fake';
 export { parseFakeOptions } from '../src/api/fake';
 
 /** 시험이 바꾸는 요청. 다른 요청은 가짜 서버가 그대로 답한다. */
-const WATCHED = ['getInspection', 'getProject', 'listInspectionRows', 'decideInspection'] as const;
+const WATCHED = [
+  'getInspection',
+  'listInspections',
+  'getProject',
+  'listInspectionRows',
+  'decideInspection',
+  'closeInspectionRecord',
+] as const;
 type Watched = (typeof WATCHED)[number];
 
 export interface RunFaults {
@@ -34,7 +41,14 @@ export function createFakeApi(options: FakeOptions) {
     refuse: {},
     change: {},
     instead: {},
-    asked: { getInspection: [], getProject: [], listInspectionRows: [], decideInspection: [] },
+    asked: {
+      getInspection: [],
+      listInspections: [],
+      getProject: [],
+      listInspectionRows: [],
+      decideInspection: [],
+      closeInspectionRecord: [],
+    },
   };
   window.runFaults = faults;
   return new Proxy(api, {

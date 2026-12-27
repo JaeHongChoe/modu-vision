@@ -604,7 +604,7 @@ def automatic_pass_stop(project, state, record):
         return pass_stops.UNREADABLE
 
 
-def _pass_refused(project, answer, *, data, name, asked, wait_limit, deadline):
+def _pass_refused(project, answer, *, data, name, deadline):
     """May this request be answered with this recorded pass? THE LAST LOOK, the same for the first answer and for a resend:
     None, or the reason code of the re-check. ``current_answer`` first, and this only when its result is a pass. Both are
     needed; nothing may return between them."""
@@ -627,8 +627,6 @@ def _pass_refused(project, answer, *, data, name, asked, wait_limit, deadline):
         against = contradicted(project, db, data, name, line=answer["decisionId"])
     if against:
         return verdicts.CONFLICT
-    if time.monotonic() - asked > wait_limit:
-        return STOP_UNCONFIRMED
     return "timeout" if _too_late(deadline) else None
 
 
@@ -905,7 +903,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
 
 @router.post("/models/{model_id}/infer", response_model=LineAnswer, openapi_extra=policy("direct", upload="file"))
 def infer(project_id: str, model_id: str, request: Request, file: UploadFile = File(...),
-          timeoutSeconds: float = Query(default=5, gt=0, le=30),
+          timeoutSeconds: Annotated[float, Query(gt=0, le=30)] = 5,
           idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
           bundleId: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
           partId: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
@@ -918,8 +916,9 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
     # Not part of the fingerprint: a resend has less time left and is still the same request.
-    deadline = None if remainingMs is None else (
-        getattr(request.state, "line_received_monotonic", None) or time.monotonic()) + remainingMs / 1000
+    received = getattr(request.state, "line_received_monotonic", None)
+    limit = timeoutSeconds if remainingMs is None else min(timeoutSeconds, remainingMs / 1000)
+    deadline = (time.monotonic() if received is None else received) + limit
     with line_flights.request(request.state.line_key_id):  # until the answer; a resume of this key waits for it
         try:
             answer = _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key, bundleId, partId,
@@ -1042,7 +1041,6 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
                                               only_key=lambda: _only_key(key_folder, project_id, key_id))
             replay = taken.answer
             if replay is not None:
-                asked = time.monotonic()
                 if line_answers.is_open(replay["decisionId"]):
                     raise ApiV2Error(503, "decision_pending", "이 키의 검사가 아직 확정되지 않았습니다.")
                 if taken.unproven and not replay.get("capture"):
@@ -1067,8 +1065,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
                         return _resend_not_passed(replay, STOP_UNCONFIRMED)
                     return replay
                 if replay["verdict"] == "합격" and line_answers.PASS_RELEASED:  # when not, ``handed_out`` answers
-                    stopped = _pass_refused(project, replay, data=data, name=name, asked=asked,
-                                            wait_limit=timeoutSeconds, deadline=deadline)
+                    stopped = _pass_refused(project, replay, data=data, name=name, deadline=deadline)
                     if stopped:
                         kept = line_answers.keep_refusal(project, replay["decisionId"], stopped, data=data)
                         return _resend_not_passed(replay, stopped, kept)
@@ -1125,8 +1122,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
                 # photo was scored must not keep every other line at ``inference_busy``.
                 future.add_done_callback(lambda unused, slot=_slot: slot.release())
                 line_flights.evaluating(future, key_id, project_id)
-                scored = future.result(timeout=timeoutSeconds if deadline is None else
-                                       max(0., min(timeoutSeconds, deadline - time.monotonic())))
+                scored = future.result(timeout=max(0., deadline - time.monotonic()))
                 unscored = dict(item)
                 item.update(scored)
                 if recorded and (item.get("reasons") or [None])[0] in pass_invariant.FAILURES and line_photo.broken(data):
@@ -1167,7 +1163,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             record_line(project, item, idempotency_key, group=partId or bundleId, data=data, part_id=partId,
                         received_at=received.timestamp(), admission=admission if follows_designation else None,
                         normal_revision=normal_revision, rule_revision=rule_revision, commissioning=commissioning,
-                        region_revision=region_revision, wait_limit=timeoutSeconds, deadline=deadline, answering=True)
+                        region_revision=region_revision, wait_limit=None, deadline=deadline, answering=True)
         except SettingsUnreadable:
             if commissioning is not None:
                 raise
@@ -1193,13 +1189,11 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
     # then ``_pass_refused``. A pass is answered only when both could be read; when not, the record stays what it was
     # written as (``line_answers.opened``), and the answer says the same.
     answer = item
-    asked = time.monotonic()
     try:
         answer = current_answer(project, item, data=data, name=name)
         stopped = None
         if answer["verdict"] == "합격":
-            stopped = _pass_refused(project, answer, data=data, name=name, asked=asked,
-                                    wait_limit=timeoutSeconds, deadline=deadline)
+            stopped = _pass_refused(project, answer, data=data, name=name, deadline=deadline)
     except Exception as failure:
         if isinstance(failure, ApiV2Error) and failure.code == "source_decision_changed":
             stopped = failure.code  # taken back between the commit and this look

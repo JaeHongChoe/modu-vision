@@ -71,7 +71,19 @@ async function refusedThenLarge(
   await button.scrollIntoViewIfNeeded();
   await button.click();
   const said = page.getByRole('alert').filter({ hasText: REFUSED.message });
-  await expect(said).toBeInViewport();
+  await expect(said).toBeVisible();
+  // 안내는 누른 단추 아래, 창 안에 있어야 한다. 아니면 어디에 있었는지 시험 결과에 남긴다.
+  await expect
+    .poll(() =>
+      said.evaluate((line) => {
+        const { top, bottom } = line.getBoundingClientRect();
+        const page = document.documentElement;
+        return top >= 0 && bottom <= innerHeight
+          ? 'in the window'
+          : `${Math.round(top)} to ${Math.round(bottom)} of ${innerHeight}, page at ${Math.round(scrollY)} of ${page.scrollHeight}`;
+      }),
+    )
+    .toBe('in the window');
   await shot(page, `s469-${name}-refused`);
   refuse = false;
   const pause = await longestPause(page, async () => {

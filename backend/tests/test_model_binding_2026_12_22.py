@@ -8,6 +8,7 @@ from datetime import datetime
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import acceleration, designation, model_binding, session_reuse, store
 from backend.engine import model_files
 from backend.tests.test_acceleration import fake_openvino, finish, root_of, tiny_classifier, url  # noqa: F401
@@ -192,8 +193,7 @@ def test_a_text_reader_without_fitted_weights_is_bound_to_its_recipe(server, ins
     app, api = server
     project = _project(app, create(api, "문자 읽기 고정", "text_reading"))
     root = model_binding.folder(project, "job_ocr_a")
-    root.mkdir(parents=True)
-    (root / "model_meta.json").write_text("{}")
+    write_model(root, "text_reading")
     (root / "recipe.json").write_text('{"threshold": 0.9}')
     with store.transaction(project) as state:
         state["activeModelId"] = "job_ocr_a"

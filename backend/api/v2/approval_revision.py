@@ -82,8 +82,8 @@ def parts(state):
     grouped = {code: {} for code, _, _ in PARTS} | {OTHER[0]: {}}
     owner = {key: code for code, _, keys in PARTS for key in keys}
     for key, value in state.items():
-        if key == "stateRevision":
-            continue  # counts every save, also of unrelated parts; the parts themselves are compared
+        if key in ("stateRevision", "photoLabels"):
+            continue  # counts every save, or is counted from the photos; the parts themselves are compared
         grouped[owner.get(key, OTHER[0])][key] = _jobs(value) if key == "jobs" and isinstance(value, dict) else value
     return {code: _digest(values) for code, values in grouped.items()}
 

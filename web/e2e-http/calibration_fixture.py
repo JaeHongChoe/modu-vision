@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import model_binding, store
 from backend.main import create_app
@@ -66,7 +67,7 @@ def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, p
         api.close()
     project = project_of(project_dir, project_id)
     meta = Path(project["models_dir"]) / MODEL / "model_meta.json"
-    meta.write_text(json.dumps({"classes": ["NG", "OK"], "passGate": {"normalClass": "OK", "cutoff": 1. if perfect else .98}}))
+    write_model(meta.parent, passGate={"normalClass": "OK", "cutoff": 1. if perfect else .98})
     if perfect:
         scores = meta.with_name("validation_scores.json")
         labels = [row[0] for row in json.loads(scores.read_text())]

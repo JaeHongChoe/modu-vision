@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, missed_evidence, model_manifests, photo_pages, store
 from backend.tests.stored_answers import classified, found_or_lost, lost_box
 from backend.tests.stored_result_models import DEFECTS, FILES, GOOD, HARMED, WHOLE, harm, two  # noqa: F401
@@ -25,8 +26,7 @@ def missed(client, base):
 def by_the_stored_numbers(project):
     """Without the scores of its validation nothing is replayed: the pages show the stored evaluation."""
     folder = store.v2_dir(project).parent / "models" / HARMED
-    for name in ("classifier.onnx", "validation_scores.json"):
-        (folder / name).unlink(missing_ok=True)
+    (folder / "validation_scores.json").unlink(missing_ok=True)
 
 
 def both(change):
@@ -165,6 +165,9 @@ def patch_result(silent=0, *, photos=None):
 @pytest.fixture
 def patched(two):  # noqa: F811
     client, base, project = two("classification", frozen=False)
+    root = store.v2_dir(project).parent / "models" / HARMED
+    (root / "classifier.onnx").unlink()
+    write_model(root, "patch")
 
     def keep(result):
         with store.edit_job(project, HARMED) as entry:

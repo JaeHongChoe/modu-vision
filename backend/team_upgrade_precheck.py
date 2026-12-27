@@ -42,14 +42,15 @@ def weight_approved(cache, digest):
         return False
 
 
-def records_unapproved_weights(project_dir, model_id, cache):
+def records_unapproved_weights(project_dir, model_id, cache, *, metadata=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", model_id):
         return True
     model = project_dir / "models" / model_id / "model_meta.json"
     if model.is_symlink() or model.parent.is_symlink():
         return True
     try:
-        metadata = json.loads(model.read_text(encoding="utf-8"))
+        if metadata is None:  # The standalone upgrade check runs without the API.
+            metadata = json.loads(model.read_text(encoding="utf-8"))
         digest = metadata.get("initialWeightsSha256")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             return True

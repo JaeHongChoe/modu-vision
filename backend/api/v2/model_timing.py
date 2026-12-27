@@ -25,7 +25,6 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
 from itertools import islice
 from pathlib import Path
 from typing import Literal
@@ -371,9 +370,9 @@ def status(project: dict, model_id: str) -> dict:
                 reason=None if measurable else "not_supported")
 
 
-@lru_cache(maxsize=1024)
-def _kind_at(path: str, _modified_ns: int) -> str | None:
-    saved = json.loads(Path(path).read_text(encoding="utf-8"))
+def _kind_at(path: Path) -> str | None:
+    from . import model_description
+    saved = model_description.optional(path)
     for options in (saved.get("advanced"), saved.get("trainingOptions")):
         if isinstance(options, dict) and isinstance(options.get("model"), str):
             return options["model"]
@@ -385,7 +384,7 @@ def _kind(folder: Path, task: str) -> str | None:
     names = ("patchcore-input.json", "model_meta.json") if task == "anomaly" else ("model_meta.json",)
     for path in (folder / name for name in names):
         try:
-            if path.is_file() and not path.is_symlink() and (kind := _kind_at(str(path), path.stat().st_mtime_ns)):
+            if path.is_file() and not path.is_symlink() and (kind := _kind_at(path)):
                 return kind
         except (OSError, ValueError, AttributeError):
             LOG.info("The kind of a measured model cannot be read")

@@ -28,6 +28,7 @@ HELD_REASONS = {
     "independent_defect_missed": "따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.",
     "calibration_defect_missed": "판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.",
     "no_independent_defect_check": "학습과 따로 확인한 불량 사진이 없습니다.",
+    "label_added_after_training": "학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.",
     "normal_label_changed": "학습 당시와 양품 이름표가 달라 판정 기준을 적용할 수 없습니다.",
     "normal_label_required": MESSAGES["normal_label_required"],
     "no_training_pass_cutoff": "학습 사진만으로 판정 기준을 정할 수 없습니다.",

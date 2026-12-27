@@ -68,6 +68,7 @@ test('재검에서 지도 조절에 초점이 있으면 확정하지 않고 사�
   for (let i = 0; i < 4 && !(await heading.innerText()).includes('No. 10'); i++)
     await page.keyboard.press('ArrowRight');
   await expect(heading).toContainText('No. 10');
+  await review.getByRole('checkbox', { name: '모델이 본 곳 표시' }).check();
   await expect(review.locator('.explanation-layer')).toBeVisible();
   await expect(review.getByRole('button', { name: '불합격으로 확정' })).toBeEnabled();
   const slider = review.getByRole('slider', { name: /표시 진하기/ });
@@ -100,6 +101,7 @@ for (const visible of [true, false]) {
     for (let i = 0; i < 4 && !(await heading.innerText()).includes('No. 10'); i++)
       await page.keyboard.press('ArrowRight');
     await expect(heading).toContainText('No. 10');
+    await review.getByRole('checkbox', { name: '모델이 본 곳 표시' }).check();
     await expect(review.locator('.explanation-layer')).toBeVisible();
     if (!visible) await review.getByRole('checkbox', { name: '모델이 본 곳 표시' }).uncheck();
     await review.locator('.zs-viewport').focus();

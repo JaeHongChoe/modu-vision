@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import line_flights, line_inference as line, line_keys, operations_status, routes, store
 from backend.engine import inspection_session as sessions
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
@@ -225,7 +226,7 @@ def replaced(monkeypatch):
 
     def install(root, *, before):
         """The graph is replaced once: during the first photo before it is read, or once that photo is judged."""
-        root.mkdir(parents=True, exist_ok=True)
+        write_model(root, "anomaly")
         graph = root / "patchcore.onnx"
         graph.write_bytes(b"first graph")
 
@@ -311,7 +312,7 @@ def test_the_box_limit_signal_is_never_silently_absent(monkeypatch):
 def test_drawn_maps_do_not_slow_the_model_check_of_each_photo(tmp_path, monkeypatch):
     """A patch model keeps one map per inspected photo in its folder; the line reads the folder for every photo."""
     from backend.api.v2 import inspection_evidence as evidence
-    (tmp_path / "patch.onnx").write_bytes(b"graph")
+    write_model(tmp_path, "patch")
     (tmp_path / "part").mkdir()
     (tmp_path / "part" / "other.onnx").write_bytes(b"graph")
     before = evidence.runtime_identity(tmp_path)

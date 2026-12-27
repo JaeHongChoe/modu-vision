@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { api, upload } from './site-helpers';
 import { png } from './images';
-import { SIDE, W, blobPhoto, padPhoto, photosOf } from './label-photos';
+import { SIDE, W, blobPhoto, padPhoto, photosOf, waitForMarks } from './label-photos';
 
 // 사진이 언제 확인됨이 되는지 (실제 서버): `사진 확인 완료`(C)와 `불량 없음`(Shift+N)만 확인으로 바꾼다.
 // 화면의 표시만 보지 않고 서버가 기록한 확인 상태와 박스·영역을 읽는다. 사진은 모두 합성이다.
@@ -382,7 +382,7 @@ for (const viewport of [
       expect(Number.parseInt(shown)).toBeLessThan(100);
       await page.keyboard.press('Shift+N');
       await expect(question(page)).toContainText(
-        `사진을 ${shown}로 줄여 보고 있습니다. 작은 불량은 보이지 않을 수 있습니다. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.`,
+        `사진을 ${shown}로 줄여 보고 있습니다. 작은 불량은 보이지 않을 수 있습니다. 100%로 보십시오. 그대로 불량 없음으로 확인하려면 한 번 더 누르십시오.`,
       );
       await expect(position(page)).toHaveText('1 / 3');
       expect(await photosOf(id)).toEqual(start);
@@ -1189,4 +1189,108 @@ test('두 사진의 저장이 차례로 거절되면 저장 줄은 나중 사진
     [150],
     [],
   ]);
+});
+
+for (const task of ['detection', 'segmentation'] as const) {
+  const box = task === 'detection';
+  const what = box ? '박스' : '영역';
+  test(`연결이 돌아와 다른 사람이 바꾼 ${what} 표시가 나타나면 그때부터 확인 시간을 센다`, async ({
+    page,
+  }) => {
+    const id = await project(task, `다시 읽은 ${what}`, smallPhotos(2));
+    await page.addInitScript((p) => localStorage.setItem(`mv.drafts.auto.${p}`, 'off'), id);
+    await page.goto(`/p/${id}/data`);
+    await expect(box ? stage(page) : mask(page)).toHaveAttribute('aria-busy', 'false');
+    if (box) await expect(confirm(page)).toHaveCount(0);
+    else await expect(confirm(page)).toBeDisabled();
+    await waitForMarks(page);
+    await changeByAnother(id, 1, task);
+    const theirs = await photo(id, 1);
+    // 왕복 시간의 영향을 받지 않도록 새 표시가 나온 첫 프레임에 페이지 안에서 누른다.
+    await page.evaluate(async () => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+      for (let frame = 0; frame < 600; frame++) {
+        await new Promise(requestAnimationFrame);
+        const ready = [
+          ...document.querySelectorAll('button:enabled:not([aria-disabled=true])'),
+        ].some((b) => b.textContent?.startsWith('사진 확인 완료'));
+        if (!ready) continue;
+        for (const type of ['keydown', 'keyup'])
+          document.body.dispatchEvent(
+            new KeyboardEvent(type, { key: 'c', code: 'KeyC', bubbles: true, cancelable: true }),
+          );
+        return;
+      }
+      throw new Error('확인 단추가 나오지 않았습니다.');
+    });
+    await expect(toast(page)).toContainText(box ? '박스가 방금' : '영역이 방금');
+    expect(await photo(id, 1)).toEqual(theirs);
+    await waitForMarks(page);
+    await page.keyboard.press('c');
+    await expect.poll(async () => (await photo(id, 1)).reviewed).toBe(true);
+  });
+}
+
+for (const task of ['detection', 'segmentation'] as const)
+  for (const width of [1366, 1920])
+    test(`${task} ${width} 불량 없음은 가장 작은 불량에 맞춰 묻는다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 1366 ? 768 : 1080 });
+      const id = await project(task, '필요한 배율', largePhotos());
+      for (const pixels of [3, 120]) {
+        await api(`/projects/${id}/smallest-defect`, { pixels }, 'PUT');
+        const read = page.waitForResponse((r) => r.url().endsWith('/smallest-defect'), {
+          timeout: 10_000,
+        });
+        await page.goto(`/p/${id}/data`);
+        await read;
+        await expect(task === 'detection' ? stage(page) : mask(page)).toHaveAttribute(
+          'aria-busy',
+          'false',
+        );
+        await waitForMarks(page);
+        await page.keyboard.press('Shift+N');
+        if (pixels === 3) {
+          await expect(question(page)).toContainText('400%로 보십시오');
+          expect((await photo(id, 1)).reviewed).toBe(false);
+          await capture(page, `scale-${task}`);
+          await question(page).getByRole('button', { name: '400%로 보기' }).click();
+          await expect(percent(page)).toHaveText('400%');
+          await expect(question(page)).toHaveCount(0);
+        } else {
+          await expect.poll(async () => (await photo(id, 1)).reviewed).toBe(true);
+        }
+      }
+    });
+
+test('이름표에서 잰 크기는 불량 없음을 묻는 배율을 높이기만 한다', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const id = await project('detection', '잰 크기', largePhotos());
+  // 셋째 사진에만 확인한 박스가 있다. 큰 불량만 표시된 동안에도 100%보다 줄여 본 사진은 묻는다.
+  for (const [side, target] of [
+    [120, '100%'],
+    [3, '400%'],
+  ] as const) {
+    const { id: photoId, revision } = await photo(id, 3);
+    await api(
+      `/projects/${id}/photos/${photoId}/annotation`,
+      {
+        revision,
+        reviewed: true,
+        boxes: [{ id: 'measured', cls: '이물', x: 100, y: 100, w: side, h: 150 }],
+      },
+      'PUT',
+    );
+    await expect
+      .poll(async () => (await api<{ pixels: number }>(`/projects/${id}/smallest-defect`)).pixels)
+      .toBe(side);
+    const read = page.waitForResponse((r) => r.url().endsWith('/smallest-defect'));
+    await page.goto(`/p/${id}/data`);
+    await read;
+    await expect(stage(page)).toHaveAttribute('aria-busy', 'false');
+    await waitForMarks(page);
+    await page.keyboard.press('Shift+N');
+    await expect(question(page)).toContainText(`${target}로 보십시오`);
+    expect((await photo(id, 1)).reviewed).toBe(false);
+  }
 });

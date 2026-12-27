@@ -39,7 +39,7 @@ V2 = {
     "line-originals", "line-passes", "anomaly-score-maps.sqlite", "shown.sqlite",
     "acceleration.sqlite", "alert-delivery.lock", "alert-mail.lock", "catalog.sqlite", "defect-book",
     "evaluation-jobs.sqlite", "evaluation-sheets", "photo-pixels.sqlite", "excluded", "family-inputs", "field-holdout", "inspections", "label-drafts.sqlite",
-    "label-staging", "line-decisions.sqlite", "manifests", "originals", "originals-ready", "pending-move.json",
+    "label-staging", "line-decisions.sqlite", "line-ledger.json", "manifests", "originals", "originals-ready", "pending-move.json",
     "photos", "reading-drafts.sqlite", "reports", "smallest-defect.sqlite", "state.json", "synthetic-previews",
     "training", "training-curves", "training-requests", "unlabeled", "upload-receipts.sqlite", "runtime_lifecycle.lock", ".line",
     ".retired-originals", ".uploads", "model-input-segmentation-*",

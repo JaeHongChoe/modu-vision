@@ -143,7 +143,8 @@ def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
 
     monkeypatch.setattr(line_inference, "evaluate", slow)
     try:
-        answer = send("late", timeoutSeconds=.02).raise_for_status().json()
+        # Allow admission to finish. The release event keeps scoring open until the request times out.
+        answer = send("late", timeoutSeconds=1).raise_for_status().json()
         assert answer["verdict"] == "재검" and answer["reasons"] == ["timeout"]
     finally:
         release.set()

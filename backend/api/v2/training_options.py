@@ -21,7 +21,7 @@ from backend.engine.finished_model import CHECK_FAILED
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation, missed_evidence, stored_results
+from . import designation, missed_evidence, model_description, stored_results
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -990,6 +990,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
 
     entries, proven = [], False
     for model in models:
+        model_description.require(project, model)
         root = Path(project["models_dir"]) / model
         task = project["task"]
         if (ranking_candidates and (root / "validation-only.json").is_file()
@@ -1459,6 +1460,9 @@ def _make_evidence(project, root, task, name, designating):
 def configure(request, project, source, state, advanced, config, validation_only):
     from . import routes
 
+    if advanced.warmStart:
+        routes._model(request, project, advanced.warmStart, kind="inspection")
+        contract = model_description.contract(project, advanced.warmStart)
     defaults = config.config_overrides or {}
     if defaults.get("engine") not in ("getitune", "anomalib"):
         invalid("제품 엔진에서만 고급 학습을 사용할 수 있습니다.")
@@ -1503,13 +1507,6 @@ def configure(request, project, source, state, advanced, config, validation_only
             invalid(
                 "탐색에서 이전 가중치는 동일한 분할로 학습한 모델만 사용할 수 있습니다."
             )
-        routes._model(request, project, advanced.warmStart, kind="inspection")
-        folder = Path(project["models_dir"]) / advanced.warmStart
-        if not (folder / "training.safetensors").is_file():
-            invalid("이전 모델에 이어 학습할 가중치가 없습니다.")
-        contract = json.loads((folder / "model_meta.json").read_text(encoding="utf-8"))[
-            "trainingContract"
-        ]
         tile = resolved.get("tileSize")
         size = defaults.get("input_size", 224)
         if project["task"] == "segmentation":
@@ -1630,6 +1627,11 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             continue
         if offset:
             offset -= 1
+            continue
+        if model_description.unreadable(project, model):
+            items.append(model_description.unavailable_row(project, model, entry, kind, zone))
+            if len(items) == limit:
+                break
             continue
         meta_file = folder / (
             "patchcore-input.json"
@@ -1920,7 +1922,7 @@ def describe_model(project_id: str, model_id: str, request: Request, body: Model
 
     project = routes._project(request)
     with store.project_lock(project):
-        routes._model(request, project, model_id, kind="managed")
+        routes._model(request, project, model_id, kind="managed", require_files=False)
         with store.transaction(project) as state:
             entry = state["jobs"][model_id]
             for field, key in (("expectedName", "displayName"), ("expectedNote", "note")):

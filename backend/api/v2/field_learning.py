@@ -772,6 +772,10 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
         event = _undecided(event, stored)
     proposed = event["decision"]
     part = _part(d)
+    if run == "line" and not part and any((event.get("act") or {}).get("sampleUnreadable")
+                                          for event in d.get("overrideHistory") or []):
+        raise ApiV2Error(409, "part_unnumbered",
+                         "부품 번호를 확인할 수 없어 같은 부품의 다른 사진이 고정 평가에 있는지 알 수 없습니다. 이름표 후보로 보낼 수 없습니다.")
     pixels = _picture(file)
     looked_up = _looked_up(project, {d["photoHash"]})
     with store.project_lock(project):
@@ -781,7 +785,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
         if project["task"] == "classification":  # The label of now, not the class name of the model or of that day.
             proposed = label_names.present(state, proposed)
             # A reject names no class. A good label that was called "NG" once does not make the photo a good one.
-            if seen.get("verdict") == "NG" and proposed == store.normal_label(state):
+            if not event["sorting"] and event["decision"] == "NG" and proposed == store.normal_label(state):
                 proposed = None
         digest=d["photoHash"]
         if digest in state.get("fieldHoldout",{}):
@@ -820,6 +824,10 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
             if part and not existing:
                 p["groupKey"] = part  # the photos of one part stay together in every split
             pending = not p.get("label") and not p.get("reviewed") and proposed is not None
+            if (proposed is None and event["decision"] == "NG" and not p.get("label") and not p.get("reviewed")
+                    and p.get("labelSource") == "field" and p.get("pendingLabel")):
+                # A corrected rejection also withdraws the earlier proposal on the same photo.
+                p.update(pendingLabel=None, revision=p.get("revision", 0) + 1)
             if pending:
                 if existing and (changed or p.get("pendingLabel") != proposed):
                     p["revision"] = p.get("revision", 0) + 1

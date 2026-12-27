@@ -692,8 +692,8 @@ def test_restoration_csv_from_stored_pairs(tmp_path, stored):
 
     model = "복원 모형"
     directory = tmp_path / model
-    directory.mkdir()
-    (directory / "model_meta.json").write_text('{"trainingOptions": {}, "enhancement": {}}')
+    from backend.tests.model_fixture import write_model
+    write_model(directory, "image_enhancement")
     rows = []
     for i, split in enumerate(stored or []):
         rows.append(dict(split=split, before=dict(psnrDb=i, ssim=i/10, laplacianVariance=i*3),

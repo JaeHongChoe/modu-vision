@@ -348,3 +348,10 @@ describe('분포 칸과 구간', () => {
     expect(p.sweep[sweepIndex(p.sweep, 0.504)]?.threshold).toBe(0.5);
   });
 });
+
+it('학습 기록의 양품 이름표가 다르면 확신도와 구분한다', () => {
+  const p = { fixedReason: 'normal_label_changed', adjustable: false } as ThresholdPreview;
+  const reason = saveBlock(p, 1, true)!;
+  expect(evalCharts.blocked[reason]).toContain('다시 학습하십시오');
+  expect(evalCharts.blocked[reason]).not.toContain('100%');
+});

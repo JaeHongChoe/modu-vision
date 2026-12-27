@@ -549,7 +549,7 @@ function GenericDataScreen() {
       <UploadPanel
         uploader={uploader}
         inDrop={empty}
-        allowance={!showBoard && task !== 'anomaly' && !(empty && importError)}
+        allowance={empty && !showBoard && task !== 'anomaly' && !importError}
         labelFilesHint={labelFilesHint}
       />
       {conflictingFolders && (
@@ -747,6 +747,11 @@ function GenericDataScreen() {
             task={task}
             mode={tool}
             initial={labelFolder}
+            onNext={(train) => {
+              setTool(null);
+              setLabelFolder(null);
+              if (train) void navigate(`/p/${projectId}/train`);
+            }}
             onPhotosOnly={(files) => {
               setTool(null);
               setLabelFolder(null);

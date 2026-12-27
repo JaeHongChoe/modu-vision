@@ -1492,11 +1492,12 @@ def excluded_inputs(project, model_id):
         recipe = Path(project["models_dir"]) / model_id / "patchcore-input.json"
         if recipe.is_file() and not recipe.is_symlink():
             try:
-                saved = json.loads(recipe.read_text(encoding="utf-8"))
+                from . import model_description
+                names = model_description.training_paths(recipe)
                 # Older anomaly recipes reference the content-addressed photos.json
                 # frozen before training. Verify the directory digest and train set.
                 family = Path(project["project_dir"]).resolve() / "v2" / "family-inputs"
-                paths = [_frozen_input(name, family) for name in saved.get("paths", [])]
+                paths = [_frozen_input(name, family) for name in names]
                 if paths and all(paths):
                     snapshot = family / paths[0].relative_to(family).parts[0]
                     manifest = snapshot / "photos.json"
@@ -1507,7 +1508,7 @@ def excluded_inputs(project, model_id):
                             train = {snapshot / r["file"] for r in frozen_rows if r["split"] == "train" and r["label"] == "good"}
                             if train == set(paths):
                                 inputs = frozen_rows
-            except (OSError, ValueError, KeyError, TypeError):
+            except (model_description.Unread, OSError, ValueError, KeyError, TypeError):
                 return set(), set(), False
     groups = {p[k] for p in inputs for k in ("partId", "groupKey") if p.get(k)}
     hashes = {p["sha256"] for p in inputs if p.get("sha256")}

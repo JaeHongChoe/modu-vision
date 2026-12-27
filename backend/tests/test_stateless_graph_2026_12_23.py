@@ -7,6 +7,7 @@ import onnx
 from onnx import TensorProto, helper, numpy_helper
 import pytest
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import model_binding, session_reuse
 from backend.engine import model_files, stateless_graph
 from backend.engine.getitune_runtime import Classifier
@@ -118,8 +119,7 @@ def test_the_list_admits_no_operator_that_draws_random_numbers():
 
 def test_every_graph_of_the_folder_and_the_engine_count(tmp_path):
     root = tmp_path / "m"
-    root.mkdir()
-    (root / "model_meta.json").write_text("{}")
+    write_model(root)
     (root / "classifier.onnx").write_bytes(model(helper.make_node("Relu", ["x"], ["y"])))
     runtime = Classifier(root)
     assert stateless_graph.shown(runtime, model_files.read(root)) == (True, [])

@@ -82,6 +82,9 @@ export interface ZoomStageProps {
   initialFrame?: Z.Size & { x: number; y: number };
   /** 바탕 사진. 없으면 children이 사진까지 그린다 (예: 이상 영역 겹침). */
   src?: string;
+  /** 색 표시 사본은 바탕과 원본 조각을 그대로 둔 채 겹친다. */
+  paintSrc?: string;
+  paintTile?: ZoomTiles['url'];
   /** 바탕 사진의 긴 변 픽셀 (줄인 사진이면 원본보다 작다). 모르면 원본과 같다고 본다. */
   baseLongSide?: number;
   /** 원본 해상도 사진: 바탕보다 고운 배율이 되면 위에 겹친다. */
@@ -205,6 +208,8 @@ export function ZoomStage({
   previewOnly,
   initialFrame,
   src,
+  paintSrc,
+  paintTile,
   baseLongSide,
   detailSrc,
   tiles,
@@ -775,9 +780,14 @@ export function ZoomStage({
   const [tileView, setTileView] = useState<Z.View | null>(null);
   useEffect(() => {
     if (!tiles || !view) return;
+    // 맞춤에서 필요한 원본은 사진이 보이는 즉시 청한다.
+    if (view.scale === fit) {
+      setTileView(view);
+      return;
+    }
     const t = window.setTimeout(() => setTileView(view), 120);
     return () => window.clearTimeout(t);
-  }, [tiles, view]);
+  }, [tiles, view, fit]);
   useEffect(() => setTileView(null), [resetKey]);
   /** 화면에 올린 조각의 상태 (주소별). 조각이 화면에서 빠지면 잊으므로, 다시 필요해지면 다시 받는다. */
   const [tileState, setTileState] = useState<ReadonlyMap<string, 'ready' | 'failed'>>(
@@ -870,6 +880,19 @@ export function ZoomStage({
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const drawn = src === undefined || drawnKey === baseKey;
 
+  /* 요청을 늦추는 120ms 동안에도 지금 화면에 필요한 조각을 기준으로 본다. */
+  const receiving = Boolean(
+    needsDetail &&
+    view &&
+    (tiles
+      ? Z.visibleTiles(
+          view,
+          tiles.grid,
+          vp,
+          Z.tileLevel(view.scale, dpr, tiles.grid.maxLevel),
+        ).some((tile) => tileState.get(tiles.url(tile)) !== 'ready')
+      : detailSrc && detailState !== 'ready'),
+  );
   /* 원본을 보지 못한 상태 */
   const originalNotSeen: V.OriginalNotSeen = !originalSizeKnown
     ? 'size-unknown'
@@ -877,7 +900,9 @@ export function ZoomStage({
       ? 'preview-only'
       : missing
         ? 'not-loaded'
-        : null;
+        : receiving
+          ? 'loading'
+          : null;
 
   /*
    * 본 자리와 시간. 사진이 그려져 있고 그 배율의 해상도까지 받은 동안만 센다. 받지 못한 조각이 보이는 자리에 하나라도
@@ -1216,6 +1241,7 @@ export function ZoomStage({
             }}
           />
         )}
+        {paintSrc && <Paint key={paintSrc} src={paintSrc} />}
         {detailSrc && (detailState === 'loading' || detailState === 'ready') && (
           <img
             key={detailKey}
@@ -1243,6 +1269,7 @@ export function ZoomStage({
             <TileImage
               key={t.url}
               tile={t}
+              paint={paintTile?.(t)}
               size={size}
               ready={tileReady(t)}
               onDone={onTile}
@@ -1452,15 +1479,31 @@ export function ZoomStage({
   );
 }
 
+function Paint({ src, style }: { src: string; style?: CSSProperties }) {
+  const [ready, setReady] = useState(false);
+  return (
+    <img
+      className="zs-photo zs-paint"
+      src={src}
+      alt=""
+      draggable={false}
+      style={{ ...style, visibility: ready ? 'visible' : 'hidden' }}
+      onLoad={() => setReady(true)}
+    />
+  );
+}
+
 /** 원본 해상도 조각 하나. 화면에서 빠지면 알린다: 다시 올라오면 다시 받아야 보인다. */
 function TileImage({
   tile: t,
+  paint,
   size,
   ready,
   onDone,
   onGone,
 }: {
   tile: Z.Tile & { url: string };
+  paint?: string;
   size: Z.Size;
   ready: boolean;
   onDone: (tile: Z.Tile & { url: string }, ok: boolean) => void;
@@ -1468,24 +1511,28 @@ function TileImage({
 }) {
   const { url } = t;
   useEffect(() => () => onGone(url), [url, onGone]);
+  const style = {
+    left: `${(t.x / size.width) * 100}%`,
+    top: `${(t.y / size.height) * 100}%`,
+    width: `${(t.w / size.width) * 100}%`,
+    height: `${(t.h / size.height) * 100}%`,
+    zIndex: 10 - t.level,
+  };
   return (
-    <img
-      className={['zs-photo', 'zs-tile', ready && 'ready'].filter(Boolean).join(' ')}
-      src={url}
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      data-level={t.level}
-      style={{
-        left: `${(t.x / size.width) * 100}%`,
-        top: `${(t.y / size.height) * 100}%`,
-        width: `${(t.w / size.width) * 100}%`,
-        height: `${(t.h / size.height) * 100}%`,
-        zIndex: 10 - t.level,
-      }}
-      onLoad={() => onDone(t, true)}
-      onError={() => onDone(t, false)}
-    />
+    <>
+      <img
+        className={['zs-photo', 'zs-tile', ready && 'ready'].filter(Boolean).join(' ')}
+        src={url}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        data-level={t.level}
+        style={style}
+        onLoad={() => onDone(t, true)}
+        onError={() => onDone(t, false)}
+      />
+      {paint && ready && <Paint key={paint} src={paint} style={style} />}
+    </>
   );
 }
 

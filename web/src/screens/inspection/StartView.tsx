@@ -1,6 +1,6 @@
 import { sbStart } from '../../messages.sbStart';
 import { watchHistory } from '../../messages.inspect';
-import { storageWarning } from '../../api/errors';
+import { recordWarning } from '../../api/errors';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
@@ -83,11 +83,11 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const admin = useCanAdminister();
   const { chosen, select: setFolder, missing: removed } = useFolderChoice(choices);
   const source = useInputFolder(project.id, folders.data, kind === 'folder' ? chosen : '');
-  const listingStorage = storageWarning(listing.error);
+  const listingStorage = recordWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
-  const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;
+  const storage = hasModel ? (recordWarning(runs.error) ?? listingStorage) : null;
   const retryStorage = () => {
-    if (storageWarning(runs.error)) void runs.refetch();
+    if (recordWarning(runs.error)) void runs.refetch();
     if (filter !== 'available' && listingStorage) void listing.refetch();
   };
   const initialReadFailed = hasModel && filter === 'available' && listing.isError && !storage;

@@ -48,6 +48,7 @@ export interface HomeState {
   next: Map<string, { action: NextAction; latestRunId: string | null; trial?: boolean }>;
   held: PassHolds;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
+  losses: HomeProject[];
   /** 판정별 복사 폴더가 확인되지 않아 사본이 기다리는 프로젝트 (담당자와 관리자에게만) */
   copyHolds: {
     projectId: string;
@@ -189,6 +190,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
   const passReasons: HomeState['passReasons'] = new Map();
   const held = new Map<string, boolean | null>();
   const rejectStops: HomeState['rejectStops'] = [];
+  const losses: HomeProject[] = [];
   const copyHolds: HomeState['copyHolds'] = [];
   const notices: HomeState['notices'] = [];
   const waiting: HomeState['waiting'] = new Set();
@@ -219,6 +221,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       else if (typeof item.automaticPassHeld === 'boolean')
         held.set(item.projectId, item.automaticPassHeld);
       if (item.automaticRejectHeld) rejectStops.push(item);
+      if (item.ledgerLoss) losses.push(item);
       if (item.copyFolderHold)
         copyHolds.push({
           projectId: item.projectId,
@@ -252,6 +255,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       next,
       held,
       rejectStops,
+      losses,
       copyHolds,
       uncounted: current?.uncounted ?? [],
       passAuthority,
@@ -290,6 +294,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
     next,
     held,
     rejectStops,
+    losses,
     copyHolds,
     uncounted: [],
     passAuthority,

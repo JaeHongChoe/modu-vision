@@ -45,6 +45,7 @@ CALLERS = {
         api/v2/evaluation_charts.py:_classification
         api/v2/routes.py:_validation_policy""",
     "reads or keeps the name of the good label, no photo": """
+        api/v2/classification_gate.py:unlearned_defect
         api/v2/designation.py:_end_taken_names
         api/v2/field_learning.py:send_candidate
         api/v2/inspection_region.py:_normal_changed
@@ -65,6 +66,7 @@ CALLERS = {
         api/v2/label_pairing.py:_relabel
         api/v2/missed_evidence.py:recorded_label
         api/v2/missed_evidence.py:names_in_use
+        api/v2/search_jobs.py:_role_changed
         api/v2/store.py:leaves_good_role_behind
         api/v2/store.py:normal_names
         api/v2/store.py:rename_label

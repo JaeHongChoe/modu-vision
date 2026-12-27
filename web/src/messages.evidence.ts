@@ -4,6 +4,7 @@ import { neverOpens } from './domain/nextStep';
 import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
+import { labelRequired } from './messages.evalcharts';
 import { classReview } from './messages.routing';
 
 /**
@@ -50,12 +51,15 @@ export const evidence = {
         '지정 모델의 저장 평가가 자동 합격 기준을 충족하지 않아 재검으로 보냅니다.',
       redesignation_confirmation_required:
         '운영 모델을 다시 지정한 뒤 받은 사진을 확인하고 있습니다. 합격 후보도 사람이 확인합니다.',
+      normal_label_required: labelRequired,
       normal_label_changed:
         '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
       trained_from_nothing:
         '사전 학습 파일 없이 만든 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       model_without_pass_cutoff:
         '합격 기준을 정하지 않는 종류의 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+      label_added_after_training:
+        '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.',
       more_than_two_labels:
         '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않아 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       no_training_pass_cutoff:
@@ -146,6 +150,8 @@ export const evidence = {
     independent_defect_missed: '따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.',
     calibration_defect_missed: '판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.',
     no_independent_defect_check: '학습과 따로 확인한 불량 사진이 없습니다.',
+    label_added_after_training: '새 불량 사진을 포함해 다시 학습하십시오.',
+    normal_label_required: labelRequired,
     normal_label_changed:
       '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
     no_training_pass_cutoff:
@@ -535,3 +541,26 @@ export const holdAdvice = (reason: string, remedy?: CutoffRemedy): string =>
 /** 웹 표시용 시각 (초 단위 기록) */
 export const evidenceTime = (at: number): string =>
   (at > 0 ? formatUnix(at) : null) ?? '기록 시각 미상';
+
+/** 현장 확인을 더 해도 운영 모델의 합격 기준을 정할 수 없는 경우. */
+export function fieldLimit(reason: string | null | undefined) {
+  switch (reason) {
+    case 'normal_label_required':
+      return labelRequired;
+    case 'normal_label_changed':
+      return '이 운영 모델은 현재 양품 이름표로 합격 기준을 정하지 못했습니다. 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
+    case 'no_field_gate':
+      return '이 운영 모델에는 합격 기준이 없어 현장 근거를 모아도 자동 합격할 수 없습니다. 양품 이름표를 지정한 뒤 다시 학습하십시오.';
+    case 'no_training_pass_cutoff':
+      return '학습할 때 합격 기준을 정하지 못해 현장 근거만으로는 자동 합격할 수 없습니다. 불량 사진을 더 넣고 다시 학습하십시오.';
+    case 'trained_from_nothing':
+    case 'model_without_pass_cutoff':
+      return '이 운영 모델은 합격 기준을 정하지 않아 현장 근거를 모아도 자동 합격할 수 없습니다. 이름표가 2개이면 ‘빠른 분류’로 다시 학습하십시오.';
+    case 'label_added_after_training':
+      return '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.';
+    case 'more_than_two_labels':
+      return '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않습니다. 이 버전에서는 합격 후보를 모두 사람이 확인합니다.';
+    default:
+      return null;
+  }
+}

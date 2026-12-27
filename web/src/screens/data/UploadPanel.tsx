@@ -21,7 +21,7 @@ export function UploadPanel({
   inDrop?: boolean;
   /** 건너뛴 파일에 박스 파일(JSON·XML·TXT)이 있을 때 건너뜀 목록 위에 보일 안내 (불량 위치 검출) */
   labelFilesHint?: string;
-  /** false: 남은 허용량 줄은 화면의 사진 추가 칸이 직접 보인다 (머리에 줄을 하나 더 쌓지 않는다) */
+  /** false: 남은 허용량 줄은 화면에서 따로 보인다 (머리에 줄을 하나 더 쌓지 않는다) */
   allowance?: boolean;
 }) {
   const quota = allowance ? <AllowanceLine kind="uploads" /> : null;

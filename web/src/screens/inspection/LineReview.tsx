@@ -144,6 +144,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const valid = enabled && /^[\w-]{1,128}$/.test(decisionId);
   const ready = valid && query.isFetchedAfterMount && !!item && item.id === 'line/' + decisionId;
   const revision = item?.revision;
+  const rejectOnly = item?.reason === 'stored_unreadable';
   const noPhoto = item?.photoAvailable === false;
   // 이유가 있으면 보관하지 않은(또는 기간이 지나 삭제한) 사진이다. 손상된 사진과 구별해 적는다.
   const unreadable = noPhoto && item?.photoUnreadable === true && !item.originalNote;
@@ -202,7 +203,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       save.mutate({ item, body: { verdict, revision: saved.body.revision } });
       return;
     }
-    if (!canDecide || (verdict === 'OK' && !passReady)) return;
+    if (!canDecide || (verdict === 'OK' && (rejectOnly || !passReady))) return;
     const statement = noPhoto && verdict === 'OK';
     if (statement && !(partChecked && note.trim())) {
       // 사진을 본 사람이 없는 부품이다. 직접 확인했다는 표시와 내용 없이는 합격으로 보내지 않는다.
@@ -226,7 +227,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
         : { revision, verdict, visibleMs, seen: pressed.seen },
     });
   };
-  useShortcuts(Q.kinds.line, shortcuts.lineReview, ready && shown ? 'view' : null);
+  useShortcuts(
+    Q.kinds.line,
+    rejectOnly ? shortcuts.lineReview.filter(([key]) => key !== 'P') : shortcuts.lineReview,
+    ready && shown ? 'view' : null,
+  );
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -411,7 +416,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                 {item.partId && <p className="line-part">{M.part(item.partId)}</p>}
               </div>
               {!noPhoto && sight.sideNote}
-              {noPhoto ? (
+              {rejectOnly ? (
+                <p className="small" role="alert">
+                  {item.reasonText}
+                </p>
+              ) : noPhoto ? (
                 <div className="stack-sm">
                   <p className="small">{M.noPhoto.rule}</p>
                   {!saved && (
@@ -467,6 +476,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                 <div className="row decide-buttons">
                   {(['OK', 'NG'] as const).map((v) => {
                     const pass = v === 'OK';
+                    if (pass && rejectOnly) return null;
                     const key = pass ? R.keyHint.pass : R.keyHint.fail;
                     const label = pass ? I.decideOk : I.decideNg;
                     return (

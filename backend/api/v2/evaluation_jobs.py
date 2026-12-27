@@ -16,6 +16,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from contextlib import closing, contextmanager
 import contextvars
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -25,6 +26,7 @@ import uuid
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from . import record_wait
 from . import model_manifests, store
 from .approval_revision import previewing
 from .errors import NotKnownYet, not_found
@@ -78,6 +80,7 @@ class _Work:
     def __call__(self, fn, args):
         # The context is a copy of the one that asked: this is neither its page nor its preview of the assistant.
         _page.set(None)
+        record_wait.background()
         previewing.set(False)
         try:
             with self.guard:
@@ -92,6 +95,7 @@ class _Work:
                     _write(self.project, dict(self.view, state="done", stage="done", result=result))
                 self.future.set_result(result)
         except Exception as exc:
+            logging.getLogger(__name__).exception("Evaluation %s failed", self.view["id"])
             self._leave(exc)
             with self.guard:
                 try:
@@ -188,7 +192,8 @@ class PageRequests:
                 return await self.app(scope, receive, send)
             token = _page.set(_Page())
             try:
-                await self.app(scope, receive, send)
+                with record_wait.reading(scope):
+                    await self.app(scope, receive, send)
             finally:
                 _page.reset(token)
 
@@ -218,6 +223,7 @@ def behind_the_page():
     at its page starts again makes the evaluation it needs."""
     context = contextvars.copy_context()
     context.run(_page.set, None)
+    context.run(record_wait.background)
     return context
 
 

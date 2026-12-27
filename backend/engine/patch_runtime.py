@@ -11,6 +11,7 @@ from backend.engine.patch_inspection import inspect
 
 
 def load(root):
+    from backend.api.v2 import model_description
     graph = root / "patch.onnx"
     if not graph.is_file():
         return None
@@ -22,7 +23,7 @@ def load(root):
         or root.parent.is_symlink()
     ):
         raise ValueError("Invalid model path")
-    return Runtime(graph, model_files.settings(meta))
+    return Runtime(graph, model_description.file(meta, required=True))
 
 
 class Runtime:
@@ -39,7 +40,8 @@ class Runtime:
         return options
 
     def load_files(self, files):
-        self.meta = files.json("model_meta.json")
+        from backend.api.v2 import model_description
+        self.meta = model_description.bound(files)
         self.session = files.session("patch.onnx", self._options())
 
     @cached_property

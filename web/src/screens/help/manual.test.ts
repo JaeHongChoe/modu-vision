@@ -1088,7 +1088,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain('검사한 날');
     expect(guide).toContain('변경 전후의 값');
     expect(guide).toContain('quality.md#5-결과를-읽고-개선');
-    expect(guide).toContain('합격 후보가 확인량에서 빠질 수 있습니다.');
+    expect(guide).toContain('합격 후보를 재검으로 셉니다.');
     expect(guide).toContain('사유를 입력하는 칸');
     expect(guide).not.toContain('저장과 되돌리기는 사유와 함께');
   });
@@ -1142,7 +1142,7 @@ describe('화면 안의 사용 설명서', () => {
       operation.dialog.splitMissed('test', 0),
       routing.breakdownTitle(8, 'val'),
       routing.breakdownTitle(3, 'test'),
-      calibration.dailyRange(0, 708),
+      '양품이 없어 현장 재검량을 예측할 수 없다고 표시합니다.',
       '위에 `시험 양품`이라고 적혀 있어도',
       '따로 남긴 시험 사진이 없으면',
       '시험 사진 3장이 모두 불량',
@@ -1208,7 +1208,8 @@ describe('화면 안의 사용 설명서', () => {
       labels.test,
       labels.unknownSplit,
       operation.history.title,
-      '현장 확인 조건은 그대로 필요합니다',
+      '현장 확인 조건을 모두 충족한 뒤에만 열립니다.',
+      '비교한 불량 사진이 새 최솟값 이상이어야 합니다.',
       '최소 수는 프로젝트의 다음 운영 모델',
       '0장으로 간주하지',
     ])
@@ -1657,7 +1658,8 @@ describe('화면 안의 사용 설명서', () => {
       '사진 다시 불러오기',
       '확인란을 선택',
       '현장에서 원본과 부품',
-      '영역을 확인하거나 해제해도 사진 전체의 판정은 바뀌지 않습니다.',
+      '합격이 재검으로 바뀔 수 있으며 합격 사본도 회수 대상입니다.',
+      '영역 확인을 해제해도 합격이 되살아나지 않으므로',
       '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
       '판정이나 검사 기준이 바뀌었습니다',
       '다른 사람이 검토 중입니다',
@@ -1919,7 +1921,7 @@ describe('화면 안의 사용 설명서', () => {
       '`저장한 표본 확인 기준`',
       '문자 읽기와 사진 복원에서는 이 값으로 자동 합격을 결정하지 않습니다.',
       '`변화 감지 보기`',
-      '`기본값 적용`',
+      assistantLocal.settingsChange.unchanged,
       '`확인한 프로젝트나 설정이 바뀌었습니다`',
       '등록된 이름표',
     ])
@@ -2484,17 +2486,17 @@ describe('화면 안의 사용 설명서', () => {
     );
   });
 
-  it('양품만 시험한 결과에서 예상 0장과 보류 중 확인 대기를 구분한다', () => {
+  it('양품만 시험한 결과에서 전부 재검하는 경우와 확인량 예측 보류를 구분한다', () => {
     const section = read('quality').split('## 5. 결과를 읽고 개선')[1]!.split('###')[0]!;
     expect(section).toContain('`' + result2.decision.review + '`');
     expect(section).toContain('사진 1,000장당');
-    expect(section).toContain('`약 0장`');
+    expect(section).toContain(result2.decision.reviewAll);
     expect(section).toContain('시험 양품 4장');
-    expect(section).toContain('합격 후보였더라도');
+    expect(section).toContain('자동 불합격 기준도 없으면');
     expect(section).toContain('4장 모두 재검');
-    expect(section).toContain('약 250장');
-    expect(section).toContain('재검 1장만 반영한 예측');
-    expect(section).toContain('자동 합격이 보류 중이면');
+    expect(section).toContain('합격 후보가 3장이고 재검이 1장이어도');
+    expect(section).toContain('모두 확인하도록 정한 경우를 제외하고 예측을 보류합니다.');
+    expect(section).not.toContain('약 250장');
     expect(section).toContain('`지금 할 일`');
   });
 

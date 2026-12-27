@@ -7,7 +7,7 @@
 import type { StageValues } from './stageView';
 
 /** 안내에 놓는 순서. 이름은 확정 기록에도 남는다 (영문 소문자와 -). */
-export const PASS_REASONS = ['part', 'original', 'judgement'] as const;
+export const PASS_REASONS = ['cover', 'part', 'original', 'judgement'] as const;
 export type PassReason = (typeof PASS_REASONS)[number];
 
 export interface PassFacts {
@@ -18,10 +18,12 @@ export interface PassFacts {
   view: Pick<StageValues, 'partNeverSeenAtThisScale' | 'originalNotSeen'> | null | undefined;
   /** 판정의 사유: 모델이나 앞선 사람의 판정과 다르게 합격으로 확정한다 (passAsksTwice, 라인 확인은 언제나) */
   judgement: boolean;
+  cover?: boolean;
 }
 
-export function passReasons({ view, judgement }: PassFacts): PassReason[] {
+export function passReasons({ view, judgement, cover = false }: PassFacts): PassReason[] {
   const holds: Record<PassReason, boolean> = {
+    cover,
     part: view?.partNeverSeenAtThisScale === true,
     original: view === null || (view !== undefined && view.originalNotSeen !== null),
     judgement,

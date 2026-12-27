@@ -21,6 +21,17 @@ export function fitHeight(opts: {
   return Math.max(opts.min, floor, available);
 }
 
+/** 지금 화면에 있는 칸을 다시 재는 함수들 */
+const fitted = new Set<() => void>();
+
+/**
+ * 위 내용이 나타나거나 사라진 바로 그 그리기에서 칸을 다시 맞춘다(useLayoutEffect 안에서 부른다). 다음 프레임을 기다리면 확정
+ * 단추가 한 프레임 동안 밀려났다가 돌아온다. 그 사이에 사진이 화면을 벗어난 것으로 세어져 단추가 잠기고 초점도 사라진다.
+ */
+export function fitNow() {
+  for (const measure of fitted) measure();
+}
+
 /**
  * 작업 화면(편집기, 한 장씩 확인)의 사진 칸을 남은 화면 높이에 맞춘다. 결과는 요소의 CSS 변수 `--fit-h`(px)이고,
  * CSS가 사진 칸 높이로 쓴다. 처음 열었을 때 스크롤하지 않아도 사진과 이동 단추, 아래 막대가 한 화면에 들어오게 하는 것이
@@ -66,6 +77,7 @@ export function useFitHeight(
       if (!frame) frame = requestAnimationFrame(measure);
     };
     measure();
+    fitted.add(measure);
     window.addEventListener('resize', schedule);
     // 위 내용(안내, 업로드 막대, 사전 박스 줄)이 나타나거나 사라지면 칸의 위치가 바뀐다.
     const ro = new ResizeObserver(schedule);
@@ -73,6 +85,7 @@ export function useFitHeight(
     watched.current = {
       el,
       stop: () => {
+        fitted.delete(measure);
         window.removeEventListener('resize', schedule);
         ro.disconnect();
         cancelAnimationFrame(frame);

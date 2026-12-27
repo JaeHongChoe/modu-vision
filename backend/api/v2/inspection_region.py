@@ -445,13 +445,15 @@ def _scored(project, item, metrics, answers=None):
 
 
 def history_record(project, item):
-    """Do not repeat a legacy zero unsupported by the frozen answers. Leave the audit row intact."""
+    """Hide unsupported zeros and counts measured under another good label. Leave the audit row intact."""
     scores = item.get("metrics") or {}
-    if scores.get("missed") != 0 or project["task"] not in SUPPORTED:
+    if project["task"] not in SUPPORTED or (project["task"] != "classification" and scores.get("missed") != 0):
         return item
     fact = _manifest_region(str(Path(project["project_dir"]).resolve()), item.get("manifestDigest"))
     answers = fact[2] if fact and len(fact) > 2 else None
-    if not fact or (answers and not answers.defective):
+    changed = (answers and answers.task == "classification"
+               and _normal_changed(store.without_photos(*store.metadata(project)), answers))
+    if changed or (scores.get("missed") == 0 and (not fact or (answers and not answers.defective))):
         return dict(item, rankingAllowed=False, metrics=dict(scores, missed=None))
     return item
 
@@ -1019,5 +1021,5 @@ def inspection_region_preview(project_id: str, photo_id: str, request: Request, 
     image = geometry.mask_image(image, region)
     image.thumbnail((edge, edge))
     out = io.BytesIO()
-    image.save(out, "JPEG", quality=92)
+    image.save(out, "JPEG", quality=92, subsampling=0)
     return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})

@@ -775,7 +775,8 @@ REASONS = {
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
         "region_defect", "unverified_source", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
-        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "anomaly_review_band",
+        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "label_added_after_training",
+        "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
         "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",

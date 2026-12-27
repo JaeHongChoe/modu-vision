@@ -16,7 +16,3 @@
 .run-progress-kept .prog {
   margin-top: 0;
 }
-/* 남은 재검이 없어진 시작 카드의 빈자리 */
-.start-kept {
-  visibility: hidden;
-}

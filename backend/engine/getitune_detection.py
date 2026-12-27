@@ -26,6 +26,7 @@ class Detector:
     cancelled = None  # the event of a training that may stop while its model is evaluated
 
     def __init__(self, project, model_id):
+        from backend.api.v2 import model_description
         models = Path(project["models_dir"]).resolve()
         root = trusted_job_dir(model_id, project_models_dir=models)
         if root is None or root.parent != models:
@@ -35,7 +36,7 @@ class Detector:
                 raise ValueError("모델 파일을 확인하십시오.")
         self.root = root
         self.project = project
-        self.meta = model_files.settings(root / "model_meta.json")
+        self.meta = model_description.file(root / "model_meta.json", required=True)
 
     @property
     def overflow_score(self):
@@ -53,8 +54,9 @@ class Detector:
 
     def load_files(self, files):
         """Judge from these bytes only: the settings and every session are taken from them now."""
+        from backend.api.v2 import model_description
         from .enhancement_runtime import from_files
-        self.meta = files.json("model_meta.json")
+        self.meta = model_description.bound(files)
         self.session = files.session("detector.onnx")
         if "orientation.onnx" in files:
             self.orientation = files.session("orientation.onnx")

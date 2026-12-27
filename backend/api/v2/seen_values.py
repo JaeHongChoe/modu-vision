@@ -32,7 +32,7 @@ class Seen(BaseModel):
     # A pass, the needed scale is known and no part of the photo was seen at it (확대 없이 합격). Null: it cannot be said,
     # because the needed scale is not known, or the action is no pass.
     passWithoutEnlargement: bool | None = None
-    originalNotSeen: Literal["not-loaded", "size-unknown", "preview-only"] | None = None
+    originalNotSeen: Literal["loading", "not-loaded", "size-unknown", "preview-only"] | None = None
     overlayOn: bool | None = None         # boxes, masks or the explanation map lay over the photo
     adjusted: bool | None = None          # brightness or contrast was changed
     reasons: list[Reason] | None = Field(default=None, max_length=8)   # what the notice before the second press named

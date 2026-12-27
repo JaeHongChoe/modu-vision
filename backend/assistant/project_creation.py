@@ -41,16 +41,28 @@ _DO = r"(?:해(?:\s*주|$)|하(?:고|세요|십시오|기\b)|할게요|하여)"
 NOT_REQUESTED = "요청에 없는 설정은 변경하지 않았습니다. 바꿀 대상과 설정값을 직접 지정하십시오."
 
 
+def plain(text):
+    """The words as they are matched. A run of blanks becomes one, or one line break: the patterns allow blanks in
+    several places next to each other, and over a long run they would try every way to share it out, on the event
+    loop that also answers the line."""
+    return re.sub(r"\s+", lambda run: "\n" if "\n" in run[0] else " ", unicodedata.normalize("NFKC", text))
+
+
+def _without_quoted_options(text):
+    # Behind the last closing mark no quotation can end, so none is looked for there from every opening one.
+    end = max(map(text.rfind, "’”\"'")) + 1
+    return re.sub(r"""[‘“"']([^’”"']+)[’”"']""",
+                  lambda m: " " if re.search(_ROLE + "|" + _DIRECTION, m[1], re.I) else m[0], text[:end]) + text[end:]
+
+
 def _clauses(words, name):
     """A name, a negative example or a provider's question is not an instruction to change an option."""
     for message in words:
-        text = unicodedata.normalize("NFKC", message)
         # A quoted instruction may itself be the requested new name, including in a request
         # that the provider chose to interpret as a role change instead of a rename.
-        text = re.sub(r"""[‘“"']([^’”"']+)[’”"']""",
-                      lambda m: " " if re.search(_ROLE + "|" + _DIRECTION, m[1], re.I) else m[0], text)
+        text = _without_quoted_options(plain(message))
         if name:
-            title = unicodedata.normalize("NFKC", name)
+            title = plain(name)
             literal = re.escape(title)
             if re.search(_DIRECTION + "|" + _ROLE, title, re.I):
                 text = re.sub(literal, " ", text, flags=re.I)
@@ -103,7 +115,7 @@ def require_access_request(tool, target, words):
     """Require a named change before offering a role or widening the sharing scope."""
     clauses, refused = _options(words, target.get("projectName"))
     if tool == "assign_role":
-        username = re.escape(unicodedata.normalize("NFKC", target["username"]))
+        username = re.escape(plain(target["username"]))
         person = rf"(?<![\w.@-]){username}(?=의|에게|한테|을|를|님|[’”']|\s|$)"
         if _asked(refused, person):
             raise HTTPException(422, NOT_REQUESTED)
@@ -163,7 +175,7 @@ def prepare(body, words):
         values["variant"] = proposal.variant
     if proposal.normalLabel and proposal.normalLabel.strip():
         label = proposal.normalLabel.strip()
-        name = re.escape(unicodedata.normalize("NFKC", label))
+        name = re.escape(plain(label))
         if _asked(clauses, rf"""(?:양품\s*이름표|normal label){_VALUE}[‘“"']?{name}[’”"']?(?=으로|로|입니다|$|\s)"""):
             values["normalLabel"] = label
     for key in RATIOS:

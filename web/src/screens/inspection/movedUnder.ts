@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { fitNow } from '../data/useFitHeight';
 import { MIN_DWELL_MS } from './confirmGate';
 
 /**
  * 안내 한 줄(`line`)의 높이가 바뀌면 그 아래의 단추가 모두 움직인다. 그 순간 누르려던 자리에는 다른 단추가 있다.
  * 포인터가 멈춰 있었는지, 그 자리로 오던 중이었는지는 구별하지 않는다: 바뀐 화면이 보인 지 0.4초가 지날 때까지 움직인
  * 부분(줄과 같은 부모 안에서 줄보다 뒤에 있는 것)의 누름을 받지 않는다. 키와 보조 기술의 누름은 자리와 관계없으므로 그대로 받는다.
+ * 사진 칸이 창에 맞춰 서는 배치에서는 칸이 그만큼 줄어 확정 단추가 제자리에 남는다. 그 단추도 구별하지 않고 0.4초를 기다린다.
  */
 export function usePressAfterMove(line: RefObject<HTMLElement>) {
   const height = useRef(0);
@@ -16,6 +18,7 @@ export function usePressAfterMove(line: RefObject<HTMLElement>) {
     const now = line.current?.offsetHeight ?? 0;
     if (now === height.current) return;
     height.current = now;
+    fitNow();
     const wait: NonNullable<typeof moved.current> = { since: null };
     moved.current = wait;
     cancelAnimationFrame(frame.current);

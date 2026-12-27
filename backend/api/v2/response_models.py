@@ -820,6 +820,7 @@ class ComparedPhotoResult(BaseModel):
 
 
 class ModelResponse(BaseModel):
+    filesUnreadable: bool | None = None
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inputFormatBlocked: bool = False

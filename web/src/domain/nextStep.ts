@@ -42,6 +42,7 @@ const FIELD_REASONS = new Set([
  *   합격 기준을 정하지 못하는 모델(trained_from_nothing 등)도 사진으로 바뀌지 않으므로 여기에 든다.
  */
 export function holdAction(reason: string | null | undefined): HoldAction {
+  if (reason === 'label_added_after_training') return 'retrain';
   if (reason === 'normal_label_changed') return 'role';
   if (reason === 'scratch_initialization' || reason === 'insufficient_localization')
     return 'retrain';

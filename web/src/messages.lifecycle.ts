@@ -269,7 +269,7 @@ export const lifecycle = {
     failed: '보고서를 만들지 못했습니다.',
     interrupted: '서버가 다시 시작되어 보고서 작업이 중단되었습니다. 다시 만드십시오.',
     again: '다시 만들기',
-    downloaded: (name: string) => `${name} 파일을 내려받았습니다.`,
+    downloaded: (name: string) => `${name} 파일 내려받기를 시작했습니다.`,
     modelScope:
       '모델 보고서는 시험 사진과 모델 선택에도 쓴 검증 사진을 구분하고, 판정 기준은 만든 시점의 값을 씁니다.',
     inspectionScope:

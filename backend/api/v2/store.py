@@ -105,18 +105,18 @@ def preview_state(project: dict) -> dict:
     from .photo_pages import preview_connection, metadata, records
 
     with project_lock(project), preview_connection(project) as db:
-        state, _ = metadata(db)
-        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+        state, counts = metadata(db)
+        return dict(state, photoLabels=photo_labels(counts), photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
-        state, _ = metadata(db)
+        state, counts = metadata(db)
         from .approval_revision import previewing
         if not previewing.get():
             finish_partitions(db,project,state)
-        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
+        return dict(state, photoLabels=photo_labels(counts), photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
 def write_state(project: dict, state: dict) -> None:
@@ -163,15 +163,24 @@ def photo_folder(photo):
     return photo.get("storageFolder") or photo["label"]
 
 
+def photo_labels(counts):
+    """Labels with at least one photo, from the same catalogue snapshot as the settings."""
+    labels = counts.get("labels") or {}
+    return sorted(name for name, count in labels.items() if count) if isinstance(labels, dict) else []
+
+
 def without_photos(settings: dict, counts: dict) -> dict:
     """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
-    return dict(settings, photos={}, labels=[*dict.fromkeys([*settings.get("labels", []), *(counts.get("labels") or {})])])
+    from .model_description import catalogue_labels
+    return dict(settings, photos={}, photoLabels=photo_labels(counts),
+                labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
 
 
 def all_labels(state: dict) -> List[str]:
     """Labels with photos plus labels created empty (state["labels"]); an empty label has no folder, so the engine
     never sees a class without photos."""
-    names = {p["label"] for p in state["photos"].values() if p["label"]} | set(state.get("labels", []))
+    from .model_description import catalogue_labels
+    names = {p["label"] for p in state["photos"].values() if p["label"]} | set(catalogue_labels(state))
     return sorted(names, key=str.casefold)
 
 

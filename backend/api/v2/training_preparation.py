@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import model_manifests, original_transfer, photo_pages, store
+from . import model_description, model_manifests, original_transfer, photo_pages, store
 from .errors import ApiV2Error
 from starlette.requests import Request
 
@@ -180,11 +180,9 @@ def submit(request, project, speed, advanced):
         routes._refuse_while_busy(request, project, "새로 학습")
         if advanced and advanced.warmStart:
             require_model_kind(project,advanced.warmStart,kind="inspection")
-            contract_path = Path(project["models_dir"]) / advanced.warmStart / "model_meta.json"
-            if contract_path.is_file():
-                contract = json.loads(contract_path.read_text(encoding="utf-8")).get("trainingContract",{})
-                if advanced.inputSize and contract.get("inputSize") and advanced.inputSize != contract["inputSize"]:
-                    raise ApiV2Error(422,"invalid_options","이전 모델의 입력 크기를 유지하십시오.")
+            contract = model_description.contract(project, advanced.warmStart)
+            if advanced.inputSize and advanced.inputSize != contract["inputSize"]:
+                raise ApiV2Error(422,"invalid_options","이전 모델의 입력 크기를 유지하십시오.")
         from .legacy_inputs import require_catalogue
         require_catalogue(db)
         meta, counts = photo_pages.metadata(db)

@@ -29,8 +29,15 @@ const samples = (bad: number, doubt: number, good: number) =>
     cls: '긁힘',
   }));
 
+/** 사진마다 다른 잡음. 표시 종류와 관계가 없어, 모델이 배경을 보고 보이지 않는 긁힘을 짐작하지 못한다. */
+const noise = (i: number, x: number, y: number) => {
+  let n = Math.imul(i + 1, 73856093) ^ Math.imul(x + 1, 19349663) ^ Math.imul(y + 1, 83492791);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) % 29;
+};
+
 // 분할은 표시 종류별로 사진을 나눈다. 보이는 찍힘 12장과 보이지 않는 긁힘 4장 중
-// 각각 3장과 1장이 시험 몫에 들어간다. 배경이 같은 양품과 섞여도 사진마다 픽셀은 다르다.
+// 각각 3장과 1장이 시험 몫에 들어간다. 모델은 긁힘 사진에서 양품과 같은 것을 보므로 언제나 놓친다.
 const maskSamples = () =>
   Array.from({ length: 28 }, (_, i) => {
     const visible = i < 12;
@@ -39,7 +46,7 @@ const maskSamples = () =>
     const buffer = png(96, (x, y) => {
       if (visible && x >= rect.x && x < rect.x + side && y >= rect.y && y < rect.y + side)
         return [240, 40, 20];
-      return [20 + ((x * 7 + y * 11 + i) % 29), 25, 25];
+      return [20 + noise(i, x, y), 25, 25];
     });
     return {
       name: `plate-${i}.png`,

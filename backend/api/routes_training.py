@@ -1942,7 +1942,8 @@ def _completed_receipt_record(job_id: str, request: Request) -> Optional[JobReco
         metadata_path = expected / 'model_meta.json'
         if metadata_path.is_symlink() or not metadata_path.is_file():
             return None
-        metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
+        from backend.api.v2 import model_description
+        metadata = model_description.optional(metadata_path)
         if (not isinstance(metadata, dict) or metadata.get('task') != task
                 or not isinstance(metadata.get('checkpoint_sha256'), str)
                 or metadata['checkpoint_sha256'] != _file_hash(checkpoint)):
@@ -2019,7 +2020,8 @@ def _job_device_name(record):
     try:
         output=Path(record.output_dir)
         receipt=json.loads((output/'job_receipt.json').read_text(encoding='utf-8'))
-        metadata=json.loads((output/'model_meta.json').read_text(encoding='utf-8')) if (output/'model_meta.json').is_file() else {}
+        from backend.api.v2 import model_description
+        metadata = model_description.optional(output / 'model_meta.json')
         value=receipt.get('device') or metadata.get('device') or _worker_device(record)
         return value if isinstance(value,str) and _DEVICE_NAME.fullmatch(value) else None
     except (ValueError,OSError,TypeError,AttributeError,RecursionError):return None

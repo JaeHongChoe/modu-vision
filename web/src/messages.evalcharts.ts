@@ -8,6 +8,10 @@ import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';
 import { num } from './domain/num';
 
+export const labelRequired = '사진과 이름표에서 양품 이름표를 먼저 지정하십시오.';
+export const labelChanged =
+  '이 모델의 학습 기록에 현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
+
 const changeScope =
   '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진은 자동 합격이 보류되고 합격 후보는 재검으로 넘어갑니다.';
 
@@ -43,8 +47,8 @@ export const evalCharts = {
   loading: '점수 분포를 불러오는 중…',
   loadFailed: '점수 분포를 불러오지 못했습니다. 화면을 새로 고친 뒤 다시 시도하십시오.',
   unavailable: {
-    no_normal_label:
-      '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다. 사진과 이름표 화면에서 양품 이름표를 정하면 점수 분포와 기준 미리 보기가 보입니다.',
+    no_normal_label: labelRequired,
+    normal_label_changed: labelChanged,
     no_validation_scores:
       '이 모델에는 검증 사진의 점수 기록이 없어 점수 분포를 그릴 수 없습니다. 다시 학습하면 기록됩니다.',
     results_unreadable:
@@ -191,6 +195,7 @@ export const evalCharts = {
   blocked: {
     training_cutoff:
       '이 모델은 학습할 때 판정 기준을 정하지 못해 합격 후보를 모두 재검으로 보냅니다. 다른 판정 기준은 미리 보기로만 볼 수 있고, 다시 학습해 판정 기준을 정한 뒤에 더 엄격한 기준을 저장할 수 있습니다.',
+    normal_label_changed: labelChanged,
     review_all_normal:
       '양품 판정을 모두 재검으로 보내는 중입니다(검증에서 확신도 100%로 합격된 불량이 있거나 확인할 양품 비율이 100%입니다). 이 상태에서는 판정 기준을 저장하지 않습니다.',
     permission: '판정 기준은 프로젝트 담당자나 관리자만 저장할 수 있습니다.',

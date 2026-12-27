@@ -28,8 +28,9 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from . import record_wait
 from . import pass_stops, store
-from .errors import ApiV2Error
+from .errors import ApiV2Error, record_in_use
 
 SETTINGS, START, INSPECTIONS = "project_settings_unreadable", "project_not_started", "inspections_unreadable"
 SUMMARY = "project_summary_unavailable"   # the first page could not read it now: nothing is said of its records
@@ -61,7 +62,6 @@ WAITS = dict(
 STOPPED = ("다른 프로그램이 검사 파일을 사용하고 있거나 서버의 저장 공간이 부족하여 검사 결과를 저장하지 못했습니다. 서버의 저장 공간과 "
            "이 파일을 사용하는 프로그램을 확인하십시오.")
 UNREADABLE = (sqlite3.Error, ValueError, TypeError, AttributeError, KeyError)
-_PASSING = ("locked", "busy", "disk is full")   # moments of a file that is well: waited for without a limit
 _CLOSED = ("unable to open", "disk i/o", "readonly", "read-only")   # it is there and does not open (rights, a folder in its place)
 ROUNDS = 2                # in how many rounds of the loop in a row a file did not open before it counts as unreadable
 ROOM_BYTES = 1 << 20      # what has to fit beside an inspection file before a full disk counts as over (``require_room``)
@@ -126,7 +126,7 @@ def _key(project):
 
 def passing(exc):
     """A busy file or a full disk: the next request can find it well."""
-    return isinstance(exc, sqlite3.OperationalError) and any(word in str(exc).lower() for word in _PASSING)
+    return record_wait.busy(exc) or isinstance(exc, sqlite3.OperationalError) and "disk is full" in str(exc).lower()
 
 
 def closed(exc):
@@ -181,6 +181,8 @@ def notice(project, reason, actor):
     if known and not assigned:
         return None
     with _guard:
+        if reason == START and _starts.get(key, {}).get("busy"):
+            reason = SUMMARY   # a retry, never advice to restore a healthy file
         runs = sorted(_inspections.get(key, {}).items(), key=lambda item: item[1]) if reason == INSPECTIONS else []
         mark = _marks.setdefault(key, secrets.token_hex(8))
         since = (_starts[key]["at"] if reason == START and key in _starts else runs[0][1] if runs else _since.get(key))
@@ -223,6 +225,8 @@ def admitted(request, project, actor, open_routes):
     stopped = notice(project, reason, actor)
     if stopped is None:
         raise ApiV2Error(404, "not_found", "프로젝트를 찾을 수 없습니다.")
+    if reason == START and started.get("busy"):
+        raise record_in_use()
     if request.scope["route"].name in open_routes:
         request.state.project_stopped = stopped
         return None
@@ -246,14 +250,17 @@ def forget(app):
 
 def failed(directory, project, exc):
     """What the start of this project raised: it is in the log once, and no pass of the project stands from here on."""
-    from . import live_copies
+    from . import ledger_mark, live_copies
 
     directory = Path(directory)
     project = dict(project or dict(id=directory.name.rsplit("-", 1)[-1], task=None), project_dir=str(directory))
     key, said = _key(project), f"{type(exc).__name__}: {exc}"
     with _guard:
+        if isinstance(exc, ledger_mark.EmptyLedger):
+            _ledgers.setdefault(key, dict(rounds=ROUNDS, stamp=None, damaged=True))
         before = _starts.get(key)
-        _starts[key] = dict(project=project, at=before["at"] if before else _now(), error=said, listed=bool(before and before["listed"]))
+        _starts[key] = dict(project=project, at=before["at"] if before else _now(), error=said,
+                            busy=record_wait.busy(exc), listed=bool(before and before["listed"]))
     if not before or before["error"] != said:
         logging.getLogger(__name__).error("The project %s (%s) could not be started: every other project goes on",
                                           _name(project), project["id"], exc_info=exc)
@@ -319,16 +326,17 @@ def say(directory, what, exc):
     key, said = (str(directory), what), f"{type(exc).__name__}: {exc}"
     with _guard:
         before, _failing[key] = _failing.get(key), said
+    record_wait.remember(directory, exc)
     suspect(key[0], exc)
     if before != said:
         logging.getLogger(__name__).error("%s (%s)", what, Path(directory).parent.name.rsplit("-", 1)[-1], exc_info=exc)
 
 
-def held(directory):
+def held(directory, *, include_busy=True):
     """The project of this folder when its start raised, else None."""
     with _guard:
         entry = _starts.get(str(Path(directory) / "v2"))
-    return entry and entry["project"]
+    return entry["project"] if entry and (include_busy or not entry.get("busy")) else None
 
 
 def unlisted(project):
@@ -386,12 +394,15 @@ def look_at_ledger(directory):
     and read as a whole where something met damage (``suspect``)? A project whose ledger cannot is not started, whatever it
     was doing, and starts again as soon as it can. A ledger that is not there is another case: it is made again
     (``decision_records.exchanged``)."""
-    from . import decision_records
+    from . import decision_records, ledger_mark
 
     key, file = str(directory), directory / decision_records.FILE
     if not os.path.lexists(file):
         with _guard:
             _ledgers.pop(key, None)
+        if (directory / ledger_mark.FILE).is_file():
+            from . import carried
+            carried.ledger_exchanged(directory)
         return
     with _guard:
         kept, at = _ledgers.get(key), _suspects.get(key)
@@ -405,7 +416,8 @@ def look_at_ledger(directory):
         if not (os.access(file, os.R_OK | os.W_OK) and os.access(directory, os.W_OK | os.X_OK)):
             raise sqlite3.OperationalError("attempt to write a readonly database")
         with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            db.execute("select count(*) from sqlite_master").fetchone()
+            table = db.execute("select 1 from sqlite_master where type='table' limit 1").fetchone()
+            ledger_mark.require_tables(directory, table)
             if whole and (found := db.execute("pragma quick_check(1)").fetchone()[0]) != "ok":
                 raise sqlite3.DatabaseError(found)
     except sqlite3.Error as exc:

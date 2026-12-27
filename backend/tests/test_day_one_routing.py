@@ -830,17 +830,18 @@ def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_exi
         assert estimate["fastest"] == []
 
 
-def test_forecast_cannot_propose_evidence_for_an_invalid_normal_role(monkeypatch):
+@pytest.mark.parametrize("required, reason", [(False, "normal_label_changed"), (True, "normal_label_required")])
+def test_forecast_cannot_propose_evidence_for_an_invalid_normal_role(monkeypatch, required, reason):
     from backend.api.v2 import designation, report_tables, routing_forecast, store
 
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, {}, [], False))
-    monkeypatch.setattr(store, "read_state", lambda *_: {})
+    monkeypatch.setattr(store, "read_state", lambda *_: {"normalLabelRequired": required})
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 24, "missed": 0})
     monkeypatch.setattr(routing_forecast, "labelled_defects", lambda *_: 200)
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {
         "reason": "normal_label_changed", "additionalZeroMissDefectsNeeded": 10})
     estimate = routing_forecast.RoutingForecast(**routing_forecast.forecast(None, {"task": "classification"}, "model"))
-    assert estimate.held and estimate.holdReason == "normal_label_changed"
+    assert estimate.held and estimate.holdReason == reason
     assert not estimate.fastest and estimate.defectPhotosToAdd is None
     assert estimate.stored is None and estimate.field is None and estimate.daily is None
 

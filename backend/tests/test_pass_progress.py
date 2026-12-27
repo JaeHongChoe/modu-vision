@@ -140,6 +140,9 @@ def test_a_model_designated_again_starts_its_own_count(monkeypatch):
 def test_a_changed_normal_label_is_named(monkeypatch):
     rows = by_key(listed(monkeypatch, {"activeModelId": "m"}, {"reason": "normal_label_changed"})[0])
     assert rows["normal_label"]["state"] == "unmet"
+    assert rows["normal_label"]["reason"] == "normal_label_changed"
+    required = by_key(listed(monkeypatch, {"normalLabelRequired": True}, {"reason": "normal_label_changed"})[0])
+    assert required["normal_label"]["reason"] == "normal_label_required"
 
 
 # ---------------------------------------------------------------- pace

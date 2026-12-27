@@ -279,7 +279,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   const downloading = page.waitForEvent('download');
   await csv.click();
   expect((await downloading).suggestedFilename()).toMatch(/\.csv$/i);
-  await expect(report).toContainText('CSV 파일을 내려받았습니다.');
+  await expect(report).toContainText('CSV 파일 내려받기를 시작했습니다.');
   await note.getByRole('button', { name: '검사 영향 확인' }).click();
   await expect(
     page.getByText(/보정 전후의 불량 오분류와 과검출을 비교할 수 없습니다/),

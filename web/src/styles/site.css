@@ -1197,10 +1197,75 @@ textarea.folder-entry[wrap='off'] {
 }
 /* 운영 현황의 알림 묶음과 상태 칸: 관리 요약에서 바로 열 때 고정된 머리 아래에 보인다. */
 .op-notices {
+  max-height: var(--fit-h);
+  overflow-y: auto;
+  scrollbar-color: var(--text-3) var(--surface-2);
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: var(--s-6);
 }
+.op-notices > * {
+  flex-shrink: 0;
+}
+.op-notices:has(.op-notice-row) {
+  --notice-height: calc(var(--s-6) + var(--s-2));
+  max-height: calc(round(down, var(--fit-h), var(--notice-height) + 1px) + 1px);
+  gap: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.op-notices:has(.op-notice-row) > :not(.op-notice-row) {
+  padding: var(--s-2) var(--s-3);
+}
+.op-notice-row + .op-notice-row {
+  border-top: 1px solid var(--line);
+}
+.op-notice-head,
+.op-notice-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.op-notice-head {
+  padding-right: var(--s-3);
+}
+.op-notice-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--notice-height);
+  padding: var(--s-1) var(--s-3);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  outline-offset: calc(-1 * var(--s-1));
+}
+.op-notice-head:has(> .op-notice-toggle:hover),
+.op-notice-head:has(> .op-notice-toggle[aria-expanded='true']) {
+  background: var(--surface-2);
+}
+.op-notice-row > :not(.op-notice-head) {
+  padding: var(--s-2) var(--s-3) var(--s-3);
+}
+.op-notice-toggle span:last-child {
+  white-space: nowrap;
+  color: var(--review);
+}
+.op-notice-frame {
+  position: relative;
+}
+.op-notices:has(.op-notice-row) > .op-notice-total {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  padding: 0 0 var(--s-1);
+}
+.op-notice-frame:has(.op-notices:empty),
 .op-notices:empty {
   display: none;
 }
@@ -1215,4 +1280,25 @@ textarea.folder-entry[wrap='off'] {
   align-items: center;
   gap: var(--s-1) var(--s-3);
   margin-top: var(--s-1);
+}
+
+.op-pass-change {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  font-size: var(--fs-ui);
+  padding-block: var(--s-1);
+}
+.op-pass-change details {
+  flex: 1;
+  min-width: 0;
+}
+.op-pass-change .link {
+  flex: none;
+}
+.op-rejects > * {
+  margin-top: var(--s-2);
+}
+.op-rejects ul {
+  font-size: var(--fs-sm);
 }

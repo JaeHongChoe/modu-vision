@@ -10,6 +10,7 @@ from itertools import groupby, islice
 from typing import Literal
 from uuid import uuid4
 
+from . import record_wait
 from .paging import Limit, Offset, visible_projects
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
@@ -405,7 +406,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 if not root.is_symlink() and (closed := unstarted.does_not_open(root)):
                     raise closed
                 if store.run_file(root) and not (root.is_symlink() or os.path.islink(root / "run.sqlite")):
-                    with closing(sqlite3.connect((root / "run.sqlite").as_uri() + "?mode=ro", uri=True)) as run_db:
+                    with closing(sqlite3.connect((root / "run.sqlite").as_uri() + "?mode=ro", uri=True,
+                                                timeout=record_wait.seconds(root.parent.parent, 5))) as run_db:
                         specs[run] = stored_values.run_spec(run_db)
             except unstarted.UNREADABLE as exc:
                 if unstarted.passing(exc):
@@ -425,7 +427,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             ledger.lstat()
         except FileNotFoundError:
             return
-        with closing(sqlite3.connect(":memory:", uri=True, timeout=15)) as db:
+        with closing(sqlite3.connect(":memory:", uri=True, timeout=record_wait.seconds(ledger.parent, 15))) as db:
             decision_records.record_recovery.as_text(db, ledger.parent)
             db.execute("ATTACH DATABASE ? AS mes", (ledger.as_uri() + "?mode=ro",))
             # The first writer may have opened the file but not yet committed its schema.
@@ -463,7 +465,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                   **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
                 if damaged:
-                    fields.update(reason=reason or stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
+                    fields.update(reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
                 yield row("line", did, **fields)
             if only_line:
                 return
@@ -683,7 +685,8 @@ def _today(primary, request):
             return _read_queue(project, request, summary=True, today=True)
         except ApiV2Error as exc:
             code = exc.code if exc.code in ("review_origin_missing", carried.CHECK_RUNNING) else "unavailable"
-        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+            record_wait.remember(store.v2_dir(project), exc)
             code = "unavailable"
         # One damaged catalogue must not hide work in other projects. Do not
         # expose local paths, photo names or low-level errors in the response.
@@ -696,6 +699,9 @@ def _today(primary, request):
     others = {}
     for project in visible_projects(request):
         if project["id"] == primary["id"]:
+            continue
+        if project in getattr(request.state, "left_out", ()):
+            unavailable[project["id"]] = "unavailable"
             continue
         other = read(project)
         if other is not None and project["id"] not in unavailable:
@@ -887,7 +893,7 @@ def open_differences(project, state, deleted, listed):
     found, answered = [], set()
     if not ledger.is_file():
         return found, answered
-    with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+    with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(ledger.parent, 15))) as db:
         if not db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
             return found, answered
         decision_records.record_recovery.as_text(db, ledger.parent)

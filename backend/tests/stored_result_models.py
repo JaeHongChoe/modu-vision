@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
+from backend.tests.model_fixture import write_model
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import designation, detection, model_manifests, routes, store
 from backend.tests.test_api_v2 import create, png
@@ -30,10 +31,10 @@ def two(server, monkeypatch, tmp_path):  # noqa: F811
     app, client = server
     original = routes._model
 
-    def lookup(request, project, model_id, *, kind=None):
+    def lookup(request, project, model_id, *, kind=None, require_files=True):
         if model_id in (WHOLE, HARMED):
             return routes.require_model_kind(project, model_id, kind=kind)
-        return original(request, project, model_id, kind=kind)
+        return original(request, project, model_id, kind=kind, require_files=require_files)
 
     monkeypatch.setattr(routes, "_model", lookup)
 
@@ -98,8 +99,7 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
     entry = dict(splitCounts=dict(train=0, val=len(rows), test=0))
     if task == "classification":
         entry["splitCounts"] = dict(train=0, val=0, test=len(rows))
-        (root / "classifier.onnx").touch()
-        write("model_meta.json", dict(classes=["NG", "OK"]))
+        write_model(root)
         answers = [("NG" if bad else "OK", "OK" if passed or not bad else "NG", .99) for _, _, bad, passed in rows]
         write("validation_scores.json", answers)
         listed = [dict(photoId=pid, name=name, truth=t, prediction=p, confidence=c)
@@ -111,8 +111,7 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
             predictionRows=listed, evaluatedAt="2026-12-12T00:00:00+00:00",
             confusion=dict(labels=["NG", "OK"], cells=[[DEFECTS - missed, missed], [0, GOOD]]))
     elif task == "anomaly":
-        (root / "patchcore.onnx").touch()
-        write("patchcore-input.json", dict(anomalyPolicyVersion=3, targetReviewShare=.1))
+        write_model(root, task)
         # The cut-off is the lowest score of a defect it was set with: only a defect kept for the test can be passed.
         entry["splitCounts"] = dict(train=0, val=len(rows) - missed, test=missed)
         write(FILES[task], [dict(photoId=pid, name=name, label="defect" if bad else "good", split="test" if passed else "val",
@@ -121,10 +120,9 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
     else:
         seed_approved_dense_fixture(project, model, weights, monkeypatch)
         meta = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+        write_model(root, task, **meta)
         counts = lambda bad, passed: dict(found=int(bad and not passed), missed=int(passed), false=0)  # noqa: E731
         if task == "detection":
-            (root / "detector.onnx").touch()
-            write("model_meta.json", dict(meta, classes=["scratch"], confidence=.5))
             box = [BOX["x"], BOX["y"], BOX["x"] + BOX["w"], BOX["y"] + BOX["h"], 0]
             write("getitune-input.json", dict(rows=[[f"/{name}", [box] if bad else [], "val", pid, name] for pid, name, bad, _ in rows]))
             write(FILES[task], dict(
@@ -136,8 +134,6 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
                 photosWithMatchedDefect=DEFECTS - missed, totalPhotos=len(rows), inclusiveCutoff=True, confidenceThreshold=.5,
                 defaultThreshold=.5, iouThreshold=.5, evaluatedAt="2026-12-12T00:00:00+00:00"))
         else:
-            (root / "segmenter.onnx").touch()
-            write("model_meta.json", dict(meta, classes=["background", "scratch"]))
             region = dict(BOX, cls="scratch", area=121)
             write(FILES[task], [dict(
                 inferenceSeconds=.01, photoId=pid, name=name, split="val", width=64, height=64, maskClasses=["scratch"], predictionKey=None,

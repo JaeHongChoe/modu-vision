@@ -6,6 +6,7 @@ import json
 import logging
 import sqlite3
 
+from . import record_wait
 from . import stored_values
 
 _upgrades = ThreadPoolExecutor(max_workers=2, thread_name_prefix="inspection-counts")
@@ -196,7 +197,7 @@ def _affected_intervals(db, root):
     catalog = root.parent.parent / "catalog.sqlite"
     if catalog.is_symlink() or not catalog.is_file():
         return
-    with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as project:
+    with closing(sqlite3.connect(catalog.resolve().as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(root.parent.parent, 30))) as project:
         blocked = {mid for mid, in project.execute("SELECT id FROM jobs WHERE json_extract(body,'$.inputFormatBlocked')=1")}
     if not blocked:
         return
@@ -313,7 +314,7 @@ def initialize(db, *, legacy_root=None):
 
 
 def _connect(root):
-    return closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=rw", uri=True, timeout=30))
+    return closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=rw", uri=True, timeout=record_wait.seconds(root.parent.parent, 30)))
 
 
 def _upgrade(root):

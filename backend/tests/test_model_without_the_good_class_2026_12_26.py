@@ -4,7 +4,6 @@ than one of them passes nothing by any (R368).
 The project was set up to say 합격 and 불합격. After such a change of the good label the operating model gave no verdict at
 all: nothing passed, no defect was rejected, no photo was in a list, and no page said why. Now each photo goes to a person,
 at every door and with one reason. Stand-ins as in ``test_earlier_good_name_by_a_photo_2026_12_26``, whose site this uses."""
-import json
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,11 +12,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import save_good_label
 from backend.api.v2 import decision_records, designation, field_evidence, inspection, routes, store
 from backend.engine import patch_runtime
 from backend.engine.class_semantics import class_semantics_record
-from backend.engine.enhancement_runtime import LEARNED
+from backend.api.v2.enhancement_options import EnhancementRecipe
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.test_api_v2 import move_photos, photos
 from backend.tests.test_crosscheck_paths import until
@@ -188,7 +188,7 @@ def test_what_a_person_finds_on_such_a_photo_is_no_evidence_for_the_model(site, 
             sums = [field_evidence.summarize(field_evidence.assignments(db, key)) for key in keys]
         return sum(row["caught"] for row in sums), sum(row["missed"] for row in sums)
     assert found_by_a_person() == (0, 0)
-    earlier_rename(place, SCRATCH, OLD)
+    earlier_rename(place, "흠집", OLD)   # the defect takes back the name that the model learned; an unknown one would hold it
     assert designation.migrate(place.project)   # "Fine" is a label of today: the model has one good class
     assert store.normal_names(place.state()) == [GOOD]
     assert found_by_a_person() == (0, 1)   # the same answer of the model on such a part is a miss
@@ -199,7 +199,7 @@ def test_a_project_without_a_good_label_counts_its_good_classes_as_before(site, 
     place = site("good")
     place.train()
     path = Path(place.project["models_dir"]) / MODEL / "model_meta.json"
-    path.write_text(json.dumps(dict(classes=["good", "ok", CRACK])), encoding="utf-8")
+    write_model(path.parent, classes=["good", "ok", CRACK])
     with store.transaction(place.project) as state:
         for key in ("normal_label", "explicit_roles", "variant"):
             state.pop(key, None)
@@ -243,9 +243,9 @@ def test_the_other_kinds_of_classifier_give_the_same_reason(site, monkeypatch, k
         model = patch_runtime.Runtime(None, meta)
         monkeypatch.setattr(patch_runtime.Runtime, "predict", lambda self, source: dict(prediction=CRACK, confidence=.99, verdict="NG"))
     else:
-        spec = dict(method=sorted(LEARNED)[0])
+        spec = EnhancementRecipe(name="화질 개선", method="realesrnet").resolved()
         path = Path(place.project["models_dir"]) / MODEL / "model_meta.json"
-        path.write_text(json.dumps(dict(meta, enhancement=spec)), encoding="utf-8")
+        write_model(path.parent, enhancement=spec, **meta)
         with store.edit_job(place.project, MODEL) as entry:
             entry["enhancement"] = spec
         model = SimpleNamespace(metadata=meta, files=None, root=path.parent, predict=lambda image: (CRACK, .99), validation_scores=lambda: None)

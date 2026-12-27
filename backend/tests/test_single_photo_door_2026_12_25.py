@@ -13,6 +13,7 @@ import pytest
 from fastapi import Request, UploadFile
 from PIL import Image
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import (anomaly, designation, drift_watch, field_evidence, inspection, inspection_region, line_inference,
                             localization_gate, store)
 from backend.tests.stored_result_models import HARMED, WHOLE, two  # noqa: F401
@@ -143,8 +144,16 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
         client, base, project = two(task)
         if not weights and task in ("anomaly", "segmentation"):
             # A bound engine must have an identity, even when the network response is a stand-in.
-            name = "patchcore.onnx" if task == "anomaly" else "segmenter.onnx"
-            (Path(project["models_dir"]) / WHOLE / name).unlink()
+            # Leave only scores and provenance. A declared but missing ONNX graph fails before binding.
+            root = Path(project["models_dir"]) / WHOLE
+            if task == "anomaly":
+                (root / "patchcore.onnx").unlink()
+                (root / "patchcore-input.json").unlink()
+            else:
+                (root / "segmenter.onnx").unlink()
+                path = root / "model_meta.json"
+                meta = json.loads(path.read_text())
+                path.write_text(json.dumps({k: meta[k] for k in ("classes", "initialWeightsSha256", "pretrained")}))
         change(project, dict(fieldAuditPercent=0, secondCheckPercent=0))
         if task == "anomaly":
             assessed = anomaly.assessment
@@ -224,9 +233,7 @@ def test_a_patch_model_passes_nothing_at_any_door(doors, monkeypatch, task, oper
     from backend.engine import patch_runtime
     project, ask = doors(task)
     root = Path(project["models_dir"]) / WHOLE
-    (root / "patch.onnx").touch()
-    meta = dict(task=task, threshold=.5, classes=["NG", "OK"], normalClasses=["OK"], patchSize=64, stride=64)
-    (root / "model_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    meta = write_model(root, "patch", task=task, patchSize=64, stride=64)
     answer = dict(width=64, height=64, score=.1, candidates=[], regions=[], verdict="REVIEW", reason="automatic_pass_suspended",
                   threshold=.5, verdictAtThreshold="OK", **(dict(prediction="OK", confidence=.9) if task == "classification" else {}))
 

@@ -115,40 +115,42 @@ def smallest_mask(db, project):
     rows = db.execute("""select id, json_extract(body,'$.name'), coalesce(json_extract(body,'$.revision'),0) from photos
                          where json_extract(body,'$.reviewed')
                            and exists(select 1 from json_each(body,'$.defectPixels')) order by added, id""").fetchall()
-    until = time.monotonic() + BUDGET
-    best, complete = None, True
-    with closing(_sizes(project)) as sizes, sizes:
-        known = {(pid, revision): side for pid, revision, side in sizes.execute(f"select photo,revision,side from {SIZES}")}
-        for pid, name, revision in rows:
-            if (pid, revision) not in known:
-                if time.monotonic() > until:
-                    complete = False
-                    continue
-                (png,) = db.execute("select json_extract(body,'$.maskPng') from photos where id=?", (pid,)).fetchone()
-                known[pid, revision] = side = mask_side(png) if png else None
-                sizes.execute(f"insert or replace into {SIZES} values(?,?,?)", (pid, revision, side))
-            side = known[pid, revision]
-            if side is not None and (best is None or side < best[0]):
-                best = side, pid, name
-    return best, complete
-
-
-def _sizes(project):
     path = store.v2_dir(project) / FILE
-    # ``side`` null: an empty mask.
-    schema = f"create table if not exists {SIZES}(photo text primary key, revision integer, side real) without rowid"
     for attempt in range(2):
-        db = sqlite3.connect(path, timeout=5)
+        # Only damage reported by the disposable database permits deleting it. Reading a mask
+        # from the catalogue may itself raise a DatabaseError.
+        reading_mask = False
         try:
-            db.execute("pragma synchronous=off")   # nothing here is lost for good: a mask is measured again
-            db.execute(schema)
-            db.execute("drop table if exists sizes")   # one region for each photo, all classes together
-            return db
+            with closing(sqlite3.connect(path, timeout=5)) as sizes, sizes:
+                _sizes(sizes)
+                known = {(pid, revision): side for pid, revision, side in sizes.execute(f"select photo,revision,side from {SIZES}")}
+                until = time.monotonic() + BUDGET
+                best, complete = None, True
+                for pid, name, revision in rows:
+                    if (pid, revision) not in known:
+                        if time.monotonic() > until:
+                            complete = False
+                            continue
+                        reading_mask = True
+                        (png,) = db.execute("select json_extract(body,'$.maskPng') from photos where id=?", (pid,)).fetchone()
+                        known[pid, revision] = side = mask_side(png) if png else None
+                        reading_mask = False
+                        sizes.execute(f"insert or replace into {SIZES} values(?,?,?)", (pid, revision, side))
+                    side = known[pid, revision]
+                    if side is not None and (best is None or side < best[0]):
+                        best = side, pid, name
+            return best, complete
         except sqlite3.DatabaseError as error:
-            db.close()
-            if attempt or isinstance(error, sqlite3.OperationalError):
+            if attempt or reading_mask or getattr(error, "sqlite_errorcode", 0) & 255 not in (
+                    sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
                 raise
-            path.unlink(missing_ok=True)   # damaged
+            path.unlink(missing_ok=True)
+
+
+def _sizes(db):
+    db.execute("pragma synchronous=off")   # nothing here is lost for good: a mask is measured again
+    db.execute(f"create table if not exists {SIZES}(photo text primary key, revision integer, side real) without rowid")
+    db.execute("drop table if exists sizes")   # one region for each photo, all classes together
 
 
 def labelled(project):

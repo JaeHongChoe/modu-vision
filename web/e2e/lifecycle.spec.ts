@@ -1,3 +1,4 @@
+import { captureLabelPage } from './label-page';
 import { expect, test } from '@playwright/test';
 
 // 모델 삭제, 검사 보관·삭제, 저장 공간과 보관 설정, 보고서. 가짜 어댑터 위에서 돈다.
@@ -112,8 +113,11 @@ test('보고서: 만드는 중 → HTML·XLSX 내려받기', async ({ page }) =>
   expect((await html).suggestedFilename()).toMatch(
     /_모델 결과 보고서_\d{4}-\d{2}-\d{2}_\d{4}\.html$/,
   );
+  await expect(page.getByText('HTML 파일 내려받기를 시작했습니다.')).toBeVisible();
   const xlsx = page.waitForEvent('download');
   await page.getByRole('button', { name: 'XLSX로 내려받기' }).click();
+  await expect(page.getByText('XLSX 파일 내려받기를 시작했습니다.')).toBeVisible();
+  await captureLabelPage(page, 'report');
   expect((await xlsx).suggestedFilename()).toMatch(
     /_모델 결과 보고서_\d{4}-\d{2}-\d{2}_\d{4}\.xlsx$/,
   );

@@ -19,7 +19,7 @@ export interface SeenRecord {
   /** 확대 없이 합격. 필요한 배율을 모르거나 합격이 아니면 null */
   passWithoutEnlargement: boolean | null;
   originalNotSeen: StageValues['originalNotSeen'];
-  /** 박스·영역 또는 모델이 본 곳이 사진 위에 있었다 */
+  /** 테두리나 색 표시가 켜져 있었다. 색을 지우고 합격한 경우 안내 사유에 cover가 남는다. */
   overlayOn: boolean;
   adjusted: boolean;
   /** 두 번째 누름 앞의 안내가 말한 사유와, 두 누름 사이의 시간 */

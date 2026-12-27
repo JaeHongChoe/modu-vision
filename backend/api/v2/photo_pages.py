@@ -5,6 +5,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+from . import record_wait
 from . import legacy_inputs, review_claims, store
 
 SCHEMA = """
@@ -141,7 +142,7 @@ def connection(project):
         with preview_connection(project) as db:
             yield db
         return
-    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=WAIT_SECONDS)
+    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=record_wait.seconds(store.v2_dir(project), WAIT_SECONDS))
     try:
         create(db, project)
         legacy_inputs.ensure_index(db, project)
@@ -278,7 +279,7 @@ def write_metadata(db, project, state, *, first=False):
     from .label_order import keep; keep(db, state, counts)
     counts["_duplicates"] = len(_duplicates(state))
     _stamp_labels(db, state, counts)
-    meta = {k: v for k, v in state.items() if k not in ("photos", "jobs")}
+    meta = {k: v for k, v in state.items() if k not in ("photos", "jobs", "photoLabels")}
     state[REVISION] = next_revision(db, meta)
     if not db.execute("UPDATE meta SET body=?,counts=? WHERE id=1", (json.dumps(meta), json.dumps(counts))).rowcount:
         db.execute("INSERT INTO meta VALUES(1,?,?)", (json.dumps(meta), json.dumps(counts)))

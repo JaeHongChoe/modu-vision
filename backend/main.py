@@ -19,6 +19,7 @@ import logging
 import os
 import secrets
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -179,6 +180,10 @@ class ProjectContextMiddleware:
                     from starlette.concurrency import run_in_threadpool
                     try:
                         seen = await run_in_threadpool(visible, project, state['team_actor'])
+                    except sqlite3.OperationalError as exc:
+                        # This access check runs outside FastAPI's exception middleware.
+                        response = await self.project_app.exception_handlers[sqlite3.OperationalError](Request(scope), exc)
+                        return await response(scope, receive, send)
                     except ApiV2Error:
                         seen = True  # its settings cannot be read: access.enforce answers with the reason
                     if not seen:
@@ -334,6 +339,7 @@ async def _admitted_lifespan(app: FastAPI):
     from backend.api.v2 import evaluation_newness, inspection_writes
     if hasattr(app.state, "inspection_shutdown") and app.state.inspection_shutdown.is_set():
         inspection_writes.start(app)  # a second lifespan needs a fresh admission gate
+    index_fill = None
     try:
         # Startup may partially recover workers before a failure or supervisor
         # EOF. Cleanup must also run when the suspended lifespan is finalized
@@ -344,13 +350,13 @@ async def _admitted_lifespan(app: FastAPI):
         recover_local_jobs(training_job_manager)
         from backend.api.v2 import prelabel, search_jobs
         app.state.search_shutdown = False
-        search_jobs.recover(app)
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
             from backend.api.v2 import designation, inspection_retention, line_originals
-            # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
+            # Before any search or watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
+            search_jobs.recover(app)
             inspection.recover_watches(app)
             inspection_retention.start(app)
             line_originals.start(app)
@@ -367,6 +373,8 @@ async def _admitted_lifespan(app: FastAPI):
             # The first start after an update reads the stored evaluations of a project once more.
             from backend.api.v2 import missed_evidence
             missed_evidence.start_reading(app)
+            from backend.api.v2 import operation_trends
+            index_fill = operation_trends.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
         from backend.engine.worker_preflight import sweep_stale_runs
@@ -383,6 +391,8 @@ async def _admitted_lifespan(app: FastAPI):
             # are in a moment to end, so nothing of this service touches a store after it has stopped.
             for worker in getattr(app.state, "inspection_threads", ()):
                 worker.join(max(0, until - time.monotonic()))
+            if index_fill is not None:
+                index_fill.join()  # Never report a stopped service with an index transaction still in flight.
             app.state.inspection_threads = []
             # Repeats still to be returned stay queued in the ledger and are returned at the next start.
             from backend.api.v2 import carried
@@ -473,10 +483,10 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     app.state.accounts=AccountStore(Path(shared_auth_dir)/'accounts.sqlite') if shared_auth_dir else None
     from backend.engine.migration_guard import ProjectMaintenanceMiddleware
     from backend.api.v2.evaluation_jobs import PageRequests
-    app.add_middleware(PageRequests)
     app.add_middleware(ProjectMaintenanceMiddleware, project_app=app)
     app.add_middleware(ProjectStorageScopeMiddleware, project_app=app)
     app.add_middleware(ProjectContextMiddleware, project_app=app)
+    app.add_middleware(PageRequests)  # include the first team access check in the reading budget
     if app.state.accounts is not None:
         from backend.api.shared_authorization import SharedAuthorizationMiddleware
         app.add_middleware(SharedAuthorizationMiddleware,project_app=app)

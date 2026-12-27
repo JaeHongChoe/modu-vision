@@ -17,6 +17,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from backend.tests.model_fixture import write_model
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import evaluation_newness, inspection, store
 from backend.main import create_app
@@ -42,7 +43,7 @@ def seed(project_dir, *, missed=False, waiting=False, few=False, unnumbered=Fals
         api.close()
     project = project_of(project_dir, project_id)
     meta = Path(project["models_dir"]) / MODEL / "model_meta.json"
-    meta.write_text(json.dumps({"classes": ["NG", "OK"], "passGate": {"normalClass": "OK", "cutoff": .98}}))
+    write_model(meta.parent, passGate={"normalClass": "OK", "cutoff": .98})
     mark_designated(project_dir, project_id, MODEL)
     now = datetime.now(timezone.utc)
     rows = parts(missed, waiting, few)
