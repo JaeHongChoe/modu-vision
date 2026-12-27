@@ -294,7 +294,8 @@ test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 �
     'href',
     /\/help\/administrator#/,
   );
-  // 통보 카드의 입력 칸에 초점을 두고 F1: 결정 통보 절이 열린다
+  // 통보 카드의 입력 칸에 초점을 두고 F1: 결정 통보 절이 열린다. 저장된 주소를 읽기 전의 칸은 초점을 받지 않는다.
+  await expect(page.getByLabel('수신 주소')).toBeEnabled();
   await page.getByLabel('수신 주소').focus();
   const opened = context.waitForEvent('page');
   await page.keyboard.press('F1');

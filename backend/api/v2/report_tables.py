@@ -288,12 +288,12 @@ def restoration_summary(result):
     return table
 
 
-def model_rows(request, project, model_id):
+def model_rows(request, project, model_id, *, recorded_result=None):
     """The model report's evaluation photos with the operating verdict each one takes under the current policy.
 
     The routing forecast reads the same rows, so the report, the forecast and inspection share one rule
     (verdict.routed). Returns (result, state, entry, policy, rows, policy_known)."""
-    result = routes.model_results(project["id"],model_id,request)
+    result = recorded_result if recorded_result is not None else routes.model_results(project["id"],model_id,request)
     from . import model_manifests
     state = model_manifests.model_state(project, model_id)
     entry = stored_results.row(project, model_id, state["jobs"][model_id])
@@ -390,7 +390,9 @@ def model_rows(request, project, model_id):
         # Which of them the model misses is not measured: nobody can tell which of its answers mean good.
         rows = [dict(row, verdict="REVIEW", verdictAtThreshold=None, defective=None, reason=policy["everyPhotoAsked"]) for row in rows]
         policy_known = bool(rows)
-    return result, state, entry, policy, rows, policy_known
+    from .model_use import display
+    use = display(project, current, model_id, result, policy, rows, policy_known)
+    return dict(result, modelUse=use), state, entry, policy, rows, policy_known
 
 
 def _classification_validation_line(project, model_id, entry, current, facts, validation):
@@ -844,6 +846,15 @@ def make_inspection(request, project, root, generated, job_id=None):
             with decision_records.connection(store.v2_dir(project)) as ledger:
                 unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
                 heading = stops.heading
+                from . import operation_trends, record_recovery
+                # The same per-photo facts as the operating totals. A later return to review cannot
+                # turn an automatic pass at intake into a held pass candidate.
+                intake = {
+                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word)))
+                    for identifier, routed, held, human_word in ledger.execute(
+                        "select id,routed,held,human from mes.trend_facts where id>=? and id<? and trial=0",
+                        record_recovery.keys(jid))
+                }
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         taken = report_first_page.TakenBack(actions, current, jid, histories, spec.get("createdAt"))
         for raw in db.execute("select * from photos order by id"):
@@ -905,8 +916,9 @@ def make_inspection(request, project, root, generated, job_id=None):
                    state or settled_state(final, by_photo.get(pid))]
             criterion = value.get("passCriterion") or {}
             row.extend([PASS_RULE_LABELS.get(criterion.get("rule")), criterion.get("reason")])
-            (misses if automatic == "OK" and final == "NG" else others).append(row)
-            counts["falseRejects"] += automatic == "NG" and final == "OK"
+            routed, held_as = intake.get(f"{jid}-{pid}", (pid in intake_holds, None))
+            first = "REVIEW" if routed else automatic
+            (misses if first == "OK" and final == "NG" else others).append(row)
             processed = raw["result"] is not None
             if processed:
                 category = "표본 확인" if blind_sample(value) else value.get("prediction") or automatic
@@ -914,8 +926,8 @@ def make_inspection(request, project, root, generated, job_id=None):
             else:
                 counts[("class", "미처리", "미처리")] += 1
                 counts["미처리"] += 1
-            first = "REVIEW" if pid in intake_holds else automatic
-            outcomes.append(dict(automatic=automatic, first=first, final=final, override=override, processed=processed))
+            outcomes.append(dict(id=pid, automatic=automatic, first=first, final=final, override=override,
+                                 heldMiss=held_as == "held_ng", processed=processed))
             moments.append(timestamp(value["reviewedAt"]))
         decisions.rows = misses + others
         if progress:
@@ -945,12 +957,18 @@ def make_inspection(request, project, root, generated, job_id=None):
         else:
             counted = review_counts.inspected((row["first"], row["final"], row["processed"]) for row in outcomes)
             info.rows.extend([["처리한 사진", counted["judged"]], ["미처리", counted["unprocessed"]]])
-            info.rows.extend([["놓친 불량 정정",len(misses)],["과검출 정정",counts["falseRejects"]],["처음 재검",counted["sent"]],["확인 대기",counted["waiting"]]])
+            opposing = report_cover.opposing_passes(outcomes)
+            given = any(row["processed"] and row["first"] == "OK" for row in outcomes)
+            info.rows.extend([["놓친 불량 정정", len(misses) if given else "자동 합격 없음"],
+                              ["모델 판단과 다르게 합격", len(opposing)],
+                              ["처음 재검", counted["sent"]], ["확인 대기", counted["waiting"]]])
         info.rows.append(["검사 검토자",", ".join(sorted(reviewers)) or None])
         classes = Table("종류·판정별 집계", ("모델 분류·판정","현재 판정","사진 수"))
         classes.rows.extend([label(k[1]),label(k[2]),count] for k,count in counts.items() if isinstance(k,tuple))
         history = periods.tables(db, project["task"], person, timestamp) if periods.ends else ()
         tables = Tables([info, *history, classes, decisions, changes, regions, region_changes])
+        if not sorting and opposing:
+            tables.append(Table("모델 판단과 다르게 합격한 사진", ("사진 번호",), [[pid] for pid in opposing]))
         if checks.rows:
             tables.append(checks)
     from backend.engine.job_store import ledger

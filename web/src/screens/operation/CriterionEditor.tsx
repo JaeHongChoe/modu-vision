@@ -396,6 +396,7 @@ export function CriterionEditor({
               </>
             )}
           </p>
+          {restricted && !loweringBlocked && <p className="small warn">{M.beforeRaise}</p>}
           {loweringBlocked && (
             <p className="form-error" role="alert">
               {M.noLowering}

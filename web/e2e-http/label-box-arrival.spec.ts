@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { api, upload } from './site-helpers';
-import { H, SIDE, W, blobPhoto, padPhoto, photosOf } from './label-photos';
+import { H, SIDE, W, blobPhoto, padPhoto, photosOf, waitForMarks } from './label-photos';
 
 /**
  * 그린 박스가 도착하는가 (실제 서버, R132). 우연을 기다리지 않고 순서를 정해 놓고 본다.
@@ -673,4 +673,43 @@ test('영역: 저장하는 동안 다시 읽은 목록이 늦게 와도 저장�
     save.open();
     list.open();
   }
+});
+
+test('다시 읽은 보조 도구 제안은 보자마자 누른 A로 채택하지 않는다', async ({ page }) => {
+  const { id, files } = await detection(page, '바뀐 제안');
+  const calls = await standInAssist(page, id, Promise.resolve());
+  await page.goto(`/p/${id}/data`);
+  await expect(stageOf(page)).toHaveAttribute('aria-busy', 'false');
+  await page.getByRole('button', { name: '보조 도구' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '첫 제안은' })).toBeVisible();
+  await drag(page, files[0]!.pads[0]!);
+  const box = stageOf(page).locator('.box.proposal');
+  await expect(box).toBeVisible();
+  const photo = (await photosOf(id))[0]!;
+  await page.route(/\/smart-proposal$/, (route) =>
+    route.fulfill({
+      json: {
+        id: 'changed',
+        revision: photo.revision,
+        digest: '',
+        maskPng: '',
+        polygons: [],
+        tightBox: [0, 0, SIDE, SIDE],
+        rotatedBox: [],
+        score: 1,
+      },
+    }),
+  );
+  await stageOf(page).focus();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect(box).toHaveCSS('left', '0px');
+  await page.keyboard.press('a');
+  await expect(page.getByText(/제안이 방금 바뀌어/)).toBeVisible();
+  expect(calls.accepts).toBe(0);
+  await waitForMarks(page);
+  await page.keyboard.press('a');
+  await expect.poll(() => calls.accepts).toBe(1);
 });

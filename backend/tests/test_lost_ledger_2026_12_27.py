@@ -1,5 +1,6 @@
 """R215 and R79. The absence of a known ledger and an empty copy of it are different incidents."""
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -232,17 +233,17 @@ def test_bad_mark_at_pages_start_and_loss(reviewers, bad, monkeypatch, caplog):
     ledger = make(folder)
     path = folder / ledger_mark.FILE
     original = Path.read_bytes
-    denied = None
+    denied = []
 
     def read(current):
-        if current == path and current.stat().st_ino == denied:
+        if current == path and any(os.path.samestat(current.stat(), os.fstat(stream.fileno())) for stream in denied):
             raise PermissionError()
         return original(current)
 
     def damage():
-        nonlocal denied
         if bad is None:
-            denied = path.stat().st_ino
+            # Kept open. The number of a closed file may be given to the file that takes its place.
+            denied.append(path.open("rb"))
         else:
             path.write_bytes(bad)
 
@@ -268,6 +269,8 @@ def test_bad_mark_at_pages_start_and_loss(reviewers, bad, monkeypatch, caplog):
     records.forget(folder)
     _restart(project, service=True)
     assert pages()["hadAddress"] is True
+    for stream in denied:
+        stream.close()
 
 
 @pytest.mark.parametrize("invalid", [

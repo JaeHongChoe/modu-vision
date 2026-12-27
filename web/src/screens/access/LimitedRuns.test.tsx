@@ -8,9 +8,9 @@ import { LimitedRuns } from './ProjectRoute';
 
 it('검사 목록의 이름과 번호는 ‘열기’와 같은 검사로 가는 링크다', () => {
   const qc = new QueryClient();
-  qc.setQueryData<InspectionRun[]>(
-    [...keys.inspections('p1'), 'available'],
-    [
+  qc.setQueryData([...keys.inspections('p1'), 'available', 'history'], {
+    unreadable: ['abcdef000'],
+    items: [
       {
         id: 'run-1',
         createdAt: '2026-12-24T01:00:00+00:00',
@@ -21,7 +21,7 @@ it('검사 목록의 이름과 번호는 ‘열기’와 같은 검사로 가는
         counts: {},
       } as unknown as InspectionRun,
     ],
-  );
+  });
   const html = renderToStaticMarkup(
     <QueryClientProvider client={qc}>
       <ApiProvider api={createFakeApi()}>
@@ -31,6 +31,7 @@ it('검사 목록의 이름과 번호는 ‘열기’와 같은 검사로 가는
       </ApiProvider>
     </QueryClientProvider>,
   );
+  expect(html).toContain('지금 읽을 수 없는 검사 · 번호 abcdef');
   const links = [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g)].filter((m) =>
     m[1]!.includes('/operate/inspect/'),
   );

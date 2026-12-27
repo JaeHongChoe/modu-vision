@@ -31,6 +31,7 @@ import {
   pixelsPerClass,
   rasterToRgba,
   replay,
+  sameAreas,
   type Raster,
 } from '../../domain/mask';
 import { segmentation as M } from '../../messages';
@@ -77,7 +78,7 @@ export interface MaskCanvasState {
 }
 
 interface Props {
-  stageProps: Pick<ComponentProps<typeof ZoomStage>, 'stageRef' | 'onValues'>;
+  stageProps: Pick<ComponentProps<typeof ZoomStage>, 'stageRef' | 'onValues' | 'needed'>;
   redoAccepted?: (() => void) | undefined;
   undoAccepted?: (() => void) | undefined;
   photo: Photo;
@@ -90,6 +91,7 @@ interface Props {
   disabled: boolean;
   showMask: boolean;
   onShowMask: (visible: boolean) => void;
+  onNewAreas: (id: string, revision: number) => void;
   onState: (s: MaskCanvasState) => void;
   onSave: () => void;
   onMaskChanged: () => void;
@@ -193,6 +195,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     showMask,
     onShowMask,
     onState,
+    onNewAreas,
     onSave,
     onMaskChanged,
     onPickClass,
@@ -269,6 +272,10 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   /* ---------- 서버 마스크 읽기 ---------- */
   const [reload, setReload] = useState(0);
   const source = maskSource(info);
+  const loadedPhoto = useRef<string | undefined>(undefined);
+  const repaint = useRef<{ id: string; revision: number } | null>(null);
+  const notifyAreas = useRef(onNewAreas);
+  notifyAreas.current = onNewAreas;
   useEffect(() => {
     let cancelled = false;
     // 사진이나 서버 마스크가 바뀌면 저장 전 획을 버리고 서버 마스크를 새로 읽는다.
@@ -283,6 +290,16 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     decodeMask(source, width, height)
       .then((raster) => {
         if (cancelled) return;
+        if (
+          loadedPhoto.current === photo.id &&
+          work.current &&
+          !sameAreas(work.current, paletteRef.current, raster, serverClasses.current)
+        ) {
+          // 준비됨을 알리기 전에 입력부터 막고, 실제 픽셀을 그린 뒤 다시 잰다.
+          repaint.current = { id: photo.id, revision: info.revision };
+          notifyAreas.current(photo.id, info.revision);
+        }
+        loadedPhoto.current = photo.id;
         base.current = raster;
         setOutline(claimed.current ? traceMask(raster) : null);
         work.current = { ...raster, data: raster.data.slice() };
@@ -325,6 +342,11 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
         0,
         0,
       );
+      const pending = repaint.current;
+      if (pending) {
+        repaint.current = null;
+        notifyAreas.current(pending.id, pending.revision);
+      }
     });
     return () => cancelAnimationFrame(frame.current);
   }, [tick, load.state, classes, palette, removed.stageKey]);

@@ -367,7 +367,9 @@ test.describe('폴더 검사', () => {
     ).toBeVisible({
       timeout: 10_000,
     });
-    await expect(review.locator('.review-done')).toContainText('결과 파일을 내려받거나');
+    await expect(review.locator('.review-done')).toContainText(
+      '모델이 불합격으로 본 사진 5장은 사람이 확인하지 않았습니다.',
+    );
     await page.keyboard.press('Escape');
     // 마지막 확정까지 기록되면 비로소 끝났다고 한다
     await expect(review).toBeHidden();

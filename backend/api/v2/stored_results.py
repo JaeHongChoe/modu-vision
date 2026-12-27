@@ -15,6 +15,7 @@ A field that is not there is not recorded, as in the results of earlier versions
 left out, or its row if the row cannot be understood without it.
 """
 import json
+import logging
 import stat
 import threading
 import time
@@ -53,7 +54,10 @@ class NotMade(ApiV2Error):
     """The engine could not evaluate a detector again."""
 
     def __init__(self, exc):
-        super().__init__(502, "engine_error", str(exc))
+        super().__init__(502, "evaluation_not_made",
+                         "평가를 완료하지 못했습니다. 이전 평가가 있으면 그대로 유지됩니다. "
+                         "다시 평가하십시오. 계속되면 관리자가 서버 로그를 확인하십시오.")
+        self.__cause__ = exc
 
 
 class NotMeasured(ApiV2Error):
@@ -597,7 +601,8 @@ def detector(project, model_id, override, model=None):
     except MissingPicture as exc:
         raise NotMeasured(exc) from None
     except (OSError, ValueError, RuntimeError) as exc:
-        raise NotMade(exc) from None
+        logging.getLogger(__name__).exception("Evaluation failed for model %s", model_id)
+        raise NotMade(exc) from exc
 
 
 def latest(entry):

@@ -29,6 +29,7 @@ MESSAGES = {
     "disabled": "설치 설정(MV_INSPECTION_DEVICE=cpu)에 따라 검사 판정은 CPU에서 실행합니다.",
     "configured": "서비스 설정(MODU_PATCH_ORT_DEVICE={device})에 따라 실행합니다.",
     "no_gpu": "이 서버에서 사용할 수 있는 NVIDIA GPU를 찾지 못해 검사 판정은 CPU에서 실행합니다.",
+    "unknown_gpu": "서비스 설정의 CUDA_VISIBLE_DEVICES 값 ‘{detail}’에 해당하는 GPU가 이 서버에 없어 검사 판정은 CPU에서 실행합니다.",
     "hidden": "서비스 설정의 CUDA_VISIBLE_DEVICES가 비어 있어 GPU가 보이지 않으므로 검사 판정은 CPU에서 실행합니다.",
     "runtime_missing": "GPU용 ONNX Runtime이 설치되지 않아 검사 판정은 CPU에서 실행합니다. "
                        "GPU 서버에서 deploy/install-runtime gpu로 설치합니다.",
@@ -37,6 +38,7 @@ MESSAGES = {
 }
 FIX = {
     "no_gpu": "GPU를 쓰려면 nvidia-smi가 서비스 계정에서 오류 없이 실행되는지 확인하십시오.",
+    "unknown_gpu": "nvidia-smi -L로 GPU 번호와 UUID를 확인한 뒤 CUDA_VISIBLE_DEVICES를 고치고 서비스를 다시 시작하십시오.",
     "hidden": "서비스 환경 파일의 CUDA_VISIBLE_DEVICES에 허용한 GPU의 UUID를 적고 서비스를 다시 시작하십시오.",
     "runtime_missing": "설치 폴더에서 deploy/install-runtime gpu를 실행한 뒤 deploy/teamctl restart로 서비스를 다시 시작하십시오.",
     "provider_failed": "NVIDIA 드라이버가 CUDA 12를 지원하는지 nvidia-smi로 확인한 뒤 설치 폴더에서 deploy/install-runtime gpu를 다시 실행하십시오.",
@@ -109,7 +111,10 @@ def probe(environ=None):
     if gpus is None:
         return _finish(result, "no_gpu")
     if not gpus:
-        return _finish(result, "hidden" if environ.get("CUDA_VISIBLE_DEVICES") is not None else "no_gpu")
+        visible = environ.get("CUDA_VISIBLE_DEVICES")
+        if visible and visible.strip():
+            return _finish(result, "unknown_gpu", visible)
+        return _finish(result, "hidden" if visible is not None else "no_gpu")
     if "CUDAExecutionProvider" not in ort.get_available_providers():
         return _finish(result, "runtime_missing")
     index = len(gpus) - 1

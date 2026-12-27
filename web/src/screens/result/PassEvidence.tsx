@@ -41,6 +41,7 @@ export const TONE: Record<EvidenceState, 'ok' | 'warn'> = {
 
 /** 자동 합격 블록의 주 단추: 여는 곳, 이름, 누른 뒤의 일 */
 const ACTION = {
+  miss: { path: 'operate/records', label: M.correctMiss, after: M.correctMiss },
   role: { path: 'data', label: M.checkRole, after: M.checkRoleAfter },
   retrain: { path: 'train', label: M.retrain, after: M.retrainAfter },
   photos: { path: 'data', label: M.addDefects, after: M.addDefectsAfter },
@@ -203,23 +204,29 @@ export function PassEvidencePanel({
       {canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>
       )}
-      {!unavailable && canOperate && !stored && !pending && f.progress && state === 'held' && (
-        <div className="evidence-progress">
-          <span className="small">
-            {M.progress(
-              f.progress.goal - f.progress.have,
-              forecast.isError ? undefined : forecast.data?.stored?.minimum,
-            )}
-          </span>
-          <ProgressBar
-            value={f.progress.have / f.progress.goal}
-            label={M.progressLabel(f.progress.have, f.progress.goal)}
-          />
-          <span className="small muted num" aria-hidden="true">
-            {M.progressCount(f.progress.have, f.progress.goal)}
-          </span>
-        </div>
-      )}
+      {!unavailable &&
+        canOperate &&
+        !stored &&
+        !pending &&
+        act !== 'miss' &&
+        f.progress &&
+        state === 'held' && (
+          <div className="evidence-progress">
+            <span className="small">
+              {M.progress(
+                f.progress.goal - f.progress.have,
+                forecast.isError ? undefined : forecast.data?.stored?.minimum,
+              )}
+            </span>
+            <ProgressBar
+              value={f.progress.have / f.progress.goal}
+              label={M.progressLabel(f.progress.have, f.progress.goal)}
+            />
+            <span className="small muted num" aria-hidden="true">
+              {M.progressCount(f.progress.have, f.progress.goal)}
+            </span>
+          </div>
+        )}
 
       <PassProgressLine forecast={forecast.data} />
       {open && <PassProgressDetails forecast={forecast.data} />}
@@ -254,6 +261,11 @@ export function PassEvidencePanel({
               }
             >
               {ACTION[action].label}
+            </Link>
+          )}
+          {action === 'miss' && (
+            <Link className="btn sm" to={`/p/${project.id}/operate/model`}>
+              {M.newModel}
             </Link>
           )}
         </div>

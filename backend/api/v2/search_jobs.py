@@ -508,7 +508,7 @@ def run(request, project, jid, index=0):
                     if not entry.get("automatic"):
                         raise
                     LOG.exception("Automatic candidate %s could not be scored", child)
-                    evaluation_error = str(exc)
+                    evaluation_error = exc.message if isinstance(exc, ApiV2Error) else "평가를 완료하지 못했습니다. 관리자가 서버 로그를 확인하십시오."
 
                 with store.project_lock(project):
                     entry = store.job_entry(project, jid)
@@ -533,13 +533,14 @@ def run(request, project, jid, index=0):
         with store.project_lock(project):
             entry = store.job_entry(project, jid)
             row = entry["candidates"][index]
-            row.update(state="failed", error=str(exc))
+            message = exc.message if isinstance(exc, ApiV2Error) else "모델 비교를 완료하지 못했습니다. 관리자가 서버 로그를 확인하십시오."
+            row.update(state="failed", error=message)
             if row.get("jobId"):
                 try:
                     stop_child(request, row["jobId"])
                 except Exception:
                     LOG.exception("Could not deliver stop to %s", row["jobId"])
-            finish(entry, "failed", str(exc))
+            finish(entry, "failed", message)
             save(project, jid, entry)
 
 

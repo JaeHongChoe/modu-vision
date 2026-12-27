@@ -5,6 +5,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+from . import record_wait
 from . import legacy_inputs, review_claims, store
 
 SCHEMA = """
@@ -141,7 +142,7 @@ def connection(project):
         with preview_connection(project) as db:
             yield db
         return
-    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=WAIT_SECONDS)
+    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=record_wait.seconds(store.v2_dir(project), WAIT_SECONDS))
     try:
         create(db, project)
         legacy_inputs.ensure_index(db, project)
@@ -483,7 +484,7 @@ def append(db, project, state, counts):
     prior = {}
     seen = set()
     for label, ids in sorted(per_label.items(), key=lambda it: it[0] or ""):
-        ids.sort()
+        ids = store.draw_order(photos, ids)
         random.Random(f"{store.SPLIT_SEED}:{label}").shuffle(ids)
         for pid in ids:
             photo = photos[pid]

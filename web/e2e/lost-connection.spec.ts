@@ -58,6 +58,29 @@ async function openReview(page: Page) {
 for (const viewport of sizes)
   test.describe(`연결과 저장 ${viewport.width}`, () => {
     test.use({ viewport });
+    test('프로젝트를 다시 읽을 때 서버 오류이면 사진을 유지하고 삭제되면 닫는다', async ({
+      page,
+    }) => {
+      await openReview(page);
+      const photo = await number(page).innerText();
+      const attempts = () => page.evaluate(() => window.runFaults.asked.getProject.length);
+      const before = await attempts();
+      await setRefused(page, {
+        getProject: { code: 'http-503', message: '잠시 후 다시 시도하십시오.' },
+      });
+      await readNow(page);
+      await expect.poll(attempts).toBeGreaterThan(before);
+      await expect(number(page)).toHaveText(photo);
+      await setRefused(page, {
+        getProject: { code: 'not_found', message: '프로젝트를 찾을 수 없습니다.' },
+      });
+      await readNow(page);
+      await expect(page.getByText('프로젝트를 찾을 수 없습니다.').first()).toBeVisible();
+      await expect(number(page)).toHaveCount(0);
+      await expect(page.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
+      await capture(page, 'gone');
+    });
+
     for (const key of ['p', 'f'])
       test(`${key} 저장 실패 후 안내가 남고 연결을 복구해도 직접 눌러야 저장한다`, async ({
         page,
@@ -285,6 +308,10 @@ for (const viewport of sizes)
       await openLinkedPhoto(page, '5');
       const retry = page.locator('.review-image-failed button');
       await expect(retry).toHaveText('다시 시도');
+      await expect(page.locator('.review-image-failed')).toContainText(
+        '부품을 따로 보관한 뒤 담당자에게',
+      );
+      await expect(page.locator('.decide-btn.fail')).toBeDisabled();
       await setConnection(page, false);
       await readNow(page);
       await expect(page.locator('.run-read-notice [role=alert]')).toBeVisible();

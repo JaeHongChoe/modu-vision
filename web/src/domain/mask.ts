@@ -272,3 +272,17 @@ export function rasterToRgba(
   }
   return out;
 }
+
+/** 색인 번호가 달라도 같은 자리에 같은 종류가 칠해져 있으면 같은 영역이다. */
+export function sameAreas(a: Raster, before: string[], b: Raster, after: string[]) {
+  if (a.width !== b.width || a.height !== b.height) return false;
+  const map = [
+    0,
+    ...before.map((name) => {
+      const i = after.indexOf(name);
+      return i < 0 ? -1 : i + 1;
+    }),
+  ];
+  for (let i = 0; i < a.data.length; i++) if (map[a.data[i]!] !== b.data[i]) return false;
+  return true;
+}

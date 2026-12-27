@@ -383,6 +383,7 @@ class LedgerLoss(BaseModel):
 
 
 class OperationsStatus(BaseModel):
+    dailyRejections: str | None = None
     ledgerLoss: LedgerLoss | None = None
     activeModelId: str | None
     watches: list[InputSource]
@@ -661,6 +662,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")
+            result["dailyRejections"] = daily_rejections(db, time.time())[1]
             result["passesChanged"] = notice_follow.changes(db)
             if window := line_commissioning.current(db):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
@@ -862,6 +864,43 @@ def _stopped(db):
             db.execute("select kind,id,last_photo from mes.input_stopped")}
 
 
+def daily_rejections(db, now):
+    """Use the same production days and all-model totals as operation trends."""
+    from datetime import timedelta
+    from .operation_trends import server_zone, utc_bound, FILL_REVISION
+    zone = server_zone()
+    day = datetime.fromtimestamp(now, zone).date()
+    ready = db.execute("select done from mes.trend_ready where id=?", (FILL_REVISION,)).fetchone()
+    if ready and not ready[0]:
+        return day, None
+    total, failed = db.execute(
+        "select sum(total), sum(fail) from mes.trend_totals where q>=? and q<?",
+        (utc_bound(day, zone), utc_bound(day + timedelta(days=1), zone))).fetchone()
+    if total and total >= 20 and failed * 100 >= total * 90:
+        return day, f"오늘 검사한 {total:,}장 중 {failed:,}장이 불합격입니다. 촬영 조건과 모델을 확인하십시오."
+    return day, None
+
+
+def _queue_rejections(db, project_id, now):
+    day, message = daily_rejections(db, now)
+    if not message:
+        return
+    # An intervening correction or a restart must not cause another delivery on the same day.
+    body = dict(type="daily_rejections", project=project_id, time=timestamp(now), message=message)
+    for channel, table in (("mail", "mail_route"), ("hook", "hook")):
+        key = (day.isoformat(), channel)
+        if (db.execute("select 1 from mes.reject_alerts where day=? and channel=?", key).fetchone()
+                or not db.execute(f"select 1 from mes.{table}").fetchone()):
+            continue
+        if not db.in_transaction:
+            db.execute("begin immediate")
+        if db.execute("insert or ignore into mes.reject_alerts values(?,?)", key).rowcount:
+            if channel == "mail":
+                alert_mail.enqueue(db, body)
+            else:
+                db.execute("insert into mes.outbox(body) values(?)", (json.dumps(body, ensure_ascii=False),))
+
+
 def queue_alerts(project, *, now=None):
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
@@ -877,10 +916,12 @@ def queue_alerts(project, *, now=None):
     )) for issue in current["storageIssues"]})
     active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
+        _queue_rejections(db, project["id"], now)
         if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):
-            return   # told already, or nothing to tell: this look stores nothing
-        db.execute("begin immediate")
+            return   # connection commits any daily alert and its delivery marker together
+        if not db.in_transaction:
+            db.execute("begin immediate")
         alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)})
         if not alert_retries.webhook_enabled(db):
             return

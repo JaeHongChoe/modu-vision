@@ -11,7 +11,7 @@ import type { RoutingForecast } from '../api/routingForecast';
 import { evidenceState } from './passEvidence';
 
 /** 보류 중 자동 합격 블록의 주 행동. none이면 주 단추를 두지 않는다(원인을 모른다). */
-export type HoldAction = 'role' | 'retrain' | 'photos' | 'inspections' | 'none';
+export type HoldAction = 'miss' | 'role' | 'retrain' | 'photos' | 'inspections' | 'none';
 
 /**
  * 사진이 원인인 보류: 모델이 불량을 놓쳤거나 합격 기준을 정할 불량 사진이 모자란다. 사진을 더 넣고 다시 학습한다.
@@ -30,7 +30,6 @@ const FIELD_REASONS = new Set([
   'no_independent_defect_check',
   'overdue_audit',
   'confirmed_pass_miss',
-  'unmeasured_pass_miss',
 ]);
 
 /**
@@ -42,6 +41,7 @@ const FIELD_REASONS = new Set([
  *   합격 기준을 정하지 못하는 모델(trained_from_nothing 등)도 사진으로 바뀌지 않으므로 여기에 든다.
  */
 export function holdAction(reason: string | null | undefined): HoldAction {
+  if (reason === 'unmeasured_pass_miss') return 'miss';
   if (reason === 'label_added_after_training') return 'retrain';
   if (reason === 'normal_label_changed') return 'role';
   if (reason === 'scratch_initialization' || reason === 'insufficient_localization')
@@ -71,6 +71,8 @@ export function storedFirst(
         !['miss_bound_exceeded', 'no_independent_defect_check'].includes(evidence.reason ?? ''))) ||
     (evidence.passCriterion && evidence.passCriterion.rule !== 'held') ||
     !forecast?.held ||
+    forecast.modelUse?.code === 'not_usable' ||
+    forecast.modelUse?.wrongClasses.length ||
     forecast.holdReason ||
     forecast.regionHold ||
     forecast.stored?.met !== false

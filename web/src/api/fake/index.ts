@@ -5,6 +5,7 @@ import { fakeSmart } from './smart';
 import { fakeDraftHost } from './labelDraftsHost';
 import { fakeLabelDrafts } from './labelDrafts';
 import { simulatedAccess, fakeProjectAccess } from './access';
+import type { InspectionRun } from '../inspection';
 import type { QueueItem } from '../projectAccess';
 import type { PassCopyIssue, PassCopyIssues, PassCopyRef } from '../generated';
 import { fakeSmallestDefect } from '../smallestDefect';
@@ -532,17 +533,20 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         ]
       : [];
     // 합격이 한꺼번에 끝난 뒤: 앞의 것은 이미 합격 폴더 밖으로 옮겨 기록만 남았고 여기 있는 것은 아직 합격 폴더에 있다
-    const leaving = scene.has('pass-copy-leaving')
-      ? Array.from({ length: 24 }, (_, i) =>
-          copy(
-            'waiting',
-            'run-live-3',
-            200 + i,
-            `cam2-${String(200 + i).padStart(6, '0')}.png`,
-            '2026-12-01T05:14:00Z',
-          ),
-        )
-      : [];
+    const leaving =
+      scene.has('pass-copy-leaving') || scene.has('long-copies')
+        ? Array.from({ length: scene.has('long-copies') ? 12 : 24 }, (_, i) =>
+            copy(
+              'waiting',
+              'run-live-3',
+              200 + i,
+              scene.has('long-copies')
+                ? `${'가'.repeat(83)}${i.toString().padStart(2, '0')}.png`
+                : `cam2-${String(200 + i).padStart(6, '0')}.png`,
+              '2026-12-01T05:14:00Z',
+            ),
+          )
+        : [];
     return [...few, ...many, ...found, ...replaced, ...leaving].filter(
       (item) => !acknowledgedCopies.has(passCopyKey(item)),
     );
@@ -1072,7 +1076,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     return {
       modelId: training.latest(p.id) ?? null,
       threshold: rec(p.id).threshold,
-      reason: gate.reason,
+      reason: scene.has('unmeasured-miss') ? 'unmeasured_pass_miss' : gate.reason,
       override,
       missRateTarget: target,
       defects: gate.independentDefects,
@@ -2459,6 +2463,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const at = '2026-12-01T05:10:00Z';
       const read = scene.has('notice-refresh') ? ++noticeRead : 0;
       return {
+        dailyRejections: scene.has('daily-rejections')
+          ? '오늘 검사한 20장 중 18장이 불합격입니다. 촬영 조건과 모델을 확인하십시오.'
+          : null,
         omittedInspectionCount: read > 1 ? read : scene.has('omitted-inspections') ? 2 : 0,
         ...(scene.has('many-rejects') && {
           unlinkedRejects: {
@@ -2614,6 +2621,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           : {}),
         ...(scene.has('pass-copy-many') ||
         scene.has('pass-copy-found') ||
+        scene.has('long-copies') ||
         scene.has('pass-copy-leaving') ||
         scene.has('copy-folder-held') ||
         scene.has('pass-copy-replaced')
@@ -2708,6 +2716,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       };
     },
     async listDesignations(projectId) {
+      if (scene.has('history-error'))
+        throw new ApiError('unreachable', '지정 이력을 불러오지 못했습니다.');
       return training.designations(projectId);
     },
     async startSearch(projectId, input, key) {
@@ -2983,7 +2993,15 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         !active,
       );
     },
-    async listInspections(projectId, archive = 'available') {
+    async listInspections(projectId, archive = 'available', unreadable) {
+      if (scene.has('watch-check')) {
+        await sleep(3000);
+        return [
+          { id: 'watch1', state: 'running', watch: { folder: '2라인 입고' } } as InspectionRun,
+        ];
+      }
+      if (scene.has('unreadable-run') && (archive === 'available' || archive === 'active'))
+        unreadable?.(['abcdef123456']);
       const rows = inspections.list(projectId).map((r) => {
         const a = archives.get(r.id);
         return { ...r, archivedAt: a?.at ?? null, deletedAt: a?.deletedAt ?? null };
@@ -3172,6 +3190,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       removeModel: (id, modelId) => training.remove(id, modelId),
       runs: (id) => inspections.list(id),
       archives,
+      endingHolds: scene.has('ending-holds'),
+      holdsUnavailable: scene.has('holds-unavailable'),
       transferScene: scene.has('transfer-partial') ? 'partial' : 'running',
     },
     {
@@ -3224,6 +3244,15 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     }),
     scene,
   );
+  if (scene.has('daily-rejections')) {
+    const summary = site.decisionSummary;
+    site.decisionSummary = async (projectId, range) => ({
+      ...(await summary(projectId, range)),
+      inspected: 20,
+      passed: 2,
+      failed: 18,
+    });
+  }
   if (ledgerLost || fieldScene || opts.gpuOff || passScene || scene.has('copy-folder-held')) {
     // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음·복사 폴더 확인 전 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
     site.getHome = async () => ({

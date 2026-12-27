@@ -188,7 +188,7 @@ def test_what_a_person_finds_on_such_a_photo_is_no_evidence_for_the_model(site, 
             sums = [field_evidence.summarize(field_evidence.assignments(db, key)) for key in keys]
         return sum(row["caught"] for row in sums), sum(row["missed"] for row in sums)
     assert found_by_a_person() == (0, 0)
-    earlier_rename(place, SCRATCH, OLD)
+    earlier_rename(place, "흠집", OLD)   # the defect takes back the name that the model learned; an unknown one would hold it
     assert designation.migrate(place.project)   # "Fine" is a label of today: the model has one good class
     assert store.normal_names(place.state()) == [GOOD]
     assert found_by_a_person() == (0, 1)   # the same answer of the model on such a part is a miss

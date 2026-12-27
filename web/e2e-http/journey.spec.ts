@@ -1,5 +1,5 @@
 import { resultInspection } from '../e2e/result-actions';
-import type { ModelResultsResponse, ModelsResponse } from '../src/api/generated';
+import type { ModelResultsResponse, ModelsResponse, RoutingForecast } from '../src/api/generated';
 import type { SearchJob } from '../src/api/training';
 import type { AnomalyResults } from '../src/api/anomaly';
 import { spawnSync } from 'node:child_process';
@@ -218,14 +218,26 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     ? `검증 불량 ${ev.evaluationFacts.defects}장 중 ${ev.evaluationFacts.missed}장 놓침`
     : `검증 사진 ${ev.total}장 중 ${ev.correct}장 정답`;
   await expect(h1).toContainText(headline);
-  await expect(page.locator('.score')).not.toContainText('%');
-  await expect(page.locator('.score')).toContainText(`${ev.correct} / ${ev.total}`);
+  const { modelUse } = await api<RoutingForecast>(
+    `/projects/${projectId}/models/${project.latestModelId}/routing-forecast`,
+  );
+  // 작은 평가의 정확도는 감추되 놓침이 없을 때의 상한은 큰 숫자 옆에 표시한다.
+  const score = page.locator('.score');
+  const bound = modelUse?.bound;
+  const facts = ev.evaluationFacts;
+  if (bound && facts?.missed === 0 && facts.defects === modelUse?.defects)
+    await expect(score.locator('.num .score-bound')).toContainText(bound);
+  expect((await score.textContent())?.replace(bound ?? '', '')).not.toContain('%');
+  await expect(score).toContainText(`${ev.correct} / ${ev.total}`);
   if (ev.usedForSelection)
     await expect(page.locator('.advice')).toContainText('시험 성적이 아닙니다');
   await expect(page.locator('.wrong')).toHaveCount(ev.mistakes.length);
   await expect(page.getByText('이름표 의심')).toHaveCount(0);
   await expect(page.locator('.wrong .ph svg')).toHaveCount(0); // 사진 위의 빨간 표시는 없다
-  await expect(await resultInspection(page)).toBeEnabled();
+  if (modelUse?.code === 'not_usable') {
+    const bar = page.locator('.usebar');
+    await expect(bar.getByRole('button', { name: '고급 학습으로 다시 학습' })).toBeEnabled();
+  } else await expect(await resultInspection(page)).toBeEnabled();
 
   // 새 사진 한 장 판정 (끌어다 놓기)
   await dropImage(page, 9001, true);

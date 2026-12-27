@@ -98,7 +98,7 @@ test('변화 감지의 빈 상태는 무엇이 언제 생기는지 한 번만 �
   await page.goto(drift('short'));
   await expect(page.locator('#drift-state')).toHaveText('아직 판단할 기록이 부족합니다');
   await expect(page.getByRole('row', { name: /^합격 → 불합격 변경률/ })).toContainText(
-    '사람이 확인한 합격 판정이 아직 없습니다.',
+    '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',
   );
   await expect(page.getByRole('row', { name: /^재검률/ })).toContainText('정상 범위');
 

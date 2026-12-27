@@ -25,6 +25,7 @@ export type FieldNoticeKind =
 
 export interface FieldNotice {
   kind: FieldNoticeKind;
+  missSource?: 'audit' | 'automatic' | 'held';
   /** 기록 시각 (UTC ISO). 없으면 null */
   time: string | null;
   decisionId: string | null;
@@ -96,6 +97,10 @@ export function fieldNotice(raw: unknown): FieldNotice | null {
   const defects = num(gate?.independentDefects);
   return {
     kind,
+    missSource:
+      n.missSource === 'audit' || n.missSource === 'automatic' || n.missSource === 'held'
+        ? n.missSource
+        : undefined,
     time,
     decisionId,
     photo:

@@ -21,10 +21,12 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
 
+  // 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른 사진을 쓴다.
+  let turn = 0;
   const images = (prefix: string, n: number, seed: number, defect: boolean) =>
     Array.from({ length: n }, (_, i) => ({
       name: `${prefix}-${i}.png`,
-      data: partImage(seed + i, defect),
+      data: partImage(turn * 10_000 + seed + i, defect),
     }));
   // wrong: 잘못 고른 양품 이름표, right: 나중에 바로잡아 고를 이름표
   const prepare = async (wrong: string, right: string) => {
@@ -44,7 +46,7 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     };
     return { id, project, wrong, right, missed: mistakes.filter((m) => m.truth === right) };
   };
-  // 짧게 학습한 모델은 거의 모든 사진을 한 이름표로 판정하기도 하며, 어느 쪽인지는 실행마다 다르다.
+  // 짧게 학습한 모델은 거의 모든 사진을 한 이름표로 판정하기도 하며, 어느 쪽인지는 사진에 따라 다르다.
   // 모델이 고른 이름표를 양품으로 잘못 정한 쪽에서만 놓친 불량이 나오므로 두 쪽을 번갈아 준비한다.
   let ready = await prepare('불량', '정상');
   for (const [wrong, right] of [
@@ -52,7 +54,10 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     ['불량', '정상'],
     ['정상', '불량'],
   ] as const)
-    if (!ready.missed.length) ready = await prepare(wrong, right);
+    if (!ready.missed.length) {
+      turn += 1;
+      ready = await prepare(wrong, right);
+    }
   const { id, project, missed, wrong, right } = ready;
   expect(missed.length).toBeGreaterThan(0);
 

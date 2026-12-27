@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from backend.assistant.catalogue import policy
 from . import designation, field_evidence, inspection_region, missed_evidence, pass_progress, response_models as output, review_claims, review_counts, routes, store
 from .review_counts import routed_counts
+from .model_use import ModelUse
 from .classification_gate import cutoff_remedy
 from .verdict import NO_CUTOFF_FAMILY
 
@@ -98,6 +99,7 @@ class FieldEvidence(BaseModel):
 
 
 class RoutingForecast(BaseModel):
+    modelUse: ModelUse | None = None
     modelId: str
     held: bool
     holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
@@ -243,6 +245,8 @@ def forecast(request, project, model_id, seen=None):
         hold_reason = field_evidence.REENTRY_REASON
     if hold_reason == "normal_label_changed" and state.get("normalLabelRequired"):
         hold_reason = "normal_label_required"
+    if result.get("modelUse") and hold_reason not in ("normal_label_required", "normal_label_changed", "label_added_after_training"):
+        out["modelUse"] = result["modelUse"]
     if hold_reason:
         held = True
         out.update(held=True, holdReason=hold_reason, remedy=cutoff_remedy(hold_reason, state))

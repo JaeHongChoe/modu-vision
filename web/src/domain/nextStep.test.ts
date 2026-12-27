@@ -87,6 +87,7 @@ describe('보류의 주 행동은 원인을 따른다', () => {
   it('현장 근거 부족과 표본 기한 초과는 모든 작업에서 검사 결과 확인이다 (다시 학습하면 근거가 0부터)', () => {
     expect(holdAction('miss_bound_exceeded')).toBe('inspections');
     expect(holdAction('no_independent_defect_check')).toBe('inspections');
+    expect(holdAction('unmeasured_pass_miss')).toBe('miss');
     expect(holdAction('overdue_audit')).toBe('inspections');
   });
 

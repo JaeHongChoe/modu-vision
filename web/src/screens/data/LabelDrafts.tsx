@@ -1,3 +1,4 @@
+import { useChangedSuggestions } from '../../components/useChangedSuggestions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, keys, useApi, type Dataset, type Photo } from '../../api';
@@ -58,6 +59,11 @@ export interface DraftHost {
   /** 다른 편집 키(보조 도구, 사전 박스 검수)가 쓰는 중이면 초안 키를 쉰다 */
   keysPaused: boolean;
 }
+
+const draftMarks = (drafts: LabelDraft[]) =>
+  drafts.length
+    ? JSON.stringify(drafts.map(({ cls, x, y, w, h, polygons }) => [cls, x, y, w, h, polygons]))
+    : '';
 
 const AUTO_KEY = (p: string) => `mv.drafts.auto.${p}`;
 function readAuto(p: string) {
@@ -121,6 +127,8 @@ export function useLabelDrafts(host: DraftHost) {
   const view: DraftPhoto | null =
     current.isSuccess && current.data.photoId === photo.id ? current.data : null;
   const drafts = useMemo(() => view?.drafts ?? [], [view]);
+  const marks = useMemo(() => view && draftMarks(view.drafts), [view]);
+  const suggestion = useChangedSuggestions(photo.id, marks ?? undefined, host.notify);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -228,6 +236,8 @@ export function useLabelDrafts(host: DraftHost) {
   const decide = useCallback(
     async (accept: LabelDraft[], reject: LabelDraft[]) => {
       if (!api || busy || host.blocked || (!accept.length && !reject.length)) return;
+      // 별도 초안 창에서는 사전 박스가 키를 맡는다. 직접 누른 초안 단추에는 기존 목록 확인 절차를 쓴다.
+      if (!host.keysPaused && suggestion.refused()) return;
       if (accept.length && host.blockedReason) return setMessage(host.blockedReason);
       setBusy(true);
       setMessage('');
@@ -262,6 +272,8 @@ export function useLabelDrafts(host: DraftHost) {
         }
         // 이전 방문에서 만든 초안도 한 번 처리하면 이 편집 중에는 자동으로 다시 제안하지 않는다.
         asked.current.add(photo.id);
+        const sent = new Set([...accept, ...reject].map((d) => d.id));
+        suggestion.expectLocal(draftMarks(drafts.filter((d) => !sent.has(d.id))));
         if (done.accepted) await host.accepted(done.revision, accept);
         host.notify(done.accepted ? M.acceptedSome(done.accepted) : M.rejectedSome(done.rejected));
         setSelected(null);
@@ -272,7 +284,7 @@ export function useLabelDrafts(host: DraftHost) {
         setBusy(false);
       }
     },
-    [api, busy, cache, host, photo.id, photo.file, projectId, refresh],
+    [api, busy, cache, host, photo.id, photo.file, projectId, refresh, drafts, suggestion],
   );
 
   /* ---------- 비슷한 곳 찾기 ---------- */

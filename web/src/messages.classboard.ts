@@ -13,6 +13,8 @@ const STAYED: Record<StayReason, string> = {
 };
 
 export const classBoard = {
+  pageFailed: '다음 사진을 읽지 못했습니다. 지금 사진에는 이름표를 붙일 수 있습니다.',
+  retryPage: '다음 사진 다시 읽기',
   /* 숫자 키 */
   newKind: (name: string, key: string | null) =>
     `새 종류 '${name}'${particle(name, '이/가')} 추가되었습니다. ` +

@@ -482,6 +482,7 @@ function NameCell({
   const recipe = modelName(item.model, catalogue).primary;
   const title = modelTitle(item, catalogue);
   const when = formatUnix(item.createdAt);
+  const useStyle = item.modelUse?.code === 'usable' ? 'small' : 'small warn-text';
   return (
     <>
       <span className="model-title">
@@ -509,6 +510,11 @@ function NameCell({
           {' '}
           <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
         </>
+      )}
+      {item.modelUse && !item.filesUnreadable && (
+        <p className={useStyle} data-model-use={item.modelUse.code}>
+          <strong>{item.modelUse.name}</strong> · {item.modelUse.sentence} {item.modelUse.action}
+        </p>
       )}
       {item.filesUnreadable && (
         <p role="status" className="small warn-text">

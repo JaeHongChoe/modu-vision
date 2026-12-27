@@ -6,6 +6,7 @@ export { parseFakeOptions } from '../src/api/fake';
 /** 시험이 바꾸는 요청. 다른 요청은 가짜 서버가 그대로 답한다. */
 const WATCHED = [
   'getInspection',
+  'listInspections',
   'getProject',
   'listInspectionRows',
   'decideInspection',
@@ -42,6 +43,7 @@ export function createFakeApi(options: FakeOptions) {
     instead: {},
     asked: {
       getInspection: [],
+      listInspections: [],
       getProject: [],
       listInspectionRows: [],
       decideInspection: [],

@@ -829,8 +829,19 @@ for (const viewport of [
  * 재검 `left`장만 남긴 검사를 연다. 남은 재검이 없어지면 검사 상태가 바뀌어 목록을 다시 읽는다.
  * 그때 재검 목록이 먼저 답하고 불합격 목록은 늦게 답한다.
  */
-async function openWithLateRejects(page: Page, role: 'inspector' | 'viewer', left: number) {
-  const id = await openRunList(page, role);
+async function openWithLateRejects(
+  page: Page,
+  role: 'inspector' | 'viewer' | 'manager',
+  left: number,
+) {
+  let id: string;
+  if (role === 'manager') {
+    await startFolderRun(page, '?fake=fast&role=manager');
+    await expect(page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ })).toBeVisible({
+      timeout: 30_000,
+    });
+    id = page.url().split('/').pop()!;
+  } else id = await openRunList(page, role);
   await page.evaluate(
     async ([runId, keep]) => {
       const { api, change } = window.runFaults;
@@ -849,8 +860,12 @@ async function openWithLateRejects(page: Page, role: 'inspector' | 'viewer', lef
     },
     [id, left] as const,
   );
-  await page.getByRole('link', { name: /열기/ }).click();
-  await expect(page.locator('.inspector-results tbody tr').first()).toBeVisible();
+  if (role === 'manager') {
+    await readNow(page);
+  } else {
+    await page.getByRole('link', { name: /열기/ }).click();
+    await expect(page.locator('.inspector-results tbody tr').first()).toBeVisible();
+  }
   return id;
 }
 
@@ -889,7 +904,8 @@ test('시작한 사진을 불합격으로 확정해도 검사자의 확인은 �
   await reject.click();
   await rejectsAnswered(page);
   const done = page.locator('.review-done');
-  await expect(done).toContainText('재검 사진을 모두 확정했습니다');
+  await expect(done).toContainText('모델이 불합격으로 본 사진 5장은 사람이 확인하지 않았습니다.');
+  await expect(done.getByRole('link', { name: '불합격 사진 확인' })).toBeVisible();
   await expect(page.locator('.review[data-kept]')).toBeVisible();
   await expect(heading(page)).toHaveText(last);
   // 마지막 확정을 되돌릴 수 있다.
@@ -1508,4 +1524,35 @@ for (const role of ['admin', 'inspector', 'viewer'] as const)
     await expect(row(5)).toBeVisible();
     await expect(row(5)).not.toContainText('모델의 확신도');
     await expect(row(5).locator('img.run-thumb')).toBeVisible();
+  });
+
+for (const role of ['manager', 'inspector', 'viewer']) {
+  test(`읽을 수 없는 검사도 번호를 표시한다 · ${role}`, async ({ page }) => {
+    await page.goto(`/p/recent-screw/operate/inspect?fake=fast&role=${role}&record=unreadable-run`);
+    await expect(page.getByText(/지금 읽을 수 없는 검사 · 번호 abcdef/)).toBeVisible();
+  });
+}
+
+for (const role of ['manager', 'inspector'] as const)
+  test(`재검을 마친 뒤 첫 미확인 불합격부터 끝까지 확인한다 (${role})`, async ({ page }) => {
+    await openWithLateRejects(page, role, 1);
+    await page.getByRole('button', { name: '확인 시작', exact: true }).first().click();
+    const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
+    await expect(page.locator('.review-remaining')).toHaveText('확인 대기 1장');
+    await reject.click();
+    const done = page.locator('.review-done');
+    const link = done.getByRole('link', { name: '불합격 사진 확인' });
+    for (const n of [5, 4, 3, 2, 1]) {
+      await expect(done).toContainText(
+        `모델이 불합격으로 본 사진 ${n}장은 사람이 확인하지 않았습니다.`,
+      );
+      await expect(done).toHaveClass(/waiting/);
+      await link.click();
+      await expect(heading(page)).toContainText(`No. ${7 * (6 - n)}`);
+      await reject.click();
+    }
+    await expect(done).toContainText('재검 사진을 모두 확정했습니다');
+    await expect(link).toHaveCount(0);
+    await expect(done).not.toHaveClass(/waiting/);
+    await expect(done).not.toContainText('사람이 확인하지 않았습니다');
   });

@@ -1,3 +1,4 @@
+import { captureLabelPage } from './label-page';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +100,9 @@ test('미리보기는 프로젝트에 등록하지 않고, 매핑을 바꾸면 �
     0,
   );
   await expect(page.getByRole('button', { name: '가져오기', exact: true })).toHaveCount(0);
+  // 확인 전인 이름표로는 학습하지 못한다
+  await expect(done.locator('button.primary')).toHaveText('이름표 확인하기');
+  await captureLabelPage(page, 'training');
   await done.getByRole('button', { name: '다른 자료 가져오기' }).click();
   await expect(done).toHaveCount(0);
   await expect(page.getByRole('button', { name: '미리보기', exact: true })).toBeDisabled();

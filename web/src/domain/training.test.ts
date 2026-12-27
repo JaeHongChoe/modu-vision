@@ -21,7 +21,6 @@ import {
   comparisonGroups,
   hasComparison,
   hasComparisonGroup,
-  isMemoryRefusal,
   rangeKind,
   differenceFrom,
   reviewShare,
@@ -556,12 +555,6 @@ describe('비교', () => {
 });
 
 describe('표시', () => {
-  it('GPU 메모리 거절을 알아본다', () => {
-    expect(isMemoryRefusal('GPU 메모리 여유가 부족합니다. 배치 또는 입력 크기를 줄이세요.')).toBe(
-      true,
-    );
-    expect(isMemoryRefusal('이전 모델의 클래스 순서')).toBe(false);
-  });
   it('사용하지 않는 타일과 픽셀 단위를 다른 값에 붙이지 않는다', () => {
     expect(settingValue('inputSize', 256)).toBe('256px');
     expect(settingValue('tileSize', 0)).toBe('사용 안 함');

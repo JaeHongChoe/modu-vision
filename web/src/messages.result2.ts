@@ -39,6 +39,7 @@ export const result2 = {
     /** 합격 기준을 정하지 못하는 모델 */
     verdictWhyNeverOpens: '이 모델은 사진을 늘려도 자동 합격이 열리지 않습니다.',
     /** 평가 사진에 불량이 없어 조건부일 때의 이유 */
+    activeNoDefects: '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
     verdictWhyNoDefects:
       '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다. 지정하려면 사유를 남겨야 합니다.',
     missedValue: (missed: number, total: number, unit: string) =>

@@ -903,7 +903,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
 
 @router.post("/models/{model_id}/infer", response_model=LineAnswer, openapi_extra=policy("direct", upload="file"))
 def infer(project_id: str, model_id: str, request: Request, file: UploadFile = File(...),
-          timeoutSeconds: float = Query(default=5, gt=0, le=30),
+          timeoutSeconds: Annotated[float, Query(gt=0, le=30)] = 5,
           idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
           bundleId: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
           partId: Annotated[str | None, Query(min_length=1, max_length=128)] = None,

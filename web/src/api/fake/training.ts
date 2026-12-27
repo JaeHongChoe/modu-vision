@@ -574,15 +574,16 @@ export class FakeTraining {
       return { device: 'cuda:0', status: 'not_estimated', memory: null };
     const batch = adv?.batchSize ?? 8;
     const size = adv?.inputSize ?? 224;
-    const estimatedBytes = 2 * GIB + batch * size * size * 7000;
-    const availableBytes = 24 * GIB;
+    // Two example server replies. The measured model table belongs to the engine.
+    const estimatedBytes = (batch >= 24 && size >= 320 ? 11 : 3) * GIB;
+    const availableBytes = 8 * GIB;
     const limitBytes = Math.floor((availableBytes * 4) / 5);
-    const fits = !(batch >= 24 && size >= 320) && estimatedBytes <= limitBytes;
+    const fits = estimatedBytes <= limitBytes;
     return {
       device: 'cuda:0',
       status: fits ? 'fits' : 'insufficient',
       memory: {
-        estimatedBytes: fits ? estimatedBytes : Math.max(estimatedBytes, limitBytes + GIB),
+        estimatedBytes,
         availableBytes,
         limitBytes,
         fits,
@@ -759,7 +760,7 @@ export class FakeTraining {
         friendlyMessage('invalid_training_option', message),
       );
     };
-    if ((adv.batchSize ?? 0) >= 24 && (adv.inputSize ?? 224) >= 320)
+    if (this.preflight(adv).status === 'insufficient')
       refuse('GPU 메모리 여유가 부족합니다. 배치 또는 입력 크기를 줄이세요.');
     if (adv.warmStart) {
       const prev = this.rec(projectId).items.find((i) => i.id === adv.warmStart);

@@ -99,7 +99,14 @@ class ArchivedInspection(BaseModel):
     cleanupPending: bool = False
 
 
+class RejectHolds(BaseModel):
+    unidentified: int
+    fileNames: int
+    pictures: int
+
+
 class ArtifactEvent(BaseModel):
+    endedRejectHolds: RejectHolds | None = None
     action: str
     actor: str
     at: str
@@ -489,6 +496,14 @@ def verify_cleanup(entry, deleted_at):
         raise ApiV2Error(409, "deletion_changed", "삭제 기록이 달라졌습니다. 새로 고침 후 다시 확인하십시오.")
 
 
+@router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
+def removal_holds(project_id: str, request: Request, run: str | None = None) -> RejectHolds | None:
+    from .project_removal import ending_holds
+    project = routes._project(request)
+    with store.project_lock(project):
+        return ending_holds(project, store.metadata(project)[0], run)
+
+
 @router.get(PROJECT + "/artifact-audit", responses={200: {"model": ArtifactAudit}},
             openapi_extra=policy("read", role="admin"))
 def artifact_audit(project_id: str, request: Request, after: int = 0):
@@ -603,6 +618,8 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
             root = inspection.receipt(project,jid)
             inspection.registered_job(project, jid)
             inspection_counts.ensure(root)
+            from .project_removal import ending_holds
+            holds = dict(unidentified=0, fileNames=0, pictures=0)
             directory = store.v2_dir(project)
             if (directory / decision_records.FILE).is_file():
                 with decision_records.connection(directory) as db:
@@ -611,8 +628,10 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
                                          "현장 근거에 필요한 확인이 남아 있어 삭제하지 않았습니다. "
                                          "이 검사의 재검과 필요한 두 사람 확인을 먼저 마치십시오.")
                     # Its rejects go on stopping a pass of the same picture. They count from the deletion on, below.
+                    holds = ending_holds(project, state, jid, db)
                     carried.keep_words(db, jid, state, decision_records.record_recovery.now())
-            row = event(request,"delete_inspection",inspectionId=jid,modelId=archive["modelId"])
+            row = event(request, "delete_inspection", inspectionId=jid, modelId=archive["modelId"],
+                        endedRejectHolds=holds)
             # Preserve accounting and actor history in the project catalogue before removing files.
             with store.transaction(project) as fresh:
                 # A pass that still waits for its second person is kept as waiting, never as a pass: nobody can

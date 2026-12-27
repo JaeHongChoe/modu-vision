@@ -562,7 +562,7 @@ def resolve(task, options, defaults, device, *, enforce_memory=True):
             result["pretrained"] = False
         result.setdefault("augmentation", "standard")
         if enforce_memory and device.startswith("cuda"):
-            check_memory(task, *memory_inputs(task, result, defaults), device)
+            check_memory(task, *memory_inputs(task, result, defaults), device, model)
     return result
 
 
@@ -580,51 +580,39 @@ def memory_inputs(task, options, defaults):
     )
 
 
-def memory_estimate(task, batch, size, device):
-    index = int(device.partition(":")[2] or 0)
+def memory_estimate(task, batch, size, device, model=None):
+    from backend.engine.dense_auto import memory_limit, training_memory_bytes
+    from .training_device import free_bytes
+
+    variable = {"frozen_resnet18": "MODU_ANOMALY_PYTHON",
+                "rfdetr_nano_obb": "MODU_RFDETR_OBB_PYTHON"}.get(model, "MODU_GETITUNE_PYTHON")
     try:
-        free = int(
-            subprocess.check_output(
-                [
-                    os.environ["MODU_GETITUNE_PYTHON"],
-                    "-I",
-                    "-c",
-                    "import sys, torch; print(torch.cuda.mem_get_info(int(sys.argv[1]))[0])",
-                    str(index),
-                ],
-                timeout=30,
-                text=True,
-                encoding="utf-8",
-            )
-        )
+        free = free_bytes(variable, int(device.partition(":")[2] or 0))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         raise ApiV2Error(
             503, "memory_unknown", "GPU 가용 메모리를 확인할 수 없습니다."
         ) from exc
-    estimate = 2 * 1024**3 + batch * size**2 * (
-        12000 if task == "segmentation" else 7000
-    )
-    limit = free * 4 // 5
+    estimate = training_memory_bytes(model, batch, size, task)
+    limit = memory_limit(free)
     return dict(estimatedBytes=estimate, availableBytes=free, limitBytes=limit, fits=estimate <= limit)
 
 
 def detection_memory_fits(model, size, device, batch=4):
     """Whether one-button detection training at this input fits; False when the free memory is unknown."""
-    from backend.engine.dense_auto import training_memory_bytes
     try:
-        estimate = memory_estimate("detection", batch, size, device)
+        return memory_estimate("detection", batch, size, device, model)["fits"]
     except ApiV2Error as exc:
         if exc.code != "memory_unknown":
             raise
         return False
-    if "availableBytes" not in estimate:
-        return bool(estimate.get("fits"))
-    return training_memory_bytes(model, batch, size) <= estimate["availableBytes"] * 4 // 5
 
 
-def check_memory(task, batch, size, device):
-    if not memory_estimate(task, batch, size, device)["fits"]:
-        invalid("GPU 메모리 여유가 부족합니다. 배치 또는 입력 크기를 줄이십시오.")
+def check_memory(task, batch, size, device, model=None):
+    memory = memory_estimate(task, batch, size, device, model)
+    if not memory["fits"]:
+        invalid(f"GPU 메모리 여유가 부족합니다. 예상 사용량 {memory['estimatedBytes']:,} B, "
+                f"가용 메모리 {memory['availableBytes']:,} B, 한도(가용 메모리의 80%) {memory['limitBytes']:,} B입니다. "
+                "한 번에 보는 사진 수나 입력 크기를 줄이십시오.")
 
 
 def split_digest(state):
@@ -1580,7 +1568,7 @@ def recorded_test_photo_uses(entry):
             openapi_extra=policy("read"))
 def project_models(project_id: str, request: Request, kind: ModelKind | None = None, limit: Limit = 100, offset: Offset = 0):
     """List completed models for warm start, comparison and inspection."""
-    from . import inspection, model_manifests, model_timing, photo_pages, routes, store
+    from . import inspection, listed_use, model_manifests, model_timing, model_use, photo_pages, routes, store
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     project = routes._project(request)
@@ -1595,6 +1583,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
     if kind not in available_model_kinds(project):
         return dict(items=[], activeModelId=None)
     items = []
+    pending_use = []
     legacy_searches = {}
     search_metrics = {}
     for jid, entry in state["jobs"].items():
@@ -1675,7 +1664,9 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             if metrics["val"]["total"] is None:
                 metrics["val"]["total"] = (entry.get("splitCounts") or {}).get("val")
         shown = recorded_summary(request, project, folder, entry, recorded_state)
+        evaluations = {"test": test}
         if shown and shown.get("split") in metrics:
+            evaluations[shown["split"]] = shown
             recorded = dict(metrics[shown["split"]] or {})
             if shown.get("total") is not None:
                 recorded["total"] = shown["total"]
@@ -1701,6 +1692,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 else:
                     metric["missed"] = measured["missed"] if measured and not metric.get("failed") else None
                     if measured and not metric.get("failed") and measured["total"] == metric["total"]:
+                        evaluations[split] = measured
                         metric["misclassifiedDefects"] = measured["misclassifiedDefects"]
                 scores = assessment.scores(split)
                 if scores and len(scores) == metric["total"] and not metric.get("failed") and metric.get("wrong") is None:
@@ -1733,6 +1725,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                                        else 0),
                 **({"unreadResults": stored_results.kinds(entry.damaged)} if entry.damaged else {}),
                 metrics=metrics,
+                modelUse=model_use.listed(project, facts_state, folder, entry, assessment, recorded_state, recorded_mode, evaluations),
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),
                 testPhotoUses=recorded_test_photo_uses(entry),
@@ -1750,8 +1743,11 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 recipe = json.loads(recipe_file.read_text(encoding="utf-8"))
                 items[-1].update(automatic=recipe.get("automatic"), parent=recipe.get("parent"),
                                  recognizer=recipe.get("recognizer"))
+        if project["task"] in ("detection", "segmentation", "anomaly"):
+            pending_use.append((items[-1], folder, entry))
         if len(items) == limit:
             break
+    listed_use.fill(request, project, facts_state, mark, pending_use)
     from .lifecycle import pending_model_cleanup
     deleted = {mid: entry for mid, entry in ordered
                if entry["kind"] == "training" and entry.get("deletedAt") and job_model_kind(entry) == kind}

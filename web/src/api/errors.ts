@@ -26,6 +26,12 @@ export function storageWarning(error: unknown): string | null {
   return error instanceof ApiError && error.code === 'disk_nearly_full' ? error.message : null;
 }
 
+export function recordWarning(error: unknown): string | null {
+  return error instanceof ApiError && error.code === 'record_file_in_use'
+    ? error.message
+    : storageWarning(error);
+}
+
 export function isRevisionConflict(
   error: unknown,
 ): error is ApiError & { code: 'revision_conflict' | 'revision_required' } {

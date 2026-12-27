@@ -239,8 +239,10 @@ def _classifier_project(server, monkeypatch, tmp_path):  # noqa: F811
     import backend.engine.getitune_runtime as runtime_module
     app, api, pid, project = _held_project(server, monkeypatch, "classification")
     for name in ("good", "defect"):
-        api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
-    assert save_good_label(api, f"/api/v2/projects/{pid}", "good").status_code == 200
+        made = api.post(f"/api/v2/projects/{pid}/labels", json={"name": name})
+        assert made.status_code == 201, made.text
+    chosen = save_good_label(api, f"/api/v2/projects/{pid}", "good")
+    assert chosen.status_code == 200, chosen.text
     root = tmp_path / "model"
     root.mkdir()
     fake = FakeClassifier(root, {shade: out for shade, (_, out) in SHADES.items()})

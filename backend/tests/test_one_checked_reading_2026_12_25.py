@@ -418,8 +418,8 @@ def test_a_result_file_that_is_a_link(asked, server, answering, task):  # noqa: 
 
     changed = {url.removeprefix(f"{base}/models/{WHOLE}"): code for url, code in after.items() if code != before[url]}
     assert changed == (dict.fromkeys(("/results", "/evaluation-charts", "/routing-forecast"), 502) if task == "detection" else {})
-    assert (one.status_code, one.json()["code"]) == (502, "engine_error"), one.text
-    assert "바로 가기" in one.json()["message"]
+    assert (one.status_code, one.json()["code"]) == (502, "model_files_unreadable"), one.text
+    assert "바로 가기" in one.json()["message"] and "다른 사진" not in one.json()["message"]
     assert stored_results.unread(project, WHOLE) == ()
     broken = path.with_name("broken.json")
     broken.write_text("[5]")

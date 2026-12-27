@@ -19,6 +19,7 @@ import logging
 import os
 import secrets
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -179,6 +180,10 @@ class ProjectContextMiddleware:
                     from starlette.concurrency import run_in_threadpool
                     try:
                         seen = await run_in_threadpool(visible, project, state['team_actor'])
+                    except sqlite3.OperationalError as exc:
+                        # This access check runs outside FastAPI's exception middleware.
+                        response = await self.project_app.exception_handlers[sqlite3.OperationalError](Request(scope), exc)
+                        return await response(scope, receive, send)
                     except ApiV2Error:
                         seen = True  # its settings cannot be read: access.enforce answers with the reason
                     if not seen:
@@ -478,10 +483,10 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     app.state.accounts=AccountStore(Path(shared_auth_dir)/'accounts.sqlite') if shared_auth_dir else None
     from backend.engine.migration_guard import ProjectMaintenanceMiddleware
     from backend.api.v2.evaluation_jobs import PageRequests
-    app.add_middleware(PageRequests)
     app.add_middleware(ProjectMaintenanceMiddleware, project_app=app)
     app.add_middleware(ProjectStorageScopeMiddleware, project_app=app)
     app.add_middleware(ProjectContextMiddleware, project_app=app)
+    app.add_middleware(PageRequests)  # include the first team access check in the reading budget
     if app.state.accounts is not None:
         from backend.api.shared_authorization import SharedAuthorizationMiddleware
         app.add_middleware(SharedAuthorizationMiddleware,project_app=app)

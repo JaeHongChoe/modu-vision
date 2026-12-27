@@ -106,19 +106,17 @@ def preview_state(project: dict) -> dict:
 
     with project_lock(project), preview_connection(project) as db:
         state, counts = metadata(db)
-        state["photoLabels"] = photo_labels(counts)
-        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+        return dict(state, photoLabels=photo_labels(counts), photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, counts = metadata(db)
-        state["photoLabels"] = photo_labels(counts)
         from .approval_revision import previewing
         if not previewing.get():
             finish_partitions(db,project,state)
-        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
+        return dict(state, photoLabels=photo_labels(counts), photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
 def write_state(project: dict, state: dict) -> None:
@@ -488,25 +486,34 @@ def move_photo(project: dict, state: dict, photo_id: str, label: Optional[str]) 
 
 # ---------------------------------------------------------------- split
 
+def draw_order(photos: dict, ids=None) -> List[str]:
+    """Photo ids in the order that a draw starts from: by what the photos hold, then by their file names.
+
+    An id is new with every upload. Ordered by it, the same photos would be divided differently each time and give
+    another model (R188)."""
+    return sorted(photos if ids is None else ids,
+                  key=lambda pid: (photos[pid].get("sha256") or "", photos[pid].get("file") or "", pid))
+
+
 def assign_splits(state: dict) -> bool:
     """Give every labeled photo without a split one, per label and deterministic; existing assignments stay.
 
     The server chooses the ratios: below 30 labeled photos, 75% train and 25% validation (no separate test set, so
     results are measured on the validation split that also selected the checkpoint); from 30 photos, 70/15/15.
     Returns whether anything changed."""
-    labeled = [pid for pid, p in state["photos"].items() if p["label"]]
+    labeled = draw_order(state["photos"], [pid for pid, p in state["photos"].items() if p["label"]])
     with_test = len(labeled) >= 30
     ratios = {"train": 0.70, "val": 0.15, "test": 0.15} if with_test else {"train": 0.75, "val": 0.25, "test": 0.0}
     changed = False
     by_label: Dict[str, List[str]] = {}
-    for pid in sorted(labeled):
+    for pid in labeled:
         by_label.setdefault(state["photos"][pid]["label"], []).append(pid)
     # Previously assigned photos retain their split. Route identical bytes and the photos of one part to the
     # same split on future imports, even if a user gives one of them another label.
     def same(photo):
         return [(field, photo[field]) for field in ("sha256", "pixelSha256", "groupKey") if photo.get(field)]
     prior = {}
-    for pid in sorted(labeled):
+    for pid in labeled:
         photo = state["photos"][pid]
         if photo.get("split") in ratios:
             for key in same(photo):

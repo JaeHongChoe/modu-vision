@@ -62,10 +62,11 @@ def test_timed_out_line_request_keeps_slot_until_worker_exits(server, monkeypatc
     request = Request(dict(type="http", app=app, path_params={"project_id": pid}))
     request.state.scoped_project = project
     request.state.line_key_id = "test"
-    release = threading.Event()
+    started, release = threading.Event(), threading.Event()
 
     def wait(*args):
-        assert release.wait(10)
+        started.set()
+        assert release.wait(30)
         return dict(verdict="합격", reasons=[])
 
     def photo():
@@ -73,8 +74,10 @@ def test_timed_out_line_request_keeps_slot_until_worker_exits(server, monkeypatc
 
     monkeypatch.setattr(line, "evaluate", wait)
     try:
-        first = line.infer(pid, "model", request, photo(), .001)
-        second = line.infer(pid, "model", request, photo(), .1)
+        # The time counts from the arrival, so this one has to last until the evaluation has begun.
+        first = line.infer(pid, "model", request, photo(), 3)
+        assert started.is_set()
+        second = line.infer(pid, "model", request, photo(), 30)   # answered at once: another photo has the place
         assert first["verdict"] == second["verdict"] == "재검"
         assert first["reasons"] == ["timeout"] and second["reasons"] == ["inference_busy"]
     finally:

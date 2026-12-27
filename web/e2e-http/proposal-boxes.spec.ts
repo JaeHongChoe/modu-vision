@@ -522,6 +522,9 @@ for (const size of SIZES) {
         [/^채택/, /^제외/].map((name) => rows(page).nth(n).getByRole('button', { name }));
       for (const b of buttons(0)) await expect(b).toBeInViewport({ ratio: 1 });
       await look(page, 'two');
+      const tools = page.locator('.detside .keyhelp-line');
+      const toolPosition = () => tools.evaluate((el) => el.getBoundingClientRect().top);
+      const top = await toolPosition();
       const before = await placesBelow(page);
       expect(before.some((b) => b.startsWith('채택 · 사전 박스 2'))).toBe(true);
       expect(before.some((b) => b.startsWith('+ 박스 추가'))).toBe(true);
@@ -531,6 +534,7 @@ for (const size of SIZES) {
       await expect(rows(page).nth(1)).toHaveClass(/\bon\b/);
       for (const b of buttons(1)) await expect(b).toBeEnabled();
       expect(await placesBelow(page)).toEqual(before);
+      expect(await toolPosition()).toBe(top);
       expect((await stored(id, photos[0]!.id)).photo.boxes).toHaveLength(1);
       await look(page, 'accepted-one');
       // 마지막 하나를 제외해도 목록의 단추는 그 자리에 있다.

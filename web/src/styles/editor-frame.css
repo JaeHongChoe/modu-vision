@@ -38,7 +38,7 @@ main:has(> .data-screen .det) {
 .editor-input-issue p {
   margin-top: var(--s-2);
 }
-/* 제목 줄 하나에 [제목] [파일 이름] [남은 올리기 한도] [사진 찾기] [도구]를 둔다. */
+/* 제목 줄 하나에 [제목] [파일 이름] [사진 찾기] [도구]를 둔다. */
 .data-screen:has(.det),
 .reading-data:has(.reading-editor) {
   display: grid;
@@ -79,14 +79,6 @@ main:has(> .data-screen .det) {
   text-overflow: ellipsis;
   font-size: var(--fs-md);
   color: var(--text-2);
-}
-.data-screen:has(.det):has(> .allowance-line) {
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-}
-.data-screen:has(.det) > .allowance-line {
-  grid-row: 1;
-  grid-column: 3;
-  margin: 0;
 }
 .reading-data:has(.reading-editor) > .allowance-line {
   grid-row: 1;

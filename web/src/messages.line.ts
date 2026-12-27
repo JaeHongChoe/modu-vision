@@ -397,6 +397,9 @@ export const line = {
     starting: '시작하는 중…',
     startFailed: '실시간 검사를 시작하지 못했습니다.',
     active: (name: string) => `선택한 입력 폴더를 사용하는 실시간 검사가 있습니다 (${name}).`,
+    checking: '이 폴더를 사용하는 실시간 검사가 있는지 확인하고 있습니다.',
+    inUse:
+      '이미 실시간 검사에 사용하는 폴더입니다. 기존 검사를 열거나 다른 입력 폴더를 선택하십시오.',
     activeBody: '기존 검사를 열어 상태를 확인하거나 다른 입력 폴더를 선택하십시오.',
     open: '열기',
     failClosed:

@@ -26,6 +26,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
+from . import record_wait
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, record_recovery, review_claims,
     routes, store, stored_values, verdicts,
@@ -213,7 +214,7 @@ def _schema(db):
 def preview_connection(directory):
     """Read existing records without running migrations or creating an empty ledger on disk."""
     path = directory / FILE
-    with closing(sqlite3.connect(":memory:", uri=True, timeout=15)) as db:
+    with closing(sqlite3.connect(":memory:", uri=True, timeout=record_wait.seconds(directory, 15))) as db:
         record_recovery.as_text(db, directory)
         if path.exists():
             db.execute("attach database ? as mes", (path.resolve().as_uri() + "?mode=ro",))
@@ -239,7 +240,7 @@ def connection(directory):
         with preview_connection(directory) as db:
             yield db
         return
-    with closing(sqlite3.connect(":memory:", timeout=15)) as db, db:
+    with closing(sqlite3.connect(":memory:", timeout=record_wait.seconds(directory, 15))) as db, db:
         attach(db, directory)
         yield db
 

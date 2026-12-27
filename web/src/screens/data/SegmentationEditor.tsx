@@ -1,3 +1,4 @@
+import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
 import { reviewedAfter } from '../../domain/reviewedState';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
@@ -318,6 +319,7 @@ export function SegmentationEditor({
   const drafts = useLabelDrafts(draftHost);
   const [shownId, setShownId] = useState<string | null>(null);
   const reduced = useReducedPhoto({
+    projectId,
     photoId: photo?.id,
     ready: Boolean(photo) && shownId === photo?.id && !assisting,
   });
@@ -771,6 +773,9 @@ export function SegmentationEditor({
               disabled={editBlocked}
               showMask={showMask}
               onShowMask={setShowMask}
+              onNewAreas={(id, revision) => {
+                if (!history.savedHere(id, revision)) changed(id);
+              }}
               onState={onState}
               onSave={() => saveStrokes()}
               onMaskChanged={() => void query.refetch()}
@@ -988,6 +993,7 @@ export function SegmentationEditor({
                 <WarningBox key={w.id} tone="warn" title={w.title} body={w.body} />
               ))}
             </div>
+            {!uploading && <AllowanceLine kind="uploads" />}
           </div>
         )}
       </div>

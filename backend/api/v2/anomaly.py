@@ -17,13 +17,15 @@ def part_groups(photos):
         return pid
 
     seen = {}
-    for pid, photo in sorted(photos.items()):
+    ordered = store.draw_order(photos)
+    for pid in ordered:
+        photo = photos[pid]
         for field in ("sha256", "pixelSha256", "groupKey"):
             if value := photo.get(field):
                 first = seen.setdefault((field, value), pid)
                 parent[root(pid)] = root(first)
     groups = defaultdict(list)
-    for pid in sorted(photos):
+    for pid in ordered:
         groups[root(pid)].append(pid)
     return list(groups.values())
 

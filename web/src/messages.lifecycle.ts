@@ -1,3 +1,4 @@
+import type { RejectHolds } from './api/generated';
 import { formatGiB } from './domain/format';
 import { num as count } from './domain/num';
 
@@ -269,7 +270,7 @@ export const lifecycle = {
     failed: '보고서를 만들지 못했습니다.',
     interrupted: '서버가 다시 시작되어 보고서 작업이 중단되었습니다. 다시 만드십시오.',
     again: '다시 만들기',
-    downloaded: (name: string) => `${name} 파일을 내려받았습니다.`,
+    downloaded: (name: string) => `${name} 파일 내려받기를 시작했습니다.`,
     modelScope:
       '모델 보고서는 시험 사진과 모델 선택에도 쓴 검증 사진을 구분하고, 판정 기준은 만든 시점의 값을 씁니다.',
     inspectionScope:
@@ -290,3 +291,19 @@ export const upgradeCheck = {
   counting: '확인할 검사 기록을 세는 중입니다.',
   bar: '업그레이드 확인 진행',
 } as const;
+
+export const readingHolds = '보류 확인 중…';
+
+export function removalWarning(holds?: RejectHolds | null) {
+  if (!holds)
+    return ' 불합격 기록에 따른 합격 보류 건수를 확인할 수 없습니다. 삭제하면 보류가 풀릴 수 있으므로 해당 부품을 따로 보관하십시오.';
+  const { unidentified, fileNames, pictures } = holds;
+  const reasons = [
+    unidentified && `사진을 알 수 없어 프로젝트 전체의 합격을 보류한 기록 ${count(unidentified)}건`,
+    fileNames && `같은 파일 이름의 합격을 보류한 기록 ${count(fileNames)}건`,
+    pictures && `같은 사진의 합격을 보류한 기록 ${count(pictures)}건`,
+  ].filter(Boolean);
+  return reasons.length
+    ? ` 삭제하면 불합격 기록에 따른 합격 보류가 풀립니다(${reasons.join(', ')}). 해당 부품은 따로 보관하십시오.`
+    : '';
+}

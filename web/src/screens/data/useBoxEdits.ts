@@ -122,7 +122,11 @@ export function useBoxEdits({
    */
   const lost = useRef(new Set<string>());
 
-  /** 서버에서 받은 이 사진의 박스와 확인 상태. 저장 응답은 다음 그리기 전에도 여기에 있다. */
+  /**
+   * 서버에서 받은 이 사진의 박스와 확인 상태. 저장 응답은 다음 그리기 전에도 여기에 있다. 화면에도 이것을 쓴다: 저장이 끝나
+   * 편집을 지운 그리기에서 `dataset`은 아직 저장 전의 목록일 수 있어, 그것을 그리면 방금 저장한 박스가 잠깐 사라지고 남이
+   * 바꾼 것처럼 보인다.
+   */
   const stored = useCallback(
     (photoId: string): Annotation => {
       const cached = qc.getQueryData<Dataset>(keys.dataset(projectId));
@@ -292,12 +296,11 @@ export function useBoxEdits({
   }, [dataset, forget, renewed, setStatus, learnKinds, rebase, carryOver]);
 
   const historyFor = (photoId: string) =>
-    bases.current.has(photoId) ||
-    historyRevisions.current.get(photoId) === dataset.annotations[photoId]?.revision
+    bases.current.has(photoId) || historyRevisions.current.get(photoId) === stored(photoId).revision
       ? histories.current.get(photoId)
       : undefined;
 
-  const serverBoxes = (photoId: string) => dataset.annotations[photoId]?.boxes ?? [];
+  const serverBoxes = (photoId: string) => stored(photoId).boxes;
 
   const sendOnce = useCallback(
     async (photoId: string, edit: BoxEdit): Promise<boolean> => {
@@ -571,13 +574,17 @@ export function useBoxEdits({
       remember(photoId, before);
       historyRevisions.current.set(photoId, revision);
     },
+    ownBoxes: (photoId: string) =>
+      Boolean(edits[photoId]) ||
+      (historyRevisions.current.has(photoId) &&
+        historyRevisions.current.get(photoId) === stored(photoId).revision),
     boxesOf: (photoId: string): Box[] => edits[photoId]?.boxes ?? serverBoxes(photoId),
+    /** 화면의 박스가 나온 서버의 리비전 */
+    revisionOf: (photoId: string) => stored(photoId).revision,
     /** 화면의 박스에 대한 확인 상태. 저장하지 못한 확인은 아직 확인이 아니다. */
     reviewedOf: (photoId: string): boolean => {
       const edit = edits[photoId];
-      return edit
-        ? (edit.confirming ?? edit.reviewed)
-        : Boolean(dataset.annotations[photoId]?.reviewed);
+      return edit ? (edit.confirming ?? edit.reviewed) : stored(photoId).reviewed;
     },
     /** 지금 화면의 확인 상태 (방금 부른 change·undo까지 반영한다) */
     reviewedNow: (photoId: string) => current(photoId).reviewed,
@@ -640,10 +647,7 @@ export function useBoxEdits({
         errors.find((e) => e.code !== 'revision_conflict') ??
         errors[0];
       if (failure) return failure;
-      if (
-        !here ||
-        (here.kind === 'saved' && here.revision !== dataset.annotations[photoId]?.revision)
-      )
+      if (!here || (here.kind === 'saved' && here.revision !== stored(photoId).revision))
         return { kind: 'idle' };
       return here;
     },

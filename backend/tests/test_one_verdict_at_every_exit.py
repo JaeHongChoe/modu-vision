@@ -1629,7 +1629,7 @@ def test_nothing_reads_a_line_record_before_it_is_compared(start, reviewers, lin
         for path in ("/decisions", "/decision-search", "/operation-trends", "/decision-summary?" + urlencode(
                 dict(start=(day - timedelta(hours=1)).isoformat(), end=(day + timedelta(hours=1)).isoformat()))):
             refused = api.get(base + path)
-            assert (refused.status_code, refused.json()["code"]) == (503, carried.CHECK_FAILED), refused.text
+            assert (refused.status_code, refused.json()["code"]) == (503, "record_file_in_use"), refused.text
         assert line[1]().status_code == 503
         monkeypatch.setattr(carried, "rebuild", rebuild)
         time.sleep(max(0, carried._failed[carried._key(project)][0] - time.monotonic()))   # when it is tried again

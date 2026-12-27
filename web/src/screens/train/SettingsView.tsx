@@ -36,7 +36,6 @@ import {
   weightNames,
   defaultText,
   settingValue,
-  isMemoryRefusal,
   rangeKind,
   extraSetting,
   buildTiles,
@@ -508,11 +507,7 @@ export function SettingsView({
                 <WarningBox
                   tone="warn"
                   title={M.refusedTitle}
-                  body={
-                    isMemoryRefusal(refusal.message)
-                      ? M.refusedMemory
-                      : `${refusal.message} ${M.refusedNote}`
-                  }
+                  body={`${refusal.message} ${M.refusedNote}`}
                 />
               </div>
             )}
@@ -545,26 +540,35 @@ function PreflightResult({
       </div>
     );
   if (!result) return null;
-  const mem = result.memory;
-  const numbers = mem
-    ? ([formatGiB(mem.estimatedBytes), formatGiB(mem.limitBytes)] as const)
-    : null;
-  if (result.status === 'insufficient' && numbers)
+  const numbers = (mem: NonNullable<TrainingPreflight['memory']>) => {
+    const format =
+      !mem.fits && formatGiB(mem.estimatedBytes) === formatGiB(mem.limitBytes)
+        ? (bytes: number) => `${bytes.toLocaleString('ko-KR')} B`
+        : formatGiB;
+    return [
+      format(mem.estimatedBytes),
+      format(mem.availableBytes),
+      format(mem.limitBytes),
+    ] as const;
+  };
+  const gpu = result.memory;
+  const host = result.serverMemory;
+  const text = [
+    gpu
+      ? (gpu.fits ? M.preflightFits : M.preflightInsufficient)(...numbers(gpu))
+      : result.device === 'cpu'
+        ? M.preflightCpu(result.device)
+        : M.preflightNotEstimated,
+    host && M.preflightServer(host.fits, ...numbers(host)),
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (result.status === 'insufficient')
     return (
       <div role="alert">
-        <WarningBox
-          tone="warn"
-          title={M.preflightTitle}
-          body={M.preflightInsufficient(...numbers)}
-        />
+        <WarningBox tone="warn" title={M.preflightTitle} body={text} />
       </div>
     );
-  const text =
-    result.status === 'fits' && numbers
-      ? M.preflightFits(...numbers)
-      : result.status === 'cpu'
-        ? M.preflightCpu(result.device)
-        : M.preflightNotEstimated;
   return (
     <div role="status" className="stack" title={M.preflightDevice(result.device)}>
       <h3>{M.preflightTitle}</h3>

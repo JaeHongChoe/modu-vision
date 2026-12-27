@@ -93,15 +93,40 @@ def test_first_photo_renews_a_running_watch_once(site, monkeypatch):
     sent = api.post(base + "/models/" + MODEL + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
     run = base + "/inspections/" + sent.raise_for_status().json()["id"]
     try:
-        for number in range(1, 4):
+        moved = [row["id"] for row in place.scratches()[:2]]
+        for number in range(1, 6):
             if number == 2:
-                move_photos(api, place.project["id"], [place.scratches()[0]["id"]], "찍힘").raise_for_status()
+                move_photos(api, place.project["id"], moved[:1], "찍힘").raise_for_status()
+            if number == 4:   # a second label of this kind changes no answer, nor does another name of a learned one
+                move_photos(api, place.project["id"], moved[1:], "얼룩").raise_for_status()
+                place.rename(CRACK, "갈라짐")
+            if number == 5:
+                move_photos(api, place.project["id"], moved, SCRATCH).raise_for_status()
             (place.inbox / f"frame{number}.png").write_bytes(place.picture())
             until(lambda: api.get(run).raise_for_status().json().get("processed") == number, 60)
         changes = api.get(run).raise_for_status().json()["modelSwitches"]
-        assert [change["lastPhotoNumber"] for change in changes] == [1]
+        assert [change["lastPhotoNumber"] for change in changes] == [1, 4]   # the hold came, and it went with the last such photo
         rows = api.get(run + "/photos").raise_for_status().json()["items"]
-        assert [row["reasonCode"] for row in rows].count(ADDED) == 2
+        assert sorted(row["name"] for row in rows if row["reasonCode"] == ADDED) == [f"frame{number}.png" for number in (2, 3, 4)]
     finally:
         api.post(run + "/cancel")
         until(lambda: not inspection._workers, 60)
+
+
+def test_the_labels_of_the_photos_are_counted_at_each_reading_and_never_stored(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from backend.main import create_app
+    from backend.tests.test_api_v2 import create, imported
+    from backend.tests.test_api_v2_lifecycle import routes_project
+
+    app = create_app(project_dir=str(tmp_path / "projects"))
+    api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
+    for task, labels in (("classification", ("OK", "NG")), ("anomaly", ("good", "defect"))):
+        pid = create(api, name=task, task=task)
+        imported(api, pid, labels=labels)
+        project = routes_project(next(app.state.project_dir.glob(f"*-{pid}")))
+        counted = store.read_state(project)["photoLabels"]
+        assert counted == store.preview_state(project)["photoLabels"]
+        assert task == "anomaly" or counted == sorted(labels)
+        assert "photoLabels" not in store.metadata(project)[0]   # also after the shares of the photos were settled

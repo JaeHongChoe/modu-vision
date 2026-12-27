@@ -431,6 +431,8 @@ def test_audit_miss_notice_close_and_reopen(tmp_path):
         miss = inspect(db, cfg, "001", passed=True)
         assert miss["fieldAssignment"]["stream"] == "audit"
         confirm(db, miss, "NG")
+        from backend.api.v2.home_summary import miss_source
+        assert miss_source(db, miss) == "audit"
         assert evidence.permission(cfg, evidence.read(db,cfg["key"]))["reviewAllNormal"]
         assert db.execute("select count(*) from mes.outbox where json_extract(body,'$.type')='field_pass_miss'").fetchone()[0] == 1
         for i in range(2, 43):
@@ -789,6 +791,8 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         gate = evidence.permission(cfg, data)
         assert gate["reviewAllNormal"] and not gate["verified"]
         assert gate["reason"] == "unmeasured_pass_miss"
+        from backend.api.v2.home_summary import miss_source
+        assert miss_source(db, out) == "automatic"
         assert evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")["rowId"] == out["rowId"]
         confirm(db, out, "OK")
         assert not evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")

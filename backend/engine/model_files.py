@@ -264,12 +264,16 @@ def linked(root, path):
     return any((root / part).is_symlink() for part in (path.relative_to(root), *path.relative_to(root).parents[:-1]))
 
 
+class Linked(ValueError):
+    """A symbolic link among the files of a model. What it says is a sentence for people."""
+
+
 def _files(root):
-    """``paths`` without the folders among them. Raises ValueError for a symbolic link, also one on the way to a file:
+    """``paths`` without the folders among them. Raises ``Linked`` for a symbolic link, also one on the way to a file:
     a graph may name a tensor in a folder that leads out of the model folder."""
     listed = paths(root)
     if any(linked(root, path) for path in listed):
-        raise ValueError("모델 폴더에 바로 가기 파일이 있습니다.")
+        raise Linked("모델 폴더에 바로 가기 파일이 있습니다.")
     return [path for path in listed if not path.is_dir()]
 
 

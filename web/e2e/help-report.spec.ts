@@ -354,8 +354,15 @@ test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 
   await card.getByRole('button', { name: '현장 검사 보고서' }).click();
   const popup = await printReport(context, card);
   const cover = popup.locator('section.cover');
-  for (const label of ['놓친 불량 정정', '재검률', '과검출 정정', '확인 없이 자동 합격'])
+  for (const label of [
+    '놓친 불량 정정',
+    '재검률',
+    '모델 판단과 다르게 합격',
+    '확인 없이 자동 합격',
+  ])
     await expect(cover.locator('.kpis')).toContainText(label);
+  await expect(cover).toContainText('사진 번호 3, 4');
+  await expect(cover).toContainText('모델 판단대로였다면 놓쳤을 불량 3장');
   await expect(cover.locator('svg.chart')).toHaveCount(2);
   await expect(
     cover.getByRole('region', { name: '확인 및 승인' }).getByRole('table'),

@@ -47,8 +47,9 @@ import time
 from PIL import Image
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
+from . import record_wait
 from . import approval_revision, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, photo_history, record_recovery, review_claims, store, verdicts
-from .errors import ApiV2Error
+from .errors import ApiV2Error, record_in_use
 from .verdicts import DELETED_REJECT
 
 # 5: every photo and line record derived from its whole history again (verdicts); 6: no pass is carried;
@@ -2239,7 +2240,7 @@ def _pending(directory, run):
         return []
     try:
         # Read-only and without the ledger's schema: this is asked before every read of an inspection.
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(directory, 15))) as db:
             if not db.execute("select 1 from sqlite_master where name='carry_pending'").fetchone():
                 return []
             return [row[0] for row in db.execute("select pid from carry_pending where run=?", (run,))]
@@ -2421,16 +2422,29 @@ def require_ready(project, *, named=False):
     compare(project)
     with _guard:
         state = dict(_checking.get(_key(project)) or ())   # also when a route on the event loop could not wait
-    if state and not ready(project):
-        raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state),
-                         details=dict(state, project=project["id"]) if named else state)
+        _, exc = _failed.get(_key(project), (None, None))
     if ready(project):
         return
-    with _guard:
-        _, exc = _failed.get(_key(project), (None, None))
+    if record_wait.busy(exc):
+        raise record_in_use() from exc
+    if isinstance(exc, sqlite3.OperationalError) and "disk is full" in str(exc).lower():
+        from .lifecycle import DISK_MESSAGE
+        raise ApiV2Error(507, "disk_nearly_full", DISK_MESSAGE) from exc
+    if state:
+        raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state),
+                         details=dict(state, project=project["id"]) if named else state)
     if isinstance(exc, ApiV2Error):
         raise exc
     raise ApiV2Error(503, CHECK_FAILED, CHECK_FAILED_MESSAGE) from exc
+
+
+class _WaitingForRuns(sqlite3.OperationalError):
+    """The other marks were committed. Retry only the inspections still owed."""
+
+    def __init__(self, runs, cause):
+        super().__init__(str(cause))
+        self.runs = runs
+        self.sqlite_errorcode = getattr(cause, "sqlite_errorcode", None)
 
 
 def ensure(project, *, stop=None, announce=False):
@@ -2482,11 +2496,21 @@ def ensure(project, *, stop=None, announce=False):
                 if (store.v2_dir(project) / decision_records.FILE).is_file():
                     with decision_records.connection(store.v2_dir(project)) as db:
                         gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
-                rebuild(project, full=full, progress=progress, gaps=set(gaps) | named)
+                pending = None
+                try:
+                    rebuild(project, full=full, progress=progress, gaps=set(gaps) | named)
+                except _WaitingForRuns as exc:
+                    # The other inspections also left their field counts to this transaction.
+                    pending = exc
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
                     db.execute("begin immediate")
                     decision_records.field_evidence.finish(db)
+            if pending:
+                full, named = False, pending.runs
+                with _guard:
+                    _failed[key] = (time.monotonic() + RETRY_SECONDS, pending)
+                raise pending
         except BaseException:
             with _guard:   # what asked for the reading still stands
                 if full:
@@ -2502,6 +2526,7 @@ def ensure(project, *, stop=None, announce=False):
         with _guard:
             if key not in _read_again:   # named meanwhile: the comparison is owed again
                 _built.add(key)
+                _failed.pop(key, None)
     flush(project, force=True, timeout=None)  # also a stop between a decision and its repeats' return
     # The same for a copy still waiting for its folder, or one whose folder could not be reached. In the mover's thread,
     # which nobody waits for longer than this: a copy whose publication was interrupted is compared with what is there
@@ -2881,7 +2906,7 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
     inspection is read again when the ledger does not follow its mark, when a photo that people decided in it has no
     ledger record (``_lacks``), or when it is one of ``gaps`` (``index_gaps``);
     ``full`` reads them all."""
-    from . import inspection
+    from . import inspection, unstarted
 
     directory = store.v2_dir(project)
     state = _catalogue(project) or {}
@@ -2915,6 +2940,7 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
             # again (a project without inspections answers nothing from them meanwhile either). With
             # inspections to read, the first of them says so.
             progress(0, 0)
+        waiting = {}
         for done, root in enumerate(todo):
             if progress:
                 progress(done, len(todo))
@@ -2922,7 +2948,10 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
                 mark = _reread(project, root, state, *([differ[root.name]] if root.name in differ else ()))
                 if mark is not None:
                     unchanged[root.name] = mark
-            except Exception:
+            except Exception as exc:
+                if unstarted.passing(exc):
+                    waiting[root.name] = exc
+                    continue
                 # One unreadable receipt must not stop the others. It is tried again at the next start; until
                 # then what the index said of it stays (``_recheck``). What repeated its photos cannot be shown
                 # to stand: it waits for a person.
@@ -2931,13 +2960,16 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
                 unreadable.add(root.name)
         if progress and todo:
             progress(len(todo), len(todo))  # all read; the repeats are compared next
-        _recheck(project, deleted, gone, unchanged, unreadable, words)
+        _recheck(project, deleted, gone, unchanged, unreadable, words, waiting)
+        if waiting:
+            cause = next(iter(waiting.values()))
+            raise _WaitingForRuns(set(waiting), cause) from cause
     _restate(project, deleted)
     adopt_lines(project, deleted)
     list_single_line_passes(project, state)
 
 
-def _recheck(project, deleted, gone, unchanged=(), unreadable=(), words=()):
+def _recheck(project, deleted, gone, unchanged=(), unreadable=(), words=(), waiting=()):
     """After inspections were read again: every repeat and every line answer is compared with what the
     people who decided the photo say now. ``unchanged`` are the inspections found in step, with the mark
     each had while it was read; the ledger follows those marks from here. A write that reached one of them
@@ -2959,6 +2991,8 @@ def _recheck(project, deleted, gone, unchanged=(), unreadable=(), words=()):
                 continue
             for table in ("photo_decisions", "photo_disputes", "photo_copies", "carry_runs"):
                 db.execute(f"delete from mes.{table} where run=?", (run,))
+        # Keep the index, but no mark that could excuse the next start from checking this run.
+        db.executemany("delete from mes.carry_runs where run=?", ((run,) for run in waiting))
         db.execute("delete from mes.unread_runs")
         for run in sorted(set(unreadable) - set(deleted)):
             # What the ledger knows of its rejects weighs on, also where the index lost them; its passes are held.

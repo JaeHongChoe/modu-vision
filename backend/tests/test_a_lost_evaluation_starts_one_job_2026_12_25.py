@@ -301,7 +301,7 @@ def test_a_failed_evaluation_is_not_started_by_every_look(trainings, monkeypatch
         for _ in range(3):
             assert there.api.get(f"{there.base}/jobs/{there.model}").status_code == 200
             charts = there.api.get(f"{there.base}/models/{there.model}/evaluation-charts")
-            assert (charts.status_code, charts.json()["code"]) == (502, "engine_error"), charts.text
+            assert (charts.status_code, charts.json()["code"]) == (502, "evaluation_not_made"), charts.text
             assert there.api.get(there.base).status_code == 200
         assert first.status_code in (202, 502) and len(jobs) == 1
         monkeypatch.setattr(evaluation_jobs, "ASKED_AGAIN_SECONDS", .5)

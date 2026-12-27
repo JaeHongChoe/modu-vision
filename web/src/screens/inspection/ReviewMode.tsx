@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { onlineManager } from '@tanstack/react-query';
 import { disconnected, newerVerdict, Unsaved } from './unsaved';
 import { UnsavedNotice } from './UnsavedNotice';
@@ -157,6 +158,7 @@ export function ReviewMode({
   run,
   rows: supplied,
   linkedError,
+  checkingRejects = false,
   startId,
   prepended: startsApart = false,
   ranked = false,
@@ -173,6 +175,7 @@ export function ReviewMode({
   run: InspectionRun;
   rows: InspectionRow[];
   linkedError?: unknown;
+  checkingRejects?: boolean;
   startId: number;
   /** 목록에 아직 없는 사진 한 장을 먼저 열었다. */
   prepended?: boolean;
@@ -383,6 +386,9 @@ export function ReviewMode({
     events,
   });
   const remaining = tally.total;
+  const unchecked = !remaining && run.uncheckedRejects;
+  const checkedReject =
+    checkingRejects && saved.has(startId) && run.uncheckedRejects?.first !== startId;
   const loadMore = more?.loadMore;
   // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)
   // 바로 읽는다. 빠르게 확정하면 기록 요청이 서버에 줄을 서므로, 끝에 가까워서야 읽으면 그 요청이 줄 뒤에서
@@ -1062,28 +1068,54 @@ export function ReviewMode({
         )}
       </div>
 
-      {!check && !more?.syncError && !undoing && reviewClosing(run, tally, inFlight, events) && (
-        <div className={remaining ? 'review-done waiting' : 'review-done'} role="status">
-          <div>
-            <b>{remaining ? RL.closeTitle : RF.doneTitle}</b>
-            {remaining > 0 ? (
-              <ReviewWaits tally={tally} manager={manager} />
-            ) : (
-              <p className="small">
-                {returnToToday
-                  ? RF.doneToday
-                  : project.access && !project.access.actions.includes('operate')
-                    ? RF.doneInspector
-                    : RF.doneNext}
-                {team && ' ' + RF.doneTeam}
-              </p>
-            )}
+      {!check &&
+        !more?.syncError &&
+        !undoing &&
+        reviewClosing(run, tally, inFlight, events, checkedReject) && (
+          <div
+            className={remaining || unchecked ? 'review-done waiting' : 'review-done'}
+            role="status"
+          >
+            <div>
+              <b>
+                {remaining
+                  ? RL.closeTitle
+                  : unchecked
+                    ? RF.unchecked(unchecked.count)
+                    : RF.doneTitle}
+              </b>
+              {remaining > 0 ? (
+                <ReviewWaits tally={tally} manager={manager} />
+              ) : unchecked ? (
+                <p>
+                  <Link
+                    className="link"
+                    to={`/p/${project.id}/operate/inspect/${run.id}`}
+                    state={{
+                      review: true,
+                      photoId: String(unchecked.first),
+                      checkingRejects: true,
+                    }}
+                  >
+                    {RF.checkRejects}
+                  </Link>
+                </p>
+              ) : (
+                <p className="small">
+                  {returnToToday
+                    ? RF.doneToday
+                    : project.access && !project.access.actions.includes('operate')
+                      ? RF.doneInspector
+                      : RF.doneNext}
+                  {team && ' ' + RF.doneTeam}
+                </p>
+              )}
+            </div>
+            <Button variant="primary" onClick={onClose}>
+              {returnToToday ? M.reviewToday : RF.doneBack}
+            </Button>
           </div>
-          <Button variant="primary" onClick={onClose}>
-            {returnToToday ? M.reviewToday : RF.doneBack}
-          </Button>
-        </div>
-      )}
+        )}
       <div className="review-grid" ref={fit}>
         <div
           ref={confirmGate.viewport}
@@ -1102,7 +1134,7 @@ export function ReviewMode({
               <p role="alert" className="small">
                 {withoutPhoto
                   ? RF.handled.title
-                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked}`}
+                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked + ' ' + M.missingOriginal}`}
               </p>
               {!withoutPhoto && (
                 <Button

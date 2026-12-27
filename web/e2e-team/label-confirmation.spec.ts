@@ -24,9 +24,10 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
   second.on('pageerror', (e) => errors.push(e.message));
 
   try {
-    // 시험 몫과 판정 기준은 사진 번호에 따라 달라져, 드물게 모델이 모든 사진을 불량으로 판정한다.
-    // 놓친 불량이 두 장 이상 나온 프로젝트로 진행하고, 세 번 안에 나오지 않으면 실패한다.
-    const prepare = async () => {
+    // 불량을 전부 틀린 모델에서는 이름표 변경을 요청할 수 없다. 맞힌 불량이 있고 놓친 불량도 두 장 이상 나온 프로젝트로
+    // 진행하고, 세 번 안에 나오지 않으면 실패한다. 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른
+    // 사진을 쓴다. 아래에서 고른 세 묶음은 모두 시험 불량 여섯 장을 놓친 것이다.
+    const prepare = async (set: number) => {
       const name = '확인 요청 시험 ' + randomBytes(3).toString('hex');
       const created = await send(page, '/projects', 'POST', { name, task: 'classification' });
       expect(created.status).toBe(201);
@@ -35,7 +36,7 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       const images = (prefix: string, n: number, seed: number, defect: boolean) =>
         Array.from({ length: n }, (_, i) => ({
           name: `${prefix}-${i}.png`,
-          data: partImage(seed + i, defect),
+          data: partImage(set * 10_000 + seed + i, defect),
         }));
       // 불량 폴더에 정상과 같은 모양을 섞어 모델이 놓친 불량으로 나오게 한다.
       await importPhotos(page, id, images('good', 120, 5000, false), '정상');
@@ -55,10 +56,13 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       const recorded = (await send(page, results)).value;
       return { name, id, project, model, results, recorded };
     };
-    const passed = (ready: Awaited<ReturnType<typeof prepare>>) =>
-      ready.recorded.mistakes.filter((m: { truth?: string }) => m.truth === '불량').length;
-    let ready = await prepare();
-    for (let again = 0; again < 2 && passed(ready) < 2; again += 1) ready = await prepare();
+    const eligible = ({ recorded }: Awaited<ReturnType<typeof prepare>>) => {
+      const wrong = recorded.mistakes.filter((m: { truth?: string }) => m.truth === '불량').length;
+      return wrong >= 2 && wrong < recorded.evaluationFacts.defects;
+    };
+    let ready = await prepare(1);
+    for (const set of [2, 4]) if (!eligible(ready)) ready = await prepare(set);
+    expect(eligible(ready)).toBe(true);
     const { name, id, project, model, results, recorded } = ready;
 
     await page.goto(`/p/${id}/result`);

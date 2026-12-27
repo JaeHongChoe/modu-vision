@@ -75,7 +75,7 @@ def test_internal_worker_errors_map_to_a_small_set_of_causes(error, cause, code,
 @pytest.mark.parametrize("payload, fragment", [
     (None, "학습이 실패했습니다."),
     ({}, "학습이 실패했습니다."),
-    ({"message": None, "details": "getitune 학습 실패 (종료 코드 -9)."}, "메모리가 부족했을 가능성"),
+    ({"message": None, "details": "getitune 학습 실패 (종료 코드 -9)."}, "원인을 알 수 없습니다."),
     ({"message": "", "details": "준비 중 오류"}, "준비 중 오류"),
 ])
 def test_training_view_handles_sparse_failure_records(monkeypatch, payload, fragment):

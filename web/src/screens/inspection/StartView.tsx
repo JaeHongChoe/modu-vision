@@ -1,6 +1,6 @@
 import { sbStart } from '../../messages.sbStart';
 import { watchHistory } from '../../messages.inspect';
-import { storageWarning } from '../../api/errors';
+import { recordWarning } from '../../api/errors';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { RejectSafetyNotice } from '../operation/RejectSafetyNotice';
@@ -13,6 +13,7 @@ import {
   useCanAdminister,
   useInspectionFolders,
   useInspections,
+  useUnreadableInspections,
   useStartInspection,
   type InspectionArchiveFilter,
   type InspectionRun,
@@ -62,6 +63,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const runs = useInspections(project.id);
   const [filter, setFilter] = useState<InspectionArchiveFilter>('available');
   const listing = useInspections(project.id, filter);
+  const unreadable = useUnreadableInspections(project.id, filter);
   const model = useModelGate(project);
   const start = useStartInspection(project.id, model.choice);
   // 기본은 내 컴퓨터의 사진이다. 서버 폴더는 사용자가 직접 고른다 (모르는 사이 서버의 다른 사진을 검사하지 않게).
@@ -83,11 +85,11 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const admin = useCanAdminister();
   const { chosen, select: setFolder, missing: removed } = useFolderChoice(choices);
   const source = useInputFolder(project.id, folders.data, kind === 'folder' ? chosen : '');
-  const listingStorage = storageWarning(listing.error);
+  const listingStorage = recordWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
-  const storage = hasModel ? (storageWarning(runs.error) ?? listingStorage) : null;
+  const storage = hasModel ? (recordWarning(runs.error) ?? listingStorage) : null;
   const retryStorage = () => {
-    if (storageWarning(runs.error)) void runs.refetch();
+    if (recordWarning(runs.error)) void runs.refetch();
     if (filter !== 'available' && listingStorage) void listing.refetch();
   };
   const initialReadFailed = hasModel && filter === 'available' && listing.isError && !storage;
@@ -450,19 +452,27 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             onRetry={() => void listing.refetch()}
           />
         )}
-        {!listing.isError && listing.data && listing.data.length === 0 && (
-          <p className="muted">
-            {filter !== 'available'
-              ? M.runsEmptyFiltered
-              : project.unlinkedInspections
-                ? M.runsUnlinked
-                : project.reached.includes('result') || hasModel
-                  ? M.runsEmptyAvailable
-                  : M.runsEmpty}
-          </p>
-        )}
-        {!listing.isError && listing.data && listing.data.length > 0 && (
+        {!listing.isError &&
+          listing.data &&
+          listing.data.length === 0 &&
+          unreadable.length === 0 && (
+            <p className="muted">
+              {filter !== 'available'
+                ? M.runsEmptyFiltered
+                : project.unlinkedInspections
+                  ? M.runsUnlinked
+                  : project.reached.includes('result') || hasModel
+                    ? M.runsEmptyAvailable
+                    : M.runsEmpty}
+            </p>
+          )}
+        {!listing.isError && listing.data && (listing.data.length > 0 || unreadable.length > 0) && (
           <ul className="run-list">
+            {unreadable.map((id) => (
+              <li className="warn" key={id}>
+                {M.unreadableRun(formatShortId(id))}
+              </li>
+            ))}
             {listing.data.map((r) => (
               <RunItem
                 key={r.id}

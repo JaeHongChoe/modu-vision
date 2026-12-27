@@ -693,6 +693,7 @@ ROUTES = {
     "review_prelabel": "label",
     "archive_inspection": "manage",
     "artifact_audit": "manage",
+    "removal_holds": "manage",
     "assign_role": "manage",
     "transfer_ownership": "admin",
     "delete_inspection": "manage",

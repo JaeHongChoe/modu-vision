@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, live_copies, store
+from backend.api.v2 import decision_records, ledger_mark, live_copies, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import a_round_of_the_loop, floor  # noqa: F401
 from backend.tests.test_crosscheck_paths import until
@@ -294,7 +294,7 @@ def write_over(path, content):
 
 def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened=False, compared=False):
     """J2-5 (J3-16). ``opened``: a thread of the server opens the file while the copy that writes over it has emptied it and
-    not written it yet; ``compared``: and the comparison this asks for ends before the copy goes on. The loops of the notices do that by themselves (several openings a second, without the project
+    not written it yet; ``compared``: and a comparison is asked for before the copy goes on. The loops of the notices do that by themselves (several openings a second, without the project
     lock), so with ``path.write_bytes`` it was up to the machine which of the two cases was met."""
     from backend.api.v2 import carried
 
@@ -315,11 +315,12 @@ def an_older_ledger_in_the_same_file(floor, monkeypatch, *, opened=False, compar
     with store.project_lock(floor.project):   # no comparison ends before the older ledger is whole
         if opened:
             write_over(path, b"")
-            with book(floor.project):
+            with pytest.raises(ledger_mark.EmptyLedger), book(floor.project):   # nothing is written into an emptied ledger
                 pass
-            if compared:
-                carried.ensure(floor.project)
-                assert carried.ready(floor.project)
+            if compared:   # and no comparison ends with it
+                with pytest.raises(ledger_mark.EmptyLedger):
+                    carried.ensure(floor.project)
+                assert not carried.ready(floor.project)
         write_over(path, saved)
     with book(floor.project) as db:
         assert decision_records._shape(db, path)[:3] == before[:3]
@@ -348,11 +349,11 @@ def test_older_ledger_rewritten_in_place_while_the_server_opens_it(floor, monkey
     assert seen == ("재검", [(1, "재검")]) and first == "불합격", (seen, first)
 
 
-@finding("알려진 한계(limits.md의 원장 파일 교체): J2-5(R79) 덮어쓰기가 끝나기 전에 대조가 끝나면 다른 검사에서 같은 사진이 합격입니다")
 def test_older_ledger_rewritten_in_place_after_a_comparison_in_the_gap(floor, monkeypatch):
-    """The comparison was made with the empty ledger the server created in the gap. The older one that follows has the same
-    file number and the same number of changes to the schema."""
-    an_older_ledger_in_the_same_file(floor, monkeypatch, opened=True, compared=True)
+    """R79. A comparison that is asked for in the gap does not end with the emptied ledger, so the older one that follows is
+    compared, although it has the same file number and the same number of changes to the schema."""
+    seen, first = an_older_ledger_in_the_same_file(floor, monkeypatch, opened=True, compared=True)
+    assert seen == ("재검", [(1, "재검")]) and first == "불합격", (seen, first)
 
 
 def test_correction_for_a_lost_record_before_restart(reviewers, monkeypatch):

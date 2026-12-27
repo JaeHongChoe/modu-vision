@@ -234,6 +234,7 @@ export interface InputChange {
 }
 
 export interface ProjectSummary {
+  photoCount?: number;
   normalLabelRequired?: boolean;
   unlinkedInspections?: number;
   createdBy?: string;
@@ -1250,7 +1251,11 @@ export interface Api {
     source: InspectionSource,
     expected?: InspectionChoice,
   ): Promise<InspectionRun>;
-  listInspections(projectId: string, archive?: InspectionArchiveFilter): Promise<InspectionRun[]>;
+  listInspections(
+    projectId: string,
+    archive?: InspectionArchiveFilter,
+    unreadable?: (ids: string[]) => void,
+  ): Promise<InspectionRun[]>;
   getInspection(projectId: string, runId: string): Promise<InspectionRun>;
   /** 진행 중인 한 장까지 기록하고 멈춘다. */
   cancelInspection(projectId: string, runId: string): Promise<InspectionRun>;

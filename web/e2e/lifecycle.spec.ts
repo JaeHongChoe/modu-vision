@@ -1,3 +1,4 @@
+import { captureLabelPage } from './label-page';
 import { expect, test } from '@playwright/test';
 
 // 모델 삭제, 검사 보관·삭제, 저장 공간과 보관 설정, 보고서. 가짜 어댑터 위에서 돈다.
@@ -31,7 +32,7 @@ test('모델 삭제: 사용 중인 모델은 이유와 함께 거절하고 그 �
 });
 
 test('검사 보관과 삭제: 보관한 뒤에야 삭제할 수 있다', async ({ page }) => {
-  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=ending-holds');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
@@ -43,6 +44,12 @@ test('검사 보관과 삭제: 보관한 뒤에야 삭제할 수 있다', async 
   await card.getByRole('button', { name: '보관', exact: true }).click();
   await expect(card.getByText(/에 보관했습니다/)).toBeVisible();
   await card.getByRole('button', { name: '검사 삭제' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText(
+    '프로젝트 전체의 합격을 보류한 기록 2건',
+  );
+  await expect(page.getByRole('alertdialog')).toContainText(
+    '같은 파일 이름의 합격을 보류한 기록 1건',
+  );
   await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
   await expect(card).toHaveCount(0);
   const receipt = page.getByRole('heading', { name: '삭제 기록' }).locator('..');
@@ -112,8 +119,11 @@ test('보고서: 만드는 중 → HTML·XLSX 내려받기', async ({ page }) =>
   expect((await html).suggestedFilename()).toMatch(
     /_모델 결과 보고서_\d{4}-\d{2}-\d{2}_\d{4}\.html$/,
   );
+  await expect(page.getByText('HTML 파일 내려받기를 시작했습니다.')).toBeVisible();
   const xlsx = page.waitForEvent('download');
   await page.getByRole('button', { name: 'XLSX로 내려받기' }).click();
+  await expect(page.getByText('XLSX 파일 내려받기를 시작했습니다.')).toBeVisible();
+  await captureLabelPage(page, 'report');
   expect((await xlsx).suggestedFilename()).toMatch(
     /_모델 결과 보고서_\d{4}-\d{2}-\d{2}_\d{4}\.xlsx$/,
   );
@@ -125,4 +135,27 @@ test('저장 공간이 부족하면 보고서 요청이 이유와 함께 거절�
   await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   await expect(page.getByRole('alert').filter({ hasText: '8.0 GiB' })).toBeVisible();
+});
+
+test('삭제 전 보류 건수를 읽는 동안 두 번 누를 수 없고 읽지 못하면 경고한다', async ({ page }) => {
+  const warning = '불합격 기록에 따른 합격 보류 건수를 확인할 수 없습니다.';
+  await page.goto('/?fake=fast&record=holds-unavailable');
+  const menu = page.getByRole('button', { name: "'포장 부품 종류' 더보기" });
+  await menu.click();
+  await page.getByRole('menuitem', { name: '삭제' }).click();
+  await expect(menu).toBeDisabled();
+  await expect(menu).toContainText('보류 확인 중');
+  await expect(page.getByRole('alertdialog')).toContainText(warning);
+
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=holds-unavailable');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
+  await page.locator('details.run-fold > summary').last().click();
+  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  await card.getByRole('button', { name: '보관', exact: true }).click();
+  await card.getByRole('button', { name: '검사 삭제' }).click();
+  await expect(card.getByRole('button', { name: /보류 확인 중/ })).toBeDisabled();
+  await expect(page.getByRole('alertdialog')).toContainText(warning);
 });

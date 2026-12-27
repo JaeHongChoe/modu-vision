@@ -1,3 +1,4 @@
+import { useChangedSuggestions } from '../../components/useChangedSuggestions';
 import { useStagePhoto } from '../../components/useStagePhoto';
 import { KeyHelp } from './KeyHelp';
 import { photoWork as W } from '../../messages.photowork';
@@ -115,6 +116,17 @@ export function AssistEditor({
   // 제안은 만든 때의 표시에 대한 것이다. 사진의 표시가 바뀌었으면 채택하지 않고, 사람을 붙잡지도 않는다.
   const outdated = !!latest && !busy && (changed || latest.revision !== revision);
   const proposal = outdated ? null : latest;
+  const suggestion = useChangedSuggestions(
+    active ? photo.id : undefined,
+    read.isFetching
+      ? undefined
+      : proposal
+        ? mask
+          ? proposal.maskPng
+          : proposal.tightBox.join(',')
+        : '',
+    setError,
+  );
   const spentId = outdated && latest.revision < revision ? latest.id : null;
   const aheadId = outdated && latest.revision > revision ? latest.id : null;
   const replaced = proposal?.replaces?.filter((c) => c !== label) ?? [];
@@ -137,6 +149,7 @@ export function AssistEditor({
   /** 서버가 지금 가진 제안. 기다리던 화면을 떠난 뒤에 온 답도 여기에 두어, 그 사진으로 돌아오면 보인다. */
   const keep = async (value: SmartProposal | null) => {
     await qc.cancelQueries({ queryKey: proposalKey });
+    suggestion.expectLocal(value ? (mask ? value.maskPng : value.tightBox.join(',')) : '');
     qc.setQueryData(proposalKey, value);
   };
   /** 쓸 수 없는 제안을 서버에서도 거둔다. 거두지 못하면 사진을 다시 열 때 다시 거둔다. */
@@ -221,7 +234,8 @@ export function AssistEditor({
       return 'void';
     }
   };
-  const decide = (accept: boolean) => run(() => apply(accept));
+  const decide = (accept: boolean) =>
+    suggestion.refused() ? Promise.resolve('stay' as const) : run(() => apply(accept));
   useImperativeHandle(acceptPending, () => async (): Promise<AssistLeave> => {
     if (!active) return 'go';
     if (guard.current) return 'stay';
@@ -283,6 +297,7 @@ export function AssistEditor({
           [proposal && (remove || subtract) ? 'negative' : 'positive']: [[r, b]],
           refine: !!proposal,
         };
+    if (proposal && dragged && suggestion.refused()) return;
     setGone(false);
     void run(async () => {
       if (proposal && dragged) await apply(true);

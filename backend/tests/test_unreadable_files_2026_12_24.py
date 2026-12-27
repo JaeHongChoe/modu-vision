@@ -152,6 +152,8 @@ def test_an_inspection_file_that_does_not_open_is_waited_for_one_round(plant, to
         assert plant.folder(odd) == REVIEW
         said, home = plant.stopped(odd, unstarted.INSPECTIONS)
         assert said["inspections"] == [name] and {item["name"] for item in home["items"]} == {"Odd", "Other"}
+        listing = plant.client.get(odd.base + "/inspections").raise_for_status().json()
+        assert listing["unreadable"] == [name] and all(row["id"] != name for row in listing["items"])
         records = plant.client.get(odd.base + "/decisions?limit=50").raise_for_status().json()["items"]
         assert next(row for row in records if row["decisionId"] == name + "-1")["verdict"] == REVIEW
         until(lambda: told.verdicts(odd.run)[before:] == [REVIEW], 30)
@@ -793,7 +795,47 @@ def test_the_operation_page_counts_a_run_the_list_could_not_summarize(plant, mon
 
     for method, count in [(broken, 1), (broken, 1), (real, 0)]:
         monkeypatch.setattr(inspection, "status", method)
-        items = plant.client.get(odd.base + "/inspections").raise_for_status().json()["items"]
+        listing = plant.client.get(odd.base + "/inspections").raise_for_status().json()
+        assert listing.get("unreadable", []) == ([name] if count else [])
+        items = listing["items"]
         assert (name not in {i["id"] for i in items}) == bool(count)
         page = plant.client.get(odd.base + "/operations-status").raise_for_status().json()
         assert page["stopped"] is None and page["omittedInspectionCount"] == count
+
+
+def test_inspection_pages_count_unreadable_rows_without_opening_skipped_runs(monkeypatch, tmp_path):
+    ids = [f"{n:032x}" for n in range(120)]
+    broken = {ids[4], ids[89]}
+    opened = []
+    jobs = sqlite3.connect(":memory:")
+    jobs.execute("create table jobs(id,kind,project_key,created_ns,spec_json)")
+    jobs.executemany("insert into jobs values(?,'inspection','p',?,'{}')", [(jid, -n) for n, jid in enumerate(ids)])
+
+    def read(root, **_):
+        opened.append(root.name)
+        if root.name in broken:
+            raise sqlite3.DatabaseError("damaged receipt")
+        return {"id": root.name}
+
+    monkeypatch.setattr(inspection, "ledger", lambda: SimpleNamespace(_connect=lambda: jobs))
+    monkeypatch.setattr(inspection, "home", lambda _: tmp_path)
+    monkeypatch.setattr(inspection, "launch", lambda *_: None)
+    monkeypatch.setattr(inspection, "status", read)
+    monkeypatch.setattr(inspection, "actor", lambda _: None)
+    monkeypatch.setattr(inspection, "_status_for_reader", lambda row, *_: row)
+    monkeypatch.setattr(inspection.display_names, "display_zone", lambda _: None)
+    monkeypatch.setattr(carried, "held_passes", lambda *_: {})
+    monkeypatch.setattr(store, "run_file", lambda _: True)
+    monkeypatch.setattr(unstarted, "summary_read", lambda *_: None)
+    monkeypatch.setattr(unstarted, "inspection_unreadable", lambda *_: True)
+    seen = []
+    with closing(jobs):
+        for offset in (0, 50, 100):
+            opened.clear()
+            page = inspection._inspection_page({"project_dir": "p"}, SimpleNamespace(state=SimpleNamespace()),
+                                               {}, "available", None, 50, len(seen))
+            assert opened == ids[offset:offset + 50]
+            assert set(page.get("unreadable", [])) == broken.intersection(opened)
+            seen.extend(row["id"] for row in page["items"])
+            seen.extend(page.get("unreadable", []))
+    assert sorted(seen) == ids

@@ -3,6 +3,7 @@ import { ApiError, useProject, useDesignations, type DesignationEntry } from '..
 import { differentNormalRole, type ApprovalBasis } from '../../api/designation';
 import type { TaskKind } from '../../api/types';
 import { thresholdPercent } from '../../domain/thresholdText';
+import { ErrorBlock } from '../../components/StateMessage';
 import { Button } from '../../components/Button';
 import { Pill } from '../../components/Tag';
 import { formatDateTime, formatStampSeconds } from '../../domain/format';
@@ -50,9 +51,10 @@ export function DesignationHistory({
         </p>
       )}
       {history.isError && (
-        <p className="form-error" role="alert">
-          {history.error instanceof ApiError ? history.error.message : M.history.failed}
-        </p>
+        <ErrorBlock
+          message={history.error instanceof ApiError ? history.error.message : M.history.failed}
+          onRetry={() => void history.refetch()}
+        />
       )}
       {history.data && items.length === 0 && <p className="small muted">{M.history.empty}</p>}
       {items.length > 0 && (

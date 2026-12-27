@@ -125,6 +125,7 @@ export const mail = {
     backup_failed: '예약 백업 실패',
     backup_overdue: '백업 기한 초과',
     low_disk_space: '저장 공간 부족',
+    daily_rejections: '오늘 검사 불합격 비율 높음',
     certificate_ending: '서버 인증서 만료',
     designation_removed: '운영 모델 지정 해제',
     model_files_changed: '운영 모델 파일 변경',

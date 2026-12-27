@@ -34,7 +34,10 @@ describe('검사를 읽지 못한 화면', () => {
     expect(keepsPage(down)).toBe(true);
     expect(keepsPage(new ApiError('disk_nearly_full', '저장 공간 부족'))).toBe(true);
     expect(keepsPage(new TypeError('Failed to fetch'))).toBe(true);
+    expect(keepsPage(new ApiError('http-503', '조회 실패'))).toBe(true);
+    expect(keepsPage(new ApiError('unauthorized', '다시 로그인하십시오.'))).toBe(false);
     expect(keepsPage(missing)).toBe(false);
+    expect(keepsPage(new ApiError('http-404', '없음'))).toBe(false);
     expect(keepsPage(new ApiError('forbidden', '권한이 없습니다.'))).toBe(false);
   });
 

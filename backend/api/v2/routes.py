@@ -605,7 +605,7 @@ def _detection_threshold_previews(request, project, state, threshold):
                     for held in (True, False)}
         return counts, previews
     except ApiV2Error as exc:
-        if exc.code != "engine_error":
+        if exc.code not in ("engine_error", "evaluation_not_made"):
             raise
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError):
         pass
@@ -797,13 +797,14 @@ def delete_project(project_id: str, request: Request):
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
-        from .project_removal import guard_removal, open_work, write_record
+        from .project_removal import guard_removal, open_work, write_record, ending_holds
+        holds = ending_holds(project, state)
         work = open_work(project)
         if work:
             removed.update(secondChecks=work[0], undecided=work[1])
         with guard_removal(project):
             os.replace(folder, tombstone)
-        write_record(root, project, actor(request), removed, work)
+        write_record(root, project, actor(request), removed, work, holds)
         shutil.rmtree(tombstone, ignore_errors=True)
         leftover = tombstone.exists()
     return {"deleted": project["id"], "name": project["name"], "removed": removed, "recoverable": False,
@@ -921,7 +922,8 @@ async def _receive_files(request, project, key, jid, *, handler=None):
                 413, "too_large", "사진과 이름표, 전송 정보를 합친 묶음이 256 MiB를 넘습니다. 이름표와 함께 가져오는 큰 자료는 서버에 등록한 폴더로 가져오십시오.",
                 details={"scope": "upload", "limitBytes": MAX_UPLOAD_BYTES},
             ) from None
-        raise ApiV2Error(422, "invalid_request", f"사진을 읽지 못했습니다: {exc}") from None
+        logging.getLogger(__name__).exception("Could not read uploaded photos")
+        raise ApiV2Error(422, "invalid_request", "사진을 읽지 못했습니다. 사진을 확인한 뒤 다시 시도하십시오.") from exc
     try:
         charge(request, (v for _, v in form.multi_items()))
         files = [item for item in form.getlist("files") if hasattr(item, "read")]
@@ -2152,22 +2154,31 @@ def _preflight(request, project, body):
         parent, tune = options(project,body.advanced)
         _model(request,project,parent)
         return dict(device="cpu",memory=None,status="cpu",warmStart=parent,epochs=tune.epochs)
-    state, defaults, options, patch = _training_preview(request, project, body)
-    device = defaults.get("getitune_device") or _server_device(request)
-    memory = None
-    checked = (options is not None or project["task"] == "segmentation") and (
-        (options or {}).get("model") != "rfdetr_nano_obb" and not patch
-        and project["task"] != "anomaly" and device.startswith("cuda")
-    )
-    if checked:
-        batch, size = training_options.memory_inputs(project["task"], options or {}, defaults)
-        memory = training_options.memory_estimate(project["task"], batch, size, device)
+    from backend.engine.dense_auto import memory_model
+    from . import training_device
+    from contextlib import nullcontext
+
+    chosen = body.advanced.model if body.advanced else None
+    estimate = project["task"] != "anomaly" and chosen not in training_options.PATCH_MODELS
+    with training_device.memory_snapshot(training_device.preference(request)) if estimate else nullcontext():
+        state, defaults, options, patch = _training_preview(request, project, body)
+        device = defaults.get("getitune_device") or _server_device(request)
+        memory = None
+        if estimate and not patch and device.startswith("cuda") and defaults.get("engine") == "getitune":
+            if body.advanced and _one_button(project, body.advanced):
+                model = memory_model(project["task"], {}, defaults)
+            else:
+                model = memory_model(project["task"], options or {}, defaults)
+            batch, size = training_options.memory_inputs(project["task"], options or {}, defaults)
+            memory = training_options.memory_estimate(project["task"], batch, size, device, model)
     from backend.engine.training_recipes import initialization
     init = initialization(project["task"], options)
-    return dict(**init, device=device, memory=memory, fromNothing=scratch_recipe.facts(state, defaults, options),
+    host = training_device.frozen_memory(state, defaults)
+    return dict(**init, device=device, memory=memory, **({"serverMemory": host} if host else {}), fromNothing=scratch_recipe.facts(state, defaults, options),
                 designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state, options),
-                status=("fits" if memory["fits"] else "insufficient") if memory else
+                status="insufficient" if host and not host["fits"] else
+                       ("fits" if memory["fits"] else "insufficient") if memory else
                        "cpu" if device == "cpu" else "not_estimated")
 
 
@@ -2379,6 +2390,8 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     config = _training_request(request, {**project, "source_dataset_dir": str(source)}, speed, patch=bool(advanced and advanced.model in training_options.PATCH_MODELS),
                                model=(advanced.model or "recipe") if advanced and not _one_button(project, advanced) else None,
                                input_state=state, advanced=advanced)
+    from .training_device import check_frozen_memory
+    check_frozen_memory(state, config.config_overrides or {})
     chosen = sample_recipe.settings(project, state, config, advanced, bool(search_id and state["jobs"][search_id].get("automatic")))
     if chosen is not None:
         training_options.configure(request, project, source, state, chosen, config, validation_only)
@@ -2493,8 +2506,8 @@ def _training_view(request: Request, project: dict, job_id: str) -> dict:
         elif payload:
             error = str(payload).strip()
         error = error or "학습이 실패했습니다."
-        if "종료 코드 -9" in error and "메모리가 부족" not in error:
-            error = f"{error} | 학습 엔진이 강제 종료되었습니다. 메모리가 부족했을 가능성이 높습니다."
+        from backend.engine.training_exit import explain_exit
+        error = explain_exit(error)
     elif requested:
         # Stopped only once the worker's exit is confirmed and its device reservation released; until then stopping.
         state = "stopped" if confirmed and raw not in ("running", "stopping", "queued", "disconnected") else "stopping"
@@ -3316,7 +3329,8 @@ async def predict(project_id: str, model_id: str, request: Request, explain: boo
     try:
         form = await request.form(max_files=2, max_fields=5)
     except Exception as exc:
-        raise ApiV2Error(422, "invalid_request", f"사진을 읽지 못했습니다: {exc}") from None
+        logging.getLogger(__name__).exception("Could not read uploaded photos")
+        raise ApiV2Error(422, "invalid_request", "사진을 읽지 못했습니다. 사진을 확인한 뒤 다시 시도하십시오.") from exc
     try:
         charge(request, (v for _, v in form.multi_items()))
         upload = form.get("file")
@@ -3369,7 +3383,11 @@ def _files_for_answer(project, model_id):
     try:
         return model_binding.load(project, model_id)
     except (OSError, ValueError) as exc:
-        raise ApiV2Error(502, "engine_error", f"판정하지 못했습니다: {exc}") from None
+        # No photo was looked at yet: another photo does not help here.
+        logging.getLogger(__name__).exception("The files of model %s could not be read for a photo", model_id)
+        why = str(exc) if isinstance(exc, model_files.Linked) else "모델 파일을 읽을 수 없습니다."
+        raise ApiV2Error(502, "model_files_unreadable",
+                         f"{why} 사진은 판정하지 않았습니다. 서버 관리자에게 이 모델의 파일을 확인하도록 요청하십시오.") from exc
 
 
 def _photo_state(project, model_id, entry):
@@ -3522,7 +3540,8 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
             prediction = result.predictions.get("predicted_class")
             confidence = result.predictions.get("confidence")
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
-        raise ApiV2Error(502, "engine_error", f"판정하지 못했습니다: {exc}") from None
+        logging.getLogger(__name__).exception("Prediction failed for model %s", model_id)
+        raise ApiV2Error(502, "engine_error", "모델이 이 사진을 판정하지 못했습니다. 다른 사진으로 다시 시도하십시오.") from exc
     classes = [str(name) for name in (metadata.get("classes") or [])]
     roles = (_evaluation_class_semantics({**metadata, "classes": classes}, "classification") or {}).get("roles")
     confidence = _confidence(confidence)

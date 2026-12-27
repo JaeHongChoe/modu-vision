@@ -68,7 +68,25 @@ for (const [width, height] of [
         });
     }
     message = '';
-    await clear();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`**/api/v2/projects/${id}`, async (route) => {
+      if (route.request().method() === 'PATCH') await gate;
+      await route.fallback();
+    });
+    const reading = page.locator('.normalbox').getByRole('status');
+    try {
+      await clear();
+      await expect(choice).toBeDisabled();
+      await expect(reading).toContainText(
+        '저장된 모델 평가를 읽고 있습니다. 평가가 많으면 시간이 걸릴 수 있습니다.',
+      );
+      if (process.env.MV_CAPTURE_DIR)
+        await page.screenshot({ path: join(process.env.MV_CAPTURE_DIR, `reading-${width}.png`) });
+    } finally {
+      release();
+    }
+    await expect(reading).toHaveCount(0);
     await expect
       .poll(async () => (await api<{ normalLabel: string | null }>(`/projects/${id}`)).normalLabel)
       .toBeNull();

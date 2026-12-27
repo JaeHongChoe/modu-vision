@@ -180,9 +180,12 @@ test('운영 모델이 없으면 현황은 다음 할 일 하나를 말한다', 
     .getByRole('button', { name: '운영', exact: true })
     .click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
-  await expect(page.locator('#main').getByRole('status')).toContainText(
-    '운영 모델을 지정하면 운영을 시작합니다',
-  );
+  await expect(
+    page
+      .locator('#main')
+      .getByRole('status')
+      .filter({ hasText: '운영 모델을 지정하면 운영을 시작합니다' }),
+  ).toBeVisible();
   await expect(page.getByRole('heading', { name: '상태' })).toHaveCount(0);
   await page.getByRole('button', { name: '결과 확인으로' }).click();
   await expect(page).toHaveURL(/\/result$/);
@@ -309,7 +312,14 @@ test('운영 현황에 상태 계산 오류로 빠진 검사 수와 복원하지
   await page.goto('/p/recent-screw/operate?fake=fast&record=omitted-inspections');
   await expect(
     page.getByText(
-      '검사 2건의 상태를 계산하지 못해 목록에서 제외했습니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.',
+      '검사 2건의 상태를 계산하지 못해 목록에 번호만 표시합니다. 검사 파일은 읽을 수 있으므로 백업에서 복원하지 마십시오. 서버 로그를 확인하십시오.',
     ),
   ).toBeVisible();
+});
+
+test('지정 이력 조회에 실패하면 그 자리에서 다시 조회할 수 있다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/model?fake=fast&record=history-error');
+  const history = page.locator('section[aria-labelledby^="designations-"]');
+  await expect(history).toContainText('지정 이력을 불러오지 못했습니다.');
+  await expect(history.getByRole('button', { name: '다시 시도' })).toBeVisible();
 });

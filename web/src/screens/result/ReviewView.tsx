@@ -157,6 +157,9 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const classErrors = R.evaluationFacts?.misclassifiedDefects;
   const canShowErrors =
     !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
+  const labelReview = forecast.labelReview ?? model?.modelUse;
+  const waiting = forecast.labelReview === undefined && !labelReview && forecast.isFetching;
+  const wrongClasses = labelReview?.wrongClasses ?? [];
   const facts = (
     <>
       <ul className="facts">
@@ -166,7 +169,16 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           </li>
         ))}
       </ul>
-      <div className="advice">{R.advice}</div>
+      <div className="advice">
+        {wrongClasses.length > 0 ? (
+          <p className="warn-text">
+            모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고
+            모델을 다시 학습하십시오.
+          </p>
+        ) : (
+          R.advice
+        )}
+      </div>
     </>
   );
 
@@ -195,6 +207,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         {!R.detection && (
           <ScoreBlock
             results={R}
+            modelUse={forecast.data ? forecast.data.modelUse : model?.modelUse}
             scope={original}
             onCell={
               cellSource
@@ -295,6 +308,8 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         ) : (
           <div>
             <WrongList
+              wrongClasses={wrongClasses}
+              checking={!sorting && waiting}
               missingErrors={!!classErrors && !R.wrong.length}
               partial={R.unreadResults?.includes('training')}
               original={original}
@@ -511,6 +526,8 @@ const WRONG_PAGE = 24;
 
 /** 오판정 사진: 놓친 불량 → 과검출 → 그 밖 순서. 사진을 누르면 크게 본다. */
 function WrongList({
+  wrongClasses,
+  checking,
   missingErrors,
   partial = false,
   original,
@@ -523,6 +540,8 @@ function WrongList({
   issue,
   onAction,
 }: {
+  wrongClasses: string[];
+  checking: boolean;
   canEdit: boolean;
   missingErrors: boolean;
   partial?: boolean;
@@ -610,20 +629,22 @@ function WrongList({
             {g.items.map((w) => {
               const i = index++;
               if (i >= shown) return null;
+              const checkLabel = !wrongClasses.includes(w.truth.label);
               return (
                 <WrongCard
                   key={w.id}
                   w={w}
                   projectId={projectId}
                   request={latest.get(w.photo.id)}
-                  canAsk={canAsk && w.actions.some((a) => a.action === 'relabel')}
+                  canAsk={checkLabel && canAsk && w.actions.some((a) => a.action === 'relabel')}
                   missed={g.kind === 'missed'}
                   showMap={listMaps}
                   index={i}
                   normalLabel={normalLabel}
-                  busy={busy}
+                  checking={checking}
+                  busy={busy || checking}
                   onZoom={() => setZoom(i)}
-                  canEdit={canEdit}
+                  canEdit={checkLabel && canEdit}
                   issue={issue?.id === w.id ? issue.message : undefined}
                   onAction={(action) => onAction(w, action)}
                 />
@@ -699,6 +720,7 @@ function WrongList({
 }
 
 function WrongCard({
+  checking,
   w,
   projectId,
   request,
@@ -713,6 +735,7 @@ function WrongCard({
   onZoom,
   onAction,
 }: {
+  checking: boolean;
   canEdit: boolean;
   issue?: string;
   w: WrongPhoto;
@@ -768,7 +791,10 @@ function WrongCard({
             {issue}
           </p>
         )}
-        <div className="acts">
+        <div
+          className="acts"
+          style={checking && !w.resolution ? { visibility: 'hidden' } : undefined}
+        >
           {w.resolution ? (
             <Pill>{w.resolution}</Pill>
           ) : request?.state === 'open' ? null : (

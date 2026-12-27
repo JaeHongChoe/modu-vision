@@ -1,3 +1,4 @@
+import { useChangedSuggestions } from '../../components/useChangedSuggestions';
 import {
   useCallback,
   useLayoutEffect,
@@ -73,6 +74,11 @@ interface Options {
   stagePx?: () => StagePx | null;
 }
 
+const proposalMarks = (rows: Proposal[]) =>
+  rows.length
+    ? JSON.stringify(rows.map(({ cls, x, y, w, h, rotated }) => [cls, x, y, w, h, rotated]))
+    : '';
+
 const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
@@ -104,6 +110,8 @@ export function useProposalReview({
   const ordered = useMemo(() => proposalOrder(pendingProposals(view)), [view]);
   /** 처리한 것까지 모두, 목록에 보이는 순서. 번호는 이 순서이고 채택하거나 제외해도 바뀌지 않는다. */
   const all = useMemo(() => proposalOrder(view?.batch?.proposals ?? []), [view]);
+  const marks = useMemo(() => view && proposalMarks(ordered), [ordered, view]);
+  const suggestion = useChangedSuggestions(photoId, marks ?? undefined, notify);
   const [single, setSingle] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [editBox, setEditBox] = useState<Box | null>(null);
@@ -113,6 +121,7 @@ export function useProposalReview({
   const batchKey = JSON.stringify([projectId, photoId, batch?.jobId]);
   const shown = useRef(new Map<string, Promise<PhotoPrelabel | null> | null>());
   const target = useRef(0);
+  const ownBoxes = useRef<{ id: string; revision: number } | null>(null);
   const pending = useRef(new Set<string>());
   const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
 
@@ -162,6 +171,7 @@ export function useProposalReview({
       } = {},
     ): Promise<PhotoPrelabel | null> => {
       if (paused || !view || !batch) return null;
+      if (extra.proposal && suggestion.refused()) return null;
       const decision = action !== 'shown';
       const clock = timer.current;
       if (decision) {
@@ -241,6 +251,12 @@ export function useProposalReview({
             jobId: batch.jobId,
             input,
           });
+          if (extra.proposal)
+            suggestion.expectLocal(
+              proposalMarks(ordered.filter((p) => p.id !== extra.proposal?.id)),
+            );
+          if (action === 'accept' || action === 'edit_accept' || action === 'add')
+            ownBoxes.current = { id: photo.id, revision: saved.photo.revision };
           if (decision) retry.current.delete(batchKey);
           return saved;
         } catch (e: unknown) {
@@ -262,7 +278,20 @@ export function useProposalReview({
         }
       }
     },
-    [projectId, paused, view, batch, batchKey, review, notify, settle, rules, cache],
+    [
+      projectId,
+      paused,
+      view,
+      batch,
+      batchKey,
+      review,
+      notify,
+      settle,
+      rules,
+      cache,
+      ordered,
+      suggestion,
+    ],
   );
 
   // 표시 기록은 한 번만 보낸다. 응답을 받기 전의 첫 검수도 같은 사진에서 그 뒤에 이어 보낸다.
@@ -389,6 +418,7 @@ export function useProposalReview({
     editProposal,
     busy: saving.has(batchKey),
     paused,
+    ownBoxes,
     accept,
     reject,
     startEdit,

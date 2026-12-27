@@ -1,3 +1,4 @@
+import { captureLabelPage } from './label-page';
 import { resultInspection } from './result-actions';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { designate } from './designate';
@@ -360,12 +361,23 @@ test.describe('영역 분할: 예측 마스크와 이름표 내보내기', () =>
     await expect(png).toBeDisabled();
     await expect(page.getByText(/확인하지 않은 사진은 내보낼 수 없습니다/)).toBeVisible();
     // 불량 없음으로 확인하면 내려받을 수 있다
-    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+    const start = await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return performance.now();
+    });
+    await page.waitForFunction((at) => performance.now() - at >= 400, start);
     await page.getByRole('button', { name: '불량 없음으로 저장' }).click();
     await page.getByRole('button', { name: '이전' }).click();
     await expect(png).toBeEnabled();
     const [pngDownload] = await Promise.all([page.waitForEvent('download'), png.click()]);
     expect(pngDownload.suggestedFilename()).toMatch(/\.mask\.png$/);
+    await expect(page.locator('.toast')).toContainText('파일 내려받기를 시작했습니다.');
+    await captureLabelPage(page, 'export');
+    const side = page.locator('.detside .allowance-line');
+    await expect(side).toContainText('더 올릴 수 있는 파일');
+    await expect(page.locator('.data-screen > .allowance-line')).toHaveCount(0);
+    await captureLabelPage(page, 'balance-mask', side);
     const [jsonDownload] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: 'LabelMe JSON' }).click(),

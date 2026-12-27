@@ -511,7 +511,7 @@ for (const format of ['마스크 PNG', 'LabelMe JSON']) {
     await reload.click();
     await expect(page.getByText(/칠한 종류: .*찍힘/)).toBeVisible();
     await download.click();
-    await expect(page.getByText(/파일을 내려받았습니다/)).toBeVisible();
+    await expect(page.getByText(/파일 내려받기를 시작했습니다/)).toBeVisible();
     await expect
       .poll(() => names)
       .toEqual([format === '마스크 PNG' ? 'blob-0.mask.png' : 'blob-0.json']);

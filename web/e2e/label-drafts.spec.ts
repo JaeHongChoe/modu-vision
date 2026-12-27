@@ -250,6 +250,7 @@ test.describe('라벨 초안', () => {
     await open.click();
     const drawer = page.getByRole('dialog', { name: '초안 한꺼번에 확인' });
     await expect(drawer.locator('.draft-card').first()).toBeVisible();
+    await expect(drawer.getByText(/선택한 초안 [1-9]\d*개/)).toBeVisible();
     const total = Number(
       (await drawer.getByText(/선택한 초안 \d+개/).innerText()).match(/초안 (\d+)개/)![1],
     );

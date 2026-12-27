@@ -543,13 +543,18 @@ def _answered(stops, photo):
     return record, decision_records.held_by_answer(record, stops.state) if record else None
 
 
+def unlinked_holds(db, deleted):
+    return [(run, pid) for run, pid in db.execute(
+        "select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
+
+
 def _unlinked_reject(stops, given):
     """A reject that nobody can say the photo of could be about this very part."""
     def found():
         from . import inspection
 
         deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
-        return [(run, pid) for run, pid in stops.ledger.execute("select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
+        return unlinked_holds(stops.ledger, deleted)
 
     others = [photo for photo in stops.once("unlinked", found) if photo != given.photo]
     return record_recovery.UNLINKED if others else None
@@ -775,7 +780,8 @@ REASONS = {
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
         "region_defect", "unverified_source", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
-        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "anomaly_review_band",
+        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "label_added_after_training",
+        "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
         "kept_photo_unused", "automatic_pass_suspended", "automatic_pass_override_revoked", "unverified_empty_detection", "box_limit",

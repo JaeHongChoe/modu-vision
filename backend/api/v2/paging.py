@@ -22,6 +22,7 @@ def visible_projects(request):
     from backend.api.routes_project import _load_project_unfenced
     from . import unstarted
     from .access import visible
+    keep_busy = getattr(getattr(request, "scope", {}).get("route"), "name", None) in ("home_summary", "review_queue")
     registry = request.app.state.context_registry
     root = Path(request.app.state.project_dir).resolve()
     actor = getattr(request.state, "team_actor", None)
@@ -56,7 +57,13 @@ def visible_projects(request):
                 except (ApiV2Error, sqlite3.Error) as exc:   # its settings cannot be read now: the first page says so
                     unstarted.say(directory / "v2", "A list goes on without a project", exc)
                     if project is not None:
+                        # Reserve a place for known readers without consulting the records again.
+                        # An unknown role gets only the anonymous notice on Home.
+                        notice = (unstarted.notice(project, unstarted.SUMMARY, actor)
+                                  if keep_busy and unstarted.passing(exc) else None)
                         unstarted.leave_out(request, project)
+                        if notice and notice.projectId:
+                            shown = True
                 except (ValueError, HTTPException, OSError):
                     pass
                 else:

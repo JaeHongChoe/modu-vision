@@ -76,7 +76,8 @@ export const drift = {
   } satisfies Record<Metric, string>,
   help: {
     reviewRate: '검사 당시 재검으로 보낸 비율입니다. 이후 확정한 사진도 포함합니다.',
-    passToFailRate: '사람이 확인한 합격 판정 중 불합격으로 바꾼 비율입니다.',
+    passToFailRate:
+      '모델이 합격으로 본 사진을 사람이 다시 확인한 경우 중 불합격으로 바꾼 비율입니다.',
     brightness: '학습 사진 평균과의 차이',
     sharpness: '학습 사진 평균과의 차이',
     pixels: '학습 사진 평균과의 차이',
@@ -94,7 +95,7 @@ export const drift = {
   },
   unknownWhy: {
     reviewRate: '재검률을 계산할 수 있는 날이 없습니다.',
-    passToFailRate: '사람이 확인한 합격 판정이 아직 없습니다.',
+    passToFailRate: '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',
     input: '학습 사진의 기준값이 없거나 사진 특성을 재지 못했습니다.',
   },
   rateSummary: (name: string, days: number, value: string, limit: string) =>

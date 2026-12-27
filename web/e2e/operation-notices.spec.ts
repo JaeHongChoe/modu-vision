@@ -45,6 +45,32 @@ for (const [width, height] of [
   test.describe(`운영 알림 ${width}`, () => {
     test.use({ viewport: { width, height } });
 
+    test('긴 이름의 사본 12개도 알림을 먼저 보이고 첫 동작과 마지막 사본에 닿는다', async ({
+      page,
+    }) => {
+      await open(page, 'long-copies&role=manager');
+      const copies = group(page)
+        .getByRole('list', { name: '사본을 확인할 사진' })
+        .getByRole('listitem');
+      await expect(copies).toHaveCount(12);
+      await expect(copies.first()).toBeInViewport();
+      await firstAction(page);
+      await capture(page, 'long-copies');
+      await copies.last().scrollIntoViewIfNeeded();
+      await expect(copies.last()).toBeInViewport();
+      await firstAction(page);
+    });
+
+    test('불합격이 많은 날은 첫 줄에 수와 확인 방법을 표시한다', async ({ page }) => {
+      await open(page, 'daily-rejections');
+      await expect(page.locator('.page-head .lead')).toHaveText(
+        '오늘 검사한 20장 중 18장이 불합격입니다. 촬영 조건과 모델을 확인하십시오.',
+      );
+      await expect(page.getByText('검사 목록에 확인할 사진이 없습니다.')).toHaveCount(0);
+      await firstAction(page);
+      await capture(page, 'daily');
+    });
+
     test('판정 기록 유실과 통보 중단을 오늘과 운영 현황에서 알리고 확인한 뒤 지운다', async ({
       page,
     }) => {
@@ -213,7 +239,9 @@ for (const [width, height] of [
         await expect(list.getByRole('listitem').first()).toContainText(
           '사진 ' + (i * 20 + 1) + '번',
         );
-        await expect(group(page).getByText(/이 사진을 다시 판정하십시오/)).toHaveCount(1);
+        await expect(group(page)).not.toContainText('이 사진을 다시 판정하십시오');
+        await expect(group(page)).toContainText('원본 사진의 복원을 요청하십시오');
+        await expect(group(page)).toContainText('프로젝트 전체의 합격 보류가 풀리며');
         if (!i) await capture(page, 'records');
       }
       await expect(list).toContainText('사진 97번');
@@ -244,3 +272,12 @@ for (const [width, height] of [
     });
   });
 }
+
+test('검사자에게 서버 백업 예약을 요청하지 않는다', async ({ page }) => {
+  const title = page.getByText(/백업 예약의 자동 실행 설정/);
+  await open(page, 'pilot-readiness');
+  await expect(title).toBeVisible();
+  await open(page, 'pilot-readiness&role=inspector');
+  await expect(page.getByRole('heading', { name: '지금 할 일' })).toBeVisible();
+  await expect(title).toHaveCount(0);
+});

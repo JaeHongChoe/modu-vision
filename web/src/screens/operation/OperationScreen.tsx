@@ -1,4 +1,4 @@
-import { disconnected } from '../inspection/unsaved';
+import { keepsPage, missingRun } from '../inspection/keepRead';
 import { Card } from '../../components/Card';
 import { sbStart } from '../../messages.sbStart';
 import { permission } from '../../messages.access';
@@ -82,8 +82,13 @@ export function OperationScreen() {
   const field = useApi().field;
   const tab = tabOf(sub);
   const keptRun = sub.startsWith('inspect/') && sub !== 'inspect/watch';
-  if (project.error && !(keptRun && project.data && disconnected(project.error)))
-    return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
+  if (project.error && !(keptRun && project.data && keepsPage(project.error)))
+    return (
+      <ErrorBlock
+        message={project.error.message}
+        onRetry={missingRun(project.error) ? undefined : () => void project.refetch()}
+      />
+    );
   if (!project.data) return <LoadingBlock />;
   const p = project.data;
   const operate = p.access?.actions.includes('operate') ?? true;

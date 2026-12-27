@@ -1811,10 +1811,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       }
       return http.get<InspectionRun>(`/projects/${projectId}/inspections/${started.id}`);
     },
-    async listInspections(projectId, archive = 'available'): Promise<InspectionRun[]> {
-      const { items } = await http.collection<{ items: InspectionRun[] }>(
+    async listInspections(projectId, archive = 'available', unreadable): Promise<InspectionRun[]> {
+      const items: InspectionRun[] = [];
+      for await (const page of http.pages<{ items: InspectionRun[]; unreadable?: string[] }>(
         `/projects/${projectId}/inspections?archive=${archive}`,
-      );
+        (p) => p.items.length + (p.unreadable?.length ?? 0),
+      )) {
+        if (page.unreadable) unreadable?.(page.unreadable);
+        items.push(...page.items);
+      }
       return items;
     },
     getInspection(projectId, runId): Promise<InspectionRun> {

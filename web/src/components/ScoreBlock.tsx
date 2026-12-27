@@ -1,3 +1,4 @@
+import type { ModelUse } from '../api/generated';
 import type { Results } from '../api/types';
 import { result as M } from '../messages';
 import { shape as SH } from '../messages.review';
@@ -11,11 +12,13 @@ import { evalCharts as EC } from '../messages.evalcharts';
  */
 export function ScoreBlock({
   results: R,
+  modelUse,
   scope,
   onCell,
   openable,
 }: {
   results: Results;
+  modelUse?: ModelUse | null;
   scope?: string;
   onCell?: (truth: number, predicted: number) => void;
   openable?: (truth: number, predicted: number) => boolean;
@@ -30,7 +33,7 @@ export function ScoreBlock({
       ]
     : [score !== null && M.outcome.accuracy(score)];
   return (
-    <div className="score">
+    <div className="score" data-zero-misses={o && o.defects > 0 && o.missed === 0}>
       <span className="num">
         {o
           ? o.defects > 0
@@ -39,6 +42,9 @@ export function ScoreBlock({
           : tally
             ? `${tally.correct} / ${tally.total}`
             : '–'}
+        {o && o.missed === 0 && o.defects === modelUse?.defects && modelUse.bound && (
+          <span className="score-bound"> · {modelUse.bound}</span>
+        )}
       </span>
       <span className="cap">
         {scope && <>{scope} · </>}
