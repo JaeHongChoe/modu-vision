@@ -204,7 +204,8 @@ def read(project, model_id):
     path = Path(project["models_dir"]) / model_id / "model_meta.json"
     if path.is_symlink() or not path.is_file():
         raise ApiV2Error(409, "model_not_ready", "사진 쌍 복원 모델 파일을 찾을 수 없습니다.")
-    return json.loads(path.read_text(encoding="utf-8"))
+    from . import model_description
+    return model_description.file(path, required=True)
 
 
 def prediction(project, model_id, data, name):

@@ -2,7 +2,7 @@
  * 고급 학습 설정의 순수 계산. 화면은 서버의 카탈로그(`GET /training/catalogue`)가 준 범위로 입력 칸을 그리고,
  * 값을 서버와 같은 범위로 검사한 뒤 보낸다. 서버가 다시 검사하므로 여기서는 알아듣기 쉬운 문장을 먼저 줄 뿐이다.
  */
-import type { Dataset, TrainingPlan } from '../api/types';
+import type { Dataset, TrainingFromNothing, TrainingPlan } from '../api/types';
 import type {
   AdvancedOptions,
   CandidateValidation,
@@ -27,15 +27,38 @@ export function shortScratch(
   options: AdvancedOptions,
   scratch: NonNullable<CatalogueModel['fromNothing']>,
   dataset?: Dataset,
+  checked?: Pick<TrainingFromNothing, 'rounds' | 'steps' | 'minimumSteps'> | null,
 ): { epochs: number; needed: number } | null {
   const { epochs, splitRatios } = options;
-  const labelled =
-    dataset?.kind === 'classification'
-      ? dataset.labels.reduce((n, l) => n + (l.count ?? l.photoIds.length), 0)
-      : 0;
-  const photos =
-    splitRatios && labelled ? Math.round(labelled * (splitRatios[0] ?? 1)) : scratch.photos;
-  if (epochs == null || photos < 1) return null;
+  if (epochs == null) return null;
+  // 설정을 바꾸면 점검 결과가 지워진다. 점검한 뒤에는 부품과 중복 사진을 묶어 센 서버 값을 쓴다.
+  if (checked && checked.rounds === epochs && checked.steps > 0) {
+    const needed = Math.ceil(checked.minimumSteps / (checked.steps / epochs));
+    return epochs < needed ? { epochs, needed } : null;
+  }
+  let photos = scratch.photos;
+  if (splitRatios && dataset?.kind === 'classification') {
+    // 점검 전에는 이름표별 사진 수만 안다. apply_split처럼 첫 장은 학습에 넣고,
+    // 이어서 목표에 가장 모자란 곳부터 채운다. 같으면 학습, 검증, 시험 순이다.
+    const [train, val, test] = splitRatios;
+    const total = train + val + test;
+    photos = 0;
+    for (const label of dataset.labels) {
+      const size = label.count ?? label.photoIds.length;
+      if (!size) continue;
+      let training = 1;
+      let validation = 0;
+      for (let n = 2; n <= size; n++) {
+        const a = (n * train) / total - training;
+        const b = val ? (n * val) / total - validation : -Infinity;
+        const c = test ? (n * test) / total - (n - 1 - training - validation) : -Infinity;
+        if (a >= b && a >= c) training++;
+        else if (b >= c) validation++;
+      }
+      photos += training;
+    }
+  }
+  if (photos < 1) return null;
   const labels = Math.max(scratch.labels, 1);
   const drawn = Math.max(Math.floor(photos / labels), 1) * labels;
   const perRound = Math.ceil(drawn / Math.min(photos, options.batchSize ?? scratch.batchSize));
@@ -435,7 +458,14 @@ export function differenceFrom(value: number | null, base: number | null): numbe
 export const reviewShare = (review: number, total: number): number =>
   total > 0 ? Math.min(100, Math.max(0, Math.round((review / total) * 100))) : 0;
 
-type ComparisonInput = Pick<ModelListItem, 'splitDigest' | 'inputFormatBlocked'>;
+type ComparisonInput = Pick<
+  ModelListItem,
+  'splitDigest' | 'inputFormatBlocked' | 'filesUnreadable'
+>;
+
+export function usableModel(item: Pick<ModelListItem, 'inputFormatBlocked' | 'filesUnreadable'>) {
+  return !item.inputFormatBlocked && !item.filesUnreadable;
+}
 
 /** 목록의 첫 기록 순서로 A … Z, AA … AZ, BA … 를 붙인다. 후보를 숨겨도 기호를 유지한다. */
 export function comparisonGroups(items: readonly Pick<ComparisonInput, 'splitDigest'>[]) {
@@ -454,8 +484,9 @@ export function comparisonGroups(items: readonly Pick<ComparisonInput, 'splitDig
 /** 현재 목록에서 실제로 두 개 이상 선택할 수 있는 묶음이 있는가 */
 export function hasComparisonGroup(items: readonly ComparisonInput[]): boolean {
   const seen = new Set<string>();
-  for (const { splitDigest, inputFormatBlocked } of items) {
-    if (inputFormatBlocked || !splitDigest?.trim()) continue;
+  for (const item of items) {
+    const { splitDigest } = item;
+    if (!usableModel(item) || !splitDigest?.trim()) continue;
     if (seen.has(splitDigest)) return true;
     seen.add(splitDigest);
   }
@@ -464,10 +495,10 @@ export function hasComparisonGroup(items: readonly ComparisonInput[]): boolean {
 
 /** 보고 있는 모델과 같은 사진 분할로 학습한 다른 모델이 있는지 확인한다. */
 export function hasComparison(
-  items: readonly { id: string; splitDigest: string | null; inputFormatBlocked?: boolean }[],
+  items: readonly (ComparisonInput & { id: string })[],
   shown: string | null,
 ): boolean {
-  const eligible = items.filter((item) => !item.inputFormatBlocked);
+  const eligible = items.filter(usableModel);
   const digest = eligible.find((item) => item.id === shown)?.splitDigest;
   return (
     !!digest?.trim() && eligible.some((item) => item.id !== shown && item.splitDigest === digest)
@@ -476,12 +507,12 @@ export function hasComparison(
 
 /** 같은 분할로 학습한 모델끼리만 비교할 수 있다. 고른 것들이 비교할 수 있는가 */
 export function comparable(
-  items: readonly { id: string; splitDigest: string | null; inputFormatBlocked?: boolean }[],
+  items: readonly (ComparisonInput & { id: string })[],
   ids: readonly string[],
 ): boolean {
   if (ids.length < 2 || ids.length > 5 || new Set(ids).size !== ids.length) return false;
   const digests = ids.map(
-    (id) => items.find((i) => i.id === id && !i.inputFormatBlocked)?.splitDigest ?? null,
+    (id) => items.find((i) => i.id === id && usableModel(i))?.splitDigest ?? null,
   );
   return !!digests[0]?.trim() && digests.every((d) => d === digests[0]);
 }

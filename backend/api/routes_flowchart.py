@@ -670,7 +670,8 @@ def _save_class_model_metadata(node, project, source_dataset_path, request=None)
         metadata_path = checkpoint.parent / "model_meta.json"
         if metadata_path.is_symlink():
             raise ValueError("The bound model metadata is symlinked")
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        from backend.api.v2 import model_description
+        metadata = model_description.checkpoint(metadata_path) if metadata_path.is_file() else {}
         if not isinstance(metadata, dict):
             raise ValueError("The bound model metadata must be an object")
         _, _, _, resolved_task, _, _ = _resolve_job_artifacts(

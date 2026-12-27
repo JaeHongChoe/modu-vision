@@ -52,7 +52,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
-from . import folder_facts
+from . import folder_facts, model_description
 from .verdict import one_good_class, own_good_class, project_normal_classes
 from . import display_names
 from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
@@ -371,6 +371,7 @@ def open_runtime(project, model):
     """The engine of a model, before its files are bound to it (``model_files.bind``)."""
     from backend.engine.patch_runtime import load
     root = Path(project["models_dir"]) / model
+    model_description.require(project, model)
     runtime = load(root)
     if runtime is None and project["task"] == "classification":
         runtime = classifier(model, Path(project["models_dir"]))
@@ -1453,9 +1454,8 @@ def start(request, project, model_id, sources, folder=None, options=None, bundle
 def _classification_roles(project, model_id, state, *, meta=None, labels=()):
     if meta is None:
         root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
-        from backend.engine import model_files
-        text = model_files.stored(root / "model_meta.json") if root else None
-        meta = json.loads(text) if text is not None else {"classes": list(labels)}
+        meta = model_description.require(project, model_id) if root else {}
+        meta = meta or {"classes": list(labels)}
     classes = meta.get("classes", labels)
     roles = _evaluation_class_semantics(meta, "classification")["roles"]
     source = state if "photos" in state else store.without_photos(state, store.metadata(project)[1])
@@ -1483,7 +1483,7 @@ def classification_mode(project, model_id, state, *, meta=None):
         return None
     try:
         classes, mode = _classification_plan(project, model_id, state, meta=meta)
-    except (OSError, ValueError, TypeError, AttributeError, StarletteHTTPException):
+    except (model_description.Unread, OSError, ValueError, TypeError, AttributeError, StarletteHTTPException):
         # A damaged or unavailable record must not turn the project page into a sorting claim.
         # Starting an inspection still calls the strict reader and its existing model checks.
         return None
@@ -1504,7 +1504,7 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         goodOnlyStartingMode=state.get("goodOnlyStartingMode", field_evidence.DEFAULT_GOOD_ONLY_MODE),
         secondCheckPercent=review_claims.percent(state),
         photos={},
-        labels=sorted(set(state.get("labels", [])) | set(counts.get("labels", {})),key=str.casefold),
+        labels=sorted(set(model_description.catalogue_labels(state)) | set(counts.get("labels", {})),key=str.casefold),
         normal_aliases=label_names.good_aliases(store.without_photos(state, counts)),
         normalRevision=state.get("normalRevision", 0),
         passRuleRevision=state.get("passRuleRevision", 0),
@@ -2044,6 +2044,7 @@ def run_policy(project, model_id, state):
 
 def policy_view(project, model_id, state):
     from .localization_gate import current as spatial_policy
+    model_description.require(project, model_id)
 
     entry = store.job_entry(project, model_id)
     if entry.get("searchId") and "jobs" not in state:
@@ -3467,6 +3468,9 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
             raise ApiV2Error(409, "revision_required", "모델 사용이 중지되었습니다. 사진을 다시 확인하십시오.")
         # A repeat whose original changed is taken back first; a decision on what it showed is stale.
         carried.require_not_queued(db, jid, pid)
+        unreadable_result = row.get("reason") == stored_values.UNREADABLE
+        if unreadable_result and decision != "NG":
+            raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
         row = checked_result(row, details or {})
         if unseen:
             row.update(verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
@@ -3474,14 +3478,14 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         if without_photo(row):
             raise ApiV2Error(422, "no_picture", "사진이 없는 기록은 판정할 수 없습니다. 부품을 어떻게 처리했는지 적어 처리 완료로 닫으십시오.")
         if decision is not None:
-            if decision != "NG" and (stored_values.marks(spec) or row.get("reason") == stored_values.UNREADABLE):
+            if decision != "NG" and stored_values.marks(spec):
                 raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
             # A pass of the model that is re-check now is a photo a person has to confirm, like any other.
             # So is a settled pass that waits for one more person's good, for everybody whose good is not in it (J5), and,
             # for everybody, a person's pass whose record cannot be matched.
             if not editable and not override and (previous is not None or row["verdict"] != "REVIEW" and not (
                     row["verdict"] == "OK" and stopped_passes(db, project, jid, spec, [pid], db))) and not (
-                    unread or previous == "OK" and (review_claims.settled_waiting_for(
+                    unread or previous == "OK" and (unreadable_result or review_claims.settled_waiting_for(
                         db, store.metadata(project)[0], jid, [pid], user) or unmatched_pass(db, project, jid, spec, pid))):
                 raise ApiV2Error(409, "already_decided", "확인 대기 중인 사진만 확정할 수 있습니다. 최신 판정을 확인하십시오.")
             if closure_reason and (not failed(row) or decision != "NG" or override):

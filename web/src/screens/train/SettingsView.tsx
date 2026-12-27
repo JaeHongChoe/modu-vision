@@ -216,7 +216,9 @@ export function SettingsView({
   if (current?.pretrainedChoices.includes(true) && pretrained !== undefined && !warm)
     options.pretrained = pretrained;
   if (warm) options.warmStart = warm;
-  const short = scratch ? shortScratch(options, scratch, dataset.data) : null;
+  const short = scratch
+    ? shortScratch(options, scratch, dataset.data, preflight.data?.fromNothing)
+    : null;
   // 작은 결함용 타일: 서버가 이 모델에 타일 범위를 알려 줄 때만 (회전 모델·패치 모델은 없다)
   const tileable =
     Boolean(current?.ranges.tileSize) &&

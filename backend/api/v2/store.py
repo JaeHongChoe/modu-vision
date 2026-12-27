@@ -165,13 +165,15 @@ def photo_folder(photo):
 
 def without_photos(settings: dict, counts: dict) -> dict:
     """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
-    return dict(settings, photos={}, labels=[*dict.fromkeys([*settings.get("labels", []), *(counts.get("labels") or {})])])
+    from .model_description import catalogue_labels
+    return dict(settings, photos={}, labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
 
 
 def all_labels(state: dict) -> List[str]:
     """Labels with photos plus labels created empty (state["labels"]); an empty label has no folder, so the engine
     never sees a class without photos."""
-    names = {p["label"] for p in state["photos"].values() if p["label"]} | set(state.get("labels", []))
+    from .model_description import catalogue_labels
+    names = {p["label"] for p in state["photos"].values() if p["label"]} | set(catalogue_labels(state))
     return sorted(names, key=str.casefold)
 
 

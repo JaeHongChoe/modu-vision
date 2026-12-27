@@ -37,8 +37,9 @@ def runtime_identity(root, held=None):
                "getitune_detection", "patchcore_runtime", "segmentation_runtime", "segmentation_geometry", "patchcore_tiles", "getitune_portable"]
     from backend.engine import model_files
     with model_files.using(held):
-        settings = model_files.stored(root / "model_meta.json")
-    if settings is not None and json.loads(settings).get("enhancement"):
+        from . import model_description
+        settings = model_description.file(root / "model_meta.json")
+    if settings.get("enhancement"):
         modules.extend(["enhancement_assets", "enhancement_runtime", "enhancement_portable"])
     if ("orientation.onnx" in held) if held is not None else (root/"orientation.onnx").is_file():
         modules.append("oriented_portable")

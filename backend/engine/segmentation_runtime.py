@@ -58,8 +58,9 @@ class Segmenter:
     files = None  # model_files.ModelFiles once bound
 
     def __init__(self, root):
+        from backend.api.v2 import model_description
         self.root = root
-        self.meta = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+        self.meta = model_description.file(root / "model_meta.json", required=True)
 
     @staticmethod
     def _options():
@@ -70,8 +71,9 @@ class Segmenter:
 
     def load_files(self, files):
         """Judge from these bytes only: the settings and every session are taken from them now."""
+        from backend.api.v2 import model_description
         from .enhancement_runtime import from_files
-        self.meta = files.json("model_meta.json")
+        self.meta = model_description.bound(files)
         self.files = files
         self.session = files.session("segmenter.onnx", self._options())
         self.enhancement = from_files(files, self.meta)

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Unsaved } from './unsaved';
+import { useContext, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   ApiError,
   useCloseInspectionRecord,
@@ -244,6 +245,7 @@ export function useDecisions(
   rows: readonly InspectionRow[],
   notify: (message: string) => () => void,
 ) {
+  const { fail, forget } = useContext(Unsaved);
   const decide = useDecideInspection(projectId, run.id);
   const closeMutation = useCloseInspectionRecord(projectId, run.id);
   const undoMutation = useUndoInspection(projectId, run.id);
@@ -295,6 +297,7 @@ export function useDecisions(
         .then(
           (recorded) => {
             sent.current.delete(row.id);
+            forget(row.id);
             mark({ type: 'stored', row: recorded, sorting });
             // 확정이 아닌 것은 '방금 확정'에 올리지 않는다. 화면은 저장된 것 한 가지만 말한다.
             const stored = storedAs(recorded, choice.decision);
@@ -310,6 +313,7 @@ export function useDecisions(
           },
           (e: unknown) => {
             sent.current.delete(row.id);
+            fail(row, choice.decision, e);
             mark({ type: 'failed', id: row.id });
             rowNotice.current = {
               id: row.id,
@@ -318,7 +322,7 @@ export function useDecisions(
           },
         );
     },
-    [decide, notify, sorting],
+    [decide, notify, sorting, fail, forget],
   );
 
   /** 사진 없이 남은 기록을 닫는다. 판정이 아니므로 '방금 확정'과 되돌리기에는 남기지 않는다. */
@@ -330,10 +334,16 @@ export function useDecisions(
       closeMutation.mutateAsync({ rowId: row.id, note }).then(
         (closed) => {
           sent.current.delete(row.id);
+          forget(row.id);
+          if (rowNotice.current?.id === row.id) {
+            rowNotice.current.dismiss();
+            rowNotice.current = null;
+          }
           mark({ type: 'stored', row: closed, sorting });
         },
         (e: unknown) => {
           sent.current.delete(row.id);
+          fail(row, null, e, note);
           mark({ type: 'failed', id: row.id });
           rowNotice.current = {
             id: row.id,
@@ -342,7 +352,7 @@ export function useDecisions(
         },
       );
     },
-    [closeMutation, notify, sorting],
+    [closeMutation, notify, sorting, fail, forget],
   );
 
   /** 확정한 행을 되돌린다. 행의 최신 기록 번호가 필요하다. */

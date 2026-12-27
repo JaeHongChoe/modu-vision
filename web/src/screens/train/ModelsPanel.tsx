@@ -34,6 +34,7 @@ import { SupportIds, seesSupportIds } from '../../components/SupportIds';
 import { useNarrow } from '../../useNarrow';
 import {
   comparable,
+  usableModel,
   comparisonGroups,
   hasComparison,
   hasComparisonGroup,
@@ -127,13 +128,13 @@ export function ModelsPanel({
     entry.active &&
     entry.latest &&
     entry.active !== entry.latest &&
-    all.some((m) => m.id === entry.active && !m.inputFormatBlocked) &&
-    all.some((m) => m.id === entry.latest && !m.inputFormatBlocked)
+    all.some((m) => m.id === entry.active && usableModel(m)) &&
+    all.some((m) => m.id === entry.latest && usableModel(m))
       ? [entry.active, entry.latest]
       : [];
   // 삭제하거나 사용이 보류된 모델은 고른 수와 비교 요청 양쪽에서 제외한다.
   const requested = manualPick ?? linked ?? pair;
-  const picked = requested.filter((id) => all.some((m) => m.id === id && !m.inputFormatBlocked));
+  const picked = requested.filter((id) => all.some((m) => m.id === id && usableModel(m)));
   const removedPicks = requested.length - picked.length;
   const selected = project.latestAutoModelId;
   // 운영·자동 학습에서 고른 모델이나 직접 비교에 넣은 모델은 후보를 숨겨도 남긴다.
@@ -146,11 +147,9 @@ export function ModelsPanel({
   const groups = comparisonGroups(all);
   const comparableGroup = hasComparisonGroup(items);
   const hiddenGroup = !comparableGroup && hideCandidates && hasComparisonGroup(all);
-  const multiple = items.filter((item) => !item.inputFormatBlocked).length >= 2;
+  const multiple = items.filter(usableModel).length >= 2;
   const canCompare = comparable(items, picked);
-  const missingRecords = items.filter(
-    (item) => !item.inputFormatBlocked && !item.splitDigest?.trim(),
-  );
+  const missingRecords = items.filter((item) => usableModel(item) && !item.splitDigest?.trim());
   const mixed = picked.length >= 2 && !canCompare && picked.length <= 5;
   let lead: string = M.modelsLead;
   let hint: string = picked.length < 2 ? M.comparePick : '';
@@ -211,13 +210,13 @@ export function ModelsPanel({
     catalogue,
     support,
     designated: m.id === active,
-    stopped: m.id === active && operatingStopped(project),
+    stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
     pickRef: m.id === picked[0] ? firstPick : null,
     expanded: open === m.id,
     disabledPick:
-      !!m.inputFormatBlocked || compare.isPending || (!picked.includes(m.id) && picked.length >= 5),
+      !usableModel(m) || compare.isPending || (!picked.includes(m.id) && picked.length >= 5),
     onPick: (on) => {
       compare.reset();
       setPicked(on ? [...picked, m.id] : picked.filter((x) => x !== m.id));
@@ -508,6 +507,11 @@ function NameCell({
           <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
         </>
       )}
+      {item.filesUnreadable && (
+        <p role="status" className="small warn-text">
+          {result.filesUnreadable}
+        </p>
+      )}
       {item.learningCheckFailed && (
         <p role="status" className="small warn-text">
           {R.learningCheckFailed}
@@ -519,7 +523,9 @@ function NameCell({
         <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
       )}
       {item.warmStart && <ModelFact>{M.canContinue}</ModelFact>}
-      {designated && <FreshSessionNote projectId={projectId} modelId={item.id} />}
+      {designated && !item.filesUnreadable && (
+        <FreshSessionNote projectId={projectId} modelId={item.id} />
+      )}
     </>
   );
 }
@@ -539,6 +545,7 @@ function MetricLine({ children, warn = false }: { children: string; warn?: boole
 }
 
 function Metrics({ item }: { item: ModelListItem }) {
+  if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
   const testFirst = (item.metrics.test?.missed ?? -1) >= (item.metrics.val?.missed ?? -1);
@@ -588,10 +595,10 @@ function StateActions({
         designated && <OperatingPill stopped={stopped} />
       )}
       {latest && <Pill>{item.searchId ? O.autoSelected : M.latest}</Pill>}
-      {!item.inputFormatBlocked && !designated && !onActive && (
+      {usableModel(item) && !designated && !onActive && (
         <span className="small muted">{O.designationLimited}</span>
       )}
-      {!item.inputFormatBlocked && !designated && onActive && (
+      {usableModel(item) && !designated && onActive && (
         <Button size="sm" onClick={onActive}>
           {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
         </Button>
@@ -845,7 +852,7 @@ function Recorded({
           : M.splitCountsUnknown}
       </p>
       <ModelRecord projectId={projectId} model={item} compact />
-      {!item.inputFormatBlocked && (
+      {usableModel(item) && (
         <ModelTimingDetails project={project ?? { id: projectId }} modelId={item.id} />
       )}
       <ModelCurves projectId={projectId} modelId={item.id} />

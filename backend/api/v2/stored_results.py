@@ -226,13 +226,14 @@ RESULTS = dict(
 # What the training leaves beside the model. Each reader of such a file relies on more than a page that shows its rows.
 MASK_FILE = Rows(_row(**MASK, **SCORED, perClass=Named(FOUND)))
 DISTANCE_FILE = Rows(_row(**DISTANCE, **SCORED))
+DESCRIPTIONS = ("model_meta.json", "patchcore-input.json")
 OWN_FILES = {
     "validation_scores.json": Value(list[_triple(NAME.form, NAME.form, float)]),
     "segmentation-results.json": MASK_FILE, "anomaly-results.json": DISTANCE_FILE,
     "patch-results.json": Rows(_row(**{**PATCH, **SCORED})),
     "validation-only.json": dict(segmentation=MASK_FILE, anomaly=DISTANCE_FILE), **dict.fromkeys(DETECTION_FILES, DETECTOR),
     # Its classes and its cut-off: without them nobody can say what the results of the model mean.
-    "model_meta.json": OBJECT, "patchcore-input.json": OBJECT}
+    **dict.fromkeys(DESCRIPTIONS, OBJECT)}
 
 # One photo of a later evaluation or of a comparison, and what was counted over them.
 CALL = Record(dict(photoId=TEXT), dict(missed=FLAG))
@@ -368,6 +369,12 @@ def _files(root):
 
 def _file(project, entry, path):
     """``(what can be used, whether that is all)`` of one file."""
+    if path.name in DESCRIPTIONS:
+        from . import model_description
+        try:
+            return model_description.file(path, required=True), True
+        except model_description.Unread:
+            raise Damaged from None
     form = OWN_FILES[path.name]
     if isinstance(form, dict):
         form = form.get(project["task"], ANYTHING)
@@ -416,6 +423,10 @@ def check(project, model_id, entry):
             damaged.append(path.name)
         if path.name in DETECTION_FILES and content is not None:
             files[path.name] = content
+    from . import model_description
+    name = model_description.ANOMALY if project["task"] == "anomaly" else model_description.META
+    if name not in damaged and model_description.unreadable(project, model_id):
+        damaged.append(name)
     return Stored(clean, found, files, tuple(damaged), clean == entry)
 
 
@@ -440,6 +451,12 @@ def _mark(path):
 def _marks(project, model_id, *, compare_held=False):
     """The identity of what the results are read from: the catalogue, whose counter moves with each commit, and the files."""
     marks = [store.catalogue_mark(project)]
+    if project.get("models_dir"):
+        from . import model_description
+        try:
+            marks.append(model_description.graph_marks(project, Path(project["models_dir"]) / model_id))
+        except OSError:
+            return None
     for path in _files(Path(project["models_dir"]) / model_id) if project.get("models_dir") else ():
         try:
             if compare_held and path.name in model_files.SETTINGS:
@@ -528,6 +545,9 @@ def row(project, model_id, entry=None):
 
 def require(project, model_id, name):
     """Raise ``Unread`` if this result file of the model is damaged. One that is not there is not."""
+    if name in DESCRIPTIONS:
+        described(project, model_id, name)
+        return
     known, path = _known(project, model_id), Path(project["models_dir"]) / model_id / name
     told = known and known[0]
     if told is None and there(path):
@@ -541,6 +561,8 @@ def require(project, model_id, name):
 
 def file(project, model_id, name):
     """The content of one result file, None if the model has none. The caller may change what it gets."""
+    if name in DESCRIPTIONS:
+        return described(project, model_id, name) or None
     require(project, model_id, name)
     path = Path(project["models_dir"]) / model_id / name
     if not there(path):
@@ -554,7 +576,8 @@ def file(project, model_id, name):
 
 def described(project, model_id, name):
     """What the training wrote about the model itself, ``{}`` if it has no such file."""
-    return file(project, model_id, name) or {}
+    from . import model_description
+    return model_description.file(Path(project["models_dir"]) / model_id / name)
 
 
 def detector(project, model_id, override, model=None):

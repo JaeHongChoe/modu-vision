@@ -3381,6 +3381,7 @@ export type ModelMetric = {
 };
 
 export type ModelResponse = {
+  filesUnreadable?: boolean | null;
   pretrainedRequired?: boolean;
   inputFormatBlocked?: boolean;
   currentClassificationMode?: "sorting" | "inspection" | null;

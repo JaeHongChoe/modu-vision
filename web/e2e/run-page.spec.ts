@@ -193,6 +193,9 @@ async function openLinkedKinds(page: Page, count: number) {
   await expect(page.locator('.decide-btn.kind').first()).toBeEnabled();
 }
 
+// 움직임 보호만 따로 시험한다. 연결이 끊기면 0.4초 뒤에도 모든 판정이 잠긴다.
+const READ_WARNING = { code: 'integrity_pending', message: '검사 기록을 확인하고 있습니다.' };
+
 for (const viewport of [
   { width: 1366, height: 768 },
   { width: 1920, height: 1080 },
@@ -262,7 +265,7 @@ for (const viewport of [
       await page.mouse.move(...target);
       await page.evaluate((refused) => {
         window.runFaults.refuse = { getInspection: refused };
-      }, UNREACHABLE);
+      }, READ_WARNING);
       // 그 누름은 버린다. 고른 종류로 옮겨 곧바로 누른 것도 버리고, 0.5초 뒤의 누름은 받는다.
       expect(await pressWhen('alert', target, labels[2])).toBe(labels[2]);
       // 종류가 많은 낮은 창에서는 단추도 줄어든 칸에 맞춰 조금 낮아진다. 그 밖에는 자리와 크기가 그대로다.
@@ -349,7 +352,7 @@ const showNotice = (page: Page, frames?: Point) =>
         dispatchEvent(new Event('offline'));
         dispatchEvent(new Event('online'));
       }),
-    [UNREACHABLE, frames ?? null] as const,
+    [READ_WARNING, frames ?? null] as const,
   );
 
 /** 안내가 처음 그려진 지 `ms`가 될 때까지 기다린다. */
@@ -793,8 +796,8 @@ for (const viewport of [
     /** 다음 읽기를 기다리지 않고 바로 읽는다 */
     const retry = () => alert.getByRole('button', { name: '다시 시도' }).click();
 
-    await setRefused(page, { getInspection: UNREACHABLE });
-    await expect(sentence).toContainText(UNREACHABLE.message, { timeout: 20_000 });
+    await setRefused(page, { getInspection: READ_WARNING });
+    await expect(sentence).toContainText(READ_WARNING.message, { timeout: 20_000 });
     const short = await place();
     const oneLine = (await sentence.boundingBox())!.height;
     await setRefused(page, { getInspection: LONG });
@@ -1453,6 +1456,9 @@ for (const from of ['첫 화면', '검사자의 운영 현황'] as const) {
     await expect(page.getByRole('alert').filter({ hasText: KEPT })).toBeVisible();
     const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
     const shown = async () => /No\. (\d+)/.exec(await heading(page).innerText())![1]!;
+    await expect(reject).toBeDisabled();
+    await setRefused(page, {});
+    await page.locator('.run-read-notice button').click();
     await expect(reject).toBeEnabled();
     const first = await shown();
     await reject.click();

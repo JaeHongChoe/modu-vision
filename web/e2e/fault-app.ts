@@ -110,6 +110,7 @@ export const setConnection = (page: Page, up: boolean) =>
           getProject: UNREACHABLE,
           listInspectionRows: UNREACHABLE,
           decideInspection: UNREACHABLE,
+          closeInspectionRecord: UNREACHABLE,
         },
   );
 

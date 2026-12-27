@@ -13,6 +13,9 @@ def read(root, filename):
     path = root / filename
     if root.is_symlink() or root.parent.is_symlink() or path.is_symlink():
         raise ApiV2Error(409, "model_not_ready", "모델 기록을 확인하십시오.")
+    if filename == "model_meta.json":
+        from . import model_description
+        return model_description.file(path, required=True)
     return model_files.settings(path)
 
 

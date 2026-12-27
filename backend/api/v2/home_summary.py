@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, evaluation_jobs, inspection, model_binding, photo_pages, review_counts, routes, store
+from . import access, evaluation_jobs, inspection, model_binding, model_description, photo_pages, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
 from . import operations_status, unstarted
 
@@ -216,7 +216,8 @@ def summarize(project, actor=None):
     model_id = designated or routes._latest_model(state, kind=project_model_kind(project))
     if latest:
         stage, action = "inspection", "review_inspection" if review_run else "open_inspection"
-    elif model_id and state["jobs"][model_id].get("inputFormatBlocked") and not designated:
+    elif model_id and (model_description.unreadable(project, model_id)
+                       or state["jobs"][model_id].get("inputFormatBlocked") and not designated):
         stage, action = "model", "retrain_model"
     elif model_id:
         retrain = should_retrain(project, model_id, approval_missing=needs_pretrained_file(project, model_id))

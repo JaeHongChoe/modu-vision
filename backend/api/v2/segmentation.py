@@ -394,6 +394,8 @@ def model_root(project, model_id):
 
     root = trusted_job_dir(model_id, project_models_dir=project["models_dir"])
     from .model_manifests import refusing
+    from . import model_description
+    model_description.require(project, model_id)
     from .training_options import finish_evidence
     with refusing():
         finish_evidence(project, root, "segmentation")

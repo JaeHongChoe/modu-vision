@@ -19,6 +19,10 @@ export const deleteRun = {
 
 /** 검사를 읽지 못했을 때 */
 export const readError = {
+  unsaved: (count: number, names: string) =>
+    `저장되지 않은 판정이 ${num(count)}장 있습니다: ${names}${count > 3 ? ` 외 ${num(count - 3)}장` : ''}`,
+  checkAgain: (name: string) => `${name} 다시 확인`,
+  disconnected: '연결이 끊겨 판정을 저장할 수 없습니다. 연결되면 이어서 확인하십시오.',
   toList: '검사 목록',
   /** 오류 문장 뒤에 붙인다. 읽어 둔 화면은 그대로 있다. */
   kept: '화면에는 마지막으로 읽은 내용을 표시합니다.',

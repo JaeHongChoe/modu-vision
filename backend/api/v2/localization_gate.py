@@ -39,7 +39,7 @@ def policy(project, model_id, state, counts):
     reason = "miss_bound_exceeded" if sufficient_localization(counts) else "insufficient_localization"
     meta = {}
     if project.get("models_dir"):
-        meta = stored_results.described(project, model_id, "model_meta.json")
+        meta = missed_evidence.or_unknown(project, model_id, lambda: stored_results.described(project, model_id, "model_meta.json"), {})
     # YOLOX-S counts once its pinned file is approved; the automatic setting uses it then (dense_auto).
     approved = PINNED_WEIGHTS.get(meta.get("recipe"))
     initialized = bool(approved and meta.get("pretrained") and meta.get("initialWeightsSha256") == approved[1])

@@ -1,7 +1,6 @@
 """CPU ONNX inference with original-coordinate thresholded components."""
 
 import io
-import json
 from pathlib import Path
 import uuid
 import cv2
@@ -39,11 +38,12 @@ class Model:
 
 
 def evaluate(root, source, shapes=(), model=None):
+    from backend.api.v2 import model_description
     if model is None:
-        cfg = json.loads((root / "patchcore-input.json").read_text(encoding="utf-8"))
+        cfg = model_description.file(root / "patchcore-input.json", required=True)
         engine = session(root)
     else:
-        cfg = model.files.json("patchcore-input.json")
+        cfg = model_description.bound(model.files, "patchcore-input.json")
         engine = model.next_session()
     a = score_map(
         source, cfg, lambda b: engine.run(None, {engine.get_inputs()[0].name: b})[0]

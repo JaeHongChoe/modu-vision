@@ -40,5 +40,11 @@ def settings(project, state, config, advanced, automatic):
     if (advanced is not None and not automatic or defaults.get("backbone") != "efficientnet_b0"
             or defaults.get("pretrained") or not is_sample(project, state)):
         return advanced
+    from . import scratch_recipe
+
     chosen = advanced.model_dump(exclude_none=True) if advanced else {}
-    return Advanced(**{**SETTINGS, **chosen})
+    settings = {**SETTINGS, **chosen}
+    if "epochs" not in chosen:
+        photos, labels = scratch_recipe.training_set(state)
+        settings["epochs"] = max(settings["epochs"], scratch_recipe.rounds(photos, settings["batchSize"], labels))
+    return Advanced(**settings)

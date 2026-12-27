@@ -58,6 +58,19 @@ describe('사전 학습 없이 시작하면서 직접 넣은 회차', () => {
       needed: 34,
     });
   });
+  it('이름표마다 분할하고 점검 뒤에는 서버가 센 단계 수를 쓴다', () => {
+    const data = (a: number, b: number) =>
+      ({ kind: 'classification', labels: [{ count: a }, { count: b }] }) as never;
+    const options = { epochs: 50, batchSize: 8 };
+    const half = { ...options, splitRatios: [0.5, 0.5, 0] as [number, number, number] };
+    const warning = { epochs: 50, needed: 100 };
+    expect(shortScratch(half, scratch, data(9, 9))).toBeNull();
+    expect(
+      shortScratch({ ...options, splitRatios: [0.42, 0.58, 0] }, scratch, data(8, 15)),
+    ).toEqual(warning);
+    const checked = { rounds: 50, steps: 50, minimumSteps: 100 };
+    expect(shortScratch(half, scratch, data(9, 9), checked)).toEqual(warning);
+  });
   it('직접 정한 분할 비율이면 이름표가 있는 사진 수로 다시 센다', () => {
     const labels = [
       { id: 'a', name: '양품', photoIds: [], count: 40 },

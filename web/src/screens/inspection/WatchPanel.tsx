@@ -133,7 +133,11 @@ export function WatchPanel({ projectId, run }: { projectId: string; run: Inspect
         open={confirm}
         onOpenChange={setConfirm}
         title={L.live.stopConfirmTitle}
-        body={L.live.stopConfirmBody}
+        body={
+          run.queueLength && run.queueLength > 0
+            ? `${L.live.stopQueued(run.queueLength)} ${L.live.stopConfirmBody}`
+            : L.live.stopConfirmBody
+        }
         keepLabel={resume ? L.live.cancelStop : L.live.stopKeep}
         confirmLabel={L.live.stopYes}
         onConfirm={() => cancel.mutate(run.id, { onSuccess: () => toast(L.live.stopRequested) })}

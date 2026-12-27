@@ -30,10 +30,10 @@ def two(server, monkeypatch, tmp_path):  # noqa: F811
     app, client = server
     original = routes._model
 
-    def lookup(request, project, model_id, *, kind=None):
+    def lookup(request, project, model_id, *, kind=None, require_files=True):
         if model_id in (WHOLE, HARMED):
             return routes.require_model_kind(project, model_id, kind=kind)
-        return original(request, project, model_id, kind=kind)
+        return original(request, project, model_id, kind=kind, require_files=require_files)
 
     monkeypatch.setattr(routes, "_model", lookup)
 

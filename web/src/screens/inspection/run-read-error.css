@@ -63,3 +63,38 @@
     max-width: 100%;
   }
 }
+
+.unsaved-decisions:empty {
+  display: none;
+}
+.unsaved-decisions:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  color: var(--review);
+  background: var(--review-bg);
+  border-radius: var(--r-sm);
+}
+.unsaved-decisions .btn {
+  flex: none;
+}
+/* 목록에서도 첫 화면에 보이도록 확인 시작 옆에 둔다. */
+.review-start > .unsaved-decisions:not(:empty) {
+  flex: 0 1 auto;
+  padding-block: var(--s-1);
+}
+@media (max-width: 760px) {
+  .review-start:has(> .unsaved-decisions:not(:empty)) {
+    flex-wrap: wrap;
+  }
+  .review-start > .unsaved-decisions:not(:empty) {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+@media (max-height: 800px) {
+  .review-side:has(> .unsaved-decisions:not(:empty)) > .review-key-help {
+    display: none;
+  }
+}

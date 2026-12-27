@@ -45,6 +45,7 @@ from . import duplicate_labels, field_settings, label_names, missed_evidence, st
 from . import training_history, training_curves, model_timing
 from . import inspection_region, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
+from . import model_description
 from . import approval_revision
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs, model_binding
@@ -297,6 +298,8 @@ def _roles(project: dict, state: dict, *, detector_counts=None) -> dict:
         roles["targetReviewShare"] = state.get("targetReviewShare", .10)
     active = active_model(project, state)
     model_id = active or _latest_model(state)
+    if model_id and model_description.unreadable(project, model_id):
+        return dict(roles, automaticPassState="held", validationPolicy=_unread_policy(state))
     if model_id and state["jobs"][model_id].get("inputFormatBlocked"):
         model_id = None
     if project["task"] == "anomaly":
@@ -581,7 +584,7 @@ def _detection_threshold_previews(request, project, state, threshold):
     root = Path(project["models_dir"]) / model_id
     try:
         if (root / "patch.onnx").is_file():
-            value = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))["threshold"]
+            value = model_description.require(project, model_id)["threshold"]
             return {}, {held: dict(suspendOK=True, threshold=value) for held in (True, False)}
 
         evaluation = _evaluate(request, project, model_id, threshold)
@@ -1789,8 +1792,14 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
                 state["labels"] = [new if n == old else n for n in state["labels"]]
             else:
                 for photo in state["photos"].values():
-                    if photo["label"] == old:
-                        photo["revision"] = photo.get("revision", 0) + 1
+                    # Imported suggestions follow their class without confirming the photo. A field decision is history.
+                    pending = photo.get("pendingLabel")
+                    if (not photo["label"] and photo.get("labelSource") != "field"
+                            and isinstance(pending, str) and store.same_label(pending, old)):
+                        photo["pendingLabel"] = new
+                    elif photo["label"] != old:
+                        continue
+                    photo["revision"] = photo.get("revision", 0) + 1
                 if store.normal_label(state) == old:
                     from .access import audit
                     audit(state, request, "policy_target_changed", field="normalLabel", previous=old, value=new)
@@ -2078,6 +2087,7 @@ def _training_preview(request, project, body, *, preview_split=True, automatic=F
     with store.project_lock(project):
         if body.advanced and body.advanced.warmStart:
             require_model_kind(project, body.advanced.warmStart, kind="inspection")
+            model_description.require(project, body.advanced.warmStart)
         state = store.read_state(project)
         legacy_inputs.training_guard(sum(bool(p.get("inputIssue")) for p in state["photos"].values()))
         if project["task"] == "classification":
@@ -2307,6 +2317,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     from . import lifecycle, missed_evidence, training_preparation
     if advanced and advanced.warmStart:
         require_model_kind(project, advanced.warmStart, kind="inspection")
+        model_description.require(project, advanced.warmStart)
     lifecycle.check_space(project["project_dir"])
     state = recorded_state
     search_manifest = state["jobs"][search_id].get("manifestDigest") if search_id else None
@@ -2791,7 +2802,7 @@ def cancel_job(project_id: str, job_id: str, request: Request):
 
 # ---------------------------------------------------------------- models
 
-def _model(request: Request, project: dict, model_id: str, *, kind=None) -> dict:
+def _model(request: Request, project: dict, model_id: str, *, kind=None, require_files=True) -> dict:
     entry = require_model_kind(project, model_id, kind=kind)
     if entry.get("deletedAt"):
         raise ApiV2Error(410, "model_deleted", "저장 파일이 삭제된 모델입니다.")
@@ -2801,6 +2812,8 @@ def _model(request: Request, project: dict, model_id: str, *, kind=None) -> dict
                          "후보 시험이 끝나지 않은 후보입니다. 비교가 끝난 뒤 사용하십시오."
                          if entry.get("comparison") == "waiting" and view["state"] == "running"
                          else "학습이 끝난 모델만 쓸 수 있습니다.")
+    if require_files:
+        model_description.require(project, model_id)
     return entry
 
 
@@ -3376,8 +3389,8 @@ def _predict_photo(request, project, model_id, data, name, *, policy_state, runt
     entry = require_model_kind(project, model_id)
     spec = entry.get("enhancement")
     if spec:
-        sidecar = model_files.stored(Path(project["models_dir"]) / model_id / "model_meta.json")
-        if sidecar is None or json.loads(sidecar).get("enhancement") != spec:
+        sidecar = model_description.require(project, model_id)
+        if sidecar.get("enhancement") != spec:
             raise ApiV2Error(409, "enhancement_mismatch", "학습에 기록된 화질 개선 레시피를 확인하십시오.")
     try:
         if policy_state is None:

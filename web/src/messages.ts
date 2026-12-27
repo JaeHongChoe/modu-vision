@@ -111,6 +111,9 @@ export const common = {
   inspectionNotFound: '검사를 찾을 수 없습니다.',
 } as const;
 
+const filesUnreadable =
+  '모델 파일을 읽을 수 없습니다. 이 모델로는 검사할 수 없습니다. 모델을 다시 학습하거나 백업에서 복원하십시오.';
+
 /** 서버 오류 code → 화면 문장. 문장을 정할 수 없는 경우(이름 목록 등)는 서버 문장을 받는 함수로 둔다. */
 export const errors = {
   byCode: {
@@ -145,7 +148,10 @@ export const errors = {
     ambiguous_label: '같게 보이는 이름표가 있습니다. 사진과 이름표에서 한쪽의 이름을 바꾸십시오.',
     label_not_empty:
       '사진이 있는 이름표는 삭제할 수 없습니다. 사진을 다른 이름표로 옮긴 뒤 삭제하십시오.',
-    model_not_ready: '학습을 마친 모델이 없습니다. 먼저 학습을 진행하십시오.',
+    model_not_ready: (_server: string, details?: Record<string, unknown>) =>
+      details?.filesUnreadable
+        ? filesUnreadable
+        : '학습을 마친 모델이 없습니다. 먼저 학습을 진행하십시오.',
     model_stale: '학습 후 사진이 바뀌어 결과를 다시 계산할 수 없습니다. 다시 학습하십시오.',
     dataset_changed: '학습 후 사진이 바뀌었습니다. 다시 학습하십시오.',
     job_finished: '이미 끝난 작업입니다.',
@@ -962,6 +968,7 @@ const unreadResults = {
 } as const;
 
 export const result = {
+  filesUnreadable,
   /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
   readableOnly: '읽을 수 있는 사진 기준 · ',
   /** 모델 목록의 펼친 행. 결과 화면은 아래의 긴 문장을 쓴다 */

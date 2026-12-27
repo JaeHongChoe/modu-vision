@@ -229,6 +229,9 @@ export const reviewFlow = {
 export const runStart = {
   /** 검사 목록의 번호 앞 6자리: 이어받은 판정 문구가 가리키는 번호와 맞춰 볼 수 있다 */
   runIdTitle: (id: string) => `검사 번호 ${id}`,
+  emptyWatch: '재검 대기 중인 사진이 없습니다.',
+  awaitReview: '재검할 사진이 생기면 여기에 확인 시작 단추가 표시됩니다.',
+  watchFailure: '처리 불가 사진은 사유를 적어 불합격으로만 마감할 수 있습니다.',
   startTitle: (n: number, total = n) => recheckPart(n, total),
   startNote: (sorting: boolean, hasProcessingFailure: boolean) => {
     const task = sorting

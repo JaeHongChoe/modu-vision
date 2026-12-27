@@ -210,6 +210,10 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
             if candidates:
                 from .training_options import require_class_weights, require_synthesis_catalogue, require_weights
                 for candidate in candidates:
+                    if candidate.warmStart:
+                        from . import model_description
+                        routes.require_model_kind(project, candidate.warmStart, kind="inspection")
+                        model_description.contract(project, candidate.warmStart)
                     require_weights(project["task"], candidate)
                     require_class_weights(project["task"], counts, candidate)
                     require_synthesis_catalogue(db, candidate)

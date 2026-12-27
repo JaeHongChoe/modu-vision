@@ -1605,7 +1605,7 @@ def stands_now(project, state, db, record):
     from . import pass_stops
 
     stop = pass_stops.shown(pass_stops.Stops(project, state, db).reason(record), record.get("fieldAssignment"))
-    row = dict(record)
+    row = stored_values.record(record)
     _sample_shown(row, field_evidence.assigned(row))
     return _held_now(row, stop)
 

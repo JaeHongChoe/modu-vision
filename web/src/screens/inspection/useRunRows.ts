@@ -1,3 +1,4 @@
+import { useReconcileDecisions } from './unsaved';
 import { inspection } from '../../messages';
 import { inspectionTask } from '../../domain/tasks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -72,6 +73,7 @@ export function useReviewRows(
     machine,
     reviewing,
   );
+  useReconcileDecisions(project.id, run, list.rows);
   return { list, rank, ranked: rankedForReview(list.rows, rank), period };
 }
 

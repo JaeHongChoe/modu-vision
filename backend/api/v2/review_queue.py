@@ -463,7 +463,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                   **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
                 if damaged:
-                    fields.update(reason=reason or stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
+                    fields.update(reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
                 yield row("line", did, **fields)
             if only_line:
                 return
