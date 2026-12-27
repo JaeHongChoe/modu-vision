@@ -255,6 +255,9 @@
   align-items: center;
   gap: var(--s-1);
 }
+.recent-row .meta > .warn-text {
+  display: block;
+}
 .recent-row .recent-open {
   flex: 1;
   min-width: 0;

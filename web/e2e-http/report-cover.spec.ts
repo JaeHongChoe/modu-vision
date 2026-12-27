@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import type { InspectionPhoto } from '../src/api/generated';
+import type { InspectionPhoto, RoutingForecast } from '../src/api/generated';
 import { designate } from '../e2e/designate';
 import { partImage } from './images';
 import { downloadInspectionReport } from './inspection-report';
@@ -124,6 +124,8 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
   const modelPopup = await openPrint(context, modelCard);
   await expect(modelCard).not.toContainText('변경 전 보고서 보기');
   const modelCover = modelPopup.locator('section.cover');
+  const forecast = await api<RoutingForecast>(base + '/models/' + model + '/routing-forecast');
+  await expect(modelCover).toContainText(forecast.modelUse!.sentence);
   const documentNumber = await modelCover.locator('.doc-id dd').first().innerText();
   expect(documentNumber).toMatch(/^RPT-[0-9A-F]{10}$/);
   expect(documentNumber).not.toBe(oldNumber);

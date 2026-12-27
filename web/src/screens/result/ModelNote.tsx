@@ -150,21 +150,22 @@ export function ModelNote({
                   : AB.checkBeforeDesignation(readiness.lead)
                 : AB.canDesignate;
   const wasSorting = newer && recordedSorting(newer);
-  const unknownMisses = newer && !wasSorting && (
-    !!newer.unreadResults?.length || newer.validationOnly ||
-    ![newer.metrics.test, newer.metrics.val].some(metric => metric?.missed != null) ||
-    [newer.metrics.test, newer.metrics.val].some(metric => metric && metric.missed == null)
-  );
+  const unknownMisses =
+    newer &&
+    !wasSorting &&
+    (!!newer.unreadResults?.length ||
+      newer.validationOnly ||
+      ![newer.metrics.test, newer.metrics.val].some((metric) => metric?.missed != null) ||
+      [newer.metrics.test, newer.metrics.val].some((metric) => metric && metric.missed == null));
   const newerMissed =
     newer &&
-    Math.max(
-      newer.metrics.test?.missed ?? 0,
-      newer.metrics.val?.missed ?? 0,
-      newer.metrics.test?.misclassifiedDefects ?? 0,
-      newer.metrics.val?.misclassifiedDefects ?? 0,
-      newer.metrics.test?.missedLocations ?? 0,
-      newer.metrics.val?.missedLocations ?? 0,
-    ) > 0;
+    [newer.metrics.test, newer.metrics.val].some(
+      (metric) =>
+        metric &&
+        [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
+          (n) => n != null && n > 0,
+        ),
+    );
   const identity = (
     <>
       {usedName}
@@ -287,7 +288,7 @@ export function ModelNote({
             className={readiness.caution || (canOffer && !canStart) ? 'use-verdict bad' : undefined}
             role="status"
           >
-            {readiness.operatingStep ?? verdict}
+            {(!newer && readiness.operatingStep) || verdict}
           </p>
           {unusable && !forbidden ? (
             targetCause === 'approval_missing' && canOperate ? (
@@ -314,11 +315,14 @@ export function ModelNote({
           ) : (
             <div className="row">
               {actionFirst && readiness.action}
-              {readiness.operatingStep && readiness.secondary}
               {canStart && !forbidden ? (
                 <Button
                   size={actionFirst ? 'big' : undefined}
-                  variant={actionFirst || readiness.caution || newerMissed || unknownMisses ? 'default' : 'primary'}
+                  variant={
+                    actionFirst || readiness.caution || newerMissed || unknownMisses
+                      ? 'default'
+                      : 'primary'
+                  }
                   onClick={() => setDesignating(target?.id ?? usedId)}
                 >
                   {M.designate}
@@ -326,6 +330,7 @@ export function ModelNote({
               ) : (
                 readiness.action
               )}
+              {!newer && readiness.operatingStep && readiness.secondary}
             </div>
           )}
           <Fold summary={AB.details} open={requestedReport || undefined}>
@@ -337,7 +342,7 @@ export function ModelNote({
                   {M.designate}
                 </Button>
               )}
-              {!unusable && !readiness.operatingStep && readiness.secondary}
+              {!unusable && (newer || !readiness.operatingStep) && readiness.secondary}
             </div>
           </Fold>
         </div>

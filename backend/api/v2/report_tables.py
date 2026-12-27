@@ -288,12 +288,12 @@ def restoration_summary(result):
     return table
 
 
-def model_rows(request, project, model_id):
+def model_rows(request, project, model_id, *, recorded_result=None):
     """The model report's evaluation photos with the operating verdict each one takes under the current policy.
 
     The routing forecast reads the same rows, so the report, the forecast and inspection share one rule
     (verdict.routed). Returns (result, state, entry, policy, rows, policy_known)."""
-    result = routes.model_results(project["id"],model_id,request)
+    result = recorded_result if recorded_result is not None else routes.model_results(project["id"],model_id,request)
     from . import model_manifests
     state = model_manifests.model_state(project, model_id)
     entry = stored_results.row(project, model_id, state["jobs"][model_id])

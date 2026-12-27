@@ -51,7 +51,26 @@ def test_hidden_and_changed():
 
 @pytest.mark.parametrize("size,errors,wrong", [(4, 4, []), (5, 4, []), (5, 5, ["good"])])
 def test_whole_class(size, errors, wrong):
-    matrix = dict(labels=["good", "reject"], cells=[[size-errors, errors], [1, 5]])
-    use = answer(counts(size, 6, 1, rejected=errors), confusion=matrix)
+    # One other good photo passes so the independent no-good-pass rule does not decide this case.
+    matrix = dict(labels=["good", "other good", "reject"], cells=[[size-errors, 0, errors], [0, 1, 0], [1, 0, 5]])
+    use = answer(counts(size + 1, 6, 1, rejected=errors), confusion=matrix)
     assert use["wrongClasses"] == wrong
     assert ("다시 학습" in use["action"]) == bool(wrong)
+
+
+def test_pretraining_and_partial_counts():
+    policy = dict(counts=counts(), reason="trained_from_nothing")
+    use = from_evaluation(dict(task="classification"), dict(split="val", validationPolicy=policy), {}, [], False)
+    assert use["code"] == "not_usable"
+    assert "승인된 사전 학습 파일" in use["action"]
+    assert answer(dict(missed=2))["code"] == "misses"
+    assert answer(dict(missed=0))["bound"] is None
+
+
+def test_segmentation_compares_validation_photos_at_current_threshold():
+    photos = [dict(split="val", defective=i >= 5, score=.1, verdict="REVIEW") for i in range(10)]
+    test = [dict(split="test", defective=i >= 5, verdictAtThreshold="NG" if i >= 5 else "OK") for i in range(10)]
+    use = from_evaluation(dict(task="segmentation"), dict(photos=photos + test),
+                          dict(reviewThreshold=.5, automaticPassSuspended=True), test, True)
+    assert use["missed"] == 5
+    assert use["code"] == "not_usable"

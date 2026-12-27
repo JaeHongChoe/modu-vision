@@ -5,16 +5,21 @@ import { reviewLoad } from './resultDecision';
 
 export const noGoodPass = '양품을 가리지 못합니다';
 
+export function perThousandRange(
+  row?: { personShareLow?: number | null; personShareHigh?: number | null } | null,
+) {
+  if (row?.personShareLow == null || row.personShareHigh == null) return null;
+  const low = Math.round(row.personShareLow * 1000);
+  const high = Math.round(row.personShareHigh * 1000);
+  return low === high
+    ? calibration.dailyRange(low, high)
+    : `95% 범위 ${low.toLocaleString('ko-KR')}~${high.toLocaleString('ko-KR')}장`;
+}
+
 export function workloadRange(f?: RoutingForecast | null) {
   const ev = f?.evaluation;
   const daily = f?.daily;
-  const range =
-    ev?.personShareLow != null && ev.personShareHigh != null
-      ? calibration.dailyRange(
-          Math.round(ev.personShareLow * 1000),
-          Math.round(ev.personShareHigh * 1000),
-        )
-      : null;
+  const range = perThousandRange(ev);
   const dailyRange =
     daily?.toPersonLow != null && daily.toPersonHigh != null
       ? calibration.dailyRange(daily.toPersonLow, daily.toPersonHigh)

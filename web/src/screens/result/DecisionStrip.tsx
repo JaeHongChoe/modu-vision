@@ -134,11 +134,17 @@ export function DecisionStrip({
   );
   if (changed && forecast?.regionHold && verdict === 'ready') verdict = 'held';
   const pending = query.isError ? region.status.failed : region.status.loading;
-  const unsure = checking && verdict === 'ready' && !trialOnly;
+  const unsure = checking && verdict !== 'improve' && !trialOnly;
   const restricted = project.access?.canDesignate === false;
   const title = project.activeModelId ? D.active : restricted ? D.requestDesignation : null;
   /** 파일이 바뀐 운영 모델은 다시 지정할 때까지 판정하지 않는다. 평가 숫자보다 먼저 말한다. */
   const headline = use && use.code !== 'usable' ? use.sentence : null;
+  const first = stopped ? operation.filesChanged.pill : headline;
+  const next = stopped ? operation.filesChanged.short : headline ? use?.action : null;
+  const reasonText =
+    verdict === 'caution' && project.activeModelId
+      ? '평가에서 놓친 불량이 있습니다.'
+      : D.verdictWhy[verdict];
   const tone = stopped
     ? 'bad'
     : trialOnly || unsure || (hasErrors && verdict === 'ready')
@@ -154,58 +160,53 @@ export function DecisionStrip({
         <div className={`decision-card is-${tone}`} data-figure="use">
           <span className="decision-q">{D.use}</span>
           <strong className="decision-verdict" data-model-use={use?.code} data-verdict={verdict}>
-            {headline ??
-              (stopped
-                ? operation.filesChanged.pill
-                : unsure
-                  ? pending
-                  : trialOnly
-                    ? D.trialOnly
-                    : title && verdict === 'ready'
-                      ? title
-                      : title && verdict === 'held'
-                        ? D.heldWith(title)
-                        : D.verdict[verdict])}
+            {first
+              ? first
+              : unsure
+                ? pending
+                : trialOnly
+                  ? D.trialOnly
+                  : title && verdict === 'ready'
+                    ? title
+                    : title && verdict === 'held'
+                      ? D.heldWith(title)
+                      : D.verdict[verdict]}
           </strong>
           {headline && project.activeModelId && <span>{D.active}.</span>}
           <span className="decision-sub">
-            {headline
-              ? use?.action
-              : stopped
-                ? operation.filesChanged.short
-                : boxLimit
-                  ? D.verdictWhyBoxLimit
-                  : pretrained
-                    ? pretraining === 'approval_missing'
-                      ? W.approvalMissing
-                      : pretraining === 'unsupported'
-                        ? W.unsupported
-                        : D.verdictWhyPretrained
-                    : unsure
-                      ? region.status.checkArea
-                      : forecast?.regionHold === 'inspection_region_hidden' && verdict !== 'improve'
-                        ? region.status.hold[forecast.regionHold]
-                        : forecast?.regionHold && verdict !== 'improve'
-                          ? forecast.regionHold === 'inspection_region_normal_changed'
-                            ? region.status.normalChanged
-                            : forecast.regionMismatch
-                              ? region.status.changed
-                              : measured
-                                ? region.status.checkReassessment
-                                : region.status.hold[forecast.regionHold]
-                          : verdict === 'caution' && (!missed || missed.unknown)
-                            ? project.activeModelId
-                              ? D.missedUnknown
-                              : D.verdictWhyNoDefects
-                            : hasErrors && verdict === 'ready'
-                              ? classReview.reviewed
-                              : verdict === 'held' && labelNotice
-                                ? labelNotice
-                                : verdict === 'held' && neverOpens(reason)
-                                  ? D.verdictWhyNeverOpens
-                                  : verdict === 'caution' && project.activeModelId
-                                    ? '평가에서 놓친 불량이 있습니다.'
-                                    : D.verdictWhy[verdict]}
+            {next
+              ? next
+              : boxLimit
+                ? D.verdictWhyBoxLimit
+                : pretrained
+                  ? pretraining === 'approval_missing'
+                    ? W.approvalMissing
+                    : pretraining === 'unsupported'
+                      ? W.unsupported
+                      : D.verdictWhyPretrained
+                  : unsure
+                    ? region.status.checkArea
+                    : forecast?.regionHold === 'inspection_region_hidden' && verdict !== 'improve'
+                      ? region.status.hold[forecast.regionHold]
+                      : forecast?.regionHold && verdict !== 'improve'
+                        ? forecast.regionHold === 'inspection_region_normal_changed'
+                          ? region.status.normalChanged
+                          : forecast.regionMismatch
+                            ? region.status.changed
+                            : measured
+                              ? region.status.checkReassessment
+                              : region.status.hold[forecast.regionHold]
+                        : verdict === 'caution' && (!missed || missed.unknown)
+                          ? project.activeModelId
+                            ? D.activeNoDefects
+                            : D.verdictWhyNoDefects
+                          : hasErrors && verdict === 'ready'
+                            ? classReview.reviewed
+                            : verdict === 'held' && labelNotice
+                              ? labelNotice
+                              : verdict === 'held' && neverOpens(reason)
+                                ? D.verdictWhyNeverOpens
+                                : reasonText}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">
@@ -320,7 +321,9 @@ export function DecisionStrip({
                 {D.improveAdvanced}
               </Button>
               <span className="small muted">
-                {trialOnly || (pretraining && pretraining !== 'used') ? nextTraining : D.improveAdvancedHint}
+                {trialOnly || (pretraining && pretraining !== 'used')
+                  ? nextTraining
+                  : D.improveAdvancedHint}
               </span>
             </li>
             {canCompare && (

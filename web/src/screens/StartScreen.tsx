@@ -735,9 +735,12 @@ function ResumeBlock({
     p.task !== 'reading' &&
     p.task !== 'enhancement';
   const action = (p: ProjectSummary) => (unread(p) ? H.resume.openProject : nextStep(p, next).text);
-  const fewPhotos = (p: ProjectSummary) => p.photoCount && p.photoCount < FEW_PHOTOS &&
-    [H.resume.action.train_model, H.resume.next.train].some(text => action(p) === text)
-    ? `사진이 ${p.photoCount}장뿐입니다. 학습 후 평가할 사진이 부족할 수 있습니다.` : null;
+  const fewPhotos = (p: ProjectSummary) =>
+    p.photoCount &&
+    p.photoCount < FEW_PHOTOS &&
+    [H.resume.action.train_model, H.resume.next.train].some((text) => action(p) === text)
+      ? `사진이 ${p.photoCount}장뿐입니다. 학습 후 평가할 사진이 부족할 수 있습니다.`
+      : null;
   const shown = searching
     ? matchingProjects(everything, query)
     : resumeRows(everything, listed, all, RECENT_SHOWN);
@@ -858,6 +861,7 @@ function ResumeBlock({
                           </PassFlag>
                         )}
                       </span>
+                      {fewPhotos(r) && <span className="small warn-text">{fewPhotos(r)}</span>}
                     </span>
                     <span className="next">
                       {!summaryFailed && waiting.has(r.id) && (
@@ -867,7 +871,6 @@ function ResumeBlock({
                         <Pill tone="warn">{O.trial.tag}</Pill>
                       )}
                       {action(r)}
-                      {fewPhotos(r) && <span className="small warn-text">{fewPhotos(r)}</span>}
                     </span>
                   </button>
                   {caps.projectManagement &&

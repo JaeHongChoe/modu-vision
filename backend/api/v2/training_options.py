@@ -1675,7 +1675,9 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             if metrics["val"]["total"] is None:
                 metrics["val"]["total"] = (entry.get("splitCounts") or {}).get("val")
         shown = recorded_summary(request, project, folder, entry, recorded_state)
+        evaluations = {"test": test}
         if shown and shown.get("split") in metrics:
+            evaluations[shown["split"]] = shown
             recorded = dict(metrics[shown["split"]] or {})
             if shown.get("total") is not None:
                 recorded["total"] = shown["total"]
@@ -1701,6 +1703,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 else:
                     metric["missed"] = measured["missed"] if measured and not metric.get("failed") else None
                     if measured and not metric.get("failed") and measured["total"] == metric["total"]:
+                        evaluations[split] = measured
                         metric["misclassifiedDefects"] = measured["misclassifiedDefects"]
                 scores = assessment.scores(split)
                 if scores and len(scores) == metric["total"] and not metric.get("failed") and metric.get("wrong") is None:
@@ -1733,7 +1736,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                                        else 0),
                 **({"unreadResults": stored_results.kinds(entry.damaged)} if entry.damaged else {}),
                 metrics=metrics,
-                modelUse=model_use.listed(request, project, facts_state, folder, entry, assessment, recorded_state, recorded_mode),
+                modelUse=model_use.listed(request, project, facts_state, folder, entry, assessment, recorded_state, recorded_mode, evaluations),
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),
                 testPhotoUses=recorded_test_photo_uses(entry),

@@ -1,3 +1,4 @@
+import { operatingStep } from './ModelUse';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, useProject, type Project } from '../../api';
 import { enhancement as EM } from '../../messages.enhancement';
@@ -65,13 +66,16 @@ export function ApplyBar({
       : missed !== undefined && missed > 0;
   const block = inspectionBlock(reading);
   const forbidden = block !== null;
-  const use = !forbidden && !changed && !project?.modelFilesChangedAt ? forecast.data?.modelUse : null;
+  const use =
+    !checking && !forbidden && !changed && !project?.modelFilesChangedAt
+      ? forecast.data?.modelUse
+      : null;
   const designated = Boolean(use && project?.activeModelId);
-  const improving = use ? use.code === 'misses' : improveFirst({
+  const improving = improveFirst({
     designated: Boolean(project?.activeModelId),
     forbidden,
-    quiet,
-    missed: missedSome,
+    quiet: use ? false : quiet,
+    missed: use ? use.code === 'misses' : missedSome,
     recordedMissed: missed !== undefined && missed > 0,
     checking,
   });
@@ -110,7 +114,8 @@ export function ApplyBar({
     </Button>
   );
   // 검사 금지 모델: 검사·지정이 아니라 모델 개선으로 이끈다 (맨 위 판단 요약의 모델 개선과 같은 첫 행동)
-  const advanced = forecast.data?.modelUse?.code === 'not_usable' ||
+  const advanced =
+    forecast.data?.modelUse?.code === 'not_usable' ||
     !!forecast.data?.modelUse?.wrongClasses.length ||
     (!!reading?.pretrained && reading.pretrained !== 'used');
   const improve = advanced ? (
@@ -205,24 +210,32 @@ export function ApplyBar({
             pretrainedBlocked={block === 'pretrainedFile'}
             readiness={{
               lead: use && use.code !== 'usable' ? use.sentence : lead,
-              operatingStep: designated && use ? (
-                '현재 운영 모델입니다. ' + (use.code === 'not_usable' || advanced ? use.action :
-                  improving ? '놓친 불량 사진을 확인하고 다시 학습하십시오.' : '폴더 검사를 시작하십시오.')
-              ) : undefined,
+              operatingStep: designated && use ? operatingStep(use) : undefined,
               caution:
-                checking || !!hold || sorting || missedSome || held || unverified || forbidden || advanced || use?.code === 'too_few',
+                checking ||
+                !!hold ||
+                sorting ||
+                missedSome ||
+                held ||
+                unverified ||
+                forbidden ||
+                advanced ||
+                use?.code === 'too_few',
               forbidden,
-              action: advanced && block !== 'pretrainedFile' ? improve : forbidden ? (
-                block === 'pretrainedFile' ? (
-                  <PretrainedAdminLink button />
-                ) : (
+              action:
+                advanced && block !== 'pretrainedFile' ? (
                   improve
-                )
-              ) : improving ? (
-                retrain
-              ) : (
-                inspect
-              ),
+                ) : forbidden ? (
+                  block === 'pretrainedFile' ? (
+                    <PretrainedAdminLink button />
+                  ) : (
+                    improve
+                  )
+                ) : improving ? (
+                  retrain
+                ) : (
+                  inspect
+                ),
               secondary: improving ? inspect : null,
             }}
           />

@@ -39,7 +39,7 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
     passed = None
     if None not in (good, rejected, deferred) and rejected + deferred <= good:
         passed = good - rejected - deferred
-    if not defects or (missed is not None and missed > defects):
+    if defects == 0 or (defects is not None and missed is not None and missed > defects):
         missed = None
     no_pass = bool(good and passed == 0)
     all_review = bool(total and review == total)
@@ -49,7 +49,7 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
             if i < len(cells) and cells[i] == 0 and sum(cells) >= MIN_COMPARED:
                 wrong.append(label)
     bound = None
-    if missed == 0:
+    if defects and missed == 0:
         pct = math.ceil(upper95(0, defects) * 1000) / 10
         bound = f"불량 {defects:,}장 중 합격으로 본 사진은 없습니다. 놓치는 비율은 최대 {pct:g}%일 수 있습니다(95% 신뢰)."
 
@@ -94,7 +94,6 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
 def from_evaluation(project, result, policy, rows, known, *, sample=False):
     """Adapt the report's current thresholds and original rows. Never infer a pass by reversing a hold."""
     from . import anomaly
-    from .verdict import detection_verdict
 
     task = project.get("task")
     if (task not in ("classification", "detection", "segmentation", "anomaly") or policy.get("mode") == "sorting"
@@ -109,7 +108,10 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                or bool(obj.get("total") and obj.get("hit") == 0)
                or bool(photo.get("total") and (photo.get("rate") if photo.get("rate") is not None else
                                               photo.get("hit", 0) / photo["total"]) < .7))
-    pretrained = (result.get("pretrainedRequired") or policy.get("trainingNotice")
+    validation = result.get("validationPolicy") or {}
+    pretrained = (any(reason in ("trained_from_nothing", "scratch_initialization")
+                      for reason in (policy.get("fieldReason"), validation.get("reason"), evidence.get("reason")))
+                  or result.get("pretrainedRequired") or policy.get("trainingNotice")
                   or (result.get("pretrainedWeights") or {}).get("used") is False)
     if result.get("unreadResults") or result.get("countsComplete") is False:
         return answer({}, pretrained=pretrained)
@@ -117,28 +119,36 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
     counts = {}
     if task == "classification":
         split = result.get("split")
-        validation = result.get("validationPolicy") or {}
         counts = (validation.get({"test": "testCounts", "val": "counts"}.get(split)) or {})
         if not counts or (result.get("total") is not None and counts.get("total") != result["total"]):
             # An old confusion table is not a replay at today's criteria.
             counts = dict(defects=facts.get("defects"), missed=facts.get("missed"))
-        elif facts and facts.get("missed", 0) > counts.get("missed", 0):
-            counts = dict(defects=facts["defects"], missed=facts["missed"])
-    elif known and rows:
+        elif (count(facts.get("missed")) or 0) > (count(counts.get("missed")) or 0):
+            counts = dict(defects=facts.get("defects"), missed=facts["missed"])
+    else:
+        # Reports can list the test run while the displayed segmentation evaluation uses validation.
+        photos = result.get("photos") or []
+        if photos and task in ("segmentation", "anomaly") and policy.get("reviewThreshold") is not None:
+            split = "test" if task == "anomaly" and any(p.get("split") == "test" for p in photos) else "val"
+            if not rows or rows[0].get("split") != split:
+                from .report_tables import rows_for_model
+                rows, known = rows_for_model(project, None, dict(result, split=split), {}, {}, policy)
         threshold = policy.get("reviewThreshold")
 
         def own(row):
             if task == "anomaly" and threshold is not None and "defectThreshold" in policy:
+                if row.get("score") is None:
+                    return None
                 return anomaly.score_decision(row.get("score"), threshold, policy["defectThreshold"], suspended=False)
-            if task == "segmentation" and threshold is not None and row.get("score") is not None:
-                return detection_verdict([dict(confidence=row["score"])], threshold)
             return row.get("verdictAtThreshold")
 
-        calls = [(row.get("defective"), own(row)) for row in rows]
-        if all(type(d) is bool and v in ("OK", "NG", "REVIEW") for d, v in calls):
+        calls = [(row.get("defective"), own(row)) for row in rows] if known else []
+        if calls and all(type(d) is bool and v in ("OK", "NG", "REVIEW") for d, v in calls):
             counts = dict(total=len(calls), good=sum(not d for d, _ in calls), defects=sum(d for d, _ in calls),
                           missed=calls.count((True, "OK")), rejected=calls.count((False, "NG")),
                           reviewGood=calls.count((False, "REVIEW")), review=sum(v == "REVIEW" for _, v in calls))
+        elif facts.get("missed"):
+            counts = dict(defects=facts.get("defects"), missed=facts["missed"])
     return answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
                   pretrained=pretrained, blocked=blocked)
 
@@ -153,12 +163,12 @@ def display(project, state, model_id, result, policy, rows, known):
                            sample=bool(project.get("project_dir") and sample_owner(project)))
 
 
-def listed(request, project, state, folder, entry, assessment, recorded, mode):
+def listed(request, project, state, folder, entry, assessment, recorded, mode, evaluations):
     """Never start a job, score a new test set or open a sealed cohort to populate a list."""
     from . import evaluation_jobs, inspection_region, report_tables, store
     from .errors import ApiV2Error
 
-    if entry.get("inputFormatBlocked") or entry.get("validationOnly") or mode == "sorting":
+    if entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or mode == "sorting":
         return None
     model = folder.name
     try:
@@ -168,13 +178,26 @@ def listed(request, project, state, folder, entry, assessment, recorded, mode):
                     inspection_region.digest_of(recorded.get(inspection_region.APPLIED))):
                 return None
             saved = entry.get("frozenResults") or entry.get("evaluation") or {}
-            if not saved or entry.damaged:
+            if not saved:
                 return None
-            result = dict(saved, validationPolicy=assessment.policy if assessment else None)
+            # The list already retained unresolved misses in these facts. Never read raw scores over them.
+            result = dict(saved, validationPolicy=assessment.policy if assessment else None,
+                          evaluationFacts=evaluations.get(saved.get("split")))
             return display(project, state, model, result, {}, [], False)
-        if project["task"] in ("detection", "segmentation", "anomaly"):
+        if project["task"] in ("detection", "segmentation", "anomaly") and not (folder / "patch-results.json").is_file():
+            from .training_options import _saved_results
+            # Unlike validation_facts for dense models, the anomaly list has never frozen a result on read.
             with evaluation_jobs.only_looking():
-                return report_tables.model_rows(request, project, model)[0].get("modelUse")
+                saved = None
+                if project["task"] == "anomaly":
+                    # Reading the live policy without saved scores would schedule the held-out evaluation.
+                    if not (folder / "anomaly-results.json").is_file():
+                        return None
+                    saved = _saved_results(project, folder, entry)
+                    if not saved:
+                        return None
+                result = report_tables.model_rows(request, project, model, recorded_result=saved)[0]
+                return result.get("modelUse")
     except (ApiV2Error, OSError, KeyError, TypeError, ValueError):
         return None
     return None

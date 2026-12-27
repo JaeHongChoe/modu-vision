@@ -157,6 +157,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   const classErrors = R.evaluationFacts?.misclassifiedDefects;
   const canShowErrors =
     !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
+  const wrongClasses = forecast.data?.modelUse?.wrongClasses ?? model?.modelUse?.wrongClasses ?? [];
   const facts = (
     <>
       <ul className="facts">
@@ -166,7 +167,16 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           </li>
         ))}
       </ul>
-      <div className="advice">{R.advice}</div>
+      <div className="advice">
+        {wrongClasses.length > 0 ? (
+          <p className="warn-text">
+            모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고
+            모델을 다시 학습하십시오.
+          </p>
+        ) : (
+          R.advice
+        )}
+      </div>
     </>
   );
 
@@ -195,6 +205,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         {!R.detection && (
           <ScoreBlock
             results={R}
+            modelUse={forecast.data ? forecast.data.modelUse : model?.modelUse}
             scope={original}
             onCell={
               cellSource
@@ -295,7 +306,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         ) : (
           <div>
             <WrongList
-              wrongClasses={forecast.data?.modelUse?.wrongClasses ?? model?.modelUse?.wrongClasses ?? []}
+              wrongClasses={wrongClasses}
               checking={!sorting && forecast.isFetching}
               missingErrors={!!classErrors && !R.wrong.length}
               partial={R.unreadResults?.includes('training')}
@@ -565,11 +576,6 @@ function WrongList({
           <span className="count">{common.photoCount(wrong.length)}</span>
         )}
       </h2>
-      {wrongClasses.length > 0 && (
-        <p className="warn-text">
-          모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고 모델을 다시 학습하십시오.
-        </p>
-      )}
       {partial ? (
         <p className="warn-text section-lead">{M.wrongPartial(wrong.length)}</p>
       ) : missingErrors ? (

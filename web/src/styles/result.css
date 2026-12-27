@@ -1640,6 +1640,7 @@ button.ph-zoom:focus-visible {
   opacity: 0.8;
 }
 
+.score .num:has(.score-bound),
 .decision-card:has(.decision-bound) .decision-num,
 .decision-bound,
 .decision-card[data-figure='review'] .decision-num.warn-text {

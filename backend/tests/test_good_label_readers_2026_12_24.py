@@ -58,6 +58,7 @@ CALLERS = {
         api/v2/label_names.py:unshared
         api/v2/missed_evidence.py:_good_names
         api/v2/missed_evidence.py:require_all_read
+        api/v2/model_use.py:listed
         api/v2/report_tables.py:model_rows
         api/v2/routes.py:_delete_label
         api/v2/routes.py:_patch_project

@@ -412,7 +412,9 @@ function ResultView({ project }: { project: Project }) {
         ) : usedId && q.data ? (
           <>
             <ModelNotices project={project} results={q.data} />
-            {!project.modelFilesChangedAt && <UseNotice use={forecast.data?.modelUse} />}
+            {!project.modelFilesChangedAt && !forecast.isFetching && !forecast.isError && (
+              <UseNotice use={forecast.data?.modelUse} />
+            )}
             <ResultModelLine project={project} />
             {showEvidence && evidence && (
               <PassEvidencePanel project={project} evidence={evidence} />

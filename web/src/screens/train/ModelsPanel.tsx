@@ -482,6 +482,7 @@ function NameCell({
   const recipe = modelName(item.model, catalogue).primary;
   const title = modelTitle(item, catalogue);
   const when = formatUnix(item.createdAt);
+  const useStyle = item.modelUse?.code === 'usable' ? 'small' : 'small warn-text';
   return (
     <>
       <span className="model-title">
@@ -511,10 +512,7 @@ function NameCell({
         </>
       )}
       {item.modelUse && !item.filesUnreadable && (
-        <p
-          className={item.modelUse.code === 'usable' ? 'small' : 'small warn-text'}
-          data-model-use={item.modelUse.code}
-        >
+        <p className={useStyle} data-model-use={item.modelUse.code}>
           <strong>{item.modelUse.name}</strong> · {item.modelUse.sentence} {item.modelUse.action}
         </p>
       )}

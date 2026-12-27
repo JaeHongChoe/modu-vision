@@ -286,6 +286,8 @@ function Body({
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
   const unreadWarning = preview.warning === 'results_unreadable';
   const use =
+    forecast.isFetching ||
+    forecast.isError ||
     sorting ||
     changed ||
     differentCandidate ||
@@ -609,7 +611,8 @@ function Body({
             </>
           )}
           {use?.bound && <strong>{use.bound} </strong>}
-          {verdictTitle && <strong>{verdictTitle}.</strong>} {verdictLine}
+          {!(use?.missed && missedSummary) && verdictTitle && <strong>{verdictTitle}.</strong>}{' '}
+          {verdictLine}
           {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
           {holdNotice && (
             <>

@@ -1,3 +1,4 @@
+import { workloadRange, perThousandRange } from '../../domain/workloadRange';
 import type { RoutingForecast } from '../../api/routingForecast';
 import {
   conditionCells,
@@ -13,9 +14,16 @@ import { progress as M } from '../../messages.counts';
 import '../../styles/pass-progress.css';
 
 /** 허용 뒤의 양 한 줄. 줄지 않으면 화살표 대신 말과 이유로 적는다. */
-function openedText(p: Progress, now: number | null): string | null {
+function openedText(p: Progress, forecast: RoutingForecast): string | null {
+  const { none, only, range } = workloadRange(forecast);
+  if (none) return null;
+  const now = reviewLoad(forecast).per;
   const load = openedLoad(p, now);
   if (!load || !p.opened) return null;
+  const after = perThousandRange(p.opened);
+  if (only) return after ? `허용 후 1,000장 중 사람이 확인할 양(예상) · ${after}` : null;
+  if (forecast.modelUse && after && range && !load.noGain)
+    return M.opened.short(now, load.per) + ` · 현재 ${range}, 허용 후 ${after}`;
   return load.noGain
     ? M.opened.noGain(p.opened.photos, p.opened.passed, p.opened.sample)
     : M.opened.short(now, load.per);
@@ -31,7 +39,7 @@ export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
   const p = forecast?.progress;
   if (!p || !forecast.held) return null;
   const { met, total } = progressSummary(p);
-  const opened = openedText(p, reviewLoad(forecast).per);
+  const opened = openedText(p, forecast);
   const pace = p.pace;
   return (
     <p className="small pass-progress-line" data-testid="pass-progress-line">
@@ -157,8 +165,13 @@ function Pace({ pace }: { pace: Progress['pace'] }) {
 
 function Opened({ forecast, progress: p }: { forecast: RoutingForecast; progress: Progress }) {
   const T = M.opened;
-  const line = openedText(p, reviewLoad(forecast).per);
-  const why = p.openedUnavailable && T.unavailable[p.openedUnavailable];
+  const line = openedText(p, forecast);
+  const why =
+    forecast.modelUse?.code === 'not_usable'
+      ? (p.openedUnavailable === 'evaluation_missed'
+          ? '이 모델은 저장 평가에서 불량을 놓치거나 잘못 판정해 계산하지 않습니다. '
+          : '') + forecast.modelUse.action
+      : p.openedUnavailable && T.unavailable[p.openedUnavailable];
   if (!line && !why) return null;
   return (
     <div className="pass-estimate" data-testid="pass-opened">
